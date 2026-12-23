@@ -7,6 +7,7 @@ import { readShortcutOverrides, SHORTCUT_OVERRIDES_STORAGE_KEY } from "../dist/c
 import { diagnosticsCardStatusClass, diagnosticsLabel, diagnosticsStatusClass } from "../dist/components/settings/tabs/shared.js";
 import { summarizeAppleSync } from "../dist/hooks/useAppleSync.js";
 import CliUpdatePanel from "../dist/components/settings/cliUpdate/CliUpdatePanel.js";
+import { largestGpuMemoryMb, localModelVram } from "../dist/components/settings/tabs/models/localModelVram.js";
 const render = (component, props) => renderToStaticMarkup(h(component, props));
 const has = (html, ...texts) => texts.forEach((text) => assert.ok(html.includes(text), text));
 function withStorage(entries, run) {
@@ -92,4 +93,14 @@ test("a CLI whose status is unavailable says so and offers no install", () => {
   const html = render(CliUpdatePanel, { updates: [{ providerId: "codex", displayName: "Codex CLI", installedVersion: "1.2.3", latestVersion: null, state: "unavailable", canInstall: false, reason: "No latest-version check for this CLI." }] });
   has(html, 'aria-label="CLI updates"', "Status unavailable");
   assert.doesNotMatch(html, /<button[^>]*>[^<]*install/i);
+});
+test("the largest GPU memory counts, and unreported memory is unknown", () => {
+  assert.equal(largestGpuMemoryMb([{ memoryMb: 8192 }, { memoryMb: null }, { memoryMb: 24576 }]), 24576);
+  assert.equal(largestGpuMemoryMb([{ memoryMb: null }]), null);
+  assert.equal(largestGpuMemoryMb([]), null);
+});
+test("a model's VRAM target is the recommended size, else the minimum", () => {
+  assert.deepEqual(localModelVram({ recommendedVramMb: 12000, minVramMb: 8000, detectedVramMb: 16000 }), { targetMb: 12000, detectedMb: 16000 });
+  assert.deepEqual(localModelVram({ recommendedVramMb: null, minVramMb: 8000, detectedVramMb: null }), { targetMb: 8000, detectedMb: null });
+  assert.deepEqual(localModelVram({ recommendedVramMb: null, minVramMb: null, detectedVramMb: 0 }), { targetMb: null, detectedMb: null });
 });

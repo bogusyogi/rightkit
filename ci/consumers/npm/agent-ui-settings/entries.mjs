@@ -47,4 +47,5 @@ export const entries = {
   "./components/settings/settingsConfigUnavailable": {"values":["isSettingsConfigUnavailable"]},
   "./components/settings/tabs/permissions/persistentPermissionRuleKey": {"values":["persistentPermissionRuleKey"]},
   "./components/settings/tabs/execution/capabilities": {"values":["advertisedCapabilityLabels","capabilityLabel"]},
+  "./components/settings/tabs/models/localModelVram": {"values":["largestGpuMemoryMb","localModelVram"]},
 };

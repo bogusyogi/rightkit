@@ -191,6 +191,10 @@
     "./components/settings/tabs/permissions/persistentPermissionRuleKey": {
       "types": "./dist/components/settings/tabs/permissions/persistentPermissionRuleKey.d.ts",
       "import": "./dist/components/settings/tabs/permissions/persistentPermissionRuleKey.js"
+    },
+    "./components/settings/tabs/models/localModelVram": {
+      "types": "./dist/components/settings/tabs/models/localModelVram.d.ts",
+      "import": "./dist/components/settings/tabs/models/localModelVram.js"
     }
   },
   "files": [

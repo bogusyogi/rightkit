@@ -1338,6 +1338,7 @@
         "./components/settings/tabs/execution/drafts",
         "./components/settings/tabs/execution/types",
         "./components/settings/tabs/execution/useExecutionDrafts",
+        "./components/settings/tabs/models/localModelVram",
         "./components/settings/tabs/models/orderModels",
         "./components/settings/tabs/models/smokeCandidate",
         "./components/settings/tabs/permissions/persistentPermissionRuleKey",
@@ -1395,7 +1396,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-settings/README.md": "26aa80301a672100c3fa9ba405aafc075ef29900b7202f8099e87c5aa0a2a9c4",
         "ci/consumers/npm/agent-ui-settings/consumer.mjs": "17acb8c44538e8e92a0bcf8c29c53cfc2156158d8658dd27b6ed5e05c7fe7f81",
-        "ci/consumers/npm/agent-ui-settings/entries.mjs": "257c9bfb5e71b4979bc7cf322792992991b84b754ab22fcf85087d3403abc130",
+        "ci/consumers/npm/agent-ui-settings/entries.mjs": "4e41428f1f4a134db27d6b1fd24c244e10f9ca5b6f05f81ed1f6917847bf0c27",
         "ci/consumers/npm/agent-ui-settings/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-settings/package.json": "c0215484ecd312f0c7251c20b9cad7b0e4b2f918de0a26e1acc5dc771f83425d",
         "ci/consumers/npm/agent-ui-settings/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",

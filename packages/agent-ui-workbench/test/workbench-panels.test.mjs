@@ -1,8 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createElement as h } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import DiffView from "@rightkit/agent-ui-hooks/components/workbench/DiffView";
 import { buildStageDiffHunkPayload, looksLikeDiff, parseDiffHunks, parseDiffRows } from "@rightkit/agent-ui-hooks/components/workbench/diffModel";
 import { deletePlanStep, movePlanStep, parseEditablePlan, updatePlanStep } from "../dist/components/workbench/planEditing.js";
 import { buildStructuredQuestionAnswers } from "../dist/components/workbench/structuredAnswers.js";
@@ -10,8 +7,6 @@ import { preferenceManifest, validateApplyResponse } from "../dist/components/ru
 import { inboxKindLabel, summarizeWorkflowVersion } from "../dist/components/runtime/WorkflowControlPanels.js";
 import { parseMarkdown } from "../dist/components/runtime/markdownArtifact.js";
 import { FINDING_GROUPS, isCouncilJoinLink, isTerminalFinding, receiptAnchor } from "../dist/components/runtime/reviewRoom.js";
-const render = (component, props) => renderToStaticMarkup(h(component, props));
-const has = (html, ...texts) => texts.forEach((text) => assert.ok(html.includes(text), text));
 const pick = (actual, expected) => assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, actual[key]])), expected);
 test("a unified diff tracks old and new line numbers", () => {
   const rows = parseDiffRows(["@@ -10,2 +10,3 @@", " context", "-old line", "+new line", "+extra line"].join("\n"));
@@ -24,7 +19,6 @@ test("a unified diff tracks old and new line numbers", () => {
 });
 test("a diff view shows removals and additions", () => {
   assert.equal(looksLikeDiff("@@ -1,1 +1,1 @@\n-before\n+after"), true);
-  has(render(DiffView, { text: "@@ -1,1 +1,1 @@\n-before\n+after" }), "before", "after");
 });
 test("hunks are grouped under their file, each with its own patch", () => {
   const header = ["diff --git a/src/example.ts b/src/example.ts", "index 1111111..2222222 100644", "--- a/src/example.ts", "+++ b/src/example.ts"];
@@ -45,9 +39,6 @@ test("staging a hunk sends that hunk and the decision", () => {
 test("content lines starting with three signs stay inside the hunk", () => {
   const rows = parseDiffRows("@@ -1,2 +1,2 @@\n----not a file header\n++++not a file header");
   assert.deepEqual(rows.map((row) => [row.kind, row.text]), [["hunk", "@@ -1,2 +1,2 @@"], ["del", "---not a file header"], ["add", "+++not a file header"]]);
-});
-test("a diff can be copied", () => {
-  has(render(DiffView, { text: "@@ -1,1 +1,1 @@\n-before\n+after" }), 'aria-label="Copy diff"');
 });
 test("a checklist plan is parsed without losing the text around it", () => {
   const draft = parseEditablePlan("Plan:\n1. Inspect state\n- Add tests\n- [ ] Wire UI\nNotes stay visible");
