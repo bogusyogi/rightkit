@@ -951,19 +951,28 @@ export function runRules({ repo = REPO, ...options }) {
   return runAppRules({ repo, rules: RULES, ...options });
 }
 
-/** The folders of the workspaces a build named (OD-31), or null when that is the whole repository: none named, one unknown, or one at the root. */
-export function namedFolders(names, gateToml) {
+/**
+ * The folders of the workspaces a build named (OD-31), or null for the whole repository: no name given, or a workspace at the root named.
+ * A name with a [workspace.x] entry is its dir (crates/<name> without one). A name without an entry is a unit Gate discovered:
+ * crates/<name> or packages/<name> whose manifest carries that name (`manifestName(file)` reads it). A name that is neither is an
+ * error, never "everything": a typo must not turn a named build into a whole-repository one, nor the reverse.
+ */
+export function namedFolders(names, gateToml, manifestName = () => null) {
   const ids = String(names ?? "").split(/\s+/).filter(Boolean);
   if (!ids.length) return null;
   const folders = [];
+  let root = false;
   for (const id of ids) {
     const body = gateToml.split(`[workspace.${id}]\n`)[1]?.split(/^\[/m)[0];
-    if (body === undefined) return null;
-    const dir = /^dir\s*=\s*"([^"]*)"/m.exec(body)?.[1] ?? `crates/${id}`;
-    if (dir === "." || dir === "") return null;
-    folders.push(dir.replace(/\/+$/, ""));
+    let dir = body === undefined ? null : /^dir\s*=\s*"([^"]*)"/m.exec(body)?.[1] ?? `crates/${id}`;
+    if (dir === null) {
+      dir = [[`crates/${id}`, "Cargo.toml"], [`packages/${id}`, "package.json"]].find(([folder, file]) => [id, `@rightkit/${id}`].includes(manifestName(`${folder}/${file}`)))?.[0] ?? null;
+      if (dir === null) throw new Error(`build named ${id}, which is neither a [workspace.${id}] of .gate.toml nor crates/${id} or packages/${id} with that name`);
+    }
+    if (dir === "." || dir === "") root = true;
+    else folders.push(dir.replace(/\/+$/, ""));
   }
-  return folders;
+  return root ? null : folders;
 }
 
 /** True when a failure names packages or crates and none of them is in a named folder: it stops that unit's publish, not this build. */

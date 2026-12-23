@@ -111,7 +111,13 @@ test("a build that names its workspaces is stopped by their units and by reposit
   assert.equal(namedFolders("", toml), null);
   assert.equal(namedFolders(undefined, toml), null);
   assert.equal(namedFolders("host-tools", toml), null, "a workspace at the root is the whole repository");
-  assert.equal(namedFolders("ax-go missing", toml), null, "an unknown name checks everything");
+  assert.throws(() => namedFolders("ax-go missing", toml), /build named missing, which is neither/, "an unknown name is an error, never everything");
+  const manifests = { "crates/rightkit-sys/Cargo.toml": "rightkit-sys", "packages/theme/package.json": "@rightkit/theme", "crates/renamed/Cargo.toml": "other-name" };
+  const nameOf = (file) => manifests[file] ?? null;
+  assert.deepEqual(namedFolders("rightkit-sys", toml, nameOf), ["crates/rightkit-sys"], "a crate Gate discovered, with no entry");
+  assert.deepEqual(namedFolders("ax-go rightkit-sys theme", toml, nameOf), ["ax", "crates/rightkit-sys", "packages/theme"], "discovered next to declared");
+  assert.throws(() => namedFolders("renamed", toml, nameOf), /neither/, "a folder whose manifest carries another name is not that unit");
+  assert.equal(namedFolders("rightkit-sys host-tools", toml, nameOf), null, "the root workspace beside others is the whole repository");
   assert.deepEqual(namedFolders("ax-go rightkit-qa vault-ui", toml), ["ax", "crates/rightkit-qa", "packages/vault-ui"]);
   const surface = { problem: "@rightkit/agent-ui-core: packed export surface differs from reviewed npm.@rightkit/agent-ui-core surface" };
   const recipe = { problem: "@rightkit/agent-ui-approvals: recipe file differs from reviewed inventory: ci/consumers/npm/agent-ui-approvals/package.json" };
@@ -143,4 +149,16 @@ test("the folders a build named are scanned for secrets even when no CI plan is 
   assert.equal(await scanFolders(dir, ["ax"]), 1);
   fs.writeFileSync(path.join(dir, "ax", "internal", "signing.pem"), "not a real key\n");
   await assert.rejects(scanFolders(dir, ["ax"]), /secret scan refused ax\/internal\/signing\.pem/);
+});
+
+test("a manifest's package name is read from Cargo.toml and package.json, and an absent file has none", async (t) => {
+  const { manifestName } = await import("./gate-preflight.mjs");
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "manifest-name-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "crates/a"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "crates/a/Cargo.toml"), '[package]\nedition = "2024"\nname = "rightkit-a"\n\n[dependencies]\nname = "decoy"\n');
+  fs.writeFileSync(path.join(dir, "package.json"), '{"name":"@rightkit/x"}');
+  assert.equal(manifestName(dir, "crates/a/Cargo.toml"), "rightkit-a");
+  assert.equal(manifestName(dir, "package.json"), "@rightkit/x");
+  assert.equal(manifestName(dir, "crates/missing/Cargo.toml"), null);
 });
