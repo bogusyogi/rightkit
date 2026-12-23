@@ -5,6 +5,7 @@
 //! pin a scratch tree for tests and operators.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use rightkit_fs::app_dirs::{AppDirs, AppId, Options};
 
@@ -15,6 +16,54 @@ pub const PRODUCT_DIR_NAME: &str = match option_env!("RIGHTKIT_CONTEXT_PRODUCT_D
     Some(name) => name,
     None => "rightkit-context",
 };
+
+/// Folder under the suite's `shared/tools` that holds versioned copies of the engine binaries. The
+/// host sets `RIGHTKIT_CONTEXT_SHARED_RUNTIME_DIR` when it builds; unset, no shared copy is trusted.
+pub const SHARED_RUNTIME_DIR: Option<&str> = option_env!("RIGHTKIT_CONTEXT_SHARED_RUNTIME_DIR");
+
+/// File name of the host binary that marks a Linux install directory. The host sets
+/// `RIGHTKIT_CONTEXT_ENGINE_BINARY` when it builds; unset, no directory is recognised by it.
+pub const ENGINE_BINARY: Option<&str> = option_env!("RIGHTKIT_CONTEXT_ENGINE_BINARY");
+
+pub const SKILL_LIBRARY_KIND: &str = "skill-library";
+
+static RESIDENT_WORKSPACE: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_resident_workspace(root: PathBuf) {
+    RESIDENT_WORKSPACE.get_or_init(|| root);
+}
+
+pub fn resident_workspace() -> Option<PathBuf> {
+    RESIDENT_WORKSPACE.get().cloned()
+}
+
+pub fn skill_library_root() -> Option<PathBuf> {
+    let dirs = resolve(AppId::new(
+        PRODUCT_DIR_NAME,
+        Some(rightkit_roots::SUITE_DIR_NAME),
+    ))?;
+    let vendor = dirs.local.parent()?.to_path_buf();
+    Some(
+        vendor
+            .join("shared")
+            .join("tools")
+            .join(SKILL_LIBRARY_KIND)
+            .join("current"),
+    )
+}
+
+pub(crate) fn remove_file_reporting(path: &std::path::Path, what: &str) {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => crate::lifecycle_log::emit(serde_json::json!({
+            "event": format!("{}_file_not_removed", PRODUCT_DIR_NAME.to_ascii_lowercase()),
+            "what": what,
+            "path": path,
+            "error": error.to_string(),
+        })),
+    }
+}
 
 /// Resolve the product folders from the process environment: release namespace, never the
 /// development one.

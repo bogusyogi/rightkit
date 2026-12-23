@@ -2,6 +2,8 @@
 
 ## 0.1.12
 
+- An installed binary is also one beside the engine binary on Linux or in a trusted shared runtime copy. The host names both at build time with `RIGHTKIT_CONTEXT_ENGINE_BINARY` and `RIGHTKIT_CONTEXT_SHARED_RUNTIME_DIR`.
+- `paths` carries the resident workspace and the skill library root.
 - `sensor_compile_control`, `sensor_one_shot`, `sensor_supervisor` and `wake` are public.
 - Uses `rightkit-memory-store` 0.2.6. A host names itself once at startup with `memdb::install_store_host_name`.
 
