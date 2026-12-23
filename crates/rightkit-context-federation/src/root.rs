@@ -287,8 +287,6 @@ fn _path_has_only_normal_components(path: &Path) -> bool {
 mod tests {
     use super::*;
 
-    /// `Aliased`, not `Unavailable`: a server that does not resolve would make a look at the disk
-    /// answer `Unavailable`, so this answer comes from the text alone.
     #[cfg(not(windows))]
     #[test]
     fn two_leading_slashes_are_a_local_folder_off_windows() {
@@ -298,6 +296,8 @@ mod tests {
             .is_ok());
     }
 
+    /// `Aliased`, not `Unavailable`: a server that does not resolve would make a look at the disk
+    /// answer `Unavailable`, so this answer comes from the text alone.
     #[cfg(windows)]
     #[test]
     fn a_network_or_device_path_is_refused_before_the_disk_is_asked() {
