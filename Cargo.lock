@@ -12736,7 +12736,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-gateway"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -12875,7 +12875,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-gen"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "image",
  "rightkit-app-settings",
@@ -12942,7 +12942,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-pipeline"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "image",
  "rightkit-audio",

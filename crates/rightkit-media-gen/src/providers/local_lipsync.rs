@@ -40,6 +40,7 @@ use super::{
     model_load_failed, ort_init_failure, Durations, GenRequest, Kind, ModelInfo, Output,
     PollOutcome, Provider, ProviderError, SubmitOutcome,
 };
+use crate::caller_path::{is_network_or_device, REFUSED};
 use image::{imageops, RgbImage};
 use rightkit_child_process::{run as run_captured, RunOptions};
 use rightkit_ffmpeg::h264_rule as h264;
@@ -864,6 +865,12 @@ fn render_with_encoder(req: &GenRequest, encoder: &str) -> Result<Vec<u8>, Provi
         .get("audio_path")
         .and_then(Value::as_str)
         .ok_or_else(|| bad("invalid_request", "audio_path is required"))?;
+    if [image_path, audio_path]
+        .into_iter()
+        .any(is_network_or_device)
+    {
+        return Err(bad("invalid_request", REFUSED));
+    }
     let image_path = Path::new(image_path);
     let audio_path = Path::new(audio_path);
     if !image_path.is_file() {

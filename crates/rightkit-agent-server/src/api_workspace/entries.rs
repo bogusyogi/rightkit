@@ -160,12 +160,6 @@ fn check_name(name: &str) -> Result<(), Refusal> {
 /// The path a relative workspace path names, with its parent folders resolved and its last
 /// part left as it is (a link is not followed), under the same write policy as a file save.
 fn locate(root: &Path, relative: &str) -> Result<PathBuf, Refusal> {
-    if relative.starts_with(['/', '\\']) || Path::new(relative).is_absolute() {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "use a path relative to workspaceRoot".to_string(),
-        ));
-    }
     let named = Path::new(relative.trim())
         .components()
         .any(|part| !matches!(part, Component::CurDir));
@@ -244,7 +238,7 @@ fn entry_of(root: &Path, target: &Path) -> Result<WorkspaceEntry, Refusal> {
             .filter(|_| !directory)
             .and_then(|extension| extension.to_str())
             .map(|extension| format!(".{extension}")),
-        size_bytes: (!directory).then(|| metadata.len()),
+        size_bytes: (!directory).then_some(metadata.len()),
         modified_at: modified_iso(metadata.modified().ok()),
         git_status: None,
         child_count: directory.then_some(0),
@@ -466,6 +460,31 @@ mod tests {
         create_entry(&root, "", "a", WorkspaceEntryKind::File).expect("new a");
         let back = restore_entries(&root, &[gone]);
         assert_eq!(back.err().map(|r| r.0), Some(StatusCode::CONFLICT));
+    }
+
+    #[test]
+    fn a_rooted_path_is_refused_before_the_disk_is_asked() {
+        let (_dir, root) = workspace();
+        create_entry(&root, "", "keep", WorkspaceEntryKind::File).expect("keep");
+        let inside = root.join("keep");
+        for path in [
+            r"\\server\share\a.txt",
+            r" \\server\share\a.txt",
+            r"\/server/share/a.txt",
+            "//server/share/a.txt",
+            "\t/etc/hosts",
+            inside.to_str().expect("utf-8"),
+        ] {
+            let saved = resolve_writable_within_trust_root(&root, path);
+            assert!(matches!(saved, Err(PolicyError::Forbidden(_))), "{path}");
+            let trashed = trash_entry(&root, path);
+            assert_eq!(
+                trashed.err().map(|r| r.0),
+                Some(StatusCode::FORBIDDEN),
+                "{path}"
+            );
+        }
+        assert!(inside.is_file());
     }
 
     #[test]
