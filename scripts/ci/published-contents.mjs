@@ -149,11 +149,21 @@ export function isTestModuleFile(rel, read) {
     return lines.some((line, i) => line === `mod ${m.name};` && lines[i - 1] === "#[cfg(test)]");
   });
 }
-/** Does `rel` differ between the revisions once test-only code is taken out? `read(side, rel)` gives its text at "before" or "after",
+/** A Rust file under the crate's own `tests/` folder: test code even when the package ships it. */
+export const isOwnTestFile = (rel) => /^tests\/.+\.rs$/.test(rel);
+/** Does product code pull the file in? `texts` are the crate's `src` files and `build.rs` at both revisions: one that holds `include!`,
+ * `include_str!` or `#[path` and the file's name anywhere counts, so a reference split over lines is still seen. */
+export function namedBySource(rel, texts) {
+  const name = rel.split("/").pop();
+  return texts.some((text) => /include!|include_str!|#\[path/.test(text) && text.includes(name));
+}
+/** Does `rel` differ between the revisions once test-only code is taken out? A Rust file under `tests/` never does, unless product code
+ * names it (`sources(side)` gives the texts namedBySource reads; without it such a file is judged like any other). `read(side, rel)` gives its text at "before" or "after",
  * undefined when absent. A test module's own file counts as empty at a revision that declares it so. Without `read`, every listed
  * file differs. */
-export function changedBeyondTests(rel, read) {
+export function changedBeyondTests(rel, read, sources) {
   if (!read) return true;
+  if (isOwnTestFile(rel) && sources && !namedBySource(rel, [...sources("before"), ...sources("after")])) return false;
   const at = (side) => {
     const text = read(side, rel);
     if (text === undefined) return "";
@@ -177,7 +187,7 @@ export function frozenContentProblems({ pairs, beforeRoot = "", afterRoot = "", 
     if (!isPublished(now.name, now.version)) continue;
     // Both revisions' globs: a file the old package carried and the new one drops changes the package too.
     const globs = [packageGlobs(pair.before), packageGlobs(pair.after)];
-    const files = pair.files.filter((rel) => globs.some((g) => isPackaged(rel, g)) && changedBeyondTests(rel, pair.read)).sort();
+    const files = pair.files.filter((rel) => globs.some((g) => isPackaged(rel, g)) && changedBeyondTests(rel, pair.read, pair.sources)).sort();
     if (files.length) out.push({ kind: "contents", dir, crate: now.name, version: now.version, was: was.version, files });
   }
   return out;
