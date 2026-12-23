@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `publish_download_scanned` and `SavedDownload` (feature `fs`): the save also returns the scanner's verdict, so an app can say that a file was saved but not scanned. `publish_download` is unchanged. Additive.
+
 ## 0.5.6
 
 - Add `app_dirs::user_dirs::host_home` (feature `app-dirs`): the home the host process was given (`HOME`, on Windows then `USERPROFILE`), falling back to `user_dirs::home`. `account_home` is unchanged. Additive. (rightkit#1849)
