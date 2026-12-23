@@ -24,7 +24,7 @@
 //! [`CliDelegationPolicy`]: rightkit_agents::driver_host::cli_runtime::CliDelegationPolicy
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rightkit_agent_coding_tools::{SpawnRuntimeKind, SubagentSpawnOptions};
@@ -163,11 +163,11 @@ pub async fn dispatch_cli_spawn(
     // FM-161: an explicitly requested worktree is entered before any child
     // session or vendor process is admitted. The lease owns only the checkout
     // directory; the child's branch commits remain its deliverable.
-    let entered_worktree = enter_child_worktree(&parent, &options, &child_agent_id)?;
+    let entered_worktree = enter_child_worktree(&parent, &options, &child_agent_id).await?;
     let mut child_runtime_options = match child_session_options(&parent, &options) {
         Ok(options) => options,
         Err(error) => {
-            leave_child_worktree(entered_worktree.as_ref());
+            leave_child_worktree(entered_worktree).await;
             return Err(error);
         }
     };
@@ -194,7 +194,7 @@ pub async fn dispatch_cli_spawn(
     {
         Ok(prepared) => prepared,
         Err(error) => {
-            leave_child_worktree(entered_worktree.as_ref());
+            leave_child_worktree(entered_worktree).await;
             return Err(error);
         }
     };
@@ -218,7 +218,7 @@ pub async fn dispatch_cli_spawn(
         None => {
             cleanup_child_runtime(&state, &binding_id, &prepared.lease_id).await;
             crate::api::lock_recover(&state.sessions, "sessions").remove(&child_session_id);
-            leave_child_worktree(entered_worktree.as_ref());
+            leave_child_worktree(entered_worktree).await;
             return Err("cli launch contexts: unavailable".to_string());
         }
     };
@@ -230,7 +230,7 @@ pub async fn dispatch_cli_spawn(
     ) {
         cleanup_child_runtime(&state, &binding_id, &prepared.lease_id).await;
         crate::api::lock_recover(&state.sessions, "sessions").remove(&child_session_id);
-        leave_child_worktree(entered_worktree.as_ref());
+        leave_child_worktree(entered_worktree).await;
         return Err(format!("runtime: {error}"));
     }
 
@@ -285,7 +285,7 @@ pub async fn dispatch_cli_spawn(
                 }
                 cleanup_child_runtime(&state, &binding_id, &prepared.lease_id).await;
             }
-            let worktree_note = leave_child_worktree(entered_worktree.as_ref());
+            let worktree_note = leave_child_worktree(entered_worktree).await;
             let mut answer = json!({
                 "agentId": outcome.child_agent_id,
                 "provider": outcome.result.provider_id,
@@ -306,8 +306,11 @@ pub async fn dispatch_cli_spawn(
             }
             cleanup_child_runtime(&state, &binding_id, &prepared.lease_id).await;
             crate::api::lock_recover(&state.sessions, "sessions").remove(&child_session_id);
-            leave_child_worktree(entered_worktree.as_ref());
-            Err(format!("{rejection}"))
+            // The child may have worked before it failed.
+            Err(match leave_child_worktree(entered_worktree).await {
+                Some(note) => format!("{rejection}. {note}"),
+                None => format!("{rejection}"),
+            })
         }
     }
 }
@@ -319,10 +322,30 @@ struct EnteredChildWorktree {
     key: PathBuf,
 }
 
-/// The checkouts CLI children work in now. Children that name one branch share its checkout, so
-/// the last to leave removes it, and only when a child whose spawn made it asked for that. A child
-/// that is dropped without leaving keeps its checkout on disk.
-static CHILD_CHECKOUTS: Mutex<BTreeMap<PathBuf, ChildCheckout>> = Mutex::new(BTreeMap::new());
+/// The checkouts CLI children work in now, by repository. Children that name one branch share its
+/// checkout, so the last to leave removes it, and only when a child whose spawn made it asked for
+/// that. A child that is dropped without leaving keeps its checkout on disk.
+static CHILD_CHECKOUTS: Mutex<BTreeMap<PathBuf, Arc<tokio::sync::Mutex<ChildCheckouts>>>> =
+    Mutex::new(BTreeMap::new());
+
+type ChildCheckouts = BTreeMap<PathBuf, ChildCheckout>;
+
+/// The turn to change the checkouts of one repository. Held while git runs, so a checkout is not
+/// removed as another child enters it; a git that hangs costs the children of its own repository
+/// their turn and nobody else's.
+async fn child_checkouts(
+    repo_root: &Path,
+) -> Result<tokio::sync::OwnedMutexGuard<ChildCheckouts>, String> {
+    let of_repository = Arc::clone(
+        crate::api::lock_recover(&CHILD_CHECKOUTS, "child checkouts")
+            .entry(repo_root.to_path_buf())
+            .or_default(),
+    );
+    let turn = std::time::Duration::from_secs(60);
+    tokio::time::timeout(turn, of_repository.lock_owned())
+        .await
+        .map_err(|_| "git is still busy with another sub-agent's worktree".to_string())
+}
 
 #[derive(Default)]
 struct ChildCheckout {
@@ -330,7 +353,7 @@ struct ChildCheckout {
     cleanup: bool,
 }
 
-fn enter_child_worktree(
+async fn enter_child_worktree(
     parent: &crate::api::LiveSession,
     options: &SubagentSpawnOptions,
     child_agent_id: &str,
@@ -352,32 +375,66 @@ fn enter_child_worktree(
         base_ref: None,
         path: requested.path.as_deref().map(PathBuf::from),
     };
-    // Held while git runs, so a checkout is not removed as another child enters it.
-    let mut checkouts = crate::api::lock_recover(&CHILD_CHECKOUTS, "child checkouts");
-    let entered = enter_worktree(&request, &SystemGitWorktreeExecutor)
+    let cleanup = requested.cleanup;
+    let mut checkouts = child_checkouts(&repo_root)
+        .await
         .map_err(|error| format!("worktree enter rejected: {error}"))?;
-    let path = repo_root.join(entered.worktree_path);
-    let key = path.canonicalize().unwrap_or_else(|_| path.clone());
-    let checkout = checkouts.entry(key.clone()).or_default();
-    checkout.children += 1;
-    // A checkout that was already there is the user's, or was kept for them.
-    checkout.cleanup |= requested.cleanup && entered.created;
-    Ok(Some(EnteredChildWorktree {
-        repo_root,
-        path,
-        key,
-    }))
+    tokio::task::spawn_blocking(move || {
+        let entered = enter_worktree(&request, &SystemGitWorktreeExecutor)
+            .map_err(|error| format!("worktree enter rejected: {error}"))?;
+        let path = repo_root.join(entered.worktree_path);
+        let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let checkout = checkouts.entry(key.clone()).or_default();
+        checkout.children += 1;
+        // A checkout that was already there is the user's, or was kept for them.
+        checkout.cleanup |= cleanup && entered.created;
+        Ok(Some(EnteredChildWorktree {
+            repo_root,
+            path,
+            key,
+        }))
+    })
+    .await
+    .map_err(|error| format!("worktree enter failed: {error}"))?
 }
 
 /// Ends a child's use of its checkout. Returns the note for the parent when the checkout was to be
 /// removed and was not.
-fn leave_child_worktree(worktree: Option<&EnteredChildWorktree>) -> Option<String> {
+async fn leave_child_worktree(worktree: Option<EnteredChildWorktree>) -> Option<String> {
     let worktree = worktree?;
-    let mut checkouts = crate::api::lock_recover(&CHILD_CHECKOUTS, "child checkouts");
-    let checkout = checkouts.get_mut(&worktree.key)?;
+    let path = worktree.path.clone();
+    let left = match child_checkouts(&worktree.repo_root).await {
+        Ok(mut checkouts) => {
+            tokio::task::spawn_blocking(move || leave_checkout(&mut checkouts, &worktree))
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()))
+        }
+        Err(error) => Err(error),
+    };
+    let reason = match left {
+        Ok(None) => return None,
+        Ok(Some(reason)) => reason,
+        Err(error) => format!("git could not check or remove it ({error})"),
+    };
+    tracing::warn!(path = %path.display(), %reason, "worktree kept after CLI child");
+    Some(crate::api::worktree_kept_note(
+        &path.to_string_lossy(),
+        &reason,
+    ))
+}
+
+/// Counts one child out of its checkout and lets the last one remove it. Returns why a checkout
+/// that was to be removed is still there.
+fn leave_checkout(
+    checkouts: &mut ChildCheckouts,
+    worktree: &EnteredChildWorktree,
+) -> Result<Option<String>, String> {
+    let Some(checkout) = checkouts.get_mut(&worktree.key) else {
+        return Ok(None);
+    };
     checkout.children -= 1;
     if checkout.children > 0 {
-        return None;
+        return Ok(None);
     }
     let cleanup = checkout.cleanup;
     checkouts.remove(&worktree.key);
@@ -386,17 +443,11 @@ fn leave_child_worktree(worktree: Option<&EnteredChildWorktree>) -> Option<Strin
         &worktree.path,
         cleanup,
         &SystemGitWorktreeExecutor,
-    );
-    let reason = match exit {
-        Ok(WorktreeExit::Kept { reason }) if cleanup => reason,
-        Ok(_) => return None,
-        Err(error) => format!("git could not check or remove it ({error})"),
-    };
-    tracing::warn!(path = %worktree.path.display(), %reason, "worktree kept after CLI child");
-    Some(crate::api::worktree_kept_note(
-        &worktree.path.to_string_lossy(),
-        &reason,
-    ))
+    )?;
+    Ok(match exit {
+        WorktreeExit::Kept { reason } if cleanup => Some(reason),
+        _ => None,
+    })
 }
 
 struct PreparedChildRuntime {
