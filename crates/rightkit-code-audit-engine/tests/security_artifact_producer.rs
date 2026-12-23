@@ -7,10 +7,12 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+#[cfg(unix)]
+use rightkit_code_audit_engine::native_providers::security::producer::SandboxPolicy;
 use rightkit_code_audit_engine::{
     native_providers::security::{
         adapter::SecurityProviderExecutor,
-        producer::{lockfile_inventory, ArtifactProducer, SandboxPolicy},
+        producer::{lockfile_inventory, ArtifactProducer},
     },
     AuditProvider, FilesystemInventorySource, InventoryEnvelope, InventorySource, ProviderExecutor,
 };

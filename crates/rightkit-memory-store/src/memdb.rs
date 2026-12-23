@@ -2525,12 +2525,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create the store folder");
         let path = dir.join("cortex.db");
-        let mut conn = open_store(&path).expect("open a new store");
+        let conn = open_store(&path).expect("open a new store");
         let options = MigrateOptions {
             backup: false,
             ..MigrateOptions::default()
         };
-        rightkit_db::migrate(&mut conn, Some(&path), &MIGRATIONS[..1], &options)
+        rightkit_db::migrate(&conn, Some(&path), &MIGRATIONS[..1], &options)
             .map(|_| ())
             .expect("write schema 1");
         conn.execute(

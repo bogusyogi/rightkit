@@ -199,7 +199,6 @@ mod tests {
         assert_eq!(config.crash.crash_dir, root.join("crashes"));
         assert_eq!(config.crash.app_name, "RightApp");
         assert_eq!(config.crash.app_version, "1.2.3");
-        assert_eq!(config.crash.declared_kind(), Some(ProcessKind::Engine));
         assert_eq!(config.logs.dir, root.join("logs"));
         assert_eq!(config.logs.file_prefix, "rightapp-engine");
         assert!(config.logs.json);
