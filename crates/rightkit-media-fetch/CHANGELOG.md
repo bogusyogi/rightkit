@@ -2,6 +2,7 @@
 
 ## 0.3.0 (unpublished)
 
+- yt-dlp ends with the process that started it, also when that process is killed or quits without cleaning up (macOS and Linux; Windows already did).
 - **Breaking:** the host supplies the sentences the user reads (`text::FetchText`). `ExtractionError::{unsupported, needs_auth}`, `images_unsupported`, `reject_images_for_media`, `carousel_text_gate`, `carousel_err`, `auth_required_error`, `social_error` and `protocol::validate_media_spec` take it, `BatchContext` holds it in place of `product`, and `publish_staged_media` takes the sentence for a file in use. `ScrapeErr` has a new variant, `Unavailable`; `ListErr` has `NotAProfile` and `Unavailable`, `PlaylistErr` has `NotAPlaylist`.
 
 ## 0.2.1

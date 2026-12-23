@@ -350,6 +350,7 @@ pub fn compatibility_copy(
     }
     let log = fs::File::create(&scratch.log).map_err(|e| PlaybackError::Cache(e.to_string()))?;
     let mut command = OwnedCommand::new(ffmpeg.as_os_str());
+    command.kill_on_parent_exit(true);
     command
         .command_mut()
         .args(compatibility_args(&path, &scratch.file, kind))

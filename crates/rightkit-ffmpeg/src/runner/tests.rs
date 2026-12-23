@@ -698,3 +698,46 @@ fn a_relative_program_path_is_pinned_before_the_directory_changes() {
     let out = run_capture_with(&bin, &FfmpegCommand::base("error"), opts).unwrap();
     assert!(out.status.success(), "decoy in cwd must not be executed");
 }
+
+/// The process that runs FFmpeg is killed, so it cleans nothing up: its FFmpeg goes with it. This
+/// test binary runs itself again as that process, once per runner.
+#[test]
+fn a_killed_process_takes_its_ffmpeg_with_it() {
+    const RUNNER: &str = "RIGHTKIT_FFMPEG_KILLED_RUNNER";
+    const DIR: &str = "RIGHTKIT_FFMPEG_KILLED_DIR";
+    let long = Duration::from_secs(60);
+    if let (Ok(runner), Some(dir)) = (std::env::var(RUNNER), std::env::var_os(DIR)) {
+        let bin = fake_ffmpeg(
+            Path::new(&dir),
+            "echo $$ > \"$(dirname \"$0\")/ffmpeg.pid\"\nexec sleep 60",
+        );
+        let (cmd, token) = (FfmpegCommand::base("error"), CancellationToken::new());
+        if runner == "progress" {
+            let _ = run_with_progress(&bin, &cmd, policy_opts(long, &token));
+        } else {
+            let _ = run_capture(&bin, &cmd, long, &token);
+        }
+        return;
+    }
+    for runner in ["progress", "capture"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut process = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "runner::tests::a_killed_process_takes_its_ffmpeg_with_it",
+            ])
+            .env(RUNNER, runner)
+            .env(DIR, dir.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let ffmpeg = read_pid_file(&dir.path().join("ffmpeg.pid"));
+        // The tie is armed a few milliseconds after the start.
+        thread::sleep(Duration::from_millis(500));
+        assert!(process_running(ffmpeg), "{runner}: it ended by itself");
+        process.kill().unwrap();
+        process.wait().unwrap();
+        assert_dies_soon(ffmpeg, runner);
+    }
+}

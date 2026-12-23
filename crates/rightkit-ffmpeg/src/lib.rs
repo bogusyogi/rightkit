@@ -1114,6 +1114,7 @@ pub(crate) fn run_version_probe(
     timeout: Duration,
 ) -> Result<(bool, String), MediaError> {
     let mut command = OwnedCommand::new(program);
+    command.kill_on_parent_exit(true);
     command
         .command_mut()
         .args(args)
@@ -1283,6 +1284,7 @@ fn run_owned_process(
         return Err(MediaError::CancelledBeforeSpawn);
     }
     let mut command = OwnedCommand::new(program.as_os_str());
+    command.kill_on_parent_exit(true);
     command
         .command_mut()
         .args(args)

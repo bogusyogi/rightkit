@@ -2,6 +2,7 @@
 
 ## 0.3.6
 
+- FFmpeg started by `run_with_progress`, `run_with_stdin`, `run_capture`, `run_checked`, `run_ffmpeg` and the version probes ends with the process that started it, also when that process is killed or quits without cleaning up (macOS and Linux; Windows already did). `spawn_streaming*` is unchanged: its caller owns the child.
 - Additive: the Windows x64 `ffmpeg-7.1.5-export-ass-zimg-windows-x64` catalog row carries an `archive` (`ffmpeg.exe`), so an app can stage it through the sidecar `sources` route.
 
 ## 0.3.5
