@@ -217,3 +217,132 @@ pub fn open_settings_uri_with(opener: &dyn ExternalOpener, uri: &str) -> Result<
     let uri = validate_settings_uri(uri)?;
     opener.open(uri).map_err(ShellError::Other)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<String>>);
+
+    impl ExternalOpener for Recorder {
+        fn open(&self, target: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(target.to_owned());
+            Ok(())
+        }
+    }
+
+    const ALL: [SettingsPane; 5] = [
+        SettingsPane::Microphone,
+        SettingsPane::Camera,
+        SettingsPane::Accessibility,
+        SettingsPane::Files,
+        SettingsPane::DefaultApps,
+    ];
+
+    #[test]
+    fn every_windows_pane_is_a_valid_plain_settings_uri() {
+        for pane in ALL {
+            let uri = settings_uri(pane, Os::Windows).unwrap();
+            assert_eq!(validate_settings_uri(&uri).unwrap(), uri, "{pane:?}");
+        }
+    }
+
+    #[test]
+    fn other_hosts_have_no_panes() {
+        for pane in ALL {
+            assert_eq!(settings_uri(pane, Os::Other), None);
+        }
+        let recorder = Recorder::default();
+        assert!(matches!(
+            open_pane_with(&recorder, SettingsPane::Camera, Os::Other),
+            Err(ShellError::Unsupported(_))
+        ));
+        assert!(recorder.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_plain_settings_pages_validate() {
+        for ok in [
+            DEFAULT_APPS,
+            "ms-settings:network-wifi",
+            "MS-SETTINGS:privacy-microphone",
+            "ms-settings:notifications:quiethours",
+            "  ms-settings:defaultapps  ",
+            "ms-settings:defaultapps?registeredAppUser=My%20App",
+        ] {
+            assert!(validate_settings_uri(ok).is_ok(), "{ok:?}");
+        }
+        for bad in [
+            "",
+            "ms-settings:",
+            "ms-settings:?x=1",
+            "ms-settings:defaultapps?x=1",
+            "ms-settings:defaultapps?registeredAppUser=",
+            "ms-settings:defaultapps?registeredAppUser=a&b=c",
+            "ms-settings:defaultapps?registeredAppUser=a b",
+            "ms-settings:a b",
+            "ms-settings:a&calc",
+            "ms-settings:a\"b",
+            "ms-settings:a/../b",
+            "ms-settings::a",
+            "ms-settings:a:",
+            "ms-settings:a::b",
+            "ms-settings",
+            "https://example.com",
+            "file:///C:/Windows/System32/calc.exe",
+            "calc.exe",
+            "ms-settingsx:defaultapps",
+            "ms-settin\u{e9}:a",
+        ] {
+            assert!(validate_settings_uri(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_per_app_page_encodes_a_validated_name() {
+        assert_eq!(
+            default_apps_uri_for("My App (Beta)").unwrap(),
+            "ms-settings:defaultapps?registeredAppUser=My%20App%20%28Beta%29"
+        );
+        assert_eq!(
+            default_apps_uri_for(" ViewRight ").unwrap(),
+            "ms-settings:defaultapps?registeredAppUser=ViewRight"
+        );
+        let long = "x".repeat(65);
+        for bad in [
+            "",
+            "   ",
+            "a&b",
+            "a=b",
+            "a/b",
+            "a\"b",
+            "é",
+            "a\nb",
+            long.as_str(),
+        ] {
+            assert!(default_apps_uri_for(bad).is_err(), "{bad:?}");
+        }
+        let uri = default_apps_uri_for("My App (Beta)").unwrap();
+        assert!(validate_settings_uri(&uri).is_ok());
+    }
+
+    #[test]
+    fn the_settings_uri_opener_receives_only_validated_uris() {
+        let recorder = Recorder::default();
+        open_settings_uri_with(&recorder, " ms-settings:defaultapps ").unwrap();
+        assert!(open_settings_uri_with(&recorder, "ms-settings:a&calc").is_err());
+        assert!(open_settings_uri_with(&recorder, "https://example.com").is_err());
+        assert_eq!(*recorder.0.lock().unwrap(), ["ms-settings:defaultapps"]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn explorer_launch_is_windows_only() {
+        assert!(matches!(
+            open_settings_uri(DEFAULT_APPS),
+            Err(ShellError::Unsupported(_))
+        ));
+    }
+}

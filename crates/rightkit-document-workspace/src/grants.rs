@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::path_text::read_text;
+
 /// Path grants as the host's broker exposes them. Every error is the broker's user-facing
 /// message; the workspace maps it with [`crate::broker_error`].
 pub trait PathGrants {
@@ -33,11 +35,27 @@ pub trait PathGrants {
     fn grant_stream_token(&self, display: &str) -> Result<String, String>;
     /// Revoke a previously granted path.
     fn revoke_path(&self, display: &str) -> Result<(), String>;
+    /// Whether `path`, by its text alone, is a granted file or a folder at or above one. It is
+    /// asked about network paths before anything looks at them, so it must not touch the disk (no
+    /// canonicalize, no metadata): either would contact the server the check is there to protect
+    /// against. Compare whole components, treat both slashes and the `\\?\UNC\` form as one
+    /// spelling, and answer `false` for a path that names no server.
+    fn granted_at_or_above_by_text(&self, path: &str) -> bool;
+}
+
+/// Refuse, by text alone, a network path that nothing granted lies at or below: canonicalizing it
+/// would already contact its server.
+pub(crate) fn require_granted_by_text(path: &str, grants: &dyn PathGrants) -> Result<(), String> {
+    if read_text(path).0 && !grants.granted_at_or_above_by_text(path) {
+        return Err("path is not authorized; open it through the app first".into());
+    }
+    Ok(())
 }
 
 /// Authorize an existing file for reading: canonicalize it, require a live grant, and answer its
-/// display path.
+/// display path. A network path that was not granted is refused before the disk is asked.
 pub fn authorize_existing_for_read(path: &str, grants: &dyn PathGrants) -> Result<String, String> {
+    require_granted_by_text(path, grants)?;
     let normalized = grants.normalize_existing_file(path)?;
     grants.require_granted_normalized(&normalized, "path")?;
     Ok(grants.path_to_string(&normalized))
@@ -99,6 +117,10 @@ pub(crate) mod testing {
         fn revoke_path(&self, display: &str) -> Result<(), String> {
             self.granted.lock().unwrap().remove(Path::new(display));
             Ok(())
+        }
+        fn granted_at_or_above_by_text(&self, path: &str) -> bool {
+            let granted = self.granted.lock().unwrap();
+            granted.iter().any(|file| file.starts_with(path))
         }
     }
 }

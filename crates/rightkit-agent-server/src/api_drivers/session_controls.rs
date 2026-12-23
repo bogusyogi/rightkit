@@ -154,7 +154,7 @@ pub(crate) async fn set_session_model(
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SessionModelRequest>,
-) -> axum::response::Result<Json<Value>> {
+) -> Result<Json<Value>, Refused> {
     owned_claude_binding(&state, &session_id, &headers, &body.binding_id).await?;
     let request_id = next_request_id("set-model");
     let frame = set_model_frame(&request_id, body.model.as_deref())
@@ -174,7 +174,7 @@ pub(crate) async fn query_session(
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SessionQueryRequest>,
-) -> axum::response::Result<Json<Value>> {
+) -> Result<Json<Value>, Refused> {
     owned_claude_binding(&state, &session_id, &headers, &body.binding_id).await?;
     let query = match body.query {
         SessionQueryKind::Initialize => {

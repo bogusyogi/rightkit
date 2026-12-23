@@ -7,14 +7,38 @@ use super::outcome::Profile;
 use rightkit_agent_gateway::registry as core;
 use rightkit_db::rusqlite::Connection;
 
-pub use core::{
-    hash_key, invisible_or_control, revoke, set_scopes as set_accounts, GrantMigration,
-};
+pub use core::{hash_key, invisible_or_control, revoke, GrantMigration};
 
 /// An agent as the gate sees it; `scopes` are its allowed account ids.
 pub type Agent = core::Agent<Profile>;
 /// Result of presenting a key.
 pub type Verified = core::Verified<Profile>;
+
+/// Refuse an account the app does not have. A grant holds any text, and one for an address that is
+/// connected later would open that mailbox to the agent without a question.
+pub(crate) fn require_account(conn: &Connection, account: &str) -> Result<(), String> {
+    let known: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ?1)",
+            [account],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("accounts: {e}"))?;
+    if known {
+        Ok(())
+    } else {
+        Err("Choose an account that is connected to this app.".into())
+    }
+}
+
+/// Replace the accounts an agent may use. An account it does not already have must exist.
+pub fn set_accounts(conn: &Connection, id: &str, accounts: &[String]) -> Result<(), String> {
+    let held = get_agent(conn, id)?.map(|a| a.scopes).unwrap_or_default();
+    for account in accounts.iter().filter(|a| !held.contains(a)) {
+        require_account(conn, account)?;
+    }
+    core::set_scopes(conn, id, accounts)
+}
 
 /// Create a read-only agent with no accounts: its id and its pairing key, shown once.
 pub fn create_agent(conn: &Connection, name: &str) -> Result<(String, String), String> {

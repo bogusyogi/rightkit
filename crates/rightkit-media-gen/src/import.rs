@@ -228,7 +228,7 @@ struct Source {
 /// Validate the source file: absolute, a regular non-symlink file outside the library and the
 /// local-image gallery, non-empty, and a media type the probe reads.
 fn inspect(ctx: &Context, raw: &str) -> GenResult<Source> {
-    let path = PathBuf::from(raw);
+    let path = crate::caller_path::caller_path(raw)?;
     if !path.is_absolute() {
         return Err(invalid("invalid_request", "path must be absolute"));
     }

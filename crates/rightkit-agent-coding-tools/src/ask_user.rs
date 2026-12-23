@@ -180,3 +180,102 @@ fn render_answers(questions: &[Value], answers: &Value) -> String {
     }
     out.join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::UserQuestioner;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use tempfile::tempdir;
+
+    fn ctx(root: &std::path::Path) -> ToolContext {
+        ToolContext::new("s1", root, PermissionMode::Bypass, WorkspaceTrust::Trusted)
+    }
+
+    struct StubQuestioner(Value);
+    impl UserQuestioner for StubQuestioner {
+        fn ask(
+            &self,
+            _questions: Value,
+        ) -> Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send>> {
+            let v = self.0.clone();
+            Box::pin(async move { Ok(v) })
+        }
+    }
+
+    fn one_question() -> Value {
+        json!({"questions": [{
+            "question": "Which database?",
+            "header": "Database",
+            "options": [
+                {"label": "Postgres", "description": "Relational"},
+                {"label": "SQLite", "description": "Embedded"}
+            ]
+        }]})
+    }
+
+    /// #161: Esc declines the question only. The tool result is a normal
+    /// (non-error) answer telling the model to continue, so the turn goes on.
+    #[tokio::test]
+    async fn declined_question_is_a_non_error_result_and_the_turn_continues() {
+        let dir = tempdir().unwrap();
+        let c = ctx(dir.path())
+            .with_questioner(Arc::new(StubQuestioner(json!({ "__declined": true }))));
+
+        let r = AskUserTool.execute(one_question(), &c).await;
+
+        assert!(
+            !r.is_error,
+            "a declined question must not fail the tool call: {}",
+            r.content
+        );
+        assert!(r.content.contains("declined"), "{}", r.content);
+        assert!(
+            r.content.contains("Proceed with a sensible default"),
+            "{}",
+            r.content
+        );
+    }
+
+    #[tokio::test]
+    async fn no_questioner_fails_clearly() {
+        let dir = tempdir().unwrap();
+        let r = AskUserTool.execute(one_question(), &ctx(dir.path())).await;
+        assert!(r.is_error);
+        assert!(r.content.contains("headless"));
+    }
+
+    #[tokio::test]
+    async fn returns_rendered_answer() {
+        let dir = tempdir().unwrap();
+        // Answers are keyed by question index, never by header (R40).
+        let c = ctx(dir.path()).with_questioner(Arc::new(StubQuestioner(json!({"0": "Postgres"}))));
+        let r = AskUserTool.execute(one_question(), &c).await;
+        assert!(!r.is_error, "{}", r.content);
+        assert!(r.content.contains("Database: Postgres"));
+    }
+
+    #[tokio::test]
+    async fn rejects_too_few_options() {
+        let dir = tempdir().unwrap();
+        let r = AskUserTool
+            .execute(
+                json!({"questions": [{"question": "Q?", "header": "H", "options": [{"label": "only"}]}]}),
+                &ctx(dir.path()),
+            )
+            .await;
+        assert!(r.is_error);
+        assert!(r.content.contains("2-4"));
+    }
+
+    #[tokio::test]
+    async fn rejects_empty_questions() {
+        let dir = tempdir().unwrap();
+        let r = AskUserTool
+            .execute(json!({"questions": []}), &ctx(dir.path()))
+            .await;
+        assert!(r.is_error);
+    }
+}

@@ -64,3 +64,27 @@ impl Abi {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_triples_round_trip() {
+        for abi in SUPPORTED_ABIS {
+            assert_eq!(Abi::from_android_name(abi.android_name()), Some(abi));
+            assert_eq!(Abi::from_rust_triple(abi.rust_triple()), Some(abi));
+        }
+        assert_eq!(Abi::Arm64V8a.rust_triple(), "aarch64-linux-android");
+        assert_eq!(Abi::X86_64.android_name(), "x86_64");
+        assert_eq!(Abi::from_android_name("armeabi-v7a"), None);
+        assert_eq!(Abi::from_rust_triple("i686-linux-android"), None);
+    }
+
+    #[test]
+    fn there_is_no_current_abi_off_android() {
+        if !cfg!(target_os = "android") {
+            assert_eq!(Abi::current(), None);
+        }
+    }
+}

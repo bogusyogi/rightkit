@@ -638,3 +638,92 @@ pub fn parse_pre_push(bytes: &[u8]) -> Result<Vec<PushUpdate>, String> {
     }
     Ok(updates)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn git_operations_share_absolute_budget_without_renewing_per_blob() {
+        let start = Instant::now();
+        let end = start + Duration::from_secs(1);
+        assert_eq!(command_deadline(Some(end), start).unwrap(), end);
+        assert_eq!(
+            command_deadline(Some(end), start + Duration::from_millis(900)).unwrap(),
+            end
+        );
+        assert!(command_deadline(Some(end), end).is_err());
+        assert!(command_deadline(Some(end), end + Duration::from_secs(1)).is_err());
+        assert_eq!(command_deadline(None, start).unwrap(), start + GIT_TIMEOUT);
+        assert_eq!(
+            command_deadline(Some(start + GIT_TIMEOUT * 2), start).unwrap(),
+            start + GIT_TIMEOUT
+        );
+    }
+    #[test]
+    fn expired_open_is_rejected_before_paths_or_git_can_be_accessed() {
+        let expired = Instant::now() - Duration::from_secs(1);
+        let result = GitRepository::open_with_binary_before(
+            Path::new("/nonexistent-legion-deadline-repository"),
+            Path::new("/nonexistent-legion-deadline-git"),
+            expired,
+        );
+        assert!(
+            matches!(result, Err(error) if error.contains("shared authorization deadline exhausted"))
+        );
+    }
+    #[test]
+    fn canonical_paths_and_definitions() {
+        for p in [
+            "", "/x", "x/", ".", "a/../b", "a/.git/b", "C:/x", "a\\b", "a\tb",
+        ] {
+            assert!(
+                canonical_selectors(&[Selector::Path(p.into())]).is_err(),
+                "{p:?}"
+            );
+        }
+        let a = Selector::Path("a b".into());
+        assert_eq!(
+            definition_digest(&[a.clone(), a.clone()]).unwrap(),
+            definition_digest(std::slice::from_ref(&a)).unwrap()
+        );
+        assert_ne!(
+            definition_digest(&[a]).unwrap(),
+            definition_digest(&[Selector::Tree("a b".into())]).unwrap()
+        );
+        assert!(!Selector::Tree("dir".into()).selects("directory/a"));
+    }
+    #[test]
+    fn records_preserve_spaces_and_rename_paths() {
+        let oid = "1".repeat(40);
+        let entries = parse_listing(format!("100644 blob {oid}\told name\0").as_bytes()).unwrap();
+        assert!(entries.contains_key("old name"));
+        assert!(!entries.contains_key("new name"));
+        assert!(parse_listing(b"100644 blob bad\tx\0").is_err());
+        for (mode, kind) in [("120000", "blob"), ("160000", "commit")] {
+            let entries = parse_listing(format!("{mode} {kind} {oid}\tlink\0").as_bytes()).unwrap();
+            assert!(
+                validate_entry("link", &entries["link"], &[Selector::Path("link".into())]).is_err()
+            );
+        }
+        assert!(parse_listing(&[255, 0]).is_err());
+    }
+    #[test]
+    fn streams_fail_closed_at_cap() {
+        let deadline = Instant::now() + GIT_TIMEOUT;
+        assert_eq!(
+            receive(
+                bounded_reader(std::io::Cursor::new(b"abc"), 3),
+                deadline,
+                "test"
+            )
+            .unwrap(),
+            b"abc"
+        );
+        assert!(receive(
+            bounded_reader(std::io::Cursor::new(b"abcd"), 3),
+            deadline,
+            "test"
+        )
+        .is_err());
+    }
+}
