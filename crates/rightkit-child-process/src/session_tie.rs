@@ -326,7 +326,7 @@ fn list_descriptors(buffers: &mut Buffers) -> Option<usize> {
         return None;
     }
     // `ids` is far longer than the entries `bytes` can hold, so none is left out.
-    let entries = buffers.bytes[..written].chunks_exact(ENTRY);
+    let (entries, _) = buffers.bytes[..written].as_chunks::<ENTRY>();
     let count = entries.len();
     for (id, entry) in buffers.ids.iter_mut().zip(entries) {
         *id = libc::c_int::from_ne_bytes([entry[0], entry[1], entry[2], entry[3]]);
