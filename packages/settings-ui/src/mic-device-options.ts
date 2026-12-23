@@ -141,3 +141,15 @@ export function unavailableMicName<D extends MicDeviceLike>(
   if (!value || selection.usesSystemDefault || selection.selected) return null;
   return selection.saved?.name ?? savedFallback;
 }
+
+/** The capture host's note on which device the system default resolves to. */
+export type MicDefaultUse = "system_default" | "default_headset_replaced";
+
+/** The microphone used in place of a Bluetooth headset while the system default is selected, else undefined. */
+export function headsetReplacement<D extends MicDeviceLike & { used_for_default?: MicDefaultUse }>(
+  devices: readonly D[],
+  saved: string | undefined,
+): string | undefined {
+  if (!resolveMicSelection(devices, saved).usesSystemDefault) return undefined;
+  return devices.find((device) => device.used_for_default === "default_headset_replaced")?.name;
+}

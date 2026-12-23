@@ -2,6 +2,7 @@
 
 ## 0.8.23
 
+- Additive, moved from a host, not compiled: `command_policy` (default-deny command table checked against the calling window), `daemon_license`, `host::license_client_setup`, `host::setup_flag`, `main_reveal`, `startup_log` and `url_queue`.
 - Additive. `launch_handoff::SplashTokens::{show, dismiss}`: the reserve-and-settle protocol around a native splash call, moved from an app. Not compiled.
 - Security: `search_workspace_mentions`, `get_git_branches` and `switch_git_branch` refuse a page's folder on another computer by its text, before the disk and git, unless it is, or lies below, a folder the user opened. Local folders work as before (bogusyogi/coderight#567).
 - Fix: with DOM hardening on, the platform global (`window.__RIGHTKIT_PLATFORM__`) and the macOS title-bar double-click script reach the page, and the macOS lifecycle profile keeps its platform global. Tauri keeps one script per plugin, so each one set replaced the one before. The scripts are joined now: the hardening first, each with an error guard of its own. Windows: with hardening off or in the lifecycle profile, the platform global is set in the top frame only.

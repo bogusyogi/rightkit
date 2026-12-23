@@ -1222,7 +1222,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "fc0e5c2e662c7e76a9c0adfe76b04a29217e296da4522ed78cc020ee69f2f362",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "a846f88bb80ce740a39a787a39be8a9fc372a29244015089ae53d26bc87e59c7",
-        "ci/consumers/npm/agent-ui-core/entries.mjs": "064a7a20c730967fb53ae39fd753dc71817f9bfcdaa3ca0acc2ba9fd13ce1e68",
+        "ci/consumers/npm/agent-ui-core/entries.mjs": "e722f35a8b09db2e98f72767b85c88092e10758a4639689198013e4e9f323499",
         "ci/consumers/npm/agent-ui-core/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-core/package.json": "5f2fb0e4aa7f0208d2f3eefcacf6bcd076991698e73a8c17b63462f03599b129",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1434,7 +1434,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-settings/README.md": "26aa80301a672100c3fa9ba405aafc075ef29900b7202f8099e87c5aa0a2a9c4",
         "ci/consumers/npm/agent-ui-settings/consumer.mjs": "17acb8c44538e8e92a0bcf8c29c53cfc2156158d8658dd27b6ed5e05c7fe7f81",
-        "ci/consumers/npm/agent-ui-settings/entries.mjs": "92ebd03f1308679cc39f6f4951f2dd116831668775b0c6a807f6ff333f98fcfc",
+        "ci/consumers/npm/agent-ui-settings/entries.mjs": "77c3b98ea3f9c7ec7282ab47e66f19cd24da8658a9be8db88f562daaa34ccf78",
         "ci/consumers/npm/agent-ui-settings/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-settings/package.json": "c0215484ecd312f0c7251c20b9cad7b0e4b2f918de0a26e1acc5dc771f83425d",
         "ci/consumers/npm/agent-ui-settings/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",

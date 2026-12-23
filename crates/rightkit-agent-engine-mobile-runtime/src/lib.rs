@@ -17,6 +17,7 @@ pub mod android;
 pub mod audit_log;
 pub mod background_sync;
 pub mod branching;
+pub mod context_off;
 pub mod deferred_inbox;
 pub mod ffi;
 pub mod git;

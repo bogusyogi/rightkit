@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- New `withSessionTitle`, `pendingDeleteTarget` and `closeShellWindowQuietly`.
 - New subpaths `lib/accounts/accountSignIn`, `lib/hostCall`, `lib/questionPreview`, `lib/remote/telegramUserName`, `lib/storedString` and `lib/worktrees/worktreeSession`; new `splitDeeplinkUrls`, `hasSessionUsage`, `noteApprovalEvent` and `noteSessionWorking`.
 - A refused link code shows the reason the licence owner gave, not "Something went wrong.": `licenseErrorMessage` reads the cause inside a `TauriCommandError`.
 - **Security, breaking:** `saveLspConfig` takes `{ servers, allowDiscovered }`, and each server says whether the user approved it. `useLspSettings` gains `allowLspServer` and `allowDiscoveredLsp`; Save approves only the rows the user added in the form, never a row read from `lsp.json`, and an `lsp.json` that changed since it was shown is shown again instead of being overwritten. New `lib/lspSettings` with these rules (bogusyogi/coderight#567).

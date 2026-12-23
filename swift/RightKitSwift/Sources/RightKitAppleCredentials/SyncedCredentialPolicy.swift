@@ -184,6 +184,19 @@ public struct SyncedCredentialReconciler: Sendable {
         }
     }
 
+    /// Writes only the synchronized copy, and nothing at all while sync is off.
+    public func writeSynced(_ value: String, account: String) -> Result<Void, AppleCredentialError> {
+        guard isSyncEnabled else { return .success(()) }
+        return store.write(value, account: account, scope: .synced)
+    }
+
+    /// True only when sync is on and the Keychain confirms a synchronized copy.
+    public func hasSyncedCopy(_ account: String) -> Bool {
+        guard isSyncEnabled else { return false }
+        if case .success(true) = store.exists(account, scope: .synced) { return true }
+        return false
+    }
+
     /// Writes through the policy. Blank input removes the credential everywhere.
     ///
     /// With sync on, a removal records the deletion first and removes nothing if that fails, and a

@@ -14,3 +14,12 @@ export function shellWindowAction(action: WindowAction): Promise<void> {
   });
   return shell.window.do(action);
 }
+
+/** Close the native window; a missing native window (browser preview) is ignored. */
+export async function closeShellWindowQuietly(): Promise<void> {
+  try {
+    await shellWindowAction("close");
+  } catch {
+    // No native window to close.
+  }
+}

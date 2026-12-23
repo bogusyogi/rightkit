@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.11
+- Additive, moved from a host, not compiled: `host_call`, a call to the sibling daemon.
 - Additive, moved from a host. `tool_handover`: `Ownership`, `wait_while` and `last_plain_line`, for a tool only one copy may own; `tool_copies::beside_program`, the copy shipped with the program. Written, not compiled.
 
 ## 0.9.10
