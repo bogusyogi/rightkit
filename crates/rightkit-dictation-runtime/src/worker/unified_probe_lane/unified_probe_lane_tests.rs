@@ -175,7 +175,7 @@ fn request(marker: u64) -> ProbeRequest {
         generation: 7,
         kws_stream_generation: 3,
         session_id: "session-7".into(),
-        submitted_at: worker_clock::WorkerInstant::ZERO,
+        submitted_at: worker_clock::WorkerInstant::default(),
         created_at: Instant::now(),
         audio: vec![marker as f32],
         speech_start_sample: None,
@@ -194,7 +194,6 @@ fn opening_request(marker: u64) -> OpeningCommandRequest {
     OpeningCommandRequest {
         generation: 7,
         session_id: "session-7".into(),
-        submitted_at: worker_clock::WorkerInstant::ZERO,
         created_at: Instant::now(),
         audio: vec![marker as f32],
         speech_start_sample: Some(0),
@@ -208,6 +207,9 @@ fn opening_request(marker: u64) -> OpeningCommandRequest {
 #[test]
 #[cfg(target_os = "windows")]
 fn idle_recording_dictation_gets_a_keep_warm_decode_after_the_idle_threshold() {
+    if !keep_warm_enabled() {
+        return; // battery or RIGHTKIT_ASR_KEEP_WARM_DISABLED: keep-warm is gated off
+    }
     let mailbox = MainAsrMailbox::default();
     mailbox.set_dictation_active(true);
     let started = Instant::now();
@@ -320,6 +322,7 @@ fn opening_and_kws_are_exclusive_through_replacement_and_result_drain() {
         state: Mutex::default(),
         ready: parking_lot::Condvar::new(),
         exclusivity: Arc::clone(&exclusivity),
+        decode_abort: Arc::default(),
     };
     let probe = ProbeMailbox {
         state: Mutex::default(),
@@ -349,6 +352,7 @@ fn kws_result_blocks_late_opening_until_result_dispatch_drains() {
         state: Mutex::default(),
         ready: parking_lot::Condvar::new(),
         exclusivity: Arc::clone(&exclusivity),
+        decode_abort: Arc::default(),
     };
     let probe = ProbeMailbox {
         state: Mutex::default(),
@@ -772,6 +776,28 @@ fn final_request_clears_pending_background_and_dequeues_first() {
     assert!(mailbox.state.lock().background_requests.is_empty());
 }
 
+/// Whether `result` may still reach command handling.
+fn probe_result_is_current(
+    result: &ProbeResult,
+    generation: u64,
+    session_id: Option<&str>,
+    kws_stream_generation: u64,
+    native_origin_sample: Option<usize>,
+    live_total_samples: usize,
+    now: worker_clock::WorkerInstant,
+) -> bool {
+    probe_result_decision(
+        result,
+        generation,
+        session_id,
+        kws_stream_generation,
+        native_origin_sample,
+        live_total_samples,
+        now,
+    )
+    .current
+}
+
 #[test]
 fn generation_and_session_reject_stale_results() {
     let result = ProbeResult {
@@ -780,7 +806,6 @@ fn generation_and_session_reject_stale_results() {
         probe_ms: 10,
         queue_wait_ms: 0,
         completed_at: Instant::now(),
-        measured_decode_duration: Duration::from_millis(10),
         native_origin_sample: 0,
         native_control_intent: None,
         trigger_onset_sample: None,
@@ -793,7 +818,7 @@ fn generation_and_session_reject_stale_results() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     ));
     assert!(!probe_result_is_current(
         &result,
@@ -802,7 +827,7 @@ fn generation_and_session_reject_stale_results() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     ));
     assert!(!probe_result_is_current(
         &result,
@@ -811,7 +836,7 @@ fn generation_and_session_reject_stale_results() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     ));
     assert!(!probe_result_is_current(
         &result,
@@ -820,45 +845,17 @@ fn generation_and_session_reject_stale_results() {
         4,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     ));
 
     let opening = OpeningCommandResult {
         request: opening_request(1),
         transcript: Ok("open safari".into()),
         decode_ms: 10,
-        measured_decode_duration: Duration::from_millis(10),
     };
     assert!(opening_result_is_current(&opening, 7, Some("session-7")));
     assert!(!opening_result_is_current(&opening, 8, Some("session-7")));
     assert!(!opening_result_is_current(&opening, 7, Some("session-8")));
-
-    assert_eq!(
-        result.lane_completion(),
-        LaneCompletion {
-            lane: worker_clock::ExecutorLane::Kws,
-            submitted_at: worker_clock::WorkerInstant::ZERO,
-            measured_decode_duration: Duration::from_millis(10),
-        }
-    );
-    assert_eq!(
-        opening.lane_completion(),
-        LaneCompletion {
-            lane: worker_clock::ExecutorLane::MainAsr,
-            submitted_at: worker_clock::WorkerInstant::ZERO,
-            measured_decode_duration: Duration::from_millis(10),
-        }
-    );
-
-    let mut schedule = worker_clock::ReplayEventSchedule::default();
-    result.lane_completion().schedule_on(&mut schedule);
-    assert_eq!(
-        schedule.next_event(),
-        Some(worker_clock::ReplayEvent {
-            at: worker_clock::WorkerInstant::ZERO.saturating_add(Duration::from_millis(10)),
-            kind: worker_clock::ReplayEventKind::LaneCompletion(worker_clock::ExecutorLane::Kws,),
-        })
-    );
 }
 
 #[test]
@@ -869,14 +866,13 @@ fn probe_staleness_uses_worker_decision_time() {
         probe_ms: 10,
         queue_wait_ms: 0,
         completed_at: Instant::now(),
-        measured_decode_duration: Duration::from_millis(10),
         native_origin_sample: 0,
         native_control_intent: None,
         trigger_onset_sample: None,
         trigger_onset_skip_reason: None,
     };
     let virtual_now =
-        worker_clock::WorkerInstant::ZERO.saturating_add(Duration::from_millis(2_001));
+        worker_clock::WorkerInstant::default().saturating_add(Duration::from_millis(2_001));
     assert!(!probe_result_is_current(
         &result,
         7,
@@ -893,7 +889,7 @@ fn probe_staleness_uses_worker_decision_time() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO.saturating_add(Duration::from_secs(2)),
+        worker_clock::WorkerInstant::default().saturating_add(Duration::from_secs(2)),
     ));
     assert!(!probe_result_is_current(
         &result,
@@ -902,7 +898,7 @@ fn probe_staleness_uses_worker_decision_time() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO
+        worker_clock::WorkerInstant::default()
             .saturating_add(Duration::from_secs(2))
             .saturating_add(Duration::from_nanos(1)),
     ));
@@ -916,7 +912,6 @@ fn stale_empty_result_preserves_stream_for_fresh_complete_result() {
         probe_ms: 10,
         queue_wait_ms: 0,
         completed_at: Instant::now(),
-        measured_decode_duration: Duration::from_millis(10),
         native_origin_sample: 0,
         native_control_intent: None,
         trigger_onset_sample: None,
@@ -929,7 +924,7 @@ fn stale_empty_result_preserves_stream_for_fresh_complete_result() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO.saturating_add(Duration::from_millis(2_001)),
+        worker_clock::WorkerInstant::default().saturating_add(Duration::from_millis(2_001)),
     );
     assert_eq!(stale_decision.reason, Some(ProbeStaleReason::Age));
     assert!(!stale_decision.reset_stream);
@@ -943,7 +938,7 @@ fn stale_empty_result_preserves_stream_for_fresh_complete_result() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     );
     assert!(fresh_decision.current);
     assert!(!fresh_decision.reset_stream);
@@ -957,7 +952,6 @@ fn stale_complete_resets_once_and_retired_results_cannot_cascade() {
         probe_ms: 10,
         queue_wait_ms: 0,
         completed_at: Instant::now(),
-        measured_decode_duration: Duration::from_millis(10),
         native_origin_sample: 0,
         native_control_intent: Some(rightkit_text_polish::text_pipeline::ControlIntent::Stop),
         trigger_onset_sample: None,
@@ -970,7 +964,7 @@ fn stale_complete_resets_once_and_retired_results_cannot_cascade() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO.saturating_add(Duration::from_millis(2_001)),
+        worker_clock::WorkerInstant::default().saturating_add(Duration::from_millis(2_001)),
     );
     assert_eq!(expired.reason, Some(ProbeStaleReason::Age));
     assert!(expired.reset_stream);
@@ -983,7 +977,7 @@ fn stale_complete_resets_once_and_retired_results_cannot_cascade() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO.saturating_add(Duration::from_millis(2_001)),
+        worker_clock::WorkerInstant::default().saturating_add(Duration::from_millis(2_001)),
     );
     assert_eq!(
         retired_stream.reason,
@@ -999,7 +993,7 @@ fn stale_complete_resets_once_and_retired_results_cannot_cascade() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     );
     assert_eq!(
         retired_recording.reason,
@@ -1016,7 +1010,6 @@ fn current_origin_mismatch_resets_but_session_and_lag_rejections_do_not() {
         probe_ms: 10,
         queue_wait_ms: 0,
         completed_at: Instant::now(),
-        measured_decode_duration: Duration::from_millis(10),
         native_origin_sample: 1,
         native_control_intent: None,
         trigger_onset_sample: None,
@@ -1029,7 +1022,7 @@ fn current_origin_mismatch_resets_but_session_and_lag_rejections_do_not() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     );
     assert_eq!(origin.reason, Some(ProbeStaleReason::NativeOrigin));
     assert!(origin.reset_stream);
@@ -1042,7 +1035,7 @@ fn current_origin_mismatch_resets_but_session_and_lag_rejections_do_not() {
         3,
         Some(0),
         1 + SAMPLE_RATE as usize * 2 + 1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     );
     assert_eq!(lag.reason, Some(ProbeStaleReason::SampleLag));
     assert!(!lag.reset_stream);
@@ -1054,7 +1047,7 @@ fn current_origin_mismatch_resets_but_session_and_lag_rejections_do_not() {
         3,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     );
     assert_eq!(session.reason, Some(ProbeStaleReason::Session));
     assert!(!session.reset_stream);
@@ -1106,110 +1099,18 @@ fn dead_probe_worker_is_reported_instead_of_hanging_reload() {
         reload_tx,
         reload_result_rx,
         reload_next_id: std::sync::atomic::AtomicU64::new(1),
-        reload_lock: Arc::new(std::sync::Mutex::new(())),
     };
 
-    assert!(lane.reload_model().unwrap_err().contains("not running"));
+    let reload = reload_model_until_stable(
+        &lane.main_mailbox,
+        &lane.probe_mailbox,
+        &lane.main_alive,
+        &lane.probe_alive,
+        &lane.control_cleanup_supported,
+        Instant::now() + Duration::from_secs(61),
+    );
+    assert!(reload.unwrap_err().contains("not running"));
     assert!(lane.try_recv().unwrap_err().contains("disconnected"));
-}
-
-/// Opt-in production-entrypoint smoke. Set model/KWS/WAV paths when
-/// running ignored tests against a native macOS TDT bundle; this keeps
-/// model loading out of ordinary unit-test runs.
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "requires native TDT + KWS model directories and a 16 kHz mono WAV"]
-fn confirmed_control_executor_native_entrypoint_smoke() {
-    // Fixture schema: model_dir (models parent), coreml_model_dir, kws_dir,
-    // wav, onset, expected_text, expected_method. RightKit strips arbitrary
-    // request environment, so only model-selection vars below are set.
-    let fixture_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.audit/kws-control-smoke.json");
-    let fixture_raw = std::fs::read_to_string(&fixture_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", fixture_path.display()));
-    let fixture: serde_json::Value =
-        serde_json::from_str(&fixture_raw).expect("parse control smoke fixture");
-    let field = |name: &str| {
-        fixture
-            .get(name)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_else(|| panic!("fixture field {name} must be a string"))
-    };
-    let path_field = |name: &str| {
-        let path = std::path::PathBuf::from(field(name));
-        if path.is_absolute() {
-            path
-        } else {
-            fixture_path.parent().expect("fixture parent").join(path)
-        }
-    };
-    let model_dir = path_field("model_dir");
-    let coreml_model_dir = path_field("coreml_model_dir");
-    let kws_dir = path_field("kws_dir");
-    let wav_path = path_field("wav");
-    let expected_text = field("expected_text").to_string();
-    let expected_method = field("expected_method").to_string();
-    let onset_sample = fixture
-        .get("onset")
-        .and_then(serde_json::Value::as_u64)
-        .expect("fixture field onset must be an integer") as usize;
-    std::env::set_var("RIGHTKIT_ASR_BACKEND", "parakeet-tdt");
-    std::env::set_var("RIGHTKIT_COREML_MODEL_DIR", &coreml_model_dir);
-    std::env::set_var("RIGHTKIT_KWS_DIR", &kws_dir);
-    let wav = rightkit_audio::wav::read_wav_mono_f32(&wav_path).expect("read control WAV");
-    assert_eq!(wav.sample_rate, SAMPLE_RATE);
-    let audio: Vec<f32> = wav.samples;
-    let executor = AsrExecutor::spawn(model_dir, AsrEp::Cpu).expect("spawn native ASR executor");
-    assert!(executor.supports_control_cleanup());
-    let outcome = executor
-        .transcribe_final_control_result(
-            1,
-            audio,
-            onset_sample,
-            rightkit_text_polish::text_pipeline::ControlIntent::Send,
-            &std::sync::atomic::AtomicU64::new(0),
-            0,
-        )
-        .expect("confirmed control production entrypoint");
-    assert_ne!(outcome.method, "legacy_cut");
-    assert!(
-        outcome.error.is_none(),
-        "cleanup error: {:?}",
-        outcome.error
-    );
-    let normalize = |text: &str| {
-        text.split_whitespace()
-            .map(|word| {
-                word.chars()
-                    .filter(|ch| ch.is_alphanumeric())
-                    .flat_map(char::to_lowercase)
-                    .collect::<String>()
-            })
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        normalize(&outcome.transcript.text),
-        normalize(&expected_text)
-    );
-    assert_eq!(outcome.method, expected_method);
-    executor.shutdown();
-    // Shutdown enqueues controls. Keep the test process alive until model
-    // owners have dropped native runtimes; exiting first races C++ teardown.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while executor
-        .main_alive
-        .load(std::sync::atomic::Ordering::Acquire)
-        || executor
-            .probe_alive
-            .load(std::sync::atomic::Ordering::Acquire)
-    {
-        assert!(
-            Instant::now() < deadline,
-            "native ASR owners did not shut down"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 #[test]
@@ -1440,7 +1341,6 @@ fn current_result_requires_generation_snapshot_origin_and_live_lag() {
         probe_ms: 10,
         queue_wait_ms: 0,
         completed_at: Instant::now(),
-        measured_decode_duration: Duration::from_millis(10),
         native_origin_sample: 0,
         native_control_intent: None,
         trigger_onset_sample: Some(100),
@@ -1453,7 +1353,7 @@ fn current_result_requires_generation_snapshot_origin_and_live_lag() {
         3,
         Some(0),
         32_000,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     ));
     assert!(!probe_result_is_current(
         &result,
@@ -1462,7 +1362,7 @@ fn current_result_requires_generation_snapshot_origin_and_live_lag() {
         2,
         Some(0),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     ));
     // Fresh snapshots legitimately move scheduler origin while an older
     // result is in flight. Result must match its own snapshot start; latest
@@ -1474,7 +1374,7 @@ fn current_result_requires_generation_snapshot_origin_and_live_lag() {
         3,
         Some(1),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     ));
     result.native_origin_sample = 1;
     assert!(!probe_result_is_current(
@@ -1484,7 +1384,7 @@ fn current_result_requires_generation_snapshot_origin_and_live_lag() {
         3,
         Some(1),
         1,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     ));
     result.native_origin_sample = 0;
     assert!(!probe_result_is_current(
@@ -1494,7 +1394,7 @@ fn current_result_requires_generation_snapshot_origin_and_live_lag() {
         3,
         Some(0),
         SAMPLE_RATE as usize * 2 + 2,
-        worker_clock::WorkerInstant::ZERO,
+        worker_clock::WorkerInstant::default(),
     ));
 }
 

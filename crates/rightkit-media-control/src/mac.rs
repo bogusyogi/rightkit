@@ -249,3 +249,23 @@ impl Backend for MacBackend {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_probe as parse;
+
+    #[test]
+    fn mac_probe_parsing() {
+        let playing = parse(r#"{"bundle":"com.apple.Music","pid":42,"rate":1}"#).unwrap();
+        assert_eq!(playing.player.bundle, "com.apple.Music");
+        assert_eq!(playing.player.pid, 42);
+        assert!(playing.playing);
+        let paused = parse(r#"{"bundle":"com.apple.Music","pid":42,"rate":0}"#).unwrap();
+        assert!(!paused.playing);
+        // Unknown rate is not "paused": no observation, so no play command.
+        assert!(parse(r#"{"bundle":"com.apple.Music","pid":42,"rate":null}"#).is_none());
+        assert!(parse(r#"{"bundle":"com.apple.Music","pid":42}"#).is_none());
+        assert!(parse(r#"{"bundle":null,"pid":null,"rate":null}"#).is_none());
+        assert!(parse("garbage").is_none());
+    }
+}

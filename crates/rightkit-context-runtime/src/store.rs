@@ -12578,3 +12578,86 @@ fn sanitize_memory_id(value: &str) -> String {
         .take(160)
         .collect()
 }
+
+#[cfg(test)]
+#[path = "../tests/outcomes/causal_promotion.rs"]
+mod causal_promotion;
+#[cfg(test)]
+mod paraphrase_guard_tests {
+    use super::{admission_material_difference, provenance_support_count};
+
+    #[test]
+    fn paraphrases_preserve_material_tokens_and_ignore_sentence_punctuation() {
+        assert!(!admission_material_difference(
+            "Keep database backups on a daily schedule.",
+            "Save a copy of stored records every day!",
+        ));
+        assert!(!admission_material_difference(
+            "Run cache_key in /srv/cache using v1.2.3.",
+            "v1.2.3 keeps /srv/cache ready through cache_key.",
+        ));
+        assert!(!admission_material_difference(
+            "Do not retain expired backups.",
+            "Keep backups without retaining expired copies.",
+        ));
+    }
+
+    #[test]
+    fn numbers_versions_paths_and_identifiers_are_material() {
+        for (left, right) in [
+            ("retain 30 days", "retain 60 days"),
+            ("retry -1 times", "retry 1 times"),
+            ("use v1.2.3", "use v1.2.4"),
+            ("use 1 then 1", "use 1"),
+            ("read /srv/cache", "read /srv/backup"),
+            (r"read C:\cache\data", r"read C:\backup\data"),
+            ("read config.toml", "read config.json"),
+            ("read .env", "read env"),
+            ("call cache_key", "call cache_value"),
+            ("call cache::load", "call cache::save"),
+            ("call store.read", "call store.write"),
+            ("call loadCache", "call saveCache"),
+            ("call loadCache", "call loadcache"),
+        ] {
+            assert!(
+                admission_material_difference(left, right),
+                "{left:?} / {right:?}"
+            );
+            assert!(
+                admission_material_difference(right, left),
+                "{right:?} / {left:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn negation_and_disable_are_material() {
+        for text in [
+            "not enabled",
+            "no backups",
+            "never back up",
+            "don't back up",
+            "don\u{2019}t back up",
+            "without backups",
+            "cannot back up",
+            "disable backups",
+            "disabled backups",
+            "disables backups",
+            "disabling backups",
+        ] {
+            assert!(
+                admission_material_difference(text, "enable backups"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn support_counts_distinct_provenance_refs() {
+        assert_eq!(provenance_support_count(&[]), 0);
+        assert_eq!(
+            provenance_support_count(&["one".into(), "two".into(), "one".into()]),
+            2
+        );
+    }
+}

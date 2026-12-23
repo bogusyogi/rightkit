@@ -254,8 +254,11 @@ features = "rightapps"
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,sqlcipher-libtomcrypt"
 
+[workspace.rightkit-asr]
+features = "onnx-tdt"
+
 [workspace.rightkit-device]
-features = "credentials"
+features = "license-client"
 
 [workspace.rightkit-memory-client]
 features = "agent_host"
@@ -271,7 +274,7 @@ features = "broker"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
-features = "transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
+features = "cipher,drive,http,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-transcript-library]
 features = "store"

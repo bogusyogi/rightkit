@@ -108,3 +108,38 @@ pub(crate) fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Ve
     push_chunk(&mut out, b"IEND", &[]);
     Some(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_encoder_emits_valid_structure_and_crc() {
+        // 2x2 RGBA.
+        let rgba = [
+            255, 0, 0, 255, 0, 255, 0, 255, //
+            0, 0, 255, 255, 255, 255, 255, 0,
+        ];
+        let png = encode_png_rgba(2, 2, &rgba).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(&png[16..20], &2u32.to_be_bytes());
+        assert_eq!(&png[20..24], &2u32.to_be_bytes());
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+        // Well-known CRC-32 check value ("123456789").
+        assert_eq!(crc32(&[b"123456789"]), 0xCBF4_3926);
+        // Well-known Adler-32 check value ("Wikipedia").
+        assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
+        // Wrong buffer length is rejected rather than producing garbage.
+        assert!(encode_png_rgba(2, 2, &rgba[..15]).is_none());
+        assert!(encode_png_rgba(0, 2, &[]).is_none());
+    }
+
+    #[test]
+    fn png_encoder_splits_large_images_into_multiple_stored_blocks() {
+        let (w, h) = (64u32, 64u32);
+        let rgba = vec![200u8; (w * h * 4) as usize];
+        let png = encode_png_rgba(w, h, &rgba).unwrap();
+        assert!(png.len() > (w * h * 4) as usize);
+    }
+}

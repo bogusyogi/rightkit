@@ -566,3 +566,33 @@ pub fn query_verb(query: &[String], cwd: Option<&Path>) -> Option<Result<Value, 
         _ => blueprint_reads::evidence(&root, words),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_changed_lines_are_compared() {
+        let (added, removed) = diff_lines("a.rs", "one\ntwo\ntwo\n", "two\nthree\n");
+        assert_eq!(
+            added
+                .iter()
+                .map(|l| (l.line, l.text.as_str()))
+                .collect::<Vec<_>>(),
+            [(2, "three")]
+        );
+        assert_eq!(
+            removed
+                .iter()
+                .map(|l| (l.line, l.text.as_str()))
+                .collect::<Vec<_>>(),
+            [(1, "one"), (3, "two")]
+        );
+    }
+
+    #[test]
+    fn a_verb_of_another_kind_is_left_to_the_graph() {
+        assert!(query_verb(&["search".into()], None).is_none());
+        assert!(query_verb(&[], None).is_none());
+    }
+}

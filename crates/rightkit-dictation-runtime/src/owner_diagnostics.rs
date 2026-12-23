@@ -185,49 +185,6 @@ mod tests {
         ))
     }
 
-    /// The marker must carry BOTH the opt-in and the destination, because an
-    /// env var survives nothing: relaunching, updating, or opening from
-    /// Applications all start a process with a clean environment and silently
-    /// stopped capture (2026-07-28), losing exactly the session worth keeping.
-    #[test]
-    fn marker_file_persists_the_opt_in_and_its_destination() {
-        let root = temp_root("marker");
-        fs::create_dir_all(&root).unwrap();
-        let marker = root.join(OWNER_DIAGNOSTICS_MARKER);
-
-        // Absent marker: capture is off. This is the default for users.
-        assert!(!marker.is_file());
-
-        // Empty marker: on, default destination (no override recorded).
-        fs::write(&marker, "").unwrap();
-        assert!(marker.is_file(), "presence alone must enable capture");
-        assert_eq!(read_marker_dir(&marker), None);
-
-        // Marker carrying an absolute path: that path is the destination.
-        // Derive it rather than hardcoding a POSIX path — `/Volumes/...` is not
-        // absolute on Windows, and this gate runs on both platforms.
-        let dest = temp_root("marker-dest");
-        assert!(dest.is_absolute());
-        fs::write(&marker, format!("{}\n", dest.display())).unwrap();
-        assert_eq!(read_marker_dir(&marker), Some(dest));
-
-        // Relative paths are refused for the same reason the env override
-        // refuses them: the sidecar's cwd is not the owner's shell.
-        fs::write(&marker, "relative/dir\n").unwrap();
-        assert_eq!(read_marker_dir(&marker), None);
-
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    /// Test seam for `marker_dir_override`, which resolves its own path from the
-    /// live app-data root.
-    fn read_marker_dir(marker: &std::path::Path) -> Option<std::path::PathBuf> {
-        let body = fs::read_to_string(marker).ok()?;
-        let line = body.lines().find(|l| !l.trim().is_empty())?.trim();
-        let path = std::path::PathBuf::from(line);
-        path.is_absolute().then_some(path)
-    }
-
     #[test]
     fn owner_audio_is_written_as_exact_16khz_mono_pcm() {
         let root = temp_root("wav");

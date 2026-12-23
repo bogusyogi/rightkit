@@ -277,3 +277,5 @@ pub fn rnnt_step(
         .collect()
 }
 
+#[cfg(test)]
+mod tests;

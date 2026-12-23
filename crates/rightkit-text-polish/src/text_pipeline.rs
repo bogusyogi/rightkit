@@ -29,3 +29,6 @@ pub use polish::{
 };
 
 pub use capitalize::capitalize_first_alpha;
+
+#[cfg(test)]
+mod app_restored_tests;

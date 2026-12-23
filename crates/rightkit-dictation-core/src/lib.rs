@@ -28,3 +28,6 @@ pub mod state;
 pub mod wake;
 
 pub use redact::{redact_diagnostic_event, redact_payload_text, redact_payload_value};
+
+#[cfg(test)]
+mod app_restored_tests;

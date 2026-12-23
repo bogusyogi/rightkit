@@ -52,3 +52,6 @@ pub(crate) fn event(event: &str, detail: &str) {
         sink(event, detail);
     }
 }
+
+#[cfg(test)]
+mod tests;

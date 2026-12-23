@@ -124,3 +124,36 @@ pub fn restore_any_blocking(reason: &str, timeout: std::time::Duration) -> bool 
     }
     processed.recv_timeout(timeout).is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{FakeBackend, FakePlayer};
+    use std::time::Duration;
+
+    /// The race the worker exists for: stop arrives while start is still
+    /// probing. FIFO processing means the stop restores what the start
+    /// paused, instead of finding nothing and leaving playback paused.
+    #[test]
+    fn worker_serializes_a_stop_that_arrives_during_a_slow_start() {
+        let backend = FakeBackend::new(&[("a", true)]);
+        let (on_play, played) = mpsc::channel();
+        backend.state.lock().unwrap().on_play = Some(on_play);
+        let worker = Worker::spawn(backend.clone());
+        // Holding the fake's state keeps the start inside its probe until both are queued.
+        let slow_probe = backend.state.lock().unwrap();
+        worker.send(Command::Begin("s1".into()));
+        worker.send(Command::Restore("s1".into(), "stop".into()));
+        drop(slow_probe);
+        assert_eq!(
+            played.recv_timeout(Duration::from_secs(10)),
+            Ok(FakePlayer("a"))
+        );
+        assert_eq!(backend.pause_calls(), vec![FakePlayer("a")]);
+        assert_eq!(backend.play_calls(), vec![FakePlayer("a")]);
+        assert!(
+            backend.state.lock().unwrap().players[0].1,
+            "playback restored"
+        );
+    }
+}

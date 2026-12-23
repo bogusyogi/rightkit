@@ -1999,3 +1999,60 @@ pub fn status_default() -> Result<serde_json::Value, String> {
     let db = LedgerDb::open_default()?;
     status(&db, &manifest_path())
 }
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn archived_codex_rollout_is_searchable_and_its_citation_verifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("sessions");
+        std::fs::create_dir_all(&root).unwrap();
+        let rollout = concat!(
+            r#"{"type":"session_meta","payload":{"id":"conv-zstd"}}"#,
+            "\n",
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"where is the marmalade ledger"}]}}"#,
+            "\n",
+        );
+        std::fs::write(
+            root.join("rollout-conv-zstd.jsonl.zst"),
+            ruzstd::encoding::compress_to_vec(
+                rollout.as_bytes(),
+                ruzstd::encoding::CompressionLevel::Fastest,
+            ),
+        )
+        .unwrap();
+        let manifest_path = dir.path().join(MANIFEST_FILE);
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_vec(&serde_json::json!({
+                "schema": MANIFEST_SCHEMA,
+                "enabled": true,
+                "sources": [{"id":"codex-a","device":"desk","provider":"codex",
+                    "root": root, "scope":"home"}],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let db = LedgerDb::open_in_memory();
+        let catalog = ContextCatalog::open(dir.path().join("catalog.db")).unwrap();
+        let budget = WorkBudget::bounded(Duration::from_secs(30));
+
+        let report = maintain(&db, &catalog, &manifest_path, &budget).unwrap();
+        assert_eq!(report.files_ingested, 1);
+        assert_eq!(report.files_unsupported, 0);
+
+        let query = TxQuery {
+            scopes: vec!["home".into()],
+            text: "marmalade".into(),
+            limit: 5,
+            ..Default::default()
+        };
+        let result = search(&db, &manifest_path, &query, &budget).unwrap();
+        let citation = &result.hits[0].citations[0];
+        let manifest = load_manifest(&manifest_path).unwrap().unwrap();
+        assert!(verify_citation(&manifest, "codex-a", citation).unwrap());
+    }
+}

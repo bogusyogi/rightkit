@@ -358,3 +358,120 @@ fn logo_png(
     limits::validate_png(&bytes, max_edge, limits::MAX_LOGO_BYTES)?;
     Ok(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE_MANIFEST: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+  <Identity Name="Example.Notes-Desktop" Version="1.0.0.0" />
+  <Applications>
+    <Application Id="Other" Executable="app\Helper.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Helper" Square150x150Logo="Assets\Helper150.png" Square44x44Logo="Assets\Helper44.png" />
+    </Application>
+    <Application Id="Notes" Executable="app\Notes.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Notes" Square150x150Logo='Assets\Square150x150Logo.png' Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+  </Applications>
+</Package>"#;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn process_names_match_ignores_case_and_exe_suffix() {
+        assert!(process_names_match("Code.exe", "code"));
+        assert!(process_names_match("code", "CODE.EXE"));
+        assert!(process_names_match(" Notepad.exe ", "notepad.exe"));
+        assert!(!process_names_match("Code.exe", "Code - Insiders.exe"));
+        assert!(!process_names_match("Code.exe", ""));
+        assert!(!process_names_match("", ""));
+    }
+
+    #[test]
+    fn manifest_selects_matching_application_logos() {
+        let apps = parse_manifest_apps(SAMPLE_MANIFEST);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[1].executable, "app\\Notes.exe");
+        let logos = manifest_logos_for(SAMPLE_MANIFEST, "Notes.exe", false).unwrap();
+        assert_eq!(
+            logos,
+            vec![
+                "Assets\\Square44x44Logo.png",
+                "Assets\\Square150x150Logo.png"
+            ]
+        );
+        assert_eq!(
+            manifest_logos_for(SAMPLE_MANIFEST, "notes", false).unwrap(),
+            logos
+        );
+        assert!(manifest_logos_for(SAMPLE_MANIFEST, "Missing.exe", false).is_none());
+        assert!(manifest_logos_for(SAMPLE_MANIFEST, "Missing.exe", true).is_some());
+    }
+
+    #[test]
+    fn logo_variant_prefers_unplated_48_then_nearest_scale() {
+        let files = names(&[
+            "Square44x44Logo.scale-100.png",
+            "Square44x44Logo.scale-200.png",
+            "Square44x44Logo.targetsize-24.png",
+            "Square44x44Logo.targetsize-48.png",
+            "Square44x44Logo.targetsize-48_altform-unplated.png",
+            "Square44x44Logo.targetsize-256.png",
+            "Square44x44Logo.targetsize-48_contrast-white.png",
+            "Square44x44Logo.targetsize-48_altform-lightunplated.png",
+            "Square44x44LogoExtra.png",
+            "Square150x150Logo.scale-200.png",
+        ]);
+        assert_eq!(
+            pick_logo_variant("Assets\\Square44x44Logo.png", &files, 256).unwrap(),
+            "Square44x44Logo.targetsize-48_altform-unplated.png"
+        );
+        let scales = names(&[
+            "Square44x44Logo.scale-100.png",
+            "Square44x44Logo.scale-200.png",
+            "Square44x44Logo.scale-400.png",
+        ]);
+        assert_eq!(
+            pick_logo_variant("Assets\\Square44x44Logo.png", &scales, 256).unwrap(),
+            "Square44x44Logo.scale-200.png"
+        );
+        let big = names(&[
+            "Square150x150Logo.scale-100.png",
+            "Square150x150Logo.scale-200.png",
+        ]);
+        assert_eq!(
+            pick_logo_variant("Assets/Square150x150Logo.png", &big, 256).unwrap(),
+            "Square150x150Logo.scale-100.png"
+        );
+        assert_eq!(
+            pick_logo_variant("Assets\\Square44x44Logo.png", &names(&["Other.png"]), 256),
+            None
+        );
+    }
+
+    #[test]
+    fn app_paths_and_shortcut_name_matching() {
+        assert_eq!(
+            app_paths_subkey("Notes").unwrap(),
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Notes.exe"
+        );
+        assert!(app_paths_subkey("Code.EXE")
+            .unwrap()
+            .ends_with("\\Code.EXE"));
+        assert_eq!(app_paths_subkey("  "), None);
+        assert!(target_matches_name(
+            "C:\\Program Files\\Code\\Code.exe",
+            "code.exe"
+        ));
+        assert!(target_matches_name("\"C:\\X\\Notepad.EXE\"", "notepad"));
+        assert!(!target_matches_name(
+            "C:\\X\\Code - Insiders.exe",
+            "Code.exe"
+        ));
+        assert_eq!(file_name_of("C:/a/b\\c.exe"), "c.exe");
+    }
+}
