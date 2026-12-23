@@ -23,7 +23,7 @@
 
 use super::error::Error;
 use super::lock;
-use super::manifest_store::{Kept, ListRefusal, ManifestStore};
+use super::manifest_store::{Kept, ListClaim, ListRefusal, ManifestStore};
 use super::policy::Policy;
 use super::proto::{random_hex, sanitize_relative};
 use super::send::{self, Outcome, Phase, Progress, SendItem};
@@ -817,10 +817,12 @@ impl Receiver {
                         .is_some_and(|rule| rule(from));
                 let listed = lock(&self.state).manifests.announced(
                     from,
-                    &id,
-                    parts,
-                    count,
-                    bytes,
+                    ListClaim {
+                        id: &id,
+                        parts,
+                        count,
+                        bytes,
+                    },
                     bare_allowed,
                     self.policy.max_file_bytes,
                 );

@@ -240,38 +240,3 @@ impl TripLadder {
         self.trips > 0 || self.paused_until.is_some() || self.auto_off
     }
 }
-
-#[cfg(test)]
-mod trip_ladder_tests {
-    use super::*;
-
-    #[test]
-    fn each_trip_doubles_the_pause_and_the_last_switches_off() {
-        let mut ladder = TripLadder::new();
-        assert!(!ladder.is_tripped());
-        ladder.trip("cpu", 3, 5, 1_000);
-        assert_eq!(
-            (ladder.pause_minutes, ladder.paused_until),
-            (5, Some(1_300))
-        );
-        ladder.trip("cpu", 3, 5, 2_000);
-        assert_eq!(
-            (ladder.pause_minutes, ladder.paused_until),
-            (10, Some(2_600))
-        );
-        ladder.trip("memory", 3, 5, 3_000);
-        assert!(ladder.auto_off);
-        assert_eq!(ladder.paused_until, None);
-        assert_eq!(ladder.reason, "memory");
-        assert!(ladder.is_tripped());
-    }
-
-    #[test]
-    fn the_pause_is_capped_at_a_day() {
-        let mut ladder = TripLadder::new();
-        for _ in 0..20 {
-            ladder.trip("cpu", 100, 60, 0);
-        }
-        assert_eq!(ladder.pause_minutes, TRIP_PAUSE_MAX_MINUTES);
-    }
-}

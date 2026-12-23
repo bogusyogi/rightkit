@@ -837,6 +837,7 @@ impl HeldChord {
             return Ok(());
         };
         keys.unregister(&chord)
+            .map(|_| ())
             .map_err(|error| format!("{error:?}"))
     }
 }

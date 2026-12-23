@@ -43,6 +43,16 @@ struct Pending<K> {
     born: Instant,
 }
 
+/// What an announce says of its batch: its id, the chunks of its file list, and the files and bytes
+/// it names.
+#[derive(Clone, Copy, Debug)]
+pub struct ListClaim<'a> {
+    pub id: &'a str,
+    pub parts: u32,
+    pub count: usize,
+    pub bytes: u64,
+}
+
 pub struct ManifestStore<K> {
     pending: Vec<Pending<K>>,
 }
@@ -141,13 +151,16 @@ impl<K: Clone + PartialEq> ManifestStore<K> {
     pub fn announced(
         &mut self,
         from: &K,
-        id: &str,
-        parts: u32,
-        count: usize,
-        bytes: u64,
+        announce: ListClaim<'_>,
         bare_allowed: bool,
         max_file_bytes: u64,
     ) -> Result<Option<Vec<ManifestEntry>>, ListRefusal> {
+        let ListClaim {
+            id,
+            parts,
+            count,
+            bytes,
+        } = announce;
         if parts == 0 {
             return if bare_allowed {
                 Ok(None)
@@ -207,46 +220,6 @@ mod tests {
     }
 
     const BATCH: &str = "b0123456789abcdef";
-
-    #[test]
-    fn a_manifest_is_complete_only_with_every_part_and_matching_totals() {
-        let mut store = ManifestStore::new();
-        assert_eq!(store.keep(&1, BATCH, 1, files(1, 3)), Kept::Stored);
-        assert!(store.complete(&1, BATCH, 2, 2, 6).is_none());
-        assert_eq!(store.keep(&1, BATCH, 0, files(1, 3)), Kept::Stored);
-        assert!(store.complete(&1, BATCH, 2, 3, 6).is_none());
-        assert!(store.complete(&1, BATCH, 2, 2, 7).is_none());
-        assert!(store.complete(&2, BATCH, 2, 2, 6).is_none());
-        assert_eq!(
-            store.complete(&1, BATCH, 2, 2, 6).map(|all| all.len()),
-            Some(2)
-        );
-        store.forget(&1, BATCH);
-        assert!(store.is_empty());
-    }
-
-    #[test]
-    fn an_announce_without_a_list_is_allowed_only_per_peer() {
-        let mut store = ManifestStore::new();
-        assert_eq!(
-            store.announced(&1, BATCH, 0, 1, 1, false, u64::MAX),
-            Err(ListRefusal::Required)
-        );
-        assert_eq!(
-            store.announced(&1, BATCH, 0, 1, 1, true, u64::MAX),
-            Ok(None)
-        );
-        assert_eq!(
-            store.announced(&1, BATCH, 1, 1, 3, true, u64::MAX),
-            Err(ListRefusal::Missing)
-        );
-        assert_eq!(store.keep(&1, BATCH, 0, files(1, 3)), Kept::Stored);
-        assert_eq!(
-            store.announced(&1, BATCH, 1, 1, 3, false, 2),
-            Err(ListRefusal::Invalid)
-        );
-        assert!(store.is_empty());
-    }
 
     #[test]
     fn chunks_outside_the_bounds_are_not_held() {

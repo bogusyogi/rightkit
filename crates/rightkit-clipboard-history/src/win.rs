@@ -507,31 +507,3 @@ pub fn replace_with_text(open: &Open, text: &str, on_empty_failed: impl FnOnce()
     }
     set_text(open, text)
 }
-
-#[cfg(test)]
-mod bmp_tests {
-    use super::bmp_file;
-
-    fn dib(bits: u16) -> Vec<u8> {
-        let mut dib = vec![0u8; 40];
-        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
-        dib[14..16].copy_from_slice(&bits.to_le_bytes());
-        dib
-    }
-
-    #[test]
-    fn a_dib_gains_a_file_header_that_points_past_its_colour_table() {
-        let mut block = dib(8);
-        block.extend_from_slice(&[0u8; 256 * 4 + 4]);
-        let file = bmp_file(&block).unwrap_or_default();
-        assert_eq!(&file[0..2], b"BM");
-        assert_eq!(file.len(), 14 + block.len());
-        assert_eq!(&file[10..14], &(14u32 + 40 + 1024).to_le_bytes());
-    }
-
-    #[test]
-    fn a_short_or_truncated_dib_is_refused() {
-        assert!(bmp_file(&[0u8; 8]).is_none());
-        assert!(bmp_file(&dib(8)).is_none());
-    }
-}

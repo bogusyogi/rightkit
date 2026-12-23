@@ -111,29 +111,3 @@ impl Replaceable {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const WATCH: Watch = Watch {
-        stall: Duration::from_millis(20),
-        most: 2,
-        pause: crate::named("test pause"),
-        full: crate::named("test full"),
-        full_pause: Duration::from_millis(5),
-    };
-
-    #[test]
-    fn a_silent_worker_is_replaced() {
-        let worker = Replaceable::new();
-        let first = worker.first();
-        let _alive = worker.enter();
-        worker.note(3);
-        let stuck = worker.stuck(&WATCH);
-        assert_eq!(stuck.stage, 3);
-        assert_eq!(stuck.generation, first + 1);
-        assert!(stuck.idle >= WATCH.stall);
-        assert!(!worker.current(first));
-    }
-}

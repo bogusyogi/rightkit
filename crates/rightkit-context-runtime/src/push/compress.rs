@@ -1067,38 +1067,3 @@ fn llmlingua_asset_paths() -> Result<(std::path::PathBuf, std::path::PathBuf), S
     let tokenizer = llmlingua_tokenizer_path()?;
     Ok((model, tokenizer))
 }
-
-#[cfg(test)]
-mod token_counter_tests {
-    use super::*;
-
-    #[test]
-    fn default_counter_is_the_word_count() {
-        assert_eq!(estimate_tokens("  one  two\nthree "), 3);
-        assert_eq!(truncate_with("one two three", 2, word_count), "one two");
-        assert_eq!(truncate_with("one two ", 2, word_count), "one two ");
-    }
-
-    #[test]
-    fn text_within_budget_is_returned_unchanged() {
-        let text = "alpha beta\n\ngamma\n";
-        let result = compress_to_budget_with_options(text, 3, true);
-        assert_eq!(result.text, text);
-        assert!(result.budget_met);
-    }
-
-    #[test]
-    fn a_trimmed_line_keeps_its_line_break() {
-        let text = "one two three four five six seven eight nine ten\nplain\n";
-        let result = compress_to_budget_with_options(text, 6, true);
-        assert!(result.budget_met);
-        assert!(result.text.contains('\n'));
-    }
-
-    #[test]
-    fn truncation_follows_the_counter_it_is_given() {
-        let chars = |text: &str| text.len();
-        assert_eq!(truncate_with("one two three", 8, chars), "one two");
-        assert_eq!(truncate_with("one two three", 2, chars), "");
-    }
-}

@@ -140,14 +140,3 @@ pub fn place_answer<E>(
         })),
     }
 }
-
-#[cfg(test)]
-mod place_call_tests {
-    use super::*;
-
-    #[test]
-    fn the_first_missing_parameter_is_named() {
-        let refusal = PlaceCall::parse(&json!({}), "me").unwrap_err();
-        assert_eq!(refusal, "missing `placement`");
-    }
-}

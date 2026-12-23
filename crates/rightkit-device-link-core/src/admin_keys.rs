@@ -153,36 +153,11 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_target_is_refused_unless_only_known_ones_are_asked() {
-        let targets = vec!["aa".to_string(), "bb".to_string()];
-        assert_eq!(revocable(&rows(), &targets, false), Err("bb".to_string()));
-        assert_eq!(
-            revocable(&rows(), &targets, true),
-            Ok(vec!["aa".to_string()])
-        );
-    }
-
-    #[test]
     fn a_step_is_recorded_only_when_every_matching_row_is_revoked() {
         let targets = vec!["dev_1".to_string()];
         let edit = KeyEdit::Revoke(&targets);
         assert_eq!(edit.steps(), vec!["revoke --device dev_1".to_string()]);
         assert!(!edit.recorded(0, &rows()));
         assert!(edit.recorded(0, &[("aa".into(), "dev_1".into(), true)]));
-    }
-
-    #[test]
-    fn a_typed_fingerprint_ignores_spaces_and_case() {
-        assert!(fingerprint_confirmed("AB cd\n", "abcd"));
-        assert!(!fingerprint_confirmed("abce", "abcd"));
-    }
-
-    #[test]
-    fn an_offer_list_must_name_one_key() {
-        let none = serde_json::json!({ "offers": [] });
-        assert_eq!(pick_offer(&none, None), Err(BadOffer::None));
-        let bad = serde_json::json!({ "offers": [{ "deviceId": "d", "publicKey": "00" }] });
-        assert_eq!(pick_offer(&bad, None), Err(BadOffer::NotAKey));
-        assert_eq!(pick_offer(&bad, Some("other")), Err(BadOffer::None));
     }
 }

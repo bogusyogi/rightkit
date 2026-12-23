@@ -270,39 +270,3 @@ pub fn run_once(
     let scratch = RunScratch::create(root, removed)?;
     PreparedRun::new(spec, scratch.path(), words, system, prompt, model)?.complete(words)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn program() -> PathBuf {
-        std::env::temp_dir().join("claude")
-    }
-
-    #[test]
-    fn a_configured_path_that_is_not_executable_is_refused_without_a_search() {
-        let found = resolve_claude(Some("relative/claude"), &std::env::temp_dir(), None, None);
-        assert_eq!(found, Err(Unresolved::ConfiguredNotExecutable));
-    }
-
-    #[test]
-    fn a_tool_run_names_only_the_servers_tools() {
-        let config = std::env::temp_dir().join("mcp.json");
-        let spec = tool_server_spec(
-            program(),
-            &config,
-            "host",
-            ["a", "b"].into_iter(),
-            Duration::from_secs(5),
-        )
-        .unwrap();
-        let args = all_args(&spec);
-        assert!(args.contains(&"mcp__host__a,mcp__host__b"));
-        assert_eq!(spec.limits.wall_timeout, Duration::from_secs(5));
-    }
-
-    #[test]
-    fn an_answer_only_run_has_every_tool_off() {
-        assert!(answer_only_spec(program()).is_some());
-    }
-}

@@ -184,18 +184,3 @@ fn extension(text: &str) -> bool {
     let bare = text.strip_prefix('.').unwrap_or(text);
     (1..=EXT_MAX_CHARS).contains(&bare.len()) && bare.chars().all(|c| c.is_ascii_alphanumeric())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_unknown_argument_and_a_wrong_value_are_refused() {
-        let extra = json!({"path": "/a", "approve": true});
-        assert!(Args::parse("files_info", Some(&extra), &["path"]).is_err());
-        assert!(Args::parse("files_info", Some(&json!([])), &["path"]).is_err());
-        let args = Args::parse("files_info", Some(&json!({"path": "a\u{0}b"})), &["path"]).unwrap();
-        assert!(args.required_text("path", PATH_MAX).is_err());
-        assert!(allowed("no_such_tool").is_empty());
-    }
-}

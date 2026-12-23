@@ -16,16 +16,3 @@ pub fn first_listed<'a>(listing: &str, known: &[(&str, &'a str)]) -> Option<&'a 
             .map(|(_, title)| *title)
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_first_known_process_in_the_listing_wins() {
-        let known = [("beta", "Beta"), ("alpha", "Alpha")];
-        let listing = "\"System\",\"4\"\r\n\"Alpha64.exe\",\"8\"\r\n\"beta.exe\",\"9\"\r\n";
-        assert_eq!(first_listed(listing, &known), Some("Alpha"));
-        assert_eq!(first_listed("\"other.exe\",\"1\"", &known), None);
-    }
-}

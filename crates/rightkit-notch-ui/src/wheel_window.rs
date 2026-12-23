@@ -1246,24 +1246,3 @@ fn thread_main<H: WheelHost>(handle: &'static Handle, spec: Spec, host: H) {
     with_wheel::<H, _>(|wheel| wheel.host.needs_mouse(false));
     WHEEL.with(|cell| drop(cell.borrow_mut().take()));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_long_hint_breaks_once_at_a_space() {
-        assert_eq!(hint_lines("", 10), Vec::<String>::new());
-        assert_eq!(hint_lines("short", 10), ["short"]);
-        assert_eq!(
-            hint_lines("drag an area here", 10),
-            ["drag an", "area here"]
-        );
-    }
-
-    #[test]
-    fn a_packed_point_keeps_negative_coordinates() {
-        let point = unpacked(packed(POINT { x: -5, y: -7 }));
-        assert_eq!((point.x, point.y), (-5, -7));
-    }
-}

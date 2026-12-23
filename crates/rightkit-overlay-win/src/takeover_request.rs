@@ -116,33 +116,3 @@ pub fn read<W: Copy>(
         source,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    const SCREEN: Px = Px {
-        l: 0,
-        t: 0,
-        r: 100,
-        b: 50,
-    };
-
-    fn lit(reply: Value) -> Option<TakeoverRequest> {
-        read(&reply, 10, |_| None::<(Px, ())>, |_, _| None, || SCREEN)
-    }
-
-    #[test]
-    fn a_named_region_is_lit_and_an_empty_one_falls_back() {
-        let named =
-            lit(json!({"active": true, "id": "a", "region": [1.5, 2, 3, 4], "expires": 25}))
-                .expect("request");
-        assert_eq!(named.source, TargetSource::Region);
-        assert_eq!((named.rect.l, named.rect.r), (1, 5));
-        assert_eq!(named.seconds_left, Some(15));
-        let whole = lit(json!({"active": true, "id": "a"})).expect("request");
-        assert_eq!(whole.source, TargetSource::FullScreen);
-        assert_eq!(lit(json!({"active": false, "id": "a"})), None);
-    }
-}

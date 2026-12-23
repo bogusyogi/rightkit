@@ -101,7 +101,10 @@ pub fn install(config: IngestHostConfig) -> Result<(), HostConfigError> {
         ("cloud.container", config.cloud.container),
         ("cloud.zone", config.cloud.zone),
         ("cloud.subscription", config.cloud.subscription),
-        ("cloud.requests_extras_key", config.cloud.requests_extras_key),
+        (
+            "cloud.requests_extras_key",
+            config.cloud.requests_extras_key,
+        ),
     ] {
         if value.is_empty() {
             return Err(HostConfigError::EmptyName(field));

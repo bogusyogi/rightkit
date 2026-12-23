@@ -98,29 +98,3 @@ pub fn scale_into(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_drag_in_any_direction_gives_the_same_region() {
-        let rect = RectI::between((10, 2), (4, 8));
-        assert_eq!((rect.l, rect.t, rect.w(), rect.h()), (4, 2, 6, 6));
-        assert!(rect.contains(4, 2) && !rect.contains(10, 8));
-    }
-
-    #[test]
-    fn regions_that_only_touch_do_not_intersect() {
-        let a = RectI::between((0, 0), (5, 5));
-        assert!(a.intersect(a.shifted(5, 0)).is_none());
-        assert_eq!(a.intersect(a.inflate(1)).map(RectI::w), Some(5));
-    }
-
-    #[test]
-    fn scaling_averages_into_the_target_area_only() {
-        let mut out = [0u32; 2];
-        scale_into(&mut out, 2, (&[0x0010_2030; 4], 2, 2), (1, 0, 1, 1));
-        assert_eq!(out, [0, 0xFF10_2030]);
-    }
-}

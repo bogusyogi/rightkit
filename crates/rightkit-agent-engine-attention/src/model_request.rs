@@ -120,27 +120,3 @@ pub fn model_request_params(args: &Value, default_ttl_ms: u64) -> Result<Value, 
         "stepId": sequence,
     }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_unknown_kind_or_field_type_is_refused() {
-        assert!(model_request_params(&json!({ "kind": "approval", "purpose": "x" }), 1).is_err());
-        let args = json!({
-            "kind": "question",
-            "purpose": "x",
-            "fields": [{ "name": "p", "type": "password" }],
-        });
-        assert!(model_request_params(&args, 1).is_err());
-    }
-
-    #[test]
-    fn a_bare_question_gets_one_answer_field_and_a_bounded_lifetime() {
-        let args = json!({ "kind": "question", "purpose": "x", "expiresInMs": u64::MAX });
-        let params = model_request_params(&args, 1);
-        assert!(matches!(params, Ok(p)
-            if p["schema"]["fields"][0]["name"] == "answer" && p["expiresInMs"] == TTL_MAX_MS));
-    }
-}

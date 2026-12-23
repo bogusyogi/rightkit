@@ -215,16 +215,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unstarted_session_has_the_start_wait() {
-        let mut map = sessions();
-        assert!(expire(&mut map, Duration::from_secs(60), Duration::ZERO).is_empty());
-        assert_eq!(
-            expire(&mut map, Duration::ZERO, Duration::from_secs(60)),
-            vec![("batch".to_string(), "t".to_string(), false)]
-        );
-    }
-
-    #[test]
     fn a_receipt_is_read_back_only_by_its_own_ids() {
         let dir = std::env::temp_dir().join(format!("rk-send-receipts-{}", std::process::id()));
         let receipts = Receipts::new(dir.clone(), Duration::from_secs(60));

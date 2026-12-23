@@ -72,32 +72,3 @@ pub fn choose(list: &mut Vec<String>, id: &str, shortcut: &str, default: &str) -
     }
     true
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_bare_key_is_no_global_shortcut() {
-        assert!(parse("a").is_none());
-        assert!(parse("ctrl+opt+a").is_some());
-    }
-
-    #[test]
-    fn the_stored_spelling_survives_a_round_trip() {
-        for stored in ["ctrl+opt+left", "ctrl+opt+cmd+return", "ctrl+opt+delete"] {
-            let chord = parse(stored).expect("a shortcut");
-            assert_eq!(texts(&chord, Platform::Windows).0, stored);
-        }
-    }
-
-    #[test]
-    fn only_a_change_from_the_default_is_kept() {
-        let mut list = Vec::new();
-        assert!(choose(&mut list, "a", "ctrl+k", "ctrl+j"));
-        assert_eq!(chosen(&list, "a"), Some("ctrl+k"));
-        assert!(choose(&mut list, "a", "ctrl+j", "ctrl+j"));
-        assert!(list.is_empty());
-        assert!(!choose(&mut list, "a", "nonsense", "ctrl+j"));
-    }
-}

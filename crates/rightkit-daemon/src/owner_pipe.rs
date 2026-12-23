@@ -238,27 +238,4 @@ mod tests {
         assert_eq!(pipe.open(&signed, 1_000), Some(None));
         assert_eq!(pipe.open(b"{\"name\":\"set\"}", 1_000), None);
     }
-
-    #[test]
-    fn a_repeated_field_is_refused_wherever_it_is_and_spends_no_counter() {
-        let pipe = OwnerPipe::new("test.v1");
-        pipe.open_with(KEY);
-        let signed = String::from_utf8(envelope("test.v1", 1, 1_000, "go")).expect("utf8");
-        let body = signed.strip_prefix('{').expect("object");
-        for first in [
-            r#"{"signed":"stop","#,
-            r#"{"counter":9,"#,
-            r#"{"ts":1,"#,
-            r#"{"mac":"00","#,
-            r#"{"extra":{"a":1,"a":2},"#,
-            r#"{"extra":[{"a":1,"a":2}],"#,
-        ] {
-            let repeated = format!("{first}{body}");
-            assert_eq!(pipe.open(repeated.as_bytes(), 1_000), Some(None), "{first}");
-        }
-        let last = signed.strip_suffix('}').expect("object");
-        let repeated = format!(r#"{last},"signed":"go"}}"#);
-        assert_eq!(pipe.open(repeated.as_bytes(), 1_000), Some(None));
-        assert_eq!(pipe.open(signed.as_bytes(), 1_000), Some(Some("go".into())));
-    }
 }

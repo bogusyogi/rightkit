@@ -357,10 +357,10 @@ where
                     over = Some((Instant::now(), reason));
                 }
             }
-            if let Some((since, _)) = &over {
-                if since.elapsed() >= waits.abort_grace {
-                    break Err(FileFailure::Lost);
-                }
+            if let Some((since, _)) = &over
+                && since.elapsed() >= waits.abort_grace
+            {
+                break Err(FileFailure::Lost);
             }
         };
         if worker.is_finished() {
