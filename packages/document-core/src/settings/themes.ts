@@ -1,5 +1,5 @@
 import type { TokenPreset } from "@rightkit/theme";
-import { hostAppName } from "../host.js";
+import { accentPresets, documentThemes } from "./appearance.js";
 
 export type ThemeMode = "light" | "dark";
 
@@ -39,90 +39,9 @@ export interface AccentPreset {
   light: string;
 }
 
-export const THEMES: ThemePreset[] = [
-  {
-    id: "suite-light",
-    name: "Light",
-    mode: "light",
-    tokens: {
-      ink: "#FFFEFA",
-      panel: "#FFFFFF",
-      panel2: "#F2F1ED",
-      paper: "#242421",
-      muted: "#5B5D58",
-      muted2: "#545651",
-      line: "#DFDED9",
-      primary: "#246F60",
-      primaryHi: "#1B584C",
-      secondary: "#246F60",
-      chrome: "#F2F1ED",
-      chrome2: "#FFFEFA",
-      chromePaper: "#242421",
-      chromeMuted: "#5B5D58",
-      chromeMuted2: "#5B5D58",
-      chromeLine: "#CFCEC8",
-      chromeHover: "#E6E5E1",
-      danger: "#A8433B",
-      dangerHi: "#8F352E",
-    },
-  },
-  {
-    id: "suite-dark",
-    name: "Dark",
-    mode: "dark",
-    tokens: {
-      ink: "#181818",
-      panel: "#1F1F1F",
-      panel2: "#262626",
-      paper: "#F5F4EF",
-      muted: "#D3D4D0",
-      muted2: "#C4C7C2",
-      line: "#333333",
-      primary: "#AEE8D9",
-      primaryHi: "#C9F2E7",
-      secondary: "#AEE8D9",
-      chrome: "#1F1F1F",
-      chrome2: "#181818",
-      chromePaper: "#F5F4EF",
-      chromeMuted: "#D3D4D0",
-      chromeMuted2: "#BCC0BB",
-      chromeLine: "#3A3A3A",
-      chromeHover: "#2C2C2C",
-      danger: "#FFC6C0",
-      dangerHi: "#FFD9D5",
-    },
-  },
-];
-
-/** The shipped themes: one look, light or dark grey (Settings, Aa popover, palette, appearance menu). */
-export const BASE_THEME_IDS = ["suite-light", "suite-dark"] as const;
-
-/** Each choice owns a dark- and light-body value so the same intent remains readable. */
-export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: "green", name: "Green", dark: "#AEE8D9", light: "#246F60" },
-  // A getter: the name reads hostAppName() when displayed, not at import, so setHostAppName() at host startup takes effect.
-  {
-    id: "blue",
-    get name() {
-      return `${hostAppName()} blue`;
-    },
-    dark: "#3FA3DE",
-    light: "#0C6AA5",
-  },
-  { id: "copper", name: "Copper", dark: "#C46A3D", light: "#9D5530" },
-  { id: "iris", name: "Iris", dark: "#A78BFA", light: "#6D4BC3" },
-  { id: "amber", name: "Amber", dark: "#E0A458", light: "#87570E" },
-  { id: "sienna", name: "Sienna", dark: "#D47A4A", light: "#A5552B" },
-  { id: "grey", name: "Grey", dark: "#C7CBD2", light: "#535A65" },
-  { id: "teal", name: "Teal", dark: "#5EC8C8", light: "#217A7A" },
-  { id: "sage", name: "Sage", dark: "#9DB4A0", light: "#4F6B5B" },
-];
-
-export const DEFAULT_DARK = "suite-dark";
-export const DEFAULT_LIGHT = "suite-light";
-
 export function themeById(id: string): ThemePreset {
-  return THEMES.find((t) => t.id === id) ?? THEMES[0];
+  const themes = documentThemes();
+  return themes.find((t) => t.id === id) ?? themes[0];
 }
 
 /** A theme as a published `TokenPreset`: the host app flat token names (`--ink`, `--copper`, ...) as the
@@ -168,7 +87,7 @@ export function accentPreset(
   return {
     ...tokenPreset(theme),
     accents: Object.fromEntries(
-      ACCENT_PRESETS.map((accent) => [accent.id, { [variable]: accent[theme.mode] }]),
+      accentPresets().map((accent) => [accent.id, { [variable]: accent[theme.mode] }]),
     ),
   };
 }

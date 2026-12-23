@@ -3,9 +3,10 @@ import { toast } from "@rightkit/platform-ui/headless";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { capabilitiesFor } from "../documents/capabilities.js";
-import { findEscapeEvents } from "./FindBar.js";
+import { findEscapeEvents } from "./useFindBarModel.js";
 import { resolveDocumentDrafts } from "./draftResolution.js";
 import { editingKey, effectiveReadEdit, type EditingTabs } from "./shell/readEdit.js";
+import { notices } from "../notices.js";
 
 /** Escape belongs to these first: an open menu, dialog or find bar, or a field being filled in. */
 const ESCAPE_OWNERS = '[role="menu"], [role="dialog"], [aria-modal="true"], [data-vr-find-placement]';
@@ -66,7 +67,7 @@ export function useReadEdit({
     if (!doc || now !== "edit") return;
     if ((await resolveDocumentDrafts(drafts, doc.path, "view-change", "done")) !== "resolved") {
       const failed = drafts.snapshotModified(doc.path).find((d) => d.error || d.reason);
-      toast(failed?.error ?? failed?.reason ?? "This edit can\u2019t be finished yet", "error");
+      toast(failed?.error ?? failed?.reason ?? notices().editCannotFinish, "error");
       return;
     }
     for (const draft of drafts.snapshotAll(doc.path)) drafts.discard(draft.identity);

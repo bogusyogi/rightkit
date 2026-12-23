@@ -6,6 +6,7 @@ import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts
 import type { useHtmlSession } from "./useHtmlSession.js";
 import { toast } from "@rightkit/platform-ui/headless";
 import { resolveDocumentDrafts } from "./draftResolution.js";
+import { notices } from "../notices.js";
 
 interface CloseAllDeps {
   openDocsRef: MutableRefObject<LoadedDocument[]>;
@@ -125,21 +126,21 @@ export function useCloseAll({
         if (blockDrafts.snapshotModified(path).length > 0) {
           const outcome = await resolveDocumentDrafts(blockDrafts, path, "close-all", "done");
           if (outcome !== "resolved") {
-            toast(`Close All cancelled — could not save ${doc.displayName}`, "error");
+            toast(notices().closeAllCancelled(doc.displayName), "error");
             return;
           }
         }
         if (doc.format === "html") {
           const ok = await htmlSession.saveAllHtmlPages(path);
           if (!ok) {
-            toast(`Close All cancelled — could not save ${doc.displayName}`, "error");
+            toast(notices().closeAllCancelled(doc.displayName), "error");
             return;
           }
         } else if (doc.format === "docx") {
           if (isUntitled(doc.path)) {
             const savedPath = await onDocxSaveAs(doc);
             if (!savedPath) {
-              toast(`Close All cancelled — could not save ${doc.displayName}`, "error");
+              toast(notices().closeAllCancelled(doc.displayName), "error");
               return;
             }
             const newDoc = openDocsRef.current.find((d) => d.path === savedPath) ?? {
@@ -153,13 +154,13 @@ export function useCloseAll({
           }
           const ab = await (docxSaversRef.current.get(path) ?? docxSaver.current)?.();
           if (!ab || !(await onDocxSave(path, ab))) {
-            toast(`Close All cancelled — could not save ${doc.displayName}`, "error");
+            toast(notices().closeAllCancelled(doc.displayName), "error");
             return;
           }
         } else if (doc.format === "image") {
           const saved = await onSaveFlushed(doc);
           if (!saved) {
-            toast(`Close All cancelled — could not save ${doc.displayName}`, "error");
+            toast(notices().closeAllCancelled(doc.displayName), "error");
             return;
           }
           if (isUntitled(doc.path) && typeof saved === "string" && saved !== path) {
@@ -174,7 +175,7 @@ export function useCloseAll({
         } else {
           const saved = await onSaveFlushed(doc);
           if (!saved) {
-            toast(`Close All cancelled — could not save ${doc.displayName}`, "error");
+            toast(notices().closeAllCancelled(doc.displayName), "error");
             return;
           }
           if (isUntitled(doc.path) && typeof saved === "string" && saved !== path) {
@@ -271,7 +272,7 @@ export function useCloseAll({
         if (doc.format === "html") {
           const ok = await htmlSession.saveAllHtmlPages(doc.path);
           if (!ok) {
-            toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
+            toast(notices().quitCancelled(doc.displayName), "error");
             return;
           }
         } else if (doc.format === "docx") {
@@ -280,13 +281,13 @@ export function useCloseAll({
           if (isUntitled(doc.path)) saved = await onDocxSaveAs(doc, buffer ?? undefined);
           else if (buffer && (await onDocxSave(doc.path, buffer))) saved = doc.path;
           if (!saved) {
-            toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
+            toast(notices().quitCancelled(doc.displayName), "error");
             return;
           }
         } else {
           const saved = await onSaveFlushed(doc);
           if (!saved) {
-            toast(`Quit cancelled — could not save ${doc.displayName}`, "error");
+            toast(notices().quitCancelled(doc.displayName), "error");
             return;
           }
         }

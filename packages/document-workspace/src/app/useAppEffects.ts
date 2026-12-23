@@ -6,6 +6,7 @@ import { scheduleAfterPaint } from "@rightkit/document-core/app/deferredMount";
 import { syncActiveFormatSavers } from "./activeFormatSavers.js";
 import { hostAppName } from "../appName.js";
 import { documentEvent } from "@rightkit/document-core/host";
+import { notices } from "../notices.js";
 
 type SyncArgs = Parameters<typeof syncActiveFormatSavers>;
 
@@ -40,8 +41,8 @@ export function useAppEffects({
         if (status.degraded) {
           toast(
             status.quarantinedTo
-              ? `${hostAppName()} couldn't read its local database, so recent files, pins and tabs start empty. The original was kept at ${status.quarantinedTo}.`
-              : `${hostAppName()} couldn't open its local database; recent files, tabs and settings won't be saved this session.`,
+              ? notices().databaseQuarantined(hostAppName(), status.quarantinedTo)
+              : notices().databaseUnavailable(hostAppName()),
             { kind: "warning", ttl: 0 },
           );
         }

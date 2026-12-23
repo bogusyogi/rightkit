@@ -9,6 +9,7 @@ import {
 } from "./documentDrafts.js";
 import { toast } from "@rightkit/platform-ui/headless";
 import type { DocumentTabs } from "./useDocumentTabs.js";
+import { notices } from "../notices.js";
 
 /** New-untitled / duplicate-as-draft creation and the txt keystroke path (edits + draft persistence). */
 export function useDocumentCreation(deps: {
@@ -53,7 +54,7 @@ export function useDocumentCreation(deps: {
   // Duplicate a document's text into a new, never-saved draft (Word-style "make a copy") — leaves the
   // original untouched on disk; the copy is a scratch buffer the user can edit and Save As later.
   const duplicateAsDraft = useCallback(
-    (text: string, toastMsg = "Duplicated as a draft") => {
+    (text: string, toastMsg = notices().duplicatedAsDraft) => {
       const path = `untitled:${untitledSeq.current++}`;
       const doc: LoadedDocument = withTabKey({
         path,

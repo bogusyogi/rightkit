@@ -23,7 +23,7 @@ import "@rightkit/media-ui/styles.css";
 import { ImageViewer as RightKitImageViewer } from "@rightkit/media-ui/image";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { DocBar, usePaneVisible } from "@rightkit/document-core/app/shell/docBar";
-import { BUNDLED_FONTS } from "@rightkit/document-core/settings/fonts";
+import { bundledFonts } from "@rightkit/document-core/settings/appearance";
 import { listSiblingImages, listSystemFonts } from "@rightkit/document-core/state/tauriBridge";
 import { printImageDataUrl } from "@rightkit/document-core/app/documentPrinting";
 import { logError } from "@rightkit/document-core/state/diagnostics";
@@ -62,7 +62,10 @@ const ADAPTERS: MediaAdapters = {
   },
   listImageSiblings: listSiblingImages,
   listSystemFonts,
-  bundledFonts: BUNDLED_FONTS,
+  // A getter: the host sets its fonts after this module loads.
+  get bundledFonts() {
+    return bundledFonts();
+  },
   bundledFontsLabel: `${hostAppName()} fonts`,
   bundledFontsEmptyOption: hostAppName(),
   defaultFontId: "inter",
