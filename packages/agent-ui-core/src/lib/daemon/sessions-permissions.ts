@@ -81,10 +81,73 @@ export async function executeCommand(
   config: DaemonConfig,
   input: string,
   sessionId?: string,
+  timeoutMs?: number,
 ): Promise<CommandResult> {
   return requestDaemonApi<CommandResult>(config, "postCommandsExecute", {
     body: { input, sessionId },
+    timeoutMs,
   });
+}
+
+/** What the host does for each action a command answers with; an action it leaves out is ignored. */
+export interface CommandActionHandlers {
+  clearChat: () => void;
+  compact: () => Promise<void>;
+  submitMessage: (text: string) => Promise<void>;
+  conductGoal: (goal: string) => Promise<void>;
+  listSessions?: () => Promise<void>;
+  switchSession?: (sessionId: string) => void;
+}
+
+function commandActionParts(action: CommandResult["action"]): { kind: string; value: string } {
+  if (typeof action === "string") return { kind: action, value: "" };
+  const [kind, payload]: [string, unknown] = Object.entries(action ?? {})[0] ?? ["none", null];
+  return { kind, value: typeof payload === "string" ? payload.trim() : "" };
+}
+
+async function applyCommandAction(
+  kind: string,
+  value: string,
+  handlers: CommandActionHandlers,
+): Promise<void> {
+  switch (kind) {
+    case "clear_chat":
+      handlers.clearChat();
+      break;
+    case "compact_context":
+      await handlers.compact();
+      break;
+    case "list_sessions":
+      await handlers.listSessions?.();
+      break;
+    case "switch_session":
+      if (value) handlers.switchSession?.(value);
+      break;
+    case "submit_message":
+      if (value) await handlers.submitMessage(value);
+      break;
+    case "conduct_goal":
+      if (value) await handlers.conductGoal(value);
+      break;
+  }
+}
+
+/**
+ * Runs a slash command and carries out its action. `output` is null when there is nothing to show:
+ * a cleared chat stays empty, and a submitted message speaks for itself.
+ */
+export async function runCommand(
+  config: DaemonConfig,
+  sessionId: string,
+  input: string,
+  handlers: CommandActionHandlers,
+  timeoutMs?: number,
+): Promise<{ success: boolean; output: string | null }> {
+  const { action, output, success } = await executeCommand(config, input, sessionId, timeoutMs);
+  const { kind, value } = commandActionParts(action);
+  await applyCommandAction(kind, value, handlers);
+  const silent = !output.trim() || kind === "clear_chat" || kind === "submit_message";
+  return { success, output: silent ? null : output };
 }
 
 export async function setPermissionMode(

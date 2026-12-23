@@ -37,3 +37,15 @@ export function parseDiff(patch: string): DiffLine[] {
 
 export const COLLAPSE_THRESHOLD = 50
 export const INITIAL_SHOW = 10
+
+/** The lines to draw. A long diff shows its first lines until it is expanded. */
+export function visibleDiffLines(lines: DiffLine[], expanded: boolean): { lines: DiffLine[]; collapsible: boolean; hiddenCount: number } {
+  const collapsible = lines.length > COLLAPSE_THRESHOLD
+  const visible = collapsible && !expanded ? lines.slice(0, INITIAL_SHOW) : lines
+  return { lines: visible, collapsible, hiddenCount: lines.length - visible.length }
+}
+
+/** An added line is numbered in the new file, every other line in the old one; a header has no number. */
+export function gutterNumber(line: DiffLine): number | undefined {
+  return line.type === 'add' ? line.afterNum : line.beforeNum
+}
