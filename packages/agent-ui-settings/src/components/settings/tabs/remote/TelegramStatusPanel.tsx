@@ -1,6 +1,7 @@
 import { OfflinePanel } from "../shared.js";
 import type { TelegramRemoteStatus, TelegramRemoteTest } from "@rightkit/agent-ui-core/lib/types";
 import { RemoteStatusCard } from "./RemoteStatusCard.js";
+import { telegramReadiness } from "./telegramRules.js";
 
 function telegramStatusLabel(state: string): string {
   switch (state) {
@@ -26,20 +27,15 @@ export function TelegramStatusPanel({
 }) {
   const runtime = telegramStatus?.runtime;
   const cursorRows = runtime?.chatCursors ?? [];
+  const readiness = telegramStatus ? telegramReadiness(telegramStatus) : null;
   return (
     <>
-      {telegramStatus ? (
+      {telegramStatus && readiness ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           <RemoteStatusCard
             title="Telegram bot"
             value={telegramStatusLabel(telegramStatus.state)}
-            status={
-              telegramStatus.tokenConfigured
-                ? telegramStatus.allowedUserCount > 0
-                  ? "pass"
-                  : "warn"
-                : "block"
-            }
+            status={readiness.bot}
             detail={
               telegramStatus.tokenConfigured
                 ? "Bot token is configured and redacted from this view."
@@ -49,13 +45,13 @@ export function TelegramStatusPanel({
           <RemoteStatusCard
             title="Allowed users"
             value={String(telegramStatus.allowedUserCount)}
-            status={telegramStatus.allowedUserCount > 0 ? "pass" : "warn"}
+            status={readiness.allowedUsers}
             detail="Only configured Telegram user ids can interact with the bot."
           />
           <RemoteStatusCard
             title="Long-poll task"
             value={telegramStatus.longPollRequested ? "Requested" : "Not requested"}
-            status={telegramStatus.longPollRequested ? "pass" : "warn"}
+            status={readiness.longPoll}
             detail={
               runtime?.lastPollAt
                 ? `Last poll ${runtime.lastPollAt}`
@@ -65,7 +61,7 @@ export function TelegramStatusPanel({
           <RemoteStatusCard
             title="Chat bindings"
             value={`${telegramStatus.bindingCount} bound`}
-            status={telegramStatus.bindingStoreReadable ? "pass" : "warn"}
+            status={readiness.bindings}
             detail={
               telegramStatus.bindingStoreReadable
                 ? telegramStatus.bindingStorePath
@@ -75,9 +71,7 @@ export function TelegramStatusPanel({
           <RemoteStatusCard
             title="Poll success"
             value={runtime?.lastSuccessAt ?? "No successful poll yet"}
-            status={
-              runtime?.lastSuccessAt ? "pass" : telegramStatus.longPollRequested ? "warn" : "block"
-            }
+            status={readiness.pollSuccess}
             detail={
               runtime?.lastError
                 ? `Last error ${runtime.lastErrorAt ?? "unknown time"}: ${runtime.lastError}`
@@ -87,7 +81,7 @@ export function TelegramStatusPanel({
           <RemoteStatusCard
             title="Active chats"
             value={String(runtime?.activeChatCount ?? 0)}
-            status={(runtime?.activeChatCount ?? 0) > 0 ? "pass" : "warn"}
+            status={readiness.activeChats}
             detail={
               (runtime?.activeChatCount ?? 0) > 0
                 ? "An allowed Telegram chat has been observed in this daemon run."
