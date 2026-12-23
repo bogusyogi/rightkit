@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/qa",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Shared QA evidence, ownership, browser helpers, and release-backdoor guards for Right Suite apps.",
   "license": "MIT OR Apache-2.0",
   "packageManager": "pnpm@12.29.0",
@@ -23,6 +23,7 @@
       "types": "./dist/journeys/index.d.ts",
       "import": "./dist/journeys/index.js"
     },
+    "./ui-checks": "./ui-checks.mjs",
     "./ts-register": "./ts-register.mjs",
     "./ts-hooks": "./ts-hooks.mjs"
   },
@@ -30,6 +31,7 @@
     "dist",
     "ts-register.mjs",
     "ts-hooks.mjs",
+    "ui-checks.mjs",
     "README.md",
     "LICENSE-MIT",
     "LICENSE-APACHE"

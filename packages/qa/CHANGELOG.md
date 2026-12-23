@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- Added `@rightkit/qa/ui-checks`: source-level UI checks an app runs with its own paths and data: `checkA11yContract`, `checkMarkupContract`, `checkTargetSize`, `checkMotion`, `checkContrast` and `checkOrphanModules`. Each prints its findings and returns the exit code.
+
 ## 0.7.0 — unpublished
 
 Breaking (rightkit#1437, GATE-CONTRACT GC-A10). Adrian, 2026-11-03: "dev mode, is mine. im the fucking owner, my data. no dummy data, no fucking made up shit. real data. snapshot and restore." and "End to end tests ONLY". 0.6.3 was never published, so its additive entry below ships inside this version. Not compiled or run by the author; the root integration owner runs the typecheck.
