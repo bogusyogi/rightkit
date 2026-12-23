@@ -199,10 +199,10 @@ pub(crate) fn stamp() -> String {
 }
 
 /// The paths a command names, judged before the disk is asked. Only what the caller sent: the
-/// engine's own calls (under the data folder) do not pass through here. `run_id` is joined into
-/// the runs folder, so it is a path too. (`cutright_finish` checks its own fields.)
+/// engine's own calls (under the data folder) do not pass through here. `run_id` names a folder
+/// among the runs. (`cutright_finish` checks its own fields.)
 fn check_command(ctx: &Context, name: &str, input: &Value) -> GenResult<()> {
-    local("run_id", &field(input, "run_id"))?;
+    plain_name("run_id", &field(input, "run_id"))?;
     let (keys, list, item): (&[&str], &str, &str) = match name {
         "studio.pipelines.probe" => (&["path"], "", ""),
         "studio.pipelines.compose" => (
@@ -225,6 +225,16 @@ fn check_command(ctx: &Context, name: &str, input: &Value) -> GenResult<()> {
     }
     for entry in input[list].as_array().into_iter().flatten() {
         local_or_own(ctx, &format!("{list}.{item}"), &field(entry, item))?;
+    }
+    Ok(())
+}
+
+/// An id that becomes the name of a file or folder: one plain name, so that it cannot lead out of
+/// the folder it is joined to. A missing id is refused where it is needed.
+fn plain_name(key: &str, id: &str) -> GenResult<()> {
+    local(key, id)?;
+    if id == "." || id == ".." || id.contains(['/', '\\', ':', '\0']) {
+        return Err(invalid(format!("{key}: \"{id}\" is not a plain name")));
     }
     Ok(())
 }
@@ -259,8 +269,9 @@ fn check_inputs(ctx: &Context, run: &Value) -> GenResult<()> {
 /// the engine (the folder itself may be a redirected profile on a share).
 fn check_run(ctx: &Context, run: &Value) -> GenResult<()> {
     check_inputs(ctx, run)?;
+    plain_name("run_id", &tstr(run, "run_id"))?;
     for step in run["steps"].as_array().into_iter().flatten() {
-        local("steps.id", &tstr(step, "id"))?;
+        plain_name("steps.id", &tstr(step, "id"))?;
         for asset in step["assets"].as_array().into_iter().flatten() {
             let path = tstr(asset, "path");
             local_or_own(ctx, "assets.path", &path)?;
