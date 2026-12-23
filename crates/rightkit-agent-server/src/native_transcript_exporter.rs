@@ -22,9 +22,8 @@
 //! idempotent replays rather than divergent writes. A session-gone conflict
 //! forgets the cursor row itself. Pulse absent: every export is a no-op.
 //!
-//! No CLI equivalent yet (Orthic-Labs/pulse#129): transcript forget and
-//! `mine_session`; both return an explicit "not available" error or are not
-//! attempted.
+//! No CLI equivalent yet (Orthic-Labs/pulse#129): transcript forget, which
+//! returns an explicit "not available" error or is not attempted.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
