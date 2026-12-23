@@ -2,6 +2,8 @@
 
 ## 0.9.10
 
+- Additive, moved from a host. `supervised_probe::SupervisedProbe` with `CanaryEvent`: the supervisor health probe (held connection, periodic fresh connect, launched-pid check, readiness call). `heartbeat::Heartbeat`: a liveness record rewritten on change or interval and removed on stop. Not compiled or run.
+
 - Additive. `executable_name(name)` is the one place that knows a program file ends in `.exe` on Windows.
 
 ## 0.9.9
