@@ -14,8 +14,6 @@ mod model_store;
 mod paths;
 mod persisted;
 mod runtime_paths;
-#[cfg(test)]
-mod test_support;
 mod types;
 
 pub use engine::*;

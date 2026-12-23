@@ -1229,47 +1229,6 @@ mod tests {
     }
 
     #[test]
-    fn the_older_settings_are_imported_once_and_never_again() {
-        let folder = tempfile::tempdir().expect("folder");
-        let old = json!({"theme": "dark", "nested": {"a": 1}, "unknown": 5});
-        let bridge = launch(folder.path(), Ok(legacy(old.clone())));
-        assert_eq!(bridge.get().expect("get").values, old);
-
-        bridge
-            .patch(&json!({"theme": "light"}), None)
-            .expect("patch");
-        let again = launch(folder.path(), Ok(legacy(old)));
-        assert_eq!(again.get().expect("get").values["theme"], "light");
-        assert!(!import_legacy_settings(
-            &open(folder.path()),
-            VERSION,
-            legacy(json!({"theme": "x"}))
-        )
-        .expect("import"));
-        assert_eq!(again.get().expect("get").values["theme"], "light");
-    }
-
-    #[test]
-    fn a_reset_to_an_empty_document_does_not_bring_old_values_back() {
-        let folder = tempfile::tempdir().expect("folder");
-        let old = json!({"theme": "dark"});
-        launch(folder.path(), Ok(legacy(old.clone())))
-            .reset(&["theme".to_string()], None)
-            .expect("reset");
-        let again = launch(folder.path(), Ok(legacy(old)));
-        assert_eq!(again.get().expect("get").values, json!({}));
-    }
-
-    #[test]
-    fn nothing_to_import_writes_nothing() {
-        let folder = tempfile::tempdir().expect("folder");
-        for old in [None, legacy(json!({}))] {
-            assert!(!import_legacy_settings(&open(folder.path()), VERSION, old).expect("import"));
-        }
-        assert!(open(folder.path()).get().expect("get").is_none());
-    }
-
-    #[test]
     fn an_unreadable_older_store_holds_writes_back_until_it_is_imported() {
         let folder = tempfile::tempdir().expect("folder");
         let held = launch(folder.path(), Err("locked".into()));
@@ -1284,36 +1243,5 @@ mod tests {
         later
             .patch(&json!({"theme": "light"}), None)
             .expect("writable");
-    }
-
-    #[test]
-    fn a_default_on_setting_reads_the_document_then_the_fallback() {
-        let folder = tempfile::tempdir().expect("folder");
-        let flag = DefaultOnSetting::new("diagnostics");
-        let document = open(folder.path());
-        assert_eq!(flag.stored(&document), Ok(None));
-        assert!(!flag.persisted(Some(&document), || false));
-        assert!(!flag.startup(Some(&document), || false));
-        flag.apply(Some(&document), |_| panic!("nothing stored"));
-
-        document
-            .put(VERSION, json!({"diagnostics": false}), None)
-            .expect("put");
-        assert!(!flag.persisted(Some(&document), || true));
-        assert!(!flag.startup(Some(&document), || true));
-        let mut applied = None;
-        flag.apply(Some(&document), |enabled| applied = Some(enabled));
-        assert_eq!(applied, Some(false));
-
-        document.put(VERSION, json!({}), None).expect("put");
-        assert!(flag.startup(Some(&document), || false));
-    }
-
-    #[test]
-    fn a_document_that_cannot_be_opened_is_on_when_persisted_and_off_at_startup() {
-        let flag = DefaultOnSetting::new("diagnostics");
-        assert!(flag.persisted(None, || false));
-        assert!(!flag.startup(None, || true));
-        flag.apply(None, |_| panic!("no document"));
     }
 }

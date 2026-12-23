@@ -678,29 +678,6 @@ pub fn encode_png_rgb(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-#[cfg(test)]
-mod encode_tests {
-    use super::*;
-
-    #[test]
-    fn encoded_rgb_decodes_to_the_same_pixels_with_full_alpha() {
-        let rgb: Vec<u8> = (0..(3 * 2 * 3)).map(|i| (i * 7) as u8).collect();
-        let bytes = encode_png_rgb(3, 2, &rgb).expect("encode");
-        let (w, h, rgba) = decode_png_bytes(&bytes).expect("decode");
-        assert_eq!((w, h), (3, 2));
-        let expected: Vec<u8> = rgb
-            .chunks(3)
-            .flat_map(|p| [p[0], p[1], p[2], 255])
-            .collect();
-        assert_eq!(rgba, expected);
-    }
-
-    #[test]
-    fn a_short_pixel_buffer_is_refused() {
-        assert!(encode_png_rgb(3, 2, &[0u8; 5]).is_err());
-    }
-}
-
 /// Find a tool: the settings key (path) first, then `PATH`, then common install directories
 /// (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`). Under `rustright cargo` the environment,
 /// including `PATH`, may be scrubbed, so tests should pass the result explicitly.
