@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.12
+
+- The release identity comes from the `build-stamp.json` shipped beside the executable, else `dev`. The build script no longer runs git or hashes sources, so a commit no longer recompiles the crate (bogusyogi/prana#774). Not compiled.
 - `blueprint_delivery`, `blueprint_reads` and `blueprint_wire` (change delivery, conditions, waivers, bounded reads and evidence receipts over the graph work store), moved from an app. The `graph_health` entry for a root carries `answerLabel`, `sensors` and `conditions`. The receipt schema is `<product folder>EvidenceReceiptV1`. Not compiled.
 - Pull memory candidates are filtered to what the session caller may see. `authorization` gains `session_memory_caller_for`, `mint_caller_scope`, `memory_visibility` and the named-caller rules; the host's `<PREFIX>_CALLER` names the caller and `<PREFIX>_MEMORY_SCOPE=off` turns the filter off.
 - `MemoryStore` gains memory purge and its replay, `erase_source`, `.vectors.sqlite3` vector files, skill library ingest and read, `remember_with_provenance`, `remember_placed`, `fact_status`, guarded consolidation and the `Off`, `Loading`, `FetchFailed` and `InUse` model states.

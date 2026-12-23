@@ -148,7 +148,7 @@ export function useOwnerKey<S, P>(client: OwnerKeyClient<S, P>) {
         setAsking(plan);
         return;
       }
-      const owner = pin ? { pin } : proof ? proof : {};
+      const owner: P | { pin: string } | Record<string, never> = pin ? { pin } : proof ? proof : {};
       if (plan.op === "set") {
         await host.set({ keyId, teamId, p8 }, plan.digest ?? "", owner);
         setKeyId(""); setTeamId(""); setP8(""); setFileName("");

@@ -64,6 +64,3 @@ tokenizers = { version = "0.23", optional = true }
 tempfile = { version = "3" }
 rightkit-onnx = { version = "0.3.0", optional = true, features = ["ndarray"], path = "../rightkit-onnx" }
 
-[build-dependencies]
-serde_json = { version = "1" }
-rightkit-fs = { version = "0.5.0", features = ["digest"], path = "../rightkit-fs" }
