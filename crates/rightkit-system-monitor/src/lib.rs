@@ -22,6 +22,8 @@ pub mod processes;
 pub mod smartctl;
 mod snapshot;
 pub mod system_history;
+#[cfg(windows)]
+pub mod windows_sensors;
 
 static STATE_DIRECTORY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
