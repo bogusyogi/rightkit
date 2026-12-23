@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.2.6
+## 0.3.0 (unpublished)
 
+- **Breaking:** opening a store upgrades it in place from schema 1 to 2, also for a read-only open. A program still on 0.2.5 sets an upgraded store aside and starts with an empty one, so ship every program that opens the store together.
 - Changed: an older store (schema 1) is upgraded in place to schema 2 (row-scope columns; purge lineage, profile grant, agent namespace and sensitive partition tables) after a checked backup: `quick_check` on the backup, every memory compared after the upgrade, three backups kept. Read-only opens upgrade first. A newer store is left untouched and the open fails with `StoreNewerError` (`STORE_NEWER`, `store_newer_error`). The store is no longer set aside on a schema mismatch.
-- A build that runs 0.2.5 or earlier sets a schema 2 store aside as mismatched. Every host that opens one store needs 0.2.6 before the first upgrade.
+- A build that runs 0.2.5 or earlier sets a schema 2 store aside as mismatched. Every host that opens one store needs 0.3.0 before the first upgrade.
 - Added: encryption at rest for hosts that build `rightkit-db` with SQLCipher (`db::StoreKeyProvider`, `install_key_provider`, `MAIN_KEY_LABEL`, `seal_plaintext_store`, `settle_interrupted_seal`, `export_encrypted_copy`, `export_plaintext_copy`, `store_is_sealed`), sensitive partitions (`open_sensitive_partition`) and `db::open_store_read_only`.
 - Added: `purge_store` with `PurgeReport` and `PURGE_CONFIRMATION`; purge lineage, profile grant, agent namespace, scope stamping and visibility functions in `memdb`; `memdb::RecallLog` with `MemDb::log_recall_to`; `install_store_host_name` for the refusal wording.
 - Fixed: a failed rotation or removal of a prompt telemetry cursor is reported on stderr; the cursor rotation and the replacement record use `rightkit-fs` publication.

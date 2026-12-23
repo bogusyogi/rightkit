@@ -16,6 +16,7 @@ import { waiverKindOf, waiversIn } from "./lint-waivers.mjs";
 import { CONSUMER_SOURCE_RULES } from "./consumer-source-contracts.mjs";
 import { CONSUMER_POLICY_RULES } from "./consumer-policy.mjs";
 import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./suite-trust-roots.mjs";
+import { readBytes, withKeptReads } from "./run-files.mjs";
 import { EARLY_CHECK_RULES } from "./early-checks.mjs";
 import { guardVerdict } from "./guard-verdict.mjs";
 import { sourceSwitchFindings } from "./release-switch-scan.mjs";
@@ -29,7 +30,7 @@ const RIGHTKIT_IDENTITY_NAME = "@rightkit/release";
 const isRightKitIdentity = (packageJsonText) => {
   try { return JSON.parse(String(packageJsonText))?.name === RIGHTKIT_IDENTITY_NAME; } catch { return false; }
 };
-export const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
+export const readText = (root, rel) => readBytes(root, rel)?.toString("utf8") ?? null;
 export const readJson = (root, rel) => { const text = readText(root, rel); try { return text === null ? null : JSON.parse(text); } catch { return null; } };
 
 const GIT_LOCATION = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|PREFIX|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE)$/i;
@@ -139,8 +140,8 @@ function retiredAlias({ root, files }) {
   const aliasExceptions = readAliasExceptions(root, out);
   for (const file of files) {
     if (RETIRED_ALIAS_EXEMPT.test(file) || file === RETIRED_ALIAS_EXCEPTIONS) continue;
-    let bytes;
-    try { bytes = fs.readFileSync(path.join(root, file)); } catch { continue; }
+    const bytes = readBytes(root, file);
+    if (bytes === null) continue;
     if (bytes.includes(0) || !bytes.includes("rightkit") || isGeneratedFile(bytes.toString("utf8"))) continue;
     const textLines = bytes.toString("utf8").split("\n");
     const lineOf = (n) => textLines[n - 1]?.replace(/\r$/, "");
@@ -1459,7 +1460,8 @@ export function resolveCommit(repo, rev) {
   return object;
 }
 
-export function runRules({ root, commit, files, repo = process.cwd(), only = null, rules = RULES, now = new Date(), tier = null, releaseApps = null }) {
+export function runRules(input) { return withKeptReads(() => runRulesOnce(input)); }
+function runRulesOnce({ root, commit, files, repo = process.cwd(), only = null, rules = RULES, now = new Date(), tier = null, releaseApps = null }) {
   const failures = [];
   const timings = [];
   for (const rule of rules) {

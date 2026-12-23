@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- `db::semantic::model_install::metered()`: whether an automatic model download should wait because the connection is metered. Requires `rightkit-models` 0.7.10.
 - Dependency requirements raised to the versions published with this release.
 
 ## 0.3.4

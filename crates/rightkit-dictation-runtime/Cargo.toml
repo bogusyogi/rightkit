@@ -14,14 +14,14 @@ name = "rightkit_dictation_runtime"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-dictation-core = { version = "0.3.14", path = "../rightkit-dictation-core" }
+rightkit-dictation-core = { version = "0.4.0", path = "../rightkit-dictation-core" }
 rightkit-text-polish = { version = "0.1.0", path = "../rightkit-text-polish" }
 rightkit-voice-commands = { version = "0.1.3", path = "../rightkit-voice-commands" }
 rightkit-transcript-library = { version = "0.1.11", path = "../rightkit-transcript-library" }
-rightkit-dictation-models = { version = "0.3.0", path = "../rightkit-dictation-models" }
-rightkit-dictation-text-pipeline = { version = "0.2.0", path = "../rightkit-dictation-text-pipeline" }
+rightkit-dictation-models = { version = "0.4.0", path = "../rightkit-dictation-models" }
+rightkit-dictation-text-pipeline = { version = "0.3.0", path = "../rightkit-dictation-text-pipeline" }
 rightkit-dictation-inference = { version = "0.3.0", path = "../rightkit-dictation-inference" }
-rightkit-dictation-command-host = { version = "0.3.9", path = "../rightkit-dictation-command-host" }
+rightkit-dictation-command-host = { version = "0.4.0", path = "../rightkit-dictation-command-host" }
 rightkit-automation = { version = "0.7.15", path = "../rightkit-automation", features = ["desktop-context"] }
 rightkit-speech-client = { version = "0.5.3", path = "../rightkit-speech-client" }
 rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }

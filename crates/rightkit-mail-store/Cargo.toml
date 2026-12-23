@@ -30,7 +30,7 @@ rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis" }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-embed = { version = "0.7.0", path = "../rightkit-embed" }
-rightkit-models = { version = "0.7.9", path = "../rightkit-models" }
+rightkit-models = { version = "0.7.10", path = "../rightkit-models" }
 rightkit-onnx = { version = "0.3.0", default-features = false, path = "../rightkit-onnx" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "app-dirs", "digest", "lock"], path = "../rightkit-fs" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }

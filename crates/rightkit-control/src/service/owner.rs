@@ -41,6 +41,10 @@ const OWNER_METHODS: &[&str] = &[
     "ax",
     "timing",
     "storage",
+    "storage_clear",
+    "caret",
+    "errors",
+    "script_policy",
     "screenshot",
     "native_input",
     "set_viewport",
@@ -53,6 +57,20 @@ const OWNER_METHODS: &[&str] = &[
     "lease_reconcile",
     "lease_status",
 ];
+
+/// Orders that change the app's stored data or run a check in its page: only an app's dev entry
+/// session takes them, where the data is the session's own and is put back afterwards.
+const DEV_SESSION_METHODS: &[&str] = &["storage_clear", "script_policy"];
+
+fn dev_session_only(method: &str, in_dev_session: bool) -> Result<(), Box<ServiceError>> {
+    if in_dev_session || !DEV_SESSION_METHODS.contains(&method) {
+        return Ok(());
+    }
+    Err(Box::new(ServiceError::new(
+        "not_allowed",
+        format!("{method} is only for an app's dev entry session"),
+    )))
+}
 
 fn owner_orders() -> impl Iterator<Item = &'static str> {
     OWNER_METHODS
@@ -301,6 +319,7 @@ impl<R: Runtime> OwnerService<R> {
         method: &str,
         params: &Value,
     ) -> Result<Value, Box<ServiceError>> {
+        dev_session_only(method, owner.tester.is_some())?;
         if method == "batch" {
             return self.batch(owner, cx, params);
         }
@@ -423,6 +442,9 @@ impl<R: Runtime> OwnerService<R> {
                     win,
                     json!({"op": "storage", "key": key}),
                 )?)
+            }
+            (None, Some(win)) if method == "storage_clear" => {
+                Out::Json(super::probe::run(win, json!({"op": "storage_clear"}))?)
             }
             (None, Some(win)) => orders::route(method, params, win, label, &owner.viewport)?,
             (None, None) => {

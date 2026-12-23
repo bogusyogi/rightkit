@@ -9,16 +9,16 @@
   "dependencies": {
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@rightkit/app-update": "0.4.10",
+    "@rightkit/app-update": "0.4.12",
     "@rightkit/ci": "0.5.4",
-    "@rightkit/doc-render": "0.2.2",
+    "@rightkit/doc-render": "0.2.3",
     "@rightkit/document-core": "0.3.7",
     "@rightkit/docx-editor": "0.2.3",
     "@rightkit/html-editor": "0.3.6",
     "@rightkit/legal": "0.6.5",
     "@rightkit/legal-ui": "0.4.2",
-    "@rightkit/license": "0.3.6",
-    "@rightkit/logs": "0.1.9",
+    "@rightkit/license": "0.3.7",
+    "@rightkit/logs": "0.1.10",
     "@rightkit/markdown-editor": "0.4.3",
     "@rightkit/media-ui": "0.3.13",
     "@rightkit/onboarding": "0.6.17",
@@ -28,7 +28,7 @@
     "@rightkit/react-shell": "0.9.4",
     "@rightkit/release": "0.6.118",
     "@rightkit/settings-ui": "0.8.3",
-    "@rightkit/tauri-shell": "0.1.4",
-    "@rightkit/theme": "0.3.5"
+    "@rightkit/tauri-shell": "0.1.5",
+    "@rightkit/theme": "0.3.6"
   }
 }

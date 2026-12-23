@@ -286,6 +286,9 @@ fn wait_order<R: Runtime>(
                 == Some(true)
         ),
     );
+    if let Some(frame) = frame_of(params)? {
+        request.insert("frame".into(), frame);
+    }
     for key in ["equals", "name", "nonEmpty"] {
         if let Some(v) = params.get(key) {
             request.insert(key.into(), v.clone());
@@ -321,6 +324,9 @@ const STYLE_PROPERTIES: &[&str] = &[
     "opacity",
     "visibility",
     "display",
+    "font-size",
+    "line-height",
+    "transition-duration",
 ];
 
 fn style_request(params: &Value) -> Result<Option<Vec<String>>, Box<ServiceError>> {
@@ -346,11 +352,36 @@ fn style_request(params: &Value) -> Result<Option<Vec<String>>, Box<ServiceError
     Ok(Some(names))
 }
 
+/// The selector of the frame whose document the locators search; absent, they search the page.
+fn frame_of(params: &Value) -> Result<Option<Value>, Box<ServiceError>> {
+    match params.get("frame") {
+        None | Some(Value::Null) => Ok(None),
+        Some(frame) if frame.is_string() => Ok(Some(frame.clone())),
+        Some(_) => Err(bad("'frame' must be the CSS selector of a frame")),
+    }
+}
+
+fn caret_order<R: Runtime>(
+    win: &WebviewWindow<R>,
+    params: &Value,
+) -> Result<Out, Box<ServiceError>> {
+    let locator =
+        locator_of(params).ok_or_else(|| bad("caret takes one of selector, role or text"))?;
+    let mut request = json!({"op": "caret", "locator": locator});
+    if let Some(frame) = frame_of(params)? {
+        request["frame"] = frame;
+    }
+    Ok(Out::Json(probe::run(win, request)?))
+}
+
 fn dom_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, Box<ServiceError>> {
     let locator =
         locator_of(params).ok_or_else(|| bad("dom takes one of selector, role or text"))?;
     let all = params.get("all").and_then(Value::as_bool) == Some(true);
     let mut request = json!({"op": "dom", "locator": locator, "all": all});
+    if let Some(frame) = frame_of(params)? {
+        request["frame"] = frame;
+    }
     if let Some(styles) = style_request(params)? {
         request["styles"] = json!(styles);
     }
@@ -580,6 +611,9 @@ pub fn route<R: Runtime>(
         }
         "wait" => wait_order(win, params),
         "dom" => dom_order(win, params),
+        "caret" => caret_order(win, params),
+        "errors" => Ok(Out::Json(probe::run(win, json!({"op": "errors"}))?)),
+        "script_policy" => Ok(Out::Json(probe::script_policy(win)?)),
         "timing" => Ok(Out::Json(probe::run(win, json!({"op": "timing"}))?)),
         "ax" => Ok(Out::Json(webview_ax(win)?)),
         "screenshot" => screenshot_order(win, params),

@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.1.4
+## 0.2.0 (unpublished)
+
+- **Breaking:** requires `rightkit-device-link-core` 0.2; with `link-replay`, its `ReplayStore` is in the public API. `tool-broker` requires `rightkit-mcp` 0.11.
 - Additive, from Prana: `effect_ledger::EffectLedger` over the host's `EffectRules`. Written, not compiled.
 - Additive, from Prana: feature `cli-run`, module `agent_cli` (`resolve_claude`, `resolve_codex`, `answer_only_spec`, `codex_no_tools_spec`, `tool_server_spec`, `RunScratch`, `PreparedRun`, `run_once`, `map_cli` over the host's `CliWords`). Module `run_gate` (`RunGate`, `Refusal`, `Watch`, `WaitBounds`) under `tool-broker`; `receipts::append_audit` and `audit_files`; `owner_thread::derived_message_id` and `is_uuid`. Written, not compiled.
 

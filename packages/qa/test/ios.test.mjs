@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
-import { findIosDevice, iosDeviceReadiness, parseIosDevices, selectOneIosDevice } from '../src/ios-device.ts';
-import { checkScreenshotEvidence } from '../src/screenshot-evidence.ts';
+import { findIosDevice, iosDeviceReadiness, parseIosDevices, selectOneIosDevice } from '../dist/ios-device.js';
+import { checkScreenshotEvidence } from '../dist/screenshot-evidence.js';
 
 const phone = (tunnelState, ddi = true) => ({ identifier: 'A', deviceProperties: { name: 'Phone', ddiServicesAvailable: ddi }, connectionProperties: { tunnelState } });
 

@@ -68,6 +68,8 @@ let package = Package(
         .library(name: "RightKitNotifications", targets: ["RightKitNotifications"]),
         .library(name: "RightKitAgentSessions", targets: ["RightKitAgentSessions"]),
         .library(name: "RightKitLauncher", targets: ["RightKitLauncher"]),
+        .library(name: "RightKitClipboardStore", targets: ["RightKitClipboardStore"]),
+        .library(name: "RightKitAIUsage", targets: ["RightKitAIUsage"]),
         .library(name: "RightKitEngineClient", targets: ["RightKitEngineClient"]),
         .library(name: "RightKitEngine", targets: ["RightKitEngine"]),
         .library(name: "RightKitHub", targets: ["RightKitHub"]),
@@ -255,6 +257,10 @@ let package = Package(
         .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"], path: "swift/RightKitSwift/Tests/RightKitPresentationTests"),
         .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], path: "swift/RightKitSwift/Tests/RightKitAgentSessionsTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"], path: "swift/RightKitSwift/Tests/RightKitLauncherTests"),
+        // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
+        .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
+        // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
+        .target(name: "RightKitAIUsage", path: "swift/RightKitSwift/Sources/RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitSendTests", dependencies: ["RightKitSend"], path: "swift/RightKitSwift/Tests/RightKitSendTests"),
     ],
 )

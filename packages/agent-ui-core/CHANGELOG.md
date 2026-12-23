@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.5
+## 0.2.0 (unpublished)
 
+- **Breaking:** `CliAccountProfile` is snake_case and `roleRoutes` is required. These names are gone: `isAuthenticatedCli`, `CliProvidersSnapshot`, `CliModelEntry`, `SpawnRuntimeKind`, `ResumeStrategy`; the marketplace calls `getMarketplacePlugins`, `syncMarketplaceCatalog`, `installPluginFromMarketplace`; `classifyConnectionError`, `getDesktopRecoveryConfig` and `ComposerAgentMode`. Analytics consent is off by default.
 - Changed: `lib/cliProviders`, `lib/daemon/cli-providers` and `lib/types/cliProviders` use the server's `/cli-providers` wire shapes. `CliAccountProfile` is snake_case, `CliDelegationPolicy` has `roleRoutes`, card snapshots drop `profile` and list model ids, and `CliProvidersSnapshot`, `DaemonCliAttestation`, `HarnessAttestation`, `CliModelEntry`, `SpawnRuntimeKind`, `isAuthenticatedCli`, `CliBindingStatus` and `ResumeStrategy` are gone.
 - The agent-ui packages now run the shared accessibility, target-size and motion checks (`scripts/check-agent-ui.mjs`), including the `PaneErrorBoundary` alert rules.
 - New `lib/theme/createPaletteTheme`: a host passes its own palettes and storage keys and gets the theme and palette stores; `state/themeStore` is built on it.

@@ -1187,6 +1187,48 @@ pub fn exit_with_error(code: &str, message: &str, exit: i32) -> ! {
     std::process::exit(exit)
 }
 
+/// Plain-text usage for `run_cli --help`: the engine, its version, and the canonical methods.
+fn write_usage(d: &Dispatcher, out: &mut dyn Write) {
+    let _ = writeln!(out, "{} {}", d.engine, d.version);
+    let _ = writeln!(out, "usage: {} <method words> [--input <json>|-] [--dry-run] [--wait] [--wait-timeout <s>] [--request-id <id>]", d.engine);
+    let _ = writeln!(
+        out,
+        "       {} <method words> --help   (method help)",
+        d.engine
+    );
+    let _ = writeln!(out, "methods:");
+    for m in d.methods() {
+        match d.method_meta(&m).and_then(method_help_line) {
+            Some(line) => {
+                let _ = writeln!(out, "  {m}  {line}");
+            }
+            None => {
+                let _ = writeln!(out, "  {m}");
+            }
+        }
+    }
+}
+
+/// `run_cli <method> --help`: the method's meta, or its name when none is set.
+fn write_method_help(d: &Dispatcher, method: &str, out: &mut dyn Write) {
+    let _ = writeln!(out, "{method}");
+    if let Some(meta) = d.method_meta(method) {
+        match method_help_line(meta) {
+            Some(line) => {
+                let _ = writeln!(out, "{line}");
+            }
+            None => print(out, meta),
+        }
+    }
+}
+
+/// The one-line help of a method's meta: a JSON string, or its `help` string field.
+fn method_help_line(meta: &Value) -> Option<String> {
+    meta.as_str()
+        .or_else(|| meta.get("help").and_then(Value::as_str))
+        .map(str::to_string)
+}
+
 #[cfg(test)]
 mod host_entry_tests {
     use super::*;
@@ -1239,46 +1281,4 @@ mod host_entry_tests {
         assert_eq!(ask("doctor --version", &mut out, &mut usage), None);
         assert_eq!(ask("", &mut out, &mut usage), None);
     }
-}
-
-/// Plain-text usage for `run_cli --help`: the engine, its version, and the canonical methods.
-fn write_usage(d: &Dispatcher, out: &mut dyn Write) {
-    let _ = writeln!(out, "{} {}", d.engine, d.version);
-    let _ = writeln!(out, "usage: {} <method words> [--input <json>|-] [--dry-run] [--wait] [--wait-timeout <s>] [--request-id <id>]", d.engine);
-    let _ = writeln!(
-        out,
-        "       {} <method words> --help   (method help)",
-        d.engine
-    );
-    let _ = writeln!(out, "methods:");
-    for m in d.methods() {
-        match d.method_meta(&m).and_then(method_help_line) {
-            Some(line) => {
-                let _ = writeln!(out, "  {m}  {line}");
-            }
-            None => {
-                let _ = writeln!(out, "  {m}");
-            }
-        }
-    }
-}
-
-/// `run_cli <method> --help`: the method's meta, or its name when none is set.
-fn write_method_help(d: &Dispatcher, method: &str, out: &mut dyn Write) {
-    let _ = writeln!(out, "{method}");
-    if let Some(meta) = d.method_meta(method) {
-        match method_help_line(meta) {
-            Some(line) => {
-                let _ = writeln!(out, "{line}");
-            }
-            None => print(out, meta),
-        }
-    }
-}
-
-/// The one-line help of a method's meta: a JSON string, or its `help` string field.
-fn method_help_line(meta: &Value) -> Option<String> {
-    meta.as_str()
-        .or_else(|| meta.get("help").and_then(Value::as_str))
-        .map(str::to_string)
 }

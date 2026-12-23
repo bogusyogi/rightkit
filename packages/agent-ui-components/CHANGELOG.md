@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.1.3
+## 0.2.0 (unpublished)
+
+- **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. `SkillEffectsText` is gone; use `skillEffectsText` in `@rightkit/agent-ui-settings`.
 - Composer rules now exported: `getMediaPreviewKind`, `formatAttachmentSize`, `routeComposerPaste`, `filterWorkspaces`, `commandTitle`, `skillSourceLabel`, `pickPopoverItem`, `agentOutcome`; `useActivityStack` returns `elapsedMinutes` and `contextUsage` returns `totalTokens`.
 - New entry points `hooks/composer/useComposerSelection`, `useComposerMenus`, `useComposerPicking` and `useComposerSubmit`. `ComposerIsland` uses them and the shared attachment, template and elapsed-time code; only image files now join the byte attachments, every picked file still gets a reference.
 - `ConnectionSwitcher`, `HarnessStatus` and `BackgroundTasksPanel` use the hooks of the same name instead of private copies.

@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.2.7
+## 0.3.0 (unpublished)
 
+- **Breaking:** requires `rightkit-device-link-core` 0.2; its `LinkError`, `DeviceIdentity` and `JoinToken` are in the public API.
 - `mail_route::{MailItem, MailHost, route}`: the mailbox item format (unchanged on the wire) and what a collected item does, from the app.
 - `pump::send_blocking`, `pair_stream::{join_with_code, join_with_token}`, `MeshShape::serves` and `SyncMesh::publish_lan_addrs`, from the app. Not compiled.
 - Additive, feature `devicelink` (new dependency `rightkit-sidecar`): `link_call` (answers, line and frame exchange, a call with a deadline and one redial), `small_item` (one small item and its verdict byte) and `tcp_tunnel` (a loopback port over a paired stream), taken over from the app. Who may call, protocol names and waits come from the host. Written, not compiled.
