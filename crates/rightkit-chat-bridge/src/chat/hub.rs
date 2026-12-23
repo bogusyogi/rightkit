@@ -2016,7 +2016,10 @@ mod reply_receipt_tests {
 
     #[test]
     fn a_reply_with_an_unknown_receipt_stays_queued() {
-        assert!(!reply_settled("unknown", "the message may have been delivered"));
+        assert!(!reply_settled(
+            "unknown",
+            "the message may have been delivered"
+        ));
         assert!(!reply_settled("a new word", ""));
         assert!(!reply_settled(
             "unknown",

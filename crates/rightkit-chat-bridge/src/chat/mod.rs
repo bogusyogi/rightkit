@@ -5940,8 +5940,8 @@ mod forged_tests {
 
 #[cfg(test)]
 mod retry_push_tests {
-    use super::*;
     use super::store::read_fault_tests::{Scratch, abandoned, message};
+    use super::*;
 
     #[test]
     fn a_post_sent_again_after_its_delivery_died_is_kept_not_closed_as_unknown() {

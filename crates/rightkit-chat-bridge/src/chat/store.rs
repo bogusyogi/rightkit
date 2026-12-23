@@ -958,8 +958,7 @@ impl Store {
         // inbox, or with a delivery record, is not written again. Returns 0 when skipped.
         // Unreadable lines or cursor are an error: the file is rewritten from them at the cap.
         let entries: Vec<InboxEntry> = try_read_jsonl(&path)?;
-        if entries.iter().any(|e| e.env.id == env.id)
-            || self.has_delivery_record(session, &env.id)
+        if entries.iter().any(|e| e.env.id == env.id) || self.has_delivery_record(session, &env.id)
         {
             return Ok(0);
         }

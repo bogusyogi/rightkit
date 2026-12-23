@@ -878,8 +878,7 @@ pub(super) fn holds(chat: &Path, session: &str, id: &str) -> bool {
         )
         .any(|root| {
             let dir = root.join(session);
-            dir.join(format!("{id}.txt")).exists()
-                || handed_to_chat(&dir.join("claimed"), id, true)
+            dir.join(format!("{id}.txt")).exists() || handed_to_chat(&dir.join("claimed"), id, true)
         })
 }
 
