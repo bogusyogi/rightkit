@@ -11,10 +11,15 @@ const NEEDS_HDIUTIL = needsRealHost("creates and attaches a disk image with hdiu
 const execFileSync = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: "utf8" }); if (r.status !== 0) throw new Error(`${cmd} failed: ${r.stderr}`); };
 import { CACHEDIR_SIGNATURE, KEEP_MARKER, MAX_LEASE_DAYS, RUN_LEASE_FILE, createRunRoot, ensureScratchRoots, leasedByRunRoot, readRunLease, readRustrightBudget, releaseRunRoot, findStrayTargets, keptByMarker, scanWorkspaceRoots, workspaceSweepAllowed, workspaceTracked } from "./disk-policy.mjs";
 import { collectDependencies, evaluateBinding, installStableRoot, isUnderStable, readScheduleBinding, selfCheck, stableCliPath, stableRootPath } from "./disk-stable-root.mjs";
-import { cliFromGlobalRoots, cliFromPathBin, evaluateRunAge, fullPassDue, insideGitCheckout, renderCheck, resolveInstalledCli, runDiskCommand, scheduleSpec, renderSweep } from "./disk-command.mjs";
+import { cliFromGlobalRoots, cliFromPathBin, evaluateRunAge, fullPassDue, insideGitCheckout, renderCheck, resolveInstalledCli, runDiskCommand as productDiskCommand, scheduleSpec, renderSweep } from "./disk-command.mjs";
 import { HOLDING_MARKER, applySweep, checkDisk, defaultMounted, deviceOf, evaluateFloor, expandGlob, floorList, holdingBases, holdingBasesOnVolume, lastEvent, inUseByOpenPaths, literalRoot, moveEntry, pickHolding, planSweep, purgeHoldings, readDiskPolicy, readRecentEvents, symlinkAncestor, treeStats, volumeRoot, writerCoversPath, writerTouchesPath } from "./disk-policy.mjs";
 
 const OLD = Date.now() - 30 * 86400_000;
+
+// `disk run` and `disk purge` also look at the real holding folders of the host: /.rightkit-swept and one on every mounted volume.
+// Here a purge removes only what lies under the temporary folder, whatever the command selected.
+const purgeInScratchOnly = (dir) => { if (realpathSync(dir).startsWith(realpathSync(os.tmpdir()) + path.sep)) rmSync(dir, { recursive: true, force: true }); };
+const runDiskCommand = (args, options = {}) => productDiskCommand(args, { ...options, deps: { ...options.deps, purge: { remove: purgeInScratchOnly, ...options.deps?.purge } } });
 
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "rk-disk-"));
@@ -2409,7 +2414,7 @@ function twoVolumeFixture() {
   const pf = path.join(root, "policy.json");
   writeFileSync(pf, JSON.stringify(policy));
   for (const base of [holdD, holdC]) { file(path.join(base, "2020-01-01", "w", "f"), 10, OLD); writeFileSync(path.join(base, HOLDING_MARKER), ""); }
-  const deviceOfFake = (p) => (p.startsWith(other) ? 2 : 1);
+  const deviceOfFake = (p) => (p.startsWith(other) ? 2 : p.startsWith(root) ? 1 : null);
   const run = (args, { device = deviceOfFake, freeBytes = 1 } = {}) => runDiskCommand(["run", ...args, "--policy", pf], { platform: "darwin", stdout: () => {}, deps: { selfCheck: () => ({ ok: true, problems: [] }), openPaths: [], deviceOf: device, purge: { now: Date.now() + 3600_000 }, plan: { size: () => 10 }, check: { size: () => 0, space: () => ({ freeBytes, totalBytes: 10000 }) } } });
   calibrate(heavy);
   return { root, heavy, other, holdD, holdC, run, dated: (base) => existsSync(path.join(base, "2020-01-01")) };
