@@ -13925,6 +13925,7 @@ name = "rightkit-vault-cli"
 version = "0.2.1"
 dependencies = [
  "rightkit-child-process",
+ "rightkit-daemon",
  "rightkit-password-vault",
  "serde_json",
  "zeroize",
@@ -14002,6 +14003,7 @@ version = "0.1.1"
 dependencies = [
  "rightkit-daemon",
  "rightkit-mcp",
+ "rightkit-vault-workload",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
