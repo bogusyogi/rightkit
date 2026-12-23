@@ -104,6 +104,16 @@ impl World {
 
     /// One frame at the agent service.
     fn frame(&self, key: &str, method: &str, params: Value) -> (Value, Option<String>) {
+        self.frame_on(1, key, method, params)
+    }
+
+    fn frame_on(
+        &self,
+        conn: u64,
+        key: &str,
+        method: &str,
+        params: Value,
+    ) -> (Value, Option<String>) {
         let drafts = GmailDrafts {
             accounts: self.accounts(),
         };
@@ -111,7 +121,7 @@ impl World {
             self.ctx.state(),
             &drafts,
             &self.limiter,
-            1,
+            conn,
             Instant::now(),
             method,
             &json!({"key": key, "params": params}),
@@ -256,6 +266,26 @@ fn wrong_keys_are_blocked_but_never_the_paired_agent() {
     // Another caller's failures cannot lock the paired agent out.
     assert_eq!(code(&w.key), None);
     assert_eq!(code("wrong").as_deref(), Some("rate_limited"));
+}
+
+#[test]
+fn wrong_keys_from_many_connections_block_every_unpaired_caller() {
+    let w = world();
+    let code = |conn: u64, key: &str| {
+        let (reply, _) = w.frame_on(conn, key, "accounts", json!({}));
+        reply["error"]["code"].as_str().map(str::to_string)
+    };
+    // One failure each, up to the limit of all callers together: no connection comes near its own.
+    let last = 30;
+    for conn in 1..=last {
+        assert_eq!(
+            code(conn, "wrong").as_deref(),
+            Some("unauthorised"),
+            "{conn}"
+        );
+    }
+    assert_eq!(code(last + 1, "wrong").as_deref(), Some("rate_limited"));
+    assert_eq!(code(last + 2, &w.key), None, "the paired agent was refused");
 }
 
 #[test]
