@@ -1283,7 +1283,7 @@ mod import_terminal_tests {
     }
 
     #[test]
-    fn a_batch_lands_in_the_order_given() {
+    fn a_batch_written_in_one_second_lists_newest_insertion_first() {
         let dir = tempfile::tempdir().unwrap();
         let store = open(dir.path());
         let batch: Vec<ImportRecord> = (1..=3)

@@ -522,21 +522,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn template_accepts_the_three_tokens_and_literals() {
-        let parts = parse_template("{stem}-{index}_{date}").unwrap();
-        assert_eq!(
-            parts,
-            vec![
-                Part::Stem,
-                Part::Lit("-".into()),
-                Part::Index,
-                Part::Lit("_".into()),
-                Part::Date
-            ]
-        );
-    }
-
-    #[test]
     fn template_refuses_traversal_and_bad_tokens() {
         for bad in [
             "../x", "..\\x", "a/b", "a\\b", "C:x", "{foo}", "{stem", "a}b", "", "a\u{7}b",

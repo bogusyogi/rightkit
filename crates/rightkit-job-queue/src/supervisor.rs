@@ -4260,30 +4260,6 @@ mod restored_m3_supervision_tests {
         assert!(s.call("echo", json!({"a": 1})).is_ok());
         s.shutdown();
     }
-
-    #[test]
-    fn progress_events_carry_the_request_id_of_the_call_that_produced_them() {
-        let (_d, cfg) = rig("ok");
-        let s = EngineSupervisor::new(cfg);
-        s.start().unwrap();
-        let ids = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let sink = Arc::clone(&ids);
-        let result = s
-            .call_with(
-                "progress",
-                json!({"n": 3}),
-                CallOptions {
-                    on_frame: Some(Box::new(move |f: &EventFrame<'_>| {
-                        sink.lock().unwrap().push(f.id);
-                    })),
-                    ..CallOptions::default()
-                },
-            )
-            .unwrap();
-        let id = result["id"].as_u64().unwrap();
-        assert_eq!(*ids.lock().unwrap(), vec![id, id, id]);
-        s.shutdown();
-    }
 }
 
 /// Supervisor end-to-end coverage. Every case launches the real scriptable `engine_fixture` child

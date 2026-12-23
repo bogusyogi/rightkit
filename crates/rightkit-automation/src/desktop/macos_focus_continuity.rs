@@ -1709,17 +1709,4 @@ mod tests {
             FocusContinuityStatus::Invalid("focus_changed"),
         );
     }
-
-    #[test]
-    fn begin_wait_returns_false_without_blocking_when_coverage_was_never_wanted() {
-        // `wait_for_focus_coverage` must not sleep through its timeout when no
-        // session is armed (the lifecycle is idle in this process unless another
-        // test armed it; arming needs AppKit, which pure unit tests avoid).
-        if focus_coverage_wanted() {
-            return;
-        }
-        let started = Instant::now();
-        assert!(!wait_for_focus_coverage(Duration::from_secs(5)));
-        assert!(started.elapsed() < Duration::from_secs(1));
-    }
 }

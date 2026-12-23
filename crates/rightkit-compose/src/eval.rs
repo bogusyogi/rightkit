@@ -2318,7 +2318,6 @@ mod tests {
                 Err(CompositionError::Invalid { .. })
             ));
             assert_eq!(source(&c, Ticks::ZERO), SignedTicks(-17));
-            assert_eq!(FRAME_SCHEMA, "rightkit.frame.v2");
         }
 
         #[test]

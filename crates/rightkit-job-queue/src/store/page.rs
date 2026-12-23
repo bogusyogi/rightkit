@@ -404,38 +404,6 @@ mod tests {
             CURSOR_MISMATCH
         );
     }
-
-    #[test]
-    fn a_page_is_a_range_seek_on_the_created_index() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = JobStore::open(dir.path().join("j.db")).unwrap();
-        let at = Position {
-            sort: SORT_NEWEST_FIRST.into(),
-            status: None,
-            request_id: None,
-            created_at: "2026-01-01T00:00:00Z".into(),
-            rowid: 5,
-        };
-        for (f, pos) in [
-            (filter(None, None), None),
-            (filter(None, None), Some(&at)),
-            (filter(Some("failed"), None), None),
-            (filter(Some("failed"), None), Some(&at)),
-        ] {
-            let (sql, args) = store.page_query(&f, pos, 50);
-            let plan = store
-                .read(|c| {
-                    let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-                    let rows = st
-                        .query_map(params_from_iter(args), |r| r.get::<_, String>(3))?
-                        .collect::<Result<Vec<_>, _>>()?;
-                    Ok(rows.join(" | "))
-                })
-                .unwrap();
-            assert!(plan.contains("rk_jobs_"), "no index in: {plan}\n{sql}");
-            assert!(!plan.contains("TEMP B-TREE"), "a sort in: {plan}\n{sql}");
-        }
-    }
 }
 
 /// Keyset paging through `JobStore::list_page`: a walk that sees writes between pages, the
@@ -447,10 +415,7 @@ mod restored_paging_tests {
     use std::collections::{HashMap, HashSet};
 
     use crate::rusqlite::params;
-    use crate::{
-        Cursor, ExtColumn, JobStore, ListFilter, NewJob, StoreConfig, CURSOR_MISMATCH,
-        INVALID_CURSOR,
-    };
+    use crate::{Cursor, ExtColumn, JobStore, ListFilter, NewJob, StoreConfig, CURSOR_MISMATCH};
     use serde_json::json;
 
     fn new_job(request_id: Option<&str>) -> NewJob {

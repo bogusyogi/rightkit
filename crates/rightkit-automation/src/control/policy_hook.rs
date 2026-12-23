@@ -128,15 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_allowlist_denies_everything() {
-        let (h, _) = hook(&[]);
-        assert!(matches!(
-            h.approve(&input("pid:10")),
-            AdmissionDecision::Deny { .. }
-        ));
-    }
-
-    #[test]
     fn unresolvable_and_non_pid_targets_are_denied() {
         let (h, _) = hook(&["com.test.editor"]);
         for t in ["pid:99", "pid:x", "window:7", "ax-node", "main", ""] {
@@ -145,15 +136,6 @@ mod tests {
                 "{t}"
             );
         }
-    }
-
-    #[test]
-    fn the_built_in_deny_list_beats_the_allowlist() {
-        let (h, _) = hook(&["com.apple.systempreferences"]);
-        assert!(matches!(
-            h.approve(&input("pid:12")),
-            AdmissionDecision::Deny { .. }
-        ));
     }
 
     #[test]

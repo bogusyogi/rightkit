@@ -281,3 +281,55 @@ mod tests {
         assert!(serde_json::from_str::<PrintUi>("\"pdf\"").is_err());
     }
 }
+
+#[cfg(test)]
+mod preview_spec_tests {
+    use super::*;
+
+    fn payload() -> PrintPreviewPayload {
+        PrintPreviewPayload {
+            html: "<p>x</p>".into(),
+            shadow_html: None,
+            wait_for_markdown_images: true,
+        }
+    }
+
+    #[test]
+    fn the_preview_is_a_hidden_modal_child_sized_inside_its_parent() {
+        let spec = print_preview_spec(
+            &PrintPreviewWindow::default(),
+            "main",
+            (1000.0, 700.0),
+            &payload(),
+        )
+        .expect("spec");
+        assert_eq!((spec.width, spec.height), (Some(904.0), Some(588.0)));
+        assert_eq!(spec.parent.as_deref(), Some("main"));
+        assert_eq!(spec.modal, Some(true));
+        assert_eq!(spec.visible, Some(false));
+        let carried: PrintPreviewPayload =
+            serde_json::from_value(spec.payload.expect("payload")).expect("payload shape");
+        assert_eq!(carried, payload());
+    }
+
+    #[test]
+    fn a_tiny_parent_still_gets_a_positive_size() {
+        let spec = print_preview_spec(
+            &PrintPreviewWindow::default(),
+            "main",
+            (10.0, 10.0),
+            &payload(),
+        )
+        .expect("spec");
+        assert_eq!((spec.width, spec.height), (Some(1.0), Some(1.0)));
+    }
+
+    #[test]
+    fn the_payload_keeps_its_wire_names_and_defaults() {
+        let parsed: PrintPreviewPayload =
+            serde_json::from_str(r#"{"html":"a","shadowHtml":"b"}"#).expect("parse");
+        assert_eq!(parsed.shadow_html.as_deref(), Some("b"));
+        assert!(!parsed.wait_for_markdown_images);
+        assert!(serde_json::from_str::<PrintPreviewPayload>(r#"{"shadowHtml":null}"#).is_err());
+    }
+}

@@ -395,13 +395,11 @@ mod tests {
         be32(&mut sub, 0x62);
         be32(&mut sub, u32::MAX);
         let sub_at = 12 + 5 * 16 + 12; // cmap table start + header (4) + one record (8)
-        let cmap_at = 12 + 5 * 16;
         assert_eq!(&bytes[sub_at..sub_at + 2], &4u16.to_be_bytes());
         // Replace the format-4 body in place; the later tables only need to stay addressable,
         // and the new subtable is no longer than the old one.
         assert!(sub.len() <= 14 + 6 * 4 + 6 * 2 + 4);
         bytes[sub_at..sub_at + sub.len()].copy_from_slice(&sub);
-        let _ = cmap_at;
         match FontFace::parse(bytes) {
             Err(FontError::Malformed(m)) => assert!(m.contains("format 12"), "{m}"),
             other => panic!("expected refusal, got {other:?}"),

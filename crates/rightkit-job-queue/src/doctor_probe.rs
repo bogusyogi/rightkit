@@ -247,7 +247,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_document_without_caching_readiness_or_extra_fields() {
+    fn parses_document_and_drops_unknown_fields() {
         let doc = parse_doctor(r#"{"app_version":"1","contract_version":1,"capabilities":[{"name":"render","version":1}],"extra":true}"#).unwrap();
         assert_eq!(doc["readiness"], Value::Null);
         assert!(doc.get("extra").is_none());

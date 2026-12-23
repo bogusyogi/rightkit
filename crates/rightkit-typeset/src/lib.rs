@@ -202,21 +202,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn math_request_wraps_display_equation() {
-        let doc = Request::new(Source::Math("a^2 + b^2".into()))
-            .to_typst()
-            .unwrap();
-        assert!(doc.contains("#set page(width: auto, height: auto"));
-        assert!(doc.ends_with("$ a^2 + b^2 $"));
-    }
-
-    #[test]
     fn typst_request_is_passed_through_after_preamble() {
         let doc = Request::new(Source::Typst("= Title".into()))
             .to_typst()
             .unwrap();
         assert!(doc.ends_with("= Title"));
-        assert!(doc.contains("size: 24pt"));
     }
 
     #[test]

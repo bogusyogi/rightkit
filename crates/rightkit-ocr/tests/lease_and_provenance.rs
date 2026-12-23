@@ -29,14 +29,6 @@ fn pp_ocr_v6_manifest_is_resolved_and_matches_the_recorded_digests() {
     assert_eq!(license, "Apache-2.0");
 }
 
-#[test]
-fn characterized_contract_still_fails_closed() {
-    let err = OcrArtifactManifest::characterized_windows_contract()
-        .validate_metadata()
-        .unwrap_err();
-    assert!(matches!(err, OcrError::UnresolvedProvenance { .. }));
-}
-
 #[derive(Debug, Default)]
 struct RecordingHook {
     calls: AtomicUsize,

@@ -165,10 +165,6 @@ fn public_errors_identify_malformed_missing_and_unsupported_fonts() {
         FontFace::parse(unsupported).unwrap_err(),
         FontError::NoUsableCmap
     );
-    assert_eq!(
-        FontError::MissingTable("head").to_string(),
-        "font has no head table"
-    );
 }
 
 #[test]

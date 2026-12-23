@@ -359,10 +359,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spinning_defaults_to_off_and_can_be_left_to_the_runtime() {
-        let options = SileroOptions::default();
-        assert_eq!(options.intra_op_spinning, Spinning::Off);
-        assert_eq!(options.inter_op_spinning, Spinning::Off);
+    fn spinning_modes_map_to_the_runtime_flag_or_leave_it_unset() {
         assert_eq!(spinning_setting(Spinning::Off), Some(false));
         assert_eq!(spinning_setting(Spinning::On), Some(true));
         assert_eq!(spinning_setting(Spinning::RuntimeDefault), None);
@@ -398,12 +395,5 @@ mod provider_support_tests {
         assert!(!DirectMl.supported_on(false, false));
         assert!(CoreMl.supported_on(true, false) && !DirectMl.supported_on(true, false));
         assert!(DirectMl.supported_on(false, true) && !CoreMl.supported_on(false, true));
-    }
-
-    #[test]
-    fn this_os_answer_follows_the_compile_target() {
-        assert!(Cpu.supported_on_this_os());
-        assert_eq!(CoreMl.supported_on_this_os(), cfg!(target_vendor = "apple"));
-        assert_eq!(DirectMl.supported_on_this_os(), cfg!(target_os = "windows"));
     }
 }

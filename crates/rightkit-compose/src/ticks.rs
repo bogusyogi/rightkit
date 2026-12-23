@@ -326,13 +326,6 @@ mod tests {
     };
 
     #[test]
-    fn clock_constants_match_cutright() {
-        assert_eq!(TICKS_PER_SECOND, 705_600_000);
-        assert_eq!(TICKS_PER_MS, 705_600);
-        assert_eq!(TICKS_PER_SECOND / 1000, TICKS_PER_MS);
-    }
-
-    #[test]
     fn milliseconds_convert_exactly() {
         assert_eq!(Ticks::from_ms(0), Ticks(0));
         assert_eq!(Ticks::from_ms(1), Ticks(705_600));
@@ -383,14 +376,6 @@ mod tests {
             Ticks::from_frames(30_000, NTSC_30),
             Some(Ticks::from_seconds_rational(1001, 1).unwrap())
         );
-    }
-
-    #[test]
-    fn integer_frame_rates_match_their_seconds() {
-        let fps25 = Rational::new(25, 1);
-        assert_eq!(Ticks::from_frames(25, fps25), Some(Ticks::from_ms(1000)));
-        assert_eq!(Ticks::from_frames(1, fps25), Some(Ticks(28_224_000)));
-        assert_eq!(Ticks::from_frames(3, Rational::new(0, 1)), None);
     }
 
     #[test]

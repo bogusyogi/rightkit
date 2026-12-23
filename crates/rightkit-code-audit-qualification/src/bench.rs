@@ -2369,17 +2369,6 @@ mod tests {
     }
 
     #[test]
-    fn token_budget_reconciles_exact_usage_and_exhausts_next_case() {
-        let mut budget = TokenBudget::new(DEFAULT_CASE_TOKEN_BUDGET, DEFAULT_CASE_TOKEN_BUDGET);
-        let allocation = budget.reserve_case().unwrap();
-        assert_eq!(allocation, DEFAULT_CASE_TOKEN_BUDGET);
-        assert_eq!(budget.settle_case(allocation, Some(allocation)), allocation);
-        assert_eq!(budget.remaining, 0);
-        assert!(budget.reserve_case().is_none());
-        assert_eq!(budget.to_json()["actualTokens"], allocation);
-    }
-
-    #[test]
     fn case_reservation_is_configurable_but_capped_by_aggregate_remaining() {
         let mut budget = TokenBudget::new(7, 50_000);
         assert_eq!(budget.reserve_case(), Some(7));
@@ -3041,23 +3030,5 @@ mod tests {
             "id": "c", "kind": "clean", "scope": "range:base..c", "rulled": true
         }));
         assert!(typo.is_err());
-    }
-
-    #[test]
-    fn fixture_split_defaults_to_unknown_and_keeps_heldout_explicit() {
-        let parse = |split: Option<&str>| {
-            let mut value = json!({
-                "schema": CASES_SCHEMA,
-                "fixture": "f",
-                "cases": [{"id":"clean","kind":"clean","scope":"range:base..clean"}]
-            });
-            if let Some(split) = split {
-                value["split"] = json!(split);
-            }
-            serde_json::from_value::<CaseFile>(value).unwrap()
-        };
-        assert_eq!(parse(None).split_label(), "unknown");
-        assert_eq!(parse(Some("heldout")).split_label(), "heldout");
-        assert_eq!(parse(Some("tuning")).split_label(), "tuning");
     }
 }

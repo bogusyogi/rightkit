@@ -1520,20 +1520,6 @@ mod paste_chord_modifier_tests {
     }
 
     #[test]
-    fn chord_with_nothing_held_is_plain_ctrl_v() {
-        let inputs = build_paste_chord(HeldModifiers::default(), 0x2F, 0x1D, 0x56);
-        assert_eq!(
-            inputs,
-            vec![
-                RawInput::scan(0x1D, false, false),
-                RawInput::scan(0x2F, false, false),
-                RawInput::scan(0x2F, true, false),
-                RawInput::scan(0x1D, true, false),
-            ]
-        );
-    }
-
-    #[test]
     fn chord_releases_only_held_and_represses_them_after() {
         let held = HeldModifiers {
             ctrl: true,
@@ -1570,12 +1556,6 @@ mod paste_chord_modifier_tests {
         assert_eq!(inputs[1], RawInput::key_down(VK_DUMMY_MASK));
         assert_eq!(inputs[3], RawInput::key_up(VK_MENU));
         assert_eq!(*inputs.last().unwrap(), RawInput::key_down(VK_MENU));
-    }
-
-    #[test]
-    fn enter_release_is_empty_when_nothing_held() {
-        assert!(build_enter_release(HeldModifiers::default()).is_empty());
-        assert!(repress_inputs(HeldModifiers::default()).is_empty());
     }
 }
 

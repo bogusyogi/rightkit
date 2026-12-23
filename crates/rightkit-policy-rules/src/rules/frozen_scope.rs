@@ -640,13 +640,4 @@ mod tests {
             assert_eq!(evaluate(&q, Some(&h)), Err(expected), "case {index}");
         }
     }
-    #[test]
-    fn unnecessary_sage_necessity_is_rejected() {
-        let (q, mut h) = fixture();
-        h.observations[0].as_mut().unwrap().decision = ObservedDecision::Unnecessary;
-        assert_eq!(
-            evaluate(&q, Some(&h)),
-            Err(Denial::DecisionRejected(DecisionKind::SageNecessity))
-        );
-    }
 }

@@ -188,11 +188,9 @@ mod tests {
             read("not json\n", 4096),
             Err(LaunchError::Malformed("syntax"))
         );
-        assert_eq!(
-            read(&GOOD.replace("\"flags\":[1]", "\"flags\":\"SECRET\""), 4096),
-            Err(LaunchError::Malformed("params"))
-        );
-        let shown = LaunchError::Malformed("params").to_string();
+        let secret = read(&GOOD.replace("\"flags\":[1]", "\"flags\":\"SECRET\""), 4096);
+        assert_eq!(secret, Err(LaunchError::Malformed("params")));
+        let shown = secret.unwrap_err().to_string();
         assert!(!shown.contains("SECRET"));
     }
 

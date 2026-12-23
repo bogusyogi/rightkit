@@ -1399,3 +1399,89 @@ mod tests {
         assert_eq!(parsed[1], up("plain").with_enabled(false));
     }
 }
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+
+    fn bridge() -> MenuBridge {
+        MenuBridge::new("app", "host")
+            .undo_redo("edit-undo", "edit-redo")
+            .close_window("quit")
+    }
+
+    #[test]
+    fn commands_events_and_keys_build_their_scripts() {
+        let b = bridge();
+        assert_eq!(
+            b.script("app-cmd:insert-table").as_deref(),
+            Some("window.dispatchEvent(new CustomEvent('host:menu-command', { detail: 'insert-table' }))")
+        );
+        assert_eq!(
+            b.script("app-event:next-tab").as_deref(),
+            Some("window.dispatchEvent(new Event('host:next-tab', { cancelable: true }))")
+        );
+        let key = b.script("app-key:meta+shift+t").expect("key");
+        assert!(key.contains("key: 'T', metaKey: true, shiftKey: true, bubbles: true"));
+        let backslash = b.script("app-key:meta+\\").expect("backslash");
+        assert!(backslash.contains(r"key: '\\', metaKey: true"));
+        let shifted = b.script("app-key:shift+\\").expect("shifted backslash");
+        assert!(shifted.contains(r"key: '\\', shiftKey: true"));
+    }
+
+    #[test]
+    fn undo_and_redo_reach_editors_fields_and_the_app_event() {
+        let b = bridge();
+        let undo = b.script("edit-undo").expect("undo");
+        assert!(undo.contains("execCommand('undo')"));
+        assert!(undo.contains("new Event('host:undo'"));
+        assert!(b
+            .script("edit-redo")
+            .expect("redo")
+            .contains("new Event('host:redo'"));
+    }
+
+    #[test]
+    fn anything_else_builds_no_script() {
+        let b = bridge();
+        for id in [
+            "quit",
+            "other-cmd:bold",
+            "appcmd:bold",
+            "app-cmd:",
+            "app-cmd:a'); alert(1); ('",
+            "app-event:a b",
+            "app-key:meta+",
+            "app-key:meta+ab",
+            "app-key:meta+'",
+            "app-key:hyper+n",
+        ] {
+            assert_eq!(b.script(id), None, "{id}");
+        }
+        assert_eq!(MenuBridge::new("app", "x'y").script("app-cmd:bold"), None);
+    }
+
+    #[test]
+    fn scoped_state_covers_every_item_under_the_prefix_only() {
+        let updates = scoped_updates(
+            ["app-cmd:bold", "app-cmd:italic", "app-key:meta+n"],
+            ["app-cmd:wrap", "app-cmd:spell", "other"],
+            "app-cmd:",
+            &["bold".into(), "wrap".into(), "unknown".into()],
+            &["wrap".into()],
+        );
+        assert_eq!(
+            updates,
+            vec![
+                MenuItemState::new("app-cmd:bold").with_enabled(true),
+                MenuItemState::new("app-cmd:italic").with_enabled(false),
+                MenuItemState::new("app-cmd:wrap")
+                    .with_enabled(true)
+                    .with_checked(true),
+                MenuItemState::new("app-cmd:spell")
+                    .with_enabled(false)
+                    .with_checked(false),
+            ]
+        );
+    }
+}

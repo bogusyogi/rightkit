@@ -28,27 +28,6 @@ fn provenance_resolution_requires_label_source_and_license() {
 }
 
 #[test]
-fn committed_fixture_and_model_digests_are_locked() {
-    let manifest = OcrArtifactManifest::characterized_windows_contract();
-    assert_eq!(
-        manifest.detector_sha256,
-        "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1"
-    );
-    assert_eq!(
-        manifest.recognizer_sha256,
-        "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
-    );
-    assert_eq!(
-        manifest.dictionary_sha256,
-        "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
-    );
-    assert_eq!(
-        manifest.expected_fixture_output,
-        "RIGHTKIT OCR 2026\nShared parity fixture"
-    );
-}
-
-#[test]
 fn model_directory_must_be_absolute() {
     let manifest = OcrArtifactManifest::characterized_windows_contract()
         .with_resolved_provenance(

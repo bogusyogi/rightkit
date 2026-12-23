@@ -630,3 +630,181 @@ mod tests {
         assert_eq!(extract_ordinary_path(line), "conflict.rs");
     }
 }
+
+#[cfg(test)]
+mod git_sync_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use tempfile::TempDir;
+
+    /// The real path of the temporary folder. Git compares its ceiling with the real path, so a
+    /// temporary folder reached through a symlink (macOS `/var`) is resolved first.
+    fn ceiling() -> PathBuf {
+        let temp = std::env::temp_dir();
+        std::fs::canonicalize(&temp).unwrap_or(temp)
+    }
+
+    /// The null device for git's config files, so no user or system config reaches a test.
+    fn null_device() -> &'static str {
+        if cfg!(windows) {
+            "NUL"
+        } else {
+            "/dev/null"
+        }
+    }
+
+    /// Runs git in a temporary repository with the author set by `-c`.
+    fn git_in(dir: &Path, args: &[&str]) {
+        let output = rightkit_child_process::command_std("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", null_device())
+            .env("GIT_CONFIG_SYSTEM", null_device())
+            .env("GIT_CEILING_DIRECTORIES", ceiling())
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn init_repo(path: &Path) {
+        git_in(path, &["init", "-q"]);
+    }
+
+    fn commit_all(path: &Path, message: &str) {
+        git_in(path, &["add", "-A"]);
+        git_in(path, &["commit", "-q", "-m", message]);
+    }
+
+    fn linked_worktree(source: &Path, name: &str) -> PathBuf {
+        let worktree = source.parent().expect("parent").join(name);
+        git_in(
+            source,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                worktree.to_str().expect("utf-8"),
+            ],
+        );
+        worktree
+    }
+
+    /// Copies the source's dirty state into the worktree the way the pool's acquire does.
+    fn sync_dirty(source: &Path, worktree: &Path) -> SyncReport {
+        let state = collect_source_dirty_state(source).expect("source status");
+        WorktreeSync::new(source, worktree)
+            .apply_precomputed_dirty(&state)
+            .expect("dirty state applied")
+    }
+
+    #[test]
+    fn destructive_ops_never_reach_the_enclosing_repository() {
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        // A pool directory inside the source repo that is NOT a worktree
+        // (missing/unusable `.git`), next to the user's untracked work.
+        let not_a_worktree = repo.join(".rightkit/pool/pool-1");
+        std::fs::create_dir_all(&not_a_worktree).unwrap();
+        let precious = repo.join("untracked-user-work.txt");
+        std::fs::write(&precious, "keep").unwrap();
+        assert!(git_clean_fd(&not_a_worktree, true).is_err());
+        assert!(git_reset_hard_command(&not_a_worktree, None).is_err());
+        assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep");
+    }
+
+    #[test]
+    fn dirty_source_files_are_copied_into_the_worktree() {
+        let temp = TempDir::new().unwrap();
+        let source = temp.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        init_repo(&source);
+        std::fs::write(source.join("file.txt"), "committed").unwrap();
+        commit_all(&source, "initial");
+        let worktree = linked_worktree(&source, "wt1");
+
+        std::fs::write(source.join("file.txt"), "modified").unwrap();
+        std::fs::write(source.join("new_untracked.txt"), "untracked").unwrap();
+        let report = sync_dirty(&source, &worktree);
+        assert!(report.dirty_files_copied >= 2);
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("file.txt")).unwrap(),
+            "modified"
+        );
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("new_untracked.txt")).unwrap(),
+            "untracked"
+        );
+    }
+
+    #[test]
+    fn a_deleted_source_file_is_deleted_in_the_worktree() {
+        let temp = TempDir::new().unwrap();
+        let source = temp.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        init_repo(&source);
+        std::fs::write(source.join("keep.txt"), "keep").unwrap();
+        std::fs::write(source.join("delete_me.txt"), "bye").unwrap();
+        commit_all(&source, "initial");
+        let worktree = linked_worktree(&source, "wt1");
+
+        std::fs::remove_file(source.join("delete_me.txt")).unwrap();
+        let report = sync_dirty(&source, &worktree);
+        assert!(report.files_deleted >= 1);
+        assert!(!worktree.join("delete_me.txt").exists());
+        assert!(worktree.join("keep.txt").exists());
+    }
+
+    #[test]
+    fn a_renamed_source_file_moves_in_the_worktree() {
+        let temp = TempDir::new().unwrap();
+        let source = temp.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        init_repo(&source);
+        std::fs::write(source.join("old_name.txt"), "content").unwrap();
+        commit_all(&source, "initial");
+        let worktree = linked_worktree(&source, "wt1");
+
+        git_in(&source, &["mv", "old_name.txt", "new_name.txt"]);
+        let report = sync_dirty(&source, &worktree);
+        assert!(report.dirty_files_copied >= 1 || report.files_deleted >= 1);
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("new_name.txt")).unwrap(),
+            "content"
+        );
+        assert!(!worktree.join("old_name.txt").exists());
+    }
+
+    #[test]
+    fn untracked_files_in_new_folders_are_created_in_the_worktree() {
+        let temp = TempDir::new().unwrap();
+        let source = temp.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        init_repo(&source);
+        std::fs::write(source.join("file.txt"), "root").unwrap();
+        commit_all(&source, "initial");
+        let worktree = linked_worktree(&source, "wt1");
+
+        std::fs::create_dir_all(source.join("deeply/nested/dir")).unwrap();
+        std::fs::write(source.join("deeply/nested/dir/file.txt"), "deep").unwrap();
+        let report = sync_dirty(&source, &worktree);
+        assert!(report.dirty_files_copied >= 1);
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("deeply/nested/dir/file.txt")).unwrap(),
+            "deep"
+        );
+    }
+}

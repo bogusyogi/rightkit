@@ -464,10 +464,8 @@ mod tests {
 #[cfg(test)]
 mod inline_cancel_tests {
     // Public API: cancelling inline work needs neither a store nor protocol features.
-    use crate::{InlineCancelRegistry, JOB_EXISTS};
-    use std::sync::atomic::Ordering;
-    use std::sync::{mpsc, Arc, Barrier};
-    use std::time::Duration;
+    use crate::InlineCancelRegistry;
+    use std::sync::{Arc, Barrier};
 
     #[test]
     fn concurrent_registration_has_one_owner() {
@@ -500,7 +498,7 @@ mod inline_cancel_tests {
 mod inline_activity_tests {
     // Public API: the activity registry (label, progress, listing) needs neither a store nor
     // protocol features.
-    use crate::{ActivityOptions, ActivityRegistry, InlineCancelRegistry, JOB_EXISTS};
+    use crate::{ActivityOptions, ActivityRegistry, InlineCancelRegistry};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
@@ -568,7 +566,7 @@ mod inline_activity_tests {
     }
 
     #[test]
-    fn release_removes_from_list_and_stale_guard_cannot_touch_a_reused_id() {
+    fn release_removes_from_list_and_a_reused_id_is_a_new_registration() {
         let registry = InlineCancelRegistry::new();
         let (first, _) = registry.register("job").unwrap();
         let first_seq = registry.get("job").unwrap().seq;

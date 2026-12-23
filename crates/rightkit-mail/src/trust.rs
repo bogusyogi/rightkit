@@ -480,7 +480,7 @@ mod tests {
         let html = r#"<a href="https://xn--pypal-4ve.com/verify">Verify</a>"#;
         let report = assess("user@legit.com", "Normal Person", None, html);
         // punycode warn; no danger, so worst should be warn
-        assert!(report.level == "warn" || report.level == "danger");
+        assert_eq!(report.level, "warn");
         let has_puny = report
             .findings
             .iter()

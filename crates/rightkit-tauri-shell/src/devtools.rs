@@ -2284,3 +2284,53 @@ mod tests {
         assert!(live_debug_port_file(&[dir.path().to_path_buf()], start).is_some());
     }
 }
+
+#[cfg(test)]
+mod inspector_tests {
+    #![cfg(feature = "viewer")]
+    use super::*;
+
+    fn store() -> (PreviewStore, String) {
+        let store = PreviewStore::new([
+            ("page", "default-src 'none'"),
+            ("other", "default-src 'none'"),
+        ])
+        .unwrap();
+        let token = store.register("page", "<p></p>".into()).unwrap();
+        (store, token)
+    }
+
+    #[test]
+    fn only_a_live_registration_of_the_kind_is_inspected() {
+        let (store, token) = store();
+        assert!(is_live(&store, &token, "page"));
+        assert!(!is_live(&store, &token, "other"));
+        assert!(!is_live(&store, "unknown", "page"));
+        store.revoke(&token);
+        assert!(!is_live(&store, &token, "page"));
+    }
+
+    #[test]
+    fn the_window_stays_on_its_live_document() {
+        let (store, token) = store();
+        let document = Url::parse(&preview_url("host-preview", &token)).unwrap();
+        let allowed = |to: &str| {
+            navigation_allowed(&Url::parse(to).unwrap(), &document, &store, &token, "page")
+        };
+        assert!(allowed(document.as_str()));
+        assert!(allowed(&format!("{document}#part")));
+        assert!(!allowed(&format!("{document}?q=1")));
+        assert!(!allowed(&format!("{document}/next")));
+        assert!(!allowed("https://example.test/"));
+        store.revoke(&token);
+        assert!(!allowed(document.as_str()));
+    }
+
+    #[test]
+    fn one_window_is_reused_or_replaced() {
+        assert_eq!(inspect_step(Some("a"), "a", true), InspectStep::Reuse);
+        assert_eq!(inspect_step(Some("a"), "b", true), InspectStep::Replace);
+        assert_eq!(inspect_step(None, "a", true), InspectStep::Replace);
+        assert_eq!(inspect_step(Some("a"), "a", false), InspectStep::Build);
+    }
+}

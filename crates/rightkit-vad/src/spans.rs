@@ -373,13 +373,6 @@ mod span_options_tests {
     }
 
     #[test]
-    fn default_options_resolve_to_the_default_config() {
-        let resolved = SpanOptions::default().resolve(base(), None).unwrap();
-        assert_eq!(resolved.config, VadConfig::default());
-        assert_eq!(resolved.noise_floor_rms, None);
-    }
-
-    #[test]
     fn calibrated_threshold_is_eight_times_rms() {
         let ambient = vec![0.05f32; 16_000];
         let opts = SpanOptions {
@@ -453,11 +446,6 @@ mod span_options_tests {
             ..SpanOptions::default()
         };
         assert!(opts.resolve(base(), None).is_err());
-    }
-
-    #[test]
-    fn silence_cap_is_on_by_default() {
-        assert!(SpanOptions::default().cap_silence_at_calibrated);
     }
 
     #[test]

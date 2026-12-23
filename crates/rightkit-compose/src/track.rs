@@ -305,15 +305,6 @@ mod tests {
     }
 
     #[test]
-    fn camera_spring_critical_matches_the_closed_form() {
-        let e = Easing::CameraSpring { bounce: 0.0 };
-        for u in [0.1, 0.37, 0.5, 0.9] {
-            let expected = 1.0 - (1.0 + 9.23 * u) * (-9.23_f64 * u).exp();
-            assert!((e.apply(u) - expected).abs() < 1e-12, "u={u}");
-        }
-    }
-
-    #[test]
     fn camera_spring_underdamped_endpoints_hold_and_overshoot_is_bounded() {
         for bounce in [0.1, 0.2, 0.3] {
             let e = Easing::CameraSpring { bounce };

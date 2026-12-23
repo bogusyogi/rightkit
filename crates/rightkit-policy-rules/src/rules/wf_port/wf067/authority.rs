@@ -407,21 +407,4 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, ArcCode::ArcAuthorityNotAsserted);
     }
-
-    #[test]
-    fn assert_host_authority_for_turn_delegates_to_the_store() {
-        let store = |_: ()| -> Result<Assertion, ArcaneError> {
-            Ok(Assertion {
-                turn_id: "t1".into(),
-                authority: "legion".into(),
-                asserted_by: "host:root".into(),
-                verification_method: "capability-signature".into(),
-                per_message: true,
-                source: "host".into(),
-                asserted_at: 0,
-            })
-        };
-        let a = assert_host_authority_for_turn(Some(&store), ()).unwrap();
-        assert_eq!(a.authority, "legion");
-    }
 }

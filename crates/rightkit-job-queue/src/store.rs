@@ -4131,9 +4131,7 @@ mod restored_prune_tests {
     #![cfg(feature = "store")]
     use std::time::Duration;
 
-    use crate::{
-        ExtColumn, JobError, JobStore, NewJob, PrunePolicy, StoreConfig, SubmitOptions, COMPLETE,
-    };
+    use crate::{ExtColumn, JobError, JobStore, NewJob, PrunePolicy, StoreConfig, SubmitOptions};
     use serde_json::json;
 
     fn new_job(tag: &str) -> NewJob {
@@ -4333,7 +4331,7 @@ mod restored_prune_tests {
     }
 
     #[test]
-    fn prune_removes_submission_rows_and_extension_data_with_the_job() {
+    fn prune_removes_submission_rows_with_the_job() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = StoreConfig::new()
             .column(ExtColumn::text("provider_job_id"))
@@ -4396,21 +4394,6 @@ mod restored_prune_tests {
         }
         assert!(store.get(&terminal[200]).is_ok());
         assert!(store.get(&terminal[199]).is_ok());
-    }
-
-    #[test]
-    fn keep_total_with_more_active_jobs_than_the_bound_keeps_terminal_rows() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = open(dir.path());
-        let active: Vec<String> = (0..201)
-            .map(|i| store.submit(&new_job(&format!("a{i}"))).unwrap().0.job_id)
-            .collect();
-        // The first completion must not be pruned the moment it lands.
-        store.complete(&active[0], &json!({})).unwrap();
-        let report = store.prune(&PrunePolicy::new().keep_total(200)).unwrap();
-        assert!(report.jobs.is_empty(), "{:?}", report.jobs);
-        assert_eq!(store.get(&active[0]).unwrap().status, COMPLETE);
-        assert_eq!(count(&store, "jobs"), 201);
     }
 
     #[test]

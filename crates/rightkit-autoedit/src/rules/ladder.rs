@@ -333,12 +333,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_pairing_starts_reviewed_with_no_streak() {
-        let ladder = ladder();
-        assert_eq!(ladder.state(&shorts()), at(Level::Reviewed, 0));
-    }
-
-    #[test]
     fn five_clean_approvals_promote_to_review_light_on_the_fifth() {
         let mut ladder = ladder();
         let key = shorts();

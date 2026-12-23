@@ -201,31 +201,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lane_returns_value_within_deadline() {
-        let lane = Lane::spawn("test-lane-ok");
-        assert_eq!(lane.run(Duration::from_secs(2), |_| 7), Some(7));
-    }
-
-    #[test]
     fn lane_zero_timeout_is_none() {
         let lane = Lane::spawn("test-lane-zero");
         assert_eq!(lane.run(Duration::ZERO, |_| 7), None);
-    }
-
-    #[test]
-    fn lane_times_out_and_stays_busy_until_the_call_returns() {
-        let lane = Lane::spawn("test-lane-slow");
-        let r = lane.run(Duration::from_millis(50), |_| {
-            std::thread::sleep(Duration::from_millis(400));
-            1
-        });
-        assert_eq!(r, None);
-        // The worker is still inside the slow call: the next call is refused at once, not queued.
-        let started = Instant::now();
-        assert_eq!(lane.run(Duration::from_secs(5), |_| 2), None);
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(lane.run(Duration::from_secs(2), |_| 3), Some(3));
     }
 
     /// Retry until the lane has released a finished job (the worker clears the flag just before

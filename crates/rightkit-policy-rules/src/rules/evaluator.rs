@@ -495,11 +495,7 @@ mod tests {
         ReceiptState, RuleDecision, RulePredicate, SymlinkState, TrustLevel, TrustMinima,
         UnclassifiedEffect, POLICY_SCHEMA_VERSION,
     };
-    use crate::rules::{
-        evaluate,
-        precedence::{matching_rule_ids, EVALUATION_ORDER},
-        PolicyEvaluator,
-    };
+    use crate::rules::{evaluate, precedence::EVALUATION_ORDER, PolicyEvaluator};
     use proptest::{prelude::*, test_runner::Config as ProptestConfig};
     use rightkit_evidence_contracts::{
         canonical_default_policy_pack, AgentId, EffectClass as ContractEffectClass, EffectRequest,

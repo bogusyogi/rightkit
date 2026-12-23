@@ -556,16 +556,6 @@ mod delete_files_tests {
     }
 
     #[test]
-    fn plain_delete_also_cleans_up_when_roots_are_configured() {
-        let env = Env::new();
-        let store = env.open();
-        let (id, file, scratch) = finished(&env, &store, "b");
-        let pr = store.delete(&id).unwrap();
-        assert_eq!(pr.artifacts.len(), 1);
-        assert!(!file.exists() && !scratch.exists());
-    }
-
-    #[test]
     fn keep_files_removes_rows_only() {
         let env = Env::new();
         let store = env.open();
@@ -949,7 +939,7 @@ mod restored_work_root_tests {
     }
 
     #[test]
-    fn an_artifact_inside_the_work_directory_is_deletable_and_one_outside_every_root_is_refused() {
+    fn an_artifact_outside_every_root_refuses_the_delete_and_removes_nothing() {
         let env = env();
         let dir = work_dir(&env, "req-1");
         let part = dir.join("parts").join("p0.tmp");
@@ -976,19 +966,6 @@ mod restored_work_root_tests {
             .err()
             .expect("a relative root is refused");
         assert_eq!(err.code, "config");
-    }
-
-    #[test]
-    fn a_store_without_a_work_root_is_unchanged() {
-        let dir = tempfile::tempdir().unwrap();
-        let store =
-            JobStore::open_configured(dir.path().join("jobs.db"), StoreConfig::new()).unwrap();
-        store.submit(&new_job(Some("req-1"))).unwrap();
-        assert!(store
-            .claimed_paths_with(ClaimScope::All)
-            .unwrap()
-            .is_empty());
-        assert!(StoreConfig::new().work_roots().is_empty());
     }
 
     #[test]

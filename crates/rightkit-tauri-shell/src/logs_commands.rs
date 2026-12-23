@@ -1534,3 +1534,56 @@ mod runtime_tests {
         assert!(left.is_empty(), "{left:?}");
     }
 }
+
+#[cfg(test)]
+mod early_log_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::LazyLock;
+
+    #[test]
+    fn early_records_follow_the_persisted_choice_asked_once() {
+        static DIR: LazyLock<tempfile::TempDir> =
+            LazyLock::new(|| tempfile::tempdir().expect("folder"));
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn path() -> PathBuf {
+            DIR.path().join("events.jsonl")
+        }
+        fn off() -> bool {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            false
+        }
+        let log = NativeLog::new(path, 1024 * 1024, off, "test: ");
+        assert_eq!(ASKED.load(Ordering::SeqCst), 0);
+        log.record("muted", Level::Error);
+        assert!(!path().exists());
+        log.set_enabled(true);
+        log.record_detail("heard", Level::Error, "why");
+        log.note_failure("fine", Ok::<(), &str>(()));
+        log.note_failure("step_failed", Err::<(), _>("broke"));
+        let text = std::fs::read_to_string(path()).expect("log");
+        assert!(!text.contains("muted") && !text.contains("fine"));
+        assert!(text.contains("heard") && text.contains("why"));
+        assert!(text.contains("step_failed") && text.contains("broke"));
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_persisted_on_choice_records_before_setup() {
+        static DIR: LazyLock<tempfile::TempDir> =
+            LazyLock::new(|| tempfile::tempdir().expect("folder"));
+        fn path() -> PathBuf {
+            DIR.path().join("events.jsonl")
+        }
+        let log = NativeLog::new(path, 0, || true, "test: ");
+        log.record("boot", Level::Info);
+        assert!(std::fs::read_to_string(path())
+            .expect("log")
+            .contains("boot"));
+        log.set_enabled(false);
+        log.record("after", Level::Info);
+        assert!(!std::fs::read_to_string(path())
+            .expect("log")
+            .contains("after"));
+    }
+}

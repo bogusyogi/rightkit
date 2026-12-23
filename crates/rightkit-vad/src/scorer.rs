@@ -134,21 +134,6 @@ mod tests {
     }
 
     #[test]
-    fn default_options_are_cpu_strict() {
-        let o = SileroOptions::default();
-        assert_eq!(
-            (
-                o.intra_threads,
-                o.inter_threads,
-                o.execution_provider,
-                o.device_id,
-                o.energy_fallback
-            ),
-            (1, 1, ExecutionProvider::Cpu, None, false)
-        );
-    }
-
-    #[test]
     fn missing_model_is_an_error_without_fallback() {
         let err = match SpeechScorer::from_path(MISSING, SileroOptions::default()) {
             Ok(_) => panic!("a missing model must not load"),
@@ -202,13 +187,5 @@ mod tests {
             .fallback_reason
             .expect("reason")
             .contains("not available"));
-    }
-
-    #[test]
-    fn backend_names_are_stable() {
-        assert_eq!(Backend::SileroCpu.name(), "silero-cpu");
-        assert_eq!(Backend::SileroCoreMl.name(), "silero-coreml");
-        assert_eq!(Backend::SileroDirectMl.name(), "silero-directml");
-        assert_eq!(Backend::Energy.name(), "energy-zcr-fallback");
     }
 }

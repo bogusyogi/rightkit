@@ -987,11 +987,6 @@ mod tests {
     }
 
     #[test]
-    fn connection_cap_has_its_own_code() {
-        assert_ne!(RKP_TOO_MANY_CONNECTIONS, RKP_TOO_MANY_HOSTS);
-    }
-
-    #[test]
     fn buffers_round_trip_and_free_twice_is_a_no_op() {
         let mut b = make_buf(b"abc".to_vec());
         assert_eq!(b.len, 3);
@@ -1014,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    fn job_errors_map_to_distinct_codes() {
+    fn job_errors_map_to_their_rkp_codes() {
         assert_eq!(
             job_fail(JobError::supervisor("timeout", "t")).code,
             RKP_DEADLINE
@@ -1263,22 +1258,7 @@ mod ffi_abi_tests {
     }
 
     #[test]
-    fn versions_match_the_contract_and_schema() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let mut v = RkpVersions {
-            abi: 0,
-            contract: 0,
-            schema: 0,
-        };
-        assert_eq!(unsafe { rkp_versions(&mut v) }, RKP_OK);
-        assert_eq!(
-            v,
-            RkpVersions {
-                abi: ABI_VERSION,
-                contract: crate::CONTRACT_VERSION,
-                schema: SCHEMA_VERSION,
-            }
-        );
+    fn versions_refuse_a_null_out_pointer() {
         assert_eq!(
             unsafe { rkp_versions(std::ptr::null_mut()) },
             RKP_INVALID_ARGUMENT

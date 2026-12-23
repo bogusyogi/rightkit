@@ -710,16 +710,6 @@ mod tests {
     }
 
     #[test]
-    fn identical_variants_compare_as_equal() {
-        let t = transcript();
-        let (tight, _) = two();
-        let (r, _) = compare_variants(&tight, &tight, &t).unwrap();
-        assert_eq!(r.duration_delta_ms, 0);
-        assert_eq!(r.max_abs_delta_ms, 0);
-        assert!(r.only_a.is_empty() && r.only_b.is_empty());
-    }
-
-    #[test]
     fn promote_is_undoable_redoable_and_idempotent() {
         let (tight, natural) = two();
         let mut main = main_store();

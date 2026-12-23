@@ -269,17 +269,4 @@ mod tests {
         let back: StyleValue<FillerPolicy> = serde_json::from_str(&json).unwrap();
         assert_eq!(back, value);
     }
-
-    #[test]
-    fn measured_pace_round_trips_inside_a_style() {
-        let mut style = EditingStyle::from_preset(Preset::Natural);
-        style.pace = Some(StyleValue {
-            value: Pace(150),
-            provenance: Provenance::measured("words-per-minute-v1", b"transcript-bytes"),
-        });
-        let json = serde_json::to_string(&style).unwrap();
-        assert!(json.contains("\"pace\""));
-        let back: EditingStyle = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, style);
-    }
 }

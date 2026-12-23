@@ -591,6 +591,19 @@ mod tests {
     use super::*;
     use crate::protocol::{ExtendedRequest, ServiceEnvelope, SCHEMA_CAPTURE};
 
+    const DICTATION: CaptureRole = CaptureRole::HeardRightDictation;
+    const PULSE: CaptureRole = CaptureRole::PulseConversation;
+    const MEETING: CaptureRole = CaptureRole::Meeting;
+    const BATCH: CaptureRole = CaptureRole::Batch;
+
+    fn owner(role: CaptureRole, owner_id: &str) -> CaptureOwner {
+        CaptureOwner {
+            role,
+            owner_id: owner_id.into(),
+            pid: 1,
+        }
+    }
+
     #[test]
     fn priority_is_dictation_then_pulse_then_batch_and_a_meeting_is_outside_it() {
         assert!(DICTATION.outranks(PULSE) && DICTATION.outranks(BATCH) && PULSE.outranks(BATCH));
