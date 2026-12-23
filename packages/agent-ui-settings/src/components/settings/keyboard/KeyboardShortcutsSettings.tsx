@@ -1,19 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
 import {
-  getCustomizableShortcutActions,
-  getEffectiveShortcutCombo,
-  getEffectiveShortcutPrefix,
   type CustomizableShortcutAction,
-  type ShortcutActionId,
   type ShortcutCategory,
 } from "@rightkit/agent-ui-core/lib/shortcuts/schema";
-import {
-  formatShortcutForDisplay,
-  UNASSIGNED_SHORTCUT,
-  type ShortcutCombo,
-} from "@rightkit/agent-ui-core/lib/shortcuts/bindings";
 import ShortcutRecordingDialog from "./ShortcutRecordingDialog.js";
-import { SHORTCUT_OVERRIDES_STORAGE_KEY, type ShortcutOverrides, readShortcutOverrides, writeShortcutOverrides } from "./shortcutOverrides.js";
+import { type ShortcutOverrides } from "./shortcutOverrides.js";
+import { useShortcutSettings } from "./useShortcutSettings.js";
 export { SHORTCUT_OVERRIDES_STORAGE_KEY, SHORTCUT_OVERRIDES_CHANGED_EVENT, type ShortcutOverrides, readShortcutOverrides, writeShortcutOverrides } from "./shortcutOverrides.js";
 
 /** Fired on `window` after this window writes overrides, so the live registry re-syncs (other windows get `storage`). */
@@ -33,49 +24,16 @@ function categoryLabel(category: ShortcutCategory): string {
   return category[0].toUpperCase() + category.slice(1);
 }
 
+function shortcutLabel({ formatted, takesDigit }: { formatted: string; takesDigit: boolean }): string {
+  return takesDigit ? `${formatted} + digit` : formatted;
+}
+
 export default function KeyboardShortcutsSettings({
   initialOverrides = {},
   onOverridesChange,
 }: KeyboardShortcutsSettingsProps) {
-  const [shortcutOverrides, setShortcutOverrides] = useState<ShortcutOverrides>(() =>
-    readShortcutOverrides(initialOverrides),
-  );
-  const [editingAction, setEditingAction] = useState<CustomizableShortcutAction | null>(null);
-
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== SHORTCUT_OVERRIDES_STORAGE_KEY) return;
-      setShortcutOverrides(readShortcutOverrides(initialOverrides));
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, [initialOverrides]);
-
-  const actions = useMemo(() => getCustomizableShortcutActions(), []);
-  const updateOverrides = (next: ShortcutOverrides) => {
-    setShortcutOverrides(next);
-    writeShortcutOverrides(next);
-    onOverridesChange?.(next);
-  };
-  const save = (actionId: ShortcutActionId, combo: ShortcutCombo, replaceActionId?: ShortcutActionId) => {
-    const next = { ...shortcutOverrides, [actionId]: combo };
-    if (replaceActionId) next[replaceActionId] = UNASSIGNED_SHORTCUT;
-    updateOverrides(next);
-  };
-  const resetOne = (actionId: ShortcutActionId) => {
-    const next = { ...shortcutOverrides };
-    delete next[actionId];
-    updateOverrides(next);
-  };
-  const displayFor = (action: CustomizableShortcutAction) => {
-    const prefixStyle = "prefixStyle" in action && action.prefixStyle;
-    const combo = prefixStyle
-      ? getEffectiveShortcutPrefix(action.id, shortcutOverrides)
-      : getEffectiveShortcutCombo(action.id, shortcutOverrides);
-    const formatted = formatShortcutForDisplay(combo);
-    if (!prefixStyle || !combo || combo === UNASSIGNED_SHORTCUT) return formatted;
-    return `${formatted} + digit`;
-  };
+  const { actions, shortcutOverrides, editingAction, setEditingAction, save, resetOne, resetAll, displayFor } =
+    useShortcutSettings({ initialOverrides, onOverridesChange });
 
   return (
     <section className="flex max-w-[720px] flex-col gap-5 p-6" aria-label="Keyboard shortcuts settings">
@@ -94,7 +52,7 @@ export default function KeyboardShortcutsSettings({
                 <button
                   type="button"
                   className="inline-flex h-8 items-center rounded-lg border border-line bg-transparent px-3 text-[12px] text-text-2 cursor-pointer hover:bg-panel-2 hover:text-text"
-                  onClick={() => updateOverrides({})}
+                  onClick={resetAll}
                 >
                   Reset all
                 </button>
@@ -106,7 +64,7 @@ export default function KeyboardShortcutsSettings({
                   <span className="min-w-0 text-[12px] text-text-2">{labelForAction(action)}</span>
                   <div className="flex shrink-0 items-center gap-2">
                     <kbd className="min-w-24 rounded-md border border-line bg-bg px-2 py-1 text-center text-[11px] font-mono text-text">
-                      {displayFor(action)}
+                      {shortcutLabel(displayFor(action))}
                     </kbd>
                     <button
                       type="button"

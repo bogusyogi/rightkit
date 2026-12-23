@@ -1,0 +1,88 @@
+import { useCallback } from "react";
+import type { ChangeEvent } from "react";
+import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
+import { useEditorBuffer } from "@rightkit/agent-ui-hooks/hooks/useEditorBuffer";
+import type { WorkspaceFileSaveOutcome } from "@rightkit/agent-ui-core/lib/types/workspace-files";
+
+export interface UseWorkspaceFileViewerOptions {
+  config: DaemonConfig | null;
+  workspaceRoot: string;
+  path: string;
+  /** Stable editor-tab identity. The buffer uses root + NUL + path when omitted. */
+  bufferId?: string;
+  /** A remote-edit reload token, bumped by the workspace watcher. */
+  reloadToken?: number;
+  onSaved?: (outcome: WorkspaceFileSaveOutcome) => void;
+  onResolvedConflict?: (choice: "re-read" | "kept-local") => void;
+}
+
+/** The editor buffer and the explicit conflict choices behind a workspace file viewer. */
+export function useWorkspaceFileViewer({
+  config,
+  workspaceRoot,
+  path,
+  bufferId,
+  reloadToken = 0,
+  onSaved,
+  onResolvedConflict,
+}: UseWorkspaceFileViewerOptions) {
+  const {
+    status,
+    response,
+    remoteConflict,
+    reason,
+    content,
+    dirty,
+    loading,
+    setContent,
+    save,
+    revert,
+    reloadExternal,
+    keepLocal,
+  } = useEditorBuffer({
+    config,
+    bufferId,
+    workspaceRoot,
+    path,
+    reloadToken,
+  });
+
+  const handleChange = useCallback(
+    (event: ChangeEvent<HTMLTextAreaElement>) => setContent(event.target.value),
+    [setContent],
+  );
+
+  const handleSave = useCallback(async () => {
+    const outcome = await save();
+    onSaved?.(outcome);
+  }, [onSaved, save]);
+
+  const handleReread = useCallback(async () => {
+    const hadConflict = Boolean(remoteConflict);
+    await reloadExternal();
+    if (hadConflict) onResolvedConflict?.("re-read");
+  }, [onResolvedConflict, reloadExternal, remoteConflict]);
+
+  const handleKeepLocal = useCallback(() => {
+    keepLocal();
+    onResolvedConflict?.("kept-local");
+  }, [keepLocal, onResolvedConflict]);
+
+  const showConflict = Boolean(remoteConflict) || status === "stale";
+
+  return {
+    status,
+    response,
+    remoteConflict,
+    reason,
+    content,
+    dirty,
+    loading,
+    revert,
+    showConflict,
+    handleChange,
+    handleSave,
+    handleReread,
+    handleKeepLocal,
+  };
+}

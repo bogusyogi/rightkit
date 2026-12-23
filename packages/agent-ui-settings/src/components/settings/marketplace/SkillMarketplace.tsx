@@ -1,5 +1,5 @@
 import { EmptyState } from "@rightkit/react-shell/react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import {
   toMarketplaceSkillSlug,
@@ -8,6 +8,7 @@ import {
   type RegistryHealthProjection,
 } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
 import { type SkillMarketplaceScope, installCount, hasInstalledSkill } from "./skillInstall.js";
+import { useSkillMarketplaceSearch } from "./useSkillMarketplaceSearch.js";
 export { type SkillMarketplaceScope } from "./skillInstall.js";
 
 export interface SkillMarketplaceProps {
@@ -62,30 +63,10 @@ export default function SkillMarketplace({
   onInstall,
   onScopeChange,
 }: SkillMarketplaceProps) {
-  const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<SkillMarketplaceScope>("user");
-  const displayResults = query.trim().length >= 2 ? results : popularResults;
-  const selectedResult = selectedSkill
-    ? displayResults.find((skill) => skill.id === selectedSkill.id) ?? results.find((skill) => skill.id === selectedSkill.id)
-    : null;
-  const selectedIsInstalled = selectedResult ? hasInstalledSkill(installedSlugs, selectedResult.skillId) : false;
-
-  useEffect(() => {
-    const normalized = query.trim();
-    const timer = window.setTimeout(() => onSearch(normalized.length >= 2 ? normalized : ""), normalized.length >= 2 ? 300 : 0);
-    return () => window.clearTimeout(timer);
-  }, [onSearch, query]);
+  const { query, setQuery, scope, changeScope, displayResults, selectedResult, selectedIsInstalled, install } =
+    useSkillMarketplaceSearch({ projectCwd, results, popularResults, selectedSkill, installedSlugs, onSearch, onInstall, onScopeChange });
 
   const quickFilters = useMemo(() => ["react", "python", "security", "testing", "devops", "best practices"], []);
-
-  function changeScope(next: SkillMarketplaceScope) {
-    setScope(next);
-    onScopeChange?.(next);
-  }
-
-  function install(skill: CommunitySkillResult) {
-    if (toMarketplaceSkillSlug(skill.skillId)) onInstall(skill, scope, projectCwd || undefined);
-  }
 
   return (
     <section className="flex min-h-0 flex-col gap-4">

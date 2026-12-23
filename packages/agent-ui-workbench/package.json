@@ -43,6 +43,26 @@
       "types": "./dist/components/runtime/TeamsRuntimePanel.d.ts",
       "import": "./dist/components/runtime/TeamsRuntimePanel.js"
     },
+    "./components/runtime/useWorkspaceFileViewer": {
+      "types": "./dist/components/runtime/useWorkspaceFileViewer.d.ts",
+      "import": "./dist/components/runtime/useWorkspaceFileViewer.js"
+    },
+    "./components/runtime/markdownArtifact": {
+      "types": "./dist/components/runtime/markdownArtifact.d.ts",
+      "import": "./dist/components/runtime/markdownArtifact.js"
+    },
+    "./components/workbench/references/referencePresentation": {
+      "types": "./dist/components/workbench/references/referencePresentation.d.ts",
+      "import": "./dist/components/workbench/references/referencePresentation.js"
+    },
+    "./components/workbench/references/useImageGallery": {
+      "types": "./dist/components/workbench/references/useImageGallery.d.ts",
+      "import": "./dist/components/workbench/references/useImageGallery.js"
+    },
+    "./components/workbench/references/useDocumentPreview": {
+      "types": "./dist/components/workbench/references/useDocumentPreview.d.ts",
+      "import": "./dist/components/workbench/references/useDocumentPreview.js"
+    },
     "./components/runtime/WorkspaceFileViewer": {
       "types": "./dist/components/runtime/WorkspaceFileViewer.d.ts",
       "import": "./dist/components/runtime/WorkspaceFileViewer.js"
@@ -164,6 +184,26 @@
       "types": "./dist/components/runtime/runtimeTabs.d.ts",
       "import": "./dist/components/runtime/runtimeTabs.js"
     },
+    "./components/runtime/useWebhookTriggers": {
+      "types": "./dist/components/runtime/useWebhookTriggers.d.ts",
+      "import": "./dist/components/runtime/useWebhookTriggers.js"
+    },
+    "./components/runtime/scheduleDraft": {
+      "types": "./dist/components/runtime/scheduleDraft.d.ts",
+      "import": "./dist/components/runtime/scheduleDraft.js"
+    },
+    "./components/runtime/specs/coverage": {
+      "types": "./dist/components/runtime/specs/coverage.d.ts",
+      "import": "./dist/components/runtime/specs/coverage.js"
+    },
+    "./components/runtime/useReviewRoom": {
+      "types": "./dist/components/runtime/useReviewRoom.d.ts",
+      "import": "./dist/components/runtime/useReviewRoom.js"
+    },
+    "./components/runtime/runtimeUtils": {
+      "types": "./dist/components/runtime/runtimeUtils.d.ts",
+      "import": "./dist/components/runtime/runtimeUtils.js"
+    },
     "./components/runtime/specs/types": {
       "types": "./dist/components/runtime/specs/types.d.ts",
       "import": "./dist/components/runtime/specs/types.js"
@@ -211,6 +251,46 @@
     "./components/workbench/planEditing": {
       "types": "./dist/components/workbench/planEditing.d.ts",
       "import": "./dist/components/workbench/planEditing.js"
+    },
+    "./components/workbench/runPlacement": {
+      "types": "./dist/components/workbench/runPlacement.d.ts",
+      "import": "./dist/components/workbench/runPlacement.js"
+    },
+    "./components/workbench/useResultSummary": {
+      "types": "./dist/components/workbench/useResultSummary.d.ts",
+      "import": "./dist/components/workbench/useResultSummary.js"
+    },
+    "./components/workbench/useCompetingResults": {
+      "types": "./dist/components/workbench/useCompetingResults.d.ts",
+      "import": "./dist/components/workbench/useCompetingResults.js"
+    },
+    "./components/workbench/sessionRules": {
+      "types": "./dist/components/workbench/sessionRules.d.ts",
+      "import": "./dist/components/workbench/sessionRules.js"
+    },
+    "./components/workbench/useRunAnnouncement": {
+      "types": "./dist/components/workbench/useRunAnnouncement.d.ts",
+      "import": "./dist/components/workbench/useRunAnnouncement.js"
+    },
+    "./components/workbench/taskState": {
+      "types": "./dist/components/workbench/taskState.d.ts",
+      "import": "./dist/components/workbench/taskState.js"
+    },
+    "./components/workbench/usePlanDraft": {
+      "types": "./dist/components/workbench/usePlanDraft.d.ts",
+      "import": "./dist/components/workbench/usePlanDraft.js"
+    },
+    "./components/workbench/useQuestionSelections": {
+      "types": "./dist/components/workbench/useQuestionSelections.d.ts",
+      "import": "./dist/components/workbench/useQuestionSelections.js"
+    },
+    "./components/workbench/useApprovalCardFocus": {
+      "types": "./dist/components/workbench/useApprovalCardFocus.d.ts",
+      "import": "./dist/components/workbench/useApprovalCardFocus.js"
+    },
+    "./components/workbench/transcriptParsing": {
+      "types": "./dist/components/workbench/transcriptParsing.d.ts",
+      "import": "./dist/components/workbench/transcriptParsing.js"
     },
     "./components/runtime/reviewRoom": {
       "types": "./dist/components/runtime/reviewRoom.d.ts",

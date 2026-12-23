@@ -1,7 +1,6 @@
-import { useState } from "react";
+import { useAnalyticsConsent } from "../../../hooks/useAnalyticsConsent.js";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { AnalyticsProjection } from "@rightkit/agent-ui-core/lib/analytics/analyticsProjection";
-import { readAnalyticsConsent, writeAnalyticsConsent } from "@rightkit/agent-ui-core/lib/analytics/analyticsProjection";
 import { hostAppName } from "../../../appName.js";
 
 export interface AnalyticsConsentCardProps {
@@ -21,16 +20,7 @@ export function AnalyticsConsentCard({
   initialEnabled,
   onChange,
 }: AnalyticsConsentCardProps) {
-  const [enabled, setEnabled] = useState(
-    () => initialEnabled ?? projection?.enabled ?? readAnalyticsConsent(),
-  );
-
-  const update = (next: boolean) => {
-    setEnabled(next);
-    projection?.setEnabled(next);
-    if (!projection) writeAnalyticsConsent(next);
-    onChange?.(next);
-  };
+  const { enabled, update } = useAnalyticsConsent({ projection, initialEnabled, onChange });
 
   return (
     <section className="flex items-center justify-between gap-4 rounded-xl border border-line bg-panel px-4 py-3" aria-labelledby="analytics-consent-title">

@@ -52,6 +52,10 @@
       "types": "./dist/components/review/runChangesClient.d.ts",
       "import": "./dist/components/review/runChangesClient.js"
     },
+    "./components/review/undoRunFiles": {
+      "types": "./dist/components/review/undoRunFiles.d.ts",
+      "import": "./dist/components/review/undoRunFiles.js"
+    },
     "./components/review/runChangesStore": {
       "types": "./dist/components/review/runChangesStore.d.ts",
       "import": "./dist/components/review/runChangesStore.js"
@@ -95,6 +99,10 @@
     "./hooks/useComposerCompletions": {
       "types": "./dist/hooks/useComposerCompletions.d.ts",
       "import": "./dist/hooks/useComposerCompletions.js"
+    },
+    "./hooks/useSkillsRuntime": {
+      "types": "./dist/hooks/useSkillsRuntime.d.ts",
+      "import": "./dist/hooks/useSkillsRuntime.js"
     },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",

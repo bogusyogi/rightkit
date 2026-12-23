@@ -1,7 +1,13 @@
 # Changelog
 
 ## 0.1.2
+- Added: `hooks/useAnalyticsConsent`, used by the package consent card too.
+- Added: `tabs/models/orderModels`, `tabs/plugins/pluginFacts` and `helpers.mcpApprovalTarget`.
+- Added: `hooks/useApiKeyAccounts`, `hooks/useAppleSync`, `hooks/useLinkComputer`, `hooks/useMemoryEditor`, `tabs/childProviderPolicy` and `tabs/remote/telegramRules`, used by the package panes too.
 
+- New entry point `components/settings/marketplace/useSkillMarketplaceSearch`: search delay, scope, result selection and install rules.
+- New entry points `components/settings/tabs/execution/useExecutionDrafts`, `tools/toolsetDraft` and `lsp/lspServers`: execution draft state and the toolset and language server rules.
+- New entry points `components/settings/keyboard/useShortcutRecording` and `useShortcutSettings`: the recorder and shortcut list state, for apps that render their own markup.
 - Added: `hooks/useClaudeAccounts`, `hooks/useBrowserConsent`, `hooks/useLaunchAtLogin`, `hooks/useDevicesPanel` and `hooks/roleModels`. They hold the settings logic; the host keeps its markup and wording.
 - Added: export `components/settings/tabs/execution/types`.
 - Added: pure settings rules as their own modules (`keyboard/shortcutOverrides`, `keyboard/shortcutRecording`, `marketplace/mcpDiscover`, `marketplace/skillInstall`, `tabs/execution/drafts`, `tabs/models/smokeCandidate`), used by the package panes too.

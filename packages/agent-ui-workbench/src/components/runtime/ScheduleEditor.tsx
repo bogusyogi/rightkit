@@ -1,27 +1,7 @@
 import { Checkbox, Select } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
+import { canSaveScheduleDraft, scheduleTimeZoneOptions } from "./scheduleDraft.js";
 import type { ScheduleDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
-
-export const scheduleTimeZoneOptions = [
-  "UTC",
-  "UTC-12:00",
-  "UTC-08:00",
-  "UTC-05:00",
-  "UTC+00:00",
-  "UTC+01:00",
-  "UTC+05:30",
-  "UTC+08:00",
-  "UTC+09:00",
-  "UTC+10:00",
-  "America/New_York",
-  "America/Chicago",
-  "America/Los_Angeles",
-  "Europe/London",
-  "Europe/Berlin",
-  "Asia/Kolkata",
-  "Asia/Tokyo",
-  "Australia/Sydney",
-];
 
 export default function ScheduleEditor({
   draft,
@@ -36,7 +16,7 @@ export default function ScheduleEditor({
   onReset: () => void;
   onSave: () => void;
 }) {
-  const canSave = draft.cronExpr.trim().length > 0 && draft.prompt.trim().length > 0 && !pending;
+  const canSave = canSaveScheduleDraft(draft, pending);
 
   return (
     <div className="border-b border-line bg-panel px-5 py-4">
@@ -194,3 +174,5 @@ export default function ScheduleEditor({
     </div>
   );
 }
+
+export { scheduleTimeZoneOptions } from "./scheduleDraft.js";

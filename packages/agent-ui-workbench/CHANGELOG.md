@@ -1,6 +1,20 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/workbench/runPlacement`.
+- Add `components/workbench/useResultSummary`.
+- Add `components/workbench/useCompetingResults`.
+- Add `components/workbench/sessionRules`.
+- Add `components/workbench/useRunAnnouncement`.
+- Add `components/workbench/taskState`.
+- Add `components/workbench/useApprovalCardFocus`.
+- Add `components/workbench/useQuestionSelections`.
+- Add `components/workbench/usePlanDraft`.
+- Add `components/workbench/transcriptParsing`.
+- `components/runtime/runtimeUtils` is exported as a subpath.
+- Add `useReviewRoom`: review room join, live refresh and speaking over a host transport.
+- Add `useWebhookTriggers`, `scheduleDraft` and `specs/coverage`: webhook panel state, schedule draft rules and spec coverage rows.
+- Add `useWorkspaceFileViewer`, `useMarkdownArtifact`, `useImageGallery`, `useDocumentPreview` and `referencePresentation`: the logic behind the file, Markdown and reference viewers.
 
 - `RuntimePaneProps` takes the host's own tab union as an optional type parameter.
 - `useConversationFind` closes on Escape through the shell's escape-owner stack, so only the topmost owner reacts.

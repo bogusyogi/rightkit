@@ -1,36 +1,12 @@
-import { useState } from "react";
-
-import { licenseErrorMessage } from "@rightkit/agent-ui-core/state/license";
-import { releasePlatform } from "@rightkit/agent-ui-core/state/platform";
-import { redeemWindowsLinkCode } from "@rightkit/agent-ui-core/state/proBridge";
+import { useLinkComputer } from "../../../hooks/useLinkComputer.js";
 
 /** Windows only: redeem the one-time code an entitled Apple device shows, so
  *  this computer gets its own license without typing a key. Hidden once a
  *  license is active, and everywhere that is not Windows. */
 export default function LinkComputerPanel({ active }: { active: boolean }) {
-  const platform = releasePlatform();
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [linked, setLinked] = useState(false);
+  const { visible, code, setCode, busy, error, linked, link } = useLinkComputer(active);
 
-  if (platform !== "windows" || (active && !linked)) return null;
-
-  async function onLink() {
-    const trimmed = code.trim();
-    if (!trimmed || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await redeemWindowsLinkCode(trimmed);
-      setCode("");
-      setLinked(true);
-    } catch (err) {
-      setError(licenseErrorMessage(err, "Could not link this computer"));
-    } finally {
-      setBusy(false);
-    }
-  }
+  if (!visible) return null;
 
   return (
     <div className="rounded-lg border border-line bg-panel p-4" data-testid="link-computer-panel">
@@ -44,9 +20,9 @@ export default function LinkComputerPanel({ active }: { active: boolean }) {
           aria-label="Link code"
           className="min-w-0 flex-1 h-9 px-3 rounded-lg border border-line bg-bg text-text text-[13px] outline-none focus:border-accent"
           value={code}
-          onChange={(event) => setCode(event.target.value.toUpperCase())}
+          onChange={(event) => setCode(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") void onLink();
+            if (event.key === "Enter") void link();
           }}
           placeholder="Code from your Apple device"
           autoComplete="off"
@@ -57,7 +33,7 @@ export default function LinkComputerPanel({ active }: { active: boolean }) {
           type="button"
           className="inline-flex items-center justify-center h-9 px-4 rounded-lg border-0 bg-accent text-on-accent font-semibold text-[13px] cursor-pointer disabled:border disabled:border-line disabled:bg-panel-2 disabled:text-text-3 hover:opacity-90"
           disabled={busy || !code.trim()}
-          onClick={() => void onLink()}
+          onClick={() => void link()}
         >
           {busy ? "Linking" : "Link this computer"}
         </button>

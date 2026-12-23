@@ -1,5 +1,6 @@
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { LspStatusView, LspWorkspaceServer } from "@rightkit/agent-ui-core/lib/types";
+import { addLspServer, parseLspExtensions, parseLspServerArgs, removeLspServer, updateLspServer } from "../lsp/lspServers.js";
 import { OfflinePanel } from "./shared.js";
 import { hostAppName } from "../../../appName.js";
 export default function LspTab({
@@ -22,23 +23,15 @@ export default function LspTab({
   onSave: () => void;
 }) {
   function updateServer(index: number, patch: Partial<LspWorkspaceServer>) {
-    onDraft(draft.map((server, i) => (i === index ? { ...server, ...patch } : server)));
+    onDraft(updateLspServer(draft, index, patch));
   }
 
   function addServer() {
-    onDraft([
-      ...draft,
-      {
-        language: "rust",
-        extensions: ["rs"],
-        serverPath: "rust-analyzer",
-        serverArgs: [],
-      },
-    ]);
+    onDraft(addLspServer(draft));
   }
 
   function removeServer(index: number) {
-    onDraft(draft.filter((_, i) => i !== index));
+    onDraft(removeLspServer(draft, index));
   }
 
   return (
@@ -147,14 +140,7 @@ export default function LspTab({
                   <input
                     className="h-9 px-3 rounded-lg border border-line bg-panel text-text text-[13px] outline-none"
                     value={server.extensions.join(",")}
-                    onChange={(e) =>
-                      updateServer(index, {
-                        extensions: e.target.value
-                          .split(",")
-                          .map((ext) => ext.trim())
-                          .filter(Boolean),
-                      })
-                    }
+                    onChange={(e) => updateServer(index, { extensions: parseLspExtensions(e.target.value) })}
                   />
                 </label>
                 <label className="flex flex-col gap-1 text-[13px] text-text-2">
@@ -170,11 +156,7 @@ export default function LspTab({
                   <input
                     className="h-9 px-3 rounded-lg border border-line bg-panel text-text text-[13px] outline-none"
                     value={server.serverArgs.join(" ")}
-                    onChange={(e) =>
-                      updateServer(index, {
-                        serverArgs: e.target.value.trim() ? e.target.value.trim().split(/\s+/) : [],
-                      })
-                    }
+                    onChange={(e) => updateServer(index, { serverArgs: parseLspServerArgs(e.target.value) })}
                   />
                 </label>
                 <button

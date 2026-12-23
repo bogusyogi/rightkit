@@ -1,0 +1,45 @@
+import { useState } from "react";
+import type { WebhookTrigger } from "@rightkit/agent-ui-core/lib/types";
+import type { WebhookTriggerDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
+
+export function deliveryEndpoint(daemonUrl: string, trigger: WebhookTrigger): string {
+  const base = daemonUrl.replace(/\/+$/, "");
+  return `${base}/triggers/${encodeURIComponent(trigger.id)}/deliver/${trigger.provider}`;
+}
+
+export function formatAuditTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+export interface UseWebhookTriggersOptions {
+  connected: boolean;
+  daemonUrl: string;
+  pendingId: string | null;
+  draft: WebhookTriggerDraft;
+}
+
+/** Pending-delete and copied state, the save rule and the endpoint copy of a webhook trigger panel. */
+export function useWebhookTriggers({ connected, daemonUrl, pendingId, draft }: UseWebhookTriggersOptions) {
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const saving = pendingId === "create" || pendingId === `edit:${draft.editingId}`;
+  const canSave =
+    connected &&
+    draft.workspaceRoot.trim().length > 0 &&
+    draft.prompt.trim().length > 0 &&
+    (Boolean(draft.editingId) || draft.secretEnv.trim().length > 0) &&
+    !saving;
+
+  const copyEndpoint = async (trigger: WebhookTrigger) => {
+    try {
+      await navigator.clipboard.writeText(deliveryEndpoint(daemonUrl, trigger));
+      setCopiedId(trigger.id);
+      window.setTimeout(() => setCopiedId(null), 1600);
+    } catch {
+      setCopiedId(null);
+    }
+  };
+
+  return { pendingDelete, setPendingDelete, copiedId, saving, canSave, copyEndpoint };
+}

@@ -20,11 +20,18 @@ import Icon from "@rightkit/agent-ui-core/components/Icon";
 import {
   CLI_PROVIDER_IDS,
   getProviderDisplay,
-  isLaunchableProvider,
   type CliProviderId,
 } from "@rightkit/agent-ui-core/lib/cliProviders";
 import type { CliDelegationPolicy } from "@rightkit/agent-ui-core/lib/types/cliProviders";
 import { hostAppName } from "../../../appName.js";
+import {
+  defaultChildPolicy,
+  MAX_DEPTH_MAX,
+  MAX_DEPTH_MIN,
+  toggleAllowedChild,
+  withDefaultChild,
+  withMaxDepth,
+} from "./childProviderPolicy.js";
 
 export interface ChildProviderPolicyProps {
   policy: CliDelegationPolicy;
@@ -33,10 +40,6 @@ export interface ChildProviderPolicyProps {
    *  inconsistent (e.g. default child is no longer allowed). */
   warning?: string | null;
 }
-
-const MAX_DEPTH_MIN = 1;
-const MAX_DEPTH_MAX = 4;
-const DEFAULT_MAX_DEPTH = 2;
 
 export default function ChildProviderPolicy({
   policy,
@@ -49,48 +52,22 @@ export default function ChildProviderPolicy({
   );
 
   const toggleAllowed = (id: CliProviderId) => {
-    if (!isLaunchableProvider(id)) return;
-    const next = new Set(allowed);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    let defaultChild = policy.defaultChildProvider;
-    if (defaultChild && !next.has(defaultChild)) defaultChild = null;
-    onChange({
-      ...policy,
-      allowedChildProviders: Array.from(next),
-      defaultChildProvider: defaultChild,
-    });
+    const next = toggleAllowedChild(policy, id);
+    if (next) onChange(next);
   };
 
   const setDefaultChild = (raw: string) => {
-    if (raw === "") {
-      onChange({ ...policy, defaultChildProvider: null });
-      return;
-    }
-    if (isLaunchableProvider(raw as CliProviderId) && allowed.has(raw as CliProviderId)) {
-      onChange({ ...policy, defaultChildProvider: raw as CliProviderId });
-    }
+    const next = withDefaultChild(policy, raw);
+    if (next) onChange(next);
   };
 
-  const setMaxDepth = (parsed: number) => {
-    const clamped = Math.max(MAX_DEPTH_MIN, Math.min(MAX_DEPTH_MAX, Math.round(parsed)));
-    onChange({ ...policy, maxDepth: clamped });
-  };
+  const setMaxDepth = (parsed: number) => onChange(withMaxDepth(policy, parsed));
 
   const setPermitHints = (allowed: boolean) => {
     onChange({ ...policy, permitModelProviderHints: allowed });
   };
 
-  const reset = () => {
-    onChange({
-      allowedChildProviders: [],
-      defaultChildProvider: null,
-      permitModelProviderHints: true,
-      maxDepth: DEFAULT_MAX_DEPTH,
-      maxParallelChildren: 4,
-      maxParallelPerProvider: {},
-    });
-  };
+  const reset = () => onChange(defaultChildPolicy());
 
   return (
     <section className="flex flex-col gap-4">

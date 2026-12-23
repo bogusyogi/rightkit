@@ -2,6 +2,8 @@
 
 ## 0.3.1
 
+- Add `describeApprovalRequest` to `approvals/lib/toolApproval`.
+
 - Add `approvals/lib/toolApproval`: classify a coding tool's approval request (`approvalKind`), pick the text to show (`approvalDisplayDetail`) and list the paths it names (`approvalRequestPaths`).
 
 ## 0.3.0

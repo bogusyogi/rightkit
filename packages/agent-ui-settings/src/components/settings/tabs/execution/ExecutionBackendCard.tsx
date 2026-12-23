@@ -1,5 +1,4 @@
 import { Select } from "@rightkit/react-shell/react";
-import { useState } from "react";
 import type {
   BackendDoctorReport,
   ExecutionBackendConfig,
@@ -7,8 +6,8 @@ import type {
 } from "@rightkit/agent-ui-core/lib/types";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { ExecutionBackendLimitsForm } from "./ExecutionBackendLimitsForm.js";
-import type { NetworkProfileChange, ResourceLimitsChange, ResourceLimitsDraft } from "./types.js";
-import { initialResourceDraft } from "./drafts.js";
+import type { NetworkProfileChange, ResourceLimitsChange } from "./types.js";
+import { useExecutionBackendDrafts } from "./useExecutionDrafts.js";
 
 interface ExecutionBackendCardProps {
   backend: ExecutionBackendConfig;
@@ -43,12 +42,8 @@ export function ExecutionBackendCard({
   onSaveResourceLimits,
   onSaveNetworkProfile,
 }: ExecutionBackendCardProps) {
-  const [resourceDraft, setResourceDraft] = useState<ResourceLimitsDraft>(() =>
-    initialResourceDraft(backend),
-  );
-  const [networkDraft, setNetworkDraft] = useState(backend.networkProfile ?? "");
-  const verdict = doctorReport?.verdict ?? (backend.enabled ? "warn" : "block");
-  const networkDirty = networkDraft !== (backend.networkProfile ?? "");
+  const { resourceDraft, setResourceDraft, networkDraft, setNetworkDraft, networkDirty, verdict } =
+    useExecutionBackendDrafts(backend, doctorReport);
   return (
     <article className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1.2fr)_auto] gap-4 px-4 py-4">
       <div className="flex flex-col gap-2 min-w-0">

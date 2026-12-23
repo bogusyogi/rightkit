@@ -1,31 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { Checkbox } from "@rightkit/react-shell/react";
 
-import {
-  getProBridgeStatus,
-  reasonOf,
-  setProBridgeSyncEnabled,
-  type ProBridgeStatus,
-} from "@rightkit/agent-ui-core/state/proBridge";
+import { summarizeAppleSync, useAppleSync, type AppleSyncTone } from "../../../hooks/useAppleSync.js";
 
-type Tone = "ok" | "warn" | "muted";
+export { summarizeAppleSync };
 
-/** One line for users. The keychain and Pro-resolution channels stay separate
- *  in the status payload; the line reports the worst of them so one failing
- *  channel never hides behind "On". */
-export function summarizeAppleSync(status: ProBridgeStatus): { text: string; tone: Tone } {
-  const enabled = status.keychainSyncEnabled || status.proResolutionEnabled;
-  if (!enabled) return { text: "Off", tone: "muted" };
-  if (status.keychainSyncEnabled && !status.keychainReady) {
-    return { text: status.keychainDetail || "Waiting on iCloud Keychain", tone: "warn" };
-  }
-  if (status.proResolutionStatus === "blocked_no_keychain") {
-    return { text: "Waiting on iCloud Keychain", tone: "warn" };
-  }
-  if (status.keychainSyncEnabled && status.proResolutionEnabled) return { text: "On", tone: "ok" };
-  return { text: "Partly on", tone: "warn" };
-}
-
-const TONE_CLASS: Record<Tone, string> = {
+const TONE_CLASS: Record<AppleSyncTone, string> = {
   ok: "text-accent-2",
   warn: "text-warning",
   muted: "text-text-3",
@@ -35,40 +14,12 @@ const TONE_CLASS: Record<Tone, string> = {
  *  where iCloud Keychain does not exist (the native command reports
  *  `supported: false` off macOS). */
 export default function AppleSyncPanel() {
-  const [status, setStatus] = useState<ProBridgeStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      setStatus(await getProBridgeStatus());
-    } catch {
-      setStatus(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const { status, busy, error, toggle } = useAppleSync();
 
   if (!status || !status.supported) return null;
 
   const summary = summarizeAppleSync(status);
   const checked = status.keychainSyncEnabled && status.proResolutionEnabled;
-
-  async function onToggle(next: boolean) {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await setProBridgeSyncEnabled(next);
-    } catch (err) {
-      setError(reasonOf(err, "Could not change Apple device sync"));
-    } finally {
-      await refresh();
-      setBusy(false);
-    }
-  }
 
   return (
     <div className="rounded-lg border border-line bg-panel p-4" data-testid="apple-sync-panel">
