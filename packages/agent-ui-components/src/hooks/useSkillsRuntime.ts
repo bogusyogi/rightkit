@@ -361,7 +361,6 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
       setSkillActionPending(null);
     }
   }, [config, formatError, loadSkillGovernance, onStatus, selectedSkillProposalId, skillGovernance]);
-
   const markSelectedSkillProposalBenchmark = useCallback(
     async (passed: boolean) => {
       if (!config || !selectedSkillProposalId) return;

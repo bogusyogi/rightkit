@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.17 (unpublished)
+- `useHostLicenseStep`, `useHostRoster` and `completeHostSetup`: the licence choice, the model roster and completion of a host-drawn setup. Additive.
 
 - `isSetupComplete`, `readStartupGate` and `useStartupGate`: what a startup shows from the stored progress and licensing; a failed read is its own phase. Additive.
 - `useSetupGate`, `createSessionOnboardingSettings`, `legalReceiptAccepted`. Additive.

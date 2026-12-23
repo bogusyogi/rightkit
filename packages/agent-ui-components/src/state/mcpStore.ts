@@ -1,15 +1,20 @@
 import { create } from "zustand";
 
 import {
+  approveMcpServer,
   deleteMcpServer,
+  listMcpApprovals,
   getMcpServerModeStatus,
   listMcpServers,
+  loginMcpServer,
   probeMcpServer,
   saveMcpServer,
 } from "@rightkit/agent-ui-core/lib/daemon";
+import { isDeclaredDaemonRoute } from "@rightkit/agent-ui-core/lib/daemon/transport";
 import type { McpDraft } from "../components/settings/types.js";
 import type {
   DaemonConfig,
+  McpApprovalsResponse,
   McpProbeResult,
   McpServerConfig,
   McpServerModeStatus,
@@ -51,6 +56,21 @@ function mcpServerKey(server: Pick<McpServerRow, "scope" | "name">) {
   return `${server.scope}:${server.name}`;
 }
 
+export function withMcpApprovals(
+  servers: McpServerRow[],
+  approvals: McpApprovalsResponse | null,
+): McpServerRow[] {
+  return servers.map((server): McpServerRow => {
+    if (server.scope !== "workspace" || server.type !== "stdio") return server;
+    if (!approvals) return { ...server, approval: { status: "unknown" } };
+    if (!approvals.workspaceTrusted) return { ...server, approval: { status: "untrusted" } };
+    const pending = approvals.pending.find((entry) => entry.server === server.name);
+    return pending
+      ? { ...server, approval: { status: "needs_approval", pending } }
+      : { ...server, approval: { status: "approved" } };
+  });
+}
+
 const DEFAULT_MCP_DRAFT: McpDraft = {
   name: "",
   scope: "workspace",
@@ -64,7 +84,7 @@ const DEFAULT_MCP_DRAFT: McpDraft = {
 };
 
 /** MCP-server settings: configured servers, probe results, server-mode status,
- * config paths, and the add-server draft form. */
+ *  config paths, and the add-server draft form. */
 export type McpStoreState = {
   servers: McpServerRow[];
   probeResults: Record<string, McpProbeResult>;
@@ -93,6 +113,18 @@ export type McpStoreState = {
     server: McpServerRow,
     setStatus: SetStatus,
   ) => Promise<void>;
+  approve: (
+    config: DaemonConfig | null,
+    workspaceRoot: string,
+    server: McpServerRow,
+    setStatus: SetStatus,
+  ) => Promise<void>;
+  login: (
+    config: DaemonConfig | null,
+    workspaceRoot: string,
+    server: McpServerRow,
+    setStatus: SetStatus,
+  ) => Promise<void>;
 };
 
 export const useMcpStore = create<McpStoreState>((set, get) => ({
@@ -114,10 +146,11 @@ export const useMcpStore = create<McpStoreState>((set, get) => ({
     try {
       const [next, serverMode] = await Promise.all([
         listMcpServers(config, workspaceRoot.trim()),
-        getMcpServerModeStatus(config),
+        isDeclaredDaemonRoute("GET", "/mcp/server/status") ? getMcpServerModeStatus(config) : null,
       ]);
+      const approvals = await listMcpApprovals(config, workspaceRoot.trim()).catch(() => null);
       set({
-        servers: next.servers,
+        servers: withMcpApprovals(next.servers, approvals),
         serverModeStatus: serverMode,
         userConfigPath: next.userConfigPath,
         workspaceConfigPath: next.workspaceConfigPath ?? null,
@@ -194,5 +227,41 @@ export const useMcpStore = create<McpStoreState>((set, get) => ({
     } finally {
       set({ actionPending: null });
     }
+  },
+  async approve(config, workspaceRoot, server, setStatus) {
+    const expected = server.approval?.pending?.fingerprint;
+    if (!config || server.approval?.status !== "needs_approval" || !expected) return;
+    set({ actionPending: `approve:${mcpServerKey(server)}` });
+    try {
+      const root = workspaceRoot.trim();
+      const current = await listMcpApprovals(config, root);
+      const pending = current.pending.find((entry) => entry.server === server.name);
+      if (pending?.fingerprint === expected) {
+        await approveMcpServer(config, server.name, root);
+        setStatus(`MCP ${server.name} approved`);
+      } else {
+        setStatus(`MCP ${server.name} changed since it was shown; review it again`);
+      }
+    } catch (err) {
+      setStatus(messageOf(err, "MCP approve failed"));
+    }
+    await get().load(config, workspaceRoot, setStatus);
+    set({ actionPending: null });
+  },
+  async login(config, workspaceRoot, server, setStatus) {
+    if (!config) return;
+    set({ actionPending: `login:${mcpServerKey(server)}` });
+    try {
+      const result = await loginMcpServer(config, server.name, server.scope, workspaceRoot.trim());
+      setStatus(
+        result.ok
+          ? (result.message ?? `MCP ${server.name} signed in`)
+          : (result.error ?? "MCP sign-in failed"),
+      );
+    } catch (err) {
+      setStatus(messageOf(err, "MCP sign-in failed"));
+    }
+    await get().load(config, workspaceRoot, setStatus);
+    set({ actionPending: null });
   },
 }));

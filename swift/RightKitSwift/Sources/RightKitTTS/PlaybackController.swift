@@ -76,6 +76,25 @@ public final class PlaybackController {
     @ObservationIgnored private var pausedBySystem = false
     @ObservationIgnored private var format: AVAudioFormat?
 
+    /// Set by ``stitched(pipeline:session:)``: the audio session is taken only once there is audio to play.
+    @ObservationIgnored private var activatesSessionOnFirstChunk = false
+
+    /// A controller that renders the whole text first, crossfades the seams and plays it as one buffer.
+    /// Nothing plays, and no other audio is ducked, until synthesis has succeeded.
+    public static func stitched(
+        pipeline: SynthesisPipeline = SynthesisPipeline(), session: AudioSessionConfiguration? = .spokenPlayback
+    ) -> PlaybackController {
+        let controller = PlaybackController(
+            chunkSource: { pipeline.stitchedChunks(for: $0) },
+            makeEngine: { AVAudioPlaybackEngine() },
+            session: session,
+            activateSession: { try await AudioSessionController.activate($0) },
+            releaseSession: { await AudioSessionController.deactivate(notifyOthers: $0) },
+            makeMonitor: { AudioSessionMonitor(handler: $0) })
+        controller.activatesSessionOnFirstChunk = true
+        return controller
+    }
+
     public convenience init(pipeline: SynthesisPipeline = SynthesisPipeline(), session: AudioSessionConfiguration? = .spokenPlayback) {
         self.init(
             chunkSource: { pipeline.chunks(for: $0) },
@@ -114,11 +133,16 @@ public final class PlaybackController {
         synthesisTask = Task { [weak self] in
             guard let self else { return }
             do {
-                if let session = self.session { try await self.activateSession(session) }
+                let activatesLate = self.activatesSessionOnFirstChunk
+                if !activatesLate, let session = self.session { try await self.activateSession(session) }
                 guard self.requestID == myRequest else { return }
                 self.startMonitor()
                 for try await chunk in stream {
                     guard self.requestID == myRequest else { return }
+                    if activatesLate, self.chunks.isEmpty, let session = self.session {
+                        try await self.activateSession(session)
+                        guard self.requestID == myRequest else { return }
+                    }
                     try self.accept(chunk)
                 }
                 guard self.requestID == myRequest else { return }

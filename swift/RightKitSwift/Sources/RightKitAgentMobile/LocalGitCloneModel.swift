@@ -1,0 +1,79 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+public final class LocalGitCloneModel {
+    public private(set) var isCloning = false
+    public private(set) var error: String?
+    public private(set) var progress: LocalGitProgress?
+    public private(set) var activeOperationId: String?
+    public private(set) var wasCancelled = false
+
+    private let git: LocalGitService
+
+    public init(git: LocalGitService) {
+        self.git = git
+    }
+
+    public static func workspaceName(typed: String, remoteURL: String) -> String {
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let lastComponent = remoteURL.split(separator: "/").last.map(String.init) ?? "repository"
+        return lastComponent.hasSuffix(".git") ? String(lastComponent.dropLast(4)) : lastComponent
+    }
+
+    public func clone(
+        remoteURL: String,
+        token: () async throws -> String,
+        destination: () throws -> URL,
+        discard: () -> Void
+    ) async -> Bool {
+        isCloning = true
+        error = nil
+        wasCancelled = false
+        progress = nil
+        let operationId = UUID().uuidString
+        activeOperationId = operationId
+        let git = self.git
+        let poller = Task {
+            while !Task.isCancelled {
+                if let value = try? await git.progress(operationId: operationId) { progress = value }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        defer {
+            poller.cancel()
+            activeOperationId = nil
+            isCloning = false
+        }
+        do {
+            let credential = try await token()
+            let workspace = try destination()
+            _ = try await git.clone(
+                remoteURL: remoteURL,
+                token: credential,
+                workspace: workspace,
+                operationId: operationId
+            )
+            return true
+        } catch {
+            discard()
+            let message = describe(error)
+            if message == "Cancelled by user." {
+                wasCancelled = true
+            } else {
+                self.error = message
+            }
+            return false
+        }
+    }
+
+    public func cancel(_ operationId: String) async {
+        try? await git.cancel(operationId: operationId)
+    }
+
+    private func describe(_ error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+}

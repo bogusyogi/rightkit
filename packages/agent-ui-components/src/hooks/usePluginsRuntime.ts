@@ -13,6 +13,7 @@ import {
   setPluginEnabled,
   syncPluginMarketplace,
 } from "@rightkit/agent-ui-core/lib/daemon";
+import { isDeclaredDaemonRoute } from "@rightkit/agent-ui-core/lib/daemon/transport";
 import type { DaemonConfig, PluginMarketplaceEntry, PluginManifest } from "@rightkit/agent-ui-core/lib/types";
 
 interface UsePluginsRuntimeOptions {
@@ -146,7 +147,7 @@ export function usePluginsRuntime({
 
   const loadPluginMarketplace = useCallback(
     async (query = pluginMarketplaceQuery) => {
-      if (!config) return;
+      if (!config || !isDeclaredDaemonRoute("GET", "/plugins/marketplace")) return;
       const epoch = ++marketplaceLoadEpoch.current;
       const requestedConfigKey = configKey;
       try {

@@ -108,7 +108,103 @@
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"
     },
-    "./package.json": "./package.json"
+    "./components/panels/filesPanelModel": {
+      "types": "./dist/components/panels/filesPanelModel.d.ts",
+      "import": "./dist/components/panels/filesPanelModel.js"
+    },
+    "./components/review/useReviewPane": {
+      "types": "./dist/components/review/useReviewPane.d.ts",
+      "import": "./dist/components/review/useReviewPane.js"
+    },
+    "./components/browser/useBrowserPane": {
+      "types": "./dist/components/browser/useBrowserPane.d.ts",
+      "import": "./dist/components/browser/useBrowserPane.js"
+    },
+    "./components/bots/useBotsPane": {
+      "types": "./dist/components/bots/useBotsPane.d.ts",
+      "import": "./dist/components/bots/useBotsPane.js"
+    },
+    "./components/panels/useSearchPanel": {
+      "types": "./dist/components/panels/useSearchPanel.d.ts",
+      "import": "./dist/components/panels/useSearchPanel.js"
+    },
+    "./components/attention/useAttentionPanel": {
+      "types": "./dist/components/attention/useAttentionPanel.d.ts",
+      "import": "./dist/components/attention/useAttentionPanel.js"
+    },
+    "./components/useSkillsPicker": {
+      "types": "./dist/components/useSkillsPicker.d.ts",
+      "import": "./dist/components/useSkillsPicker.js"
+    },
+    "./package.json": "./package.json",
+    "./components/review/useReviewDiff": {
+      "types": "./dist/components/review/useReviewDiff.d.ts",
+      "import": "./dist/components/review/useReviewDiff.js"
+    },
+    "./hooks/useTemplatePicker": {
+      "types": "./dist/hooks/useTemplatePicker.d.ts",
+      "import": "./dist/hooks/useTemplatePicker.js"
+    },
+    "./hooks/useBackgroundTasks": {
+      "types": "./dist/hooks/useBackgroundTasks.d.ts",
+      "import": "./dist/hooks/useBackgroundTasks.js"
+    },
+    "./hooks/useBlindCompare": {
+      "types": "./dist/hooks/useBlindCompare.d.ts",
+      "import": "./dist/hooks/useBlindCompare.js"
+    },
+    "./hooks/useConnectionSwitcher": {
+      "types": "./dist/hooks/useConnectionSwitcher.d.ts",
+      "import": "./dist/hooks/useConnectionSwitcher.js"
+    },
+    "./hooks/useHarnessStatus": {
+      "types": "./dist/hooks/useHarnessStatus.d.ts",
+      "import": "./dist/hooks/useHarnessStatus.js"
+    },
+    "./hooks/useProjectPicker": {
+      "types": "./dist/hooks/useProjectPicker.d.ts",
+      "import": "./dist/hooks/useProjectPicker.js"
+    },
+    "./hooks/useRecoveryScreen": {
+      "types": "./dist/hooks/useRecoveryScreen.d.ts",
+      "import": "./dist/hooks/useRecoveryScreen.js"
+    },
+    "./state/mcpStore": {
+      "types": "./dist/state/mcpStore.d.ts",
+      "import": "./dist/state/mcpStore.js"
+    },
+    "./state/permissionsStore": {
+      "types": "./dist/state/permissionsStore.d.ts",
+      "import": "./dist/state/permissionsStore.js"
+    },
+    "./state/storeSelectors": {
+      "types": "./dist/state/storeSelectors.d.ts",
+      "import": "./dist/state/storeSelectors.js"
+    },
+    "./hooks/app/useSettingsSurfaceLoaders": {
+      "types": "./dist/hooks/app/useSettingsSurfaceLoaders.d.ts",
+      "import": "./dist/hooks/app/useSettingsSurfaceLoaders.js"
+    },
+    "./hooks/app/useToolsetSettingsState": {
+      "types": "./dist/hooks/app/useToolsetSettingsState.d.ts",
+      "import": "./dist/hooks/app/useToolsetSettingsState.js"
+    },
+    "./hooks/useOrchestrationSettings": {
+      "types": "./dist/hooks/useOrchestrationSettings.d.ts",
+      "import": "./dist/hooks/useOrchestrationSettings.js"
+    },
+    "./hooks/usePluginsRuntime": {
+      "types": "./dist/hooks/usePluginsRuntime.d.ts",
+      "import": "./dist/hooks/usePluginsRuntime.js"
+    },
+    "./hooks/useShellUiState": {
+      "types": "./dist/hooks/useShellUiState.d.ts",
+      "import": "./dist/hooks/useShellUiState.js"
+    },
+    "./hooks/useTemplateLibrary": {
+      "types": "./dist/hooks/useTemplateLibrary.d.ts",
+      "import": "./dist/hooks/useTemplateLibrary.js"
+    }
   },
   "files": [
     "dist",

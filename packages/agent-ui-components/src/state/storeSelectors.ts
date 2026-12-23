@@ -108,6 +108,8 @@ export function useMcpState() {
       submit: state.submit,
       remove: state.remove,
       probe: state.probe,
+      approve: state.approve,
+      login: state.login,
       load: state.load,
     })),
   );

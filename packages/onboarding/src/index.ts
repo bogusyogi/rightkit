@@ -113,3 +113,5 @@ export type { StartupGatePhase, StartupGateSources, SetupRequirements } from "./
 export * from "./receipt-acceptance.js";
 export * from "./session-settings.js";
 export * from "./setup-gate.js";
+export { completeHostSetup, useHostLicenseStep, useHostRoster } from "./host-setup.js";
+export type { HostProStatus, HostRoster, UseHostLicenseStepOptions } from "./host-setup.js";
