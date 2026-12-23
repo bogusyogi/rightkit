@@ -14,9 +14,10 @@
 //!   several values for a field that is not multi-select;
 //! - a character the field's font cannot show ([`FormError::UnsupportedCharacters`]): the text is
 //!   never replaced by `?` or dropped;
-//! - password, file-select and comb fields, and buttons ([`FormError::UnsupportedField`]);
-//! - an XFA form ([`FormError::Xfa`]) and a signed document ([`FormError::SignaturesPresent`])
-//!   unless the caller says in [`FormOptions`] that dropping them is acceptable.
+//! - password and file-select fields, and buttons ([`FormError::UnsupportedField`]);
+//! - a form whose XFA part is the real form ([`FormError::Xfa`]) and a signed document
+//!   ([`FormError::SignaturesPresent`]) unless the caller says in [`FormOptions`] that dropping them
+//!   is acceptable. An XFA copy beside ordinary fields is removed when the fields are filled.
 //!
 //! # Appearances and `/NeedAppearances`
 //!
@@ -35,7 +36,7 @@
 //! UTF-8 or (otherwise) as Latin-1, which differs from PDFDocEncoding only in a few punctuation
 //! codes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
@@ -52,7 +53,7 @@ pub enum FormError {
     #[error("encrypted PDF cannot be filled")]
     Encrypted,
     #[error(
-        "the form is an XFA form; filling its AcroForm fields would not change what a viewer shows"
+        "this form can only be filled in Adobe Acrobat: it is an XFA form with no ordinary fields"
     )]
     Xfa,
     #[error("the document is signed; rewriting it invalidates the signature")]
@@ -172,6 +173,22 @@ pub struct FormField {
     pub editable_combo: bool,
     pub max_len: Option<u32>,
     pub widget_count: usize,
+    /// What the form calls the field (`/TU`), written for people. `name` is for programs.
+    pub label: Option<String>,
+    /// Where the field is drawn. Filled by [`list_fields`]; empty for a field on no page.
+    pub widgets: Vec<FormWidget>,
+}
+
+/// One place a field is drawn on a page.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FormWidget {
+    /// Page number, from 1.
+    pub page: u32,
+    /// Left, bottom, right, top in PDF user space.
+    pub rect: [f64; 4],
+    /// Buttons: the state this widget stands for when it is on.
+    pub state: Option<String>,
 }
 
 /// A value to set.
@@ -191,7 +208,8 @@ pub enum FieldValue {
 
 #[derive(Clone, Debug, Default)]
 pub struct FormOptions {
-    /// Remove `/AcroForm /XFA` instead of refusing an XFA form.
+    /// Fill the ordinary fields and remove `/AcroForm /XFA` even when the document says its XFA part
+    /// is the real form (`/NeedsRendering`). Without that mark this happens anyway.
     pub drop_xfa: bool,
     /// Write a signed document anyway (the signature stops validating).
     pub allow_invalidating_signatures: bool,
@@ -517,7 +535,60 @@ fn describe(doc: &Document, terminal: &Terminal) -> FormField {
             .and_then(|o| o.as_i64().ok())
             .and_then(|n| u32::try_from(n).ok()),
         widget_count: terminal.widgets.len(),
+        label: dict
+            .and_then(|d| resolve_inherited(doc, d, b"TU"))
+            .and_then(|o| object_text(doc, o))
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty()),
+        widgets: Vec::new(),
     }
+}
+
+/// The page each annotation is on.
+fn annotation_pages(doc: &Document) -> HashMap<ObjectId, u32> {
+    let mut out = HashMap::new();
+    for (number, page_id) in doc.get_pages() {
+        let annots = dict_of(doc, page_id)
+            .and_then(|page| page.get(b"Annots").ok())
+            .and_then(|o| deref_obj(doc, o));
+        if let Some(Object::Array(items)) = annots {
+            for id in items.iter().filter_map(|o| o.as_reference().ok()) {
+                out.insert(id, number);
+            }
+        }
+    }
+    out
+}
+
+fn widget_rect(doc: &Document, dict: &Dictionary) -> Option<[f64; 4]> {
+    let Object::Array(items) = deref_obj(doc, dict.get(b"Rect").ok()?)? else {
+        return None;
+    };
+    let numbers: Vec<f64> = items
+        .iter()
+        .filter_map(|o| deref_obj(doc, o)?.as_float().ok())
+        .map(f64::from)
+        .collect();
+    let [x0, y0, x1, y1] = <[f64; 4]>::try_from(numbers).ok()?;
+    Some([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
+}
+
+fn placed_widgets(
+    doc: &Document,
+    terminal: &Terminal,
+    pages: &HashMap<ObjectId, u32>,
+) -> Vec<FormWidget> {
+    terminal
+        .widgets
+        .iter()
+        .filter_map(|id| {
+            Some(FormWidget {
+                page: *pages.get(id)?,
+                rect: widget_rect(doc, dict_of(doc, *id)?)?,
+                state: widget_states(doc, *id).into_iter().find(|s| s != "Off"),
+            })
+        })
+        .collect()
 }
 
 fn load(bytes: &[u8]) -> Result<Document, FormError> {
@@ -533,7 +604,14 @@ pub fn list_fields(bytes: &[u8]) -> Result<Vec<FormField>, FormError> {
     let doc = load(bytes)?;
     let (_, acro) = acroform(&doc)?;
     let terminals = collect_fields(&doc, &acro)?;
-    Ok(terminals.iter().map(|t| describe(&doc, t)).collect())
+    let pages = annotation_pages(&doc);
+    Ok(terminals
+        .iter()
+        .map(|t| FormField {
+            widgets: placed_widgets(&doc, t, &pages),
+            ..describe(&doc, t)
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -852,6 +930,17 @@ fn generate_text_appearance(
     let da = parse_da(&da_bytes).ok_or(AppearanceFailure::Soft)?;
     let font = font_info(doc, acro, &da.font).ok_or(AppearanceFailure::Soft)?;
     let multiline = flags & FF_MULTILINE != 0;
+    // A comb field prints one character in the middle of each of `/MaxLen` equal cells.
+    let comb_cells = if flags & FF_COMB != 0 && !multiline {
+        dict_of(doc, field_id)
+            .and_then(|d| resolve_inherited(doc, d, b"MaxLen"))
+            .and_then(|o| deref_obj(doc, o))
+            .and_then(|o| o.as_i64().ok())
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+    } else {
+        None
+    };
     let codes = encode_text(text, font.encoding).map_err(|chars| {
         AppearanceFailure::Hard(FormError::UnsupportedCharacters {
             name: field_name.to_string(),
@@ -927,7 +1016,29 @@ fn generate_text_appearance(
     ));
     ops.extend(da.colour.iter().cloned());
     let mut previous = (0.0, 0.0);
-    for (index, line) in lines.iter().enumerate() {
+    if let Some(cells) = comb_cells {
+        let cell = width / f64::from(cells);
+        let y = height / 2.0 - size * 0.255;
+        for (index, code) in codes.iter().enumerate() {
+            let glyph = font.text_width(&[*code]).ok_or(AppearanceFailure::Soft)? * size / 1000.0;
+            let x = cell * (index as f64 + 0.5) - glyph / 2.0;
+            ops.push(Operation::new(
+                "Td",
+                vec![real(x - previous.0), real(y - previous.1)],
+            ));
+            previous = (x, y);
+            ops.push(Operation::new(
+                "Tj",
+                vec![Object::String(vec![*code], StringFormat::Literal)],
+            ));
+        }
+    }
+    let whole_lines = if comb_cells.is_some() {
+        &[][..]
+    } else {
+        &lines[..]
+    };
+    for (index, line) in whole_lines.iter().enumerate() {
         let line_codes = encode_text(line, font.encoding).map_err(|chars| {
             AppearanceFailure::Hard(FormError::UnsupportedCharacters {
                 name: field_name.to_string(),
@@ -1030,7 +1141,17 @@ pub fn set_values(
 ) -> Result<FillOutcome, FormError> {
     let mut doc = load(bytes)?;
     let (acro_id, acro) = acroform(&doc)?;
-    if acro.has(b"XFA") && !options.drop_xfa {
+    // Most government forms hold the same form twice: as ordinary fields and as an XFA copy that only
+    // Acrobat reads. The fields are complete, so they are filled and the copy, now out of date, goes.
+    // `/NeedsRendering` marks the other sort, where the XFA part is the only real form.
+    let needs_rendering = doc
+        .catalog()
+        .ok()
+        .and_then(|catalog| catalog.get(b"NeedsRendering").ok())
+        .and_then(|o| deref_obj(&doc, o))
+        .is_some_and(|o| matches!(o, Object::Boolean(true)));
+    let drop_xfa = options.drop_xfa || !needs_rendering;
+    if acro.has(b"XFA") && !drop_xfa {
         return Err(FormError::Xfa);
     }
     let signed = acro
@@ -1073,10 +1194,8 @@ pub fn set_values(
             FieldKind::Unknown => return Err(unsupported("unknown field type")),
             _ => {}
         }
-        if terminal.ff & (FF_PASSWORD | FF_FILE_SELECT | FF_COMB) != 0
-            && field.kind == FieldKind::Text
-        {
-            return Err(unsupported("password, file-select and comb fields"));
+        if terminal.ff & (FF_PASSWORD | FF_FILE_SELECT) != 0 && field.kind == FieldKind::Text {
+            return Err(unsupported("password and file-select fields"));
         }
 
         // The value to store and the text to draw (when the field draws text).
@@ -1280,7 +1399,7 @@ pub fn set_values(
             if need_appearances {
                 form.set("NeedAppearances", Object::Boolean(true));
             }
-            if options.drop_xfa {
+            if drop_xfa {
                 form.remove(b"XFA");
             }
         }
@@ -1296,7 +1415,7 @@ pub fn set_values(
                 if need_appearances {
                     form.set("NeedAppearances", Object::Boolean(true));
                 }
-                if options.drop_xfa {
+                if drop_xfa {
                     form.remove(b"XFA");
                 }
             }
