@@ -2,6 +2,8 @@
 
 ## 0.1.3
 
+- The skills panels and diagnostics readiness take their derivations from `@rightkit/agent-ui-settings`.
+
 - New entry point `hooks/useSkillsRuntime`. It also returns `runSelectedSkillProposalBenchmark`, which has the engine run the proposal benchmark.
 - Add `components/review/undoRunFiles`.
 - New entry points: `components/app/composerBarHelpers`, `components/app/composerIsland/format`, `hooks/app/useAppAdminActions`, `hooks/app/useAppEffects`, `hooks/useComposerCompletions`.
