@@ -1,6 +1,6 @@
 import type { DisplayJob, HistoryRow } from "../contract.js";
 import { parseTimestamp } from "./format.js";
-import { categoryForKind, isActiveStage, labelForSource } from "./jobDisplay.js";
+import { categoryForKind, isActiveStage, labelForSource, statusText } from "./jobDisplay.js";
 import { IMAGE_KIND_LABEL } from "./mediaSelection.js";
 import type { ListMove } from "@rightkit/platform-ui/headless";
 
@@ -160,6 +160,17 @@ export function sourceSubtitle(
   return duration
     ? `${head} · ${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, "0")}`
     : head;
+}
+
+/** The second line of a list row: the job's status until it is done, else the subtitle. */
+export function sourceRowLine(
+  source: WorkspaceSource,
+  history: HistoryRow[],
+  labels: WorkspaceLabels = DEFAULT_WORKSPACE_LABELS,
+): string {
+  return source.type === "queue" && source.job.stage !== "done"
+    ? statusText(source.job)
+    : sourceSubtitle(source, history, labels);
 }
 
 export function sourceSections<S extends WorkspaceSource>(

@@ -197,7 +197,7 @@ export function PasteBar({
       {(mediaMode === "audio" || mediaMode === "video") && (
         <label
           className="xpill"
-          data-checked={pro && withTranscript}
+          data-checked={withTranscript}
           data-disabled={submitBlocked}
           title={
             pro
@@ -208,7 +208,7 @@ export function PasteBar({
           <input
             type="checkbox"
             className="xpill-input"
-            checked={pro && withTranscript}
+            checked={withTranscript}
             disabled={submitBlocked}
             aria-label="+ Transcript"
             onChange={() => {
