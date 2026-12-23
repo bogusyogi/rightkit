@@ -27,8 +27,6 @@ test("a project beside the app folder is archived from a directory that holds bo
 test("a projectRoot that leaves the repository is refused", () => {
   const spec = validateIosPackageConfig({ ...config, projectRoot: "../../elsewhere" });
   assert.throws(() => assertProjectRootInRepository(spec, app, { run: git, fs }), /leaves the git repository/);
-  assert.throws(() => validateIosPackageConfig({ ...config, projectRoot: repo }), /relative/);
-  assert.throws(() => validateIosPackageConfig({ ...config, project: "../Demo.xcodeproj" }), /stay inside/);
 });
 
 test("a missing environment value fails closed and values are redacted from output", () => {

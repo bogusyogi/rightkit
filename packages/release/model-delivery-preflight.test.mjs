@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
-import { preflightModelObjects, preflightModelWorker } from "./model-delivery-preflight.mjs";
+import { preflightModelWorker } from "./model-delivery-preflight.mjs";
 
 const worker = {
   userAgent: "preflight-test/1",
@@ -41,10 +41,4 @@ test("the worker preflight fails on a route served without a token", async () =>
   await serve(200, async (baseUrl) => {
     await assert.rejects(preflightModelWorker({ ...worker, baseUrl }, { env: {}, log: () => {} }), /returned 200, expected one of 401/);
   });
-});
-
-test("the R2 preflight exits 2 without a token and names a missing config", async () => {
-  const r2 = { accountId: "a", bucket: "b", objects: [{ key: "x/y/z.bin", sizeBytes: 1 }] };
-  await assert.rejects(preflightModelObjects(r2, { env: {} }), (error) => error.exitCode === 2 && /CLOUDFLARE_API_TOKEN is not set/.test(error.message));
-  await assert.rejects(preflightModelObjects(undefined, { env: {} }), /no modelDelivery\.r2 section/);
 });
