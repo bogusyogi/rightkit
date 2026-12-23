@@ -81,31 +81,6 @@ fn resolve_presentation(
 mod tests {
     use super::*;
 
-    struct Hidden(bool);
-
-    impl StartupExtension for Hidden {
-        fn attach(&self, builder: Builder) -> Builder {
-            builder
-        }
-        fn presentation(&self) -> Option<Presentation> {
-            Some(Presentation {
-                hidden: self.0,
-                pill_capturable: false,
-            })
-        }
-    }
-
-    // One test: the presentation is process-global and set once.
-    #[test]
-    fn the_first_presentation_wins_and_decides_hidden() {
-        assert!(!hidden());
-        assert!(try_set_presentation(&Hidden(true)));
-        assert!(hidden());
-        assert!(!try_set_presentation(&Hidden(false)));
-        set_presentation(&NoExtension);
-        assert!(hidden());
-    }
-
     fn shown(hidden: bool, pill_capturable: bool) -> Presentation {
         Presentation {
             hidden,

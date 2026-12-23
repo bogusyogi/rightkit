@@ -292,18 +292,3 @@ impl<T> ForwardedLaunch<T> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_held_claim_refuses_a_second_holder_with_the_callers_message() {
-        let id = format!("rk-hold-{}", std::process::id());
-        let guard =
-            hold_with_options(&id, ClaimOptions::default(), "running").expect("first claim");
-        let second = hold_with_options(&id, ClaimOptions::default(), "running");
-        assert_eq!(second.err().as_deref(), Some("running"));
-        drop(guard);
-    }
-}

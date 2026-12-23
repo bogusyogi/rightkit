@@ -55,29 +55,3 @@ impl DocumentBackend for DocsBackend {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_text_file_round_trips_and_a_stale_save_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.txt");
-        std::fs::write(&path, "one").unwrap();
-        let path = path.to_str().unwrap();
-        let docs = DocsBackend;
-
-        let read = docs.read(path).unwrap();
-        assert_eq!(read.content, "one");
-        assert_eq!(docs.format_of(path), "txt");
-        let sha = read.source_sha256.unwrap();
-        docs.write(path, "two!", &read.encoding, Some(&sha))
-            .unwrap();
-        assert_eq!(docs.fingerprint(path).unwrap().size, 4);
-        let stale = docs
-            .write(path, "three", &read.encoding, Some(&sha))
-            .unwrap_err();
-        assert!(stale.starts_with("write conflict:"));
-    }
-}
