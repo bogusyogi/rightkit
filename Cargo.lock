@@ -10961,6 +10961,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-build-script"
+version = "0.1.0"
+
+[[package]]
 name = "rightkit-cache"
 version = "0.2.5"
 dependencies = [
@@ -12839,7 +12843,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-onnx"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "half",
  "ndarray",
@@ -13114,7 +13118,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "rightkit-child-process",

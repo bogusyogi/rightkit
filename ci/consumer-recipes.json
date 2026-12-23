@@ -680,7 +680,7 @@
           "@rightkit/platform-ui": "0.4.1",
           "react": "19.3.1",
           "react-dom": "19.3.1",
-          "@rightkit/theme": "0.3.5"
+          "@rightkit/theme": "0.3.6"
         },
         "declaredOnly": [
           "@tauri-apps/plugin-os"
@@ -954,7 +954,7 @@
           "@rightkit/react-shell": "0.9.3",
           "@rightkit/release": "0.6.52",
           "@rightkit/tauri-shell": "0.1.5",
-          "@rightkit/theme": "0.3.5"
+          "@rightkit/theme": "0.3.6"
         },
         "declaredOnly": [
           "@phosphor-icons/react",
@@ -1597,7 +1597,7 @@
           "@rightkit/react-shell": "0.9.2",
           "@rightkit/release": "0.6.52",
           "@rightkit/settings-ui": "0.8.2",
-          "@rightkit/theme": "0.3.5",
+          "@rightkit/theme": "0.3.6",
           "@rightkit/workspace-ui": "0.4.0"
         },
         "declaredOnly": [
@@ -2475,7 +2475,7 @@
         }
       ],
       "files": {
-        "Cargo.toml": "3cfe1304d1414ec39c7d1c998b33758fd2a5c8fc25163ebaed22832ce36f0760",
+        "Cargo.toml": "dab143e3a03ee2eb574dc2453dc876fb8035171fe91033d17bbeff6d921c19ad",
         "README.md": "bd1826337aebd775d5a4c55cc14a144a0319c1a95f98e0d671c3ee576d603f2e",
         "src/main.rs": "5b993d0703b4f770c327d04248c450b989ccb6475eb7f115e65dd903cc7e8d28"
       },
@@ -4602,7 +4602,7 @@
       "pkId": "PK274",
       "id": "ci/consumers/rightkit-qa-host/src/main.rs",
       "files": {
-        "Cargo.toml": "32fb1f638c78c7a9c9bd44b019995ae8af55ce6cc0d5461b3bd7afd1197062bf",
+        "Cargo.toml": "fffcf98411a90f01f9ddb1fadfa687a6124c1efb43bb97e26461f16fe40cdda6",
         "README.md": "e8d050cacfd5e0edc252bc9a917fee848cf7488c10f575bb7b14e251350b507d",
         "src/main.rs": "46e5b1d3e21458ce57d0b52d3fb296793eb7a54d3d8b3621827724b414d52300"
       }
@@ -4659,6 +4659,15 @@
         "Cargo.toml": "3fadc8dc2b67643e9b880fcfd7cf2f20af0d40fcda756359d06040710488db5f",
         "README.md": "ac7ee24632a46c1e4bab1e90c8972554f5c77a121063bfc060bcc5e15c0e3787",
         "src/main.rs": "2d83af4445870202a4ccb8e81e1572f4b35708c0db4214dffcb0dadefb7ffc62"
+      }
+    },
+    "rightkit-build-script": {
+      "pkId": "PK282",
+      "id": "ci/consumers/rightkit-build-script/src/main.rs",
+      "files": {
+        "Cargo.toml": "6067fc0ea9db702001f037b8c8431c5567479eb7c1aead605134e3ad6f2f7c2a",
+        "README.md": "6c09d361836b910e64e1a3d44fb6abaa92804b335d24012aba9df26577b3d320",
+        "src/main.rs": "18a675c7e67bae60f0107eedb794ff16c7f9c7dccdc1965ce7acabe5c2c1afbb"
       }
     }
   }

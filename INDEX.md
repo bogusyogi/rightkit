@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (259)
+## Rust crates (260)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -75,6 +75,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-bench` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | benchmark-harness | Benchmark harness building blocks: warmup-and-percentile timing, concurrent load driver, real-data SQLite probes and EXPLAIN QUERY PLAN checks (read-only; writes only under a rightkit-qa snapshot), and article-quality corpus scoring. |
 | `rightkit-bot-messaging` | crates.io | 0.4.0 | 0.3.3 | 0.4.0 | staged, not yet published | bot-messaging | Bot messaging bridge: remote chat channels (Telegram, Slack, Discord style) relaying agent sessions with policy-checked commands |
 | `rightkit-browser` | crates.io | 0.3.16 | 0.3.16 | 0.3.16 | ok | browser-automation | Shared Chrome DevTools Protocol browser runtime for Right Suite: multi-page sessions, named profiles, real CDP input, observations with stale-ref checks. |
+| `rightkit-build-script` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Build-script helpers for Right Suite apps: the build identity variables, the Cargo profile name and the Windows and macOS link arguments, as pure line builders. No dependencies. |
 | `rightkit-cache` | crates.io | 0.2.5 | 0.2.5 | 0.2.5 | ok | disk-cache | Disk cache primitive with a hard size cap, LRU eviction that survives restarts, atomic writes and group invalidation, plus stable-prefix prompt-cache keys. |
 | `rightkit-captions` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | video-captions | Captions for Right Suite video apps: caption styles, per-language caption sets, cue layout and placement, font measurement, and swatch rendering through rightkit-typeset. |
 | `rightkit-catalog` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | localization-catalog | One localisation catalog source (a folder of JSON string catalogs, English as the reference) generated to TypeScript, Rust and Swift tables, with a completeness check: missing keys, extra keys, empty strings, placeholder mismatches. |
@@ -196,7 +197,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-now-playing` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | now-playing | Now-playing and media-keys owner: publishes playback state and receives media-key and transport commands (SMTC on Windows, Now Playing on macOS, MPRIS on Linux) for native playback. |
 | `rightkit-oauth` | crates.io | 0.11.2 | 0.11.1 | 0.11.2 | staged, not yet published | oauth-sign-in | Shared OAuth 2.0 sign-in for Right Suite apps: loopback PKCE, RFC 8628 device flow, provider presets, encrypted daemon persistence, and stored, refreshing credentials. |
 | `rightkit-ocr` | crates.io | 0.3.0 | 0.3.0 | 0.3.0 | ok | ocr | Product-neutral OCR: Apple Vision / Windows.Media.Ocr native backends with per-line geometry, isolated worker, and verified two-stage ONNX fallback |
-| `rightkit-onnx` | crates.io | 0.3.3 | 0.3.3 | 0.3.3 | ok | onnx-runtime | Product-neutral ONNX Runtime dynamic-library resolution, environment, execution-provider and session setup (single suite ort pin) |
+| `rightkit-onnx` | crates.io | 0.3.4 | 0.3.3 | 0.3.4 | staged, not yet published | onnx-runtime | Product-neutral ONNX Runtime dynamic-library resolution, environment, execution-provider and session setup (single suite ort pin) |
 | `rightkit-overlay` | crates.io | 0.2.5 | 0.2.4 | 0.2.5 | staged, not yet published | desktop-overlay | Shared overlay state, hit testing, and placement policy for Right Suite apps |
 | `rightkit-overlay-win` | crates.io | 0.1.8 | 0.1.8 | 0.1.8 | ok | windows-native-overlay-renderer | Native Win32 layered-window overlays for Right Suite apps: software painter, DWM-paced animation, hover and hit regions, per-monitor DPI, no WebView. |
 | `rightkit-owner-approvals` | crates.io | 0.1.5 | 0.1.5 | 0.1.5 | ok | owner-approvals | Signed owner approvals for privileged and reserved actions: owner-check and approver keys, key bindings and the security audit trail. |
@@ -216,7 +217,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-prompt-recipes` | crates.io | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published | prompt-recipes | Prompt contracts and validator, recipe composer, image workflow catalogue, character and LoRA lock data and video shot-contract templates over embedded JSON; host-supplied brands; optional studio command adapter over rightkit-media-gen. |
 | `rightkit-pty` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | managed-pty | Async managed PTY child for Right Suite apps: owned tree, resize, bounded input, EOF, staged cancel, ConPTY and POSIX PTY. |
 | `rightkit-qa` | crates.io | 0.10.31 | 0.10.30 | 0.10.31 | staged, not yet published | desktop-qa | Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence. |
-| `rightkit-qa-host` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
+| `rightkit-qa-host` | crates.io | 0.1.1 | 0.1.0 | 0.1.1 | staged, not yet published | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
 | `rightkit-record` | crates.io | 0.4.1 | 0.4.1 | 0.4.1 | ok | screen-recording | Per-window screen capture for any app, chosen by window id and pid: ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows. Record lifecycle, session bundles, redaction, verification and frame reader. Never sends input; needs Screen Recording permission. |
 | `rightkit-reframe` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | video-reframe | Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans. |
 | `rightkit-remote-compute` | crates.io | 0.2.2 | 0.2.2 | 0.2.2 | ok | remote-compute | Rented GPU workers: SSH and Vast.ai drivers, register/stage/run/teardown lifecycle, a host-replaceable worker store, and the time-billed spend bracket with duration, budget and idle enforcement |
@@ -316,7 +317,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/outdated` | npm | 0.3.1 | 0.3.1 | 0.3.1 | ok | right-update | dependency-updates | Per-repo dependency updater: check, apply, gate and land for cargo, pnpm, swiftpm and external-tool pins, plus a scheduled run (launchd, Task Scheduler). |
 | `@rightkit/pdf-ui` | npm | 0.3.2 | 0.3.2 | 0.3.2 | ok |  | pdf-ui | Brand-neutral read-only PDF viewer (pdf.js) for Right Suite apps. |
 | `@rightkit/platform-ui` | npm | 0.4.7 | 0.4.6 | 0.4.7 | staged, not yet published |  | platform-ui | Brand-neutral platform, shortcut, and window-control primitives for Right Suite apps. |
-| `@rightkit/qa` | npm | 0.7.0 | 0.7.0 | 0.7.0 | ok | rightkit-qa-journeys | qa-evidence | Shared QA evidence, ownership, browser helpers, and release-backdoor guards for Right Suite apps. |
+| `@rightkit/qa` | npm | 0.7.1 | 0.7.0 | 0.7.1 | staged, not yet published | rightkit-qa-journeys | qa-evidence | Shared QA evidence, ownership, browser helpers, and release-backdoor guards for Right Suite apps. |
 | `@rightkit/qa-chrome` | npm | 0.2.0 | 0.1.12 | 0.2.0 | staged, not yet published | rightkit-qa-chrome | browser-qa | Zero-dependency Chrome for Testing resolver, launcher and graceful close for Right Suite QA harnesses. |
 | `@rightkit/react-shell` | npm | 0.9.3 | 0.9.2 | 0.9.3 | staged, not yet published |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
 | `@rightkit/release` | npm | 0.6.120-rc.36 | 0.6.118 | 0.6.120-rc.36 | staged, not yet published | right-release, rightkit-gate, rightkit-linux-setup | release-tooling | Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution. |
@@ -328,13 +329,13 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/tauri` | npm | 0.4.8 | 0.4.8 | 0.4.8 | ok |  | tauri-host-adapters | Typed host adapters for shared Right Suite Tauri commands. |
 | `@rightkit/tauri-shell` | npm | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published |  | desktop-shell | Typed renderer bridge for the rightkit-tauri-shell Tauri crate: window controls, menu/tray events, deep links, autostart, rich clipboard, engine calls. |
 | `@rightkit/terminal-ui` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | terminal-ui-components | Persistent terminal pane and its React hook. |
-| `@rightkit/theme` | npm | 0.3.5 | 0.3.5 | 0.3.5 | ok | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
+| `@rightkit/theme` | npm | 0.3.6 | 0.3.5 | 0.3.6 | staged, not yet published | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
 | `@rightkit/vault-extension-core` | npm | 0.3.0 | 0.2.0 | 0.3.0 | staged, not yet published |  |  | Rules and headless engine of a password-vault browser extension: background controller, page agent, frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules. |
 | `@rightkit/vault-ui` | npm | 0.2.0 | 0.1.1 | 0.2.0 | staged, not yet published |  |  | Headless client logic for a password vault window: typed engine calls, item editing, approvals, sync state, pairing, timed reveal and clipboard. No copy, theme or components. |
 | `@rightkit/vault-web` | npm | 0.3.0 | 0.2.0 | 0.3.0 | staged, not yet published |  |  | Browser vault client for Right Suite apps: the wasm vault core behind a crypto worker, a ciphertext-only store and a typed UI client. |
 | `@rightkit/video-ui` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok |  | video-ui | Video editing components (timeline, inspector, colour and caption inspectors, transcript, changes, native preview player) over a host-supplied video engine and preview session; CutRight's application UI on ./app and its Tauri host on ./tauri. |
 | `@rightkit/waitlist-worker` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | waitlist-worker | Cloudflare Worker that captures waitlist email signups in KV, rate-limits per IP and sends an optional Resend confirmation email. |
-| `@rightkit/workspace-ui` | npm | 0.4.0 | 0.4.0 | 0.4.0 | ok |  | workspace-ui | Headless calendar, contacts, drive, tasks and meeting models over a typed workspace client and state the host supplies. Screens belong to the app. |
+| `@rightkit/workspace-ui` | npm | 0.4.1 | 0.4.0 | 0.4.1 | staged, not yet published |  | workspace-ui | Headless calendar, contacts, drive, tasks and meeting models over a typed workspace client and state the host supplies. Screens belong to the app. |
 
 ## Version records without a manifest
 
