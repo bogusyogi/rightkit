@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.34
+
+- Fixed: the fake-data and judge-file rules (EN1-EN7) no longer read the skill documents Prana ships to its users (`membrane/skill-library`, documents and data only). Nine documents about testing were refused as Prana's own test data and acceptance files. Code in that folder, and every other path, is judged as before.
+
 ## 0.6.120-rc.33
 
 - Changed: `right-release before-compile`, and so every app's preflight, asks every rule `package` asks of a commit. It asked four of them, so an app compiled for its whole build and was then refused for a commit message, fake data in a test or an unadopted lint table (Prana, RightPass). An app with such findings is refused at preflight from this version; it could not be packaged before it either.
