@@ -38,6 +38,29 @@ pub fn reencode_png(source: &Path, target: &Path, on_error: impl FnOnce(&Error))
     }
 }
 
+/// The PNG copy of a `.bmp` beside it, with the bitmap removed; any other path, or a bitmap that
+/// cannot be re-encoded, comes back unchanged.
+pub fn bmp_to_png(
+    path: std::path::PathBuf,
+    on_error: impl FnOnce(&Error),
+    on_remove_failed: impl FnOnce(std::io::Error),
+) -> std::path::PathBuf {
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bmp"))
+    {
+        return path;
+    }
+    let png = path.with_extension("png");
+    if !reencode_png(&path, &png, on_error) {
+        return path;
+    }
+    if let Err(error) = std::fs::remove_file(&path) {
+        on_remove_failed(error);
+    }
+    png
+}
+
 fn storage_error(error: FsError) -> Error {
     let code = match error {
         FsError::AlreadyExists(_) => HRESULT::from_win32(ERROR_FILE_EXISTS.0),

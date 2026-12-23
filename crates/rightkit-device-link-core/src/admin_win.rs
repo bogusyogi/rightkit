@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::admin_keys::KeyEdit;
 use crate::phone_admin::{
     AdminBinding, AdminFailure, AdminOutcome, AdminRequest, Elevator, Secret,
 };
@@ -337,6 +338,84 @@ impl WindowsService {
 
     pub fn owner_keys_change(&self, arguments: &str) -> Result<(), PhoneError> {
         self.elevate(&self.service_image(), arguments)
+    }
+}
+
+/// Why installing or removing the service did not finish.
+#[derive(Debug)]
+pub enum InstallFailure {
+    /// The service program is not beside the running program.
+    NoSource,
+    Elevation(PhoneError),
+    /// The elevated step ran and the service did not reach the state within a minute.
+    NotSettled,
+}
+
+/// Why a key change did not finish.
+#[derive(Debug)]
+pub enum KeyEditFailure {
+    Elevation(PhoneError),
+    /// The service did not record the change within a minute.
+    NotRecorded,
+}
+
+const SETTLE_STEP: Duration = Duration::from_millis(500);
+const SETTLE_WAIT: Duration = Duration::from_secs(60);
+
+impl WindowsService {
+    fn settled(&'static self, installing: bool) -> bool {
+        rightkit_wait::named("the elevated service step to take effect")
+            .poll_until(Instant::now() + SETTLE_WAIT, SETTLE_STEP, || {
+                let (installed, running, _) = self.status();
+                ((installing && running) || (!installing && !installed)).then_some(())
+            })
+            .is_some()
+    }
+
+    /// Installs the service for `owner_sid` behind one Windows confirmation and waits for it.
+    pub fn install(&'static self, owner_sid: &str) -> Result<(), InstallFailure> {
+        let source = self.service_source().ok_or(InstallFailure::NoSource)?;
+        self.elevate(&source, &format!("install --owner {owner_sid}"))
+            .map_err(InstallFailure::Elevation)?;
+        if self.settled(true) {
+            Ok(())
+        } else {
+            Err(InstallFailure::NotSettled)
+        }
+    }
+
+    /// Removes the service behind one Windows confirmation and waits for it to go.
+    pub fn uninstall(&'static self) -> Result<(), InstallFailure> {
+        let source = self
+            .service_source()
+            .unwrap_or_else(|| self.service_image());
+        self.elevate(&source, "uninstall")
+            .map_err(InstallFailure::Elevation)?;
+        if self.settled(false) {
+            Ok(())
+        } else {
+            Err(InstallFailure::NotSettled)
+        }
+    }
+
+    /// Runs each step of `edit` elevated and waits until the service answers with it recorded.
+    pub fn apply_key_edit(&self, edit: &KeyEdit<'_>) -> Result<(), KeyEditFailure> {
+        let image = self.service_image();
+        for (step, arguments) in edit.steps().iter().enumerate() {
+            self.elevate(&image, arguments)
+                .map_err(KeyEditFailure::Elevation)?;
+            let seen = rightkit_wait::named("the service to record the key change")
+                .poll_until(Instant::now() + SETTLE_WAIT, SETTLE_STEP, || {
+                    self.enrolled_keys()
+                        .is_ok_and(|rows| edit.recorded(step, &rows))
+                        .then_some(())
+                })
+                .is_some();
+            if !seen {
+                return Err(KeyEditFailure::NotRecorded);
+            }
+        }
+        Ok(())
     }
 }
 

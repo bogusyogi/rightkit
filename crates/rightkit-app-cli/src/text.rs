@@ -84,3 +84,8 @@ pub fn age_text(seconds: u64) -> String {
         format!("{} days", seconds / 86_400)
     }
 }
+
+/// `text` with every control character dropped, for printing what another party wrote.
+pub fn without_controls(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}

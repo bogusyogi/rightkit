@@ -2,6 +2,9 @@
 
 ## 0.1.6
 
+- Additive. `admin_keys` (offer choice, typed fingerprint, revoke targets, `KeyEdit`), `WindowsService::install`, `uninstall` and `apply_key_edit`, `tunnel::relay` (the client of the local door) and `join_request::{await_answer, endpoint_id, pairing_code}`, taken over from the app. Not compiled here.
+- Fixed: `lib.rs` declared `phone_admin` and `phone_service` twice after a merge.
+
 - `circle_outbox`: the circle's outbox file, its delivery loop (`pump`, `PumpHost`), `pushable` and who is told of a change.
 - `circle_place`: `offers`, what each computer of the circle offers a placement. New dependency `rightkit-agent-task-contract`.
 - `join_request::record_failure` takes a callback that runs before the lock-out state changes.

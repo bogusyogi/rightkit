@@ -12,6 +12,7 @@
 
 ## 0.3.5
 
+- Additive, moved from a host: `drive_health::drive_mounts`. Not compiled or run.
 - macOS `read_listening_ports` lists this user's TCP listeners through `/usr/sbin/lsof`, with owner PID and start time, instead of reporting unsupported. Windows rows and `live_identity` take the start time of a process that cannot be opened from the system-wide process list instead of 0; `process_start_time` is public for that. Source only: not compiled or run here.
 
 ## 0.3.5

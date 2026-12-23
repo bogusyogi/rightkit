@@ -16,13 +16,18 @@ pub mod host;
 pub mod layout;
 #[cfg(windows)]
 pub mod liquid;
+#[cfg(windows)]
+pub mod monitors;
 pub mod motion;
 pub mod panels;
 #[cfg(windows)]
 pub mod render;
 #[cfg(windows)]
+pub mod survey;
+#[cfg(windows)]
 pub mod swell;
 pub mod text;
+pub mod throttle;
 pub mod wheel;
 #[cfg(windows)]
 pub mod wheel_face;

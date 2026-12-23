@@ -12,6 +12,7 @@
 //!   confirmations, then the host owner's explicit approval).
 //! * `join_token`: the one-line join token, a single-use secret the host keeps only a hash of,
 //!   proven inside the pairing transcript instead of a typed code.
+//! * `admin_keys`: choosing and confirming the phone approval key to enrol or revoke.
 //! * `linux_install`: the Linux digest manifest and the guest's verified install command.
 //! * `chat_confirm`: phone confirmation of reserved chat actions and structured operation
 //!   approvals (digests, one-shot approval, audit).
@@ -38,6 +39,7 @@
 //! Owner approvals (`rightkit-owner-approvals`) and the record types (`rightkit-device-link-types`) are
 //! separate crates.
 
+pub mod admin_keys;
 #[cfg(windows)]
 pub mod admin_win;
 pub mod chat_confirm;

@@ -12,6 +12,7 @@
 //!   block-file cache), dated and decoded.
 //! - [`published_usage`]: the readings a local process publishes to a snapshot file, per provider
 //!   and account.
+//! - [`runs`]: listing with a bounded wait, the automatic sync and the sync across accounts.
 //! - [`publisher_process`]: finding the running process that publishes that file.
 //! - [`usage_live`]: the live usage poll loop, its readings and its saved state.
 //! - [`usage_windows`]: provider usage responses (Claude and Codex) read into limit windows,
@@ -30,6 +31,7 @@ pub mod desktop_usage_cache;
 pub mod names;
 pub mod published_usage;
 pub mod publisher_process;
+pub mod runs;
 pub mod switcher;
 pub mod sync;
 pub mod usage_live;

@@ -10,6 +10,7 @@ mod handle;
 mod hub_commands;
 mod manifest;
 mod options;
+mod owner_change;
 mod published;
 mod request;
 mod secret;
@@ -41,6 +42,10 @@ pub use options::{
     migrated_default, DefaultsProvider, FileFormat, FlatMigration, KeyOrder, KeyValidator,
     NullMeans, OnCorrupt, OnRefused, QuarantineName, ReadOptions, ReplaceMode, SharingRetry,
     StoreOptions, Validator, WriteSecurity,
+};
+pub use owner_change::{
+    check_order, handed_from_reply, leading, published_gauges, settle_shown, settle_value,
+    BadOrder, ChangeOutcome, Gauge, Handed,
 };
 pub use published::{
     document_snapshot, load_frontend_document, open_frontend_document, open_published_state,

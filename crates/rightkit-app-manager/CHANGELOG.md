@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- Additive, moved from a host: `cli::uninstall::now` (uninstall without a saved plan) and `cli::uninstall_windows`. Not
+  compiled.
 - `apps_windows::find_installed` and `app_manager::path_of_bundle_id` (naming one installed app), taken over from the app. Not compiled.
 - New module `apps_windows::native`, from Prana: `WinRegistry` and `read_installed_native`, the inventory read through `winreg`. Not compiled.
 - New module `app_pick`, from Prana: the system app chooser and app identity (bundle id, program or shortcut target). The host passes its name and prompt. Not compiled.

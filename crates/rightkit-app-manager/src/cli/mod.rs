@@ -4,5 +4,7 @@
 pub mod process;
 #[cfg(unix)]
 pub mod uninstall;
+#[cfg(windows)]
+pub mod uninstall_windows;
 
 pub use rightkit_disk_cleanup::cli::{CliFailure, take_flag};

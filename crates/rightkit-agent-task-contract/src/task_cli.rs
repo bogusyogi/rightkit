@@ -195,6 +195,7 @@ pub fn run(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> 
         "status" | "result" | "cancel" => task_call(host, &command, arguments),
         "events" => events(host, arguments),
         "list" => list(host, arguments),
+        "journal" => journal(host, arguments),
         other => {
             let cmd = host.texts().command;
             Err(format!("unknown task command: {other} ({cmd} --help)").into())
@@ -620,6 +621,26 @@ fn events(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> {
             failure,
             json!({ "task_id": task_id, "after": after }),
         )),
+    }
+}
+
+fn journal(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> {
+    let cmd = host.texts().command;
+    if let [only] = arguments.as_slice()
+        && matches!(only.as_str(), "--help" | "-h")
+    {
+        println!("{cmd} journal [--json]  (read the task journal summary)");
+        return Ok(());
+    }
+    if !arguments.is_empty() {
+        return Err(format!("usage: {cmd} journal [--json]").into());
+    }
+    match host.call("task.journal", json!({})) {
+        Ok(answer) => {
+            println!("{answer}");
+            Ok(())
+        }
+        Err(failure) => Err(failed("task.journal", failure, json!({}))),
     }
 }
 

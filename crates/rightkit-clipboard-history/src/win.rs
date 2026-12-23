@@ -429,6 +429,85 @@ pub fn global_from(bytes: &[u8]) -> Handle {
     }
 }
 
+/// What a send takes from the clipboard: files first, then an image saved as a file, then text.
+pub enum Clip {
+    Files(Vec<std::path::PathBuf>),
+    Image(std::path::PathBuf),
+    Text(String),
+    Empty,
+}
+
+/// Reads the clipboard for sending. An image is written to `image_dir` as
+/// `"{stem} {unix seconds}.{extension}"`; anything over `max` bytes is passed over.
+pub fn read_clip(open: &Open, max: usize, image_dir: &std::path::Path, stem: &str) -> Clip {
+    let files = read_path_bufs(open);
+    if !files.is_empty() {
+        return Clip::Files(files);
+    }
+    if let Some((bytes, extension)) = read_image(open, max) {
+        if let Some(path) = save_image(image_dir, stem, &bytes, extension) {
+            return Clip::Image(path);
+        }
+    }
+    match read_text(open, max) {
+        Some(text) if !text.is_empty() => Clip::Text(text),
+        _ => Clip::Empty,
+    }
+}
+
+fn save_image(
+    folder: &std::path::Path,
+    stem: &str,
+    bytes: &[u8],
+    extension: &str,
+) -> Option<std::path::PathBuf> {
+    std::fs::create_dir_all(folder).ok()?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = folder.join(format!("{stem} {stamp}.{extension}"));
+    rightkit_fs::atomic_write(&path, bytes).ok()?;
+    Some(path)
+}
+
+/// Replaces the clipboard with files. A single PNG of at most `max` bytes is offered as an image
+/// too. `on_empty_failed` is called when the old contents could not be cleared.
+pub fn replace_with_paths(
+    open: &Open,
+    paths: &[std::path::PathBuf],
+    max: usize,
+    on_empty_failed: impl FnOnce(),
+) -> bool {
+    if !empty(open) {
+        on_empty_failed();
+    }
+    if !set_paths(open, paths) {
+        return false;
+    }
+    let only_png = match paths {
+        [only]
+            if only
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("png")) =>
+        {
+            std::fs::read(only).ok()
+        }
+        _ => None,
+    };
+    if let Some(png) = only_png.filter(|png| !png.is_empty() && png.len() <= max) {
+        set_bytes(open, formats().png, &png);
+    }
+    true
+}
+
+pub fn replace_with_text(open: &Open, text: &str, on_empty_failed: impl FnOnce()) -> bool {
+    if !empty(open) {
+        on_empty_failed();
+    }
+    set_text(open, text)
+}
+
 #[cfg(test)]
 mod bmp_tests {
     use super::bmp_file;

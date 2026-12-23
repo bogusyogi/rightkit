@@ -5,6 +5,8 @@
 
 ## 0.2.7
 
+- Additive, moved from a host: `find_answer`, a file search answered by the engine's index. Not compiled.
+- Additive, moved from a host: `scan_summary`, a saved scan and its growth cut down for a caller. Not compiled.
 - New module `storage_index`, from Prana: one held storage scan (walk, publish, live re-read, save, idle unload, search) with its lock order in one struct; files, labels, settings, events and log come from the host's `Host` and `Config`. `LiveRefresh::start` takes any `FnOnce(&str)` for its failure log. Not compiled.
 - New module `excluded_scan`: `ExcludingProvider`, `mark_excluded` and `scan_metadata`, taken over from the app. Written, not compiled.
 - `folder_index`: `remove_row`, `nearest_indexed`, `first_below`, `same_device` and `child_differences`, from Prana. Not compiled.

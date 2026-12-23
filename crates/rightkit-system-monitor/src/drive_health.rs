@@ -153,6 +153,28 @@ pub enum Outcome {
     Unavailable { model: Option<String> },
 }
 
+/// The mounts whose drives are worth reading, sorted and once each. On Windows every mount the
+/// host does not `skip` (a network share); elsewhere `/` and the volumes under `/Volumes` that
+/// are neither Apple's own nor skipped (a disk image).
+pub fn drive_mounts(
+    mounts: impl IntoIterator<Item = String>,
+    skip: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut kept: Vec<String> = mounts
+        .into_iter()
+        .filter(|m| {
+            if cfg!(windows) {
+                !skip(m)
+            } else {
+                m == "/" || (m.starts_with("/Volumes/") && !m.contains("com.apple.") && !skip(m))
+            }
+        })
+        .collect();
+    kept.sort();
+    kept.dedup();
+    kept
+}
+
 /// The first candidate that exists and is executable.
 pub fn find_tool(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().find(|path| path.is_file()).cloned()
