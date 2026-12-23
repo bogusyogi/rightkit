@@ -47,17 +47,20 @@ async function openChats() {
   };
 }
 
-it("the outcome of a send is shown with the chat it went to, and the draft of another chat stays", async () => {
+it("the outcome of a send is shown with the chat it went to, and each chat has its own draft", async () => {
   const chats = await openChats();
   chats.choose("a");
   chats.write("yes");
   chats.send();
   chats.choose("b");
+  expect(chats.now().draft).toBe("");
+  chats.write("yes");
   await chats.settle("a", "took", "delivered");
   expect(chats.now().receipt).toBeNull();
   expect(chats.now().draft).toBe("yes");
   chats.choose("a");
   expect(chats.now().receipt?.detail).toBe("detail a");
+  expect(chats.now().draft).toBe("");
 });
 
 it("a slow send to one chat does not hold up another, and its late error is kept for its own chat", async () => {
@@ -76,4 +79,27 @@ it("a slow send to one chat does not hold up another, and its late error is kept
   expect(chats.now().sendError).toBeNull();
   chats.choose("a");
   expect(chats.now().sendError).toContain("ssh is gone");
+});
+
+it("a late receipt clears only what was sent, not the same words typed again", async () => {
+  const chats = await openChats();
+  chats.choose("a");
+  chats.write("yes");
+  chats.send();
+  chats.write("");
+  chats.write("yes");
+  await chats.settle("a", "took", "delivered");
+  expect(chats.now().draft).toBe("yes");
+});
+
+it("a draft kept before each chat had its own goes to the chat that was selected", async () => {
+  localStorage.setItem("chat", "a");
+  localStorage.setItem("draft", "half written");
+  const chats = await openChats();
+  expect(chats.now().draft).toBe("half written");
+  expect(localStorage.getItem("draft")).toBeNull();
+  chats.choose("b");
+  expect(chats.now().draft).toBe("");
+  chats.choose("a");
+  expect(chats.now().draft).toBe("half written");
 });
