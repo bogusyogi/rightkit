@@ -273,6 +273,8 @@ struct Payload<'a> {
     budget: usize,
     cursor: Option<&'a str>,
     binding: &'a Map<String, Value>,
+    /// Most nodes and edges on this page. Not part of the cursor binding.
+    page_rows: usize,
 }
 
 fn bounded_payload(payload: Payload<'_>) -> Result<Value, BlueprintError> {
@@ -287,6 +289,7 @@ fn bounded_payload(payload: Payload<'_>) -> Result<Value, BlueprintError> {
         budget,
         cursor,
         binding,
+        page_rows,
     } = payload;
     let mut degree: HashMap<&str, usize> = HashMap::new();
     let mut node_tier: HashMap<&str, usize> = HashMap::new();
@@ -346,7 +349,8 @@ fn bounded_payload(payload: Payload<'_>) -> Result<Value, BlueprintError> {
     while node_index < ranked_nodes.len() {
         let value = ranked_nodes[node_index].value();
         let cost = row_tokens(&value);
-        if used + cost > budget && selected_nodes.len() + selected_edges.len() > 0 {
+        let taken = selected_nodes.len() + selected_edges.len();
+        if (used + cost > budget || taken >= page_rows) && taken > 0 {
             break;
         }
         selected_nodes.push(value);
@@ -356,7 +360,8 @@ fn bounded_payload(payload: Payload<'_>) -> Result<Value, BlueprintError> {
     while edge_index < ranked_edges.len() {
         let value = edge_value(ranked_edges[edge_index]);
         let cost = row_tokens(&value);
-        if used + cost > budget && selected_nodes.len() + selected_edges.len() > 0 {
+        let taken = selected_nodes.len() + selected_edges.len();
+        if (used + cost > budget || taken >= page_rows) && taken > 0 {
             break;
         }
         selected_edges.push(value);
@@ -485,6 +490,14 @@ pub fn bounded_neighbors(
     generation: &GraphGeneration,
     options: &TraverseOptions,
 ) -> Result<Value, BlueprintError> {
+    neighbors_page(generation, options, usize::MAX)
+}
+
+fn neighbors_page(
+    generation: &GraphGeneration,
+    options: &TraverseOptions,
+    page_rows: usize,
+) -> Result<Value, BlueprintError> {
     let depth = options.depth.max(1);
     let binding = binding_for(
         generation,
@@ -513,6 +526,7 @@ pub fn bounded_neighbors(
         budget: options.budget,
         cursor: options.cursor.as_deref(),
         binding: &binding,
+        page_rows,
     })?;
     Ok(with_truncation(payload, walk.truncated))
 }
@@ -521,6 +535,14 @@ pub fn bounded_neighbors(
 pub fn bounded_impact(
     generation: &GraphGeneration,
     options: &TraverseOptions,
+) -> Result<Value, BlueprintError> {
+    impact_page(generation, options, usize::MAX)
+}
+
+fn impact_page(
+    generation: &GraphGeneration,
+    options: &TraverseOptions,
+    page_rows: usize,
 ) -> Result<Value, BlueprintError> {
     let depth = if options.depth == 0 { 3 } else { options.depth };
     let binding = binding_for(
@@ -560,6 +582,7 @@ pub fn bounded_impact(
         budget: options.budget,
         cursor: options.cursor.as_deref(),
         binding: &binding,
+        page_rows,
     })?;
     if let Some(object) = payload.as_object_mut() {
         let listed = object.remove("nodes").unwrap_or(Value::Null);
@@ -585,6 +608,14 @@ pub fn bounded_impact(
 pub fn bounded_path(
     generation: &GraphGeneration,
     options: &TraverseOptions,
+) -> Result<Value, BlueprintError> {
+    path_page(generation, options, usize::MAX)
+}
+
+fn path_page(
+    generation: &GraphGeneration,
+    options: &TraverseOptions,
+    page_rows: usize,
 ) -> Result<Value, BlueprintError> {
     let max_depth = options.max_depth.max(1);
     let binding = binding_for(
@@ -613,6 +644,7 @@ pub fn bounded_path(
         budget: options.budget,
         cursor: options.cursor.as_deref(),
         binding: &binding,
+        page_rows,
     })?;
     if let Some(object) = payload.as_object_mut() {
         let listed = object.remove("nodes").unwrap_or(Value::Null);
@@ -676,6 +708,14 @@ pub fn bounded_architecture(
     generation: &GraphGeneration,
     options: &TraverseOptions,
 ) -> Result<Value, BlueprintError> {
+    architecture_page(generation, options, usize::MAX)
+}
+
+fn architecture_page(
+    generation: &GraphGeneration,
+    options: &TraverseOptions,
+    page_rows: usize,
+) -> Result<Value, BlueprintError> {
     let budget = options.budget;
     let binding = binding_for(
         generation,
@@ -696,6 +736,7 @@ pub fn bounded_architecture(
         budget,
         cursor: options.cursor.as_deref(),
         binding: &binding,
+        page_rows,
     })?;
     let files = generation
         .nodes
@@ -1057,27 +1098,28 @@ pub fn execute(
     options.cursor = text_input(input, &["cursor"]).map(str::to_owned);
     options.max_nodes = size_input(input, "maxNodes").unwrap_or(DEFAULT_MAX_NODES);
     options.max_edges = size_input(input, "maxEdges").unwrap_or(DEFAULT_MAX_EDGES);
+    let page_rows = size_input(input, "pageRows").unwrap_or(usize::MAX);
     let kind = text_input(input, &["kind"]).unwrap_or("neighbors");
     let mut result = match kind {
         "neighbors" => {
             if options.node_id.is_empty() {
                 return Err(BlueprintError::missing("input.nodeId"));
             }
-            bounded_neighbors(generation, &options)?
+            neighbors_page(generation, &options, page_rows)?
         }
         "impact" => {
             if options.node_id.is_empty() {
                 return Err(BlueprintError::missing("input.nodeId"));
             }
-            bounded_impact(generation, &options)?
+            impact_page(generation, &options, page_rows)?
         }
         "path" => {
             if options.from.is_empty() || options.to.is_empty() {
                 return Err(BlueprintError::missing("input.from and input.to"));
             }
-            bounded_path(generation, &options)?
+            path_page(generation, &options, page_rows)?
         }
-        "architecture" => bounded_architecture(generation, &options)?,
+        "architecture" => architecture_page(generation, &options, page_rows)?,
         "mermaid" => {
             let view = text_input(input, &["view"]).unwrap_or("architecture");
             let limit = size_input(input, "limit").unwrap_or(60);
