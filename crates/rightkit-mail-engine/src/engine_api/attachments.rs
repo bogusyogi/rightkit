@@ -1,0 +1,383 @@
+//! Group 16, attachments and message source (engine-split Move 8): `mail.list_attachments`,
+//! `mail.inline_images`, `mail.download_attachment`, `mail.preview_attachment`,
+//! `mail.save_attachment_to_drive`, `mail.get_raw_message`, `mail.download_eml` and
+//! `mail.save_text_download`. All but the last moved
+//! from `commands/mail/compose_assets.rs`, whose commands now only forward, with the same guard
+//! class, size caps and error text. The Gmail calls and the attachment cache run in the core;
+//! client credentials come from the core's database and the refresh token from `ctx.remote()`.
+//!
+//! Two things differ from the in-shell commands, both forced by the process boundary:
+//! * `mail.inline_images` returns the raw images and the shell caches them for the
+//!   image-scheme protocol. The image cache (`webimg`, `rightkit-cache`) keeps its index in
+//!   memory and is not coherent across processes, so the process that serves the protocol must be
+//!   the one that writes the cache.
+//! * Answers travel as chunked calls (rightkit#294), so they are bounded by
+//!   `core_ipc::MAX_PAYLOAD_BYTES` (64 MiB), not by one 16 MiB frame: a preview keeps its old
+//!   24 MiB cap, a raw source over 32 MiB is refused in plain words (download the file
+//!   instead), and inline images past the 32 MiB budget are left out.
+//!
+//! UI-free.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::settings::{block_on, guard_and_creds, workspace_creds};
+use super::{finish, parse, EngineCtx, EngineError, Handler};
+use crate::core_ipc::MAX_PAYLOAD_BYTES;
+use crate::safety::MutationClass::SafeMutation;
+
+pub(crate) const LIST_ATTACHMENTS: &str = "mail.list_attachments";
+pub(crate) const INLINE_IMAGES: &str = "mail.inline_images";
+pub(crate) const DOWNLOAD_ATTACHMENT: &str = "mail.download_attachment";
+pub(crate) const PREVIEW_ATTACHMENT: &str = "mail.preview_attachment";
+pub(crate) const SAVE_TO_DRIVE: &str = "mail.save_attachment_to_drive";
+pub(crate) const GET_RAW_MESSAGE: &str = "mail.get_raw_message";
+pub(crate) const DOWNLOAD_EML: &str = "mail.download_eml";
+pub(crate) const SAVE_TEXT_DOWNLOAD: &str = "mail.save_text_download";
+
+/// The preview carries the file as base64 (4/3 of its size, 32 MiB at the cap): the cap the
+/// in-shell command always had.
+const PREVIEW_MAX_BYTES: usize = 24 * 1024 * 1024;
+/// The most raw source (and inline-image text) one answer carries: half the message bound.
+const RAW_MAX_BYTES: usize = MAX_PAYLOAD_BYTES / 2;
+/// Room left in the message bound for the answer's envelope around the raw source.
+const ENVELOPE_BYTES: usize = 64 * 1024;
+
+/// Register every method of this group. One line in `method_table` calls it.
+pub(super) fn register(table: &mut HashMap<&'static str, Handler>) {
+    let methods: [(&'static str, Handler); 8] = [
+        (LIST_ATTACHMENTS, list_attachments as Handler),
+        (INLINE_IMAGES, inline_images as Handler),
+        (DOWNLOAD_ATTACHMENT, download_attachment as Handler),
+        (PREVIEW_ATTACHMENT, preview_attachment as Handler),
+        (SAVE_TO_DRIVE, save_attachment_to_drive as Handler),
+        (GET_RAW_MESSAGE, get_raw_message as Handler),
+        (DOWNLOAD_EML, download_eml as Handler),
+        (SAVE_TEXT_DOWNLOAD, save_text_download as Handler),
+    ];
+    super::register_methods(table, methods);
+}
+
+#[derive(Deserialize)]
+struct MessageRef {
+    account_id: String,
+    message_id: String,
+}
+
+#[derive(Deserialize)]
+struct AttachmentRef {
+    account_id: String,
+    message_id: String,
+    attachment_id: String,
+    filename: String,
+    #[serde(default)]
+    mime_type: String,
+    #[serde(default)]
+    parent_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct EmlRef {
+    account_id: String,
+    message_id: String,
+    filename: String,
+}
+
+#[derive(Serialize)]
+pub struct AttachmentPreview {
+    pub filename: String,
+    pub mime_type: String,
+    pub data_b64: String,
+}
+
+/// The attachment's bytes through the app's cache: a hit needs no network.
+fn attachment_bytes(
+    cid: &str,
+    secret: &str,
+    refresh: &str,
+    p: &AttachmentRef,
+) -> Result<Vec<u8>, String> {
+    block_on(crate::attach_cache::get_or_fetch(
+        &p.account_id,
+        &p.message_id,
+        &p.attachment_id,
+        || {
+            crate::attachments::download_attachment(
+                cid,
+                secret,
+                refresh,
+                &p.message_id,
+                &p.attachment_id,
+            )
+        },
+    ))
+}
+
+/// Write downloaded bytes into the Downloads folder, Defender-scanned; returns the saved path.
+/// Shared by the attachment, eml and Drive download commands.
+pub(crate) fn save_download(
+    filename: &str,
+    fallback: &'static str,
+    bytes: &[u8],
+    context: &str,
+) -> Result<String, String> {
+    use rightkit_fs::{AtomicOptions, AtomicWriteOptions, AtomicWriter, FsError, ReplaceMode};
+    let dir = crate::downloads::downloads_dir()?;
+    let safe = rightkit_fs::sanitize_file_name_with(
+        filename,
+        &rightkit_fs::NameOptions {
+            fallback,
+            ..rightkit_fs::NameOptions::default()
+        },
+    );
+    let mut options: AtomicWriteOptions = AtomicOptions::default().into();
+    // No-replace publish: an existing name, or one another process takes first, is skipped.
+    options.replace = ReplaceMode::NoReplace;
+    let names = rightkit_fs::names::MAX_UNIQUE_TRIES;
+    for candidate in rightkit_fs::numbered_candidates(&safe, names) {
+        let path = dir.join(&candidate);
+        if path.symlink_metadata().is_ok() {
+            continue; // taken: only a shortcut, the publish below is what decides
+        }
+        let mut writer =
+            AtomicWriter::create_with(&path, options).map_err(|e| format!("{context}: {e}"))?;
+        writer
+            .write_all(bytes)
+            .map_err(|e| format!("{context}: {e}"))?;
+        // The Defender scan reads the synced temp file before anything is published, so a
+        // threat never reaches the final name and nothing has to be cleaned up there.
+        let blocked = std::cell::Cell::new(false);
+        match writer.commit_checked(|temp| {
+            if rightkit_fs::malware_scan::scan_file_with_timeout(temp, None)
+                == rightkit_fs::malware_scan::ScanVerdict::Threat
+            {
+                blocked.set(true);
+                return Err(std::io::Error::other("blocked by Windows Defender"));
+            }
+            Ok(())
+        }) {
+            Ok(()) => return Ok(path.to_string_lossy().to_string()),
+            Err(FsError::AlreadyExists(_)) => continue,
+            Err(_) if blocked.get() => {
+                return Err(format!("{context}: blocked by Windows Defender"))
+            }
+            Err(e) => return Err(format!("{context}: {e}")),
+        }
+    }
+    Err(format!("{context}: no free file name for {safe}"))
+}
+
+/// Attachments present in a message (filename + id + size) for the reader strip.
+fn list_attachments(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: MessageRef = parse(LIST_ATTACHMENTS, params)?;
+    finish(
+        workspace_creds(ctx, &p.account_id).and_then(|(cid, secret, refresh)| {
+            block_on(crate::attachments::list_attachments(
+                &cid,
+                &secret,
+                &refresh,
+                &p.message_id,
+            ))
+        }),
+    )
+}
+
+/// The inline (cid:) images of a message, raw. The shell caches them for the image-scheme
+/// protocol (see the module note). Images past the message budget are left out, not truncated.
+fn inline_images(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: MessageRef = parse(INLINE_IMAGES, params)?;
+    finish(
+        workspace_creds(ctx, &p.account_id)
+            .and_then(|(cid, secret, refresh)| {
+                block_on(crate::attachments::inline_images(
+                    &cid,
+                    &secret,
+                    &refresh,
+                    &p.message_id,
+                ))
+            })
+            .map(within_budget),
+    )
+}
+
+/// Keep images, in order, while their base64 text fits the message budget.
+fn within_budget(
+    images: Vec<crate::attachments::InlineImage>,
+) -> Vec<crate::attachments::InlineImage> {
+    let mut used = 0usize;
+    images
+        .into_iter()
+        .filter(|im| {
+            let cost = im.data_b64.len() + im.cid.len() + im.mime_type.len() + 64;
+            if used + cost > RAW_MAX_BYTES {
+                return false;
+            }
+            used += cost;
+            true
+        })
+        .collect()
+}
+
+/// Download an attachment to the user's Downloads folder; returns the saved path.
+fn download_attachment(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: AttachmentRef = parse(DOWNLOAD_ATTACHMENT, params)?;
+    finish(
+        workspace_creds(ctx, &p.account_id).and_then(|(cid, secret, refresh)| {
+            let bytes = attachment_bytes(&cid, &secret, &refresh, &p)?;
+            save_download(&p.filename, "attachment", &bytes, "save attachment")
+        }),
+    )
+}
+
+/// Fetch an attachment for in-app preview without saving it to disk. ReadOnly.
+fn preview_attachment(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: AttachmentRef = parse(PREVIEW_ATTACHMENT, params)?;
+    finish(
+        workspace_creds(ctx, &p.account_id).and_then(|(cid, secret, refresh)| {
+            let bytes = attachment_bytes(&cid, &secret, &refresh, &p)?;
+            if bytes.len() > PREVIEW_MAX_BYTES {
+                return Err("attachment is too large to preview; download it instead".into());
+            }
+            let mime = if p.mime_type.trim().is_empty() {
+                "application/octet-stream"
+            } else {
+                p.mime_type.trim()
+            };
+            Ok(AttachmentPreview {
+                filename: p.filename.clone(),
+                mime_type: mime.to_string(),
+                data_b64: rightkit_crypto::base64_encode(&bytes),
+            })
+        }),
+    )
+}
+
+/// Save a Gmail attachment directly into Google Drive root (or a chosen folder). SafeMutation:
+/// the created Drive file can be trashed.
+fn save_attachment_to_drive(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: AttachmentRef = parse(SAVE_TO_DRIVE, params)?;
+    finish(save_to_drive(ctx, &p))
+}
+
+fn save_to_drive(ctx: &EngineCtx, p: &AttachmentRef) -> Result<crate::drive::DriveFile, String> {
+    if p.filename.trim().is_empty() {
+        return Err("attachment needs a filename".into());
+    }
+    let (cid, secret, refresh) =
+        guard_and_creds(ctx, SafeMutation, "save_attachment_to_drive", &p.account_id)?;
+    let bytes = attachment_bytes(&cid, &secret, &refresh, p)?;
+    let mime = if p.mime_type.trim().is_empty() {
+        "application/octet-stream"
+    } else {
+        p.mime_type.trim()
+    };
+    block_on(crate::drive::upload_file(
+        &cid,
+        &secret,
+        &refresh,
+        p.filename.trim(),
+        mime,
+        bytes,
+        p.parent_id.as_deref(),
+    ))
+}
+
+/// The full RFC 822 source of a message ("Show original"), decoded to text. ReadOnly. A source
+/// over `RAW_MAX_BYTES`, or whose JSON form would pass the message bound, is refused; the .eml
+/// download has no such limit.
+fn get_raw_message(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: MessageRef = parse(GET_RAW_MESSAGE, params)?;
+    finish(
+        workspace_creds(ctx, &p.account_id).and_then(|(cid, secret, refresh)| {
+            let bytes = block_on(crate::gmail::fetch_raw_message(
+                &cid,
+                &secret,
+                &refresh,
+                &p.message_id,
+            ))?;
+            raw_source_text(&bytes)
+        }),
+    )
+}
+
+/// Bytes `text` takes as a JSON string.
+fn json_string_len(text: &str) -> usize {
+    2 + text
+        .bytes()
+        .map(|b| match b {
+            b'"' | b'\\' | 0x08 | 0x09 | 0x0A | 0x0C | 0x0D => 2,
+            0x00..=0x1F => 6,
+            _ => 1,
+        })
+        .sum::<usize>()
+}
+
+/// Decode the source, refusing one the answer cannot carry: invalid UTF-8 and control bytes
+/// grow on the way out.
+fn raw_source_text(bytes: &[u8]) -> Result<String, String> {
+    const TOO_LARGE: &str =
+        "this message is too large to show here; download it as an .eml file instead";
+    if bytes.len() > RAW_MAX_BYTES {
+        return Err(TOO_LARGE.into());
+    }
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    if json_string_len(&text) > MAX_PAYLOAD_BYTES - ENVELOPE_BYTES {
+        return Err(TOO_LARGE.into());
+    }
+    Ok(text)
+}
+
+#[derive(Deserialize)]
+struct TextDownload {
+    filename: String,
+    text: String,
+}
+
+/// The most text one export may carry (a contacts file is far below this).
+const TEXT_DOWNLOAD_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// Save text the UI built (a contacts export) to the Downloads folder through the same exclusive
+/// atomic publish as every other download; returns the saved path.
+fn save_text_download(_ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: TextDownload = parse(SAVE_TEXT_DOWNLOAD, params)?;
+    finish(if p.text.len() > TEXT_DOWNLOAD_MAX_BYTES {
+        Err("this export is too large to save".to_string())
+    } else {
+        save_download(&p.filename, "export.txt", p.text.as_bytes(), "save export")
+    })
+}
+
+/// Download a message as a `.eml` file to the user's Downloads folder; returns the saved path.
+/// ReadOnly remote (a plain fetch + local file write).
+fn download_eml(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: EmlRef = parse(DOWNLOAD_EML, params)?;
+    finish(
+        workspace_creds(ctx, &p.account_id).and_then(|(cid, secret, refresh)| {
+            let bytes = block_on(crate::gmail::fetch_raw_message(
+                &cid,
+                &secret,
+                &refresh,
+                &p.message_id,
+            ))?;
+            let safe = rightkit_fs::sanitize_file_name_with(
+                &p.filename,
+                &rightkit_fs::NameOptions {
+                    fallback: "message",
+                    ..rightkit_fs::NameOptions::default()
+                },
+            );
+            let name = eml_name(safe);
+            save_download(&name, "message.eml", &bytes, "save eml")
+        }),
+    )
+}
+
+fn eml_name(safe: String) -> String {
+    if safe.to_ascii_lowercase().ends_with(".eml") {
+        safe
+    } else {
+        format!("{safe}.eml")
+    }
+}

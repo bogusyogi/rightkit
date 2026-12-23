@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-mail-engine",
+  "capabilities": [
+    {
+      "capability": "mail-engine",
+      "summary": "Desktop mail engine: database-owning process, method table and private IPC, sync, outbox, background jobs and agent service over a host-supplied identity; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

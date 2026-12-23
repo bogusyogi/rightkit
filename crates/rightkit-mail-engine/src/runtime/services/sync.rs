@@ -1,0 +1,453 @@
+// `services/sync.rs` — typed owner of the background sync scheduler.
+//
+// `SyncService` is the canonical owner of the background sync scheduler.
+// The polling loop starts from `lib.rs::setup`; the service owns cadence,
+// burst mode, repository access, and the runtime events emitted after sync.
+
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::runtime::events::{EventSink, RuntimeEvent};
+use crate::runtime::health::ServiceHealth;
+use crate::runtime::repos::SqliteRepos;
+use crate::runtime::service::{RuntimeService, ServicePhase};
+
+/// Delay before the first pass, so start-up work goes first.
+const FIRST_PASS_DELAY: Duration = Duration::from_secs(15);
+
+/// The service the process runs (set by the core, which alone runs sync).
+static INSTALLED: std::sync::OnceLock<Arc<SyncService>> = std::sync::OnceLock::new();
+
+/// Per-service state for the sync scheduler. Constructed once at host
+/// start; the host owns it via `Arc<SyncService>`. The polling loop lives
+/// in `start`; `stop` cancels it cleanly.
+pub struct SyncService {
+    phase: std::sync::Mutex<ServicePhase>,
+    events: std::sync::Mutex<Option<Arc<dyn EventSink>>>,
+    /// Runtime-owned background poll cadence.
+    poll_interval_ms: Arc<AtomicU64>,
+    /// Burst-mode pass counter (replaces `burst_passes_remaining`).
+    burst_passes_remaining: Arc<AtomicU64>,
+    /// Repositories for the apply + lease paths.
+    repos: Option<SqliteRepos>,
+    /// Last successful sync wall-clock (ms since epoch). Fed into
+    /// `ServiceHealth.last_success_ms` so the runtime surface can
+    /// report "last sync" without re-querying the DB.
+    last_success_ms: Arc<AtomicU64>,
+    /// Last failure detail. Stored alongside the timestamp so the
+    /// health snapshot can show the error string without a DB read.
+    last_error: Arc<std::sync::Mutex<Option<String>>>,
+    /// Last failure wall-clock (ms since epoch).
+    last_error_ms: Arc<AtomicI64>,
+    /// L13: whether the LAST pass observed foreground writer-lock contention
+    /// over budget. Used only to emit `ServiceDegraded` on the RISING edge
+    /// (contended -> not-contended -> contended again re-emits) instead of
+    /// once per pass while contention persists.
+    lock_budget_degraded: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl SyncService {
+    pub fn new(repos: SqliteRepos) -> Self {
+        Self::with_repos(Some(repos))
+    }
+
+    fn with_repos(repos: Option<SqliteRepos>) -> Self {
+        Self {
+            phase: std::sync::Mutex::new(ServicePhase::Idle),
+            events: std::sync::Mutex::new(None),
+            poll_interval_ms: Arc::new(AtomicU64::new(60_000)),
+            burst_passes_remaining: Arc::new(AtomicU64::new(0)),
+            repos,
+            last_success_ms: Arc::new(AtomicU64::new(0)),
+            last_error: Arc::new(std::sync::Mutex::new(None)),
+            last_error_ms: Arc::new(AtomicI64::new(0)),
+            lock_budget_degraded: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    fn set_phase(&self, phase: ServicePhase) {
+        if let Ok(mut current) = self.phase.lock() {
+            *current = phase;
+        }
+    }
+
+    pub fn phase(&self) -> ServicePhase {
+        self.phase
+            .lock()
+            .map(|phase| *phase)
+            .unwrap_or(ServicePhase::Degraded)
+    }
+
+    /// Current poll cadence for the health snapshot: `"burst"` while the burst
+    /// counter is armed (shorter interval after a change is applied), else
+    /// `"focused"`. Reads the same atomic the polling loop acts on.
+    pub fn cadence_mode(&self) -> &'static str {
+        if self.burst_passes_remaining.load(Ordering::Relaxed) > 0 {
+            "burst"
+        } else {
+            "focused"
+        }
+    }
+
+    /// Make `service` the one `installed()` returns (the core's health read uses it).
+    pub(crate) fn install(service: Arc<SyncService>) {
+        if INSTALLED.set(service).is_err() {
+            crate::write_perf_diag("sync service already installed; keeping the first");
+        }
+    }
+
+    /// The installed service, if any.
+    pub(crate) fn installed() -> Option<Arc<SyncService>> {
+        INSTALLED.get().cloned()
+    }
+
+    pub fn set_event_sink(&self, sink: Arc<dyn EventSink>) {
+        if let Ok(mut slot) = self.events.lock() {
+            *slot = Some(sink);
+        }
+    }
+
+    /// Record a successful pass.
+    pub fn record_success(&self) {
+        self.last_success_ms.store(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
+            Ordering::Relaxed,
+        );
+        if let Ok(mut e) = self.last_error.lock() {
+            *e = None;
+        }
+        self.last_error_ms.store(0, Ordering::Relaxed);
+        self.set_phase(ServicePhase::Running);
+    }
+
+    /// Record a failure.
+    pub fn record_failure(&self, err: &str) {
+        if let Ok(mut e) = self.last_error.lock() {
+            *e = Some(err.to_string());
+        }
+        self.last_error_ms.store(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0),
+            Ordering::Relaxed,
+        );
+        self.set_phase(ServicePhase::Degraded);
+    }
+
+    /// A repository call failed during a pass. A locked database is expected
+    /// and is not a failure.
+    fn record_repo_error(&self, step: &str, error: &str) {
+        if !crate::db_gate::is_locked_error(error) {
+            self.record_failure(&format!("{step}: {error}"));
+        }
+    }
+
+    fn record_apply_failure(&self, account_id: &str, error: &str) {
+        if crate::db_gate::is_locked_error(error) {
+            return;
+        }
+        let detail = format!("apply failed: {error}");
+        self.record_failure(&detail);
+        self.record_failed_event(account_id, &detail);
+    }
+
+    /// Spawn the per-pass loop. The cadence is read from
+    /// `poll_interval_ms`; the burst counter shortens the interval after a
+    /// successful apply that mutated rows.
+    ///
+    /// The body mirrors `sync::run_pass`: housekeeping + per-account sync
+    /// with a brief lease lock per account.
+    pub fn start(self: Arc<Self>, app: crate::engine_api::StateRef) {
+        self.set_phase(ServicePhase::Running);
+        let this = self.clone();
+        let app_for_task = app.clone();
+        let started = crate::engine_api::spawn(async move {
+            tokio::time::sleep_until(tokio::time::Instant::now() + FIRST_PASS_DELAY).await;
+            this.run_pass(&app_for_task, false).await;
+            loop {
+                let burst = this.burst_passes_remaining.load(Ordering::Relaxed);
+                let interval_ms = if burst > 0 {
+                    this.burst_passes_remaining.fetch_sub(1, Ordering::Relaxed);
+                    15_000
+                } else {
+                    this.poll_interval_ms.load(Ordering::Relaxed)
+                };
+                let due = tokio::time::Instant::now() + Duration::from_millis(interval_ms);
+                tokio::time::sleep_until(due).await;
+                this.run_pass(&app_for_task, true).await;
+            }
+        });
+        if let Err(e) = started {
+            crate::write_perf_diag(&format!("SYNC loop_not_started reason={e}"));
+            self.record_failure(&e);
+        }
+    }
+
+    /// One pass over the live state. Mirrors `sync::run_pass`'s body but
+    /// reaches every state through the repos. Used by the polling loop
+    /// started by `SyncService::start`.
+    ///
+    /// The body is intentionally simple today: it calls into the existing
+    /// `sync::run_pass` + `sync::dispatch_scheduled_sends` +
+    /// `sync::retry_failed_sends` + `sync::drain_pending_ops` free
+    /// functions (which are now on the repos), and then runs the
+    /// per-account sync via `SyncService::sync_one_account`. Future
+    /// steps retire the free-function helpers.
+    async fn run_pass(&self, app: &crate::engine_api::StateRef, include_maintenance: bool) {
+        // Local housekeeping first — runs even with no credentials.
+        crate::sync::purge_due_snoozes(app);
+
+        let Some(repos) = self.repos.clone() else {
+            return;
+        };
+        // Snapshot creds + account ids via the repos. The Google
+        // client_id / client_secret read goes through the settings repo;
+        // account list goes through the read repo.
+        let (client_id, client_secret) =
+            match crate::engine_api::creds::read_creds_from_repos(&repos) {
+                Some(v) => v,
+                None => return,
+            };
+        let account_ids: Vec<String> = match repos.read.list_accounts() {
+            Ok(v) => v.into_iter().map(|a| a.id).collect(),
+            Err(e) => {
+                self.record_repo_error("list accounts", &e);
+                return;
+            }
+        };
+
+        // Fire scheduled sends, retry failed sends, drain pending ops.
+        // Each sub-step reaches `sync::*` helpers that use the repos.
+        crate::sync::dispatch_scheduled_sends(app, &client_id, &client_secret).await;
+        crate::sync::retry_failed_sends(app, &client_id, &client_secret).await;
+        crate::sync::drain_pending_ops(app, &client_id, &client_secret).await;
+
+        for account_id in account_ids {
+            // L13: back off between per-account batches while foreground
+            // writer-lock waits are running hot — a busy interactive user
+            // shouldn't have their writer-lock waits piling up behind a
+            // sync loop that keeps hammering the same mutex.
+            self.wait_for_lock_budget().await;
+            // Per-account lease via the service-state repo.
+            match repos
+                .service_state
+                .try_acquire_sync_lease(&account_id, "scheduler", 120_000)
+            {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    self.record_repo_error("acquire sync lease", &e);
+                    continue;
+                }
+            }
+            // Refresh token via the credentials repo.
+            let Some(refresh) = repos.credentials.read_refresh_token(&account_id) else {
+                if let Err(e) = repos.service_state.release_sync_lease(&account_id) {
+                    self.record_repo_error("release sync lease", &e);
+                }
+                continue;
+            };
+            // History cursor via the service-state repo.
+            // A failed read is not "no cursor": record it and leave the
+            // account for the next pass.
+            let start = match repos.service_state.get_history_id(&account_id) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.record_repo_error("read history cursor", &e);
+                    if let Err(e) = repos.service_state.release_sync_lease(&account_id) {
+                        self.record_repo_error("release sync lease", &e);
+                    }
+                    continue;
+                }
+            };
+            // Network fetch — no lock held across the await.
+            let result =
+                crate::gmail::fetch_sync(&client_id, &client_secret, &refresh, start.as_deref())
+                    .await;
+            // Apply + release + checkpoint via the repos.
+            match &result {
+                Ok(work) => match repos.write.apply_sync_work(&account_id, work.clone()) {
+                    Ok(changed) => {
+                        let cleared = repos.write.set_account_error(&account_id, None);
+                        let released = repos.service_state.release_sync_lease(&account_id);
+                        repos.write.checkpoint_wal();
+                        if changed > 0 {
+                            self.burst_passes_remaining.store(4, Ordering::Relaxed);
+                        }
+                        self.record_success();
+                        if let Err(e) = cleared {
+                            self.record_repo_error("clear account error", &e);
+                        }
+                        if let Err(e) = released {
+                            self.record_repo_error("release sync lease", &e);
+                        }
+                        // The mail is stored; only the UI notice is missing.
+                        if let Err(e) = self.record_completed_event(&account_id, changed) {
+                            crate::write_perf_diag(&format!("SYNC event_not_sent reason={e}"));
+                        }
+                    }
+                    Err(e) => {
+                        let marked = repos
+                            .write
+                            .set_account_error(&account_id, Some("apply failed"));
+                        let released = repos.service_state.release_sync_lease(&account_id);
+                        if let Err(e) = marked {
+                            self.record_repo_error("set account error", &e);
+                        }
+                        if let Err(e) = released {
+                            self.record_repo_error("release sync lease", &e);
+                        }
+                        self.record_apply_failure(&account_id, &e);
+                    }
+                },
+                Err(e) => {
+                    let marked = repos.write.set_account_error(&account_id, Some(e));
+                    let released = repos.service_state.release_sync_lease(&account_id);
+                    if let Err(e) = marked {
+                        self.record_repo_error("set account error", &e);
+                    }
+                    if let Err(e) = released {
+                        self.record_repo_error("release sync lease", &e);
+                    }
+                    self.record_failure(e);
+                    self.record_failed_event(&account_id, e);
+                }
+            }
+
+            if include_maintenance {
+                crate::sync::run_backfill_step(
+                    app,
+                    &client_id,
+                    &client_secret,
+                    &account_id,
+                    &refresh,
+                )
+                .await;
+                crate::sync::run_download_all_step(
+                    app,
+                    &client_id,
+                    &client_secret,
+                    &account_id,
+                    &refresh,
+                )
+                .await;
+                crate::sync::run_contacts_sync_step(
+                    app,
+                    &client_id,
+                    &client_secret,
+                    &account_id,
+                    &refresh,
+                )
+                .await;
+            }
+        }
+    }
+
+    /// Emit runtime sync events through the installed bridge.
+    fn record_completed_event(&self, account_id: &str, changed: usize) -> Result<(), String> {
+        let sink = self
+            .events
+            .lock()
+            .map_err(|_| "sync event sink poisoned".to_string())?
+            .clone()
+            .ok_or_else(|| "sync event sink not installed".to_string())?;
+        if changed > 0 {
+            sink.emit(RuntimeEvent::ThreadsInvalidated);
+        }
+        sink.emit(RuntimeEvent::SyncCompleted {
+            account_id: account_id.to_string(),
+            changed,
+        });
+        Ok(())
+    }
+
+    /// L13: pause between per-account batches while foreground writer-lock
+    /// waits are over budget (`lock_budget::should_pause`). Polls the
+    /// tracker every `RECHECK_MS` instead of a single fixed sleep so a
+    /// contention episode that clears early doesn't cost the full pause.
+    /// Caps total wait at `MAX_PAUSE_MS` — this is backpressure, not a
+    /// deadlock; the pass still runs even if contention never clears.
+    async fn wait_for_lock_budget(&self) {
+        const RECHECK_MS: u64 = 250;
+        const MAX_PAUSE_MS: u64 = 5_000;
+        if !crate::runtime::lock_budget::should_pause() {
+            self.clear_lock_budget_degraded();
+            return;
+        }
+        self.emit_lock_budget_degraded();
+        let mut waited_ms = 0u64;
+        while crate::runtime::lock_budget::should_pause() && waited_ms < MAX_PAUSE_MS {
+            let recheck = tokio::time::Instant::now() + Duration::from_millis(RECHECK_MS);
+            tokio::time::sleep_until(recheck).await;
+            waited_ms += RECHECK_MS;
+        }
+        if !crate::runtime::lock_budget::should_pause() {
+            self.clear_lock_budget_degraded();
+        }
+    }
+
+    /// Emit `ServiceDegraded` on the rising edge only (see
+    /// `lock_budget_degraded` doc comment) so a sustained contention episode
+    /// doesn't spam one event per per-account batch.
+    fn emit_lock_budget_degraded(&self) {
+        let was_degraded = self.lock_budget_degraded.swap(true, Ordering::Relaxed);
+        if was_degraded {
+            return;
+        }
+        if let Ok(slot) = self.events.lock() {
+            if let Some(sink) = slot.as_ref() {
+                sink.emit(RuntimeEvent::ServiceDegraded {
+                    service: "sync",
+                    error: format!(
+                        "foreground writer-lock p95 exceeded {}ms budget over the last {}ms — syncing slowly",
+                        crate::runtime::lock_budget::LOCK_WAIT_BUDGET_MS,
+                        crate::runtime::lock_budget::LOCK_WAIT_WINDOW_MS,
+                    ),
+                });
+            }
+        }
+    }
+
+    fn clear_lock_budget_degraded(&self) {
+        self.lock_budget_degraded.store(false, Ordering::Relaxed);
+    }
+
+    fn record_failed_event(&self, account_id: &str, error: &str) {
+        if let Ok(slot) = self.events.lock() {
+            if let Some(sink) = slot.as_ref() {
+                sink.emit(RuntimeEvent::SyncFailed {
+                    account_id: account_id.to_string(),
+                    error: error.to_string(),
+                });
+            }
+        }
+    }
+}
+
+impl RuntimeService for SyncService {
+    fn name(&self) -> &'static str {
+        "sync"
+    }
+
+    fn health_snapshot(&self) -> ServiceHealth {
+        let last_success_ms = self.last_success_ms.load(Ordering::Relaxed).try_into().ok();
+        let last_error = self.last_error.lock().ok().and_then(|e| e.clone());
+        let last_error_ms = match self.last_error_ms.load(Ordering::Relaxed) {
+            0 => None,
+            ms => Some(ms),
+        };
+        ServiceHealth {
+            name: self.name(),
+            phase: self.phase().as_str(),
+            last_success_ms,
+            last_error_ms,
+            last_error,
+            timings: Default::default(),
+        }
+    }
+}
