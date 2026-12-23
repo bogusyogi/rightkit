@@ -310,14 +310,14 @@ mod tests {
     fn extracts_technical_identifiers_anywhere() {
         let terms = extract_terms(&s(&[
             "run the pico_eval harness against PostgreSQL",
-            "ping @bogusyogi or mail adrian@heardright.app about api.orthiclabs.com",
+            "ping @someone or mail someone@example.com about api.example.com",
         ]));
         for expected in [
             "pico_eval",
             "PostgreSQL",
-            "@bogusyogi",
-            "adrian@heardright.app",
-            "api.orthiclabs.com",
+            "@someone",
+            "someone@example.com",
+            "api.example.com",
         ] {
             assert!(
                 terms.iter().any(|t| t == expected),

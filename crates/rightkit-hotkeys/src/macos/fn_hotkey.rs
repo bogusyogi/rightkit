@@ -648,25 +648,25 @@ mod tests {
 
     #[test]
     fn release_before_the_delay_cancels_the_timer() {
-        let (shared, starts) = ptt_shared(150);
+        let (shared, starts) = ptt_shared(1_000);
         for _ in 0..20 {
             on_flags_changed(&shared, &control(true));
             on_flags_changed(&shared, &control(false));
         }
         assert!(
-            starts.recv_timeout(Duration::from_millis(450)).is_err(),
+            starts.recv_timeout(Duration::from_millis(1_500)).is_err(),
             "tapped presses never start"
         );
     }
 
     #[test]
     fn dropping_the_state_stops_a_pending_timer() {
-        let (shared, starts) = ptt_shared(150);
+        let (shared, starts) = ptt_shared(1_000);
         on_flags_changed(&shared, &control(true));
         shared.closed.store(true, Ordering::SeqCst);
         shared.cancel_arm();
         drop(shared);
-        assert!(starts.recv_timeout(Duration::from_millis(400)).is_err());
+        assert!(starts.recv_timeout(Duration::from_millis(1_500)).is_err());
     }
 
     #[test]

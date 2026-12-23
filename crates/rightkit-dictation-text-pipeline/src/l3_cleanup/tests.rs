@@ -430,7 +430,7 @@ fn context_safety_scrubs_secrets_and_keeps_normal_context() {
     // useful app/page context without sending that account address.
     let gmail = sanitize_context(&PolishContext {
         app_name: Some("msedge.exe".to_string()),
-        window_title: Some("Draft - adrdsouza@gmail.com - Gmail - Personal".to_string()),
+        window_title: Some("Draft - someone@example.com - Gmail - Personal".to_string()),
         ..Default::default()
     });
     assert_eq!(

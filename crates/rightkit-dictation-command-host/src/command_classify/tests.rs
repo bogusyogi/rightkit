@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// The streaming path without the owner's real Shortcuts list.
+fn classify_streaming(transcript: &str, is_pro: bool) -> CommandClassification {
+    classify_with_shortcut_resolvers_on_platform(
+        transcript,
+        is_pro,
+        true,
+        |_| None,
+        |_| None,
+        |_| false,
+        cfg!(target_os = "macos"),
+    )
+}
+
 fn classify_with_shortcut_resolver(
     transcript: &str,
     is_pro: bool,

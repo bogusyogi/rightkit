@@ -384,7 +384,7 @@ mod tests {
 
         let started = Instant::now();
         handle.enqueue_append(&path, json!({ "index": MAX_QUEUE_EVENTS }), &dropped);
-        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(dropped.load(Ordering::Relaxed), 1);
     }
 

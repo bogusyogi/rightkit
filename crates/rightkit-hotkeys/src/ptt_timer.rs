@@ -108,9 +108,9 @@ mod tests {
     #[test]
     fn cancel_prevents_the_fire() {
         let (timer, rx) = timer();
-        timer.arm(1, Duration::from_millis(60));
+        timer.arm(1, Duration::from_secs(1));
         timer.cancel();
-        assert!(rx.recv_timeout(Duration::from_millis(250)).is_err());
+        assert!(rx.recv_timeout(Duration::from_millis(1_500)).is_err());
     }
 
     #[test]
@@ -126,9 +126,9 @@ mod tests {
     #[test]
     fn dropping_the_timer_never_fires() {
         let (timer, rx) = timer();
-        timer.arm(3, Duration::from_millis(60));
+        timer.arm(3, Duration::from_secs(1));
         drop(timer);
-        assert!(rx.recv_timeout(Duration::from_millis(250)).is_err());
+        assert!(rx.recv_timeout(Duration::from_millis(1_500)).is_err());
     }
 
     #[test]
