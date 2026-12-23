@@ -160,10 +160,13 @@ pub(crate) fn project_rule_key(workspace_root: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    let resolved = std::fs::canonicalize(trimmed)
-        .ok()
+    // An unknown folder on another computer keeps its text as the key; resolving it would contact
+    // that computer.
+    let resolved = (!crate::api_stores::is_unknown_network_root(trimmed))
+        .then(|| std::fs::canonicalize(trimmed).ok())
+        .flatten()
         .map(|path| strip_verbatim_prefix(&path.to_string_lossy()))
-        .unwrap_or_else(|| trimmed.to_string());
+        .unwrap_or_else(|| strip_verbatim_prefix(trimmed));
     project_rule_key_with(&resolved, cfg!(any(windows, target_os = "macos")))
 }
 
@@ -182,7 +185,7 @@ fn project_rule_key_with(workspace_root: &str, fold_case: bool) -> String {
 
 /// `\\?\C:\x` -> `C:\x`, `\\?\UNC\host\share` -> `\\host\share` (what `canonicalize` returns on
 /// Windows); any other path is returned unchanged.
-fn strip_verbatim_prefix(path: &str) -> String {
+pub(crate) fn strip_verbatim_prefix(path: &str) -> String {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
     } else if let Some(rest) = path.strip_prefix(r"\\?\") {
