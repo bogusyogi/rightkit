@@ -1,8 +1,8 @@
 {
   "repository": "bogusyogi/rightkit",
   "allow": "build-test-publish",
-  "queue": "never",
+  "queue": "when-free",
   "approvedBy": "Adrian D'souza",
   "approved": "2026-10-14",
-  "reason": "OD-35 (Adrian, 23 December 2026): RightKit never builds in the Gate queue of the Mac or the Dell; it goes through CI, or a cloud chat that compiles on Linux and publishes through CI. The grant itself is for that cloud chat."
+  "reason": "OD-35 as corrected (Adrian, 23 December 2026, 13:50 IST): RightKit builds locally on the Mac or the Dell when the machine is free, where the cache is warm. When the machine is busy with app builds, RightKit work goes to CI or a nested cloud chat on Linux, whichever is faster, and does not wait in line behind apps. RightKit is never refused a local build."
 }
