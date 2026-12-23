@@ -68,6 +68,18 @@ mod launch_tests {
         fn chosen(&self) -> Option<LspServerConfig> {
             server_config(&self.source, &self.root, Some(&self.store))
         }
+
+        fn save(&self, change: LspSettingsChange) -> Result<(), String> {
+            save_in(&self.store, &self.root, &change)
+        }
+
+        fn approve(&self, server: LspWorkspaceServer) {
+            self.save(LspSettingsChange {
+                approved: vec![server],
+                ..Default::default()
+            })
+            .expect("approve");
+        }
     }
 
     #[tokio::test]
@@ -90,7 +102,7 @@ mod launch_tests {
         f.write(&f.entry());
         assert!(f.chosen().is_none(), "a cloned lsp.json is not enough");
 
-        approve_in(&f.store, &f.root, &[f.entry()]).expect("approve");
+        f.approve(f.entry());
         let server = f.chosen().expect("approved");
         // The program is no language server, so the handshake fails after it ran.
         assert!(live_bridge(&server, &f.context()).await.is_err());
@@ -124,54 +136,85 @@ mod launch_tests {
     }
 
     #[test]
-    fn saving_the_settings_does_not_approve_what_the_workspace_brought() {
+    fn only_an_entry_the_user_names_is_approved_by_a_save() {
         let f = fixture();
-        let mut foreign = f.entry();
-        foreign.server_args.push(" ".into());
-        f.write(&foreign);
-        let own = LspWorkspaceServer {
-            language: "odin".into(),
-            extensions: vec!["odin".into()],
-            server_path: "/bin/ls".into(),
-            server_args: Vec::new(),
+        // The form sends every entry back; the file it was filled from may be gone by now.
+        let save = |approved: Vec<LspWorkspaceServer>| {
+            f.save(LspSettingsChange {
+                servers: Some(vec![f.entry()]),
+                approved,
+                allow_discovered: None,
+            })
+            .expect("save");
         };
-        let save = |servers: &[LspWorkspaceServer]| {
-            let config = LspWorkspaceConfig {
-                servers: servers.to_vec(),
-            };
-            save_in(&f.store, &f.root, &config).expect("save");
+        save(Vec::new());
+        assert!(f.chosen().is_none());
+        save(vec![f.entry()]);
+        assert!(f.chosen().is_some());
+        save(Vec::new());
+        assert!(f.chosen().is_some(), "a later save keeps the approval");
+    }
+
+    #[test]
+    fn an_unreadable_config_is_an_error_and_is_not_overwritten() {
+        let f = fixture();
+        f.approve(f.entry());
+        f.write(&f.entry());
+        let path = lsp_config_path(&f.root);
+        std::fs::write(&path, "{ broken").expect("break it");
+        assert!(f.chosen().is_none());
+        let status = status_with(&f.root, Some(&f.store));
+        assert!(status.config_error.is_some());
+        let saved = f.save(LspSettingsChange {
+            servers: Some(vec![f.entry()]),
+            approved: vec![f.entry()],
+            allow_discovered: Some(true),
+        });
+        assert!(saved.is_err());
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), "{ broken");
+        assert!(!status_with(&f.root, Some(&f.store)).discovered_allowed);
+    }
+
+    #[test]
+    fn a_server_on_path_needs_the_users_permission_for_the_workspace() {
+        let f = fixture();
+        let row = |executable: &str| {
+            let approvals = Approvals::load(&f.root, Some(&f.store));
+            let config = LspWorkspaceConfig::default();
+            lsp_server_status("shell", executable, &["sh"], &config, &f.root, &approvals)
         };
-        let approved = |server: &LspWorkspaceServer| is_approved(&f.root, server, Some(&f.store));
-
-        // The form sends the foreign entry back without the blank argument.
-        save(&[f.entry(), own.clone()]);
-        assert!(approved(&own));
-        assert!(!approved(&f.entry()));
-        save(&[f.entry(), own.clone()]);
-        assert!(!approved(&f.entry()), "a second save changes nothing");
-
-        save(std::slice::from_ref(&own));
-        save(&[f.entry(), own.clone()]);
-        assert!(approved(&f.entry()), "entered again by the user");
-        assert!(approved(&own));
+        let allow = |allow| {
+            f.save(LspSettingsChange {
+                allow_discovered: Some(allow),
+                ..Default::default()
+            })
+            .expect("save");
+        };
+        // `sh` stands in for a server: every Unix has it on PATH.
+        assert_eq!(row("sh").source, "not-allowed");
+        assert!(!row("sh").available);
+        assert!(row("sh").discovered_path.is_some());
+        allow(true);
+        assert_eq!(row("sh").source, "path");
+        assert!(row("sh").available);
+        allow(false);
+        assert_eq!(row("sh").source, "not-allowed");
     }
 
     #[test]
     fn status_says_that_an_approval_is_missing() {
         let f = fixture();
-        let config = LspWorkspaceConfig {
-            servers: vec![f.entry()],
+        f.write(&f.entry());
+        let row = || {
+            let status = status_with(&f.root, Some(&f.store));
+            let row = status.servers.into_iter().find(|row| row.language == "zig");
+            row.expect("zig row")
         };
-        let row =
-            |store: &Path| lsp_server_status("zig", "", &["zig"], &config, &f.root, Some(store));
-        let before = row(&f.store);
-        assert_eq!(before.source, "approval-needed");
-        assert!(!before.available);
-        assert_eq!(before.configured_path, Some(f.entry().server_path));
-
-        approve_in(&f.store, &f.root, &config.servers).expect("approve");
-        let after = row(&f.store);
-        assert_eq!(after.source, "workspace-config");
-        assert_eq!(after.effective_path, Some(f.entry().server_path));
+        assert_eq!(row().source, "approval-needed");
+        assert!(!row().available);
+        assert_eq!(row().configured_path, Some(f.entry().server_path));
+        f.approve(f.entry());
+        assert_eq!(row().source, "workspace-config");
+        assert_eq!(row().effective_path, Some(f.entry().server_path));
     }
 }

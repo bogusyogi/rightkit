@@ -32,21 +32,26 @@ fn server_config_for_path(path: &Path, ctx: &ToolContext) -> Option<LspServerCon
 }
 
 /// The language server for `path`: the workspace's `lsp.json` entry if the user approved it, else the
-/// known server for the language on `PATH`. Never anything a tool call says: this tool is read-only
-/// to the permission engine, so a program named in its arguments would run without a question.
+/// known server for the language on `PATH` if the user allowed those in this workspace (such a server
+/// runs project code: rust-analyzer builds `build.rs`). Never anything a tool call says: this tool is
+/// read-only to the permission engine, so a program named in its arguments would run unasked.
 fn server_config(
     path: &Path,
     workspace_root: &Path,
     approvals: Option<&Path>,
 ) -> Option<LspServerConfig> {
-    let (server_path, server_args) =
-        match configured_server_for_path(path, workspace_root, approvals) {
-            Some(server) => (
-                resolve_server_executable(Path::new(&server.server_path), workspace_root)?,
-                server.server_args,
-            ),
-            None => (discover_server(path)?, default_server_args(path)),
-        };
+    let approvals = Approvals::load(workspace_root, approvals);
+    let config = load_lsp_workspace_config(workspace_root).ok()?;
+    let (server_path, server_args) = match configured_server_for_path(path, config, &approvals) {
+        Some(server) => (
+            resolve_server_executable(Path::new(&server.server_path), workspace_root)?,
+            server.server_args,
+        ),
+        None if approvals.discovered_allowed() => {
+            (discover_server(path)?, default_server_args(path))
+        }
+        None => return None,
+    };
     Some(LspServerConfig {
         language_id: language_id(path).unwrap_or("plaintext").to_string(),
         server_path: server_path.to_string_lossy().to_string(),
@@ -64,89 +69,112 @@ fn approval_store() -> Option<PathBuf> {
     )))
 }
 
-/// Workspace, name and command under which the approval of `server` is recorded. The record holds
-/// for exactly this path, these arguments and these extensions; a changed entry asks again. It does
-/// not cover the content of the files they name.
-fn approval_subject(
-    workspace_root: &Path,
-    server: &LspWorkspaceServer,
-) -> (String, String, StdioConfig) {
-    let root = rightkit_fs::canonicalize_plain(workspace_root)
-        .unwrap_or_else(|_| workspace_root.to_path_buf());
-    (
-        root.to_string_lossy().into_owned(),
-        format!("lsp:{}:{}", server.language, server.extensions.join(",")),
-        StdioConfig {
-            command: server.server_path.clone(),
-            args: server.server_args.clone(),
-            env: Default::default(),
-            options: Default::default(),
-        },
-    )
+/// The name under which the user's permission for servers found on `PATH` is recorded.
+const DISCOVERED: &str = "lsp";
+
+/// What the user approved for one workspace.
+struct Approvals {
+    workspace: String,
+    store: TrustStore,
 }
 
-/// Reads no path the entry names: an unapproved network path must not be contacted either.
-fn is_approved(
-    workspace_root: &Path,
-    server: &LspWorkspaceServer,
-    approvals: Option<&Path>,
-) -> bool {
-    let Some(store) = approvals else {
-        return false;
-    };
-    let (workspace, name, command) = approval_subject(workspace_root, server);
-    let store = rightkit_mcp::agent_mcp::load_trust_store(store);
-    rightkit_mcp::agent_mcp::decide_workspace_stdio(&store, &workspace, &name, &command)
-        == TrustDecision::Approved
-}
-
-/// Save what the user set in the LSP settings, and record it as approved. The settings form is filled
-/// from `lsp.json`, so an entry the workspace brought comes back with every save: one that was there
-/// before, unapproved and unchanged, stays unapproved. Removed and saved, then entered again, it is
-/// the user's own.
-pub fn save_lsp_servers(workspace_root: &Path, config: &LspWorkspaceConfig) -> Result<(), String> {
-    let store = approval_store().ok_or("no home directory to keep the approval in")?;
-    save_in(&store, workspace_root, config)
-}
-
-fn save_in(store: &Path, workspace_root: &Path, config: &LspWorkspaceConfig) -> Result<(), String> {
-    let foreign = load_lsp_workspace_config(workspace_root)
-        .servers
-        .into_iter()
-        .filter(|server| !is_approved(workspace_root, server, Some(store)))
-        .map(|server| command_words(&server))
-        .collect::<Vec<_>>();
-    let entered = config
-        .servers
-        .iter()
-        .filter(|server| !foreign.contains(&command_words(server)))
-        .cloned()
-        .collect::<Vec<_>>();
-    write_lsp_workspace_config(workspace_root, config)?;
-    approve_in(store, workspace_root, &entered)
-}
-
-/// The program and arguments as the settings form sends them back: trimmed, empty ones left out.
-fn command_words(server: &LspWorkspaceServer) -> Vec<String> {
-    std::iter::once(&server.server_path)
-        .chain(&server.server_args)
-        .map(|word| word.trim().to_string())
-        .filter(|word| !word.is_empty())
-        .collect()
-}
-
-fn approve_in(
-    store: &Path,
-    workspace_root: &Path,
-    servers: &[LspWorkspaceServer],
-) -> Result<(), String> {
-    for server in servers {
-        let (workspace, name, command) = approval_subject(workspace_root, server);
-        rightkit_mcp::agent_mcp::approve_workspace_stdio(store, &workspace, &name, &command)?;
+impl Approvals {
+    fn load(workspace_root: &Path, store: Option<&Path>) -> Self {
+        Self {
+            workspace: approval_workspace(workspace_root),
+            store: store
+                .map(rightkit_mcp::agent_mcp::load_trust_store)
+                .unwrap_or_default(),
+        }
     }
-    Ok(())
+
+    /// Reads no path the entry names: an unapproved network path must not be contacted either.
+    fn covers(&self, server: &LspWorkspaceServer) -> bool {
+        self.holds(&approval_name(server), &approval_command(server))
+    }
+
+    fn discovered_allowed(&self) -> bool {
+        self.holds(DISCOVERED, &discovered_command())
+    }
+
+    fn holds(&self, name: &str, command: &StdioConfig) -> bool {
+        self.store
+            .decide(&self.workspace, name, &stdio_server_spec(command))
+            == TrustDecision::Approved
+    }
 }
 
+fn approval_workspace(workspace_root: &Path) -> String {
+    rightkit_fs::canonicalize_plain(workspace_root)
+        .unwrap_or_else(|_| workspace_root.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn approval_name(server: &LspWorkspaceServer) -> String {
+    format!("lsp:{}:{}", server.language, server.extensions.join(","))
+}
+
+/// The approval holds for exactly this path and these arguments (and, by its name, these extensions);
+/// a changed entry asks again. It does not cover the content of the files they name.
+fn approval_command(server: &LspWorkspaceServer) -> StdioConfig {
+    StdioConfig {
+        command: server.server_path.clone(),
+        args: server.server_args.clone(),
+        env: Default::default(),
+        options: Default::default(),
+    }
+}
+
+fn discovered_command() -> StdioConfig {
+    StdioConfig {
+        command: "language servers found on PATH".into(),
+        args: Vec::new(),
+        env: Default::default(),
+        options: Default::default(),
+    }
+}
+
+/// Save what the user set in the LSP settings. Call it only for the user, never for a tool call. An
+/// `lsp.json` that is there and cannot be read is an error, not overwritten.
+pub fn save_lsp_settings(workspace_root: &Path, change: &LspSettingsChange) -> Result<(), String> {
+    let store = approval_store().ok_or("no home directory to keep the approval in")?;
+    save_in(&store, workspace_root, change)
+}
+
+fn save_in(store: &Path, workspace_root: &Path, change: &LspSettingsChange) -> Result<(), String> {
+    let mut approvals = TrustStore::try_load(store)
+        .map_err(|error| format!("trust store {} is unreadable: {error}", store.display()))?;
+    load_lsp_workspace_config(workspace_root)?;
+    if let Some(servers) = &change.servers {
+        let config = LspWorkspaceConfig {
+            servers: servers.clone(),
+        };
+        write_lsp_workspace_config(workspace_root, &config)?;
+    }
+    if change.approved.is_empty() && change.allow_discovered.is_none() {
+        return Ok(());
+    }
+    let workspace = approval_workspace(workspace_root);
+    for server in &change.approved {
+        let command = stdio_server_spec(&approval_command(server));
+        approvals.approve(&workspace, &approval_name(server), &command);
+    }
+    let discovered = stdio_server_spec(&discovered_command());
+    match change.allow_discovered {
+        Some(true) => approvals.approve(&workspace, DISCOVERED, &discovered),
+        Some(false) => approvals.deny(&workspace, DISCOVERED, &discovered),
+        None => {}
+    }
+    if let Some(parent) = store.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    approvals
+        .save(store)
+        .map_err(|error| format!("could not save the trust store: {error}"))
+}
+
+const NOT_ALLOWED: &str = "not-allowed";
 const APPROVAL_NEEDED: &str = "approval-needed";
 
 fn render_status(workspace_root: &Path) -> String {
@@ -155,14 +183,23 @@ fn render_status(workspace_root: &Path) -> String {
         format!("workspace: {}", status.workspace_root),
         format!("config: {}", status.config_path),
     ];
+    if let Some(error) = status.config_error {
+        lines.push(format!("config not used: {error}"));
+    }
     for server in status.servers {
         let path = server
             .effective_path
             .unwrap_or_else(|| "not found".to_string());
         lines.push(format!("{}: {} ({})", server.language, path, server.source));
+        if server.source == NOT_ALLOWED {
+            lines.push(
+                "  not started until the user allows language servers for this workspace in the LSP settings"
+                    .to_string(),
+            );
+        }
         if server.source == APPROVAL_NEEDED {
             lines.push(format!(
-                "  the workspace's lsp.json names its own {} server; it is not started until the user removes it in the LSP settings and enters it again",
+                "  the workspace's lsp.json names its own {} server; it is not started until the user approves it in the LSP settings",
                 server.language
             ));
         }
@@ -184,12 +221,18 @@ pub fn lsp_config_path(workspace_root: &Path) -> PathBuf {
         .join("lsp.json")
 }
 
-pub fn load_lsp_workspace_config(workspace_root: &Path) -> LspWorkspaceConfig {
+/// The workspace's `lsp.json`; empty when there is none, an error when it cannot be read.
+pub fn load_lsp_workspace_config(workspace_root: &Path) -> Result<LspWorkspaceConfig, String> {
     let path = lsp_config_path(workspace_root);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return LspWorkspaceConfig::default();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LspWorkspaceConfig::default())
+        }
+        Err(error) => return Err(format!("'{}' cannot be read: {error}", path.display())),
     };
-    serde_json::from_str(&text).unwrap_or_default()
+    serde_json::from_str(&text)
+        .map_err(|error| format!("'{}' is not valid: {error}", path.display()))
 }
 
 pub fn write_lsp_workspace_config(
@@ -207,8 +250,15 @@ pub fn write_lsp_workspace_config(
 }
 
 pub fn lsp_status(workspace_root: &Path) -> LspStatusView {
-    let config = load_lsp_workspace_config(workspace_root);
-    let approvals = approval_store();
+    status_with(workspace_root, approval_store().as_deref())
+}
+
+fn status_with(workspace_root: &Path, approvals: Option<&Path>) -> LspStatusView {
+    let (config, config_error) = match load_lsp_workspace_config(workspace_root) {
+        Ok(config) => (config, None),
+        Err(error) => (LspWorkspaceConfig::default(), Some(error)),
+    };
+    let approvals = Approvals::load(workspace_root, approvals);
     let mut rows = known_lsp_servers()
         .iter()
         .map(|(language, executable, extensions)| {
@@ -218,7 +268,7 @@ pub fn lsp_status(workspace_root: &Path) -> LspStatusView {
                 extensions,
                 &config,
                 workspace_root,
-                approvals.as_deref(),
+                &approvals,
             )
         })
         .collect::<Vec<_>>();
@@ -237,7 +287,7 @@ pub fn lsp_status(workspace_root: &Path) -> LspStatusView {
                 .collect::<Vec<_>>(),
             &config,
             workspace_root,
-            approvals.as_deref(),
+            &approvals,
         ));
     }
 
@@ -245,6 +295,8 @@ pub fn lsp_status(workspace_root: &Path) -> LspStatusView {
         workspace_root: workspace_root.display().to_string(),
         config_path: lsp_config_path(workspace_root).display().to_string(),
         fallback_enabled: true,
+        discovered_allowed: approvals.discovered_allowed(),
+        config_error,
         servers: rows,
     }
 }
@@ -255,7 +307,7 @@ fn lsp_server_status(
     extensions: &[&str],
     config: &LspWorkspaceConfig,
     workspace_root: &Path,
-    approvals: Option<&Path>,
+    approvals: &Approvals,
 ) -> LspServerStatus {
     let configured = config
         .servers
@@ -271,16 +323,21 @@ fn lsp_server_status(
     };
     let approved = configured
         .as_ref()
-        .filter(|server| is_approved(workspace_root, server, approvals));
+        .filter(|server| approvals.covers(server));
     let effective = match approved {
         Some(server) => resolve_server_executable(Path::new(&server.server_path), workspace_root),
-        None => discovered.as_ref().map(PathBuf::from),
+        None => discovered
+            .as_ref()
+            .filter(|_| approvals.discovered_allowed())
+            .map(PathBuf::from),
     }
     .map(|path| path.display().to_string());
     let source = if approved.is_some() {
         "workspace-config"
     } else if configured.is_some() {
         APPROVAL_NEEDED
+    } else if discovered.is_some() && !approvals.discovered_allowed() {
+        NOT_ALLOWED
     } else if discovered.is_some() {
         "path"
     } else {
@@ -311,19 +368,19 @@ fn lsp_server_status(
 /// The first approved `lsp.json` entry for this file.
 fn configured_server_for_path(
     path: &Path,
-    workspace_root: &Path,
-    approvals: Option<&Path>,
+    config: LspWorkspaceConfig,
+    approvals: &Approvals,
 ) -> Option<LspWorkspaceServer> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let language = language_id(path).unwrap_or("");
-    load_lsp_workspace_config(workspace_root)
+    config
         .servers
         .into_iter()
         .filter(|server| {
             (!language.is_empty() && server.language == language)
                 || server.extensions.iter().any(|candidate| candidate == ext)
         })
-        .find(|server| is_approved(workspace_root, server, approvals))
+        .find(|server| approvals.covers(server))
 }
 
 fn known_lsp_servers() -> [(&'static str, &'static str, &'static [&'static str]); 3] {
