@@ -4,7 +4,8 @@
     {
       "capability": "password-vault-client",
       "summary": "Browser vault client: wasm vault core behind a crypto worker, ciphertext-only IndexedDB store, typed UI client.",
-      "fingerprints": []
+      "fingerprints": [],
+      "detection": "declaration-only"
     }
   ]
 }
