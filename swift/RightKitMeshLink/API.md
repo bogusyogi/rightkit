@@ -17,6 +17,8 @@ public actor MeshLink {
     public func completePairing(id: String, code: String) async throws -> Peer
     public func cancelPairing(id: String) async
     public func peers() async throws -> [Peer]
+    public func peerList() async throws -> PeerList               // peers plus resumeError, reported once
+    public func noteAddresses(_ addresses: String, of peer: Peer) async throws
     public func unpair(_ peer: Peer) async throws
     public func request(peer: Peer, alpn: String, body: Data, timeout: TimeInterval = 30) async throws -> Data
     public nonisolated func stream(peer: Peer, alpn: String, reconnect: Bool = true,
@@ -25,6 +27,7 @@ public actor MeshLink {
     public nonisolated func peerState(_ peer: Peer) -> AsyncStream<PeerState>
     public func stop() async
 }
+public struct PeerList: Sendable                               // peers, resumeError
 public struct Peer: Sendable, Hashable, Codable, Identifiable   // id (device id), endpointID, name, platform, relayURL, pairedAt
 public struct PairingPrompt: Sendable, Hashable, Identifiable    // id, hostName, hostDeviceID, hostPlatform, fingerprint, expiresAt
 public enum PeerState: String, Sendable, Hashable               // connecting, direct, relayed, offline
@@ -60,7 +63,7 @@ Notes
 ## C (rightkit_mesh_ffi.h)
 
 `rkmesh_start`, `rkmesh_pair_begin`, `rkmesh_pair_code`, `rkmesh_pair_cancel`, `rkmesh_peers`, `rkmesh_request`, `rkmesh_stream_open`,
-`rkmesh_stream_next`, `rkmesh_stream_close`, `rkmesh_peer_state`, `rkmesh_circle_sync`, `rkmesh_unpair`, `rkmesh_stop`,
+`rkmesh_stream_next`, `rkmesh_stream_close`, `rkmesh_peer_state`, `rkmesh_circle_sync`, `rkmesh_note_addrs`, `rkmesh_unpair`, `rkmesh_wipe_notice`, `rkmesh_wipe_ack`, `rkmesh_stop`,
 `rkmesh_free_string`, `rkmesh_free_bytes`. JSON results `{"ok":true,..}` or `{"ok":false,"code","message","retryable"}`.
 
 ## Product-named strings that are wire protocol, not API

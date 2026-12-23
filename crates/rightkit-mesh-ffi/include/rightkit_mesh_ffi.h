@@ -40,7 +40,9 @@ char *rkmesh_pair_code(const char *pairing_id, const char *code);
 char *rkmesh_pair_cancel(const char *pairing_id);
 
 /* Paired computers. Result: {"ok":true,"peers":[{"deviceId","endpointId","name","platform",
- * "relay","pairedAtMs"}]} */
+ * "relay","pairedAtMs"}]}
+ * A `resumeError` object ({"code","message"}) is present once, when a pairing resumed after a
+ * restart could not be saved. */
 char *rkmesh_peers(void);
 
 /* One request on one stream to a paired computer (`peer` is its deviceId) on `alpn`: the body is
@@ -79,9 +81,26 @@ char *rkmesh_peer_state(const char *peer);
  * added again. Retry-safe. Result: {"ok":true,"added":n,"removed":n} */
 char *rkmesh_circle_sync(const char *peer);
 
+/* Tell the mesh the direct addresses of the paired computer `peer` (comma-separated ip:port, at
+ * most 8 are used; unparseable entries are skipped) and keep them for later connections. No usable
+ * address is `invalid_request`. Result: {"ok":true} */
+char *rkmesh_note_addrs(const char *peer, const char *addrs);
+
 /* Forget a paired computer on this phone. The computer's owner revokes the phone on the computer.
  * Result: {"ok":true} */
 char *rkmesh_unpair(const char *peer);
+
+/* Check a wipe notice from the paired computer `issuer` (its deviceId). It is refused unless that
+ * computer may revoke this phone, the notice names this phone and is unexpired, and it names exactly
+ * the synced copies and the circle key. The caller erases what the order names, then calls
+ * rkmesh_wipe_ack. Result: {"ok":true,"order":{"targetDeviceId","targetEndpoint","issuedMs",
+ * "targets":[..]}} */
+char *rkmesh_wipe_notice(const char *issuer, const char *notice_json);
+
+/* The acknowledgement to send back for `order_json` (the "order" object above), given the targets
+ * actually erased (a JSON array). Result: {"ok":true,"ack":{..},"complete":bool}; `complete` is
+ * false when a target is still unerased. */
+char *rkmesh_wipe_ack(const char *order_json, const char *erased_json);
 
 /* Stop the endpoint and wipe the seed from memory. Result: {"ok":true} */
 char *rkmesh_stop(void);

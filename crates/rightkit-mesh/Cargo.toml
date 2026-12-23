@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mesh"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Device mesh for Right Suite apps: iroh live sessions between paired devices, end-to-end encrypted mailbox, sync reconciliation and capped relayed transfers. The host supplies identity and trust through PeerTrust."
@@ -18,6 +18,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "rightkit-mesh-mailbox"
 path = "src/bin/rightkit-mesh-mailbox.rs"
+
+[[bin]]
+name = "rightkit-mesh-admission"
+path = "src/bin/rightkit-mesh-admission.rs"
 
 [[bin]]
 name = "rightkit-mesh-relay-admission"

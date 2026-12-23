@@ -8,10 +8,13 @@
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rightkit_crypto::{ct_eq, sha256};
+use rightkit_crypto::{Ed25519Signer, ct_eq, ed25519_verify, random_fill, sha256};
+use rightkit_device_link_types::pairing::{
+    PAIRING_CODE_DIGITS as CODE_DIGITS, Parties, ROLE_HOST, ROLE_JOINER, code_for, confirm_input,
+    device_id_for_key, join_proof, join_verifier, key_fingerprint,
+};
+use rightkit_device_link_types::{DEVICE_REF_SCHEMA_VERSION, DevicePlatform, DeviceRef};
 use rightkit_fs::digest::hex;
-use ring::rand::{SecureRandom, SystemRandom};
-use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::oneshot;
@@ -20,14 +23,10 @@ use tokio::sync::oneshot;
 
 /// `DEVICE_LINK_SCHEMA_VERSION`.
 pub const SCHEMA_VERSION: u32 = 2;
-/// `DEVICE_REF_SCHEMA_VERSION` (core/src/agent/device.rs).
-pub const DEVICE_REF_SCHEMA_VERSION: u32 = 1;
 /// `PAIRING_TTL_MS`.
 pub const PAIRING_TTL_MS: u64 = 600_000;
 /// `CLOCK_SKEW_MS`.
 pub const CLOCK_SKEW_MS: u64 = 30_000;
-/// `PAIRING_CODE_DIGITS`.
-pub const CODE_DIGITS: usize = 8;
 /// The host's link port over the mesh (docs/mesh-phone.md: `host_link_port` is 1).
 pub const MESH_LINK_PORT: u16 = 1;
 /// `RESUME_WINDOW_MS` of pairing_channel.rs: how long after its confirmation the phone may repeat
@@ -35,18 +34,6 @@ pub const MESH_LINK_PORT: u16 = 1;
 pub const RESUME_WINDOW_MS: u64 = 10 * 60 * 1000;
 /// `MAX_LINE` of pairing_channel.rs.
 const MAX_LINE: u64 = 16 * 1024;
-
-const COMMIT_DOMAIN: &str = "pulse-link/pair-commit/v2";
-const TRANSCRIPT_DOMAIN: &str = "pulse-link/pair-transcript/v2";
-const SAS_DOMAIN: &str = "pulse-link/pair-code/v1";
-const CONFIRM_DOMAIN: &str = "pulse-link/pair-confirm/v1";
-const FINGERPRINT_DOMAIN: &str = "pulse-link/key-fingerprint/v1";
-const DEVICE_ID_DOMAIN: &[u8] = b"pulse-link/device-id/v1";
-const ROLE_HOST: &str = "host";
-const ROLE_JOINER: &str = "joiner";
-// The join token proof (core/src/devicelink/pairing.rs `join_verifier`, `join_proof`).
-const JOIN_VERIFIER_DOMAIN: &str = "pulse-link/join-verifier/v1";
-const JOIN_PROOF_DOMAIN: &str = "pulse-link/join-proof/v1";
 /// The platform this phone declares (`PLATFORMS` in pairing.rs).
 /// The platform this phone library was built for, as the desktop's pairing allowlist names it.
 #[cfg(target_os = "android")]
@@ -90,60 +77,10 @@ impl fmt::Display for PmError {
     }
 }
 
-// ---- bytes (core/src/devicelink/wire.rs) --------------------------------------------------------
-
-/// `wire::Enc`: domain-separated, length-prefixed byte builder.
-pub struct Enc(Vec<u8>);
-
-impl Enc {
-    /// `Enc::new`.
-    pub fn new(domain: &str) -> Self {
-        Enc(Vec::new()).str(domain)
-    }
-
-    /// `Enc::bytes`: u32 big-endian length, then the bytes.
-    pub fn bytes(mut self, value: &[u8]) -> Self {
-        self.0
-            .extend_from_slice(&(value.len() as u32).to_be_bytes());
-        self.0.extend_from_slice(value);
-        self
-    }
-
-    /// `Enc::str`.
-    pub fn str(self, value: &str) -> Self {
-        self.bytes(value.as_bytes())
-    }
-
-    /// `Enc::u64`: eight bytes big-endian.
-    pub fn u64(mut self, value: u64) -> Self {
-        self.0.extend_from_slice(&value.to_be_bytes());
-        self
-    }
-
-    /// `Enc::device`: schema version, device id, platform tag, then the display name (1 and the
-    /// name, or 0).
-    pub fn device(self, device: &DeviceRef) -> Self {
-        let this = self
-            .u64(u64::from(device.schema_version))
-            .str(&device.device_id)
-            .str(device.platform.tag());
-        match &device.display_name {
-            Some(name) => this.u64(1).str(name),
-            None => this.u64(0),
-        }
-    }
-
-    pub fn finish(self) -> Vec<u8> {
-        self.0
-    }
-}
-
 /// `wire::random`.
 pub fn random<const N: usize>() -> Result<[u8; N], PmError> {
     let mut out = [0u8; N];
-    SystemRandom::new()
-        .fill(&mut out)
-        .map_err(|_| PmError::new("random", "the system random source failed"))?;
+    random_fill(&mut out).map_err(|_| PmError::new("random", "the system random source failed"))?;
     Ok(out)
 }
 
@@ -165,51 +102,9 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-// ---- identity (core/src/devicelink/identity.rs) -------------------------------------------------
-
-/// `DevicePlatform` (core/src/agent/device.rs), serialised in kebab case.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Platform {
-    Mac,
-    Windows,
-    Linux,
-    Ios,
-}
-
-impl Platform {
-    /// `wire::platform_tag`.
-    pub fn tag(self) -> &'static str {
-        match self {
-            Platform::Mac => "mac",
-            Platform::Windows => "windows",
-            Platform::Linux => "linux",
-            Platform::Ios => "ios",
-        }
-    }
-}
-
-/// `DeviceRef` (core/src/agent/device.rs).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeviceRef {
-    pub schema_version: u32,
-    pub device_id: String,
-    pub platform: Platform,
-    pub display_name: Option<String>,
-}
-
-/// `identity::device_id_for_key`: `dev_` plus the first 32 hex characters of SHA-256 over the
-/// domain and the public key.
-pub fn device_id_for_key(public_key: &[u8]) -> String {
-    let mut input = DEVICE_ID_DOMAIN.to_vec();
-    input.extend_from_slice(public_key);
-    let digest = sha256(&input);
-    format!("dev_{}", hex(&digest[..16]))
-}
-
 /// `identity::DeviceIdentity`: signing key, public key and the `DeviceRef` it presents.
 pub struct Identity {
-    key: Ed25519KeyPair,
+    key: Ed25519Signer,
     public: [u8; 32],
     device: DeviceRef,
 }
@@ -217,14 +112,13 @@ pub struct Identity {
 impl Identity {
     /// `DeviceIdentity::from_seed`.
     pub fn from_seed(seed: &[u8; 32], display_name: Option<String>) -> Result<Self, PmError> {
-        let key = Ed25519KeyPair::from_seed_unchecked(seed)
+        let key = Ed25519Signer::from_seed(seed)
             .map_err(|_| PmError::new("identity", "identity seed rejected"))?;
-        let mut public = [0u8; 32];
-        public.copy_from_slice(key.public_key().as_ref());
+        let public = key.public_key();
         let device = DeviceRef {
             schema_version: DEVICE_REF_SCHEMA_VERSION,
             device_id: device_id_for_key(&public),
-            platform: Platform::Ios,
+            platform: DevicePlatform::Ios,
             display_name,
         };
         Ok(Self {
@@ -244,103 +138,20 @@ impl Identity {
 
     /// `DeviceIdentity::sign`: the signature as hex.
     pub fn sign(&self, signing_input: &[u8]) -> String {
-        hex(self.key.sign(signing_input).as_ref())
+        hex(&self.key.sign(signing_input))
     }
 }
 
 /// `identity::verify`.
 fn verify(public_key: &[u8], signing_input: &[u8], signature: &[u8]) -> Result<(), PmError> {
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public_key)
-        .verify(signing_input, signature)
-        .map_err(|_| {
-            PmError::new(
-                "signature_invalid",
-                "the host's confirmation did not verify",
-            )
-        })
-}
-
-// ---- transcript math (core/src/devicelink/pairing.rs) -------------------------------------------
-
-/// `Parties`: everything both sides agree on before the nonces.
-pub struct Parties {
-    pub pairing_id: [u8; 16],
-    pub host: DeviceRef,
-    pub host_key: [u8; 32],
-    pub host_tls_pin: [u8; 32],
-    pub host_link_port: u16,
-    pub joiner: DeviceRef,
-    pub joiner_key: [u8; 32],
-    pub joiner_platform: &'static str,
-}
-
-impl Parties {
-    /// `Parties::commitment`.
-    pub fn commitment(&self, joiner_nonce: &[u8; 32]) -> [u8; 32] {
-        sha256(
-            &Enc::new(COMMIT_DOMAIN)
-                .bytes(&self.pairing_id)
-                .device(&self.host)
-                .bytes(&self.host_key)
-                .bytes(&self.host_tls_pin)
-                .u64(u64::from(self.host_link_port))
-                .device(&self.joiner)
-                .bytes(&self.joiner_key)
-                .str(self.joiner_platform)
-                .bytes(joiner_nonce)
-                .finish(),
-        )
+    if ed25519_verify(public_key, signing_input, signature) {
+        Ok(())
+    } else {
+        Err(PmError::new(
+            "signature_invalid",
+            "the host's confirmation did not verify",
+        ))
     }
-
-    /// `Parties::transcript_hash`.
-    pub fn transcript_hash(&self, host_nonce: &[u8; 32], joiner_nonce: &[u8; 32]) -> [u8; 32] {
-        sha256(
-            &Enc::new(TRANSCRIPT_DOMAIN)
-                .bytes(&self.pairing_id)
-                .device(&self.host)
-                .bytes(&self.host_key)
-                .bytes(&self.host_tls_pin)
-                .u64(u64::from(self.host_link_port))
-                .device(&self.joiner)
-                .bytes(&self.joiner_key)
-                .str(self.joiner_platform)
-                .bytes(host_nonce)
-                .bytes(joiner_nonce)
-                .finish(),
-        )
-    }
-}
-
-/// `code_for`: the eight-digit code, 64 bits of SHA-256 modulo 10^8.
-pub fn code_for(transcript_hash: &[u8; 32]) -> String {
-    let digest = sha256(&Enc::new(SAS_DOMAIN).bytes(transcript_hash).finish());
-    let mut word = [0u8; 8];
-    word.copy_from_slice(&digest[..8]);
-    let modulus = 10u64.pow(CODE_DIGITS as u32);
-    format!(
-        "{:0width$}",
-        u64::from_be_bytes(word) % modulus,
-        width = CODE_DIGITS
-    )
-}
-
-/// `confirm_input`.
-pub fn confirm_input(role: &str, transcript_hash: &[u8; 32]) -> Vec<u8> {
-    Enc::new(CONFIRM_DOMAIN)
-        .str(role)
-        .bytes(transcript_hash)
-        .finish()
-}
-
-/// `key_fingerprint`: grouped hex of the first 96 bits (the owner compares it across two screens).
-pub fn key_fingerprint(public_key: &[u8; 32]) -> String {
-    let digest = sha256(&Enc::new(FINGERPRINT_DOMAIN).bytes(public_key).finish());
-    let full = hex(&digest[..12]);
-    full.as_bytes()
-        .chunks(4)
-        .map(|c| String::from_utf8_lossy(c).into_owned())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// `normalize_code`: digits, with spaces and dashes ignored; exactly eight digits.
@@ -482,7 +293,6 @@ pub struct PairEnrol {
     /// token was made, and this is the host's device-key redemption of it by this phone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redemption: Option<crate::circle::Redemption>,
-    /// The relay the computer advertises, empty when it has none. Absent from an older computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
 }
@@ -492,20 +302,6 @@ pub struct PairEnrol {
 struct JoinProofMsg {
     confirm: PairConfirm,
     proof: String,
-}
-
-/// `join_verifier(secret)` then `HMAC-SHA256(verifier, Enc(JOIN_PROOF_DOMAIN).bytes(transcript))`,
-/// byte for byte what the computer checks.
-fn join_proof(secret: &[u8; 32], transcript_hash: &[u8; 32]) -> [u8; 32] {
-    let verifier = sha256(&Enc::new(JOIN_VERIFIER_DOMAIN).bytes(secret).finish());
-    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &verifier);
-    let tag = ring::hmac::sign(
-        &key,
-        &Enc::new(JOIN_PROOF_DOMAIN).bytes(transcript_hash).finish(),
-    );
-    let mut out = [0u8; 32];
-    out.copy_from_slice(tag.as_ref());
-    out
 }
 
 #[derive(Serialize, Deserialize)]
@@ -518,7 +314,7 @@ enum Frame {
     JoinerConfirm(PairConfirm),
     JoinerJoinConfirm(JoinProofMsg),
     HostConfirm(PairConfirm),
-    Enrol(PairEnrol),
+    Enrol(Box<PairEnrol>),
 }
 
 // ---- the session ---------------------------------------------------------------------------------
@@ -526,7 +322,6 @@ enum Frame {
 /// What the phone shows before asking for the code (`JoinPrompt` in pairing_channel.rs).
 #[derive(Clone, Debug)]
 pub struct Prompt {
-    pub pairing_id: String,
     pub host: DeviceRef,
     pub host_fingerprint: String,
     pub expires_at_ms: u64,
@@ -643,27 +438,24 @@ pub struct InFlight {
     /// must name. The secret itself is never kept.
     #[serde(default)]
     pub secret_hash: Option<String>,
-    /// The relay the QR itself carried, which the host's token grant must name.
     #[serde(default)]
     pub qr_relay: Option<String>,
 }
 
-/// `check_version`, `link_port` and the placeholder code of the host's enrolment message.
-///
-/// Returns the host's owner-check key when its enrolment carries the owner's signature that
-/// admitted THIS phone in THIS pairing (`circle::host_admit_check`); the phone pins it.
-#[allow(clippy::too_many_arguments)]
 fn check_enrol(
     enrol: &PairEnrol,
-    pairing_id: &[u8; 16],
-    link_port: u16,
-    me: &Identity,
-    transcript_hash: &[u8; 32],
-    host: &DeviceRef,
-    host_key: &[u8; 32],
-    secret_hash: Option<&str>,
-    qr_relay: Option<&str>,
+    expect: &FinalExpect<'_>,
 ) -> Result<Option<crate::circle::CheckKey>, PmError> {
+    let &FinalExpect {
+        pairing_id,
+        host,
+        host_key,
+        transcript_hash,
+        link_port,
+        me,
+        secret_hash,
+        qr_relay,
+    } = expect;
     check_version(enrol.schema_version)?;
     if unhex::<16>(&enrol.pairing_id)? != *pairing_id {
         return Err(PmError::malformed("another pairing"));
@@ -690,10 +482,14 @@ fn check_enrol(
         return Ok(crate::circle::host_grant_check(
             batch,
             redemption,
-            &me.device().device_id,
-            &hex(&me.public_key()),
-            &host.device_id,
-            &hex(host_key),
+            crate::circle::Party {
+                id: &me.device().device_id,
+                key_hex: &hex(&me.public_key()),
+            },
+            crate::circle::Party {
+                id: &host.device_id,
+                key_hex: &hex(host_key),
+            },
             &hex(pairing_id),
             secret_hash,
             now_ms(),
@@ -702,10 +498,14 @@ fn check_enrol(
     Ok(enrol.admit.as_ref().and_then(|batch| {
         crate::circle::host_admit_check(
             batch,
-            &me.device().device_id,
-            &hex(&me.public_key()),
-            &host.device_id,
-            &hex(host_key),
+            crate::circle::Party {
+                id: &me.device().device_id,
+                key_hex: &hex(&me.public_key()),
+            },
+            crate::circle::Party {
+                id: &host.device_id,
+                key_hex: &hex(host_key),
+            },
             &hex(transcript_hash),
             now_ms(),
         )
@@ -768,21 +568,21 @@ where
     let (admit_check, computer_relay) = receive_final(
         r,
         remaining()?,
-        &pairing_id,
-        &state.host,
-        &host_key,
-        &transcript_hash,
-        state.link_port,
-        me,
-        state.secret_hash.as_deref(),
-        state.qr_relay.as_deref(),
+        FinalExpect {
+            pairing_id: &pairing_id,
+            host: &state.host,
+            host_key: &host_key,
+            transcript_hash: &transcript_hash,
+            link_port: state.link_port,
+            me,
+            secret_hash: state.secret_hash.as_deref(),
+            qr_relay: state.qr_relay.as_deref(),
+        },
     )
     .await?;
     Ok((state.host.clone(), host_key, admit_check, computer_relay))
 }
 
-/// A finished pairing: the host, its key and its owner-check key when its owner's signature
-/// admitted this phone (`circle::host_admit_check`).
 pub type Joined = (
     DeviceRef,
     [u8; 32],
@@ -790,19 +590,30 @@ pub type Joined = (
     Option<String>,
 );
 
+struct FinalExpect<'a> {
+    pairing_id: &'a [u8; 16],
+    host: &'a DeviceRef,
+    host_key: &'a [u8; 32],
+    transcript_hash: &'a [u8; 32],
+    link_port: u16,
+    me: &'a Identity,
+    secret_hash: Option<&'a str>,
+    qr_relay: Option<&'a str>,
+}
+
 /// `finish` and `receive_enrol`: the host's signed confirmation, then its enrolment message.
 async fn receive_final<R: AsyncBufRead + Unpin>(
     r: &mut R,
     wait: Duration,
-    pairing_id: &[u8; 16],
-    host: &DeviceRef,
-    host_key: &[u8; 32],
-    transcript_hash: &[u8; 32],
-    link_port: u16,
-    me: &Identity,
-    secret_hash: Option<&str>,
-    qr_relay: Option<&str>,
+    expect: FinalExpect<'_>,
 ) -> Result<(Option<crate::circle::CheckKey>, Option<String>), PmError> {
+    let FinalExpect {
+        pairing_id,
+        host,
+        host_key,
+        transcript_hash,
+        ..
+    } = expect;
     let Frame::HostConfirm(host_confirm) = within(wait, read_frame(r)).await? else {
         return Err(PmError::malformed("expected host confirm"));
     };
@@ -817,18 +628,17 @@ async fn receive_final<R: AsyncBufRead + Unpin>(
     let Frame::Enrol(enrol) = within(wait, read_frame(r)).await? else {
         return Err(PmError::malformed("expected enrolment"));
     };
-    let admit_check = check_enrol(
-        &enrol,
-        pairing_id,
-        link_port,
-        me,
-        transcript_hash,
-        host,
-        host_key,
-        secret_hash,
-        qr_relay,
-    )?;
+    let admit_check = check_enrol(&enrol, &expect)?;
     Ok((admit_check, enrol.relay))
+}
+
+pub struct JoinSpec<'a> {
+    pub identity: &'a Identity,
+    pub dialled: [u8; 32],
+    pub expected_pairing: [u8; 16],
+    pub secret: Option<[u8; 32]>,
+    pub relay: Option<String>,
+    pub qr_relay: Option<String>,
 }
 
 /// The Joiner's message flow: `join_session` in pairing_channel.rs with `JoinerPairing`
@@ -839,20 +649,23 @@ async fn receive_final<R: AsyncBufRead + Unpin>(
 pub async fn join<R, W>(
     r: &mut R,
     w: &mut W,
-    identity: &Identity,
-    dialled: [u8; 32],
-    expected_pairing: [u8; 16],
+    spec: JoinSpec<'_>,
     prompt_tx: &mut Option<oneshot::Sender<Result<Prompt, PmError>>>,
     code_rx: oneshot::Receiver<String>,
-    secret: Option<[u8; 32]>,
-    relay: Option<String>,
-    qr_relay: Option<String>,
     keep_inflight: &mut (dyn FnMut(InFlight) + Send),
 ) -> Result<Joined, PmError>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    let JoinSpec {
+        identity,
+        dialled,
+        expected_pairing,
+        secret,
+        relay,
+        qr_relay,
+    } = spec;
     // Step 1, `join_session` + `accept_offer`.
     let Frame::Offer(offer) = within(Duration::from_secs(15), read_frame(r)).await? else {
         return Err(PmError::malformed("expected offer"));
@@ -939,12 +752,12 @@ where
 
     // Step 5: show the host, wait for the typed code.
     if let Some(tx) = prompt_tx.take() {
-        let _ = tx.send(Ok(Prompt {
-            pairing_id: offer.pairing_id.clone(),
+        tx.send(Ok(Prompt {
             host: offer.host.clone(),
             host_fingerprint: key_fingerprint(&host_key),
             expires_at_ms: offer.expires_at_ms,
-        }));
+        }))
+        .unwrap_or_default();
     }
     // A QR with a single-use secret needs no typed code: the proof below is the phone's whole
     // proof. The receiver stays alive so the app's one `pair_code` call still reaches its wait.
@@ -989,24 +802,26 @@ where
     let confirm_frame = match secret {
         Some(secret) => Frame::JoinerJoinConfirm(JoinProofMsg {
             confirm,
-            proof: hex(&join_proof(&secret, &transcript_hash)),
+            proof: hex(&join_proof(&join_verifier(&secret), &transcript_hash)),
         }),
         None => Frame::JoinerConfirm(confirm),
     };
     within(live.remaining(), write_frame(w, &confirm_frame)).await?;
 
-    // The owner approves in their own time, within the session. `finish`, `receive_enrol`.
+    let secret_hash = secret.map(|s| hex(&sha256(&s)));
     let (admit_check, computer_relay) = receive_final(
         r,
         live.remaining(),
-        &pairing_id,
-        &offer.host,
-        &host_key,
-        &transcript_hash,
-        offer.host_link_port,
-        identity,
-        secret.map(|s| hex(&sha256(&s))).as_deref(),
-        qr_relay.as_deref(),
+        FinalExpect {
+            pairing_id: &pairing_id,
+            host: &offer.host,
+            host_key: &host_key,
+            transcript_hash: &transcript_hash,
+            link_port: offer.host_link_port,
+            me: identity,
+            secret_hash: secret_hash.as_deref(),
+            qr_relay: qr_relay.as_deref(),
+        },
     )
     .await?;
     live.check()?;
@@ -1023,7 +838,6 @@ pub struct PairUri {
     pub pairing_id: [u8; 16],
     pub expires_at_ms: u64,
     pub relay: Option<String>,
-    pub name: Option<String>,
     /// `a=`: the computer's direct addresses on its network (comma-separated ip:port).
     pub addrs: Vec<std::net::SocketAddr>,
     /// `s=`: the single-use join secret (32 bytes as 64 hex). With it the phone proves itself and
@@ -1063,22 +877,22 @@ const MAX_RELAY_CHARS: usize = 256;
 /// Longest scanned pairing text the app accepts (`PairingURI.check` in MeshLink.swift).
 const MAX_PAIR_URI_BYTES: usize = 2048;
 
-/// The relay a finished pairing keeps: the computer's own, sent inside the authenticated pairing,
-/// over the scanned one. An older computer sends none and the scanned one stays.
 pub fn paired_relay(scanned: Option<String>, computers: Option<String>) -> Option<String> {
     match computers {
         None => scanned,
         Some(own) => validate_relay(&own).ok(),
     }
 }
+
 /// Checks the QR's relay before anything dials it (docs/contracts/device-link.md L24, review R22):
 /// `https` only, at most 256 characters, a DNS host name (letters, digits and hyphens in dotted
 /// labels, so no IP literal, no `localhost`, no single-label name) with an optional port, no
 /// user info, query, fragment or backslash, and no path beyond `/`. This is the desktop's own
 /// `https` and length bound plus the host shape; it returns the URL unchanged.
 ///
-/// It cannot show before the dial that the URL is the one the computer advertises
-/// (`deviceLinkRelayUrl`); [`paired_relay`] settles that once the pairing is authenticated.
+/// It cannot show that the URL is the one the computer advertises (`deviceLinkRelayUrl`): the
+/// phone has no authenticated copy of that value before the dial (docs/device-link.md,
+/// "Phone QR").
 pub fn validate_relay(url: &str) -> Result<String, PmError> {
     let bad = |why: &str| {
         PmError::new(
@@ -1136,11 +950,17 @@ pub fn validate_relay(url: &str) -> Result<String, PmError> {
     let last_numeric = labels
         .last()
         .is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()));
-    if host.len() > 253 || labels.len() < 2 || !labels.iter().all(|l| label_ok(*l)) || last_numeric
-    {
+    if host.len() > 253 || labels.len() < 2 || !labels.iter().all(|l| label_ok(l)) || last_numeric {
         return Err(bad("host"));
     }
     Ok(url.to_string())
+}
+
+pub fn parse_addrs(text: &str) -> Vec<std::net::SocketAddr> {
+    text.split(',')
+        .filter_map(|item| item.trim().parse().ok())
+        .take(8)
+        .collect()
 }
 
 pub fn parse_pair_uri(uri: &str) -> Result<PairUri, PmError> {
@@ -1190,17 +1010,12 @@ pub fn parse_pair_uri(uri: &str) -> Result<PairUri, PmError> {
         Some(text) if !text.is_empty() => Some(validate_relay(&percent_decode(text)?)?),
         _ => None,
     };
-    let name = match n {
-        Some(text) if !text.is_empty() => Some(percent_decode(text)?),
-        _ => None,
-    };
+    if let Some(text) = n.filter(|text| !text.is_empty()) {
+        let _decoded: String = percent_decode(text)?;
+    }
     // Unparseable entries are skipped: addresses only help the dial, they are never trusted.
     let addrs = match a {
-        Some(text) if !text.is_empty() => percent_decode(text)?
-            .split(',')
-            .filter_map(|item| item.trim().parse().ok())
-            .take(8)
-            .collect(),
+        Some(text) if !text.is_empty() => parse_addrs(&percent_decode(text)?),
         _ => Vec::new(),
     };
     Ok(PairUri {
@@ -1208,7 +1023,6 @@ pub fn parse_pair_uri(uri: &str) -> Result<PairUri, PmError> {
         pairing_id,
         expires_at_ms,
         relay,
-        name,
         addrs,
         secret: match sec {
             Some(text) if !text.is_empty() => Some(unhex::<32>(text).map_err(|_| invalid())?),
