@@ -35,7 +35,7 @@ serde_json = "1.0.154"
 getrandom = "0.4"
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time"], optional = true }
-rightkit-mcp = {version = "0.10.0", path = "../rightkit-mcp", optional = true}
+rightkit-mcp = {version = "0.11.0", path = "../rightkit-mcp", optional = true}
 rightkit-db = { version = "0.5.12", default-features = false, path = "../rightkit-db", optional = true }
 
 [target.'cfg(windows)'.dependencies]

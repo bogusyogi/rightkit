@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.2.4
+## 0.3.0 (unpublished)
 
+- **Breaking:** `BlueprintClient::new` and `from_operation`, and `NativeBlueprintFederator::new` and `from_operation`, take the types of `rightkit-repo-graph` 0.5 instead of 0.4.
 - Requires `rightkit-repo-graph` 0.5.0.
 
 ## 0.2.3

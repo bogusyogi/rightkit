@@ -1,5 +1,6 @@
 # Changelog
 ## 0.1.5
+- Compatible number kept on purpose: `TokenGrant` gains the public field `relay`. No caller outside RightKit builds it as a literal, and an empty relay keeps the old signed text.
 - New `pairing` module: the pairing commitment and transcript hash (`Parties`), `code_for`, `confirm_input`, the
   join-token `join_verifier` and `join_proof`, `device_id_for_key` and `key_fingerprint` move here from
   `rightkit-device-link-core`, so a phone library computes the same bytes without linking the host code (pulse#669).

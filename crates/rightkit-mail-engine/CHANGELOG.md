@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.3
+## 0.2.0 (unpublished)
 
+- **Breaking:** requires `rightkit-mail-store` 0.4 and `rightkit-google-apis` 0.3. The engine registers the mail store's host, so a caller must use the same `rightkit-mail-store`; with 0.3 beside it, that copy has no host.
 - Requires `rightkit-llm` 0.9.0.
 
 ## 0.1.2

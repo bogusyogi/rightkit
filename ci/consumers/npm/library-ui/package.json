@@ -14,6 +14,6 @@
     "@rightkit/platform-ui": "0.4.7",
     "@rightkit/react-shell": "0.9.4",
     "@rightkit/tauri-shell": "0.1.5",
-    "@rightkit/theme": "0.3.3"
+    "@rightkit/theme": "0.3.6"
   }
 }

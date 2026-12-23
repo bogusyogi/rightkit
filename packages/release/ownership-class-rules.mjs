@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { requiresDesktopAgentSurface } from "./ownership-applicability.mjs";
+import { readBytes as keptBytes } from "./run-files.mjs";
 
-const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
+const readText = (root, rel) => keptBytes(root, rel)?.toString("utf8") ?? null;
 const readJson = (root, rel) => { const text = readText(root, rel); try { return text === null ? null : JSON.parse(text); } catch { return null; } };
 
 let mandatorySet = null;

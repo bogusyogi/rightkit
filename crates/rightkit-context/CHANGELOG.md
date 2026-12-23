@@ -17,7 +17,7 @@
 
 ## 0.2.3
 
-- `memory push` reads the admission answer of `rightkit-context-runtime` 0.1.12: the write is accepted when it reports the requested scope, `outside` provenance and a `requestId`, and no longer expects the id `<scope>/<name>`. `--json` adds `provenance`, `requestId`, `sourceRecordId` and `status`.
+- `memory push` reads the admission answer of `rightkit-context-runtime` 0.2.0: the write is accepted when it reports the requested scope, `outside` provenance and a `requestId`, and no longer expects the id `<scope>/<name>`. `--json` adds `provenance`, `requestId`, `sourceRecordId` and `status`.
 
 ## 0.2.2
 
