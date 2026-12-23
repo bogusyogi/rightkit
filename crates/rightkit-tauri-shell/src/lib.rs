@@ -43,6 +43,8 @@ pub mod crash_commands;
 pub mod crash_hang;
 #[cfg(feature = "daemon-stream")]
 pub mod daemon_stream;
+#[cfg(feature = "workspace-tools")]
+pub mod workspace_tools;
 pub mod devtools;
 #[cfg(feature = "engine")]
 pub mod engine;

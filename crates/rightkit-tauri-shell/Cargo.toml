@@ -57,6 +57,8 @@ pro-bridge = ["license", "dep:rightkit-credentials"]
 app-lock = ["host-services", "dep:rightkit-credentials", "rightkit-credentials/os-auth"]
 # `daemon_stream`: Tauri commands that forward a loopback daemon's session events to the webview.
 daemon-stream = ["rightkit-daemon/app-client"]
+# `workspace_tools`: git branch list and switch, and file and symbol mention search commands.
+workspace-tools = []
 # Authenticated macOS menu-helper & Shortcuts action transport; host supplies identities & actions.
 menubar-helper = []
 # PNG and desktop-wallpaper pixels for a natively painted surface (`image_pixels`).
