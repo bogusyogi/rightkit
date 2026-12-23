@@ -496,6 +496,7 @@ jobs:
           GATE_TOKENS: ${{ matrix.tokens }}
         run: |
           set -euo pipefail
+          root_workspace=false
           {
             echo 'workspaces<<RK_WORKSPACES'
             for token in $GATE_TOKENS; do
@@ -503,12 +504,15 @@ jobs:
                 rust:*|rust-check:*)
                   crate="${token#*:}"
                   test -f "crates/$crate/Cargo.toml"
-                  # A root-workspace crate is built by the gate into its own store (cached below), never into target/.
+                  # `cargo check` of a root-workspace dependent compiles into the repository's target/, not into the gate's store.
                   if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$crate/Cargo.toml"; then
                     printf 'crates/%s -> target\n' "$crate"
+                  else
+                    root_workspace=true
                   fi ;;
               esac
             done
+            if [[ "$root_workspace" == true ]]; then test -f Cargo.toml; echo '. -> target'; fi
             echo 'RK_WORKSPACES'
           } >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/rk-setup
@@ -548,7 +552,6 @@ jobs:
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -647,6 +650,7 @@ jobs:
           GATE_TOKENS: ${{ matrix.tokens }}
         run: |
           set -euo pipefail
+          root_workspace=false
           {
             echo 'workspaces<<RK_WORKSPACES'
             for token in $GATE_TOKENS; do
@@ -654,12 +658,15 @@ jobs:
                 rust:*|rust-check:*)
                   crate="${token#*:}"
                   test -f "crates/$crate/Cargo.toml"
-                  # A root-workspace crate is built by the gate into its own store (cached below), never into target/.
+                  # `cargo check` of a root-workspace dependent compiles into the repository's target/, not into the gate's store.
                   if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$crate/Cargo.toml"; then
                     printf 'crates/%s -> target\n' "$crate"
+                  else
+                    root_workspace=true
                   fi ;;
               esac
             done
+            if [[ "$root_workspace" == true ]]; then test -f Cargo.toml; echo '. -> target'; fi
             echo 'RK_WORKSPACES'
           } >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/rk-setup
@@ -699,7 +706,6 @@ jobs:
           key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

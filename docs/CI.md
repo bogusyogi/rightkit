@@ -244,7 +244,9 @@ The gate's own build store (`rk-gate-<OS>-<gate>-<toolchain>-<job cache key>-<co
 crate into one folder, so a Rust job with no store of its own restores the newest store of any Rust job on the same OS, from its own
 branch first and then from `main`. GitHub lets a branch read only its own entries and `main`'s, so a run on `main` is what fills the
 cache for every branch. A failed or timed-out job saves its store too. Pass records are never stored, so a restored store can only
-save compile time. The repository's limit is 10 GB; GitHub removes the entries unused the longest first.
+save compile time. A closure job
+runs plain `cargo check`, which compiles into the repository's `target/`; `rk-setup` caches that folder (`. -> target`), and the job takes
+no other job's gate store. The repository's limit is 10 GB; GitHub removes the entries unused the longest first.
 
 `rk-setup` saves no Rust cache from a job that failed or was stopped (`cache-on-failure: false`, orthic#36 item 137):
 `rust-cache` never saves again on an exact key hit, so a partial `target` saved once is what every later run with that

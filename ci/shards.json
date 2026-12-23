@@ -4,7 +4,9 @@
   "npmTargetWeight": 6,
   "closureChunkSize": 10,
   "closureMaxJobs": 4,
-  "solo": [],
+  "solo": [
+    "rightkit-agent-coding-tools"
+  ],
   "rustMinutes": {
     "rightkit-agent-coding-tools": 9.6,
     "rightkit-agent-daemon": 1.6,
