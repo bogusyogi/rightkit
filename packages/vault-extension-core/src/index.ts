@@ -33,3 +33,4 @@ export * from "./fill.js";
 export * from "./page.js";
 export * from "./wire.js";
 export * from "./background.js";
+export * from "./popup.js";

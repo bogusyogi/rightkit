@@ -31,10 +31,13 @@ export interface GeneratorSettings {
 
 export interface GeneratorSources {
   vault: Pick<VaultClient, "generate">;
-  generators: GeneratorClient;
-  kept: KeptClient;
+  /** Makes passphrases and user names. A host with passwords only leaves it out and never changes `mode`. */
+  generators?: GeneratorClient;
+  /** Keeps chosen values. A host without a store leaves it out: nothing is listed, and `keep` does nothing. */
+  kept?: KeptClient;
   guard: ViewGuard;
-  copyText: (value: string) => Promise<void>;
+  /** For a user name, which is not a secret. */
+  copyText?: (value: string) => Promise<void>;
   copySecret: (value: string) => Promise<void>;
   /** What the generator opens with. */
   initial: GeneratorSettings;
@@ -55,6 +58,8 @@ export interface GeneratorState {
   keptValues: readonly KeptValue[] | undefined;
   revealedId: string | undefined;
   error: "generate" | "keep" | "copy" | undefined;
+  /** What the guard said about the last refused `generate`. */
+  errorDetail?: string;
   keptError: "list" | "show" | "change" | undefined;
   note: "copied" | "copiedSecret" | "kept" | "forgotten" | "cleared" | undefined;
   /** The question before clearing every kept value is open. */
@@ -92,6 +97,7 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
     if (s.mode === "password") {
       return { value: await vault.generate({ length: s.length, lower: s.lower, upper: s.upper, digits: s.digits, symbols: s.symbols }) };
     }
+    if (!generators) throw new Error("This host makes passwords only.");
     if (s.mode === "passphrase") {
       const made = await generators.passphrase({ words: s.words, separator: s.separator, capitalize: s.capitalize, number: s.addDigit });
       return { value: made.value, bits: made.entropy_bits };
@@ -107,11 +113,12 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
       set({ generated: undefined });
       return;
     }
-    const next = await guard(() => make(state.settings), () => set({ error: "generate" }));
+    const next = await guard(() => make(state.settings), (errorDetail) => set({ error: "generate", errorDetail }));
     if (mine === ticket && next !== undefined) set({ generated: next });
   };
 
   const loadKept = async () => {
+    if (!kept) return;
     const list = await guard(() => kept.list(), () => set({ keptError: "list" }));
     if (list !== undefined) set({ keptError: undefined, keptValues: list });
   };
@@ -154,12 +161,12 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
       const { value } = state.generated;
       const secret = isSecretMode(state.settings.mode);
       void guard(async () => {
-        await (secret ? copySecret(value) : copyText(value));
+        await (secret ? copySecret(value) : (copyText ?? copySecret)(value));
         set({ note: secret ? "copiedSecret" : "copied" });
       }, () => set({ error: "copy" }));
     },
     keep: () => {
-      if (state.generated === undefined) return;
+      if (!kept || state.generated === undefined) return;
       const { value } = state.generated;
       const { mode } = state.settings;
       void guard(async () => {
@@ -169,6 +176,7 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
       }, () => set({ error: "keep" }));
     },
     show: async (id: string) => {
+      if (!kept) return;
       const mine = run;
       const value = await guard(() => kept.reveal(id), () => set({ keptError: "show" }));
       if (value === undefined || mine !== run) return;
@@ -176,6 +184,7 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
       reveal.showKept(value);
     },
     forget: (id: string) => {
+      if (!kept) return;
       void guard(async () => {
         await kept.forget(id);
         if (state.revealedId === id) unreveal();
@@ -187,6 +196,7 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
     cancelClear: () => set({ clearAsk: false }),
     clearKept: () => {
       set({ clearAsk: false });
+      if (!kept) return;
       void guard(async () => {
         await kept.clear();
         unreveal();
@@ -199,7 +209,7 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
 
 /** `createGenerator` for a React view, with its revealed values on a timer. `sources` is read once. */
 export function useGenerator(sources: GeneratorSources) {
-  const { value: shownValue, show: showValue, hide: hideValue } = useTimedSecret();
+  const { value: shownValue, secondsLeft, show: showValue, hide: hideValue } = useTimedSecret();
   const { value: shownKept, show: showKeptValue, hide: hideKept } = useTimedSecret();
   const [generator] = useState(() =>
     createGenerator(sources, { hideValue, hideKept, showKept: (value) => void showKeptValue(async () => value) }),
@@ -212,7 +222,7 @@ export function useGenerator(sources: GeneratorSources) {
     else void showValue(async () => generator.getState().generated?.value ?? "");
   };
   return {
-    ...state, secret: isSecretMode(state.settings.mode), usable: usableValue(state), shownValue, shownKept, toggleValue,
+    ...state, secret: isSecretMode(state.settings.mode), usable: usableValue(state), shownValue, secondsLeft, shownKept, toggleValue,
     hideKept, generate, change, copy, keep, show, forget, askClear, cancelClear, clearKept,
   };
 }

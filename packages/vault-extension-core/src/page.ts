@@ -95,6 +95,42 @@ export interface PageAgentOptions {
   showBanner: (show: boolean) => void;
 }
 
+// The types of what an app's content script reaches when the build puts this module ahead of it as `pageRules`.
+export interface PageRules {
+  originOf: typeof originOf;
+  submitTargetOf: typeof submitTargetOf;
+  visibleToPerson: typeof visibleToPerson;
+  capturedPassword: typeof capturedPassword;
+  startPageAgent: typeof startPageAgent;
+  pageNotice: typeof pageNotice;
+}
+
+// The lock notice on a page, as a `showBanner` for startPageAgent. A closed shadow root, styled through the style object
+// only (a page's content security policy can block a style element or attribute). It is a notice for the person, not a
+// boundary: the page can remove it, and no refusal depends on it. The app gives the words and the style properties.
+export function pageNotice(options: { text: string; style: Readonly<Record<string, string>> }): (show: boolean) => void {
+  let shownHost: HTMLElement | null = null;
+  return (show) => {
+    if (!show) {
+      shownHost?.remove();
+      shownHost = null;
+      return;
+    }
+    if (shownHost?.isConnected) return;
+    const host = document.createElement("div");
+    const shadow = host.attachShadow({ mode: "closed" });
+    const bar = document.createElement("div");
+    bar.setAttribute("role", "status");
+    bar.textContent = options.text;
+    // Nothing the page styles reaches the notice; the app's properties go on top of that reset.
+    bar.style.setProperty("all", "initial");
+    for (const [name, value] of Object.entries(options.style)) bar.style.setProperty(name, value);
+    shadow.append(bar);
+    (document.documentElement ?? document).append(host);
+    shownHost = host;
+  };
+}
+
 const PAGE_MAX_FIELDS = 300;
 const PAGE_MAX_VALUE_CHARS = 1024;
 const SKIPPED_INPUT_TYPES = ["hidden", "submit", "button", "reset", "image", "file", "checkbox", "radio"];
