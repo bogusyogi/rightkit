@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- RightKitCloudSync, moved from a host app: `PromptTemplate`, `PromptTemplateStore`, `PromptTemplateCloudSync`, `PromptTemplateSyncConfiguration`, `PromptTemplateSyncHost` and `PromptTemplateSyncLabels`. The host supplies defaults keys, seed templates, CloudKit names and wording. Additive.
 - Moved from a host app, additive: new target and product `RightKitNotifications` (`LocalNotificationPoster`, `LocalNotificationCenter`, `ForegroundBannerPresenter`; the host supplies wording and identifiers). RightKitUpdate: `ReleaseChangelog` and `ChangelogEntry` (the host supplies the URL and cache key). RightKitCredentials: `RecoveryKeyStore`, `RecoveryBackup`, `RecoveryKeyError`. RightKitAccount: `PhoneRecoveryClient` (the host supplies the endpoints and session token).
 
 - RightKitStore, moved from a host app: `ComposerDraftScope`, `ComposerDraftStore`, `FileComposerDraftPersistence` and the `MessageOutbox` queue and controls. RightKitStore now depends on RightKitFS and RightKitJobQueue. The host supplies the storage root and legacy locations. Additive.
