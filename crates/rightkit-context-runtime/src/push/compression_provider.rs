@@ -142,9 +142,19 @@ fn prioritize_lines(source: &str, query: &str, budget: usize) -> String {
     });
     let mut protected = Vec::new();
     let mut ordinary = Vec::new();
+    let mut in_fence = false;
     for (i, line) in lines.iter().enumerate() {
         let lower = line.to_ascii_lowercase();
-        if complete_read || is_protected(line) || terms.iter().any(|term| lower.contains(term)) {
+        let fence = line.trim_start().starts_with("```");
+        let fenced = in_fence || fence;
+        if fence {
+            in_fence = !in_fence;
+        }
+        if complete_read
+            || fenced
+            || is_protected(line)
+            || terms.iter().any(|term| lower.contains(term))
+        {
             protected.push(i);
         } else {
             ordinary.push(i);
@@ -202,6 +212,33 @@ fn is_protected(line: &str) -> bool {
         || has_labeled_id(line)
         || has_uuid(line)
         || has_hash(line)
+        || has_link(line)
+        || has_path_line(line)
+}
+
+fn has_link(line: &str) -> bool {
+    line.contains("http://") || line.contains("https://")
+}
+fn has_path_line(line: &str) -> bool {
+    line.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '`' | '(' | ')' | '[' | ']' | ',' | ';' | '"' | '\'' | '<' | '>'
+            )
+    })
+    .any(|word| {
+        let word = word.trim_end_matches('.');
+        let Some((path, rest)) = word.rsplit_once(':') else {
+            return false;
+        };
+        let first = rest.split('-').next().unwrap_or("");
+        !path.is_empty()
+            && path.contains('.')
+            && !path.contains("://")
+            && !first.is_empty()
+            && first.bytes().all(|c| c.is_ascii_digit())
+    })
 }
 
 fn word(b: u8) -> bool {
@@ -289,4 +326,32 @@ fn has_hash(line: &str) -> bool {
                     && v.bytes()
                         .all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f')))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_and_path_line_citations_are_protected() {
+        assert!(is_protected("see https://example.org/doc"));
+        assert!(is_protected("at src/lib.rs:42."));
+        assert!(is_protected("(src/lib.rs:10-20)"));
+        assert!(!is_protected("note: nothing to keep here"));
+    }
+
+    #[test]
+    fn fenced_block_lines_survive_a_small_budget() {
+        let filler = "plain filler sentence with no marker\n".repeat(40);
+        let source = format!("{filler}```\nlet kept = 1;\n```\n{filler}");
+        let result = compress_query_aware(&CompressionRequest {
+            source,
+            path: None,
+            query: String::new(),
+            budget_tokens: 40,
+            authority_admitted: true,
+            freshness_valid: true,
+        });
+        assert!(result.text.contains("let kept = 1;"));
+    }
 }
