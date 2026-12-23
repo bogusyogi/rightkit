@@ -1,5 +1,9 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- New target and product `RightKitTranscriptContent` (tests `RightKitTranscriptContentTests`), moved from a host app: `RightKitTranscriptExportFormatter`, writer and iOS export menu, `RightKitSessionPackageImporter`, `TerminalOutputSanitizer` and `MessageLinkNormalizer`. Export words and menu labels are parameters with neutral defaults; the file link scheme is `MessageLinkNormalizer(fileScheme:)`. Additive.
+
 ## 0.13.0 - 2026-12-23
 
 Password-vault copies (#2521), capture exclusion and one-shot sound (#413), device-code sign-in (#1705) and the control lint (#2011).

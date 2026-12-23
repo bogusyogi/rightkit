@@ -53,6 +53,7 @@ let package = Package(
         .library(name: "RightKitCLIProtocol", targets: ["RightKitCLIProtocol"]),
         .library(name: "RightKitURLPolicy", targets: ["RightKitURLPolicy"]),
         .library(name: "RightKitDaemonClient", targets: ["RightKitDaemonClient"]),
+        .library(name: "RightKitTranscriptContent", targets: ["RightKitTranscriptContent"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
@@ -170,5 +171,9 @@ let package = Package(
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
+        // Transcript export to Markdown and JSON, session package import, terminal escape stripping and message
+        // link normalizing. Foundation; the export menu is iOS only.
+        .target(name: "RightKitTranscriptContent"),
+        .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"]),
     ],
 )
