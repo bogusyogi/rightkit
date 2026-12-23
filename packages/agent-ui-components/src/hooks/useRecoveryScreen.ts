@@ -1,0 +1,117 @@
+import { projectConnectionError } from "@rightkit/agent-ui-core/lib/connection/connectionErrorProjection";
+import {
+  resolveRecoveryNextStep,
+  type RecoveryVariant,
+} from "@rightkit/agent-ui-core/lib/connection/recovery/recoveryPolicy";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+
+export interface UseRecoveryScreenOptions<Config> {
+  variant: RecoveryVariant;
+  showRemoteForm: boolean;
+  detail?: string;
+  isRetrying: boolean;
+  onRetry?: () => void;
+  onChooseRemote?: () => void;
+  onSwitchToLocalFromRemote?: () => void;
+  onEnterLocalSetup?: () => void;
+  onSubmitRemote?: (url: string, label: string) => void;
+  onRestarted?: (next: Config) => void;
+  /** Whether this host can restart the local engine itself. */
+  canRestart: () => boolean;
+  restart: () => Promise<Config>;
+}
+
+/** Retry, local restart and remote-form behaviour of a connection recovery screen. */
+export function useRecoveryScreen<Config>({
+  variant,
+  showRemoteForm,
+  detail,
+  isRetrying,
+  onRetry,
+  onChooseRemote,
+  onSwitchToLocalFromRemote,
+  onEnterLocalSetup,
+  onSubmitRemote,
+  onRestarted,
+  canRestart,
+  restart,
+}: UseRecoveryScreenOptions<Config>) {
+  const [remoteUrl, setRemoteUrl] = useState("");
+  const [remoteLabel, setRemoteLabel] = useState("");
+  const [restarting, setRestarting] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
+  const shownDetail = (restartError ?? detail)?.trim();
+  const busy = isRetrying || restarting;
+
+  const restartLocal = useCallback(async () => {
+    setRestartError(null);
+    if (canRestart()) {
+      setRestarting(true);
+      try {
+        const next = await restart();
+        onRestarted?.(next);
+      } catch (error) {
+        setRestartError(projectConnectionError(error, "local").detail);
+      } finally {
+        setRestarting(false);
+      }
+      return;
+    }
+    onRetry?.();
+  }, [canRestart, restart, onRetry, onRestarted]);
+
+  const handleRetry = useCallback(async () => {
+    if (variant !== "local-unavailable") {
+      onRetry?.();
+      return;
+    }
+    await restartLocal();
+  }, [onRetry, restartLocal, variant]);
+
+  const handleLocal = useCallback(async () => {
+    const step = resolveRecoveryNextStep(variant, "use-local");
+    if (step.kind === "local-setup") {
+      onEnterLocalSetup?.();
+      return;
+    }
+    if (onSwitchToLocalFromRemote) {
+      onSwitchToLocalFromRemote();
+      return;
+    }
+    await restartLocal();
+  }, [onEnterLocalSetup, onSwitchToLocalFromRemote, restartLocal, variant]);
+
+  const handleRemote = useCallback(() => {
+    const step = resolveRecoveryNextStep(variant, "use-remote");
+    if (step.kind === "remote-form") onChooseRemote?.();
+  }, [onChooseRemote, variant]);
+
+  const submitRemote = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (remoteUrl.trim()) onSubmitRemote?.(remoteUrl.trim(), remoteLabel.trim());
+    },
+    [onSubmitRemote, remoteLabel, remoteUrl],
+  );
+
+  const remoteUrlInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (showRemoteForm) remoteUrlInputRef.current?.focus();
+  }, [showRemoteForm]);
+
+  return {
+    remoteUrl,
+    setRemoteUrl,
+    remoteLabel,
+    setRemoteLabel,
+    restartError,
+    shownDetail,
+    busy,
+    handleRetry,
+    handleLocal,
+    handleRemote,
+    submitRemote,
+    remoteUrlInputRef,
+  };
+}
