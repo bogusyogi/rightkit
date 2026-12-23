@@ -247,10 +247,8 @@ mod tests {
 
     fn set_nonblocking(fd: i32) {
         // SAFETY: F_SETFL with O_NONBLOCK takes one int and changes only this descriptor's flags.
-        assert_ne!(
-            unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) },
-            -1
-        );
+        let set = unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) };
+        assert_ne!(set, -1);
     }
 
     fn close(fd: i32) {
@@ -265,11 +263,8 @@ mod tests {
         let registration = notify_register(&name).expect("registration succeeds");
         assert!(!notify_changed(registration.token), "nothing is posted yet");
         // SAFETY: `name` is NUL-terminated and lives across the call.
-        assert_eq!(
-            unsafe { notify_post(name.as_ptr()) },
-            0,
-            "notify_post succeeds"
-        );
+        let posted = unsafe { notify_post(name.as_ptr()) };
+        assert_eq!(posted, 0, "notify_post succeeds");
         let fd = registration.fd.expect("descriptor delivery is available");
         let ready = poll_readable(&[fd], 2000);
         assert!(
