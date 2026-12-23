@@ -70,7 +70,7 @@ const helpOrVersion = args.includes("-h") || args.includes("--help") || args.inc
     let repo; let commit;
     if (split) { repo = split.checkout; commit = split.commit; } else {
       const dir = appDirectory(args, process.cwd());
-      const git = (...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8" });
+      const git = (...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8", windowsHide: true });
       const top = git("rev-parse", "--show-toplevel");
       const head = git("rev-parse", "HEAD");
       commit = head.status === 0 ? head.stdout.trim() : null;

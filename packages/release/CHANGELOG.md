@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.37
+- Fixed: `right-release` asks git for the commit it builds without opening a console window on Windows.
 - Depends on `@rightkit/outdated` 0.3.2.
 - `stage-xcframework`: `--headers` is optional, for a host whose C header comes from a Swift package C target (`RightKitMeshLink`). Not run.
 - Added: `right-release kill-processes --platform mac|win` stops running app processes by exact name before a build (`pkill -x` on mac, `taskkill /IM` on Windows), from config `stopProcesses` (`{ mac: [...], win: [...] }`). Names must be plain process names; a platform without a list fails. It is refused by hand, like `runtime-stage`. Moved from an app's `scripts/kill-stale-app.mjs`.
