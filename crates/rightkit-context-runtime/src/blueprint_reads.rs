@@ -188,7 +188,12 @@ pub fn list(root: &Path, words: &[String]) -> Result<Value, String> {
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
     let mut command = OwnedCommand::new("git");
-    command.command_mut().args(args).current_dir(root);
+    // A read that is killed at its deadline must not leave `.git/index.lock` behind.
+    command
+        .command_mut()
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(args)
+        .current_dir(root);
     let options = CaptureOptions::new()
         .stdout_cap(GIT_OUTPUT_CAP)
         .stderr_cap(0)
