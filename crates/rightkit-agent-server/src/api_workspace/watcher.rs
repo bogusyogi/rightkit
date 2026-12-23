@@ -218,67 +218,20 @@ impl WorkspaceWatcher {
                     PathBuf::from(&self.workspace_root),
                 )
             };
-            let (mut new_snapshot, scan_truncated) = bounded_walk_collect(&trust_root);
-            let mut events: Vec<WorkspaceWatchEvent> = Vec::new();
-            for (path, prev) in &previous {
-                match new_snapshot.get(path) {
-                    None if !scan_truncated => events.push(WorkspaceWatchEvent {
-                        kind: "removed".into(),
-                        path: rel_to_root(&trust_root, path),
-                        at: now_iso(),
-                        fingerprint: None,
-                        reason: None,
-                        size_bytes: None,
-                        modified_at: None,
-                    }),
-                    // A partial scan cannot establish deletion: preserve
-                    // the prior unseen entry until a complete scan proves it.
-                    None => {}
-                    Some(curr)
-                        if curr.exists
-                            && prev.exists
-                            && (curr.fingerprint != prev.fingerprint
-                                || curr.size_bytes != prev.size_bytes
-                                || curr.modified_at_ms != prev.modified_at_ms) =>
-                    {
-                        events.push(WorkspaceWatchEvent {
-                            kind: "modified".into(),
-                            path: rel_to_root(&trust_root, path),
-                            at: now_iso(),
-                            fingerprint: curr.fingerprint.clone(),
-                            reason: (curr.fingerprint.is_none()
-                                && curr.size_bytes > MAX_TEXT_BYTES)
-                                .then(|| {
-                                    "file exceeds watch content limit; metadata change only".into()
-                                }),
-                            size_bytes: Some(curr.size_bytes),
-                            modified_at: modified_iso_for_ms(curr.modified_at_ms),
-                        });
-                    }
-                    _ => {}
-                }
-            }
-            for (path, curr) in &new_snapshot {
-                if !previous.contains_key(path) && curr.exists {
-                    events.push(WorkspaceWatchEvent {
-                        kind: "created".into(),
-                        path: rel_to_root(&trust_root, path),
-                        at: now_iso(),
-                        fingerprint: curr.fingerprint.clone(),
-                        reason: (curr.fingerprint.is_none() && curr.size_bytes > MAX_TEXT_BYTES)
-                            .then(|| "file exceeds watch content limit; metadata only".into()),
-                        size_bytes: Some(curr.size_bytes),
-                        modified_at: modified_iso_for_ms(curr.modified_at_ms),
-                    });
-                }
-            }
-            if scan_truncated {
+            let mut scan = bounded_walk_collect(&trust_root);
+            let mut events = diff_scans(&trust_root, &previous, &mut scan);
+            if scan.truncated || !scan.unreadable.is_empty() {
+                let reason = if scan.truncated {
+                    "watch scan byte budget exhausted; snapshot is partial"
+                } else {
+                    "watch scan could not read part of the workspace; snapshot is partial"
+                };
                 events.push(WorkspaceWatchEvent {
                     kind: "degraded".into(),
                     path: self.workspace_root.clone(),
                     at: now_iso(),
                     fingerprint: None,
-                    reason: Some("watch scan byte budget exhausted; snapshot is partial".into()),
+                    reason: Some(reason.into()),
                     size_bytes: None,
                     modified_at: None,
                 });
@@ -300,14 +253,7 @@ impl WorkspaceWatcher {
             }
             {
                 let mut state = self.state.lock().expect("watcher-state poisoned");
-                if scan_truncated {
-                    for (path, previous_entry) in &previous {
-                        new_snapshot
-                            .entry(path.clone())
-                            .or_insert_with(|| previous_entry.clone());
-                    }
-                }
-                state.last_snapshot = new_snapshot;
+                state.last_snapshot = scan.snapshot;
             }
             // Fan out — drop events for any subscriber whose channel is
             // full (bounded, so back-pressure surfaces, doesn't block).
@@ -341,11 +287,94 @@ impl WorkspaceWatcher {
     }
 }
 
-fn bounded_walk_collect(root: &Path) -> (HashMap<PathBuf, FileFingerprint>, bool) {
+/// The events between the `previous` snapshot and `scan`. Every previous entry
+/// the scan could not see stays in `scan.snapshot` and is not reported removed.
+fn diff_scans(
+    trust_root: &Path,
+    previous: &HashMap<PathBuf, FileFingerprint>,
+    scan: &mut Scan,
+) -> Vec<WorkspaceWatchEvent> {
+    let mut events: Vec<WorkspaceWatchEvent> = Vec::new();
+    for (path, prev) in previous {
+        match scan.snapshot.get(path) {
+            None if !scan.unseen(path) => events.push(WorkspaceWatchEvent {
+                kind: "removed".into(),
+                path: rel_to_root(trust_root, path),
+                at: now_iso(),
+                fingerprint: None,
+                reason: None,
+                size_bytes: None,
+                modified_at: None,
+            }),
+            // A partial scan cannot establish deletion: preserve
+            // the prior unseen entry until a complete scan proves it.
+            None => {}
+            Some(curr)
+                if curr.exists
+                    && prev.exists
+                    && (curr.fingerprint != prev.fingerprint
+                        || curr.size_bytes != prev.size_bytes
+                        || curr.modified_at_ms != prev.modified_at_ms) =>
+            {
+                events.push(WorkspaceWatchEvent {
+                    kind: "modified".into(),
+                    path: rel_to_root(trust_root, path),
+                    at: now_iso(),
+                    fingerprint: curr.fingerprint.clone(),
+                    reason: (curr.fingerprint.is_none() && curr.size_bytes > MAX_TEXT_BYTES)
+                        .then(|| "file exceeds watch content limit; metadata change only".into()),
+                    size_bytes: Some(curr.size_bytes),
+                    modified_at: modified_iso_for_ms(curr.modified_at_ms),
+                });
+            }
+            _ => {}
+        }
+    }
+    for (path, curr) in &scan.snapshot {
+        if !previous.contains_key(path) && curr.exists {
+            events.push(WorkspaceWatchEvent {
+                kind: "created".into(),
+                path: rel_to_root(trust_root, path),
+                at: now_iso(),
+                fingerprint: curr.fingerprint.clone(),
+                reason: (curr.fingerprint.is_none() && curr.size_bytes > MAX_TEXT_BYTES)
+                    .then(|| "file exceeds watch content limit; metadata only".into()),
+                size_bytes: Some(curr.size_bytes),
+                modified_at: modified_iso_for_ms(curr.modified_at_ms),
+            });
+        }
+    }
+    for (path, entry) in previous {
+        if !scan.snapshot.contains_key(path) && scan.unseen(path) {
+            scan.snapshot.insert(path.clone(), entry.clone());
+        }
+    }
+    events
+}
+
+/// One bounded walk of the workspace.
+struct Scan {
+    snapshot: HashMap<PathBuf, FileFingerprint>,
+    /// A scan limit stopped the walk early.
+    truncated: bool,
+    /// Folders and files that exist but could not be read.
+    unreadable: Vec<PathBuf>,
+}
+
+impl Scan {
+    /// Whether `path` missing from this scan says nothing about its existence.
+    fn unseen(&self, path: &Path) -> bool {
+        self.truncated || self.unreadable.iter().any(|at| path.starts_with(at))
+    }
+}
+
+fn bounded_walk_collect(root: &Path) -> Scan {
     let mut snapshot = HashMap::new();
     let mut stack = vec![root.to_path_buf()];
     let mut scanned_bytes = 0_u64;
     let mut truncated = false;
+    let mut unreadable = Vec::new();
+    let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
     while let Some(dir) = stack.pop() {
         if snapshot.len() >= MAX_CHILDREN_PER_LIST || scanned_bytes >= SEARCH_BUDGET_BYTES {
             truncated = true;
@@ -353,25 +382,52 @@ fn bounded_walk_collect(root: &Path) -> (HashMap<PathBuf, FileFingerprint>, bool
         }
         let read = match std::fs::read_dir(&dir) {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(error) => {
+                if !gone(&error) {
+                    unreadable.push(dir);
+                }
+                continue;
+            }
         };
-        for entry in read.flatten() {
+        for entry in read {
             if snapshot.len() >= MAX_CHILDREN_PER_LIST || scanned_bytes >= SEARCH_BUDGET_BYTES {
                 truncated = true;
                 break;
             }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => {
+                    unreadable.push(dir.clone());
+                    continue;
+                }
+            };
             let path = entry.path();
-            if path.is_dir() {
+            // A folder that can be listed but not entered fails here, per entry.
+            let kind = match std::fs::metadata(&path) {
+                Ok(kind) => kind,
+                Err(error) => {
+                    if !gone(&error) {
+                        unreadable.push(path);
+                    }
+                    continue;
+                }
+            };
+            if kind.is_dir() {
                 if is_workspace_tree_noise(&entry.file_name().to_string_lossy()) {
                     continue;
                 }
                 stack.push(path);
                 continue;
             }
-            if path.is_file() {
+            if kind.is_file() {
                 let metadata = match entry.metadata() {
                     Ok(m) => m,
-                    Err(_) => continue,
+                    Err(error) => {
+                        if !gone(&error) {
+                            unreadable.push(path);
+                        }
+                        continue;
+                    }
                 };
                 let size_bytes = metadata.len();
                 let fp = if size_bytes <= MAX_TEXT_BYTES
@@ -399,7 +455,11 @@ fn bounded_walk_collect(root: &Path) -> (HashMap<PathBuf, FileFingerprint>, bool
             }
         }
     }
-    (snapshot, truncated)
+    Scan {
+        snapshot,
+        truncated,
+        unreadable,
+    }
 }
 
 fn modified_iso_for_ms(value: Option<u128>) -> Option<String> {
@@ -462,4 +522,44 @@ pub(crate) async fn get_workspace_watch_handler(
         )));
     let sse = Sse::new(stream).keep_alive(KeepAlive::new());
     Ok(sse.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_below_an_unreadable_folder_is_reported_removed() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path();
+        std::fs::create_dir(root.join("locked")).unwrap();
+        std::fs::write(root.join("locked").join("kept.txt"), "x").unwrap();
+        std::fs::write(root.join("deleted.txt"), "x").unwrap();
+        let before = bounded_walk_collect(root).snapshot;
+        std::fs::remove_file(root.join("deleted.txt")).unwrap();
+        // The scan an unreadable `locked` produces.
+        let mut scan = Scan {
+            snapshot: HashMap::new(),
+            truncated: false,
+            unreadable: vec![root.join("locked")],
+        };
+        let events = diff_scans(root, &before, &mut scan);
+        let removed: Vec<_> = events.iter().map(|event| event.path.as_str()).collect();
+        assert_eq!(removed, ["deleted.txt"]);
+        assert!(scan
+            .snapshot
+            .contains_key(&root.join("locked").join("kept.txt")));
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_recorded_as_unreadable() {
+        let temp = tempfile::TempDir::new().unwrap();
+        // Listing a plain file fails with an error other than "not found".
+        let file = temp.path().join("not-a-folder");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(bounded_walk_collect(&file).unreadable, [file.clone()]);
+        assert!(bounded_walk_collect(&temp.path().join("gone"))
+            .unreadable
+            .is_empty());
+    }
 }

@@ -75,11 +75,39 @@ fn validate_ort_runtime(
 /// not be conflated with this daemon token when reasoning about the attack
 /// surface.
 pub fn generate_token() -> String {
-    let mut bytes = [0u8; 16];
-    if let Err(err) = getrandom::fill(&mut bytes) {
-        // stderr only: stdout carries the single-line startup contract.
-        eprintln!("fatal: OS RNG unavailable; refusing to mint a guessable daemon token: {err}");
-        std::process::exit(1);
+    match token_from(getrandom::fill) {
+        Ok(token) => token,
+        Err(err) => {
+            // stderr only: stdout carries the single-line startup contract.
+            eprintln!(
+                "fatal: OS RNG unavailable; refusing to mint a guessable daemon token: {err}"
+            );
+            std::process::exit(1);
+        }
     }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// [`generate_token`] for a request: a failing RNG is that request's error, and
+/// the daemon keeps running.
+pub(crate) fn token_from<E>(fill: impl FnOnce(&mut [u8]) -> Result<(), E>) -> Result<String, E> {
+    let mut bytes = [0u8; 16];
+    fill(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::token_from;
+
+    #[test]
+    fn a_failing_rng_is_an_error_to_the_caller_and_no_token() {
+        assert_eq!(token_from(|_| Err("no entropy")), Err("no entropy"));
+        assert_eq!(
+            token_from(|bytes| {
+                bytes.fill(0xab);
+                Ok::<_, ()>(())
+            }),
+            Ok("ab".repeat(16))
+        );
+    }
 }

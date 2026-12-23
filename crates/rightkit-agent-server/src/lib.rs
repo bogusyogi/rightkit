@@ -242,6 +242,7 @@ fn exit_quietly_on_broken_pipe() {
             .or_else(|| payload.downcast_ref::<&str>().copied())
             .unwrap_or("");
         if message.contains("failed printing to std") && message.contains("Broken pipe") {
+            cli_log::clean_up_before_exit(141);
             std::process::exit(141);
         }
         previous(info);
@@ -445,5 +446,52 @@ mod tests {
             Some("serve".into())
         );
         assert_eq!(words(&["--caller"]), None);
+    }
+}
+
+#[cfg(test)]
+mod broken_pipe_tests {
+    const CHILD: &str = "RK_TEST_BROKEN_PIPE_CHILD";
+
+    #[test]
+    fn a_broken_pipe_exit_writes_the_call_journal() {
+        let name = "broken_pipe_tests::a_broken_pipe_exit_writes_the_call_journal";
+        if std::env::var_os(CHILD).is_some() {
+            // The hook and the exit are process wide, so they run in a child.
+            crate::scratch_state::use_scratch_state();
+            super::exit_quietly_on_broken_pipe();
+            crate::cli_journal::begin(
+                "interactive",
+                "spend",
+                "in_app",
+                false,
+                "inline",
+                None,
+                None,
+            );
+            panic!("failed printing to stdout: Broken pipe");
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--test-threads=1"])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let state = std::env::temp_dir().join(format!("rk-agent-server-state-{}", child.id()));
+        assert_eq!(child.wait().unwrap().code(), Some(141));
+        let mut folders = vec![state.clone()];
+        let mut journal = String::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                if entry.path().is_dir() {
+                    folders.push(entry.path());
+                } else if entry.file_name() == "cli-journal.jsonl" {
+                    journal = std::fs::read_to_string(entry.path()).unwrap();
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(state);
+        assert!(journal.contains("\"interactive\""), "journal: {journal:?}");
     }
 }

@@ -1284,11 +1284,21 @@ pub(crate) async fn rewind_session(
     )?;
     let canonical = match body.as_ref() {
         Some(Json(request)) => serde_json::json!({
-            "point": request.point.as_ref().map(|point| serde_json::json!({
-                "text": point.text,
-                "nthFromEnd": point.nth_from_end,
-                "createdAt": point.created_at,
-            })),
+            "point": request.point.as_ref().map(|point| {
+                let mut canonical = serde_json::json!({
+                    "text": point.text,
+                    "nthFromEnd": point.nth_from_end,
+                    "createdAt": point.created_at,
+                });
+                // Added only when sent, so a stored digest without them still matches.
+                if let Some(id) = &point.message_id {
+                    canonical["messageId"] = serde_json::json!(id);
+                }
+                if let Some(revision) = &point.history_revision {
+                    canonical["historyRevision"] = serde_json::json!(revision);
+                }
+                canonical
+            }),
             "mode": request.mode,
         }),
         None => serde_json::Value::Null,
@@ -1337,6 +1347,8 @@ async fn rewind_session_once(
                 text: point.text,
                 nth_from_end: point.nth_from_end,
                 created_at: point.created_at,
+                message_id: point.message_id,
+                history_revision: point.history_revision,
             };
             if mode != super::rewind::RewindMode::Conversation {
                 if let Some(refusal) = super::rewind::lease_refusal(&state, &id).await {
@@ -1426,6 +1438,10 @@ pub(crate) struct RewindPointRequest {
     pub text: String,
     pub nth_from_end: usize,
     pub created_at: String,
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub history_revision: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1490,6 +1506,8 @@ pub(crate) async fn rewind_points_handler(
                 "text": point.text,
                 "nthFromEnd": point.nth_from_end,
                 "createdAt": point.created_at,
+                "messageId": point.message_id,
+                "historyRevision": point.history_revision,
             })
         })
         .collect::<Vec<_>>())))

@@ -66,7 +66,8 @@ pub(crate) fn session_openapi_response_schema(method: &str, path: &str) -> Optio
         })),
         ("get", "/sessions/{id}/rewind/points") => Some(json!({
             "type":"array","items":{"type":"object","required":["text","nthFromEnd","createdAt"],
-                "properties":{"text":{"type":"string"},"nthFromEnd":{"type":"integer","minimum":0},"createdAt":{"type":"string"}}}
+                "properties":{"text":{"type":"string"},"nthFromEnd":{"type":"integer","minimum":0},"createdAt":{"type":"string"},
+                    "messageId":{"type":"string"},"historyRevision":{"type":"string"}}}
         })),
         ("get", "/sessions/{id}/events") => Some(event_stream_response_schema()),
         ("get", "/sessions/{id}/events/history") => Some(protocol_events_response_schema()),

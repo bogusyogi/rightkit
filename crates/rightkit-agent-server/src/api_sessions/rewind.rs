@@ -162,6 +162,12 @@ pub struct RewindPoint {
     /// latest), so repeated identical prompts stay addressable.
     pub nth_from_end: usize,
     pub created_at: String,
+    /// The prompt's message id. A client sends back what the points list gave;
+    /// without it, `text` and `created_at` must match exactly one prompt.
+    pub message_id: Option<String>,
+    /// The prompt list this point was read from (see [`history_revision`]). When
+    /// sent, a list that has changed since refuses the rewind.
+    pub history_revision: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +212,64 @@ fn locate(messages: &[TranscriptMessage], text: &str, nth_from_end: usize) -> Op
         })
         .nth(nth_from_end)
         .map(|(position, _)| position)
+}
+
+/// The id, text and time of a message the rewind picker offers.
+fn rewindable(message: &TranscriptMessage) -> Option<(&str, String, &str)> {
+    let TranscriptMessage::User {
+        id,
+        content,
+        created_at,
+        pinned: false,
+        ..
+    } = message
+    else {
+        return None;
+    };
+    let text = clean(content);
+    (!text.is_empty()).then_some((id.as_str(), text, created_at.as_str()))
+}
+
+/// Changes whenever a prompt is added to or removed from the history.
+fn history_revision(messages: &[TranscriptMessage]) -> String {
+    let mut rows = String::new();
+    for (id, _, created_at) in messages.iter().filter_map(rewindable) {
+        rows.push_str(&format!("{id}\0{created_at}\n"));
+    }
+    rightkit_fs::digest::sha256_bytes(rows.as_bytes())
+}
+
+/// The `nth_from_end` (as [`locate`] counts) of the one prompt `point` names in
+/// `messages`. The point's own count is not used: a newer identical prompt
+/// shifts it.
+fn select_point(messages: &[TranscriptMessage], point: &RewindPoint) -> Result<usize, String> {
+    if let Some(revision) = &point.history_revision {
+        if *revision != history_revision(messages) {
+            return Err(
+                "The history changed since this list was read. Nothing was changed.".to_string(),
+            );
+        }
+    }
+    let mut named = messages.iter().enumerate().filter(|(_, message)| {
+        rewindable(message).is_some_and(|(id, text, created_at)| {
+            text == point.text
+                && match &point.message_id {
+                    Some(wanted) => wanted == id,
+                    None => point.created_at == created_at,
+                }
+        })
+    });
+    let (Some((position, _)), None) = (named.next(), named.next()) else {
+        return Err(
+            "The history does not hold exactly one such prompt. Nothing was changed.".to_string(),
+        );
+    };
+    Ok(messages[position + 1..]
+        .iter()
+        .filter(|message| {
+            matches!(message, TranscriptMessage::User { content, .. } if clean(content) == point.text)
+        })
+        .count())
 }
 
 /// A forked or otherwise dormant session is saved but not live; bring it back before rewinding it
@@ -341,29 +405,18 @@ pub(crate) async fn rewind_points(
         .get_session(session_id)
         .ok_or_else(|| format!("session '{session_id}' not found"))?;
     let transcript = lock_recover(&live.transcript, "session.transcript");
-    let mut rows: Vec<(String, String)> = transcript
-        .iter()
-        .filter_map(|message| match message {
-            TranscriptMessage::User {
-                content,
-                created_at,
-                pinned: false,
-                ..
-            } => {
-                let text = clean(content);
-                (!text.is_empty()).then(|| (text, created_at.clone()))
-            }
-            _ => None,
-        })
-        .collect();
+    let revision = history_revision(&transcript);
+    let mut rows: Vec<(&str, String, &str)> = transcript.iter().filter_map(rewindable).collect();
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut points = Vec::with_capacity(rows.len());
-    while let Some((text, created_at)) = rows.pop() {
+    while let Some((id, text, created_at)) = rows.pop() {
         let nth = seen.entry(text.clone()).or_default();
         points.push(RewindPoint {
             text,
             nth_from_end: *nth,
-            created_at,
+            created_at: created_at.to_string(),
+            message_id: Some(id.to_string()),
+            history_revision: Some(revision.clone()),
         });
         *nth += 1;
     }
@@ -390,6 +443,14 @@ pub(crate) async fn rewind_to_message(
             return Err(refusal.message());
         }
     }
+    // The named prompt, with its count taken from the history as it is now.
+    let point = {
+        let transcript = lock_recover(&live.transcript, "session.transcript");
+        RewindPoint {
+            nth_from_end: select_point(&transcript, point)?,
+            ..point.clone()
+        }
+    };
     touch_session(&live);
     let mut report = RewindReport {
         text: point.text.clone(),
@@ -404,7 +465,7 @@ pub(crate) async fn rewind_to_message(
         let (resp_tx, resp_rx) = tokio::sync::oneshot::channel::<Option<String>>();
         let (tail_tx, tail_rx) = tokio::sync::oneshot::channel::<Vec<TranscriptMessage>>();
         live.rewind_tx
-            .send(RewindRequest::to_point(point, resp_tx, tail_tx))
+            .send(RewindRequest::to_point(&point, resp_tx, tail_tx))
             .await
             .map_err(|_| "The session engine is not accepting rewinds.".to_string())?;
         let removed = resp_rx.await.unwrap_or(None);
@@ -661,5 +722,42 @@ mod lease_tests {
         let refusal = LeaseRefusal::Held(vec!["same".to_string()]);
         assert_eq!(refusal.body()["code"], "workspace_lease_held");
         assert_eq!(refusal.body()["holderSessionId"], "same");
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    fn prompt(id: &str, created_at: &str) -> TranscriptMessage {
+        TranscriptMessage::User {
+            id: id.to_string(),
+            created_at: created_at.to_string(),
+            content: "again".to_string(),
+            trust: None,
+            pinned: false,
+            attachments: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_newer_identical_prompt_does_not_move_the_chosen_one() {
+        // Picked when `user-1` was the only prompt: it was the newest then.
+        let mut point = RewindPoint {
+            text: "again".to_string(),
+            nth_from_end: 0,
+            created_at: "t1".to_string(),
+            message_id: Some("user-1".to_string()),
+            history_revision: None,
+        };
+        let history = [prompt("user-1", "t1"), prompt("user-2", "t2")];
+        assert_eq!(select_point(&history, &point), Ok(1));
+        // A client that sends no id is matched by time, and refused on a tie.
+        point.message_id = None;
+        assert_eq!(select_point(&history, &point), Ok(1));
+        let tied = [prompt("user-1", "t1"), prompt("user-2", "t1")];
+        assert!(select_point(&tied, &point).is_err());
+        point.history_revision = Some(history_revision(&history[..1]));
+        assert!(select_point(&history, &point).is_err());
     }
 }
