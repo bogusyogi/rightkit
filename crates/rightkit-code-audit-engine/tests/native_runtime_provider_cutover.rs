@@ -266,7 +266,7 @@ fn every_frozen_runtime_script_id_dispatches_with_bound_denominator() {
             );
         }
         assert_authority(&result);
-        assert_status_is_settled(&spec.id.to_string(), &result);
+        assert_status_is_settled(spec.id.as_ref(), &result);
         if let Some(coverage) = result.coverage {
             assert_eq!(
                 coverage.denominator_digest, expected.digest,
@@ -325,7 +325,7 @@ fn missing_runtime_inputs_degrade_truthfully_without_fabricated_findings() {
                 spec.id
             );
         }
-        assert_status_is_settled(&spec.id.to_string(), &result);
+        assert_status_is_settled(spec.id.as_ref(), &result);
     }
     fs::remove_dir_all(root).unwrap();
 }

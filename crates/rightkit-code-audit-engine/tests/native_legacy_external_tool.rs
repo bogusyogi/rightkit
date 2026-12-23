@@ -604,7 +604,7 @@ fn managed_test_without_trust_has_no_start_receipt_or_tree_writes() {
     assert_eq!(receipt["executable"]["version"]["qualified"], false);
     assert!(receipt["stdout"].is_null());
     assert!(receipt["stderr"].is_null());
-    assert!(result.details.get("executionError").is_none());
+    assert!(!result.details.contains_key("executionError"));
     assert!(result
         .coverage_gaps
         .iter()
@@ -659,7 +659,7 @@ fn malformed_enrollment_fails_before_copy_or_client_call() {
         .iter()
         .any(|gap| gap.starts_with("test-enrollment-invalid:")));
     assert_eq!(result.details["testCommandResolution"]["status"], "invalid");
-    assert!(result.details.get("availability").is_none());
+    assert!(!result.details.contains_key("availability"));
     assert_eq!(result.details["executionReceipt"]["state"], "failed");
     assert_eq!(
         result.details["executionReceipt"]["processTree"]["started"],
