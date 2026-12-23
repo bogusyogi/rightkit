@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Compile faults found by reading: one `SubagentProgress` in RightKitAgentClient; `SessionLifecycleStateHandler` is declared again; `SessionViewModel.init` takes the host's `outboxQueue`; token and action closures of the Git and goal models are `@MainActor`; `WebKitRenderBridge` matches the navigation delegate signature; `GitHubRepositoryIdentity` and the credential request values are `Sendable`. Written, not compiled.
 - RightKitAccount: `AccountSessionStatus(session:)` reads the status of a stored session without the actor. Written, not compiled. Additive.
 - RightKitAgentMobile, moved from a host app: `AgentSessionStore`, `AgentSessionRecord`, `AgentSessionUsage`, `QueuedInstruction`, `AgentInstructionQueue` and `AgentInstructionOrigin`, generic over the host's `AgentSessionMessage` and `AgentSessionUsageTotals`, in the same stored JSON form. The host supplies the wording. Written, not compiled. Additive.
 - Moved from a host app, additive: RightKitTranscriptContent gains `MessageSemanticExtractor` and its snapshot, `CodeHighlighting`/`CodeToken` (the host picks colours) and `RenderCache`; RightKitAgentClient gains `TranscriptExporter`, `TranscriptExportFormat`, `TranscriptExportDocument`, `TranscriptExportIdentity` (the host supplies its names) and the `Codable` conformances of `TranscriptMessage` and `MessageRole`. Written, not compiled.

@@ -56,7 +56,7 @@ public final class LocalGitSourceModel {
     }
 
     public func hydrateLFS(
-        _ pointer: LocalGitLFSPointer, failureMessage: String, token: () async throws -> String
+        _ pointer: LocalGitLFSPointer, failureMessage: String, token: @MainActor () async throws -> String
     ) async {
         await perform {
             let token = try await token()
@@ -109,7 +109,7 @@ public final class LocalGitSourceModel {
         if error == nil { diff = (try? await git.diff(workspace: root)) ?? diff }
     }
 
-    public func sync(token: () async throws -> String, run: (String) async -> Void) async {
+    public func sync(token: @MainActor () async throws -> String, run: @MainActor (String) async -> Void) async {
         do {
             let token = try await token()
             await run(token)
@@ -131,7 +131,7 @@ public final class LocalGitSourceModel {
         return error == nil
     }
 
-    public func pull(token: () async throws -> String) async {
+    public func pull(token: @MainActor () async throws -> String) async {
         await perform {
             let token = try await token()
             try await git.pull(workspace: root, token: token)
@@ -139,7 +139,7 @@ public final class LocalGitSourceModel {
         await refresh()
     }
 
-    public func push(token: () async throws -> String) async {
+    public func push(token: @MainActor () async throws -> String) async {
         await perform {
             let token = try await token()
             try await git.push(workspace: root, token: token)
@@ -156,7 +156,7 @@ public final class LocalGitSourceModel {
         await perform { try await git.switchBranch(branch, workspace: root) }
     }
 
-    public func clone(remoteURL: String, token: () async throws -> String) async -> Bool {
+    public func clone(remoteURL: String, token: @MainActor () async throws -> String) async -> Bool {
         isBusy = true
         error = nil
         defer { isBusy = false }
@@ -183,7 +183,7 @@ public final class LocalGitSourceModel {
         }
     }
 
-    private func perform(_ action: () async throws -> Void) async {
+    private func perform(_ action: @MainActor () async throws -> Void) async {
         isBusy = true
         error = nil
         defer { isBusy = false }

@@ -24,7 +24,7 @@ public final class LocalSessionGoal {
         status = try await runtime.goalStatus()
     }
 
-    public func create(_ goal: String, on runtime: LocalRuntime, afterSuccess: () async -> Void) async {
+    public func create(_ goal: String, on runtime: LocalRuntime, afterSuccess: @MainActor () async -> Void) async {
         do {
             status = try await runtime.createGoal(goal)
             error = nil
@@ -34,7 +34,7 @@ public final class LocalSessionGoal {
         }
     }
 
-    public func audit(on runtime: LocalRuntime, isCurrent: () -> Bool, afterSuccess: () async -> Void) async {
+    public func audit(on runtime: LocalRuntime, isCurrent: () -> Bool, afterSuccess: @MainActor () async -> Void) async {
         isAuditInFlight = true
         defer {
             if isCurrent() {
@@ -53,7 +53,7 @@ public final class LocalSessionGoal {
         }
     }
 
-    public func stop(on runtime: LocalRuntime, afterSuccess: () async -> Void) async {
+    public func stop(on runtime: LocalRuntime, afterSuccess: @MainActor () async -> Void) async {
         do {
             status = try await runtime.stopGoal()
             error = nil
