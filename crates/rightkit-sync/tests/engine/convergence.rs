@@ -291,6 +291,53 @@ fn a_store_that_lost_every_item_deletes_nothing_elsewhere() {
     assert_eq!(b.local.len(), 2);
 }
 
+/// A store that loses everything it held just before downloaded items are written to it.
+struct LostWhileApplying(Local);
+impl LocalStore<Note> for LostWhileApplying {
+    fn all(&self) -> SyncResult<Vec<Note>> {
+        self.0.all()
+    }
+    fn remove(&self, id: &str) -> SyncResult<()> {
+        LocalStore::remove(&self.0, id)
+    }
+    fn apply_remote(&self, items: &[Note]) -> SyncResult<Vec<ApplyOutcome>> {
+        self.0 .0.lock().unwrap().clear();
+        self.0.apply_remote(items)
+    }
+}
+
+#[test]
+fn a_store_lost_while_a_known_item_arrives_deletes_nothing_elsewhere() {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, true), device(&zone, true));
+    for id in ["x", "y"] {
+        a.local.put(id, "v", 1, 1);
+    }
+    a.pass();
+    b.pass();
+    a.pass();
+    a.engine = SyncEngineBuilder::new(
+        Arc::new(NoteMapper),
+        Arc::new(zone.clone()),
+        Arc::new(LostWhileApplying(a.local.clone())),
+        Box::new(a.storage.clone()),
+    )
+    .clock(a.clock.clone())
+    .config(SyncConfig {
+        infer_local_deletions: true,
+        ..SyncConfig::default()
+    })
+    .build()
+    .unwrap();
+    b.local.put("x", "edited", 1, 5);
+    b.pass();
+    assert_eq!(a.pass().downloaded, 1);
+    assert_eq!(a.local.len(), 1, "y is lost here");
+    assert_eq!(a.pass().tombstones_written, 0);
+    b.pass();
+    assert_eq!(b.local.len(), 2);
+}
+
 #[test]
 fn an_item_deleted_right_after_it_arrived_is_deleted_everywhere() {
     let zone = MemoryBackend::new();

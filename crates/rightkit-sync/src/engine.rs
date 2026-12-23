@@ -216,6 +216,8 @@ pub struct SyncEngine<M: RecordMapper> {
     hooks: Arc<dyn PassHooks>,
     config: SyncConfig,
     store: LedgerStore,
+    /// Ids the local store took from the zone in this pass.
+    arrived: BTreeSet<String>,
     replay_flags: Vec<String>,
     counters: Counters,
     /// Set by `bind_account` for the pass in flight when it stopped on a consent gate.
@@ -321,6 +323,7 @@ impl<M: RecordMapper + 'static> SyncEngineBuilder<M> {
             hooks: self.hooks,
             config: self.config,
             store,
+            arrived: BTreeSet::new(),
             replay_flags: Vec::new(),
             counters: Counters::default(),
             gate: None,
@@ -625,6 +628,7 @@ where
         }
         let generation = self.auth.generation();
         self.gate = None;
+        self.arrived.clear();
         let result = self.pass_inner(generation, &mut rep);
         if let Some(req) = self.gate.take() {
             if result.is_ok() {
@@ -753,7 +757,10 @@ where
                             l.pending_apply.insert(id, server_rec);
                         })?;
                     }
-                    _ => rep.downloaded += 1,
+                    _ => {
+                        rep.downloaded += 1;
+                        self.arrived.insert(header.id.clone());
+                    }
                 }
             }
             let id = header.id.clone();
@@ -1450,6 +1457,7 @@ where
                     ApplyOutcome::Applied => {
                         rep.downloaded += 1;
                         applied_ids.push(p.id.clone());
+                        self.arrived.insert(p.id.clone());
                     }
                     ApplyOutcome::Deferred(why) => {
                         deferred += 1;
@@ -1504,6 +1512,7 @@ where
         // I/O must not advance the cursor or mark the ledger synced.
         self.check_current(generation)?;
         let flags = std::mem::take(&mut self.replay_flags);
+        let arrived = std::mem::take(&mut self.arrived);
         let token = fetched.token;
         self.store.mutate(|l| {
             for e in canonical.values() {
@@ -1526,8 +1535,10 @@ where
                 l.change_token = token;
             }
             l.has_synced = true;
-            // The store lost everything during this pass: what it listed before was not deleted.
-            if !landed.is_empty() && !landed.iter().any(|id| l.listed.contains(id)) {
+            // Only what this pass brought is there: the store was lost during it, and what it listed
+            // before was not deleted.
+            let kept = |id: &String| l.listed.contains(id) && !arrived.contains(id);
+            if !landed.is_empty() && !landed.iter().any(kept) {
                 l.listed.clear();
             }
             for id in landed {
