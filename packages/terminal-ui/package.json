@@ -23,6 +23,14 @@
       "types": "./dist/components/terminalSlot.d.ts",
       "import": "./dist/components/terminalSlot.js"
     },
+    "./hooks/useTerminalOverlay": {
+      "types": "./dist/hooks/useTerminalOverlay.d.ts",
+      "import": "./dist/hooks/useTerminalOverlay.js"
+    },
+    "./hooks/useTerminalPaneLayout": {
+      "types": "./dist/hooks/useTerminalPaneLayout.d.ts",
+      "import": "./dist/hooks/useTerminalPaneLayout.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
