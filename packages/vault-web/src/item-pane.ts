@@ -39,6 +39,8 @@ export interface ItemPane extends Observable<ItemPaneState> {
   readonly remove: () => Promise<void>;
   /** A failure of something shown beside the list, worded like the pane's own. */
   readonly fail: (error: unknown) => void;
+  /** Drop the shown failure, for example when the person searches again. */
+  readonly clearError: () => void;
 }
 
 export function createItemPane(options: ItemPaneOptions): ItemPane {
@@ -71,5 +73,6 @@ export function createItemPane(options: ItemPaneOptions): ItemPane {
       }
     },
     fail: (error) => store.set({ error: options.describe(error) }),
+    clearError: () => store.set({ error: "" }),
   };
 }

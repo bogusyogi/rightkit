@@ -77,7 +77,8 @@ impl ProcessIdentity {
             .map_err(|e| e.to_string())
     }
 
-    /// The private directory `<app folder>/<rel>` of this copy, created owner-only.
+    /// The private directory `<app folder>/<rel>` of this copy, created owner-only. An app folder that is a link, belongs to
+    /// someone else, or has a sibling whose name differs only in case is refused.
     pub fn data_dir(&self, rel: &str) -> Result<PathBuf, String> {
         let roots = mode::roots(&self.get().app, self.mode()).map_err(|e| e.to_string())?;
         AppRoot::for_app(&roots)

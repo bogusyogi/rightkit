@@ -6,6 +6,7 @@
 - View controllers and their hooks: `useVaultList`, `useItemForm`, `useTrash`, `useOwnerEvents`, `useBrowsers`, `useItemVersions`, `useItemAttachments`, `useItemAgents`, `useSecretField`, `useCopyAction`, `useHotp`, `useCaptureConfirm`, `quickAccessCommands`, `keepRanked`, `formatTotpCode`, `totpExpiring`.
 - `VaultSessionProvider` and `useVaultGuard`. `useVaultSession` also returns `phase` and `activeCapture`, and takes a `clipboard` that it clears on every drop.
 - `createSecretClipboard`: `text` is optional and defaults to the page clipboard.
+- The generator hides and drops its value when no character class is selected.
 - The generator returns `secret`, `usable` and `clearAsk`; `useUnlock` returns `creating`, `deviceOffered`, `mechanism` and `canSubmit`. `MAX_SEPARATOR_CHARS`, `isSecretMode`.
 - Controllers and hooks for the sync status, settings, conflicts and devices; the health report and developer scan (`addDevFolder`, `healthRows`); the recovery code, Emergency Kit, backup export, restore and automatic backups (`classifyRecoveryRefusal`); travel mode; device unlock (`deviceUnlockAction`), password change and account defaults; the agent stop, agents, activity, agent pairing and approval card; the workload list; an item's recovery codes; and the sealed and plain exports.
 - The join and pairing controllers have `ready()`: whether the current step's required fields are filled.
