@@ -24,6 +24,9 @@ func TestAnOrderThatNamesSomethingForbiddenIsNotSent(t *testing.T) {
 	if _, err := s.Do("click", map[string]any{"selector": "#history"}); err == nil || err.Error() == refusal {
 		t.Errorf("an allowed order was refused: %v", err)
 	}
+	if err := (Config{Never: []string{"Save & rotate"}}).refuseNever(map[string]any{"text": "Save & rotate\nnow"}); err == nil {
+		t.Error("a text that JSON writes with escapes got past")
+	}
 	if err := (Config{Never: []string{"--"}}).refuseNever("x"); err == nil {
 		t.Error("an empty name was accepted")
 	}
