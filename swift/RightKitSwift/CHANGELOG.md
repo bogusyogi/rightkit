@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- RightKitSpeech (iOS), moved from a host app: `ContinuedProcessingSession` with its labels, and `BackgroundProcessingScheduler`. The host supplies identifiers, wording and the sync handler. Additive.
 - RightKitCloudSync, moved from a host app: `PromptTemplate`, `PromptTemplateStore`, `PromptTemplateCloudSync`, `PromptTemplateSyncConfiguration`, `PromptTemplateSyncHost` and `PromptTemplateSyncLabels`. The host supplies defaults keys, seed templates, CloudKit names and wording. Additive.
 - Moved from a host app, additive: new target and product `RightKitNotifications` (`LocalNotificationPoster`, `LocalNotificationCenter`, `ForegroundBannerPresenter`; the host supplies wording and identifiers). RightKitUpdate: `ReleaseChangelog` and `ChangelogEntry` (the host supplies the URL and cache key). RightKitCredentials: `RecoveryKeyStore`, `RecoveryBackup`, `RecoveryKeyError`. RightKitAccount: `PhoneRecoveryClient` (the host supplies the endpoints and session token).
 
