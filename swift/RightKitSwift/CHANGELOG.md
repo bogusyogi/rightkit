@@ -15,6 +15,9 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - New product `RightKitIngest` (rightkit#1471): article, carousel, hosted and direct media, image and PDF extraction; on-device transcription choice; source detection; the persisted job queue with its stage rules; the library store with Markdown export; the shared-container speech model store. The host passes one `IngestConfiguration` (groups, folders, defaults key, URL policy, diagnostics, user text), the hosted-video stream resolver and, for `ASREngine.apple`, its own platform transcriber: RightKit still links no Speech.framework.
 - RightKitIngestSync (new target and product): `ICloudSyncModel`, its runner, adapter, codec, ledger and the CloudKit wire schema for transcripts and the phone to Mac queue, plus `AppleSyncedCredentialStore`. The app supplies names and wording through `IngestSyncConfiguration` and `IngestCredentialConfiguration`, and its library and queue through `IngestSyncHost`. Additive.
 - RightKitLicense: `LicenseKeyFormat.normalize(_:)`. Additive.
+- RightKitHTTP: `NetPolicy.publicPages` (`Rules.page`), a page-load rule that allows public plain HTTP and URL credentials and refuses local names and addresses. Existing policies are unchanged. Additive.
+- RightKitIngestSync: `ProSyncModel` (Apple-sync switch, conflict count, resolve after licence and purchase actions); the target now depends on RightKitLicense. Additive.
+- RightKitIngest: `PhotosPickerItem.loadImportedMedia()` (iOS). Additive.
 
 ## 0.12.0 - 2026-12-22
 

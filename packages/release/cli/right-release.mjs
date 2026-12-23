@@ -188,8 +188,8 @@ if (first === "--version" || first === "-v") {
   runBinary("python3", [path.join(packageRoot, "generate-dmg-background.py"), ...args.slice(1)]);
 } else if (first === "build" && args.includes("--web")) {
   run("web-build.mjs", args.slice(1).filter((arg) => arg !== "--web"));
-} else if (first === "license-notices" && (args[1] === "cargo" || args[1] === "binaries")) {
-  run(args[1] === "cargo" ? "cargo-license-notices.mjs" : "binary-license-notices.mjs", args.slice(2));
+} else if (first === "license-notices" && ["cargo", "binaries", "text"].includes(args[1])) {
+  run({ cargo: "cargo-license-notices.mjs", binaries: "binary-license-notices.mjs", text: "third-party-text-notices.mjs" }[args[1]], args.slice(2));
 } else if (first === "build-app") {
   // The build half: a gate step; build-release.mjs refuses it anywhere else and writes the unsigned app into $GATE_TARGET_DIR/app.
   run("build-release.mjs", ["--build-app", ...args.slice(1)]);
@@ -276,6 +276,11 @@ Commands:
                                                       Run the app's declared test suites (config tests.suites / tests.runners) in order; stops at the first failure
   license-notices npm [--config <file>] [--output <file>] [--product-name <name>] [--check]
                                                       Write the third-party npm license appendix HTML from pnpm licenses (config legal.npmNotices); --check only compares
+  license-notices text [--config <file>] [--strict]    Write the plain-text notice of bundled components (config legal.textNotices)
+  runtime-stage prepare|binary <name> --platform mac|win [--config <file>]
+                                                      Stage what a sidecar kind cannot (config runtimeStage)
+  mac-bundle-verify (--app <bundle>|--updater <archive>) [--config <file>]
+                                                      Check a macOS app or updater archive (config macBundleChecks)
   license-notices cargo [--config <file>] [--output <file>] [--check]
                                                       Write the third-party Cargo license appendix HTML through cargo about (config legal.cargoNotices); --check only compares
   license-notices binaries [--config <file>] [--output <file>] [--product-name <name>] [--receipt <path>] [--check]
