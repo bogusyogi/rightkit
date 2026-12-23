@@ -236,7 +236,7 @@ async fn a_child_that_started_alone_is_told_when_another_joined_it() {
             cumulative_max: 2,
         });
         assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
-        let then = ledger.cumulative_used();
+        let then = ledger.started();
         let first = default_subagent_worktree(text(workspace), ledger.concurrent_in_flight());
         assert!(matches!(first.await, Ok(None)));
         assert_eq!(
@@ -244,10 +244,12 @@ async fn a_child_that_started_alone_is_told_when_another_joined_it() {
             None
         );
 
+        // A new run of the parent resets its budget, not what the first child must be told.
+        ledger.reset_cumulative();
         assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
         let second = default_subagent_worktree(text(workspace), ledger.concurrent_in_flight());
         let reason = second.await.unwrap_err();
-        let told = shared_with_a_later_child(text(workspace), then, ledger.cumulative_used());
+        let told = shared_with_a_later_child(text(workspace), then, ledger.started());
         assert_eq!(told.await, Some(reason));
     }
     // At the repository root the later child gets a worktree of its own.

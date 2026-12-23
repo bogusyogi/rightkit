@@ -1558,6 +1558,8 @@ pub struct RunBudgetLedger {
     /// so the lock overhead stays minimal.
     cumulative_used: u32,
     concurrent_in_flight: u32,
+    /// Like `cumulative_used`, but a new run does not reset it: a child may outlive the run.
+    started: u32,
 }
 
 impl RunBudgetLedger {
@@ -1566,7 +1568,13 @@ impl RunBudgetLedger {
             budget,
             cumulative_used: 0,
             concurrent_in_flight: 0,
+            started: 0,
         }
+    }
+
+    /// Children started so far, over all runs.
+    pub(crate) fn started(&self) -> u32 {
+        self.started
     }
 
     pub fn cumulative_used(&self) -> u32 {
@@ -1619,6 +1627,7 @@ impl RunBudgetLedger {
         }
         self.cumulative_used = self.cumulative_used.saturating_add(1);
         self.concurrent_in_flight = self.concurrent_in_flight.saturating_add(1);
+        self.started = self.started.saturating_add(1);
         BudgetDecision::Admit
     }
 
@@ -1638,5 +1647,6 @@ impl RunBudgetLedger {
     pub fn rollback_after_admit(&mut self) {
         self.concurrent_in_flight = self.concurrent_in_flight.saturating_sub(1);
         self.cumulative_used = self.cumulative_used.saturating_sub(1);
+        self.started = self.started.saturating_sub(1);
     }
 }

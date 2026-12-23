@@ -1635,7 +1635,7 @@ impl DaemonState {
                 let (in_flight, started) = match parent_session.as_ref() {
                     Some(parent) => {
                         let ledger = parent.run_budget.lock().await;
-                        (ledger.concurrent_in_flight(), ledger.cumulative_used())
+                        (ledger.concurrent_in_flight(), ledger.started())
                     }
                     None => (0, 0),
                 };
@@ -2266,7 +2266,7 @@ impl DaemonState {
                 },
             };
             if let (Some(then), Some(parent)) = (alone_since, parent_session.as_ref()) {
-                let now = parent.run_budget.lock().await.cumulative_used();
+                let now = parent.run_budget.lock().await.started();
                 shared_because = shared_with_a_later_child(&parent_workspace, then, now).await;
             }
             let result_trailer = subagent_result_trailer(serde_json::json!({
