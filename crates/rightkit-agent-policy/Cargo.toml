@@ -34,3 +34,11 @@ libc = { version = "0.2" }
 
 [features]
 legion = ["dep:rightkit-sandbox"]
+
+[dev-dependencies]
+async-trait = { version = "0.1" }
+
+[[test]]
+name = "legion_conformance"
+path = "tests/legion_conformance.rs"
+required-features = ["legion"]

@@ -1,3 +1,4 @@
+import "./test-support/real-home-guard.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
@@ -12,7 +13,7 @@ test("a probe passes the agent's queue and reports keychain state instead of a p
   const directory = fs.mkdtempSync(path.join("/tmp", "rkp-"));
   fs.chmodSync(directory, 0o700);
   const paths = { directory, socket: path.join(directory, "s"), token: path.join(directory, "token"), config: path.join(directory, "config.json"), runtime: path.join(directory, "runtime"), log: path.join(directory, "log.jsonl") };
-  fs.writeFileSync(paths.config, JSON.stringify({ schema: 1, home: os.homedir(), username: os.userInfo().username, pnpm: "/usr/bin/true", roots: [directory], environmentPath: "/usr/bin:/bin" }), { mode: 0o600 });
+  fs.writeFileSync(paths.config, JSON.stringify({ schema: 1, home: directory, username: os.userInfo().username, pnpm: "/usr/bin/true", roots: [directory], environmentPath: "/usr/bin:/bin" }), { mode: 0o600 });
   const events = [];
   const run = (cmd, args) => ({ status: 0, stdout: /find-identity/.test(args.join(" ")) ? '  1) ABC "Developer ID Application: Test (XYZ)"\n     1 valid identities found\n' : "", stderr: "" });
   const server = await startSigningAgent({ paths, run, log: (e) => events.push(e) });

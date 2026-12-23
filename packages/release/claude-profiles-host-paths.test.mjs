@@ -43,6 +43,15 @@ test("an ordinary custom HOME, LOCALAPPDATA or temp fixture is untouched", () =>
   assert.equal(darwinKeyFile({ HOME: "/tmp/fixture-home" }, { file: "k" }), path.join("/tmp/fixture-home", "Library", "Application Support", "RightKit", "k"));
 });
 
+test("a home passed on purpose wins over a redirected profile", () => {
+  const userInfoFn = () => ({ username: "a", homedir: "/Users/a" });
+  const env = { HOME: "/Users/a/ClaudeProfiles/p/home" };
+  const mac = realHostPaths({ env, platform: "darwin", home: "/tmp/fixture-home", tmp: "/tmp", userInfoFn });
+  assert.deepEqual([mac.redirected, mac.home], [false, "/tmp/fixture-home"]);
+  const win = realHostPaths({ env: WIN_REDIRECT, home: "D:\\fixture", ...winOpts });
+  assert.deepEqual([win.home, win.localAppData, win.appData], ["D:\\fixture", "D:\\fixture\\AppData\\Local", "D:\\fixture\\AppData\\Roaming"]);
+});
+
 test("managed roots follow the real profile, not the redirected one", () => {
   const host = realHostPaths({ env: WIN_REDIRECT, home: WIN_REDIRECT.USERPROFILE, ...winOpts });
   const roots = resolveManagedRoots({ env: WIN_REDIRECT, platform: "win32", home: WIN_REDIRECT.USERPROFILE, host, layout: "rustright", windowsControlDefault: "localappdata", isDir: () => false });

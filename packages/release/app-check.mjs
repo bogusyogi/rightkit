@@ -1768,7 +1768,7 @@ export function checkModeFor(args) {
   if (!first) return null;
   if (first.startsWith("-")) return ["-h", "--help", "-v", "--version"].includes(first) ? null : "commit";
   if (first === "publish" && ["cargo", "npm", "swift"].includes(second)) return null;
-  if (first === "qa" && second === "audit") return null;
+  if (first === "qa" && ["audit", "policy", "runner"].includes(second)) return null;
   if (first === "doctor" && args.includes("--all")) return null;
   const key = checkedCommandOf(args);
   return key ? CHECKED_COMMANDS.get(key) : null;

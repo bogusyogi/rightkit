@@ -105,7 +105,7 @@ reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "
 [[check]]
 id = "gate-admission-stored"
 kind = "node"
-cmd = "node --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs"
+cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs"
 reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
 [[check]]
@@ -176,6 +176,12 @@ extra_build = [
   "cargo test -p rightkit-agent-tools --locked --release --features demo --lib --test demo_cli",
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
+
+[workspace.rightkit-agent-engine-storage]
+features = "workflow"
+
+[workspace.rightkit-agent-policy]
+features = "legion"
 
 [workspace.rightkit-agents]
 features = "driver_host,session"

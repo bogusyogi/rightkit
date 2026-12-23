@@ -531,7 +531,7 @@ fn muse_plugin() -> &'static str {
 }
 
 pub(super) fn program_dirs() -> Vec<PathBuf> {
-    let mut dirs = vec![rightkit_app_host::account_home().join(".local").join("bin")];
+    let mut dirs = vec![crate::chat::account_home().join(".local").join("bin")];
     if !cfg!(windows) {
         dirs.push(PathBuf::from("/opt/homebrew/bin"));
         dirs.push(PathBuf::from("/usr/local/bin"));

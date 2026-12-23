@@ -979,3 +979,34 @@ fn format_unix_as_iso(secs: i64) -> String {
         .map(|dt| dt.format_rfc3339())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl WorkflowJournalWriter<'_> {
+        /// `apply_command` that fails at `fail_at`, for the rollback test in `workflow.rs`.
+        pub(crate) fn apply_command_with_fault(
+            &self,
+            command: &WorkflowCommandRow,
+            outcome_json: &str,
+            event: &JournalAppend<'_>,
+            projection: &ProjectionUpdate<'_>,
+            fail_at: WorkflowCommandBoundary,
+        ) -> Result<WorkflowCommandApplyOutcome> {
+            self.apply_command_at_boundary(
+                command,
+                outcome_json,
+                event,
+                projection,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(fail_at),
+            )
+        }
+    }
+}
