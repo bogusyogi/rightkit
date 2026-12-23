@@ -14,7 +14,7 @@ name = "rightkit_prompt_recipes"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-media-gen = { version = "0.2.0", path = "../rightkit-media-gen", optional = true }
+rightkit-media-gen = { version = "0.2.5", path = "../rightkit-media-gen", optional = true }
 rightkit-media-gen-approvals = { version = "0.1.0", path = "../rightkit-media-gen-approvals", optional = true }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "digest", "app-dirs"], path = "../rightkit-fs", optional = true }
 rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs", optional = true }
