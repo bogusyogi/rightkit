@@ -85,15 +85,15 @@ reads = [
   "!packages/release/rightkit-versions.json", "!packages/release/package.json", "!packages/release/CHANGELOG.md",
 ]
 
-# The planted-key case runs the whole preflight step twice on a scratch copy, so it has its own check: a crate's version,
-# changelog or docs line never runs it, and a change to the step or the secret scan always does.
+# The planted-key case: the secret scan refuses a made-up key, and the preflight step really calls it and stops. It has its own
+# check: a crate's version, changelog or docs line never runs it, and a change to the step or the secret scan always does.
 [[check]]
 id = "preflight-secret-scan"
 kind = "node"
 cmd = "node --test scripts/ci/planted-key.test.mjs"
 reads = [
   "scripts/ci/planted-key.test.mjs", "scripts/ci/gate-preflight.mjs", "scripts/ci/secret-scan.mjs",
-  "packages/release/secret-scan.mjs", ".rightkit/secret-scan-records.json",
+  "packages/release/secret-scan.mjs", "scripts/preflight.mjs",
 ]
 
 [[check]]
