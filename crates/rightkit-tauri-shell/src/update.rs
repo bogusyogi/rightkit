@@ -1496,7 +1496,7 @@ impl UpdateHost {
             // The installer is running (the app will exit and relaunch): the phase stays
             // `Installing` until the process ends.
             Ok(()) => {
-                self.finish(|s| s.installed = true);
+                lock(&self.state).installed = true;
                 Ok(UpdateInstallResult {
                     state: InstallState::Installing,
                     reason: None,
