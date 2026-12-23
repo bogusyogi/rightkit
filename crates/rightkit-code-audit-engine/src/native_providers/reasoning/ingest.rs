@@ -6683,7 +6683,7 @@ mod variant_anchor_scope_tests {
 
         set_derived_provider_coverage(&mut report, None, true, 1);
 
-        assert!(report.claims.get("providerCoverage").is_none());
+        assert!(!report.claims.contains_key("providerCoverage"));
     }
 
     #[test]

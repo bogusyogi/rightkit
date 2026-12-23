@@ -1291,11 +1291,7 @@ pub(crate) mod tests {
                 .into_iter()
                 .filter_map(Result::ok)
             {
-                if let Ok(meta) = entry.metadata() {
-                    let mut p = meta.permissions();
-                    p.set_readonly(false);
-                    let _ = std::fs::set_permissions(entry.path(), p);
-                }
+                let _ = make_writable(entry.path());
             }
             let _ = std::fs::remove_dir_all(&self.0);
         }
@@ -1346,9 +1342,7 @@ pub(crate) mod tests {
         assert_eq!(bytes, b"base\n");
         assert_eq!(side, SnapshotSide::Base);
         let baseline = deleted.manifest.baseline_root.join("file.rs");
-        let mut writable = std::fs::metadata(&baseline).unwrap().permissions();
-        writable.set_readonly(false);
-        std::fs::set_permissions(&baseline, writable).unwrap();
+        writable(&baseline);
         std::fs::write(&baseline, b"fake\n").unwrap();
         assert!(
             FrozenSnapshot::source_for_root(&deleted.manifest.execution_root, "file.rs", 100,)
@@ -1536,10 +1530,22 @@ pub(crate) mod tests {
         std::fs::write(fixture.0.join(".audit/state/audited.jsonl"), b"broken\n").unwrap();
         assert!(read_last_completed(&fixture.0).is_err());
     }
-    fn writable(path: &Path) {
-        let mut permissions = std::fs::metadata(path).unwrap().permissions();
-        permissions.set_readonly(false);
-        std::fs::set_permissions(path, permissions).unwrap();
+    /// Lets a test change or remove a frozen file. Unix: for the owner only.
+    fn make_writable(path: &Path) -> std::io::Result<()> {
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            permissions.set_mode(permissions.mode() | 0o200);
+        }
+        #[cfg(not(unix))]
+        {
+            permissions.set_readonly(false);
+        }
+        std::fs::set_permissions(path, permissions)
+    }
+    pub(crate) fn writable(path: &Path) {
+        make_writable(path).unwrap();
     }
     fn replace_bytes(path: &Path, bytes: &[u8]) {
         writable(path);

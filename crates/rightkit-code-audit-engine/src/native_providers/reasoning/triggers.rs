@@ -493,6 +493,7 @@ pub fn evaluate_all_conditional_triggers(root: &Path, paths: &[String]) -> Vec<T
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshot::tests::writable;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -533,12 +534,6 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(full, content).unwrap();
-    }
-
-    fn writable(path: &Path) {
-        let mut permissions = fs::metadata(path).unwrap().permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(path, permissions).unwrap();
     }
 
     fn snapshot_with_sources() -> (crate::snapshot::tests::Fixture, FrozenSnapshot) {
