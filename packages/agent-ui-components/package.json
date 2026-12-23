@@ -48,6 +48,10 @@
       "types": "./dist/components/review/reviewDiffModel.d.ts",
       "import": "./dist/components/review/reviewDiffModel.js"
     },
+    "./components/review/useReviewDiff": {
+      "types": "./dist/components/review/useReviewDiff.d.ts",
+      "import": "./dist/components/review/useReviewDiff.js"
+    },
     "./components/review/runChangesClient": {
       "types": "./dist/components/review/runChangesClient.d.ts",
       "import": "./dist/components/review/runChangesClient.js"
