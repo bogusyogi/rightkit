@@ -11267,6 +11267,7 @@ name = "rightkit-child-process"
 version = "0.5.20"
 dependencies = [
  "libc 0.2.191",
+ "tempfile",
  "tokio",
  "windows 0.62.2",
  "zeroize",
