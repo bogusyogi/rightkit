@@ -11,6 +11,7 @@ use crate::shell::ShellEvent;
 pub struct ShellEventNames {
     pub wake_fired: &'static str,
     pub recording_level: &'static str,
+    pub vad_status: &'static str,
     pub delivery_recorded: &'static str,
     pub onboarding_shortcut: &'static str,
     pub onboarding_fn: &'static str,
@@ -31,6 +32,7 @@ pub fn emit_shell_event<R: Runtime>(
     match event {
         ShellEvent::WakeFired(payload) => emit(app, names.wake_fired, &payload),
         ShellEvent::RecordingLevel(payload) => emit(app, names.recording_level, &payload),
+        ShellEvent::VadStatus(payload) => emit(app, names.vad_status, &payload),
         ShellEvent::DeliveryRecorded(payload) => emit(app, names.delivery_recorded, &payload),
         ShellEvent::OnboardingShortcut(payload) => emit(app, names.onboarding_shortcut, &payload),
         ShellEvent::OnboardingFn(payload) => emit(app, names.onboarding_fn, &payload),

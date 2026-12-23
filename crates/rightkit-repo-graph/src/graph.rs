@@ -240,7 +240,7 @@ impl FileLookup for WithFile<'_> {
 }
 
 pub const GRAPH_SCHEMA_VERSION: u32 = 1;
-pub const PROVIDER_VERSION: &str = "native-rust-2";
+pub const PROVIDER_VERSION: &str = "native-rust-3";
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_DIRS: usize = 50_000;
 pub const MAX_ENTRIES_PER_DIR: usize = 5_000;
@@ -837,6 +837,7 @@ fn scan_repository_inner(
                     continue;
                 }
                 let text = String::from_utf8_lossy(&bytes).into_owned();
+                let infrastructure = is_infrastructure_source(&rel);
                 let semantic = if rel == "README.md" {
                     strip_generated_pointer(&text)
                 } else {
@@ -862,7 +863,7 @@ fn scan_repository_inner(
                         content_hash: content_digest(&bytes),
                         semantic_content_hash: content_digest(semantic.as_bytes()),
                         bytes,
-                        text: if code || is_file_only(&name) {
+                        text: if code || is_file_only(&name) || infrastructure {
                             Some(text)
                         } else {
                             None
@@ -1176,7 +1177,10 @@ pub(crate) fn build_file_facts_over(
         semantic_content_hash: scanned
             .map(|value| value.semantic_content_hash.clone())
             .unwrap_or_else(|| content_digest(text.as_bytes())),
-        text: if language.is_some() || is_file_only(&relative_path) {
+        text: if language.is_some()
+            || is_file_only(&relative_path)
+            || is_infrastructure_source(&relative_path)
+        {
             Some(text.clone())
         } else {
             None
@@ -3019,8 +3023,17 @@ fn parser_language(ext: &str) -> Option<&'static str> {
 fn language_for_path(path: &str) -> Option<&'static str> {
     parser_language(path.rsplit_once('.').map(|(_, e)| e).unwrap_or(""))
 }
+fn is_infrastructure_source(path: &str) -> bool {
+    matches!(
+        crate::providers::sql::profile_for_path(path),
+        Some("terraform" | "dockerfile")
+    )
+}
 fn is_file_only(name: &str) -> bool {
     matches!(
+        crate::providers::sql::profile_for_path(name),
+        Some("terraform" | "dockerfile")
+    ) || matches!(
         name.rsplit_once('.').map(|(_, e)| e).unwrap_or(""),
         "md" | "markdown"
             | "txt"

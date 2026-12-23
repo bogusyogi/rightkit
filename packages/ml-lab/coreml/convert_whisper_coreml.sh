@@ -2,7 +2,8 @@
 # Whisper -> CoreML/ANE (full encoder + decoder) via whisperkittools.
 #
 # RUNS ON: Linux or WSL2 (same environment as the Parakeet conversion).
-#   env: pip install whisperkittools   (Argmax open tooling, MIT)
+#   env: pip install -r ../requirements/coreml-whisper.txt   (Argmax open tooling, MIT;
+#        its own virtual environment, it cannot share the Parakeet one)
 #
 # WHEN YOU NEED THIS: only for a CUSTOM quantization variant or a fine-tune.
 # For STOCK large-v3-turbo the converted CoreML model is already published open
@@ -16,15 +17,27 @@ set -euo pipefail
 MODEL="${1:-openai/whisper-large-v3-turbo}"
 OUT="${2:-./out/whisper_lv3turbo}"
 
-echo "[whisper-convert] model=$MODEL out=$OUT"
-# VERIFY the exact flags against `whisperkit-generate-model --help` on your
-# installed whisperkittools version (the CLI moved under argmax-oss-swift in 2026).
+REQUIREMENTS="$(dirname "$0")/../requirements/coreml-whisper.txt"
+PINNED="$(sed -n 's/^whisperkit @ .*@\([0-9a-f]\{40\}\).*/\1/p' "$REQUIREMENTS")"
+
+if ! command -v whisperkit-generate-model >/dev/null 2>&1; then
+  echo "whisperkit-generate-model not found: pip install -r $REQUIREMENTS" >&2
+  exit 1
+fi
+
+INSTALLED="$(python3 -c 'import importlib.metadata as m, json; print(json.loads(m.distribution("whisperkit").read_text("direct_url.json") or "{}").get("vcs_info", {}).get("commit_id", "unknown"))')"
+if [ "$INSTALLED" != "$PINNED" ]; then
+  echo "whisperkittools commit $INSTALLED installed, $PINNED required: pip install -r $REQUIREMENTS" >&2
+  exit 1
+fi
+
+echo "[whisper-convert] model=$MODEL out=$OUT whisperkittools=$INSTALLED"
 whisperkit-generate-model \
   --model-version "$MODEL" \
   --output-dir "$OUT"
 
 # LEVER #2 (palettization) for Whisper: whisperkittools exposes per-encoder /
 # per-decoder quantization (mixed-bit palettization) -- sweep it like Parakeet §3.
-# e.g. add `--quantize <recipe>` once you've confirmed the flag name with --help.
+# e.g. add `--generate-quantized-variants` or `--allowed-nbits <n>`.
 
 echo "[done] copy $OUT to the Mac and benchmark it there"

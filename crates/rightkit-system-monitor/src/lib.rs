@@ -19,9 +19,12 @@ pub mod process_inspect;
 pub mod process_sampler;
 pub mod process_window;
 pub mod processes;
+pub mod drive_watch;
 pub mod smartctl;
 mod snapshot;
 pub mod system_history;
+#[cfg(windows)]
+pub mod windows_sensors;
 
 static STATE_DIRECTORY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
@@ -791,6 +794,7 @@ fn procs_with(settle_gpu: bool) -> Vec<ProcessInfo> {
     };
     #[cfg(not(windows))]
     let _ = settle_gpu;
+    let system_starts = system_start_times();
     // No process table from the OS is an empty listing; `process_sampler::with_processes` reports why.
     let mut processes: Vec<_> = process_sampler::with_processes(|system| {
         system
@@ -802,7 +806,13 @@ fn procs_with(settle_gpu: bool) -> Vec<ProcessInfo> {
                 ProcessInfo {
                     identity: ProcessIdentity {
                         pid: process.pid().as_u32(),
-                        start_time: process.start_time(),
+                        start_time: match process.start_time() {
+                            0 => system_starts
+                                .get(&process.pid().as_u32())
+                                .copied()
+                                .unwrap_or(0),
+                            started => started,
+                        },
                     },
                     name: process.name().to_string_lossy().into_owned(),
                     parent_pid: process.parent().map(|pid| pid.as_u32()),
@@ -837,6 +847,89 @@ fn procs_with(settle_gpu: bool) -> Vec<ProcessInfo> {
     .unwrap_or_default();
     processes.sort_by_key(|process| (process.identity.pid, process.identity.start_time));
     processes
+}
+
+/// `reported` is sysinfo's start time for `pid`. sysinfo reports 0 for a Windows process it cannot
+/// open (most services); the system-wide process list still knows when that process started.
+pub fn process_start_time(pid: u32, reported: u64) -> u64 {
+    if reported != 0 {
+        return reported;
+    }
+    system_start_times().get(&pid).copied().unwrap_or(0)
+}
+
+#[cfg(not(windows))]
+fn system_start_times() -> std::collections::HashMap<u32, u64> {
+    std::collections::HashMap::new()
+}
+
+/// Start times in seconds since the Unix epoch, by PID, from `SystemProcessInformation`, which
+/// needs no handle to the process. Empty when Windows will not give the list.
+#[cfg(windows)]
+fn system_start_times() -> std::collections::HashMap<u32, u64> {
+    const SYSTEM_PROCESS_INFORMATION: u32 = 5;
+    const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
+    const CREATE_TIME_AT: usize = 32;
+    const PROCESS_ID_AT: usize = 56 + 3 * size_of::<usize>();
+    const SECONDS_1601_TO_1970: u64 = 11_644_473_600;
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQuerySystemInformation(
+            class: u32,
+            information: *mut std::ffi::c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+
+    let mut buffer = vec![0_u8; 512 * 1024];
+    let mut attempts = 0;
+    loop {
+        let mut needed = 0_u32;
+        // SAFETY: the buffer is writable for exactly the length passed, and `needed` is a live u32.
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SYSTEM_PROCESS_INFORMATION,
+                buffer.as_mut_ptr().cast(),
+                u32::try_from(buffer.len()).unwrap_or(u32::MAX),
+                &mut needed,
+            )
+        };
+        if status >= 0 {
+            break;
+        }
+        attempts += 1;
+        if status != STATUS_INFO_LENGTH_MISMATCH || attempts == 4 {
+            return std::collections::HashMap::new();
+        }
+        let wanted = (needed as usize).max(buffer.len()) + 64 * 1024;
+        buffer.resize(wanted, 0);
+    }
+
+    let read = |at: usize| -> Option<u64> {
+        let bytes = buffer.get(at..at.checked_add(8)?)?;
+        bytes.try_into().ok().map(u64::from_le_bytes)
+    };
+    let mut starts = std::collections::HashMap::new();
+    let mut entry = 0_usize;
+    while let (Some(head), Some(created), Some(pid)) = (
+        read(entry),
+        read(entry + CREATE_TIME_AT),
+        read(entry + PROCESS_ID_AT),
+    ) {
+        let start = (created / 10_000_000).saturating_sub(SECONDS_1601_TO_1970);
+        if start != 0 {
+            starts.insert(pid as u32, start);
+        }
+        // NextEntryOffset is the low half of the first eight bytes; zero ends the list.
+        let next = head as u32 as usize;
+        if next == 0 {
+            break;
+        }
+        entry += next;
+    }
+    starts
 }
 
 /// macOS reports memory pressure as 1 (normal), 2 (warning) or 4 (critical).

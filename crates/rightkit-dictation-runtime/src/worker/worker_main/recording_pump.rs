@@ -242,7 +242,25 @@ impl Worker {
             session.speech.checked_this_pause = true;
         }
 
-        let vad_ready = self.speech_vad.is_ready();
+        let vad_status = self.speech_vad.status();
+        let vad_ready = vad_status == crate::vad::VadStatus::Ready;
+        if self.reported_vad_status != Some(vad_status) {
+            self.reported_vad_status = Some(vad_status);
+            let state = match vad_status {
+                crate::vad::VadStatus::Loading => {
+                    rightkit_dictation_core::engine::VadState::Loading
+                }
+                crate::vad::VadStatus::Ready => rightkit_dictation_core::engine::VadState::Ready,
+                crate::vad::VadStatus::Failed => rightkit_dictation_core::engine::VadState::Failed,
+            };
+            if self
+                .event_tx
+                .send(WorkerEvent::VadStatus { state })
+                .is_err()
+            {
+                tracing::warn!("speech detector status not delivered: event channel closed");
+            }
+        }
         let command_start =
             command_probe_start_sample(session.speech.speech_start_sample, session.buffer.len())
                 .min(session.buffer.len());
@@ -416,9 +434,10 @@ impl Worker {
 
         let duration_cap_hit = recording_duration_cap_exceeded(session.buffer.len());
         let zero_failure = session.capture_zero_failure.is_some();
-        if (vad_ready || zero_failure)
-            && !session.auto_stop_fired
-            && (session.post_speech_stop(decision_now) || duration_cap_hit || zero_failure)
+        if !session.auto_stop_fired
+            && ((vad_ready && session.post_speech_stop(decision_now))
+                || duration_cap_hit
+                || zero_failure)
         {
             // A silence decision is provisional until device-ring tail is
             // consumed. A renewed word may already be queued behind the

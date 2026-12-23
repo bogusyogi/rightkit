@@ -18,3 +18,9 @@ export {
   type DeliveryRecoveryStatus,
   type SaveFileFilter,
 } from "./deliveryLibrarySource.js";
+export {
+  createFileTranscriptionPort,
+  type FileTranscriptionCommands,
+  type FileTranscriptionDialog,
+  type FileTranscriptionPortOptions,
+} from "./fileTranscriptionPort.js";

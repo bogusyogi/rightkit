@@ -652,6 +652,11 @@
       "version": "7.1.5",
       "status": "approved",
       "sha256": "2ecd3ab3d313f1a09ad29491979f806faf98c38d150ab37ec2978627fcb9cdb9",
+      "archive": {
+        "url": "https://raw.githubusercontent.com/bogusyogi/rightkit/26cf78c276a15f4cca34389855ea43155272b6a6/crates/rightkit-ffmpeg/artifacts/ffmpeg-7.1.5-export-ass-zimg-windows-x64.tar.gz",
+        "sha256": "7a81dbda3072f4e9da98ccbd2918d7451ab4c16760b8238f32b95f6aedaaca24",
+        "member": "ffmpeg.exe"
+      },
       "contentSha256": "34acae414d4397d37e8125fb4366e22426ad53aa06a15d6b8007efa7964afdcb",
       "size": 19496448,
       "sourceSha256": "de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f",

@@ -27,7 +27,7 @@ relative to the working directory.
 
 ## Python environment
 
-`requirements/asr-adapters.txt` and `requirements/coreml.txt` list what each half imports. Install them
+`requirements/asr-adapters.txt`, `requirements/coreml.txt` and `requirements/coreml-whisper.txt` list what each half imports. Install them
 into a dedicated virtual environment; RightKit's build and CI never install them. Each adapter run records
 its framework version in `out/<model>/env.json`.
 

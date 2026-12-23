@@ -26,14 +26,13 @@ release = "the free call of the handle drops the runtime and the endpoint"
 
 [dependencies]
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
-rightkit-crypto = { version = "0.1.2", path = "../rightkit-crypto" }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
+rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
 # No desktop code: the phone links the mesh with default features off (no fast-apple-datapath: private syscalls fail App Store review).
-rightkit-mesh = { version = "0.2.0", path = "../rightkit-mesh", default-features = false }
+rightkit-mesh = { version = "0.2.5", path = "../rightkit-mesh", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "sync", "time"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-# Ed25519, SHA-256 and the system RNG: the same ring the desktop pairing uses.
-ring = "0.17"
 # Wipes the identity seed on drop.
 zeroize = "1"
 

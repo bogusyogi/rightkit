@@ -605,3 +605,110 @@ mod peers_tests {
         assert!(!UNREACHABLE_CODES.contains(&refusal.code));
     }
 }
+
+/// Who `chat.said` answers (bogusyogi/rightkit#1977): the request goes through [`serve`] with the
+/// role read from a registry record (`PairedDevice::member_role`), as the engine builds its caller.
+#[cfg(test)]
+mod said_tests {
+    use super::super::hub::test_lane::store;
+    use super::{Caller, Refusal, SAID, serve};
+    use rightkit_device_link_types::{EffectClass, MemberRole, PairedDevice};
+    use serde_json::{Value, json};
+
+    const CHAT: &str = "0b9d6f2e-1977-4c1a-9a57-5a1d00001977";
+
+    /// A directly paired, active Windows computer as its registry file holds it, the owner check
+    /// having admitted it or not. Pairing writes no `role`.
+    fn record(admit: bool) -> PairedDevice {
+        serde_json::from_value(json!({
+            "schema_version": 1,
+            "pairing_id": "pairing-1977",
+            "device": {"schema_version": 1, "device_id": "device-1977",
+                       "platform": "windows", "display_name": "Test Desktop"},
+            "public_key": "11".repeat(32),
+            "paired_at_ms": 1,
+            "revision": 1,
+            "state": {"state": "active"},
+            "grants": [],
+            "grants_expire_at_ms": null,
+            "manage_peers": false,
+            "admit": admit,
+        }))
+        .expect("a registry record")
+    }
+
+    /// `chat.said` for the computer behind `record`; `owner` is what the device-link policy
+    /// (`devicelink::policy::authorize`) says of it.
+    fn said(record: &PairedDevice, owner: bool) -> Result<Value, Refusal> {
+        let caller = Caller {
+            device_id: record.device.device_id.clone(),
+            name: "Test Desktop".to_string(),
+            owner,
+            role: record.member_role(),
+        };
+        let params = json!({"target": format!("claude:{CHAT}")});
+        serve(&store("said"), &caller, SAID, &params)
+    }
+
+    fn not_granted() -> Result<Value, Refusal> {
+        Err(Refusal {
+            code: "not_granted",
+            message: "the user's typed words are shared with the owner's own computers only"
+                .to_string(),
+        })
+    }
+
+    /// The answer is the transcript reader's own (there is no such chat here), so the request
+    /// got past the refusal.
+    #[test]
+    fn chat_said_answers_an_admitted_desktop() {
+        let desktop = record(true);
+        assert_eq!(desktop.role, MemberRole::Unclassified);
+        let me = super::super::local_identity(&store("said"))
+            .map(|me| me.alias)
+            .unwrap_or_default();
+        assert_eq!(
+            said(&desktop, true),
+            Ok(json!({"ok": false, "refused": true,
+                      "error": format!("no claude transcript for chat {CHAT} on {me}")}))
+        );
+    }
+
+    #[test]
+    fn chat_said_refuses_a_guest() {
+        let mut guest = record(true);
+        guest.guest = Some(
+            serde_json::from_value(json!({
+                "minted_by": "device-owner",
+                "approved_ms": 1,
+                "lease_expires_ms": u64::MAX,
+                "idle_ms": u64::MAX,
+                "check_code": "1-2-3",
+            }))
+            .expect("a guest pass"),
+        );
+        // The policy calls a guest "owner", so only its role refuses it.
+        assert_eq!(said(&guest, true), not_granted());
+    }
+
+    #[test]
+    fn chat_said_refuses_a_server() {
+        let mut server = record(true);
+        server.role = MemberRole::Server;
+        assert_eq!(said(&server, true), not_granted());
+    }
+
+    #[test]
+    fn chat_said_refuses_a_record_with_admit_false() {
+        // `owner` as for a record the policy admits another way (a bound owner-check key).
+        assert_eq!(said(&record(false), true), not_granted());
+    }
+
+    #[test]
+    fn chat_said_refuses_a_computer_holding_only_a_grant() {
+        let mut holder = record(false);
+        holder.role = MemberRole::Computer;
+        holder.grants = vec![EffectClass::Reversible];
+        assert_eq!(said(&holder, false), not_granted());
+    }
+}

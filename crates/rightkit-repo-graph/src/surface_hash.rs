@@ -37,6 +37,10 @@ impl SurfaceDigests {
     }
 }
 
+/// Per-symbol digests of a file, keyed `kind|qualifiedName`: the simple name and the digest of that
+/// symbol's surface. The key `""` holds the file-level entries (re-exports and macros).
+pub type SymbolDigests = BTreeMap<String, (String, String)>;
+
 /// The surface of one file as computed from its symbols and text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SurfaceSnapshot {
@@ -46,6 +50,21 @@ pub struct SurfaceSnapshot {
     pub names: BTreeSet<String>,
     /// True when no text was available: the surface cannot be compared and counts as changed.
     pub unknown: bool,
+    /// Stored in `files.surface_symbols`, so a later change names only the symbols that changed.
+    pub symbols: SymbolDigests,
+}
+
+impl SurfaceSnapshot {
+    pub fn stored_symbols(&self) -> Option<String> {
+        if self.unknown {
+            return None;
+        }
+        serde_json::to_string(&self.symbols).ok()
+    }
+}
+
+pub fn parse_stored_symbols(text: &str) -> Option<SymbolDigests> {
+    serde_json::from_str(text).ok()
 }
 
 /// What changed between the stored surface and the new one.
@@ -53,9 +72,9 @@ pub struct SurfaceSnapshot {
 pub struct SurfaceDiff {
     /// True when dependents need no re-resolution on account of this file.
     pub unchanged: bool,
-    /// Names whose referrers must be re-resolved: the added, removed and changed definitions.
-    /// When a part of the surface that belongs to no name changed, or the stored surface cannot be
-    /// read, this is every old and new definition name of the file.
+    /// Names whose referrers must be re-resolved: the old and new names of each definition that was
+    /// added, removed or changed. A change in a part of the surface that belongs to no name, or a
+    /// stored surface that cannot be read, names every old and new definition of the file.
     pub names: BTreeSet<String>,
 }
 
@@ -218,11 +237,13 @@ pub fn compute(path: &str, nodes: &[GraphNode], text: Option<&str>) -> SurfaceSn
             hash: format!("{SURFACE_RULES_VERSION}:unknown"),
             names,
             unknown: true,
+            symbols: SymbolDigests::new(),
         };
     };
     let lines: Vec<&str> = text.lines().collect();
     let mut named: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     let mut rest: BTreeSet<String> = BTreeSet::new();
+    let mut groups: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
     for node in nodes.iter().filter(|node| node.kind != "file") {
         let name = node.name.as_deref().unwrap_or("");
         let qualified = node
@@ -258,6 +279,11 @@ pub fn compute(path: &str, nodes: &[GraphNode], text: Option<&str>) -> SurfaceSn
                 entry.push_str("|body:unknown");
             }
         }
+        groups
+            .entry(format!("{}|{qualified}", node.kind))
+            .or_insert_with(|| (name.to_owned(), Vec::new()))
+            .1
+            .push(entry.clone());
         match node.name.as_deref() {
             Some(name) => {
                 named.entry(name).or_default().insert(entry);
@@ -277,7 +303,13 @@ pub fn compute(path: &str, nodes: &[GraphNode], text: Option<&str>) -> SurfaceSn
         let macro_def = RUST_MACRO_DEF.is_match(line);
         if reexport || item_macro || macro_def {
             let kind = if reexport { "reexport" } else { "macro" };
-            rest.insert(format!("{kind}|{}", balanced_block(&lines, index)));
+            let item = format!("{kind}|{}", balanced_block(&lines, index));
+            groups
+                .entry(String::new())
+                .or_insert_with(|| (String::new(), Vec::new()))
+                .1
+                .push(item.clone());
+            rest.insert(item);
         }
     }
     let digest = |entries: BTreeSet<String>| {
@@ -296,10 +328,19 @@ pub fn compute(path: &str, nodes: &[GraphNode], text: Option<&str>) -> SurfaceSn
             .map(|(name, entries)| (name.to_owned(), digest(entries)))
             .collect(),
     };
+    let symbols: SymbolDigests = groups
+        .into_iter()
+        .map(|(key, (name, mut members))| {
+            members.sort();
+            members.dedup();
+            (key, (name, content_digest(members.join("\n").as_bytes())))
+        })
+        .collect();
     SurfaceSnapshot {
         hash: format!("{SURFACE_RULES_VERSION}:{}", serde_json::json!(digests)),
         names,
         unknown: false,
+        symbols,
     }
 }
 
@@ -307,6 +348,7 @@ pub fn compute(path: &str, nodes: &[GraphNode], text: Option<&str>) -> SurfaceSn
 /// an unknown new surface counts as changed.
 pub fn diff(
     stored_hash: Option<&str>,
+    stored_symbols: Option<&SymbolDigests>,
     stored_names: &[String],
     new: &SurfaceSnapshot,
 ) -> SurfaceDiff {
@@ -317,22 +359,64 @@ pub fn diff(
             names: BTreeSet::new(),
         };
     }
-    let mut names = new.names.clone();
-    names.extend(stored_names.iter().cloned());
-    if !new.unknown {
-        let old = stored_hash.and_then(SurfaceDigests::parse);
-        if let (Some(old), Some(now)) = (old, SurfaceDigests::parse(&new.hash)) {
-            if old.rest == now.rest {
-                names.retain(|name| {
-                    !old.names.contains_key(name) || old.names.get(name) != now.names.get(name)
-                });
-            }
-        }
-    }
+    // The stored symbol digests are the finer record; a row without them falls back to the
+    // per-name digests in the stored hash.
+    let narrowed = match stored_symbols {
+        _ if new.unknown => None,
+        Some(stored) => changed_symbol_names(stored, new),
+        None => changed_digest_names(stored_hash, stored_names, new),
+    };
+    let names = narrowed.unwrap_or_else(|| {
+        let mut all = new.names.clone();
+        all.extend(stored_names.iter().cloned());
+        all
+    });
     SurfaceDiff {
         unchanged: false,
         names,
     }
+}
+
+/// The names whose per-name digest in the stored hash differs, or `None` when the stored hash
+/// cannot be read or the unnamed part of the surface changed.
+fn changed_digest_names(
+    stored_hash: Option<&str>,
+    stored_names: &[String],
+    new: &SurfaceSnapshot,
+) -> Option<BTreeSet<String>> {
+    let old = stored_hash.and_then(SurfaceDigests::parse)?;
+    let now = SurfaceDigests::parse(&new.hash)?;
+    if old.rest != now.rest {
+        return None;
+    }
+    let mut names = new.names.clone();
+    names.extend(stored_names.iter().cloned());
+    names.retain(|name| {
+        !old.names.contains_key(name) || old.names.get(name) != now.names.get(name)
+    });
+    Some(names)
+}
+
+fn changed_symbol_names(stored: &SymbolDigests, new: &SurfaceSnapshot) -> Option<BTreeSet<String>> {
+    let file_level = |symbols: &SymbolDigests| symbols.get("").map(|(_, digest)| digest.clone());
+    if file_level(stored) != file_level(&new.symbols) {
+        return None;
+    }
+    let keys: BTreeSet<&String> = stored.keys().chain(new.symbols.keys()).collect();
+    let mut names = BTreeSet::new();
+    for key in keys.into_iter().filter(|key| !key.is_empty()) {
+        let old = stored.get(key);
+        let fresh = new.symbols.get(key);
+        if old.map(|(_, digest)| digest) != fresh.map(|(_, digest)| digest) {
+            // A changed symbol without a name cannot be looked up, so the whole file is named.
+            if old.or(fresh).is_some_and(|(name, _)| name.is_empty()) {
+                return None;
+            }
+            names.extend(old.map(|(name, _)| name.clone()));
+            names.extend(fresh.map(|(name, _)| name.clone()));
+        }
+    }
+    Some(names)
 }
 
 /// Files to re-resolve after a change (rule 2 of the incremental design): the changed files, the
@@ -393,7 +477,7 @@ mod tests {
         let one = compute("a.rs", &nodes, Some(before));
         let two = compute("a.rs", &nodes, Some(after));
         assert_eq!(one.hash, two.hash);
-        assert!(diff(Some(&one.hash), &[], &two).unchanged);
+        assert!(diff(Some(&one.hash), None, &[], &two).unchanged);
     }
 
     #[test]
@@ -404,7 +488,7 @@ mod tests {
         let one = compute("a.rs", &nodes, Some(before));
         let two = compute("a.rs", &nodes, Some(after));
         assert_ne!(one.hash, two.hash);
-        let changed = diff(Some(&one.hash), &["add".to_owned()], &two);
+        let changed = diff(Some(&one.hash), None, &["add".to_owned()], &two);
         assert!(!changed.unchanged);
         assert!(changed.names.contains("add"));
     }
@@ -420,12 +504,12 @@ mod tests {
         let stored = ["add".to_owned(), "sub".to_owned()];
         let one = compute("a.rs", &nodes, Some(before));
         let two = compute("a.rs", &nodes, Some(after));
-        let changed = diff(Some(&one.hash), &stored, &two);
+        let changed = diff(Some(&one.hash), None, &stored, &two);
         assert_eq!(changed.names, ["add".to_owned()].into());
 
         let reexport = before.replace("inner::Thing", "inner::Other");
         let three = compute("a.rs", &nodes, Some(&reexport));
-        let widened = diff(Some(&one.hash), &stored, &three);
+        let widened = diff(Some(&one.hash), None, &stored, &three);
         assert_eq!(widened.names, stored.into());
     }
 
@@ -454,7 +538,7 @@ mod tests {
     fn missing_text_counts_as_changed() {
         let unknown = compute("a.rs", &[], None);
         assert!(unknown.unknown);
-        assert!(!diff(Some(&unknown.hash), &[], &unknown).unchanged);
+        assert!(!diff(Some(&unknown.hash), None, &[], &unknown).unchanged);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # RightKitSwift changelog
 
-## 0.13.0 - 2026-12-23
+## 0.13.1 - 2026-12-23
 
 - RightKitStore, moved from a host app: `ComposerDraftScope`, `ComposerDraftStore`, `FileComposerDraftPersistence` and the `MessageOutbox` queue and controls. RightKitStore now depends on RightKitFS and RightKitJobQueue. The host supplies the storage root and legacy locations. Additive.
 - RightKitIntents, moved from a host app: x-callback-url parsing and `CallbackURLController`, `WorkspaceDeepLinkRouteParser`, `ExternalSchemeClassifier` and `ExternalSchemeConsentStore`. The host supplies its schemes and the storage key. Additive.
@@ -17,6 +17,16 @@
 - New target and product `RightKitManagedConfig`, moved from CodeRight's iOS app: `ManagedConnectionPreset`, `ManagedConfigurationPayload`, `ManagedConfigurationValidator` and the observable `ManagedConfigurationProvider` (ManagedApp on iOS 18.4 and later, plus the legacy `com.apple.configuration.managed` defaults key). Written, not compiled. Additive.
 Password-vault copies (#2521), capture exclusion and one-shot sound (#413), device-code sign-in (#1705) and the control lint (#2011).
 
+- RightKitSystem (macOS): `RightKitBattery`, `RightKitNetworkThroughput`, `RightKitSMCFans`, `RightKitSystemSensors` (GPU load, die temperatures) and `RightKitStaleFolderSampler`. The host supplies labels, the fan name, the diagnostic report closure and the sample file. Additive.
+- New target and product `RightKitAgentSessions` (macOS focus, any platform for transcripts): `RightKitClaudeTranscript` and its reader, `RightKitClaudeDesktopSessionIndex` (the host passes the root), `RightKitSessionFocus` and `RightKitTerminalTabFocus` (the host passes a report closure). RightKitAgentSessions also has `RightKitCodexRolloutActivity` and `RightKitCodexOpenRollouts` (macOS). RightKitCredentials: `RightKitCredentialCache`, `RightKitPromptPermission`, `RightKitKeychainRefusal` (same defaults key prefix) and `RightKitKeychainGate`. RightKitAgentSessions: `RightKitPiSessionTailReader` (the host supplies the provider mapping). Additive.
+- macOS: `RightKitPasteKeystroke` (RightKitAccessibility; activate the target, then send Command V, refused under secure input; the host handles both refusals) and `RightKitTextInputCapture` (RightKitUI; a marked-text aware key capture view). Additive.
+- RightKitSystem (macOS): `RightKitPermissionProbes.notifications()`, the silent notification grant status. Additive.
+- macOS: `RightKitClaudeAccountWatcher` (RightKitAgentSessions, now depends on RightKitWatch) and `RightKitAccountHome` (RightKitSystem; the host names its profiles folder and the variables to drop). Additive.
+- New target and product `RightKitLauncher`: `RightKitAppIndex` and `RightKitLauncherApp` (application scan and fuzzy ranking; the host passes the folders). RightKitSystem: `RightKitProcesses.firstArgument(of:)`. Additive.
+- RightKitCredentials: `AppLockCoordinator.approve(reason:)` passes only for an owner verified now, through `OwnerAuthenticating.authenticateFresh` (biometric reuse zero; an authenticator without it approves nothing). `SystemOwnerAuthentication(passesWhenPasscodeVanishes:)`.
+- RightKitHotkeys: `RightKitWatchedEventTap` (the tap is created again after wake, session return and unlock; handler latency is reported) and `RightKitSystemReturn`.
+- RightKitSystem: `RightKitProcesses.isVerifiedAlive`, which trusts no pid it cannot match by start time or working directory. `startTime` falls back to the kernel process table when `proc_pidinfo` is refused.
+- RightKitUpdate: `GitHubReleaseFeed(endpoint:)`, `MacDiskImage.withMounted` and `MacBundleIntegrity`.
 - New target and product `RightKitVaultProviderFFI` (#2521): `VaultCopyFFI`, the Swift side of crate `rightkit-vault-provider-ffi`. A host links that crate's static library. No test target depends on it.
 - RightKitVaultProvider (#2521): `VaultCopyItemLibrary` with card and address models and reads and `generatePassword`; `VaultCopyStatus`; `ProviderEnvironment.vaultCopy(configuration:library:reasons:engine:)`; `VaultProviderController.embed(_:macOSContentSize:)`; `VaultCopyReasons` gains three prompts with neutral defaults. A card or address id with a NUL byte is refused before any prompt. Additive.
 - New target and product `RightKitAgentClient` (tests `RightKitAgentClientTests`): `CommandPaletteStore`, `CommandPaletteProvider` and `CommandPaletteResult`; `CloudWorkspaceProvisioningViewModel` over `DaemonCloudClienting`, with its forge, repository and workspace wire types and `DaemonError`. The host supplies the client, the remembered-workspace key and the wording (`CloudWorkspaceProvisioningLabels`); providers stay with the app. Additive.
@@ -32,6 +42,38 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - RightKitHTTP: `NetPolicy.publicPages` (`Rules.page`), a page-load rule that allows public plain HTTP and URL credentials and refuses local names and addresses. Existing policies are unchanged. Additive.
 - RightKitIngestSync: `ProSyncModel` (Apple-sync switch, conflict count, resolve after licence and purchase actions); the target now depends on RightKitLicense. Additive.
 - RightKitIngest: `PhotosPickerItem.loadImportedMedia()` (iOS). Additive.
+- RightKitDictationPill and new target `RightKitPillCABI` (bogusyogi/heardright#349): the C callback table, `RIGHTKIT_PILL_DEFINE_C_ABI` (exports under host-named prefixes), `RightKitPillCABIHost` and `RightKitPillHost.cCallbackTable()`; `RightKitPillLevelBars`; `RightKitPillClipDraft`. Additive. Written, not compiled.
+- RightKitUI (bogusyogi/heardright#349): `RightKitEqualGapLayout`, `RightKitFlowLayout`, `RightKitHoverIconButton`, `RightKitHoverTextButton`, `RightKitPressScaleButtonStyle`, `RightKitHaptics`, `RightKitToast`, `RightKitDevice`, `RightKitLevelBarDriver`, `RightKitBrandFont`. Additive. Written, not compiled.
+
+Logic moved from HeardRight's iPhone app (bogusyogi/heardright#349). Additive.
+
+- RightKitLLM: `OnDevicePolishProfile`, typed provider selection over `BYOKPolishKeyStore`, `CloudPolishConsentFlow`, `CoreTextPolisher` (the host passes its engine functions) and `TranscriptPolishRun`.
+- RightKitStore: `TranscriptRow`, `TranscriptDeviceSource`, `TranscriptHistory.remove`, ZIP export to a file, `SearchDebounce` and `RecordingAgeText`.
+- RightKitImportQueue: `DocumentImport` and `PendingImportProcessor.processPendingInBackground`.
+- RightKitCloudSync: `TranscriptCloudSyncDriver`, `TranscriptLibrarySyncRunner`, `AppleSyncStatusText`, `TranscriptDeletionSync` and `OnceOnlyCompletion`.
+- RightKitPurchases: `TieredProOwnership`.
+- RightKitLicense: `LicenseController.requestWindowsLinkCode` and optional guard messages (`emptyKey`, `noActivationToken`); unset, `activate` and `refresh` behave as before.
+- RightKitLiveActivity: `RecordingActivityPhase.displayed` and `StaticWaveformGeometry`.
+- New target RightKitOnboarding: `OnboardingFlow`.
+- RightKitVoiceCommand, RightKitAudio (bogusyogi/heardright#349): `DictationStopReason`, `DictationCapturePipeline.finishFromSystem`, `DictationDeferredWork`, `DictationLaunchRecovery`, `RecordingOwnership`, `DictationPlatformActions`; off-actor journal recovery, `RecordingAudioPolicy.isAppActive`, `RecordingSessionErrorPolicy.captureRecovery`, `WarmAudioCapture.meterReading` and `drain`. Additive.
+- RightKitSpeech, RightKitIntents, RightKitWatchBridge (bogusyogi/heardright#349): `KeywordSpotterLibrary` and `LibraryKeywordSpotting`, `SpeechNativeTextCore`, `ParakeetOptions.apply(environment:keys:)`, `ModelDownloadAuthorization.grantOrEntitledBearer`, `RecordingIntentActions`, `WatchElapsedText`, `WatchPrewarmPolicy`, `WatchRecordingInbox.deliver`. Additive. No spotter or text library is linked; the host passes its calls in.
+
+- RightKitSystem: `RightKitProcesses.retireOlderInstances(bundleIdentifier:)` quits every copy of an app launched before this one and answers their pids (#414).
+- RightKitHub: `HubPlatformServices.chooseApp(prompt:)` answers the picked app's id and name (`HubChosenApp`), with the macOS open panel, an `unsupported` default and a `RecordingPlatformServices` answer (#414).
+- RightKitOverlay: `RightKitOverlayPanelConfiguration.excludesFromCapture` and a settable `RightKitOverlayPanel.excludesFromCapture` keep a panel out of screen captures (#413).
+- RightKitAudio: `RightKitOneShotSoundPlayer.play(fileAt:)` plays one sound file and answers whether it started; hold the player while it plays (#413).
+- RightKitLLM: `BYOKPolishKeyStore` takes an optional `consentKeyPrefix` and gains `hasCloudConsent(for:)`, `grantCloudConsent(for:)` and `revokeCloudConsent(for:)`. `deleteKey(for:)` also withdraws the provider's permission, so a key added later asks again before any text is sent. Additive; a host without a prefix is unchanged. Written, not compiled.
+`AttachedEngine.eventsPollMethod` is optional (nil by default): without it `subscribe(_:)` holds one `events.subscribe` call open, resumes from the last cursor and yields `resync` on a new subscription or a gap. Written, not compiled.
+Additive. `RightKitSend` gains `PeerIdentity` (a keychain certificate and key), `PeerBrowser.startNearby` (peers with their endpoints), `PeerSender` (files and text over LocalSend v2) and `PeerReceiver`; `PeerAdvertiser` also publishes `alias`, `v`, `type` and `px`. Written, not compiled.
+- New product `RightKitPresentation`: `ResponseDocument`, `ResponsePlan`, `TextDocument` and `CompactText`, the display value model for response surfaces. Foundation only. Additive.
+- New product `RightKitWindowControl` (macOS): `RightKitWindowAction` with its groups, `RightKitWindowGeometry`, `RightKitWindowActions` (apply to the focused window, remember and restore frames) and `RightKitZoomButtonMaximizer`. Titles and default key bindings stay with the host. Additive.
+- RightKitHotkeys (macOS): `RightKitHotkeyBoard` (hot keys that can all be registered again), `RightKitKeyedHotkeys`, `RightKitHotkeyBindingSet` with its failures, `RightKitHotkeyText.symbolText`, `RightKitHotkeyHolders`, `RightKitChordTap`, `RightKitPriorityChord` and `RightKitFnCommandRemap`. Wording, logging and the list of known apps stay with the host. The target now depends on RightKitAccessibility. Additive.
+- RightKitUpdate (macOS): `MacSwapInstaller`, a journalled atomic-swap install that keeps the replaced copy as the previous one, with `MacSwapFailure` and `MacSwapNote` for the host to word. Additive.
+- New product `RightKitTextExpansion` (macOS): `RightKitTextExpander`. The host supplies the keywords, the text for each, its event marker and its bundle prefix. Additive.
+- New product `RightKitPrivilegedTrash` (macOS): `RightKitTrashPolicy` and `RightKitTrashMover` for a root move-to-Trash helper. The host keeps its XPC listener, caller requirement and wording. Additive.
+- New product `RightKitFinderMenu` (macOS): `RightKitFinderMenuActions` for a Finder Sync extension. Additive.
+- RightKitSystem (macOS): `RightKitRegionCapture.interactive(to:)`. Additive.
+- New product `RightKitDiskImage` (macOS): `DiskImageEngine` and `DiskImageArbiter` with their value types. The host keeps the prompts and all wording. Additive.
 
 ## 0.12.0 - 2026-12-22
 

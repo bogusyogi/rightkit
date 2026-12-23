@@ -1,10 +1,18 @@
 # Changelog
 
 ## 0.8.3
+- `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.
+- `./headless`: `useHostSnapshot`, `createGuardedSend` (protected keys go through the host's owner check) and `useOwnerKey` (an owner-gated key upload with a PIN fallback). The host supplies the client. Additive.
 
 - `useSettingsController` and `createRevisionedSettings`: the headless logic of a settings page (revisioned save queue and conflict reload, account, runtime, sync and bridge actions); command names and wording are options. Additive.
 - `startLicenseBootstrap` and `useLicenseBootstrap`: the licence start-up sequence.
 - Model store types, `createSharedReport`, status reducers, `createStoredPrefs`. Additive.
+Additive; no export removed. Moved from HeardRight. (bogusyogi/heardright#349)
+
+- `createCommandSettingsBackend`: a settings backend over a host's own load and patch commands, with a changed event and an appearance-name mapping.
+- `useTypedSettings`: `useSettings` typed by the host's shape, with `get(key, fallback)` and `patch(key, value)`.
+- `createProviderKeysPort` and `createVocabularyPort`: ports built from command names.
+- `useProviderKeyPresence`, `createPairValidator`, `MicDeviceSelect` (`micPickerState`, `unavailableMicName`) and `PARAKEET_TDT_LANGUAGE_NAMES`.
 
 ## 0.8.2
 

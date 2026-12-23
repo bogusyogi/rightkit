@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-ai-accounts = { version = "=0.1.6" }
+rightkit-ai-accounts = { version = "=0.1.7" }
 

@@ -21,6 +21,7 @@ pub mod flow;
 pub mod interview;
 pub mod neutral;
 pub mod profile;
+pub mod service;
 pub mod store;
 pub mod sync_row;
 

@@ -75,7 +75,7 @@ pub struct PublishedWindow {
     pub to_seq: u64,
 }
 
-/// Resolve the snapshot path. Installed state (`.../Membrane/state`) is
+/// Resolve the snapshot path. Installed state (`.../<product>/state`) is
 /// authoritative and ignores the env override; every other root honours it.
 /// The daemon calls this same function, so the two cannot drift.
 pub fn input_path(root: &Path) -> PathBuf {
@@ -83,7 +83,7 @@ pub fn input_path(root: &Path) -> PathBuf {
         && root
             .parent()
             .and_then(Path::file_name)
-            .is_some_and(|name| name == "Membrane")
+            .is_some_and(|name| name == crate::paths::PRODUCT_DIR_NAME)
     {
         return root.join(DEFAULT_BACKGROUND_REVIEW_INPUT);
     }

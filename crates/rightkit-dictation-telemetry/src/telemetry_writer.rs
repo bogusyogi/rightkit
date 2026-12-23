@@ -63,6 +63,10 @@ enum Command {
         reply: Sender<Result<(), String>>,
         deadline: Instant,
     },
+    StripContent {
+        log: PathBuf,
+        marker: PathBuf,
+    },
 }
 
 fn rotated_log_path(path: &Path) -> PathBuf {
@@ -91,6 +95,12 @@ fn enqueue(command: Command) -> Result<(), TrySendError<Command>> {
         return Err(TrySendError::Disconnected(command));
     };
     handle.try_send(command)
+}
+
+pub(crate) fn strip_logged_content(log: PathBuf, marker: PathBuf) {
+    if enqueue(Command::StripContent { log, marker }).is_err() {
+        eprintln!("[telemetry] logged content strip was not queued");
+    }
 }
 
 pub(crate) fn append(path: &Path, value: Value) {
@@ -245,6 +255,14 @@ fn run_writer(receiver: Receiver<Command>) {
                 };
                 let _ = reply.send(result);
             }
+            Command::StripContent { log, marker } => {
+                if !marker.exists() {
+                    sinks.remove(&log);
+                    if let Err(error) = strip_content_once(&log, &marker) {
+                        eprintln!("[telemetry] logged content strip failed ({error})");
+                    }
+                }
+            }
             Command::Clear {
                 paths,
                 reply,
@@ -279,6 +297,32 @@ fn append_to_sink(
         sinks.remove(path);
         eprintln!("[telemetry] append to {} failed ({error})", path.display());
     }
+}
+
+fn strip_content_once(log: &Path, marker: &Path) -> std::io::Result<()> {
+    const EVENT: &[u8] = b"sidecar_state_probe_mismatch";
+    for path in [log.to_path_buf(), rotated_log_path(log)] {
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let kept: Vec<u8> = bytes
+            .split_inclusive(|byte| *byte == b'\n')
+            .filter(|line| !line.windows(EVENT.len()).any(|window| window == EVENT))
+            .flatten()
+            .copied()
+            .collect();
+        if kept.len() != bytes.len() {
+            let staged = path.with_extension(format!("strip-{}", std::process::id()));
+            fs::write(&staged, kept)?;
+            fs::rename(&staged, &path)?;
+        }
+    }
+    if let Some(parent) = marker.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(marker, b"1\n")
 }
 
 fn snapshot_files(destination: &Path, paths: &[PathBuf]) -> Result<Vec<String>, String> {

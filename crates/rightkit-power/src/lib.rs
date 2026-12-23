@@ -29,6 +29,8 @@ mod macos;
 mod windows;
 
 #[cfg(target_os = "macos")]
+pub use self::macos::AccessibilityWatch;
+#[cfg(target_os = "macos")]
 use self::macos::Reader;
 #[cfg(target_os = "windows")]
 use self::windows::Reader;

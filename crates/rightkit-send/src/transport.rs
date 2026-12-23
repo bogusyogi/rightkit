@@ -23,12 +23,13 @@
 
 use super::error::Error;
 use super::lock;
+use super::manifest_store::{Kept, ManifestStore};
 use super::policy::Policy;
 use super::proto::{random_hex, sanitize_relative};
 use super::send::{self, Outcome, Phase, Progress, SendItem};
 use super::trust::{Admission, TrustState, TrustStore, TrustSubject};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,9 +49,6 @@ pub const NAME_DEPTH_MAX: usize = 32;
 /// One manifest item carries at most this many bytes of names and this many entries.
 pub const MANIFEST_PART_BYTES: usize = 40 * 1024;
 pub const MANIFEST_PART_ENTRIES: usize = 1000;
-/// A manifest waits this long for its announce, and a peer may have this many waiting.
-const MANIFEST_LIFE: Duration = Duration::from_secs(10 * 60);
-const MANIFESTS_PER_PEER: usize = 4;
 /// An accepted announce whose first file has not begun in this long is dropped.
 const START_WAIT: Duration = Duration::from_secs(90);
 /// An accepted announce that began but heard nothing for this long is dropped.
@@ -600,7 +598,7 @@ impl Sender {
 }
 
 /// The manifest cut into items under the small-item cap.
-fn manifest_parts(entries: &[send::Entry]) -> Vec<Vec<ManifestEntry>> {
+pub fn manifest_parts(entries: &[send::Entry]) -> Vec<Vec<ManifestEntry>> {
     let mut parts: Vec<Vec<ManifestEntry>> = Vec::new();
     let mut current: Vec<ManifestEntry> = Vec::new();
     let mut bytes = 0usize;
@@ -686,14 +684,6 @@ pub enum FileRefusal {
     Name(NameProblem),
 }
 
-struct PendingManifest {
-    from: TrustSubject,
-    batch: String,
-    parts: BTreeMap<u32, Vec<ManifestEntry>>,
-    entries: usize,
-    born: Instant,
-}
-
 struct Session {
     from: TrustSubject,
     remaining: usize,
@@ -707,7 +697,7 @@ struct Session {
 
 #[derive(Default)]
 struct State {
-    manifests: Vec<PendingManifest>,
+    manifests: ManifestStore<TrustSubject>,
     sessions: HashMap<String, Session>,
     seen: VecDeque<String>,
 }
@@ -982,13 +972,12 @@ impl Receiver {
     /// Drop manifests and accepted announces that waited too long.
     fn prune(&self) {
         let mut state = lock(&self.state);
-        state.manifests.retain(|m| m.born.elapsed() < MANIFEST_LIFE);
+        state.manifests.expire();
         state
             .sessions
             .retain(|_, s| s.born.elapsed() < if s.started { STALL_WAIT } else { START_WAIT });
     }
 
-    /// Keep one chunk of a manifest. Bounded: entries per chunk, per batch and batches per peer.
     fn keep_manifest(
         &self,
         from: &TrustSubject,
@@ -996,57 +985,13 @@ impl Receiver {
         part: u32,
         files: Vec<ManifestEntry>,
     ) -> Verdict {
-        if split_name(&format!("{id}/x")).is_none()
-            || files.is_empty()
-            || files.len() > MANIFEST_PART_ENTRIES
-            || part as usize >= FILES_MAX
-            || files.iter().any(|f| f.name.len() > NAME_MAX)
-        {
-            return Verdict::Dropped("manifest_malformed");
+        match lock(&self.state).manifests.keep(from, id, part, files) {
+            Kept::Stored => Verdict::Stored,
+            Kept::Malformed => Verdict::Dropped("manifest_malformed"),
+            Kept::TooManyFiles => Verdict::Dropped("manifest_too_many_files"),
         }
-        let mut state = lock(&self.state);
-        let at = match state
-            .manifests
-            .iter()
-            .position(|m| &m.from == from && m.batch == id)
-        {
-            Some(at) => at,
-            None => {
-                while state.manifests.iter().filter(|m| &m.from == from).count()
-                    >= MANIFESTS_PER_PEER
-                {
-                    match state.manifests.iter().position(|m| &m.from == from) {
-                        Some(oldest) => {
-                            state.manifests.remove(oldest);
-                        }
-                        None => break,
-                    }
-                }
-                state.manifests.push(PendingManifest {
-                    from: from.clone(),
-                    batch: id.to_string(),
-                    parts: BTreeMap::new(),
-                    entries: 0,
-                    born: Instant::now(),
-                });
-                state.manifests.len() - 1
-            }
-        };
-        if state.manifests[at].parts.contains_key(&part) {
-            return Verdict::Stored;
-        }
-        if state.manifests[at].entries + files.len() > FILES_MAX {
-            state.manifests.remove(at);
-            return Verdict::Dropped("manifest_too_many_files");
-        }
-        let held = &mut state.manifests[at];
-        held.entries += files.len();
-        held.parts.insert(part, files);
-        Verdict::Stored
     }
 
-    /// The complete manifest of an announce, or `None` when a chunk is missing or the totals
-    /// differ from what the announce says. It stays held until [`Receiver::forget_manifest`].
     fn manifest_for(
         &self,
         from: &TrustSubject,
@@ -1055,24 +1000,12 @@ impl Receiver {
         count: usize,
         bytes: u64,
     ) -> Option<Vec<ManifestEntry>> {
-        let state = lock(&self.state);
-        let held = state
+        lock(&self.state)
             .manifests
-            .iter()
-            .find(|m| &m.from == from && m.batch == id)?;
-        if held.parts.len() != parts as usize || (0..parts).any(|n| !held.parts.contains_key(&n)) {
-            return None;
-        }
-        let all: Vec<ManifestEntry> = held.parts.values().flatten().cloned().collect();
-        let total = all
-            .iter()
-            .try_fold(0u64, |sum, f| sum.checked_add(f.size))?;
-        (all.len() == count && total == bytes).then_some(all)
+            .complete(from, id, parts, count, bytes)
     }
 
     fn forget_manifest(&self, from: &TrustSubject, id: &str) {
-        lock(&self.state)
-            .manifests
-            .retain(|m| !(&m.from == from && m.batch == id));
+        lock(&self.state).manifests.forget(from, id);
     }
 }

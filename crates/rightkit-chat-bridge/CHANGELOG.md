@@ -1,9 +1,34 @@
 # Changelog
 
+## 0.3.0
+
+- Tests (bogusyogi/rightkit#1977): `chat.said` answers a desktop the owner check admitted and refuses a guest, a server, a record with `admit: false` and a grant holder. No behaviour change. Not compiled here.
+
+- Breaking: `install::trust_note`, `launcher_is_program`, `last_launcher_repair` and the `claude_plugin` field are removed, and `vectors::wrap_content` takes the sender mode.
+
+- `chat peers` rows (`serve::ChatPeer`) carry `account`, the Claude account label the roster already records, "" when this computer has chats of one account only.
+- `chat::hub::sessions_changed` and `set_sessions_watched`: a host that watches the session folders gets a session sweep on change, with a 30 s fallback, in place of one every 5 s. A host that does not is unchanged. Not compiled here.
+- Fix (bogusyogi/prana#591): `chat reply` help and its "no route" error say a reply route is kept 30 days, which is what the store does; they said 24 h.
+
+- Fix: a message pushed into a Claude chat carries the sender's own permission mode (`from-mode="bypass"` or `"prompting"`); it was always `bypass`. The mode is what the sender's Claude hook last reported (`permission_mode`, kept in `chat/claude-hook-mode/<session>`, good for 10 minutes), taken only for a sending chat proven from its process. It travels in the envelope (`mode`, signed for ssh links by `mode_sig`; `sig` is unchanged, so older peers verify as before). An older receiver ignores it and still stamps `bypass`.
+- New: `chat claude-hook` accepts `PreToolUse`. It only records the mode: it claims and prints nothing and exits 0, so it never affects the tool's permission. A host app registers it for the tools that run commands (matcher `Bash|PowerShell`). Input with `agent_id` (a subagent) records nothing.
+- Change: a sender with no known mode (Codex, ChatGPT, a terminal, an older peer, an unproven or unverified sender, a reply that came back over the reply socket, no hook report in the last 10 minutes) no longer reaches an idle Claude chat at once: nothing is written to its socket, it is not woken, and the message waits in its chat inbox (`held`) until the chat runs `chat inbox`. A busy chat gets it through its hook when the hook route is open and claims it in time; otherwise it is taken back and held the same way.
+- Note: Claude's own hold for a different mode does not apply to text a hook hands over.
+- Known limit: the reported mode is not proof. `claude-hook` cannot tell a run Claude started from one started by a tool's shell, so a chat that pipes its own JSON into it, or writes the mode file (any process of the same user can), can claim `bypass`. A subagent's send carries the mode last reported by the chat itself, and a send by a tool outside the `PreToolUse` matcher carries the last report before it.
+- Change: `chat::vectors::wrap_content` takes the mode; `claude_frame` uses the envelope's `mode` and is empty without one.
+- Fix: every Claude hook run opened every saved reply route (up to 30 days of them) to find the last day's. `Store::reply_routes_since` now skips a file last written before the window without opening it. On the Dell on 2026-12-22, 164 of 4,002 files are now opened; Microsoft Defender scans each one opened.
+- New (bogusyogi/rightkit#2470): `chat inbox --id <message-id>` prints one message the calling chat's hook claimed or handed over; read only unless `--ack` is given, which marks it read.
+- Fix (bogusyogi/rightkit#2470): the Codex wake line and the "nothing new is waiting" note name `chat inbox --id <message-id>`.
+- Change (bogusyogi/rightkit#2470): claim records are kept 24 hours from the claim (was 7 days from queueing); refused and resent marks 24 hours from when they were made.
+- Fix: pruning is no longer limited to the first 200 claim records: it works for up to one second a run, continues on the next, and never removes a message whose body is still unconfirmed.
+- Fix (bogusyogi/rightkit#2469): the "no chat matches" error no longer quotes the name twice.
+- Fix (bogusyogi/rightkit#2469): a restarted named chat is matched by its listed title, profile label included, not the raw registry name. An unnamed chat is still refused: its title is only the folder name, which any other unnamed chat there shares.
+- Fix: `Store::reply_routes_since` returns nothing, instead of panicking, for a time the system cannot represent.
+
 ## 0.2.17
 
 - Requires `rightkit-hooks` 0.4.0.
-- Fix (#2469): a chat restarted under a new session id whose registry file has no name is recognised again by the reply route (`route_restarted` compares the roster title, which is the folder name for an unnamed chat, with the one the route recorded). The "no chat matches" error no longer quotes the name twice.
+- Fix (#2469): the "no chat matches" error no longer quotes the name twice.
 - New (#2470): `chat inbox --id <message-id>` prints the text the calling chat's hook kept for one message (`codex_hook::kept_body`, new). The wake line and the "nothing new is waiting" note name the command. A hook's `claimed/` folder keeps files for 24 hours, down from 7 days, and every entry is examined when pruning, not only the first 200.
 
 ## 0.2.16

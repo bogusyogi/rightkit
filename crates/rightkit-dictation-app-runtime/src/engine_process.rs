@@ -88,6 +88,9 @@ pub enum EngineEvent {
     },
     /// Smoothed live mic amplitude while recording. The hub and onboarding use
     /// this for capture feedback; transcript delivery remains final-only.
+    VadStatus {
+        state: rightkit_dictation_core::engine::VadState,
+    },
     RecordingLevel {
         session_id: String,
         level: f32,

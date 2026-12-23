@@ -71,7 +71,7 @@ export function isDragPositionInside(
 export type DropZoneEvent =
   | { type: "enter"; position: NativeDragPosition }
   | { type: "over"; position: NativeDragPosition }
-  | { type: "drop"; position: NativeDragPosition }
+  | { type: "drop"; position: NativeDragPosition; paths?: readonly string[] }
   | { type: "leave" };
 
 /** Options of {@link useFileDropZone}. */
@@ -82,7 +82,9 @@ export interface UseFileDropZoneOptions {
    * Called once per drag, when the pointer first enters the zone (the host opens its transcribe surface).
    * `over` events stream at the OS rate and do not call it again until the drag leaves or drops.
    */
-  onEnterZone(): void;
+  onEnterZone?(): void;
+  /** Called with the first dropped path when a drop lands inside the zone. */
+  onDropPath?(path: string): void;
 }
 
 /** What {@link useFileDropZone} returns. */
@@ -94,9 +96,10 @@ export interface FileDropZone<E extends HTMLElement = HTMLElement> {
 }
 
 /**
- * A drop zone fed by a native drag-drop event: tracks whether the drag pointer is over the zone, and calls
- * `onEnterZone` once per drag so a streaming event does not reopen the surface each time. Does not read
- * the dropped paths: the surface `onEnterZone` opens receives the follow-on events itself.
+ * A drop zone fed by a native drag-drop event: tracks whether the drag pointer is over the zone, calls
+ * `onEnterZone` once per drag so a streaming event does not reopen the surface each time, and hands a path
+ * dropped inside the zone to `onDropPath`. A host that only opens a surface on entry lets that surface
+ * receive the follow-on events itself.
  */
 export function useFileDropZone<E extends HTMLElement = HTMLElement>(options: UseFileDropZoneOptions): FileDropZone<E> {
   const ref = useRef<E | null>(null);
@@ -120,11 +123,13 @@ export function useFileDropZone<E extends HTMLElement = HTMLElement>(options: Us
         setOver(inside);
         if (inside && !opened.current) {
           opened.current = true;
-          optionsRef.current.onEnterZone();
+          optionsRef.current.onEnterZone?.();
         }
         if (event.type === "drop") {
           opened.current = false;
           setOver(false);
+          const path = event.paths?.[0];
+          if (inside && path) optionsRef.current.onDropPath?.(path);
         }
       });
     } catch {

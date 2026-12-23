@@ -1236,12 +1236,10 @@ impl ServerHost {
                 }
                 LineRead::Line => {}
             }
-            let line = std::str::from_utf8(&buf)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-            if line.trim().is_empty() {
+            if std::str::from_utf8(&buf).is_ok_and(|line| line.trim().is_empty()) {
                 continue;
             }
-            let reply = match serde_json::from_str::<Value>(line) {
+            let reply = match serde_json::from_slice::<Value>(&buf) {
                 Ok(msg) => self.dispatch_frame(&msg, ctx),
                 Err(e) if self.inner.options.stdio_input_mode == StdioInputMode::FailFast => {
                     return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e));
@@ -1363,14 +1361,10 @@ impl ServerHost {
                 }
                 Ok(LineRead::Line) => {}
             }
-            let line = match std::str::from_utf8(&buf) {
-                Ok(l) => l,
-                Err(e) => return fail(std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
-            };
-            if line.trim().is_empty() {
+            if std::str::from_utf8(&buf).is_ok_and(|line| line.trim().is_empty()) {
                 continue;
             }
-            let msg = match serde_json::from_str::<Value>(line) {
+            let msg = match serde_json::from_slice::<Value>(&buf) {
                 Ok(msg) => msg,
                 Err(e) if self.inner.options.stdio_input_mode == StdioInputMode::FailFast => {
                     return fail(std::io::Error::new(std::io::ErrorKind::InvalidData, e));

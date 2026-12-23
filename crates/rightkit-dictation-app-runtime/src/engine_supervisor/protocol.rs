@@ -51,6 +51,9 @@ pub(crate) fn frame_to_engine_event(frame: &EngineFrame) -> Option<EngineEvent> 
             session_id: frame.session_id.clone().unwrap_or_default(),
             stop_target: stop_target.clone(),
         }),
+        (EngineSchemaName::VadStatus, EnginePayload::VadStatus { state }) => {
+            Some(EngineEvent::VadStatus { state: *state })
+        }
         (EngineSchemaName::RecordingLevel, EnginePayload::RecordingLevel { level }) => {
             Some(EngineEvent::RecordingLevel {
                 session_id: frame.session_id.clone().unwrap_or_default(),

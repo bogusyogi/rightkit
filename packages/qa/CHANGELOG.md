@@ -9,6 +9,7 @@
 ## 0.7.1
 
 - Added `@rightkit/qa/ui-checks`: source-level UI checks an app runs with its own paths and data: `checkA11yContract`, `checkMarkupContract`, `checkTargetSize`, `checkMotion`, `checkContrast` and `checkOrphanModules`. Each prints its findings and returns the exit code.
+- Added: iOS device readiness from `devicectl` JSON (`parseIosDevices`, `iosDeviceReadiness`, `findIosDevice`, `selectOneIosDevice`) and `checkScreenshotEvidence` (required states supplied by the app, sizes, capture age, top system overlay).
 
 ## 0.7.0 — unpublished
 

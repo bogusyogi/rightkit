@@ -324,3 +324,19 @@ pub fn capacity(mount: &str) -> Option<(u64, u64)> {
     let ok = unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut to_caller, &mut total, &mut free) };
     (ok != 0).then_some((total, to_caller))
 }
+
+/// Total and free bytes of the volume holding `path`, from `df -Pk`. `None` on Windows.
+pub fn df_figures(path: &std::path::Path) -> Option<(u64, u64)> {
+    if cfg!(windows) {
+        return None;
+    }
+    let output = rightkit_child_process::command_std("df")
+        .arg("-Pk")
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_df_figures(&String::from_utf8_lossy(&output.stdout))
+}

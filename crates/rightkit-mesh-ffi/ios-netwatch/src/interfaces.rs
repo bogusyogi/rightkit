@@ -296,16 +296,19 @@ impl HomeRouter {
     }
 }
 
-// ---- getifaddrs ----
-
 /// Copies a `sockaddr` into a zeroed `T` honouring its `sa_len`: BSD trims trailing zero bytes of netmasks, so reading a whole
 /// `sockaddr_in6` could run past the allocation.
 ///
 /// # Safety
 /// `sa` must point to a valid `sockaddr` whose `sa_len` bytes are readable, and `T` must be a plain-old-data sockaddr type.
 unsafe fn read_sockaddr<T>(sa: *const libc::sockaddr) -> T {
+    // SAFETY: `T` is a plain-old-data sockaddr type (the function's contract), for which the all-zero
+    // bit pattern is a valid value.
     let mut out: T = unsafe { std::mem::zeroed() };
+    // SAFETY: `sa` points to a valid `sockaddr`, whose `sa_len` field is readable (the function's contract).
     let len = (unsafe { (*sa).sa_len } as usize).min(std::mem::size_of::<T>());
+    // SAFETY: the source has `sa_len` readable bytes (the function's contract) and `len` is at most
+    // `size_of::<T>()`, so the copy stays inside `out`; `out` is a local that `sa` cannot alias.
     unsafe { std::ptr::copy_nonoverlapping(sa as *const u8, &mut out as *mut T as *mut u8, len) };
     out
 }
@@ -412,9 +415,7 @@ fn list_interfaces() -> Vec<Interface> {
     // Sorted so that successive snapshots of an unchanged network compare equal.
     let mut out: Vec<Interface> = by_name.into_values().collect();
     for iface in &mut out {
-        iface
-            .addrs
-            .sort_by(|a, b| (a.addr().is_ipv6(), a.addr()).cmp(&(b.addr().is_ipv6(), b.addr())));
+        iface.addrs.sort_by_key(|a| (a.addr().is_ipv6(), a.addr()));
     }
     out.sort_by_key(|i| i.index);
     out

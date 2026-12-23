@@ -7173,6 +7173,50 @@
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates (competing dependencies and distinctive implementation code); published two-host replacement qualification is not recorded."
       ]
+    },
+    {
+      "package": "rightkit-env",
+      "capability": "env",
+      "summary": "One owner of process environment reads: text, OS-string, non-empty and presence reads, and the full variable list.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-wait",
+      "capability": "wait",
+      "summary": "Named timer waits: poll a check until a deadline, or settle for a fixed interval, on a thread or on tokio.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-sys",
+      "capability": "sys",
+      "summary": "Safe functions over small platform calls: tagged heap accounting, process and thread calls, console and stop signals, Windows windows, events and tokens, and macOS notifications, polling and permissions.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-measure",
+      "capability": "measure",
+      "summary": "An application's own performance record: tiered JSONL windows of process, operation and gauge figures, and the reports over them.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
     }
   ],
   "internalOwners": [

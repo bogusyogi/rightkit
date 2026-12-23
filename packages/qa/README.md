@@ -236,3 +236,6 @@ This package drives no native app and no WebView2 window it never replaces the R
 ## UI checks
 
 `@rightkit/qa/ui-checks` holds source-level checks an app runs with its own paths and data: `checkA11yContract`, `checkMarkupContract`, `checkTargetSize`, `checkMotion`, `checkContrast`, `checkOrphanModules`. Each prints its findings and returns the exit code.
+## iOS device and screenshot evidence
+
+`parseIosDevices(json)` reads `devicectl list devices --json-output`; `iosDeviceReadiness`, `findIosDevice` and `selectOneIosDevice` judge the result. `checkScreenshotEvidence(evidence, { requiredStates, maxAgeMinutes })` checks a `{ screenshots: [{ state, path, width, height, timestamp }] }` list; the app owns the state names. PNGs must be 8-bit and not interlaced.

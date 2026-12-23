@@ -79,7 +79,7 @@ pnpm exec rightkit-lint comments verify [<path>...]
 pnpm exec rightkit-lint comments count
 ```
 
-Code carries no comments. The ratchet counts comment lines in tracked Rust, Swift, Kotlin, JS and TS, C and Objective-C, shell, PowerShell and Python files, and fails when a file has more than `ci/comment-baseline.json` allows.
+Code carries no comments. The ratchet counts comment lines in tracked Rust, Swift, Kotlin, JS and TS, C and Objective-C, shell, PowerShell and Python files, and fails when a file has more than `ci/comment-baseline.json` allows. Go, TOML, YAML and CSS are counted when the baseline lists their extensions, for example `"extensions": ["go", "toml", "yml", "yaml", "css"]`. After `strip` on Rust files, `python node_modules/@rightkit/lint/tools/lintscan.py <commit before the strip> <files>` lists the clippy findings the removal can newly trigger.
 
 | Command | Does |
 |---|---|
@@ -143,6 +143,10 @@ Agent-facing prose is read on every session, so it has a byte budget. The files 
 ```
 
 `include`, `generated` (paths or globs) and `ignoreRefs` (regular-expression sources for reference text to skip) are optional and kept by `--update`.
+
+## deadcode: the knip and jscpd ratchet
+
+`rightkit-lint deadcode check [--root <dir>] [--baseline <file>]` runs `pnpm exec knip` and `pnpm exec jscpd` in the root and fails when any knip category, the jscpd clone count or the duplication percentage is above the baseline (default `ci/deadcode-baseline.json`: `{ "knip": { <every category>: n }, "jscpd": { "clones": n, "percentage": n } }`). The app lists `knip` and `jscpd` in its own devDependencies.
 
 ## Tests
 

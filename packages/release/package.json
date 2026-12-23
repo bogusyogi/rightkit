@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/release",
-  "version": "0.6.120-rc.36",
+  "version": "0.6.120-rc.37",
   "description": "Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -44,6 +44,8 @@
     "./signing-agent-client.mjs": "./signing-agent-client.mjs",
     "./stage-binary.mjs": "./stage-binary.mjs",
     "./stage-sidecar.mjs": "./stage-sidecar.mjs",
+    "./stage-xcframework.mjs": "./stage-xcframework.mjs",
+    "./installer-art.mjs": "./installer-art.mjs",
     "./supply-chain-evidence.mjs": "./supply-chain-evidence.mjs",
     "./tauri-bundle-marker.mjs": "./tauri-bundle-marker.mjs",
     "./web-csp.mjs": "./web-csp.mjs",

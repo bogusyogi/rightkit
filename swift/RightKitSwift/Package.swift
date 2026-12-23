@@ -16,6 +16,7 @@ let package = Package(
         .library(name: "RightKitIngestSync", targets: ["RightKitIngestSync"]),
         .library(name: "RightKitStore", targets: ["RightKitStore"]),
         .library(name: "RightKitImportQueue", targets: ["RightKitImportQueue"]),
+        .library(name: "RightKitOnboarding", targets: ["RightKitOnboarding"]),
         .library(name: "RightKitLiveActivity", targets: ["RightKitLiveActivity"]),
         .library(name: "RightKitWatchBridge", targets: ["RightKitWatchBridge"]),
         .library(name: "RightKitSpeech", targets: ["RightKitSpeech"]),
@@ -28,6 +29,7 @@ let package = Package(
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
         .library(name: "RightKitDictationPill", targets: ["RightKitDictationPill"]),
+        .library(name: "RightKitPillCABI", targets: ["RightKitPillCABI"]),
         .library(name: "RightKitVoiceCommand", targets: ["RightKitVoiceCommand"]),
         .library(name: "RightKitWatch", targets: ["RightKitWatch"]),
         .library(name: "RightKitUI", targets: ["RightKitUI"]),
@@ -37,6 +39,11 @@ let package = Package(
         .library(name: "RightKitIngest", targets: ["RightKitIngest"]),
         .library(name: "RightKitCredentials", targets: ["RightKitCredentials"]),
         .library(name: "RightKitAccessibility", targets: ["RightKitAccessibility"]),
+        .library(name: "RightKitWindowControl", targets: ["RightKitWindowControl"]),
+        .library(name: "RightKitTextExpansion", targets: ["RightKitTextExpansion"]),
+        .library(name: "RightKitPrivilegedTrash", targets: ["RightKitPrivilegedTrash"]),
+        .library(name: "RightKitFinderMenu", targets: ["RightKitFinderMenu"]),
+        .library(name: "RightKitDiskImage", targets: ["RightKitDiskImage"]),
         .library(name: "RightKitHotkeys", targets: ["RightKitHotkeys"]),
         .library(name: "RightKitAudio", targets: ["RightKitAudio"]),
         .library(name: "RightKitTTS", targets: ["RightKitTTS"]),
@@ -47,6 +54,8 @@ let package = Package(
         .library(name: "RightKitAccount", targets: ["RightKitAccount"]),
         .library(name: "RightKitHelperProtocol", targets: ["RightKitHelperProtocol"]),
         .library(name: "RightKitSystem", targets: ["RightKitSystem"]),
+        .library(name: "RightKitAgentSessions", targets: ["RightKitAgentSessions"]),
+        .library(name: "RightKitLauncher", targets: ["RightKitLauncher"]),
         .library(name: "RightKitEngineClient", targets: ["RightKitEngineClient"]),
         .library(name: "RightKitEngine", targets: ["RightKitEngine"]),
         .library(name: "RightKitHub", targets: ["RightKitHub"]),
@@ -65,6 +74,7 @@ let package = Package(
         .library(name: "RightKitTranscriptContent", targets: ["RightKitTranscriptContent"]),
         .library(name: "RightKitFileBrowser", targets: ["RightKitFileBrowser"]),
         .library(name: "RightKitApprovals", targets: ["RightKitApprovals"]),
+        .library(name: "RightKitPresentation", targets: ["RightKitPresentation"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
@@ -102,6 +112,9 @@ let package = Package(
         .testTarget(name: "RightKitStoreTests", dependencies: ["RightKitStore"]),
         .target(name: "RightKitImportQueue", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue"]),
+        // Setup flow of an onboarding screen: step restore, microphone check, model actions.
+        .target(name: "RightKitOnboarding", dependencies: ["RightKitAudio", "RightKitSpeech", "RightKitStore"]),
+        .testTarget(name: "RightKitOnboardingTests", dependencies: ["RightKitOnboarding", "RightKitSpeech"]),
         .target(name: "RightKitLiveActivity"),
         .testTarget(name: "RightKitLiveActivityTests", dependencies: ["RightKitLiveActivity"]),
         .target(name: "RightKitWatchBridge"),
@@ -126,8 +139,10 @@ let package = Package(
         .target(name: "RightKitOverlay"),
         .target(name: "RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),
         .target(name: "RightKitMenuBarHelper", dependencies: ["RightKitActionChannel"]),
-        .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay"]),
-        .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill"]),
+        // C callback table and host-named export macro for a pill hosted from another language.
+        .target(name: "RightKitPillCABI"),
+        .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay", "RightKitPillCABI"]),
+        .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill", "RightKitPillCABI"]),
         .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio"]),
         .testTarget(name: "RightKitOverlayTests", dependencies: ["RightKitOverlay"]),
@@ -149,8 +164,22 @@ let package = Package(
         // Accessibility (AXUIElement reads/writes, window actions, AXObserver) and Carbon hot keys (macOS only; both targets are empty on iOS).
         .target(name: "RightKitAccessibility"),
         .testTarget(name: "RightKitAccessibilityTests", dependencies: ["RightKitAccessibility"]),
-        .target(name: "RightKitHotkeys"),
+        .target(name: "RightKitHotkeys", dependencies: ["RightKitAccessibility"]),
         .testTarget(name: "RightKitHotkeysTests", dependencies: ["RightKitHotkeys"]),
+        // Window placement commands, geometry and the zoom-button maximizer (macOS; the geometry is portable).
+        .target(name: "RightKitWindowControl", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitWindowControlTests", dependencies: ["RightKitWindowControl"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        // Typed-keyword text expansion through an event tap (macOS only; empty elsewhere).
+        .target(name: "RightKitTextExpansion", dependencies: ["RightKitAccessibility", "RightKitHotkeys"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitTextExpansionTests", dependencies: ["RightKitTextExpansion"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        // Path policy and file operations of a root move-to-Trash helper (macOS only; empty elsewhere).
+        .target(name: "RightKitPrivilegedTrash"),
+        .testTarget(name: "RightKitPrivilegedTrashTests", dependencies: ["RightKitPrivilegedTrash"]),
+        // Finder Sync menu actions, extension-safe (macOS only; empty elsewhere).
+        .target(name: "RightKitFinderMenu", swiftSettings: [.swiftLanguageMode(.v5)]),
+        // Mounted disk image inspection, app install and eject (macOS only; empty elsewhere).
+        .target(name: "RightKitDiskImage", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitDiskImageTests", dependencies: ["RightKitDiskImage"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitAudio"),
         .testTarget(name: "RightKitAudioTests", dependencies: ["RightKitAudio"]),
         .target(name: "RightKitTTS", dependencies: ["RightKitAudio"]),
@@ -173,6 +202,8 @@ let package = Package(
         .target(name: "RightKitEngineClient"),
         .target(name: "RightKitEngine", dependencies: ["CRightKitEngine", "RightKitEngineClient"]),
         .target(name: "RightKitHub", dependencies: ["RightKitEngineClient"]),
+        .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch"]),
+        .target(name: "RightKitLauncher"),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
         .testTarget(name: "RightKitHubTests", dependencies: ["RightKitHub", "RightKitHubQA"]),
@@ -212,5 +243,7 @@ let package = Package(
         .testTarget(name: "RightKitApprovalsTests", dependencies: ["RightKitApprovals"]),
         .target(name: "RightKitTranscriptContent"),
         .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"]),
+        // Display value model for response surfaces: bounded text segmentation, composition, compact excerpts. Foundation only.
+        .target(name: "RightKitPresentation"),
     ],
 )

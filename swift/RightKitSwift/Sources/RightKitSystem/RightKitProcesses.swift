@@ -51,7 +51,8 @@ public enum RightKitProcessEvent: Equatable, Sendable {
 }
 
 /// Process enumeration, observation, liveness and stopping. Everything here is read-only except
-/// `stop(_:grace:)` and `terminate(pid:)`, which signal only the pids they are given.
+/// `stop(_:grace:)` and `terminate(pid:)`, which signal only the pids they are given, and
+/// `retireOlderInstances(bundleIdentifier:)`, which quits older copies of one app.
 public enum RightKitProcesses {
     // MARK: Applications
 
@@ -113,6 +114,23 @@ public enum RightKitProcesses {
         }
     }
 
+    // MARK: Single instance
+
+    /// Newest wins: asks every copy of `bundleIdentifier` launched before this one to quit, forces one
+    /// that refuses, and answers their pids. For an app whose update or relaunch must replace the
+    /// running copy.
+    public static func retireOlderInstances(bundleIdentifier: String) -> [pid_t] {
+        let mine = ProcessInfo.processInfo.processIdentifier
+        let launched = NSRunningApplication.current.launchDate ?? Date()
+        var retired: [pid_t] = []
+        for other in NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
+        where other.processIdentifier != mine && (other.launchDate ?? .distantPast) < launched {
+            retired.append(other.processIdentifier)
+            if !other.terminate() { other.forceTerminate() }
+        }
+        return retired
+    }
+
     // MARK: Kernel process table
 
     /// Every process whose executable path ends with `suffix`, read from the kernel (no Launch
@@ -148,7 +166,16 @@ public enum RightKitProcesses {
     }
 
     /// When `pid` started, or nil when it cannot be read.
-    public static func startTime(pid: pid_t) -> Date? { bsdInfo(pid).map(startDate) }
+    public static func startTime(pid: pid_t) -> Date? { bsdInfo(pid).map(startDate) ?? kernelStartTime(pid) }
+
+    private static func kernelStartTime(_ pid: pid_t) -> Date? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let started = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
+    }
 
     /// `kill(pid, 0)`: true for a live process, including one owned by someone else (EPERM).
     public static func exists(pid: pid_t) -> Bool {
@@ -169,6 +196,21 @@ public enum RightKitProcesses {
         guard exists(pid: pid) else { return false }
         guard let startedAt, let actual = startTime(pid: pid) else { return true }
         return isSameProcess(actualStart: actual, expectedStart: startedAt, tolerance: tolerance)
+    }
+
+    /// The strict form of ``isAlive(pid:startedAt:tolerance:)``: nothing is trusted unproven. With both
+    /// start times known they must match. Otherwise the live process must be in `workingDirectory`, and
+    /// with no directory to compare the answer is false.
+    public static func isVerifiedAlive(
+        pid: pid_t, startedAt: Date?, workingDirectory: String?, tolerance: TimeInterval = 5 * 60
+    ) -> Bool {
+        guard exists(pid: pid) else { return false }
+        if let startedAt, let actual = startTime(pid: pid) {
+            return isSameProcess(actualStart: actual, expectedStart: startedAt, tolerance: tolerance)
+        }
+        guard let workingDirectory, let live = currentDirectory(of: pid) else { return false }
+        return URL(fileURLWithPath: live).standardizedFileURL.path
+            == URL(fileURLWithPath: workingDirectory).standardizedFileURL.path
     }
 
     /// The working directory of `pid`, or nil when it cannot be read.

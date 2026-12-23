@@ -391,6 +391,8 @@ pub enum Press {
 
 /// A pressed ring cell reads dimmer, as the Mac's pressed orb does.
 const CELL_PRESS_DIM: f32 = 0.55;
+/// The Mac's `ProviderRing` scale while its provider refreshes.
+const REFRESH_SCALE: f32 = 0.93;
 
 /// `render_notch` with the bezel band kept: the Mac's view renders show the 2 pt the shape
 /// pushes past the screen edge as a thin strip along the welded side. `pose` is the settled
@@ -1134,7 +1136,8 @@ fn draw_cell(
     pressed: bool,
     (scale, alpha): (f32, f32),
 ) {
-    let s = s * scale;
+    let s = s * scale * if view.pressed_in { REFRESH_SCALE } else { 1.0 };
+    let turn = f32::from(view.turn) / 1000.0;
     let mut dim = alpha * if view.stale { STALE_DIM } else { 1.0 };
     if pressed {
         dim *= CELL_PRESS_DIM;
@@ -1164,7 +1167,8 @@ fn draw_cell(
             Some(band) if !view.blocked => tint(band),
             _ => colour(fraction),
         };
-        canvas.stroke_arc(cx, cy, radius, PROGRESS_STROKE * s, fraction, ring, dim);
+        let width = PROGRESS_STROKE * s;
+        canvas.stroke_arc_from(cx, cy, radius, width, turn, fraction, ring, dim);
     }
     // An agent is working: a quarter arc turns on the inner circle, as the Mac's activity arc.
     if view.working {
@@ -1205,7 +1209,8 @@ fn draw_cell(
             );
         } else {
             canvas.stroke_arc(cx, cy, radius, width, 1.0, 0xFFFFFF, track);
-            canvas.stroke_arc(cx, cy, radius, width, fraction, colour(fraction), progress);
+            let ring = colour(fraction);
+            canvas.stroke_arc_from(cx, cy, radius, width, turn, fraction, ring, progress);
         }
     }
     glyphs::draw(
@@ -3613,23 +3618,26 @@ impl Pen<'_> {
                     self.put(&label, left, base(0.0), primary, false);
                     self.put(&value, right, base(0.0), quiet, true);
                 }
-                Row::Session { name, status, busy } => {
-                    let (primary, quiet) = (body(TIP_INK), body(TIP_INK_SECONDARY));
+                Row::Session {
+                    name,
+                    status,
+                    busy,
+                    waiting,
+                } => {
+                    let (ink, arc) = if *waiting && !*busy {
+                        (layout::BAND_WATCH, 0.5)
+                    } else {
+                        (TIP_INK_SECONDARY, 1.0)
+                    };
+                    let (primary, quiet) = (body(TIP_INK), body(ink));
                     let stroke = STATUS_RING_STROKE * s;
                     let radius = (STATUS_DOT - STATUS_RING_STROKE) / 2.0 * s;
                     let centre = (left + STATUS_DOT / 2.0 * s, y + DRAWN.line / 2.0 * s);
                     if *busy {
                         self.spinner_ring(centre, radius, stroke);
                     } else {
-                        self.canvas.stroke_arc(
-                            centre.0,
-                            centre.1,
-                            radius,
-                            stroke,
-                            1.0,
-                            TIP_INK_SECONDARY,
-                            1.0,
-                        );
+                        self.canvas
+                            .stroke_arc(centre.0, centre.1, radius, stroke, arc, ink, 1.0);
                     }
                     let indent = left + (STATUS_DOT + STATUS_GAP) * s;
                     let total = (right - indent) as i32;

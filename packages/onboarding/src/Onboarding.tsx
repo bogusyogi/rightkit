@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { LegalGate } from "@rightkit/legal-ui";
 import { Button } from "@rightkit/react-shell/react";
 import { cx } from "./ui.js";
@@ -333,12 +333,13 @@ export function Onboarding({ settings, legal, legalMode = "gate", appName, steps
     className,
   );
   const themeAttr = theme ? { "data-theme": theme } : {};
-  if (legalCallbackPending && !needsGate) return <div className={rootClass} {...themeAttr} aria-busy="true"><TitleStrip titlebar={titlebar} dragRegion={legalDragRegion} /><p className="rk-onboarding__muted">{L.loading}</p></div>;
-  if (error && !state) return <div className={rootClass} {...themeAttr}><p className="rk-onboarding__error" role="alert">{error}</p><Button onClick={() => window.location.reload()}>Retry</Button></div>;
+  const divRef = rootRef as Ref<HTMLDivElement> | undefined;
+  if (legalCallbackPending && !needsGate) return <div ref={divRef} className={rootClass} {...themeAttr} aria-busy="true"><TitleStrip titlebar={titlebar} dragRegion={legalDragRegion} /><p className="rk-onboarding__muted">{L.loading}</p></div>;
+  if (error && !state) return <div ref={divRef} className={rootClass} {...themeAttr}><p className="rk-onboarding__error" role="alert">{error}</p><Button onClick={() => window.location.reload()}>Retry</Button></div>;
   if (state && !active) return <main ref={rootRef} className={rootClass} {...themeAttr} data-testid="onboarding"><p className="rk-onboarding__muted">Nothing to set up.</p><Button variant="primary" onClick={() => void runCallback(() => onComplete(resultOf(activeState.completed, activeState.skippedSteps ?? [])))}>{L.finish}</Button></main>;
-  if (!state || !active) return <div className={rootClass} {...themeAttr} aria-busy="true"><p className="rk-onboarding__muted">{L.loading}</p></div>;
+  if (!state || !active) return <div ref={divRef} className={rootClass} {...themeAttr} aria-busy="true"><p className="rk-onboarding__muted">{L.loading}</p></div>;
   if (needsGate) {
-    if (!gateCleared) return <div className={rootClass} {...themeAttr} aria-busy="true"><TitleStrip titlebar={titlebar} dragRegion={legalDragRegion} /><p className="rk-onboarding__muted">{L.loading}</p></div>;
+    if (!gateCleared) return <div ref={divRef} className={rootClass} {...themeAttr} aria-busy="true"><TitleStrip titlebar={titlebar} dragRegion={legalDragRegion} /><p className="rk-onboarding__muted">{L.loading}</p></div>;
     if (!legal) return null;
     const reacceptance = activeState.legalAccepted || activeState.legalAcceptance !== undefined;
     /** Records the acceptance and returns the record to mirror into the settings state. A throw keeps the gate closed. */
@@ -371,7 +372,7 @@ export function Onboarding({ settings, legal, legalMode = "gate", appName, steps
       }
       return record;
     };
-    return <div className={cx("rk-onboarding rk-onboarding--legal", layout === "contained" && "rk-onboarding--contained", className)} data-testid="onboarding-legal" data-variant={reacceptance ? "re-acceptance" : "first-run"}><TitleStrip titlebar={titlebar} dragRegion={legalDragRegion} /><LegalGate {...legal} layout={layout} variant={reacceptance ? "re-acceptance" : "first-run"} onQuit={() => void legal.onQuit?.()} onAgree={async ({ eligibilityBasis }) => {
+    return <div ref={divRef} className={cx("rk-onboarding rk-onboarding--legal", layout === "contained" && "rk-onboarding--contained", className)} {...themeAttr} data-testid="onboarding-legal" data-variant={reacceptance ? "re-acceptance" : "first-run"}><TitleStrip titlebar={titlebar} dragRegion={legalDragRegion} /><LegalGate {...legal} layout={layout} variant={reacceptance ? "re-acceptance" : "first-run"} onQuit={() => void legal.onQuit?.()} onAgree={async ({ eligibilityBasis }) => {
       if (onLegalAccepted && legalCallbackLock.current) return;
       if (onLegalAccepted) { legalCallbackLock.current = true; setLegalCallbackPending(true); }
       try {

@@ -254,6 +254,26 @@ impl ToolSpec {
         }
     }
 
+    /// A tool that takes a JSON object with exactly these `properties`, of which `required` must
+    /// be given. What it does is [`Consequence::Reversible`].
+    pub fn object(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        effect: Effect,
+        ask: Ask,
+        properties: Value,
+        required: &[&str],
+    ) -> Self {
+        let input_schema = serde_json::json!({
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false,
+        });
+        Self::new(name, description, effect, input_schema)
+            .with_consequence(Consequence::Reversible, ask)
+    }
+
     /// Set the consequence class and whether the person is asked.
     pub fn with_consequence(mut self, consequence: Consequence, ask: Ask) -> Self {
         self.consequence = consequence;
@@ -641,4 +661,24 @@ pub struct ToolEpisode {
 /// Where the toolbox sends each episode. Added with `Toolbox::add_episode_sink`.
 pub trait EpisodeSink: Send + Sync {
     fn record(&self, episode: &ToolEpisode);
+}
+
+#[cfg(test)]
+mod object_tests {
+    use super::*;
+
+    #[test]
+    fn an_object_tool_refuses_extra_properties_and_names_the_required_ones() {
+        let tool = ToolSpec::object(
+            "apps_detail",
+            "One app.",
+            Effect::Observe,
+            Ask::Never,
+            serde_json::json!({"app": {"type": "string"}}),
+            &["app"],
+        );
+        assert_eq!(tool.input_schema["additionalProperties"], false);
+        assert_eq!(tool.input_schema["required"], serde_json::json!(["app"]));
+        assert_eq!(tool.consequence, Consequence::Reversible);
+    }
 }

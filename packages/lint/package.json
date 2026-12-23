@@ -11,13 +11,14 @@
     "./comments": "./lib/comments.mjs",
     "./duplicate-sweep": "./lib/duplicate-sweep.py",
     "./docs": "./lib/docs.mjs",
+    "./deadcode": "./lib/deadcode.mjs",
     "./rules/rust.toml": "./rules/rust.toml"
   },
   "bin": {
     "rightkit-lint": "./bin/rightkit-lint.mjs"
   },
   "scripts": {
-    "test": "node --test test/comments.test.mjs test/docs.test.mjs test/cli.test.mjs"
+    "test": "node --test test/comments.test.mjs test/docs.test.mjs test/deadcode.test.mjs test/cli.test.mjs"
   },
   "rightkit": {
     "publishCheck": {
@@ -34,6 +35,7 @@
     "bin",
     "lib",
     "rules",
+    "tools",
     "README.md",
     "CHANGELOG.md"
   ],

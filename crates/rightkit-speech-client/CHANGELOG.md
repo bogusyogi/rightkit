@@ -3,6 +3,7 @@
 ## 0.5.4
 
 - New opt-in `dictation` feature and module: `Dictation` (push-to-talk session), `CpalRecorder`, `RecordingFolder`, `VoiceCode`, `VoiceEvent`, availability and microphone privacy settings targets. The app supplies the recording folder name, capture thread name and request id prefix. Additive; the default build is unchanged. Not compiled here.
+- Additive, moved from a host. `ensure_host` with `HostLaunch`, `Stance` and `answers_handshake`: yield to the speech host that answers, or start the installed engine for a role that hosts. Not compiled or run.
 
 ## 0.5.3
 

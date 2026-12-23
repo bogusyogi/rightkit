@@ -4,16 +4,28 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
-description = "Build-script helpers for Right Suite apps: the build identity variables, the Cargo profile name and the Windows and macOS link arguments, as pure line builders. No dependencies."
+description = "Build-script helpers for Right Suite apps: the build identity variables, the Cargo profile name and the Windows and macOS link arguments, as pure line builders; build environment reads and the cross-target Tauri config; SwiftPM static libraries and Windows manifest and icon embedding by feature. No dependencies by default."
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
 keywords = ["build-script", "build-info", "cargo"]
 include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
+[features]
+default = []
+swift = ["dep:rightkit-child-process"]
+windows-resources = ["dep:embed-resource"]
+
 [dependencies]
+rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+embed-resource = { version = "3.0.12", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "pure line builders and functions that print cargo: lines from the build environment; spawns no thread, timer, listener or watcher, and writes no file"
+continuous_reason = "pure line builders and functions that print cargo: lines from the build environment; feature `swift` runs one bounded SwiftPM build in the build script; starts no thread, timer, listener or watcher"
 
 # One Cargo workspace and lock per crate (rightkit#1285).

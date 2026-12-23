@@ -92,3 +92,38 @@ impl SecureStore<String> for UnsupportedDeviceStore {
         self.get().map(|_| ())
     }
 }
+
+/// The device id store of this platform: the OS credential item on Windows and macOS.
+#[cfg(all(feature = "credentials", any(windows, target_os = "macos")))]
+pub type PlatformDeviceStore = crate::credentials::CredentialStore;
+/// The device id store of this platform: unsupported here.
+#[cfg(all(feature = "credentials", not(any(windows, target_os = "macos"))))]
+pub type PlatformDeviceStore = UnsupportedDeviceStore;
+
+/// Open the platform store under the host's `service` and `account` names. Changing either name
+/// gives an installed device a new id.
+#[cfg(feature = "credentials")]
+pub fn platform_device_store(service: &str, account: &str) -> Result<PlatformDeviceStore, String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let store = rightkit_credentials::keyring_store(service)?;
+        PlatformDeviceStore::new(store, account)
+            .map_err(|error| format!("could not open device id secure storage: {error}"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (service, account);
+        Ok(UnsupportedDeviceStore)
+    }
+}
+
+#[cfg(all(test, feature = "credentials"))]
+mod platform_store_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_service_name_is_refused_where_a_store_exists() {
+        let opened = platform_device_store("", "device-id");
+        assert_eq!(opened.is_err(), cfg!(any(windows, target_os = "macos")));
+    }
+}

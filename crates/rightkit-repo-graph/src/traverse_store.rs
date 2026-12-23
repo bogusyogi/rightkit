@@ -845,6 +845,7 @@ fn escape_label(value: &str) -> String {
         .replace('\\', "/")
         .replace('"', "'")
         .replace('\n', " ")
+        .replace('\r', "")
 }
 
 fn node_label(node: &GraphNode) -> String {
@@ -858,6 +859,8 @@ fn node_label(node: &GraphNode) -> String {
         .or(node.name.as_deref().filter(|value| !value.is_empty()))
         .or(node.path.as_deref().filter(|value| !value.is_empty()))
         .unwrap_or(&node.id);
+    let redacted = crate::lib_redaction::redact_for_egress(&Value::from(label), true);
+    let label = redacted.as_str().unwrap_or("");
     format!(
         "{}:{}",
         node.kind,

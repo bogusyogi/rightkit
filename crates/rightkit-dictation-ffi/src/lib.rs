@@ -3,6 +3,11 @@
 
 #[cfg(feature = "kws")]
 pub mod kws;
+#[cfg(feature = "session")]
+pub mod session;
+
+#[cfg(feature = "session")]
+uniffi::setup_scaffolding!();
 
 use std::ffi::{c_char, CStr, CString};
 use std::sync::OnceLock;

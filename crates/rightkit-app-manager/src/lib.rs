@@ -9,10 +9,13 @@
 
 #[cfg(unix)]
 pub mod app_manager;
+pub mod app_pick;
 pub mod apps;
 #[cfg(windows)]
 pub mod apps_windows;
+pub mod cli;
 mod host;
+pub mod permissions;
 #[cfg(unix)]
 pub mod process_control;
 pub mod subprocess;

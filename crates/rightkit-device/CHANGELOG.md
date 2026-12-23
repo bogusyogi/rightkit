@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4
+
+- `host_service::{PlatformDeviceStore, platform_device_store}` (feature `credentials`): the device id store of this platform, under the host's service and account names. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
+
 ## 0.5.3
 
 - F10 (bogusyogi/rightkit#2099): the compatibility re-export of the `rightkit-logs` bridges is removed at the next major, not "the next release" as its comment said; ScrapeRight repoints first (bogusyogi/scraperight#296). Comment only.

@@ -65,6 +65,16 @@ public enum HubPlatformError: Error, Sendable, Equatable, CustomStringConvertibl
     }
 }
 
+public struct HubChosenApp: Sendable, Equatable {
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
 /// Everything the hub needs from the host operating system. Views never reach the system any other
 /// way and never import AppKit or UIKit; the Mac implementation is `MacPlatformServices`, and
 /// `UnavailablePlatformServices` answers "unsupported" for every member.
@@ -111,6 +121,10 @@ public protocol HubPlatformServices: Sendable {
     ///   - prompt: One line saying what the folder is for, shown in the chooser.
     ///   - startingAt: A folder to open the chooser in, or nil for the platform's default.
     func chooseFolder(prompt: String, startingAt: String?) async throws -> String?
+    /// Asks the user to choose one installed app and returns its id and name, or nil when the user
+    /// cancels. Throws `HubPlatformError.unsupported` where the platform has no app chooser, and
+    /// `HubPlatformError.failed` when the chosen app has no id.
+    func chooseApp(prompt: String) async throws -> HubChosenApp?
 
     /// Decodes image bytes (PNG, JPEG, GIF, WebP where the platform reads them) into an image the
     /// hub can draw, never larger than `maxPixel` on its longest side and never scaled up. Returns
@@ -130,6 +144,10 @@ public protocol HubPlatformServices: Sendable {
 public extension HubPlatformServices {
     func chooseFolder(prompt: String, startingAt: String?) async throws -> String? {
         throw HubPlatformError.unsupported("chooseFolder")
+    }
+
+    func chooseApp(prompt: String) async throws -> HubChosenApp? {
+        throw HubPlatformError.unsupported("chooseApp")
     }
 
     func decodeImage(_ data: Data, maxPixel: Int) async -> HubImage? {

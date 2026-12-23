@@ -2907,13 +2907,25 @@ fn rotate_consumed_prompt_ingress(active: &Path, cursor: u64) -> Result<(), Stri
     ));
     let active_cursor = ingress_sidecar(active, "cursor");
     let sealed_cursor = ingress_sidecar(&sealed, "cursor");
-    let cursor_moved = match std::fs::rename(&active_cursor, &sealed_cursor) {
-        Ok(()) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => return Err("rotate prompt telemetry cursor".to_string()),
+    let move_options = rightkit_fs::AtomicWriteOptions {
+        durable: false,
+        ..rightkit_fs::AtomicWriteOptions::default()
     };
-    if std::fs::rename(active, &sealed).is_err() && cursor_moved {
-        let _ = std::fs::rename(&sealed_cursor, &active_cursor);
+    let cursor_moved =
+        match rightkit_fs::publish_file_with(&active_cursor, &sealed_cursor, move_options) {
+            Ok(()) => true,
+            Err(rightkit_fs::FsError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                false
+            }
+            Err(_) => return Err("rotate prompt telemetry cursor".to_string()),
+        };
+    if rightkit_fs::publish_file_with(active, &sealed, move_options).is_err()
+        && cursor_moved
+        && rightkit_fs::publish_file_with(&sealed_cursor, &active_cursor, move_options).is_err()
+    {
+        stderr_line!("cortex.telemetry_cursor_restore_failed");
     }
     Ok(())
 }
@@ -2936,7 +2948,9 @@ pub fn drain_prompt_telemetry_ingress(
         if sealed_prompt_ingress_is_quiet(&sealed, cursor) {
             std::fs::remove_file(&sealed)
                 .map_err(|_| "remove consumed prompt telemetry journal".to_string())?;
-            let _ = std::fs::remove_file(ingress_sidecar(&sealed, "cursor"));
+            if std::fs::remove_file(ingress_sidecar(&sealed, "cursor")).is_err() {
+                stderr_line!("cortex.telemetry_sealed_cursor_remove_failed");
+            }
         }
     }
     let active = drain_prompt_telemetry_ingress_once(db, lease, ingress_path)?;

@@ -1,9 +1,20 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking: `shell_events::ShellEventNames` gains `vad_status`, the event name `emit_shell_event` sends `ShellEvent::VadStatus` under. A host that matches `ShellEvent` itself adds the `VadStatus` arm.
+
+- `runtime::sidecar_running_lock_free`: whether the engine process is alive and handshaken, read without the runtime lock.
+- Requires `rightkit-dictation-app-runtime` 0.4.0.
+
 ## 0.4.5
 
+- `setup_calibration`, `mic_meter`, `microphone_permission` (feature `tauri`): the recognition test step, the setup microphone meter and the permission host. Moved from HeardRight. (bogusyogi/heardright#349)
+- `settings_effects::apply_at_revision`, `pill_looks::{event_for_visibility_refresh, refresh_after_visibility_change}`, `model_host::{EngineInfo, engine_info}`, and `VocabularyCommandStore` for `PersistedVocabulary`. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
+- `rightkit-audio` is now a dependency on every target; `rightkit-app-settings` is new and `rightkit-text-polish` is used with `store`.
 - BREAKING: `ModelPolicy::finalize_retired_switch`, `BackendPolicy::retired_until_replacement` and the installed-check argument of `BackendPolicy::resolve` are removed with the retired Unified lane.
 - `transcribe_file_options(path, verbatim)` on the runtime: a verbatim file transcript, with no text pipeline.
+- Tests for a cancelled dictation (nothing is inserted, late results are dropped) and for one insertion per final result. No behaviour change. (bogusyogi/heardright#349)
 
 ## 0.4.4
 
@@ -52,6 +63,7 @@
 - Additive only: no existing item changes.
 
 ## 0.3.3
+
 - Add `file_transcribe` (`preflight_media_file`, `host_read_check`, `files_settings_url`, `validate_export_path`, `write_text_export`, default extension lists): media-file preflight and guarded transcript export. Host passes extension lists & app name. Additive.
 - Add `asr_compat_report` (`run_sample_check`, `report_for`, `CompatReport`, `CompatLabels`, `SampleTranscript`): the serialisable compatibility result and the whole captured-sample check over `asr_compat`; host passes thresholds, profiles & message templates. Additive.
 - Add `engine_cache` (`recompile_resident_cache`, `selected_model_missing`, `streaming_final_from`): composed cache-clear-and-restart under the backend-transition gate, selected-model-missing check & `ReconcileOutcome` to `StreamingFinal` conversion. Additive.

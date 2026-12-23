@@ -10076,6 +10076,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-a11y-win"
+version = "0.1.0"
+dependencies = [
+ "rightkit-win-ui",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "rightkit-adapt"
 version = "0.2.1"
 dependencies = [
@@ -10248,7 +10257,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-attention"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "axum",
  "rightkit-agent-task-contract",
@@ -10631,7 +10640,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-task-contract"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "rightkit-approvals",
  "rightkit-crypto",
@@ -10642,13 +10651,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-task-journal"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "rightkit-agent-task-contract",
+ "rightkit-crypto",
  "rightkit-db",
  "rightkit-fs",
  "rightkit-job-queue",
  "rightkit-mesh",
+ "rightkit-sync",
+ "rightkit-time",
+ "rightkit-wait",
  "serde",
  "serde_json",
 ]
@@ -10722,7 +10735,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ai-accounts"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "rightkit-app-host",
  "rightkit-child-process",
@@ -10772,6 +10785,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-app-cli"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-fs",
+]
+
+[[package]]
 name = "rightkit-app-host"
 version = "0.1.3"
 dependencies = [
@@ -10809,10 +10830,11 @@ dependencies = [
 
 [[package]]
 name = "rightkit-app-manager"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "libc 0.2.191",
  "rightkit-child-process",
+ "rightkit-db",
  "rightkit-disk-cleanup",
  "rightkit-fs",
  "rightkit-http",
@@ -10820,6 +10842,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo",
+ "windows 0.62.2",
+ "winreg 0.56.0",
 ]
 
 [[package]]
@@ -10879,7 +10903,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "half",
  "hound",
@@ -10903,7 +10927,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-assist"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rightkit-agent-engine-attention",
  "rightkit-agent-task-contract",
@@ -10956,7 +10980,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -11036,6 +11060,11 @@ dependencies = [
 [[package]]
 name = "rightkit-build-script"
 version = "0.1.0"
+dependencies = [
+ "embed-resource",
+ "rightkit-child-process",
+ "tempfile",
+]
 
 [[package]]
 name = "rightkit-cache"
@@ -11077,7 +11106,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.2.17"
+version = "0.3.0"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -11104,7 +11133,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.19"
+version = "0.5.20"
 dependencies = [
  "libc 0.2.191",
  "tokio",
@@ -11125,7 +11154,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-clipboard-history"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "rightkit-automation",
  "rightkit-child-process",
@@ -11325,7 +11354,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-federation"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "gix",
@@ -11367,7 +11396,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-runtime"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "clap",
  "comrak",
@@ -11393,9 +11422,12 @@ dependencies = [
  "rightkit-onnx",
  "rightkit-repo-graph",
  "rightkit-roots",
+ "rightkit-sandbox",
+ "rightkit-search",
  "rightkit-sync",
  "rightkit-time",
  "ring",
+ "ruzstd",
  "serde",
  "serde_json",
  "tempfile",
@@ -11511,17 +11543,20 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
  "rightkit-http",
+ "rightkit-logs",
  "rightkit-roots",
  "rightkit-sidecar",
  "security-framework",
  "serde",
  "serde_json",
  "subtle",
+ "sysinfo",
  "tempfile",
  "tokio",
  "url",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -11578,16 +11613,18 @@ dependencies = [
 
 [[package]]
 name = "rightkit-desktop-tweaks"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rightkit-automation",
  "rightkit-hotkeys",
+ "rightkit-wait",
+ "rightkit-win-ui",
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "rightkit-device"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-credentials",
@@ -11602,7 +11639,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-device-link-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "rightkit-credentials",
  "rightkit-crypto",
@@ -11618,7 +11655,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-types"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-crypto",
@@ -11627,7 +11664,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-app-runtime"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "rightkit-ai-keys",
  "rightkit-daemon",
@@ -11645,7 +11682,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-command-host"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "cc",
  "chrono",
@@ -11670,7 +11707,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-core"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "rightkit-credentials",
  "rightkit-fs",
@@ -11685,7 +11722,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-engine"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "libc 0.2.191",
@@ -11707,18 +11744,21 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-ffi"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "rightkit-asr",
  "rightkit-dictation-core",
+ "rightkit-llm",
  "rightkit-onnx",
  "rightkit-text-polish",
  "serde_json",
+ "tracing",
+ "uniffi",
 ]
 
 [[package]]
 name = "rightkit-dictation-inference"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "cc",
  "half",
@@ -11790,7 +11830,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -11825,8 +11865,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-tauri"
-version = "0.4.5"
+version = "0.5.0"
 dependencies = [
+ "rightkit-app-settings",
  "rightkit-audio",
  "rightkit-automation",
  "rightkit-crypto",
@@ -11847,7 +11888,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-telemetry"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "dirs",
  "libc 0.2.191",
@@ -11888,10 +11929,11 @@ dependencies = [
 
 [[package]]
 name = "rightkit-disk-cleanup"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-settings",
+ "rightkit-child-process",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-fsindex",
@@ -11968,6 +12010,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-elevated-service"
+version = "0.1.0"
+dependencies = [
+ "rightkit-crypto",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "rightkit-email-alias"
 version = "0.1.0"
 dependencies = [
@@ -12004,6 +12057,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "rightkit-env"
+version = "0.1.0"
 
 [[package]]
 name = "rightkit-evidence"
@@ -12129,7 +12186,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ffmpeg"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "rightkit-agent-policy",
  "rightkit-child-process",
@@ -12165,7 +12222,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fsindex"
-version = "0.6.5"
+version = "0.6.7"
 dependencies = [
  "libc 0.2.191",
  "memchr",
@@ -12196,7 +12253,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-google-apis"
-version = "0.2.7"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -12213,7 +12270,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-google-identity"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rightkit-credentials",
  "rightkit-google-apis",
@@ -12243,14 +12300,16 @@ dependencies = [
 
 [[package]]
 name = "rightkit-hooks"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "regex",
  "rightkit-agent-engine-protocol",
  "rightkit-child-process",
+ "rightkit-env",
  "rightkit-llm",
  "rightkit-sandbox",
+ "rightkit-sys",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -12259,7 +12318,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-hotkeys"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "rightkit-automation",
  "windows-sys 0.61.2",
@@ -12423,7 +12482,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-launcher"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "rightkit-child-process",
  "rightkit-file-watch",
@@ -12631,7 +12690,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-store"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -12686,7 +12745,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "async-trait",
  "futures",
@@ -12709,6 +12768,17 @@ dependencies = [
  "tracing",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "rightkit-measure"
+version = "0.1.0"
+dependencies = [
+ "rightkit-daemon",
+ "rightkit-logs",
+ "rightkit-time",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -12847,6 +12917,8 @@ dependencies = [
  "rightkit-agent-engine-runtime-resources",
  "rightkit-agent-policy",
  "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-fs",
  "rightkit-memory-core",
  "rightkit-time",
  "serde",
@@ -12873,7 +12945,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-memory-store"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "libc 0.2.191",
  "rightkit-context-protocol",
@@ -12888,7 +12960,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mesh"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "iroh",
  "iroh-mdns-address-lookup",
@@ -12946,7 +13018,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-notch-ui"
-version = "0.2.5"
+version = "0.2.7"
 dependencies = [
  "rightkit-theme",
  "rightkit-win-ui",
@@ -12955,7 +13027,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-notifications"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "block2",
  "notify-rust",
@@ -13041,7 +13113,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-overlay-win"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "rightkit-overlay",
  "windows-sys 0.61.2",
@@ -13049,7 +13121,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-owner-approvals"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-host",
@@ -13198,7 +13270,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-power"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "block2",
  "log",
@@ -13220,7 +13292,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-privileged-helper"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "rightkit-app-manager",
  "serde_json",
@@ -13228,7 +13300,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-profile"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rightkit-fs",
  "rightkit-time",
@@ -13308,7 +13380,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-record"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "blake3",
  "hmac-sha256",
@@ -13351,11 +13423,12 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "libc 0.2.191",
  "portable-pty",
  "rightkit-agent-gateway",
+ "rightkit-agent-tools",
  "rightkit-app-host",
  "rightkit-approvals",
  "rightkit-automation",
@@ -13371,6 +13444,7 @@ dependencies = [
  "rightkit-google-identity",
  "rightkit-http",
  "rightkit-logs",
+ "rightkit-mcp",
  "rightkit-owner-approvals",
  "rightkit-system-monitor",
  "rightkit-time",
@@ -13382,8 +13456,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-remote-run"
+version = "0.1.0"
+dependencies = [
+ "rightkit-fs",
+]
+
+[[package]]
 name = "rightkit-repo-graph"
-version = "0.4.5"
+version = "0.5.0"
 dependencies = [
  "arborium-rescript",
  "getrandom 0.4.3",
@@ -13539,7 +13620,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "libc 0.2.191",
  "rcgen",
@@ -13630,7 +13711,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-speech-client"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "rightkit-daemon",
  "rightkit-sidecar",
@@ -13643,16 +13724,20 @@ dependencies = [
 name = "rightkit-spend"
 version = "0.2.5"
 dependencies = [
+ "rightkit-approvals",
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-db",
+ "rightkit-fs",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "zeroize",
 ]
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "rightkit-child-process",
  "rightkit-db",
@@ -13684,17 +13769,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-sys"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "rightkit-sysmem"
 version = "0.1.0"
 
 [[package]]
 name = "rightkit-system-monitor"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-fs",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "sysinfo",
@@ -13830,7 +13924,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-transcript-library"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "http",
  "rightkit-db",
@@ -14164,6 +14258,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-wait"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "rightkit-web-extract"
 version = "0.1.2"
 dependencies = [
@@ -14176,11 +14277,12 @@ dependencies = [
 
 [[package]]
 name = "rightkit-web-session"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-host",
  "rightkit-browser",
+ "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-owner-approvals",
  "rightkit-remote-gateway",
@@ -14191,7 +14293,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-win-ui"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "rightkit-fs",
  "rightkit-overlay",

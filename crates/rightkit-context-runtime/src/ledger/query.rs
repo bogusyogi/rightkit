@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub const MAX_HITS: usize = 32;
+const LEDGER_FTS_WEIGHTS: [f64; 7] = [0.0, 0.0, 8.0, 6.0, 5.0, 1.0, 4.0];
 const MAX_DOCUMENTS: usize = 16_384;
 const MAX_POOL: usize = 256;
 
@@ -285,14 +286,12 @@ fn fts_nodes(db: &LedgerDb, root: &str, query: &str) -> Result<Vec<Node>, String
     if terms.len() > 128 {
         return Err("ledger_query_budget_exhausted".into());
     }
-    if terms.is_empty() {
+    let Some(expression) = rightkit_search::fts::exact_or_match(&terms) else {
         return Ok(Vec::new());
-    }
-    let expression = terms
-        .iter()
-        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-        .collect::<Vec<_>>()
-        .join(" OR ");
+    };
+    let score = rightkit_search::fts::Bm25Weights::new(&LEDGER_FTS_WEIGHTS)
+        .and_then(|weights| weights.score_sql("ledger_node_fts"))
+        .map_err(|e| e.to_string())?;
     let conn = db.lock();
     // Custom-weight bm25() costs ~µs-per-row inside FTS5's own `rank` ordering,
     // but tens of µs per row when evaluated as an outer scalar over every OR'd
@@ -300,10 +299,10 @@ fn fts_nodes(db: &LedgerDb, root: &str, query: &str) -> Result<Vec<Node>, String
     // LIMIT` projection (top-4096 by the engine's native ranking), and the
     // scope/revision/lifecycle joins plus the weighted re-rank apply only to
     // those survivors instead of every match on the corpus.
-    let mut statement = conn.prepare(
+    let mut statement = conn.prepare(&format!(
         "SELECT n.doc_id,n.node_id,n.node_kind,n.source_start_byte,n.source_end_byte,n.span_hash,
                 top.score,0
-         FROM (SELECT doc_id, node_id, -bm25(ledger_node_fts,0.0,0.0,8.0,6.0,5.0,1.0,4.0) AS score
+         FROM (SELECT doc_id, node_id, -{score} AS score
                FROM ledger_node_fts WHERE ledger_node_fts MATCH ?1
                ORDER BY rank LIMIT 4096) top
          JOIN ledger_nodes n ON n.doc_id=top.doc_id AND n.node_id=top.node_id
@@ -314,7 +313,7 @@ fn fts_nodes(db: &LedgerDb, root: &str, query: &str) -> Result<Vec<Node>, String
            AND n.projection_schema_version=?3
            AND EXISTS(SELECT 1 FROM ledger_query_scope allowed WHERE allowed.doc_id=n.doc_id
                       AND n.source_start_byte>=allowed.start_byte AND n.source_end_byte<=allowed.end_byte)
-         ORDER BY 7 DESC,a.doc_id,n.ordinal LIMIT 257").map_err(|e| e.to_string())?;
+         ORDER BY 7 DESC,a.doc_id,n.ordinal LIMIT 257")).map_err(|e| e.to_string())?;
     let rows = statement
         .query_map(
             params![expression, root, index::PROJECTION_SCHEMA_VERSION],
@@ -336,7 +335,7 @@ fn exact_nodes(db: &LedgerDb, root: &str, query: &str) -> Result<Vec<Node>, Stri
     // when no single-token alias exists the IN is never evaluated at all.
     let match_alias = alias
         .as_ref()
-        .map(|a| format!("\"{}\"", a.replace('"', "\"\"")));
+        .and_then(|a| rightkit_search::fts::exact_or_match(&[a]));
     let conn = db.lock();
     let mut statement = conn.prepare(
         "SELECT n.doc_id,n.node_id,n.node_kind,n.source_start_byte,n.source_end_byte,n.span_hash,1.0,1
@@ -358,7 +357,7 @@ fn exact_nodes(db: &LedgerDb, root: &str, query: &str) -> Result<Vec<Node>, Stri
                 root,
                 query,
                 index::PROJECTION_SCHEMA_VERSION,
-                alias,
+                match_alias.as_deref(),
                 match_alias
             ],
             node_row,

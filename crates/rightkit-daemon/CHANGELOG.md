@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.9.10
+- Additive, moved from a host. `tool_copies`: `parse_version`, `shared_copies` and `choose_copy` pick which installed copy of a tool to run. Not compiled or run.
+- Additive, moved from a host. `single_instance::claim_single`: takes the spawn claim of a service, or returns the holder's published pid. Not compiled or run.
+- Additive, moved from a host. `supervisor_record`: `SupervisorRecord` (the state a supervisor publishes, written at most every 5 s unless forced), `write_state`, and the requested-stop marker (`write_stop_marker`, `stop_requested_since`). The host names the files. Not compiled or run.
+- Additive. Feature `engine-cli` (off by default): the `engine_cli` module (from Prana), the `status`, `stop` and `restart` command for a supervised resident engine. The app passes the process name and flags, state directory, shutdown request, supervisor log names, restart route and help text (`EngineCli`).
+
+- Additive, moved from a host. `supervised_probe::SupervisedProbe` with `CanaryEvent`: the supervisor health probe (held connection, periodic fresh connect, launched-pid check, readiness call). `heartbeat::Heartbeat`: a liveness record rewritten on change or interval and removed on stop. Not compiled or run.
 
 - Additive. `executable_name(name)` is the one place that knows a program file ends in `.exe` on Windows.
 
@@ -9,6 +15,8 @@
 - `connections_peak` counts only connections the host kept; a refused one no longer raises it above the cap (#1280).
 - Added an end-to-end test of `Hosted::metrics`: request counts, latency histogram, error codes and a full connection table (#1280).
 - Additive, moved from CodeRight. `deliver_license_snapshot` with `SnapshotDeliveryError`; feature `app-client` (off by default) with `loopback::app_client` (`daemon_http_client`, `AppDaemon`, `attach_presence`, `AppPresence`, `CLOSE_EXIT_WAIT`) and `loopback::session_stream` (`StreamTransport`). Not compiled or run.
+
+- Additive. `Client::call_secret` and `ClientPool::call_secret` send secret bytes after the request line, once the host has authorised the method and asked for them. The host reads them into a `Zeroizing` buffer and passes it to `Handler::call_secret`, so they are never held in a JSON value or in a line buffer. A handler that does not override it refuses, and a host older than 0.9.9 never asks, so the bytes are not sent to it.
 
 ## 0.9.8
 
@@ -79,6 +87,7 @@
 - Not addressed here, recorded from the same review: the crate still holds several concerns besides the local service (run mode, `Suite`, `AppRoot` and root cutover, which apps with no daemon link; the `remote`, `link` and `relay` HTTPS host and device enrolment; the approval workflow; installed-app discovery). Those splits are separate changes.
 
 ## 0.5.4
+
 - Docs: `spawn_heartbeat_with` no longer links the private `write_atomic_with` (rustdoc `-D warnings` failed).
 
 ## 0.5.3 (unpublished)
@@ -220,8 +229,6 @@ Issues #375, #376, #384, #453 (listener part), #504, #596, #377 (public routes).
 - Added (#453, listener part): `Accepted`, `Conn` and `Listener` are public and re-exported at the crate root. They were crate-private before; the behaviour is unchanged.
 - Added (#377): `Daemon::add_public_route` (remote feature). Paths under `/v1` are refused.
 
-## 0.2.7
-
 Issues #295 (supervisor loop), #294 (chunked calls) and #306 (operator surface, partly). Written without compiling or running Cargo here; CI builds and runs the tests.
 
 - Added (#295): module `supervisor`. `supervise(SupervisorConfig, launch, probe, on_event)` runs a `PrivateChild` under one thread that polls `try_wait`, probes through a caller closure (`ping_probe`: connect with the child's secret, optional `HostExpectation`, `ping`), feeds `HealthTracker`, and on an exit, an unhealthy child or a startup that never answered stops the child (stdin closed, then the tree killed after `stop_grace`) and applies `RestartTracker` (relaunch after backoff, `AwaitingDemand`, `Exhausted`). `SupervisorHandle::{status, restart_now, stop}`; `SupervisorEvent` for the app's log. Choices: failures before the first success never count as unhealthy (only the startup timeout acts); the first success calls `RestartTracker::ready`; a failed launch is charged to the budget; `restart_now` on a running child counts as an exit, and after exhaustion forgets the budget. The probe runs on the supervisor thread, so give it a short deadline. Tests: `tests/supervisor.rs` (launch-failure paths, no child process needed).
@@ -292,6 +299,7 @@ Issue #269. Written without compiling or running Cargo here; CI builds and runs 
 ## 0.2.1
 
 - Requires `rightkit-oauth` 0.5.0 (was 0.4.0), so a fresh resolution no longer reaches a release that names renamed-away crates.
+
 ## 0.2.0
 
 Renamed from rightkit-service; 0.1.x remains published under the old name.

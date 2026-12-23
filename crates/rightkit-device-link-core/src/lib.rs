@@ -12,6 +12,7 @@
 //!   confirmations, then the host owner's explicit approval).
 //! * `join_token`: the one-line join token, a single-use secret the host keeps only a hash of,
 //!   proven inside the pairing transcript instead of a typed code.
+//! * `linux_install`: the Linux digest manifest and the guest's verified install command.
 //! * `chat_confirm`: phone confirmation of reserved chat actions and structured operation
 //!   approvals (digests, one-shot approval, audit).
 //! * `circle`: the device circle: a signed member list for a new device, signed introductions and
@@ -21,9 +22,11 @@
 //! * `link`: the service: registry mutations, revocation, resume tickets, per-request check,
 //!   and the [`ReplayStore`] seam that makes request redelivery idempotent.
 //! * `policy`: whether a paired computer may use chat here, and by which rule.
+//! * `phone_attachment`: the one image held beside a pending approval, read in chunks.
 //! * `phone_outbox`: items an owner sent to a paired phone, waiting for the phone to pick them up.
 //! * `phone_policy`: what a paired phone may do (per-device modes, held sends, uploads, send
 //!   de-duplication), independent of the host's method table.
+//! * `phone_typing`: the queue through which a local helper types a phone's message into a chat.
 //! * `host`: the circle host role's entry point: the host field, the status shape, the circle
 //!   state root and the trait an app implements to host the one circle (SERVICE-HOSTING H-1).
 //! * `host_support`: wiping secrets, refusal codes, relay files, admission state and the other
@@ -40,15 +43,20 @@ pub mod circle;
 pub mod host;
 pub mod host_support;
 pub mod identity;
+pub mod join_request;
 pub mod join_token;
+pub mod linux_install;
 pub mod link;
 pub mod pairing;
+pub mod phone_attachment;
 pub mod phone_outbox;
 pub mod phone_policy;
+pub mod phone_typing;
 pub mod policy;
 pub mod registry;
 pub mod relay_admit;
 pub mod transport;
+pub mod tunnel;
 pub mod wire;
 
 pub use identity::{
@@ -86,7 +94,7 @@ pub const PAIRING_STARTS_PER_WINDOW: usize = 5;
 /// Window for [`PAIRING_STARTS_PER_WINDOW`].
 pub const PAIRING_START_WINDOW_MS: u64 = 600_000;
 /// Digits in the pairing code.
-pub const PAIRING_CODE_DIGITS: usize = 8;
+pub use rightkit_device_link_types::pairing::PAIRING_CODE_DIGITS;
 
 /// Default life of a resume ticket.
 pub const RESUME_TTL_DEFAULT_MS: u64 = 24 * 60 * 60 * 1000;

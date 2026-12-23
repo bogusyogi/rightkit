@@ -393,6 +393,33 @@ pub fn spot_end(id: &str, outcome: &str) -> Result<Value> {
     }
 }
 
+/// The takeover `id` while it still waits for the user's answer.
+#[cfg(any(target_os = "macos", windows))]
+fn spot_waiting(id: &str) -> Result<Spot> {
+    match read_slot() {
+        Slot::Taken(Some(s)) if s.id == id && s.end.is_none() => Ok(s),
+        _ => Err(Refusal::new(
+            "no_takeover",
+            "there is no such takeover waiting for an answer",
+        )),
+    }
+}
+
+/// The handed region of the takeover `id` as a picture, for the owner's paired phone:
+/// `{id, mime, width, height, data}`. Only the region, with secure fields painted out. The host
+/// must have checked that the caller is the owner.
+pub fn spot_frame(settings: &Settings, id: &str) -> Result<Value> {
+    imp::spot_frame(settings, id)
+}
+
+/// Taps and typing from the owner's paired phone into the handed region of the takeover `id`.
+/// `events`: `{type: "tap", x, y}` with `x` and `y` as fractions of the region, `{type: "text",
+/// text}`, or `{type: "key", key: "return"|"tab"|"backspace"}`. The host must have checked that
+/// the caller is the owner.
+pub fn spot_input(settings: &Settings, id: &str, events: &Value) -> Result<Value> {
+    imp::spot_input(settings, id, events)
+}
+
 /// Starts a takeover and waits for the user's answer or `secs`; always clears it before returning.
 /// Returns `done`, `cancelled` or `timed_out`.
 #[cfg(any(target_os = "macos", windows))]
@@ -602,6 +629,14 @@ mod imp {
         json!({"ended": false})
     }
 
+    pub fn spot_frame(_: &Settings, _: &str) -> Result<Value> {
+        Err(unsupported())
+    }
+
+    pub fn spot_input(_: &Settings, _: &str, _: &Value) -> Result<Value> {
+        Err(unsupported())
+    }
+
     pub fn clipboard_text() -> Result<(Option<String>, bool)> {
         Err(unsupported())
     }
@@ -621,6 +656,7 @@ mod imp {
     use crate::approvals;
     use crate::foreground;
     use crate::sensitive;
+    use rightkit_automation::InputEvent;
     use rightkit_automation::{
         ActOptions, Action, Admission, Admit, Automation, Button, EffectKind, EffectRequest,
         Error as AutoError, Guard, Limits, NativePlatform, Node, Platform, Policy, Target, Tier,
@@ -1417,6 +1453,165 @@ mod imp {
             });
         }
         Ok(answer)
+    }
+
+    /// The largest picture of a handed region, so one answer fits a phone channel line.
+    const SPOT_PICTURE_MAX: usize = 150 * 1024;
+    const SPOT_CAPTURE_MAX: u64 = 64 * 1024 * 1024;
+    const SPOT_EVENTS_MAX: usize = 32;
+
+    fn spot_window(auto: &Auto, settings: &Settings, spot: &Spot) -> Result<Win> {
+        approved_windows(auto, settings)
+            .into_iter()
+            .find(|w| {
+                w.id.to_string() == spot.window && u32::try_from(w.pid) == Ok(spot.target_pid)
+            })
+            .ok_or_else(|| {
+                Refusal::new(
+                    "target_moved",
+                    "the window of that handover is not on screen",
+                )
+            })
+    }
+
+    pub fn spot_frame(settings: &Settings, id: &str) -> Result<Value> {
+        let spot = spot_waiting(id)?;
+        let state = lock();
+        sync_policy(&state.auto, settings);
+        permission(&state.auto, true, false)?;
+        let win = spot_window(&state.auto, settings, &spot)?;
+        let (png, _) = capture(&state.auto, &win, SPOT_CAPTURE_MAX)?;
+        let b = win.bounds;
+        if b.w <= 0.0 || b.h <= 0.0 {
+            return Err(Refusal::new("read_failed", "the window has no size"));
+        }
+        let [x, y, w, h] = spot.rect;
+        let part = [(x - b.x) / b.w, (y - b.y) / b.h, w / b.w, h / b.h];
+        for edge in [1400, 1000, 700, 480] {
+            let (width, height, picture) = rightkit_automation::png::crop_packed(&png, part, edge)
+                .ok_or_else(|| {
+                    Refusal::new(
+                        "read_failed",
+                        "the region could not be cut from the capture",
+                    )
+                })?;
+            if picture.len() <= SPOT_PICTURE_MAX {
+                return Ok(json!({
+                    "id": spot.id, "mime": "image/png", "width": width, "height": height,
+                    "data": super::super::b64::encode(&picture),
+                }));
+            }
+        }
+        Err(Refusal::new(
+            "too_large",
+            "the region is too detailed to send; finish it at the computer",
+        ))
+    }
+
+    fn spot_event(event: &Value, [x, y, w, h]: [f64; 4]) -> Result<InputEvent> {
+        let fraction = |key: &str| {
+            event[key]
+                .as_f64()
+                .filter(|v| (0.0..=1.0).contains(v))
+                .ok_or_else(|| invalid("a tap needs x and y from 0 to 1"))
+        };
+        match event["type"].as_str() {
+            Some("tap") => Ok(InputEvent::Click {
+                x: x + fraction("x")? * (w - 1.0),
+                y: y + fraction("y")? * (h - 1.0),
+                button: Button::Left,
+                count: 1,
+            }),
+            Some("text") => event["text"]
+                .as_str()
+                .filter(|t| {
+                    !t.is_empty() && t.len() <= TEXT_MAX && !t.chars().any(char::is_control)
+                })
+                .map(|t| InputEvent::Text(t.to_string()))
+                .ok_or_else(|| invalid("text is 1 to 4096 bytes on one line")),
+            Some("key") => match event["key"].as_str() {
+                Some(key @ ("return" | "tab" | "backspace")) => {
+                    rightkit_automation::keys::parse_chord(key, false)
+                        .map(InputEvent::Key)
+                        .map_err(auto_refusal)
+                }
+                _ => Err(invalid("key is return, tab or backspace")),
+            },
+            _ => Err(invalid("an event is a tap, text or key")),
+        }
+    }
+
+    /// Whether what is typed now would land in the handed region of the handed window.
+    fn spot_has_focus(platform: &NativePlatform, win: &Win, [x, y, w, h]: [f64; 4]) -> bool {
+        const SLACK: f64 = 2.0;
+        platform.focused(win.pid).ok().flatten().is_some_and(|el| {
+            platform.window_of(&el) == Some(win.id)
+                && platform
+                    .read(&el)
+                    .and_then(|node| node.frame)
+                    .is_some_and(|f| {
+                        f.x >= x - SLACK
+                            && f.y >= y - SLACK
+                            && f.x + f.w <= x + w + SLACK
+                            && f.y + f.h <= y + h + SLACK
+                    })
+        })
+    }
+
+    pub fn spot_input(settings: &Settings, id: &str, events: &Value) -> Result<Value> {
+        let spot = spot_waiting(id)?;
+        let events = events
+            .as_array()
+            .filter(|list| !list.is_empty() && list.len() <= SPOT_EVENTS_MAX)
+            .ok_or_else(|| invalid("events is a list of 1 to 32"))?
+            .iter()
+            .map(|event| spot_event(event, spot.rect))
+            .collect::<Result<Vec<_>>>()?;
+        if rightkit_automation::policy::killed() {
+            return Err(Refusal::new(
+                "kill_switch",
+                "screen control is switched off",
+            ));
+        }
+        let state = lock();
+        sync_policy(&state.auto, settings);
+        permission(&state.auto, false, false)?;
+        let win = spot_window(&state.auto, settings, &spot)?;
+        let platform = state.auto.platform();
+        if !platform.activate_window(win.pid, win.id) {
+            return Err(Refusal::new(
+                "target_changed",
+                "the window could not be brought to the front",
+            ));
+        }
+        let settle = std::time::Duration::from_millis(150);
+        std::thread::sleep(settle);
+        let refused = |why: &str| {
+            Err(Refusal::new(
+                "target_changed",
+                format!("{why}; nothing more was typed or clicked"),
+            ))
+        };
+        for event in &events {
+            if platform
+                .frontmost()
+                .is_none_or(|front| front.pid != win.pid)
+            {
+                return refused("the window is no longer in front");
+            }
+            if let InputEvent::Click { x, y, .. } = *event {
+                if platform.window_at(x, y) != Some(win.id) {
+                    return refused("another window covers that spot");
+                }
+            } else if !spot_has_focus(platform, &win, spot.rect) {
+                return refused("the cursor is not in the handed part, tap the field first");
+            }
+            platform.foreground(win.pid, event).map_err(auto_refusal)?;
+            if !matches!(event, InputEvent::Text(_)) {
+                std::thread::sleep(settle);
+            }
+        }
+        Ok(json!({"sent": events.len()}))
     }
 
     /// A redacted PNG of one approved window, through a private temporary file that is always

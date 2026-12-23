@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Added `surface::TextPainter::held_bytes`, for a host's memory diagnostics.
+
 ## 0.1.3
 
 - Added `text_layout::wrap_preserving(text, lines, char_budget, fits)`: a wrap that keeps the layout the text has (line breaks, indentation, tabs as four spaces, runs of spaces), takes the host's own `fits` measure for a candidate line, breaks a word that does not fit alone, looks only at the first `lines * char_budget` characters, and ends a cut text in an ellipsis. `TextPainter::wrap` (which collapses whitespace) is unchanged.

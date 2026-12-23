@@ -264,6 +264,27 @@ impl RefreshView {
         Ok(found.flatten())
     }
 
+    pub(crate) fn surface_symbols(
+        &self,
+        path: &str,
+    ) -> Result<Option<crate::surface_hash::SymbolDigests>, BlueprintError> {
+        let found: Option<Option<String>> = db(self
+            .conn
+            .query_row(
+                "SELECT surface_symbols FROM files WHERE path = ?1",
+                [path],
+                |row| row.get(0),
+            )
+            .map(Some)
+            .or_else(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other),
+            }))?;
+        Ok(found
+            .flatten()
+            .and_then(|text| crate::surface_hash::parse_stored_symbols(&text)))
+    }
+
     /// Dependents a batched refresh left for later repair (bogusyogi/rightkit#2014).
     pub(crate) fn dependent_repairs(
         &self,
@@ -587,6 +608,19 @@ impl RefreshView {
                     .evidence
                     .iter()
                     .any(|item| item.get("path").and_then(Value::as_str) == Some(path))
+                {
+                    edges.push(edge);
+                }
+            }
+            for value in store::load_edges_to_node(&self.conn, id).map_err(store_error)? {
+                let edge = graph_edge_from_store(value)?;
+                if edge.source.starts_with("domain:")
+                    && nodes.iter().all(|node| node.id != edge.source)
+                    && crate::framework_refresh::is_framework_edge(&edge)
+                    && edge
+                        .evidence
+                        .iter()
+                        .any(|item| item.get("path").and_then(Value::as_str) == Some(path))
                 {
                     edges.push(edge);
                 }

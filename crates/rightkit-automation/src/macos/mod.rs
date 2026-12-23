@@ -55,6 +55,12 @@ pub(crate) fn place_window(window_id: u64, frame: Rect) -> Result<()> {
 pub struct MacPlatform;
 
 impl MacPlatform {
+    /// The window of the accessible element at this screen point, across all apps; `None` when it
+    /// cannot be told.
+    pub fn window_at(&self, x: f64, y: f64) -> Option<u64> {
+        ax::element_at_position(x, y).ok().flatten()?.window_id()
+    }
+
     pub fn new() -> Self {
         MacPlatform
     }
@@ -273,6 +279,17 @@ impl Platform for MacPlatform {
     }
     fn activate(&self, pid: i32) -> bool {
         appkit::activate(pid)
+    }
+    fn activate_window(&self, pid: i32, window: u64) -> bool {
+        appkit::activate(pid)
+            && El::app(pid)
+                .ok()
+                .and_then(|app| ax::window_root(&app, Some(window)))
+                .is_some_and(|w| {
+                    w.perform("AXRaise")
+                        .and_then(|()| w.set_bool("AXMain", true))
+                        .is_ok()
+                })
     }
     fn foreground(&self, _pid: i32, ev: &InputEvent) -> Result<()> {
         events::send(events::Dest::Hid, None, ev)

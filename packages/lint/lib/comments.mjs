@@ -26,9 +26,18 @@ export const LANGUAGE = {
   py: "hash",
 };
 
+export const OPTIONAL_LANGUAGE = {
+  go: "go",
+  toml: "hash",
+  yml: "hash",
+  yaml: "hash",
+  css: "css",
+};
+
 export const REQUIRED = [
   { lang: "rust", test: /^\/[/*]+\s*SAFETY\b/i, why: "clippy::undocumented_unsafe_blocks reads the SAFETY line above an unsafe block" },
   { lang: "rust", test: /#\s*Safety\b/, why: "clippy::missing_safety_doc reads the section of an unsafe item" },
+  { lang: "rust", test: /^\/\/\s*rk-test:/, why: "RightKit QA reads the rk-test marker to classify a test" },
   { lang: "swift", test: /^\/\/\s*swift-tools-version/, why: "SwiftPM reads the first line of Package.swift" },
   { lang: "swift", test: /^\/\/\s*swiftlint:/, why: "SwiftLint directive" },
   { lang: "kotlin", test: /ktlint-|noinspection/, why: "linter directive" },
@@ -39,6 +48,8 @@ export const REQUIRED = [
   },
   { lang: "js", test: /^\/\*\*[\s\S]*@(type|typedef|param|returns?|template|satisfies|import)\b/, why: "a JSDoc type the checker reads" },
   { lang: "hash", test: /^#\s*shellcheck\b|^#requires\b/i, why: "ShellCheck or PowerShell directive" },
+  { lang: "hash", test: /^#\s*noqa\b/, why: "Python linter directive" },
+  { lang: "go", test: /^\/\/(go:|line |export |nolint|\s*\+build\b)|^\/\/\s*Code generated .* DO NOT EDIT\.$/m, why: "Go toolchain, cgo or linter directive" },
   { lang: "c", test: /^\/\/\s*swift-tools-version|NS_ASSUME|clang-format (on|off)/, why: "tool directive" },
 ];
 
@@ -208,14 +219,14 @@ function lexFramed(s, lang) {
       i += 1;
       continue;
     }
-    if (c === "/" && d === "/") {
+    if (c === "/" && d === "/" && lang !== "css") {
       const e = lineEnd(s, i);
       out.push({ start: i, end: e, kind: "line" });
       i = e;
       continue;
     }
     if (c === "/" && d === "*") {
-      const e = nestedBlockEnd(s, i, lang !== "js" && lang !== "c");
+      const e = nestedBlockEnd(s, i, lang === "swift" || lang === "kotlin");
       out.push({ start: i, end: e, kind: "block" });
       i = e;
       continue;
@@ -250,7 +261,13 @@ function lexFramed(s, lang) {
       i += 3;
       continue;
     }
-    if (lang === "js" || lang === "c") {
+    if (lang === "go" && c === "`") {
+      const e = s.indexOf("`", i + 1);
+      i = e < 0 ? s.length : e + 1;
+      last = '"';
+      continue;
+    }
+    if (lang === "js" || lang === "c" || lang === "go" || lang === "css") {
       if (c === '"' || c === "'") {
         i = Math.min(quotedEnd(s, i, c), lineEnd(s, i) + 1);
         last = '"';
@@ -316,7 +333,7 @@ function lexFramed(s, lang) {
 function lexHash(s, name) {
   const out = [];
   const shell = name.endsWith(".sh");
-  const python = name.endsWith(".py");
+  const python = name.endsWith(".py") || name.endsWith(".toml");
   const power = name.endsWith(".ps1");
   const lines = s.split("\n");
   let offset = 0;
@@ -414,7 +431,13 @@ function lexHash(s, name) {
 export function languageOf(file) {
   const base = file.slice(file.lastIndexOf("/") + 1);
   const ext = base.includes(".") ? base.slice(base.lastIndexOf(".") + 1).toLowerCase() : "";
-  return Object.hasOwn(LANGUAGE, ext) ? LANGUAGE[ext] : null;
+  if (Object.hasOwn(LANGUAGE, ext)) return LANGUAGE[ext];
+  return Object.hasOwn(OPTIONAL_LANGUAGE, ext) ? OPTIONAL_LANGUAGE[ext] : null;
+}
+
+function isCounted(file, rules) {
+  const ext = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
+  return languageOf(file) !== null && (!Object.hasOwn(OPTIONAL_LANGUAGE, ext) || rules.extensions.has(ext));
 }
 
 function widenJsxContainer(text, c) {
@@ -559,7 +582,12 @@ export function buildRules(baseline = null) {
       why: typeof entry.why === "string" ? entry.why : "required by the repository's baseline",
     });
   }
-  return { outside, required };
+  const extensions = new Set();
+  for (const ext of baseline?.extensions ?? []) {
+    if (!Object.hasOwn(OPTIONAL_LANGUAGE, ext)) throw new CliError(`${BASELINE_PATH}: unknown extension ${ext}`);
+    extensions.add(ext);
+  }
+  return { outside, required, extensions };
 }
 
 export function isOutside(file, rules) {
@@ -679,11 +707,11 @@ export function loadBaseline(root) {
   for (const [name, count] of Object.entries(value.files)) {
     if (!Number.isInteger(count) || count < 0) throw new CliError(`${BASELINE_PATH}: ${name} is not a whole number`);
   }
-  for (const key of ["outside", "required"]) {
+  for (const key of ["outside", "required", "extensions"]) {
     if (value[key] !== undefined && !Array.isArray(value[key])) throw new CliError(`${BASELINE_PATH}: ${key} is not an array`);
   }
   if (value.outside?.some((p) => typeof p !== "string")) throw new CliError(`${BASELINE_PATH}: outside holds a non-string`);
-  return { files: value.files, outside: value.outside, required: value.required };
+  return { files: value.files, outside: value.outside, required: value.required, extensions: value.extensions };
 }
 
 export function renderBaseline(total, files, extra = {}) {
@@ -691,6 +719,7 @@ export function renderBaseline(total, files, extra = {}) {
   const body = { rule: BASELINE_RULE, total, files: sorted };
   if (extra.outside) body.outside = extra.outside;
   if (extra.required) body.required = extra.required;
+  if (extra.extensions) body.extensions = extra.extensions;
   return `${JSON.stringify(body, null, 1)}\n`;
 }
 
@@ -793,7 +822,7 @@ function listed(root, paths) {
 }
 
 export function tracked(root, paths, rules) {
-  return listed(root, paths).filter((f) => f && languageOf(f) && !isOutside(f, rules) && existsSync(path.join(root, f)));
+  return listed(root, paths).filter((f) => f && isCounted(f, rules) && !isOutside(f, rules) && existsSync(path.join(root, f)));
 }
 
 function measure(root, file, rules) {
@@ -904,7 +933,7 @@ export function check(root, { update = false } = {}) {
     }
     const target = path.join(root, BASELINE_PATH);
     mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, renderBaseline(total, counts, { outside: baseline?.outside, required: baseline?.required }));
+    writeFileSync(target, renderBaseline(total, counts, { outside: baseline?.outside, required: baseline?.required, extensions: baseline?.extensions }));
     report.outLine(`baseline written: ${total} comment lines in ${Object.keys(counts).length} files`);
     return report;
   }

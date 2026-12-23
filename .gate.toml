@@ -132,7 +132,31 @@ extra_build = [
 features = "driver_host,session"
 
 [workspace.rightkit-android]
-features = "models"
+features = "models,vault-jni"
+
+[workspace.rightkit-build-script]
+features = "swift,windows-resources"
+
+[workspace.rightkit-dictation-ffi]
+features = "session"
+
+[workspace.rightkit-docs]
+features = "files"
+
+[workspace.rightkit-document-workspace]
+features = "docs-backend,remote-images"
+
+[workspace.rightkit-ocr]
+features = "page"
+
+[workspace.rightkit-onnx]
+features = "provision"
+
+[workspace.rightkit-pdf]
+features = "host"
+
+[workspace.rightkit-vault-engine]
+features = "assembly"
 
 [workspace.rightkit-daemon]
 features = "remote-loopback"
@@ -168,7 +192,7 @@ features = "store"
 features = "tauri"
 
 [workspace.rightkit-tauri-shell]
-features = "crash,host-services,image-pixels,update"
+features = "background-update,crash,host-services,image-pixels,logs,quick-fill,update"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]

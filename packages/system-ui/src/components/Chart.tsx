@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type PointerEvent } from "react";
 
-type Pt = [number, number] | null;
+import { area, chartWindow, known, line, nearestChartPoint, niceMax, runs, type Pt } from "../chartGeometry.js";
+import { dateLocale, useSystemLabels, type SystemLabels } from "../labels.js";
 
 export interface Series {
   label: string;
@@ -18,50 +19,18 @@ export function levelColor(percent: number): string {
   return "var(--rk-ok)";
 }
 
-/** Contiguous runs of known points, so a gap in the data is a gap in the line. */
-function runs(points: Pt[]): [number, number][][] {
-  const out: [number, number][][] = [];
-  let run: [number, number][] = [];
-  for (const p of points) {
-    if (p) run.push(p);
-    else if (run.length) {
-      out.push(run);
-      run = [];
-    }
-  }
-  if (run.length) out.push(run);
-  return out;
-}
-
-const fmt = (n: number) => n.toFixed(1);
-const line = (run: [number, number][]) => run.map(([x, y], i) => `${i ? "L" : "M"}${fmt(x)} ${fmt(y)}`).join("");
-const area = (run: [number, number][], h: number) =>
-  `${line(run)}L${fmt(run[run.length - 1][0])} ${h}L${fmt(run[0][0])} ${h}Z`;
-
-function niceMax(v: number): number {
-  if (v <= 0) return 1;
-  const pow = 10 ** Math.floor(Math.log10(v));
-  const f = v / pow;
-  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
-}
-
-function known(series: Series[]): number[] {
-  return series.flatMap((s) => s.values.filter((v): v is number => v != null));
-}
-
-function summary(label: string, series: Series[], format: (v: number) => string, minutes: number): string {
+function summary(copy: SystemLabels["systemCharts"], label: string, series: Series[], format: (v: number) => string, minutes: number): string {
   const first = series[0];
-  if (!first) return `${label}: no data yet`;
+  if (!first) return copy.noData(label);
   const all = known(series);
-  if (all.length === 0) return `${label}: no data yet`;
+  if (all.length === 0) return copy.noData(label);
   const parts = series.map((s) => {
     const v = [...s.values].reverse().find((x) => x != null);
     return v == null ? null : `${series.length > 1 ? `${s.label} ` : ""}${format(v)}`;
   });
-  return `${label}: now ${parts.filter(Boolean).join(", ")}; over the last ${minutes} minutes from ${format(Math.min(...all))} to ${format(Math.max(...all))}`;
+  return copy.summary(label, parts.filter(Boolean).join(", "), minutes, format(Math.min(...all)), format(Math.max(...all)));
 }
 
-/** A small inline line for a card. One or two series on a shared scale. */
 export function Sparkline({
   label,
   series,
@@ -73,15 +42,13 @@ export function Sparkline({
 }: {
   label: string;
   series: Series[];
-  /** Top of the scale. Omitted: the largest value, rounded up. */
   max?: number;
-  /** Smallest top of an automatic scale. */
   minTop?: number;
   height?: number;
   format?: (v: number) => string;
-  /** Only for the accessible summary. */
   minutes?: number;
 }) {
+  const t = useSystemLabels();
   const W = 200;
   const top = max ?? niceMax(Math.max(minTop, ...known(series)));
   const n = Math.max(0, ...series.map((s) => s.values.length));
@@ -91,7 +58,7 @@ export function Sparkline({
     <svg
       className="chart-spark"
       role="img"
-      aria-label={summary(label, series, format, minutes)}
+      aria-label={summary(t.systemCharts, label, series, format, minutes)}
       viewBox={`0 0 ${W} ${height}`}
       preserveAspectRatio="none"
       style={{ height }}
@@ -110,12 +77,8 @@ export function Sparkline({
 }
 
 const timeText = (t: number, seconds = true) =>
-  new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) });
+  new Date(t).toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) });
 
-/**
- * Time on x (the last `rangeMs` ending at the newest sample), value on y.
- * Hover shows a vertical rule with the time and each series' value.
- */
 export function AreaChart({
   label,
   times,
@@ -127,27 +90,18 @@ export function AreaChart({
   height = 120,
 }: {
   label: string;
-  /** Sample times, oldest first; every series has one value per time. */
   times: number[];
   series: Series[];
   rangeMs: number;
-  /** Fixed top of the scale (100 for percentages). Omitted: the largest value, rounded up. */
   max?: number;
-  /** Smallest top of an automatic scale. */
   minTop?: number;
   format: (v: number) => string;
   height?: number;
 }) {
+  const t = useSystemLabels();
   const [hover, setHover] = useState<number | null>(null);
   const W = 600;
-  const end = times.length ? times[times.length - 1] : 0;
-  const from = Math.max(0, times.findIndex((t) => t >= end - rangeMs));
-  const visible = times.slice(from);
-  // With less history than the range, the samples we have fill the whole width.
-  const short = times.length > 0 && times[0] > end - rangeMs;
-  const start = short ? times[0] : end - rangeMs;
-  const span = Math.max(end - start, 1);
-  const shown = series.map((s) => ({ ...s, values: s.values.slice(from) }));
+  const { start, span, short, shown, visible } = chartWindow(times, series, rangeMs);
   const top = max ?? niceMax(Math.max(minTop, ...known(shown)));
   const x = (t: number) => ((t - start) / span) * W;
   const y = (v: number) => 1.5 + (1 - Math.min(Math.max(v / top, 0), 1)) * (height - 3);
@@ -158,11 +112,7 @@ export function AreaChart({
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
     const t = start + ((e.clientX - rect.left) / rect.width) * span;
-    let best = 0;
-    for (let i = 1; i < visible.length; i++) {
-      if (Math.abs(visible[i] - t) < Math.abs(visible[best] - t)) best = i;
-    }
-    setHover(best);
+    setHover(nearestChartPoint(visible, t));
   };
 
   const at = hover != null && hover < visible.length ? hover : null;
@@ -180,7 +130,7 @@ export function AreaChart({
         <svg
           className="chart-svg"
           role="img"
-          aria-label={summary(label, shown, format, minutes)}
+          aria-label={summary(t.systemCharts, label, shown, format, minutes)}
           viewBox={`0 0 ${W} ${height}`}
           preserveAspectRatio="none"
         >
@@ -207,7 +157,7 @@ export function AreaChart({
                 return (
                   <span key={s.label} className="chart-tip-row">
                     <i style={{ background: s.color }} />
-                    {s.label}: {v == null ? "no reading" : format(v)}
+                    {s.label}: {v == null ? t.systemCharts.noReading : format(v)}
                   </span>
                 );
               })}
@@ -217,8 +167,8 @@ export function AreaChart({
       </div>
       </div>
       <div className="chart-axis" aria-hidden="true">
-        <span>{short ? `since ${timeText(times[0], false)}` : `${minutes} min ago`}</span>
-        <span>now</span>
+        <span>{short ? t.systemCharts.since(timeText(times[0], false)) : t.systemCharts.minutesAgo(minutes)}</span>
+        <span>{t.systemCharts.now}</span>
       </div>
     </div>
   );

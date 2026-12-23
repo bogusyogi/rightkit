@@ -6,6 +6,7 @@
 //! * [`registry`]: paired-device records and the registry document that holds them.
 //! * [`circle`]: the signed device-circle records a paired-device record embeds.
 //! * [`list`]: the signed member list and removal a computer sends a member.
+//! * [`pairing`]: the pairing transcript, code, confirmation and join-token derivations.
 //! * [`wire`]: the canonical byte encoding every signed record uses.
 //! * [`verify`]: the pure checks a phone makes on those records.
 //!
@@ -17,6 +18,7 @@
 
 pub mod circle;
 pub mod list;
+pub mod pairing;
 pub mod registry;
 pub mod verify;
 pub mod wire;

@@ -14,6 +14,7 @@
 - Requires `rightkit-clipboard` 0.1.1.
 - Additive. Feature `agent-room` (off by default): `agent_room`, the `agent_room_*` Tauri commands, moved from an app; the host manages `AgentRoomConfig` to set its user agent and request id prefix. Not compiled here.
 - Additive. Feature `workspace-tools` (off by default): `workspace_tools`, the `get_git_branches`, `switch_git_branch` and `search_workspace_mentions` Tauri commands, moved from an app. Not compiled here.
+- `HubController::animate_to_pill`, `background_update::patch_is_free` and `startup_extension::effective_presentation`: the guarded hand-back to the pill, the free-patch rule and the owner-session presentation fallback. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
 - A repeated `rk_shell_force_close` queues one close, so the close hook is not asked again (#1685).
 - Tests: `tests/close_approval.rs` (real windows, a close approval stays with its window; bogusyogi/rightkit#1685) and `tests/update_busy.rs` (feature `update`, install deferred while busy; bogusyogi/rightkit#1019).
 - Additive. Feature `daemon-stream` (off by default): `daemon_stream`, the `stream_transport_*` Tauri commands over `rightkit_daemon::loopback::session_stream`, moved from CodeRight; the host passes event and thread names. Needs the `rightkit-daemon` release with feature `app-client`. Not compiled or run.
@@ -22,6 +23,10 @@
 ## 0.8.22
 
 - macOS: a double-click on the title bar zooms the window also when the pointer moves a little between the clicks, and on unmarked gaps inside a drag region. Needs `core:window:allow-internal-toggle-maximize` (part of `core:window:default`). (bogusyogi/mailright#59)
+
+## 0.8.21
+
+- `PickOptions` takes `keepShortcuts`: on Windows `rk_shell_pick_file` then answers a picked `.lnk` itself instead of its target (#414). Needs the `windows` feature `Win32_UI_Shell_Common`.
 
 ## 0.8.20
 
@@ -78,6 +83,7 @@
 - Additive only: no existing item changes.
 
 ## 0.8.9
+
 - Add generic app-shell building blocks lifted from a host app; all additive, no existing item changes. `platform_init::{native_platform_name, script, plugin}` (the platform global init script, usable by a builder that does not install the shell); `external_link::{AllowlistOpener, open_allowed}` (an `ExternalOpener` that applies the host's destination predicate before the hand-off); `key_slot::{ensure, ensure_blocking}` (check-only or create-or-read of a local key slot over the host's credential operations); `self_test::{scan_args, has_flag, write_report, run}` (flag scan and atomic JSON report for a release self-test); `entitlement_backend::{BackendRestartTracker, needs_restart, spawn_check}` (restart decision when an entitlement change alters the engine backend); `shortcut_routing::{IntentHost, route_intent, dispatch_on_main, remove_legacy_files}` (verified menu-action and Shortcuts-intent routing, onboarding gate, legacy queue cleanup); `patch_keys::{summary, touches, touches_any}`; `tray_state::{TrayAlertSignal, TrayAlert::apply}`; `close_policy::{CloseHandlers, handle_close_requested}`; feature `crash`: `crash_hang::{MainThreadHang, install_main_thread}`; feature `license`: `host::license_runtime::{LicenseRuntime, EntitlementSpec, LegacyImportSpec}` (client, account, legacy import, observed entitlements and release queue assembled once, with `require_pro` retrying a pending legacy import first, and `license_service`).
 
 ## 0.8.8
@@ -347,8 +353,6 @@ version is `0.x`, a minor bump may carry breaking changes.
 - Changed: the shell's `on_new_window` hook passes the opening window's current URL (`WebviewWindow::url`) to the popup decision, so an opener not served in place is external. Partial for #638: the shell does not yet carry a pinned server origin (no `ShellConfig` setting), so pinned-origin popups need the app to call `decide_window_open_pinned`; the hook uses the unpinned rule.
 - Note (unchanged, pre-existing policy): DevTools `AllowDev` (dev-inspect) and `AllowContent` (ContentOnly) decisions remain.
 - Added: engine policy and tray options from the host gap patch G15-G18 (see `engine::EnginePolicy`, `tray::TrayOptions`). Not built or run locally.
-
-## 0.3.2
 
 - Added (Orthic-Labs/rightkit#309; not built or run locally):
   - `PathBroker::revoke_path` matches display paths case-insensitively on macOS as well as Windows (those volumes are case-insensitive), so a differently-cased path for a deleted file is revoked. Other Unix stays exact.

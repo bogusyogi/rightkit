@@ -33,8 +33,8 @@ pub mod graph_health;
 pub mod hook;
 pub mod installation_manifest;
 pub mod ledger;
-mod lifecycle_log;
-mod markdown;
+pub mod lifecycle_log;
+pub mod markdown;
 pub mod memory_provider;
 pub mod paths;
 pub mod provenance;
@@ -48,7 +48,10 @@ pub mod serve;
 pub mod service;
 pub mod source_resolution;
 pub mod store;
-mod wake;
+pub mod sensor_compile_control;
+pub mod sensor_one_shot;
+pub mod sensor_supervisor;
+pub mod wake;
 pub use provenance::{
     capture_working_tree, observe, record_provenance, ProvenanceError, ProvenanceRowV1,
     WorkingTreeSnapshotV1, PROVENANCE_ROW_SCHEMA_VERSION, WORKING_TREE_SNAPSHOT_SCHEMA_VERSION,

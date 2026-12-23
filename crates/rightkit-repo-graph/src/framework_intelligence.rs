@@ -555,6 +555,12 @@ fn parse_orm(
     file: &FiFile<'_>,
     summary: &mut FrameworkIntelligenceSummary,
 ) {
+    if matches!(
+        crate::providers::sql::profile_for_path(&file.path),
+        Some("terraform" | "dockerfile")
+    ) {
+        return;
+    }
     let prisma_re = orm_prisma_re();
     let from_re = orm_from_re();
     let write_re = orm_write_re();

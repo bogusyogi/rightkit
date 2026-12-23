@@ -27,6 +27,8 @@ serde_json = { version = "1" }
 thiserror = { version = "2" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process", features = ["tokio"] }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock"] }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 async-trait = "0.1"
 tokio-util = "0.7"
 tokio = { version = "1", features = ["rt", "time", "macros"] }

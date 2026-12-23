@@ -193,3 +193,81 @@ pub fn scope_label(
         names.join(", ")
     )
 }
+
+/// Longest pause a [`TripLadder`] sets, in minutes.
+pub const TRIP_PAUSE_MAX_MINUTES: u64 = 24 * 60;
+
+/// The breaker a host keeps for an index that uses too much: each trip pauses it for twice as long
+/// as the one before, and the last allowed trip switches it off. The host stores the fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TripLadder {
+    pub trips: u32,
+    /// Unix seconds.
+    pub paused_until: Option<i64>,
+    pub pause_minutes: u64,
+    pub auto_off: bool,
+    pub reason: String,
+}
+
+impl TripLadder {
+    pub const fn new() -> TripLadder {
+        TripLadder {
+            trips: 0,
+            paused_until: None,
+            pause_minutes: 0,
+            auto_off: false,
+            reason: String::new(),
+        }
+    }
+
+    /// Records one trip at `now` (Unix seconds). `max_trips` switches off; otherwise the pause is
+    /// `base_minutes` doubled per earlier trip, at most [`TRIP_PAUSE_MAX_MINUTES`].
+    pub fn trip(&mut self, reason: &str, max_trips: u32, base_minutes: u64, now: i64) {
+        self.trips += 1;
+        self.reason = reason.to_string();
+        if self.trips >= max_trips {
+            self.auto_off = true;
+            self.paused_until = None;
+        } else {
+            let minutes =
+                (base_minutes << (self.trips - 1).min(10)).min(TRIP_PAUSE_MAX_MINUTES);
+            self.pause_minutes = minutes;
+            self.paused_until =
+                Some(now + i64::try_from(minutes * 60).unwrap_or(i64::MAX / 2));
+        }
+    }
+
+    /// True when there is anything for a reset to clear.
+    pub fn is_tripped(&self) -> bool {
+        self.trips > 0 || self.paused_until.is_some() || self.auto_off
+    }
+}
+
+#[cfg(test)]
+mod trip_ladder_tests {
+    use super::*;
+
+    #[test]
+    fn each_trip_doubles_the_pause_and_the_last_switches_off() {
+        let mut ladder = TripLadder::new();
+        assert!(!ladder.is_tripped());
+        ladder.trip("cpu", 3, 5, 1_000);
+        assert_eq!((ladder.pause_minutes, ladder.paused_until), (5, Some(1_300)));
+        ladder.trip("cpu", 3, 5, 2_000);
+        assert_eq!((ladder.pause_minutes, ladder.paused_until), (10, Some(2_600)));
+        ladder.trip("memory", 3, 5, 3_000);
+        assert!(ladder.auto_off);
+        assert_eq!(ladder.paused_until, None);
+        assert_eq!(ladder.reason, "memory");
+        assert!(ladder.is_tripped());
+    }
+
+    #[test]
+    fn the_pause_is_capped_at_a_day() {
+        let mut ladder = TripLadder::new();
+        for _ in 0..20 {
+            ladder.trip("cpu", 100, 60, 0);
+        }
+        assert_eq!(ladder.pause_minutes, TRIP_PAUSE_MAX_MINUTES);
+    }
+}

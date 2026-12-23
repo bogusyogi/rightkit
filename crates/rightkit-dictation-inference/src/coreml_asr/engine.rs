@@ -194,6 +194,7 @@ impl CoreMlParakeet {
             win_samples,
             bias: None,
             beam_width,
+            emit_reward: crate::beam_emit_reward(),
             model_fingerprint,
             model_dir_sha256,
             coreml_compile_cache,
@@ -233,6 +234,18 @@ impl CoreMlParakeet {
     /// `decode_window.rs`).
     pub fn set_beam_width(&mut self, width: usize) {
         self.beam_width = width.clamp(1, 8);
+    }
+
+    pub fn set_emit_reward(&mut self, reward: f32) {
+        self.emit_reward = reward;
+    }
+
+    pub fn beam_width(&self) -> usize {
+        self.beam_width
+    }
+
+    pub fn emit_reward(&self) -> f32 {
+        self.emit_reward
     }
 
     /// Configure archived benchmark fusion explicitly after model load. This

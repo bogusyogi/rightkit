@@ -91,11 +91,40 @@ impl SettingsEffects {
     }
 }
 
+/// The body of a revision-checked settings patch command: parse the revision the renderer sent
+/// back, run `apply` under it, and answer with the committed snapshot. A malformed revision is
+/// refused as a conflict and nothing is applied.
+pub fn apply_at_revision<B>(
+    patch: serde_json::Value,
+    expected_revision: Option<&str>,
+    apply: impl FnOnce(serde_json::Value, Option<u64>) -> Result<(B, u64), String>,
+) -> Result<rightkit_app_settings::RevisionedSnapshot<B>, String> {
+    let expected = expected_revision
+        .map(rightkit_app_settings::parse_revision)
+        .transpose()?;
+    let (values, revision) = apply(patch, expected)?;
+    Ok(rightkit_app_settings::RevisionedSnapshot {
+        values,
+        revision: revision.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_patch_runs_under_the_parsed_revision_and_a_malformed_one_applies_nothing() {
+        let saved = apply_at_revision(json!({}), Some("7"), |_, expected| Ok((expected, 8)))
+            .expect("applied");
+        assert_eq!(saved.values, Some(7));
+        assert_eq!(saved.revision, "8");
+        let refused =
+            apply_at_revision::<()>(json!({}), Some("x"), |_, _| panic!("must not apply"));
+        assert!(refused.is_err_and(|error| error.starts_with("revision_conflict: ")));
+    }
 
     #[test]
     fn one_restart_covers_a_backend_and_a_compute_change() {

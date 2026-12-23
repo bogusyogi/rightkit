@@ -23,6 +23,7 @@ let package = Package(
         .library(name: "RightKitIngestSync", targets: ["RightKitIngestSync"]),
         .library(name: "RightKitStore", targets: ["RightKitStore"]),
         .library(name: "RightKitImportQueue", targets: ["RightKitImportQueue"]),
+        .library(name: "RightKitOnboarding", targets: ["RightKitOnboarding"]),
         .library(name: "RightKitLiveActivity", targets: ["RightKitLiveActivity"]),
         .library(name: "RightKitWatchBridge", targets: ["RightKitWatchBridge"]),
         .library(name: "RightKitSpeech", targets: ["RightKitSpeech"]),
@@ -35,6 +36,7 @@ let package = Package(
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
         .library(name: "RightKitDictationPill", targets: ["RightKitDictationPill"]),
+        .library(name: "RightKitPillCABI", targets: ["RightKitPillCABI"]),
         .library(name: "RightKitVoiceCommand", targets: ["RightKitVoiceCommand"]),
         .library(name: "RightKitWatch", targets: ["RightKitWatch"]),
         .library(name: "RightKitUI", targets: ["RightKitUI"]),
@@ -111,6 +113,9 @@ let package = Package(
         .testTarget(name: "RightKitStoreTests", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Tests/RightKitStoreTests"),
         .target(name: "RightKitImportQueue", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitImportQueue"),
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue"], path: "swift/RightKitSwift/Tests/RightKitImportQueueTests"),
+        // Setup flow of an onboarding screen: step restore, microphone check, model actions.
+        .target(name: "RightKitOnboarding", dependencies: ["RightKitAudio", "RightKitSpeech", "RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitOnboarding"),
+        .testTarget(name: "RightKitOnboardingTests", dependencies: ["RightKitOnboarding", "RightKitSpeech"], path: "swift/RightKitSwift/Tests/RightKitOnboardingTests"),
         .target(name: "RightKitLiveActivity", path: "swift/RightKitSwift/Sources/RightKitLiveActivity"),
         .testTarget(name: "RightKitLiveActivityTests", dependencies: ["RightKitLiveActivity"], path: "swift/RightKitSwift/Tests/RightKitLiveActivityTests"),
         .target(name: "RightKitWatchBridge", path: "swift/RightKitSwift/Sources/RightKitWatchBridge"),
@@ -132,8 +137,10 @@ let package = Package(
         .target(name: "RightKitOverlay", path: "swift/RightKitSwift/Sources/RightKitOverlay"),
         .target(name: "RightKitActionChannel", path: "swift/RightKitSwift/Sources/RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),
         .target(name: "RightKitMenuBarHelper", dependencies: ["RightKitActionChannel"], path: "swift/RightKitSwift/Sources/RightKitMenuBarHelper"),
-        .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay"], path: "swift/RightKitSwift/Sources/RightKitDictationPill"),
-        .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill"], path: "swift/RightKitSwift/Tests/RightKitDictationPillTests"),
+        // C callback table and host-named export macro for a pill hosted from another language.
+        .target(name: "RightKitPillCABI", path: "swift/RightKitSwift/Sources/RightKitPillCABI"),
+        .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay", "RightKitPillCABI"], path: "swift/RightKitSwift/Sources/RightKitDictationPill"),
+        .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill", "RightKitPillCABI"], path: "swift/RightKitSwift/Tests/RightKitDictationPillTests"),
         .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitVoiceCommand"),
         .testTarget(name: "RightKitOverlayTests", dependencies: ["RightKitOverlay"], path: "swift/RightKitSwift/Tests/RightKitOverlayTests"),
         // FSEvents file watcher (macOS only; the target is empty on iOS). CoreServices from the SDK.

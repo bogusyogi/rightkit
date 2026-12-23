@@ -98,6 +98,7 @@ impl CoreMlParakeet {
         let nd = m.durations.len();
         let duration_head_len = if m.is_tdt { nd } else { 0 };
         let width = self.beam_width.max(1);
+        let emit_reward = self.emit_reward;
         let detailed = crate::settings::asr_detailed_telemetry();
         let collect_diagnostics = detailed || crate::settings::onboarding_calibration_active();
         let decode_started = collect_diagnostics.then(std::time::Instant::now);
@@ -489,7 +490,7 @@ impl CoreMlParakeet {
                         blank,
                         max_symbols,
                         width,
-                        crate::beam_emit_reward(),
+                        emit_reward,
                         win_start_sec,
                         &bonuses,
                         new_h,
@@ -501,7 +502,7 @@ impl CoreMlParakeet {
                         &logits,
                         blank,
                         width,
-                        crate::beam_emit_reward(),
+                        emit_reward,
                         win_start_sec,
                         &bonuses,
                         new_h,

@@ -24,7 +24,9 @@ pub fn state_root_under(home: &Path) -> PathBuf {
     } else {
         home.join(".local").join("share")
     };
-    base.join("Orthic Labs").join("Membrane").join("state")
+    base.join("Orthic Labs")
+        .join(rightkit_context_runtime::PRODUCT_DIR_NAME)
+        .join("state")
 }
 
 /// Where the installed copy of the binary lives for `home`: `<home>/Contents/Helpers/membrane`.

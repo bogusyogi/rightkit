@@ -71,6 +71,7 @@ pub(crate) struct Worker {
     pending_cmd_peek: Option<WorkerCmd>,
     /// Holds the Silero session; reset per recording, never rebuilt.
     speech_vad: crate::vad::SpeechVad,
+    reported_vad_status: Option<crate::vad::VadStatus>,
     capture: CaptureDevice,
     windows_lifecycle: WindowsLifecycle,
     wake: WakeListener,
@@ -170,6 +171,7 @@ pub(crate) fn worker_main(
         cmd_rx,
         pending_cmd_peek: None,
         speech_vad,
+        reported_vad_status: None,
         capture,
         windows_lifecycle: WindowsLifecycle::register(Arc::clone(&wait_signal)),
         wake: WakeListener::new(),

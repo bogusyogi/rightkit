@@ -136,6 +136,10 @@ pub const KEY_ASSISTANT_MODEL_CALLS_PER_DAY: &str = "assistantModelCallsPerDay";
 /// The default and ceiling of `assistantModelCallsPerDay`. A value below 1 or unreadable is the default.
 pub const DEFAULT_ASSISTANT_MODEL_CALLS_PER_DAY: u64 = 200;
 pub const HARD_ASSISTANT_MODEL_CALLS_PER_DAY: u64 = 10_000;
+/// Re-check everything the assistant has noted once a week, and on the first pass after a start. Off by default.
+pub const KEY_SAFETY_RECHECK: &str = "safetyRecheck";
+/// Re-check recorded waits on each assistant poll. Off: nothing is read or written.
+pub const KEY_WORK_LINKS: &str = "workLinks";
 /// `screen.observe`'s switch, needed in addition to `remoteTools`. Off by default.
 pub const KEY_SCREEN_OBSERVE: &str = "remoteScreenObserve";
 /// `screen.act`'s own tier-3 switch, needed in addition to `remoteTools`. Off by default.
@@ -214,6 +218,10 @@ pub const KEY_AGENT_BROWSER_MINUTES: &str = "agentBrowserSessionMinutes";
 /// the fixed install locations, then PATH. A path names a program the engine starts, so setting one
 /// is a change that makes things less safe and needs the host app PIN.
 pub const KEY_AGENT_CLI_PATH: &str = "agentCliPath";
+/// Which model route answers the agent's answer-only requests; empty or unset means `claude-code`. Owner-only.
+pub const KEY_AGENT_ROUTE: &str = "agentRoute";
+/// The route tried when the first one cannot answer; empty means none. Owner-only.
+pub const KEY_AGENT_FALLBACK_ROUTE: &str = "agentFallbackRoute";
 /// The agent's specialist roles may run. Off by default, owner-only.
 pub const KEY_AGENT_SPECIALISTS: &str = "agentSpecialists";
 /// The agent's memory is scoped per domain. Owner-only.
@@ -244,6 +252,8 @@ pub const PROTECTED_KEYS: &[&str] = &[
     KEY_BLOCKED_APPS,
     KEY_AGENT_ACTIONS,
     KEY_AGENT_CLI_PATH,
+    KEY_AGENT_ROUTE,
+    KEY_AGENT_FALLBACK_ROUTE,
     KEY_AGENT_BROWSER,
     KEY_AGENT_BROWSER_MINUTES,
     KEY_AGENT_MEMORY,
@@ -292,6 +302,8 @@ pub const PROTECTED_KEYS: &[&str] = &[
     KEY_ASSISTANT_ESCALATE,
     KEY_ASSISTANT_QUIET_HOURS,
     KEY_ASSISTANT_MODEL_CALLS_PER_DAY,
+    KEY_SAFETY_RECHECK,
+    KEY_WORK_LINKS,
     KEY_TOOLS,
     KEY_AGENT_SPECIALISTS,
     KEY_AGENT_MEMORY_SCOPED,

@@ -1,127 +1,54 @@
-import { useEffect, useState } from "react";
+import { createDuplicateReview, useDuplicateReview } from "../duplicateReview.js";
 import { Badge, Button, ConfirmDialog, EmptyState, Input, Notice } from "@rightkit/react-shell/react";
 import { Copy } from "lucide-react";
-import { api, bytes, isWindows, type DuplicateReport } from "../api.js";
-
-// Windows moves extra copies to the Recycle Bin; the Mac moves them to the Trash.
-const TRASH = isWindows ? "Recycle Bin" : "Trash";
+import { bytes, isWindows } from "../api.js";
+import { systemHost } from "../host.js";
+import { useSystemLabels } from "../labels.js";
 
 const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
-const copies = (n: number) => `${n} cop${n === 1 ? "y" : "ies"}`;
 
-interface Item {
-  kept: string;
-  path: string;
-  bytes: number;
+const reviews = new WeakMap<object, ReturnType<typeof createDuplicateReview>>();
+
+/** One review per host client, so results and pending moves survive view unmounts. */
+function hostReview() {
+  const client = systemHost().client;
+  let review = reviews.get(client);
+  if (!review) reviews.set(client, (review = createDuplicateReview(client)));
+  return review;
 }
 
-/** The last result and folder, kept while the user is on another tab. */
-let cached: { folder: string; report: DuplicateReport; removed: string[] } | null = null;
-
-/** Exact-content duplicates under a folder. Extra copies move to the Trash; the kept copy stays. */
 export function Duplicates() {
-  const [folder, setFolder] = useState(cached?.folder ?? "");
-  const [draft, setDraft] = useState(cached?.folder ?? "");
-  const [report, setReport] = useState<DuplicateReport | null>(cached?.report ?? null);
-  const [removed, setRemoved] = useState<Set<string>>(new Set(cached?.removed ?? []));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [pending, setPending] = useState<{ title: string; items: Item[] } | null>(null);
-
-  useEffect(() => {
-    if (!cached?.folder) {
-      api
-        .homePath()
-        .then((home) => {
-          setFolder((current) => current || home);
-          setDraft((current) => current || home);
-        })
-        .catch(() => {});
-    }
-  }, []);
-
-  useEffect(() => {
-    cached = report && folder ? { folder, report, removed: [...removed] } : null;
-  }, [folder, report, removed]);
-
-  // Looks under the chosen folder. Core bounds the file count, bytes read and time; the
-  // hub runs it off the UI thread, so the rest of the window stays responsive.
-  const find = async () => {
-    const path = draft.trim();
-    if (!path) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    setPending(null);
-    try {
-      const next = await api.duplicatesScan(path);
-      setFolder(path);
-      setReport(next);
-      setRemoved(new Set());
-    } catch (e) {
-      setReport(null);
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const moveToTrash = async (items: Item[]) => {
-    setPending(null);
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await api.duplicatesTrash(items.map((item) => ({ kept: item.kept, path: item.path })));
-      const movedPaths = result.moved.map((m) => m.path);
-      setRemoved((prev) => new Set([...prev, ...movedPaths]));
-      setNotice(
-        `Moved ${copies(result.moved.length)} to the ${TRASH}, ${bytes(result.moved_bytes)}. The kept copies are untouched.` +
-          (result.skipped.length ? ` ${result.skipped.length} skipped.` : ""),
-      );
-      if (result.skipped.length) {
-        setError(result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n"));
-      }
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const groups = (report?.groups ?? [])
-    .map((group) => ({
-      ...group,
-      extras: group.extras.filter((path) => !removed.has(path)),
-    }))
-    .filter((group) => group.extras.length > 0);
-  const reclaimable = groups.reduce((sum, group) => sum + group.extras.length * group.size_bytes, 0);
-  const itemsFor = (kept: string, size: number, paths: string[]): Item[] =>
-    paths.map((path) => ({ kept, path, bytes: size }));
+  const t = useSystemLabels();
+  const { folder, draft, setDraft, report, busy, error: failure, result, pending, setPending, find,
+    moveToTrash, groups, reclaimable, itemsFor, chooseHome } = useDuplicateReview(hostReview());
+  const trash = isWindows ? t.duplicates.recycleBin : t.duplicates.trash;
+  const notice = result == null ? null :
+    t.duplicates.moved(t.duplicates.copies(result.moved.length), trash, bytes(result.moved_bytes)) +
+    (result.skipped.length ? t.duplicates.skipped(result.skipped.length) : "");
+  const error = failure ?? (result?.skipped.length ? result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n") : null);
 
   return (
     <div className="duplicates">
       <div className="toolbar dup-controls">
         <Input
           className="search dup-path"
-          aria-label="Folder to check for duplicates"
+          aria-label={t.duplicates.folderLabel}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") find();
           }}
-          placeholder="/Users/you/Documents"
+          placeholder={t.duplicates.placeholder}
         />
-        <Button size="sm" variant="ghost" onClick={() => api.homePath().then((home) => setDraft(home)).catch(() => {})} disabled={busy}>
-          Home
+        <Button size="sm" variant="ghost" onClick={chooseHome} disabled={busy}>
+          {t.duplicates.home}
         </Button>
         <Button size="sm" onClick={find} disabled={busy || !draft.trim()}>
-          <Copy size={12} /> {busy ? "Looking…" : "Find copies"}
+          <Copy size={12} /> {busy ? t.duplicates.looking : t.duplicates.findCopies}
         </Button>
       </div>
 
-      {busy && <div className="muted small">Reading files in {shortPath(draft.trim())} to compare them. This can take a little while.</div>}
+      {busy && <div className="muted small">{t.duplicates.reading(shortPath(draft.trim()))}</div>}
       {notice && <Notice className="small">{notice}</Notice>}
       {error && <div className="error" style={{ whiteSpace: "pre-wrap" }}>{error}</div>}
 
@@ -129,11 +56,17 @@ export function Duplicates() {
         <>
           <div className="muted small">
             {groups.length === 0
-              ? `No extra copies in ${shortPath(folder)}.`
-              : `${copies(groups.reduce((n, g) => n + g.extras.length, 0))} in ${groups.length} group${groups.length === 1 ? "" : "s"} · ${bytes(reclaimable)} can be freed by moving the extras to the ${TRASH}`}
-            {` · checked ${report.files_considered.toLocaleString()} files`}
-            {report.truncated ? " · the folder is very large, so only part of it was checked" : ""}
-            {report.skipped.length ? ` · ${report.skipped.length} skipped (links, cloud placeholders, unreadable)` : ""}
+              ? t.duplicates.noExtraCopies(shortPath(folder))
+              : t.duplicates.groupsSummary(
+                t.duplicates.copies(groups.reduce((n, g) => n + g.extras.length, 0)),
+                groups.length,
+                groups.length === 1 ? t.duplicates.group : t.duplicates.groups,
+                bytes(reclaimable),
+                trash,
+              )}
+            {t.duplicates.checked(report.files_considered.toLocaleString())}
+            {report.truncated ? t.duplicates.truncated : ""}
+            {report.skipped.length ? t.duplicates.skippedLinks(report.skipped.length) : ""}
           </div>
           {report.diagnostics.map((line) => (
             <div key={line} className="muted small">{line}</div>
@@ -141,7 +74,7 @@ export function Duplicates() {
         </>
       )}
 
-      {!report && !busy && !error && <EmptyState icon={<Copy size={22} />} title="Choose a folder, then find copies" />}
+      {!report && !busy && !error && <EmptyState icon={<Copy size={22} />} title={t.duplicates.chooseFolder} />}
 
       {groups.map((group) => {
         const all = itemsFor(group.kept_path, group.size_bytes, group.extras);
@@ -149,14 +82,14 @@ export function Duplicates() {
           <section className="card-block dup-group" key={group.kept_path}>
             <div className="block-head">
               <span className="strong">
-                {copies(group.extras.length + 1)} · {bytes(group.size_bytes)} each
+                {t.duplicates.copies(group.extras.length + 1)} · {bytes(group.size_bytes)} {t.duplicates.each}
               </span>
-              <Button size="sm" onClick={() => setPending({ title: `${copies(all.length)} of ${shortPath(group.kept_path)}`, items: all })} disabled={busy}>
-                Move {all.length} extra{all.length === 1 ? "" : "s"} to {TRASH}
+              <Button size="sm" onClick={() => setPending({ title: t.duplicates.copiesOf(t.duplicates.copies(all.length), shortPath(group.kept_path)), items: all })} disabled={busy}>
+                {t.duplicates.moveExtras(all.length, all.length === 1 ? t.duplicates.extra : t.duplicates.extras, trash)}
               </Button>
             </div>
             <div className="dup-row">
-              <Badge tone="ok">Keep</Badge>
+              <Badge tone="ok">{t.duplicates.keep}</Badge>
               <span className="name small" title={group.kept_path}>{shortPath(group.kept_path)}</span>
               <span />
               <span />
@@ -172,7 +105,7 @@ export function Duplicates() {
                   onClick={() => setPending({ title: shortPath(path), items: itemsFor(group.kept_path, group.size_bytes, [path]) })}
                   disabled={busy}
                 >
-                  Move to {TRASH}
+                  {t.duplicates.moveTo(trash)}
                 </Button>
               </div>
             ))}
@@ -182,9 +115,14 @@ export function Duplicates() {
 
       {pending && (
         <ConfirmDialog
-          title={pending.items.length === 1 ? `Move this copy to the ${TRASH}?` : `Move ${pending.items.length} copies to the ${TRASH}?`}
-          description={`${pending.title}: ${copies(pending.items.length)}, ${bytes(pending.items.reduce((s, i) => s + i.bytes, 0))} will move to the ${TRASH}. The copy you keep stays where it is. Nothing is deleted: you can put them back from the ${TRASH}.`}
-          confirmLabel={`Move to ${TRASH}`}
+          title={pending.items.length === 1 ? t.duplicates.moveThisCopy(trash) : t.duplicates.moveCopies(pending.items.length, trash)}
+          description={t.duplicates.pendingDescription(
+            pending.title,
+            t.duplicates.copies(pending.items.length),
+            bytes(pending.items.reduce((s, i) => s + i.bytes, 0)),
+            trash,
+          )}
+          confirmLabel={t.duplicates.moveTo(trash)}
           onConfirm={() => moveToTrash(pending.items)}
           onCancel={() => setPending(null)}
         />

@@ -1,4 +1,10 @@
 # Changelog
+## 0.6.120-rc.37
+
+- `install-channels --approve <sha256 of install-channels.json>` uploads the generated `install.sh`, `install.ps1` and `install-channels.json` to the public bucket under `<app>/install/` (Prana issue #493). Not run.
+- The gate runs a repository's declared checks: a root `package.json` with a `repo-checks` script gets one `repo-checks` step (Prana issue #646). Not run.
+- `install-channels` accepts `linux.installer`: for an archive of several programs the generated `install.sh` checks the pinned sha256 and then hands the archive to the installer script inside it (Prana issue #493). Not run.
+
 ## 0.6.120-rc.36
 
 - Added, from a desktop app's scripts (rightkit#1471):
@@ -9,6 +15,8 @@
 - Added: `web-csp.mjs`, `web-static-site.mjs` and `web-dist-check.mjs` for a static web build: the Content-Security-Policy (meta, header, dev) and its Vite plugin; SHA-384 integrity, `_headers` and `build-manifest.json`; and the check of a built `dist/` against that manifest. The app passes every directive and header value (#2521).
 - Added: `templates/nsis-in-place-upgrade.nsi`, Tauri's NSIS installer template with the RightKit in-place upgrade rule, so an app's `bundle.windows.nsis.template` names it under `node_modules/@rightkit/release` instead of keeping a copy. It belongs to the Tauri CLI 2.12 line. Moved from an app.
 - Fixed: the NSIS upgrade contract accepts a template named under `node_modules/@rightkit/release/templates` before the app's `node_modules` is installed, reading the running tool's own copy. An installed package that lacks the file is still refused.
+- Added: `stage-xcframework` takes `--features`, `--require-symbol` and `--source` (a source digest in the receipt), and `--check` refuses a framework whose sources changed.
+- Added: `installer-art.mjs` `rgbaToBmp24` writes the 24-bit BMP the Windows installer art needs from rendered RGBA pixels.
 - Fixed: a RightKit pin is judged as of the commit, for three days, and then as of now. A newer version counts once it is 24 hours old, and that was read off the clock: a version that reached 24 hours while a build stood in line refused the commit that preflight had passed (CodeRight and ViewRight, 23 December 2026).
 - Fixed: a lockfile that Git checked out with Windows line endings is no longer refused as changed (ViewRight and MailRight, 22 December 2026). One whose content differs is refused as before.
 - Fixed: `right-release session-run` ended a command at its first line on stderr, so `gate build` never ran to its end in the desktop session of a Windows machine.

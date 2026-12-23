@@ -1,4 +1,13 @@
 # Changelog
+## 0.1.5
+- New `pairing` module: the pairing commitment and transcript hash (`Parties`), `code_for`, `confirm_input`, the
+  join-token `join_verifier` and `join_proof`, `device_id_for_key` and `key_fingerprint` move here from
+  `rightkit-device-link-core`, so a phone library computes the same bytes without linking the host code (pulse#669).
+
+## 0.1.5
+
+- `TokenGrant.relay`: the relay URL a join token or QR carries. When non-empty it is the last line of `TokenGrant::line`, so the owner check signs it. Empty keeps the old signed text (prana#457). Struct literals must add the field.
+- `verify::verify_revokes` accepts a removal of any age that expires within 30 days of the given time, so a phone offline for longer still applies it. Not compiled here.
 
 ## 0.1.4
 

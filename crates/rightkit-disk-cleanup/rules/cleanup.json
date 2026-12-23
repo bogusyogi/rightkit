@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "pack_version": 2,
+  "pack_version": 3,
   "sources": "Patterns re-implemented from Mole (tw93/Mole, lib/clean) and Kudu (AdventDevInc/kudu, rules/darwin and rules/win32, MIT). No code copied. Windows rules (platforms: windows) re-implement the same categories for per-user folders only; Delivery Optimization and Windows Update caches need administrator rights and are deliberately not covered. Pack 2 adds 276 rules ported from Kudu's rule data (AdventDevInc/kudu, MIT: see NOTICE), reviewed per bogusyogi/rightkit#1530.",
   "rules": [
     {
@@ -2313,6 +2313,34 @@
       "paths": ["%APPDATA%/Zoom/data/logs", "%APPDATA%/Zoom/logs"],
       "platforms": ["windows"], "liveness": "name", "owners": ["Zoom", "zoom.us", "CptHost"], "quiet_days": 7, "min_age_days": 7,
       "reason": "Old log and crash files; the app writes new ones.",
+      "action": "Move to Trash"
+    },
+    {
+      "id": "agent-model-caches", "name": "Agent model caches", "category": "App caches", "risk": "review",
+      "paths": ["~/.cache/huggingface/hub/models--*", "~/.cache/models/*"],
+      "platforms": ["macos", "windows"], "liveness": "name", "owners": ["python", "python3", "ollama", "llama-server"], "quiet_days": 30, "min_age_days": 30,
+      "reason": "Downloaded models; the tool downloads them again when it needs them.",
+      "action": "Move to Trash"
+    },
+    {
+      "id": "agent-temp-folders", "name": "Agent temp folders", "category": "App caches", "risk": "review",
+      "paths": ["/Volumes/*/tmp/local-assistants-*"],
+      "platforms": ["macos"], "liveness": "name", "owners": ["claude", "codex", "node", "python", "python3"], "quiet_days": 30, "min_age_days": 30,
+      "reason": "Temporary files an agent left behind.",
+      "action": "Move to Trash"
+    },
+    {
+      "id": "stale-graph-index", "name": "Stale graph indexes", "category": "Developer", "risk": "review",
+      "paths": [], "discover": {"dir": ".graph", "markers": [".git"]},
+      "platforms": ["macos", "linux", "windows"], "liveness": "age", "owners": [], "min_age_days": 30,
+      "reason": "A code graph nothing has written for 30 days; the graph tool builds it again.",
+      "action": "Move to Trash"
+    },
+    {
+      "id": "obsolete-app-backups", "name": "Old app backups", "category": "App leftovers", "risk": "review",
+      "paths": ["/Applications/*.app.prev-*", "/Applications/*.app.pre-*"],
+      "platforms": ["macos"], "liveness": "name", "owners": [], "quiet_days": 1, "min_age_days": 1, "needs_newer_app": true,
+      "reason": "A copy kept from before an app update; a newer copy is installed.",
       "action": "Move to Trash"
     }
   ]

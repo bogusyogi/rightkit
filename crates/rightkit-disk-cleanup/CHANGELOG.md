@@ -1,6 +1,19 @@
 # Changelog
 
+## 0.2.7
+
+- `folder_index::{Row, Folder, folder_view}` and `volumes::df_figures`, from Prana. Not compiled.
+- `item_actions::choose_folder`: the system folder chooser with the host's prompt, from Prana. `rightkit-child-process` is now a dependency on every platform. Not compiled.
+- A scan at the default limit of 100,000 entries can be saved: the snapshot cap is 128 MiB, not 64. History reads the newest snapshots first, so a spent read budget leaves out the oldest instead of the latest, and `prune` also removes snapshots too old to fit that budget (Prana issue #291). Not compiled.
+- A scan holds 16 bytes per file and per folder to recognise ones already counted, not a digest with an empty path (lean scans) or the folder's identity strings. Results are unchanged. Not compiled.
+- The cleanup scan walks (size, clone-aware size, newest write) keep only the folders still to read, not every file path, so a wide tree no longer costs memory per file. Results of complete walks are unchanged; a walk stopped by its entry cap may visit a different part of the tree. Not compiled.
+- Pack 3: rules for agent model caches, agent temp folders, stale `.graph` indexes and old app backups; `CleanupRule` gains `needs_newer_app`. A RustRight target whose source folder is gone is offered after the grace period, and on Windows a RustRight target can now be moved: its build state, not its age, says it is idle (Prana issue #324). Not compiled.
+- `cleanup_scan::CleanupRule` and `cleanup_scan::Finding` gain `needs_admin` (additive, false when absent): a rule declares that moving its items needs administrator rights, and each finding carries it (Pulse issue #325). No rule in the bundled pack sets it. Not compiled.
+
+- Windows scans take a plain local file's size, allocated size, times and file id from the directory record that lists it, instead of opening each file. Directories, reparse points and files whose content is not local are inspected as before, as is a volume without `FileIdExtdDirectoryInfo`. NTFS can leave the record of a hard-linked file behind a change made through another of its names, so totals are to be compared on a real volume.
+
 ## 0.2.6
+- Additive, from Prana. `cli::cleanup`, the `plan`, `apply`, `restore` and `cleanup-history` commands over an app's engine (`CleanupCli`), and `cli::volumes`, the mounted-drive rows of a `volumes` command. The app passes its command name, help text, engine calls and printing. New dependency on Unix: `rightkit-child-process`.
 
 - #1530: cleanup rules take three optional fields. `deep_recency` requires the whole item to have been quiet for `quiet_days`; `cache_reset` findings are listed and never preselected (a `safe` rule reports them as `review`); `needs_admin` findings are listed, never eligible and refused by `apply`. `CleanupRule` gains these public fields, so code that builds it literally adds them. No bundled rule uses them yet. Not compiled.
 

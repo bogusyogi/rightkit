@@ -15,7 +15,7 @@ use rightkit_dictation_core::engine::TimedWord;
 
 use super::models::configured_backend;
 #[cfg(not(target_os = "macos"))]
-use super::models::{initial_context_bias, model_subdir_for};
+use super::models::{initial_context_bias, onnx_model_dir};
 #[cfg(target_os = "windows")]
 use super::models::{probe_directml_embedded, try_load_whisper_win};
 #[cfg(target_os = "macos")]
@@ -884,24 +884,19 @@ impl AsrRuntime {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let model_subdir = model_subdir_for(&configured_backend());
-            let candidate = models_dir.join(&model_subdir);
             // The launch frame names the exact directory the shell resolved. When it is missing,
             // fail naming it: falling back to the models root hid the real path behind a
             // misleading "missing model artifact ...\models\config.json". The root itself is
             // used only when it holds a complete model (a models directory pointed straight at
             // one, as engine tests do).
-            let model_dir = if candidate.is_dir() {
-                candidate.as_path()
-            } else if models_dir.join("config.json").is_file() {
-                models_dir
-            } else {
+            let model_dir = onnx_model_dir(models_dir);
+            if !model_dir.is_dir() {
                 return Err(format!(
                     "model directory not found: {} (models base {})",
-                    candidate.display(),
+                    model_dir.display(),
                     models_dir.display()
                 ));
-            };
+            }
             #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
             let mut expected_route = crate::settings::persisted_recognition_route();
             #[cfg(target_os = "windows")]
@@ -959,7 +954,7 @@ impl AsrRuntime {
             } else {
                 cfg
             };
-            let model = OnnxAsr::load(model_dir, cfg).map_err(|e| {
+            let model = OnnxAsr::load(&model_dir, cfg).map_err(|e| {
                 format!(
                     "model load ({}) on {}: {}",
                     model_dir.display(),
@@ -1004,6 +999,15 @@ impl AsrRuntime {
             }
             Ok(AsrRuntime::Parakeet(model, bias))
         }
+    }
+
+    pub fn set_decode_cancel(&mut self, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        #[cfg(target_os = "windows")]
+        if let AsrRuntime::WhisperWin { engine, .. } = self {
+            engine.set_cancel(cancel);
+        }
+        #[cfg(not(target_os = "windows"))]
+        drop(cancel);
     }
 
     /// Run a mutation plus inference as one transaction. A shared runtime uses

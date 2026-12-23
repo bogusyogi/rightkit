@@ -249,6 +249,10 @@ test("device unlock is offered only for an enrolled vault, and submit needs a pa
   assert.deepEqual(unlockEligibility(enrolled, typed), { creating: false, deviceOffered: true, mechanism: "Key", canSubmit: false });
   assert.deepEqual(unlockEligibility({ ...enrolled, exists: false }, { ...typed, password: "test-value" }), { creating: true, deviceOffered: false, mechanism: "Key", canSubmit: true });
 });
+test("a host that gives no status, such as the web vault, gets a plain unlock", () => {
+  const typed = { password: "test-value", busy: false, deviceBusy: false };
+  assert.deepEqual(unlockEligibility(undefined, typed), { creating: false, deviceOffered: false, mechanism: "", canSubmit: true });
+});
 
 test("a captured login with no collection is not saved and says why", async () => {
   const confirm = createCaptureConfirm(

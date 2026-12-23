@@ -11,6 +11,7 @@
 mod circle;
 mod pairing;
 mod store;
+mod wipe;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, c_char};
@@ -29,9 +30,11 @@ use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
 use pairing::{
-    Identity, InFlight, PairUri, PmError, Prompt, display_safe, now_ms, parse_pair_uri, unhex,
-    within,
+    Identity, InFlight, PairUri, PmError, Prompt, display_safe, now_ms, parse_addrs,
+    parse_pair_uri, unhex, within,
 };
+use rightkit_device_link_types::DeviceRef;
+use rightkit_device_link_types::wire::platform_tag;
 use rightkit_fs::digest::hex;
 use store::{Host, Trust};
 
@@ -56,6 +59,7 @@ struct Ctx {
     /// A relay was given or stored but failed `validate_relay`, so the mesh runs without one.
     relay_refused: bool,
     pair_alpn: &'static [u8],
+    resume_error: Arc<Mutex<Option<PmError>>>,
     /// Last known state of each paired computer by device id: `connecting`, `direct`, `relayed`
     /// or `offline`. Written by requests and by the task of each open stream.
     states: Mutex<HashMap<String, &'static str>>,
@@ -105,15 +109,34 @@ type InFlightCell = Arc<Mutex<Option<InFlight>>>;
 
 const INFLIGHT_FILE: &str = "pairing-inflight.json";
 
-fn save_inflight(dir: &std::path::Path, state: &InFlight) {
-    if let Ok(raw) = serde_json::to_vec(state) {
-        let _ = rightkit_fs::atomic_write(&dir.join(INFLIGHT_FILE), &raw);
+fn report_io(step: &str, error: &std::io::Error) {
+    eprintln!("mesh: {step} failed: {:?}", error.kind());
+}
+
+fn remove_if_present(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 
-fn clear_inflight(dir: &std::path::Path, cell: &InFlightCell) {
+fn save_inflight(dir: &std::path::Path, state: &InFlight) {
+    if let Ok(raw) = serde_json::to_vec(state)
+        && rightkit_fs::atomic_write(&dir.join(INFLIGHT_FILE), &raw).is_err()
+    {
+        eprintln!("mesh: the pairing could not be saved for a restart");
+    }
+}
+
+fn try_clear_inflight(dir: &std::path::Path, cell: &InFlightCell) -> std::io::Result<()> {
     *lock(cell) = None;
-    let _ = std::fs::remove_file(dir.join(INFLIGHT_FILE));
+    remove_if_present(&dir.join(INFLIGHT_FILE))
+}
+
+fn clear_inflight(dir: &std::path::Path, cell: &InFlightCell) {
+    if let Err(error) = try_clear_inflight(dir, cell) {
+        report_io("removing the saved pairing", &error);
+    }
 }
 
 /// The persisted pairing still inside its resume window, else none (and the file is removed).
@@ -123,8 +146,10 @@ fn load_inflight(dir: &std::path::Path) -> Option<InFlight> {
         .ok()
         .and_then(|raw| serde_json::from_slice::<InFlight>(&raw).ok())
         .filter(|s| now_ms() < s.resume_until_ms);
-    if state.is_none() {
-        let _ = std::fs::remove_file(&path);
+    if state.is_none()
+        && let Err(error) = remove_if_present(&path)
+    {
+        report_io("removing the expired pairing", &error);
     }
     state
 }
@@ -212,6 +237,7 @@ impl Ctx {
             relay,
             relay_refused,
             pair_alpn,
+            resume_error: Arc::new(Mutex::new(None)),
             states: Mutex::new(HashMap::new()),
             nearby: Mutex::new(HashSet::new()),
             streams: Mutex::new(HashMap::new()),
@@ -248,6 +274,18 @@ fn restart(old: Arc<Ctx>, relay: Option<String>) -> Result<Arc<Ctx>, PmError> {
     }
 }
 
+static ALPNS: Mutex<Vec<&'static [u8]>> = Mutex::new(Vec::new());
+
+fn intern_alpn(name: &str) -> &'static [u8] {
+    let mut known = lock(&ALPNS);
+    if let Some(found) = known.iter().copied().find(|a| *a == name.as_bytes()) {
+        return found;
+    }
+    let leaked: &'static [u8] = Box::leak(name.as_bytes().to_vec().into_boxed_slice());
+    known.push(leaked);
+    leaked
+}
+
 // ---- operations ---------------------------------------------------------------------------------
 
 fn start(
@@ -261,8 +299,7 @@ fn start(
         return Err(PmError::new("invalid_request", "pair_alpn is empty"));
     }
     stop()?;
-    // Leaked once per start: the mesh wants a 'static protocol name.
-    let alpn: &'static [u8] = Box::leak(pair_alpn.as_bytes().to_vec().into_boxed_slice());
+    let alpn = intern_alpn(pair_alpn);
     let relay = relay
         .map(str::trim)
         .filter(|r| !r.is_empty())
@@ -315,7 +352,7 @@ fn host_json(host: &Host) -> Value {
 }
 
 fn host_record(
-    device: &pairing::DeviceRef,
+    device: &DeviceRef,
     host_key: &[u8; 32],
     relay: Option<String>,
     pairing_id: String,
@@ -325,7 +362,7 @@ fn host_record(
         endpoint_id: hex(host_key),
         device_id: device.device_id.clone(),
         name: Some(display_safe(device.display_name.as_deref())),
-        platform: device.platform.tag().to_string(),
+        platform: platform_tag(device.platform).to_string(),
         relay,
         paired_at_ms: now_ms(),
         pairing_id,
@@ -375,7 +412,7 @@ async fn resume_loop(
             let mut reader = tokio::io::BufReader::new(recv);
             let joined =
                 pairing::resume(&mut reader, &mut send, endpoint, &state, identity).await?;
-            let _ = send.finish();
+            send.finish().unwrap_or_default();
             connection.close(0u32.into(), b"done");
             Ok(joined)
         }
@@ -405,11 +442,10 @@ fn save_peer_addrs(state_dir: &std::path::Path, peer: &[u8; 32], addrs: &[std::n
         hex(peer),
         Value::from(addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>()),
     );
-    if let Ok(bytes) = serde_json::to_vec(&all) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+    if let Ok(bytes) = serde_json::to_vec(&all)
+        && rightkit_fs::atomic_write(&path, &bytes).is_err()
+    {
+        eprintln!("mesh: the peer addresses could not be saved");
     }
 }
 
@@ -437,18 +473,18 @@ fn load_peer_addrs(mesh: &Mesh, state_dir: &std::path::Path) {
 }
 
 async fn run_join(
-    ctx_mesh: Arc<Mesh>,
-    identity: Arc<Identity>,
-    trust: Arc<Trust>,
-    alpn: &'static [u8],
+    ctx: Arc<Ctx>,
     uri: PairUri,
-    relay: Option<String>,
-    state_dir: PathBuf,
     status: InFlightCell,
     prompt_tx: &mut Option<oneshot::Sender<Result<Prompt, PmError>>>,
     code_rx: oneshot::Receiver<String>,
 ) -> Result<Host, PmError> {
-    let host_relay = uri.relay.clone().or(relay);
+    let ctx_mesh = ctx.mesh.clone();
+    let identity = ctx.identity.clone();
+    let trust = ctx.trust.clone();
+    let alpn = ctx.pair_alpn;
+    let state_dir = ctx.state_dir.clone();
+    let host_relay = uri.relay.clone().or_else(|| ctx.relay.clone());
     // The QR's direct addresses: dial them (no mDNS on iOS) and keep them for later connections.
     if !uri.addrs.is_empty() {
         ctx_mesh.note_addrs(&uri.endpoint, uri.addrs.clone());
@@ -476,13 +512,16 @@ async fn run_join(
         let joined = pairing::join(
             &mut reader,
             &mut send,
-            &identity,
-            uri.endpoint,
-            uri.pairing_id,
+            pairing::JoinSpec {
+                identity: &identity,
+                dialled: uri.endpoint,
+                expected_pairing: uri.pairing_id,
+                secret: uri.secret,
+                relay: host_relay.clone(),
+                qr_relay: uri.relay.clone(),
+            },
             prompt_tx,
             code_rx,
-            uri.secret,
-            host_relay.clone(),
             &mut |state: InFlight| {
                 save_inflight(&state_dir, &state);
                 *lock(&status) = Some(state.clone());
@@ -490,12 +529,12 @@ async fn run_join(
             },
         )
         .await?;
-        let _ = send.finish();
+        send.finish().unwrap_or_default();
         connection.close(0u32.into(), b"done");
         Ok(joined)
     }
     .await;
-    let (device, host_key, admit_check) = match first {
+    let (device, host_key, admit_check, computer_relay) = match first {
         Ok(joined) => joined,
         Err(e) => {
             // Never confirmed: nothing to repeat. A lost stream after the confirmation is
@@ -522,7 +561,7 @@ async fn run_join(
     let host = host_record(
         &device,
         &host_key,
-        host_relay,
+        pairing::paired_relay(host_relay, computer_relay),
         hex(&uri.pairing_id),
         admit_check,
     );
@@ -540,19 +579,21 @@ fn resume_persisted(ctx: &Arc<Ctx>) {
     let dir = ctx.state_dir.clone();
     let status: InFlightCell = Arc::new(Mutex::new(Some(state.clone())));
     let identity = ctx.identity.clone();
+    let failure = ctx.resume_error.clone();
     ctx.rt.spawn(async move {
         let relay = state.relay.clone();
         let pairing_id = state.pairing_id.clone();
-        if let Ok((device, host_key, admit_check)) =
+        if let Ok((device, host_key, admit_check, computer_relay)) =
             resume_loop(mesh, alpn, state, &dir, &status, &identity).await
-        {
-            let _ = trust.add(host_record(
+            && let Err(error) = trust.add(host_record(
                 &device,
                 &host_key,
-                relay,
+                pairing::paired_relay(relay, computer_relay),
                 pairing_id,
                 admit_check,
-            ));
+            ))
+        {
+            *lock(&failure) = Some(error);
         }
     });
 }
@@ -578,34 +619,17 @@ fn pair_begin(uri: &str) -> Result<Value, PmError> {
     let (result_tx, result_rx) = oneshot::channel();
     let status: InFlightCell = Arc::new(Mutex::new(None));
     let handle = {
-        let state_dir = ctx.state_dir.clone();
         let status = status.clone();
-        let mesh = ctx.mesh.clone();
-        let identity = ctx.identity.clone();
-        let trust = ctx.trust.clone();
-        let alpn = ctx.pair_alpn;
-        let relay = ctx.relay.clone();
+        let task_ctx = Arc::clone(&ctx);
         ctx.rt.spawn(async move {
             let mut prompt_tx = Some(prompt_tx);
-            let result = run_join(
-                mesh,
-                identity,
-                trust,
-                alpn,
-                parsed,
-                relay,
-                state_dir,
-                status,
-                &mut prompt_tx,
-                code_rx,
-            )
-            .await;
+            let result = run_join(task_ctx, parsed, status, &mut prompt_tx, code_rx).await;
             if let Err(e) = &result
                 && let Some(tx) = prompt_tx.take()
             {
-                let _ = tx.send(Err(e.clone()));
+                tx.send(Err(e.clone())).unwrap_or_default();
             }
-            let _ = result_tx.send(result);
+            result_tx.send(result).unwrap_or_default();
         })
     };
     let prompt = ctx.rt.block_on(async {
@@ -636,7 +660,7 @@ fn pair_begin(uri: &str) -> Result<Value, PmError> {
         "pairingId": id,
         "hostName": display_safe(prompt.host.display_name.as_deref()),
         "hostDeviceId": prompt.host.device_id,
-        "hostPlatform": prompt.host.platform.tag(),
+        "hostPlatform": platform_tag(prompt.host.platform),
         "fingerprint": prompt.host_fingerprint,
         "expiresAtMs": prompt.expires_at_ms,
         // The QR carried a single-use secret: the app sends no typed code (`pair_code` with any
@@ -703,7 +727,7 @@ fn pair_code(id: &str, code: &str) -> Result<Value, PmError> {
 fn pair_cancel(id: &str) -> Result<Value, PmError> {
     if let Some(pairing) = lock(&PAIRINGS).get_or_insert_with(HashMap::new).remove(id) {
         pairing.handle.abort();
-        clear_inflight(&pairing.ctx.state_dir, &pairing.status);
+        try_clear_inflight(&pairing.ctx.state_dir, &pairing.status).map_err(io_err)?;
     }
     Ok(json!({}))
 }
@@ -711,7 +735,30 @@ fn pair_cancel(id: &str) -> Result<Value, PmError> {
 fn peers() -> Result<Value, PmError> {
     let ctx = current()?;
     let hosts: Vec<Value> = ctx.trust.all().iter().map(host_json).collect();
-    Ok(json!({ "peers": hosts }))
+    let mut reply = json!({ "peers": hosts });
+    if let Some(error) = lock(&ctx.resume_error).take() {
+        reply["resumeError"] = json!({ "code": error.code, "message": error.message });
+    }
+    Ok(reply)
+}
+
+fn note_addrs(peer: &str, addrs: &str) -> Result<Value, PmError> {
+    let ctx = current()?;
+    let host = ctx
+        .trust
+        .by_device(peer)
+        .ok_or_else(|| PmError::new("not_paired", "that computer is not paired with this phone"))?;
+    let key = unhex::<32>(&host.endpoint_id)?;
+    let addrs = parse_addrs(addrs);
+    if addrs.is_empty() {
+        return Err(PmError::new(
+            "invalid_request",
+            "no usable address was given",
+        ));
+    }
+    ctx.mesh.note_addrs(&key, addrs.clone());
+    save_peer_addrs(&ctx.state_dir, &key, &addrs);
+    Ok(json!({}))
 }
 
 fn unpair(peer: &str) -> Result<Value, PmError> {
@@ -753,7 +800,7 @@ fn request(peer: &str, alpn: &str, body: &[u8], wait: Duration) -> Result<Vec<u8
                 .map_err(|e| PmError::retry("stream", e.to_string()))?;
             send.write_all(&[0u8]).await.map_err(io_err)?;
             send.write_all(body).await.map_err(io_err)?;
-            let _ = send.finish();
+            send.finish().unwrap_or_default();
             let mut out = Vec::new();
             AsyncReadExt::read_to_end(
                 &mut AsyncReadExt::take(&mut recv, MAX_BODY as u64 + 1),
@@ -786,31 +833,31 @@ async fn pump<R: tokio::io::AsyncRead + Unpin>(mut recv: R, tx: mpsc::Sender<Ite
         match recv.read_exact(&mut head).await {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                let _ = tx.send(Item::End).await;
+                tx.send(Item::End).await.unwrap_or_default();
                 return;
             }
             Err(e) => {
-                let _ = tx
-                    .send(Item::Failed(PmError::retry("io", e.to_string())))
-                    .await;
+                tx.send(Item::Failed(PmError::retry("io", e.to_string())))
+                    .await
+                    .unwrap_or_default();
                 return;
             }
         }
         let len = u32::from_be_bytes(head) as usize;
         if len > MAX_BODY {
-            let _ = tx
-                .send(Item::Failed(PmError::new(
-                    "too_large",
-                    "a frame is too large",
-                )))
-                .await;
+            tx.send(Item::Failed(PmError::new(
+                "too_large",
+                "a frame is too large",
+            )))
+            .await
+            .unwrap_or_default();
             return;
         }
         let mut frame = vec![0u8; len];
         if let Err(e) = recv.read_exact(&mut frame).await {
-            let _ = tx
-                .send(Item::Failed(PmError::retry("io", e.to_string())))
-                .await;
+            tx.send(Item::Failed(PmError::retry("io", e.to_string())))
+                .await
+                .unwrap_or_default();
             return;
         }
         if tx.send(Item::Frame(frame)).await.is_err() {
@@ -1010,6 +1057,16 @@ fn circle_sync(peer: &str) -> Result<Value, PmError> {
     Ok(json!({ "added": added, "removed": removed + conflicted }))
 }
 
+fn wipe_accept(issuer: &str, notice_json: &str) -> Result<Value, PmError> {
+    let ctx = current()?;
+    let host = ctx
+        .trust
+        .by_device(issuer)
+        .ok_or_else(|| PmError::new("not_paired", "that computer is not paired with this phone"))?;
+    let me = ctx.identity.device().device_id.clone();
+    wipe::accept(&ctx.trust, &me, &host.endpoint_id, notice_json)
+}
+
 // ---- C ABI --------------------------------------------------------------------------------------
 
 fn render(result: Result<Value, PmError>) -> *mut c_char {
@@ -1062,7 +1119,7 @@ pub unsafe extern "C" fn rkmesh_start(
     seed_32: *const u8,
     pair_alpn: *const c_char,
 ) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
     let (dir, relay, name, alpn) = unsafe {
         (
             text(state_dir),
@@ -1094,7 +1151,7 @@ pub unsafe extern "C" fn rkmesh_start(
 /// `uri` is a NUL-terminated string valid for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rkmesh_pair_begin(uri: *const c_char) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
     let uri = unsafe { text(uri) };
     guard(|| pair_begin(&uri.ok_or_else(|| missing("uri"))?))
 }
@@ -1106,7 +1163,7 @@ pub unsafe extern "C" fn rkmesh_pair_code(
     pairing_id: *const c_char,
     code: *const c_char,
 ) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
     let (id, code) = unsafe { (text(pairing_id), text(code)) };
     guard(|| {
         pair_code(
@@ -1120,7 +1177,7 @@ pub unsafe extern "C" fn rkmesh_pair_code(
 /// `pairing_id` is a NUL-terminated string valid for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rkmesh_pair_cancel(pairing_id: *const c_char) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
     let id = unsafe { text(pairing_id) };
     guard(|| pair_cancel(&id.ok_or_else(|| missing("pairing_id"))?))
 }
@@ -1143,7 +1200,7 @@ pub unsafe extern "C" fn rkmesh_request(
     out_body: *mut *mut u8,
     out_len: *mut usize,
 ) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: `out_body` and `out_len` are writable when non-null (the function's contract); null is skipped.
     unsafe {
         if !out_body.is_null() {
             *out_body = std::ptr::null_mut();
@@ -1152,7 +1209,7 @@ pub unsafe extern "C" fn rkmesh_request(
             *out_len = 0;
         }
     }
-    // SAFETY: see the function's contract.
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
     let (peer, alpn) = unsafe { (text(peer), text(alpn)) };
     let body: Vec<u8> = if body.is_null() || body_len == 0 {
         Vec::new()
@@ -1169,7 +1226,8 @@ pub unsafe extern "C" fn rkmesh_request(
         )?;
         let length = answer.len();
         let raw = Box::into_raw(answer.into_boxed_slice()) as *mut u8;
-        // SAFETY: the out pointers are writable by contract.
+        // SAFETY: the out pointers are writable when non-null (the function's contract) and are checked below; `raw` was just
+        // produced by `Box::into_raw` of a boxed slice of `length` bytes, so `Box::from_raw` frees it once.
         unsafe {
             if out_body.is_null() || out_len.is_null() {
                 drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
@@ -1191,16 +1249,35 @@ pub unsafe extern "C" fn rkmesh_request(
 /// `peer` is a NUL-terminated string valid for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rkmesh_circle_sync(peer: *const c_char) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
     let peer = unsafe { text(peer) };
     guard(|| circle_sync(&peer.ok_or_else(|| missing("peer"))?))
+}
+
+/// # Safety
+/// Both pointers are NUL-terminated strings valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_note_addrs(
+    peer: *const c_char,
+    addrs: *const c_char,
+) -> *mut c_char {
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
+    let peer = unsafe { text(peer) };
+    // SAFETY: as above.
+    let addrs = unsafe { text(addrs) };
+    guard(|| {
+        note_addrs(
+            &peer.ok_or_else(|| missing("peer"))?,
+            &addrs.ok_or_else(|| missing("addrs"))?,
+        )
+    })
 }
 
 /// # Safety
 /// `peer` is a NUL-terminated string valid for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rkmesh_unpair(peer: *const c_char) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
     let peer = unsafe { text(peer) };
     guard(|| unpair(&peer.ok_or_else(|| missing("peer"))?))
 }
@@ -1240,7 +1317,7 @@ pub unsafe extern "C" fn rkmesh_stream_open(
     body: *const u8,
     body_len: usize,
 ) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
     let (peer, alpn) = unsafe { (text(peer), text(alpn)) };
     let body: Vec<u8> = if body.is_null() || body_len == 0 {
         Vec::new()
@@ -1266,7 +1343,7 @@ pub unsafe extern "C" fn rkmesh_stream_next(
     out_body: *mut *mut u8,
     out_len: *mut usize,
 ) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: `out_body` and `out_len` are writable when non-null (the function's contract); null is skipped.
     unsafe {
         if !out_body.is_null() {
             *out_body = std::ptr::null_mut();
@@ -1311,7 +1388,45 @@ pub extern "C" fn rkmesh_stream_close(stream_id: u64) -> *mut c_char {
 /// `peer` is a NUL-terminated string valid for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rkmesh_peer_state(peer: *const c_char) -> *mut c_char {
-    // SAFETY: see the function's contract.
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
     let peer = unsafe { text(peer) };
     guard(|| peer_state(&peer.ok_or_else(|| missing("peer"))?))
+}
+
+/// # Safety
+/// Both pointers are NUL-terminated strings valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_wipe_notice(
+    issuer: *const c_char,
+    notice_json: *const c_char,
+) -> *mut c_char {
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
+    let issuer = unsafe { text(issuer) };
+    // SAFETY: as above.
+    let notice = unsafe { text(notice_json) };
+    guard(|| {
+        wipe_accept(
+            &issuer.ok_or_else(|| missing("issuer"))?,
+            &notice.ok_or_else(|| missing("notice"))?,
+        )
+    })
+}
+
+/// # Safety
+/// Both pointers are NUL-terminated strings valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_wipe_ack(
+    order_json: *const c_char,
+    erased_json: *const c_char,
+) -> *mut c_char {
+    // SAFETY: every string pointer is NUL-terminated and valid for the call (the function's contract).
+    let order = unsafe { text(order_json) };
+    // SAFETY: as above.
+    let erased = unsafe { text(erased_json) };
+    guard(|| {
+        wipe::acknowledge(
+            &order.ok_or_else(|| missing("order"))?,
+            &erased.ok_or_else(|| missing("erased"))?,
+        )
+    })
 }

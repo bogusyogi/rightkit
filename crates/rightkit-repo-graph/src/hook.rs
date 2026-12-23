@@ -922,11 +922,16 @@ impl HookDirs {
         let mut per_rule: BTreeMap<String, (u64, u64)> = BTreeMap::new();
         let (mut served, mut eligible, mut voluntary, mut faults) = (0u64, 0u64, 0u64, 0u64);
         let mut elapsed: Vec<u64> = Vec::new();
+        let mut sync_elapsed: Vec<u64> = Vec::new();
         for record in &records {
             let decision = record.get("decision").and_then(Value::as_str).unwrap_or("");
             let rule = record.get("rule").and_then(Value::as_str);
             if let Some(ms) = record.get("elapsed_ms").and_then(Value::as_u64) {
-                elapsed.push(ms);
+                if rule == Some("post-edit-sync") {
+                    sync_elapsed.push(ms);
+                } else {
+                    elapsed.push(ms);
+                }
             }
             match decision {
                 "fault" => faults += 1,
@@ -972,7 +977,14 @@ impl HookDirs {
             } else {
                 json!(faults as f64 * 1000.0 / total as f64)
             },
+            "hook_p95_samples": elapsed.len(),
             "hook_p95_ms": percentile_95(&mut elapsed),
+            "post_edit_sync_samples": sync_elapsed.len(),
+            "post_edit_sync_p95_ms": if sync_elapsed.is_empty() {
+                Value::Null
+            } else {
+                json!(percentile_95(&mut sync_elapsed))
+            },
             "stale_paths": self.stale_paths().len(),
         })
     }

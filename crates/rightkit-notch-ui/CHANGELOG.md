@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.7
+
+Additive.
+
+- Added `panels`: `Bounds` (converts to and from `RECT` on Windows), `MonitorSpec`, `PanelAction`, `plan_panels`, `sampling_interval_ms` with `VISIBLE_INTERVAL_MS` and `HIDDEN_INTERVAL_MS`, and `ReconcileGate`, for a host that keeps one panel per monitor.
+- `panels` also has `Slot`, `notch_bounds`, `Placed`, `Placement`, `plan_placements`, `Retry`, `RetryReport`, `desired_hidden` and `interval_ms` (the caller clamps the cadence).
+- Added `wheel`: the radial tool wheel's `Geometry` (segments, side ring, hit testing), `wedge`, `strand`, `petal`, the easing and timing curves and the lengths they use.
+- Added `card_flow::CardFlow::hit_at`: hit testing on the card on show, through a glide in flight.
+
+## 0.2.6
+
+- `layout::CellView` gains `turn` and `pressed_in`, so a host can press a ring in and turn it once while its source refreshes. A host that builds a cell adds both (`0` and `false` at rest).
+- `card::Row::Session` gains `waiting`: a session waiting on the person draws the Mac's half ring and its status in the watch colour. A host that builds the row adds the field, and one that names every field in a match adds it or `..`.
+
 ## 0.2.5
 
 Additive.

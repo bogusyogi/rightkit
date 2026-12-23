@@ -653,6 +653,7 @@ pub(crate) enum ProbeJob {
 
 #[derive(Default)]
 pub(crate) struct MainAsrQueueState {
+    pub(crate) final_pushed_at: Option<Instant>,
     pub(crate) final_requests: std::collections::VecDeque<FinalRequest>,
     pub(crate) controls: std::collections::VecDeque<MainAsrControl>,
     pub(crate) latest_opening: Option<OpeningCommandRequest>,
@@ -677,6 +678,7 @@ pub(crate) struct MainAsrMailbox {
     pub(crate) state: Mutex<MainAsrQueueState>,
     pub(crate) ready: parking_lot::Condvar,
     pub(crate) exclusivity: Arc<ProbeLaneExclusivity>,
+    pub(crate) decode_abort: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for MainAsrMailbox {
@@ -685,6 +687,7 @@ impl Default for MainAsrMailbox {
             state: Mutex::default(),
             ready: parking_lot::Condvar::new(),
             exclusivity: Arc::new(ProbeLaneExclusivity::default()),
+            decode_abort: Arc::default(),
         }
     }
 }
@@ -719,6 +722,9 @@ impl MainAsrMailbox {
         state.background_requests.clear();
         state.latest_stream = None;
         state.final_requests.push_back(final_request);
+        state.final_pushed_at = Some(Instant::now());
+        self.decode_abort
+            .store(true, std::sync::atomic::Ordering::Release);
         rightkit_dictation_inference::timeline_recorder::mark(|t| &mut t.final_queued_ms);
         drop(state);
         self.ready.notify_one();
@@ -924,9 +930,13 @@ impl MainAsrMailbox {
             }
             if let Some(request) = state.latest_opening.take() {
                 self.exclusivity.opening_started();
+                self.decode_abort
+                    .store(false, std::sync::atomic::Ordering::Release);
                 return MainAsrJob::Opening(request);
             }
             if let Some(background_request) = state.background_requests.pop_front() {
+                self.decode_abort
+                    .store(false, std::sync::atomic::Ordering::Release);
                 return MainAsrJob::Background(background_request);
             }
             if let Some(stream_request) = state.latest_stream.take() {
@@ -1190,6 +1200,7 @@ impl AsrExecutor {
             state: Mutex::default(),
             ready: parking_lot::Condvar::new(),
             exclusivity: Arc::clone(&exclusivity),
+            decode_abort: Arc::default(),
         });
         let main_worker_mailbox = Arc::clone(&main_mailbox);
         let (main_ready_tx, main_ready_rx) = channel::<Result<(bool, bool), String>>();
@@ -1234,7 +1245,25 @@ impl AsrExecutor {
                 let _ = main_ready_tx.send(Ok((scheduled_enabled, control_cleanup_supported)));
 
                 let mut lease_unloaded = false;
+                let mut abortable_since: Option<Instant> = None;
+                let mut interrupted_stop: Option<Instant> = None;
+                let mut final_running = false;
                 loop {
+                    if let Some(started) = abortable_since.take() {
+                        interrupted_stop = main_worker_mailbox
+                            .state
+                            .lock()
+                            .final_pushed_at
+                            .filter(|pushed| *pushed >= started);
+                    }
+                    if std::mem::take(&mut final_running) {
+                        if let Some(stopped) = interrupted_stop.take() {
+                            tracing::info!(
+                                stop_to_final_ms = stopped.elapsed().as_millis() as u64,
+                                "final after a stop during an opening or background decode"
+                            );
+                        }
+                    }
                     let idle_started = Instant::now();
                     let job = main_worker_mailbox.recv();
                     let idle_before_ms = idle_started.elapsed().as_millis() as u64;
@@ -1256,6 +1285,13 @@ impl AsrExecutor {
                         };
                         lease_unloaded = false;
                         tracing::info!(event = "service_model_resumed");
+                    }
+                    final_running = matches!(job, MainAsrJob::Final(_));
+                    if matches!(job, MainAsrJob::Opening(_) | MainAsrJob::Background(_)) {
+                        abortable_since = Some(Instant::now());
+                        model.set_decode_cancel(Arc::clone(&main_worker_mailbox.decode_abort));
+                    } else {
+                        model.set_decode_cancel(Arc::default());
                     }
                     match job {
                         MainAsrJob::LeaseYield => unreachable!(),

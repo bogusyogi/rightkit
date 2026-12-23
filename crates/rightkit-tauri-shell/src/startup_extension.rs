@@ -57,6 +57,26 @@ impl StartupExtension for NoExtension {
     }
 }
 
+/// How the windows are presented: the extension's presentation, else what an owner session asks.
+/// `owner_hidden` is read only without an extension presentation: `None` without an owner session,
+/// else whether that session is hidden. An owner session may always capture the pill.
+pub fn effective_presentation(owner_hidden: impl FnOnce() -> Option<bool>) -> Presentation {
+    resolve_presentation(presentation(), owner_hidden)
+}
+
+fn resolve_presentation(
+    recorded: Option<Presentation>,
+    owner_hidden: impl FnOnce() -> Option<bool>,
+) -> Presentation {
+    recorded.unwrap_or_else(|| {
+        let owner = owner_hidden();
+        Presentation {
+            hidden: owner.unwrap_or(false),
+            pill_capturable: owner.is_some(),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +104,31 @@ mod tests {
         assert!(!try_set_presentation(&Hidden(false)));
         set_presentation(&NoExtension);
         assert!(hidden());
+    }
+
+    fn shown(hidden: bool, pill_capturable: bool) -> Presentation {
+        Presentation {
+            hidden,
+            pill_capturable,
+        }
+    }
+
+    #[test]
+    fn a_recorded_presentation_wins_over_the_owner_session() {
+        let recorded = shown(false, true);
+        assert_eq!(
+            resolve_presentation(Some(recorded), || panic!("not read")),
+            recorded
+        );
+    }
+
+    #[test]
+    fn without_one_the_owner_session_decides() {
+        assert_eq!(resolve_presentation(None, || None), shown(false, false));
+        assert_eq!(
+            resolve_presentation(None, || Some(false)),
+            shown(false, true)
+        );
+        assert_eq!(resolve_presentation(None, || Some(true)), shown(true, true));
     }
 }

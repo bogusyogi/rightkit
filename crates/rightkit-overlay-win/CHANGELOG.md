@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.9
+
+- New module `splash_card` (moved from HeardRight, bogusyogi/heardright#349): `CardState`, the `SplashModel` of a stalled-aware card (loader, stall flag, status note, hover, wallpaper), `run_note` for a background action and `WallpaperOnce`. The app gives its buttons, image type, clock, button rectangles, stages and labels (`SplashCard`). Additive.
+- New module `takeover_layout` (portable): `Px`, the four shades around a lit hole and the card's place beside it. Moved from Pulse's `windows/src/spot_takeover.rs`. Not compiled.
+
 ## 0.1.8
 
 - `arrange`, `layer_cache`, `splash_progress`, `SplashHandle::spawn_change`. Moved from HeardRight. (bogusyogi/heardright#349)

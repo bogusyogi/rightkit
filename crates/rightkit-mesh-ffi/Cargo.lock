@@ -1978,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.19"
+version = "0.5.20"
 dependencies = [
  "libc",
  "windows",
@@ -2019,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mesh"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "iroh",
  "iroh-mdns-address-lookup",

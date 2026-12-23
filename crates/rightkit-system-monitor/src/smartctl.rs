@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use rightkit_child_process::RunOptions;
 
-use crate::drive_health::{self, History, Reading};
+use crate::drive_health::{self, History, Reading, drivedb_for};
 
 /// Most drives read or merged in one pass.
 pub const MAX_DRIVES: usize = 16;
@@ -50,12 +50,6 @@ pub fn locate(exe: Option<&Path>, program_files: Option<&Path>) -> Option<PathBu
         candidates.push(files.join("smartmontools").join("bin").join("smartctl.exe"));
     }
     drive_health::find_tool(&candidates)
-}
-
-/// The pinned drive database beside smartctl, when one ships (`-B`).
-fn drivedb_for(tool: &Path) -> Option<String> {
-    let path = tool.parent()?.join("drivedb.h");
-    path.is_file().then(|| path.to_string_lossy().into_owned())
 }
 
 /// smartctl's arguments for one invocation: the drive database, then `extra`.

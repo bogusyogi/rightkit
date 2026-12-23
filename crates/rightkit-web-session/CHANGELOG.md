@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4
+
+Written, not compiled. Needs `rightkit-remote-gateway` 0.1.12.
+
+- `agent_tools::run`: the `browser.*` tools over this crate's browser, with the gate, the owner's approval for a press that may send, buy, publish or delete, and the refusal of sensitive input. `agent_tools::verify_fill_target`.
+- `agent_tools::SessionBrowser`: this browser as the gateway's saved-login and payment fill sees it.
+
 ## 0.1.3
 
 Additive (Prana VLT-2). Written, not compiled. Needs `rightkit-browser` 0.3.16.
