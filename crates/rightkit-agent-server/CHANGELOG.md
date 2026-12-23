@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- **Security:** saving, creating, renaming and trashing a workspace file refuse a rooted path as text, as reading already did. A save, or a path with a leading space, could make Windows contact the server it named before the workspace check. A save by absolute path is refused now; paths are relative to `workspaceRoot`.
 - Fixed: a command hook that runs past its timeout, or whose turn is stopped, is stopped with its whole process tree again. After hooks moved to the engine's chain it kept running.
 - Additive. `WEB_CLIENT_CORE_JS` also holds the browser client's stream event dispatch and live-text rules (`streamChanges` returns the changes, the page applies them), approval and plan outcome rules, and guest sign-in.
 - Additive. `WEB_CLIENT_CORE_JS` also holds the browser client's card actions (approval, question, plan, fork, rewind), session requests, slash command parsing and file browser rules.

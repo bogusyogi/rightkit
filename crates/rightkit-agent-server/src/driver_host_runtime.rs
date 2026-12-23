@@ -638,11 +638,10 @@ pub struct DaemonCliDriverBridge {
 }
 
 /// `binding id -> (stage number, prompt text, content blocks)` awaiting that prompt's write.
-type StagedTurns = Arc<std::sync::Mutex<HashMap<String, (u64, String, Vec<UserContent>)>>>;
+type StagedContent = HashMap<String, (u64, String, Vec<UserContent>)>;
+type StagedTurns = Arc<std::sync::Mutex<StagedContent>>;
 
-fn lock_staged(
-    staged: &StagedTurns,
-) -> std::sync::MutexGuard<'_, HashMap<String, (u64, String, Vec<UserContent>)>> {
+fn lock_staged(staged: &StagedTurns) -> std::sync::MutexGuard<'_, StagedContent> {
     staged
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -1265,7 +1264,8 @@ async fn wait_ready(ready: &watch::Receiver<bool>) -> Result<(), DriverRuntimeEr
 }
 
 async fn write_json(stdin: &StdinHandle, value: &Value) -> Result<(), DriverRuntimeError> {
-    write_frame(&mut stdin.lock().await, value).await
+    let mut guard = stdin.lock().await;
+    write_frame(&mut guard, value).await
 }
 
 async fn write_frame(

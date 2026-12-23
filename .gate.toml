@@ -218,6 +218,8 @@ features = "files"
 [workspace.rightkit-document-workspace]
 features = "docs-backend,remote-images"
 
+[workspace.rightkit-license]
+features = "update-auth,engine-gate"
 [workspace.rightkit-ocr]
 features = "page"
 

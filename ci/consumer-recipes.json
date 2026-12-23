@@ -2895,7 +2895,7 @@
       "gateEvidence": "pure and offline: public keys and vectors copied verbatim from crates/rightkit-license/test-vectors (public material, verified byte-equal); clock ledger in a temp directory; client feature enabled for explicitly disabled LicenseClient status with synthetic device id; no network, no OS keychain or real user data; configured client operations, update-auth, engine-gate and subject-entitlement not exercised",
       "consumes": "PK05 plan (01-packages.md:167-183): every app licence migration; public items exercised: verify_token (crates/rightkit-license/src/lib.rs:514), VerifyError (src/lib.rs:390), verify_lease_envelope (src/lease.rs:168), FileClockStore (src/file_store.rs:184), ClockStore::load (src/clock.rs:305), MemoryClockStore (src/clock.rs:348), ProcessAnchor::new (src/clock.rs:243), NativeEntitlementSource (src/native_engine.rs:42), NativeEngineEntitlements::new and current_at (src/native_engine.rs:158,208), LifecyclePolicy (src/lifecycle.rs:118), LicenseClient::new/status/is_disabled (src/client/mod.rs:108,157,140) in Disabled mode only",
       "files": {
-        "Cargo.toml": "16f4ce69919783a45a4de0de0dc3887249ff463fd74f65a9c04af6790a6c4398",
+        "Cargo.toml": "376c45abfcf39d77e763300fc06e1b7b9f590647c0fad4cc4ec6a42795f55a87",
         "README.md": "b279b7b7ec7afe4439b1ba813c3cabf043cbd1e37874abf25b9e72e93c96f232",
         "src/main.rs": "37e527929bb03573ecaf8fe0b59952a25ac6fdc14b360ccea41a1922f0456c40"
       },
@@ -3981,7 +3981,7 @@
       "pkId": "PK106",
       "id": "ci/consumers/rightkit-media-gen/src/main.rs",
       "files": {
-        "Cargo.toml": "95d853436804bb93e89f3afb4d46c7111f25a06ba43d22210a3077da5dcda37f",
+        "Cargo.toml": "46070a9bcfb56502e87704b412d3d87b318438cd37c30cd21eed600b095dcf49",
         "README.md": "20599b48f24952ee4bb24754272aebd95904327b0756487356ddfe60be2bdc01",
         "src/main.rs": "ea2454caae989ad6f4bc8c1eec6f09f59bc05d1d39e0ce9689dc1794e9110715"
       }
@@ -5003,7 +5003,7 @@
       "pkId": "PK230",
       "id": "ci/consumers/rightkit-mail-gateway/src/main.rs",
       "files": {
-        "Cargo.toml": "5657f8f18e9e8a6223b7a16f9b856428c381d64da04e01fa0d450ce3c68cc9b0",
+        "Cargo.toml": "3185aa4e1ba9d857a9f53d26267f4bf20b7d5eb29464c51c194f4854b22226ae",
         "README.md": "bce65e0005cd3a5748955ce76aa12adb1442df232a4b28dc1f0841efdc809a75",
         "src/main.rs": "01fe54be9b5f3a7e2466621dc2ce28e404af4ed37ed582e17328343eb2eeb42c"
       }
