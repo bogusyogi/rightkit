@@ -72,3 +72,16 @@ test("writing keeps a renamed alias and its neighbours on their own lines", () =
     ['[dependencies]', 'rightkit-memory = { package = "rightkit-memory-core", version = "1.0.0" }', 'rightkit-x = "1.0.1"', ""].join("\n"),
   );
 });
+
+test("a manifest with Windows line ends is read, and written back with them", () => {
+  const cargoToml = '[dependencies]\r\nrightkit-x = "1.0.0"\r\nserde = "1.0.0"\r\n';
+  const dir = appWith(cargoToml);
+  assert.deepEqual(rightkitDrift(dir, versions).map((d) => d.name), ["rightkit-x"]);
+  applyRightkitAdoption(dir, versions, { refreshLocks: false });
+  assert.equal(fs.readFileSync(path.join(dir, "Cargo.toml"), "utf8"), cargoToml.replace('rightkit-x = "1.0.0"', 'rightkit-x = "1.0.1"'));
+});
+
+test("with Windows line ends, a commented header still ends the table before it", () => {
+  const cargoToml = '[dependencies.rightkit-x]\r\nversion = "1.0.0"\r\n[dependencies.serde] # json\r\nversion = "1.0.0"\r\n';
+  assert.deepEqual(cargoPins(cargoToml).map((p) => [p.name, p.index]), [["rightkit-x", 1]]);
+});

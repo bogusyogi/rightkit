@@ -19,7 +19,7 @@ const CARGO_KEYED = /(\bversion\s*=\s*")([=^~]?)(\d+\.\d+\.\d+)(")/;
  */
 export function cargoPins(text) {
   const pins = [];
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   let mode = null; let own = null;
   const flush = () => {
     if (own?.index !== undefined && !own.skip && own.name.startsWith("rightkit-")) pins.push({ index: own.index, name: own.name, current: own.current, pattern: CARGO_KEYED });
