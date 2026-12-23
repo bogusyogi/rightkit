@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking**, security: an upload of local files to fal, and an avatar at an unpublished price, run through the host's `approveDraft`, which mints a one-time token for exactly those files or that request. The panels no longer send `confirm_fal_upload` or `confirm_unpublished_price`; both are gone from `GenerateRequest` and the avatar input, and `FAL_UPLOAD_CONFIRM_FIELD` is removed. Needs an engine on `rightkit-media-gen` 0.3.0.
+- `ApprovalKind` has the kinds the engine asks for: `fal_upload`, `character_upload`, `avatar_twin`, `avatar_photo`, `avatar_prompt`. The host's `approveDraft` must take them, with `params`.
+- `approveRefused(refusal, request)` runs a refused request after the user agreed; `submitGeneration` and `submitCloud` take the refusal as a last argument.
+
 ## 0.2.1
 
 - Fix: the models panel no longer offers Rollback. The model store keeps one revision per model since `rightkit-models` 0.7, so the action could only fail with `no_rollback`. `installActions` never returns `'rollback'`; the value stays in its type and the panel still handles it, for hosts that name it.

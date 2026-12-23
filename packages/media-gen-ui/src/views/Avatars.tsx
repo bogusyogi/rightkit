@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { assetUrl, errorCode, errorMessage, studio, type MediaKind } from '../lib/api.js';
+import { approveRefused, assetUrl, errorCode, errorMessage, studio, type MediaKind } from '../lib/api.js';
 import { useApp } from '../lib/app-state.js';
 import { Badge, Card, Checkbox, Button, EmptyState, Input, Notice, SegmentedControl, Select } from '@rightkit/react-shell/react';
 import { Kv } from '../components/ui.js';
@@ -142,7 +142,6 @@ export function Avatars() {
   const input = useCallback(
     (dry_run: boolean): Record<string, unknown> => {
       const base: Record<string, unknown> = { name: name.trim(), dry_run };
-      if (!dry_run) base.confirm_unpublished_price = confirmPrice;
       if (type === 'prompt') {
         base.prompt = prompt.trim();
         if (aspect !== 'auto') base.aspect_ratio = aspect;
@@ -156,7 +155,7 @@ export function Avatars() {
       base[`${key}_${sourceKind}`] = source.trim();
       return base;
     },
-    [name, type, prompt, aspect, refs, consent, consentLink, confirmPrice, sourceKind, source]
+    [name, type, prompt, aspect, refs, consent, consentLink, sourceKind, source]
   );
 
   const loadList = useCallback(async () => {
@@ -196,7 +195,12 @@ export function Avatars() {
     setError(null);
     setResult(null);
     try {
-      const r = await studio<CreateResult>(`avatars.create_${type}`, input(dry));
+      const request = input(dry);
+      const r = await studio<CreateResult>(`avatars.create_${type}`, request).catch((e: unknown) => {
+        // The engine asks for the user's approval of exactly this request; the ticked box is it.
+        if (dry || !confirmPrice || errorCode(e) !== 'price_confirmation_required') throw e;
+        return approveRefused<CreateResult>(e, request);
+      });
       setResult(r);
       if (!dry) void loadList();
     } catch (e) {
