@@ -96,3 +96,7 @@
   .ck-apps-card, .ck-apps-badge { border: 1px solid CanvasText; }
   .ck-apps-bar i { background: Highlight; }
 }
+.ck-apps-bar { display: block; width: 100%; height: 4px; border-radius: 2px; background: var(--rk-plane); overflow: hidden; }
+.ck-apps-bar > .rk-progress { position: static; height: 100%; background: transparent; border-radius: inherit; }
+.ck-apps-bar .rk-progress__fill { border-radius: 0; transition: none; }
+@media (forced-colors: active) { .ck-apps-bar .rk-progress__fill { background: Highlight; } }

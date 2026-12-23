@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Every word the views and charts show is now a label. `./labels` adds `systemLabels` (neutral English defaults), `SystemLabelsProvider` (`labels`, `locale`), `useSystemLabels` and `dateLocale`; without a provider the defaults apply. The defaults no longer name the host: `appName` is not interpolated into view copy, so a host that wants its name passes the strings that carry it.
+- The Activity, Apps, Cleanup, Drive Health, Duplicates, Storage and Chrome snapshot views take the newer host behaviour: timeline paging through `useActivityTimeline`, one duplicate review per host client, a Storage notice for a scan lost to the engine memory limit, `scanOn` and `duplicatesOn` switches, grouped network volumes, moved and trashed items dropped from the saved scan, a reviewed Cleanup confirmation that closes when its items change, 200 rows per Cleanup list, and an app update undo action.
+- Breaking: `SystemClient` requires `dropScanItem(path)` (`tauriSystemClient()` implements it as `scan_drop`). `ago` and `reclaimableNote` take optional labels. The `ESTIMATE` and `trashFreesNothing` exports are gone (`storage.estimate`, `storage.trashFreesNothing`), `upTo` takes the labels first, and `isWarning` comes from `./healthReadings` only.
+- `ScanStatus.interrupted`, `InterruptedScan`, `CleanupFinding.needs_admin` and the `"undo"` update state are typed. Views are exported as `./views/*`.
+
 ## 0.2.2
 
 - Added three presentation-neutral entries moved from Pulse's hub (`./chartGeometry`, `./healthReadings`, `./duplicateReview`): chart geometry and drive-health readings as pure functions, and a duplicate-review controller bound to the host client it was created with (retains pending operations across remounts, rejects stale Home replies, applies confirmed moves and requires a new scan after an uncertain move result). The product screens, copy and palette stay with the host.
