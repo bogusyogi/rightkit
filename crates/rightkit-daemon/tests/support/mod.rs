@@ -1,10 +1,24 @@
 //! The programs the tests start, one test target each (`tests/programs/`), so `--tests` builds them.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// The program `name`, looked up once: a build that ends meanwhile cannot change it during a test.
+pub fn program(name: &str) -> PathBuf {
+    static FOUND: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
+    let mut found = FOUND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    found
+        .entry(name.to_string())
+        .or_insert_with(|| newest(name))
+        .clone()
+}
 
 /// The newest build of the test target `name`. Cargo puts it beside this test program (`deps/`) or,
 /// where every target has a folder of its own, in `<package>/<hash>/out/`.
-pub fn program(name: &str) -> PathBuf {
+fn newest(name: &str) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let own = exe.parent().unwrap();
     let mut folders = vec![own.to_path_buf()];
