@@ -1,0 +1,57 @@
+//! Text for a terminal: safe characters and byte counts.
+
+use std::fmt::Write;
+
+/// `text` with control, bidirectional-override and line-separator characters spelled out, so it
+/// cannot move the cursor or reorder a terminal line.
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let n = c as u32;
+        if n < 0x20 || (0x7f..=0x9f).contains(&n) {
+            let _ = write!(out, "\\x{n:02x}");
+        } else if (0x202a..=0x202e).contains(&n)
+            || (0x2066..=0x2069).contains(&n)
+            || n == 0x200e
+            || n == 0x200f
+            || n == 0x2028
+            || n == 0x2029
+        {
+            let _ = write!(out, "\\u{{{n:04x}}}");
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A byte count in binary units, one decimal above 1023 B.
+pub fn bytes(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    if n < 1024 {
+        return format!("{n} B");
+    }
+    let mut value = n as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+/// A signed change in bytes, always with its sign.
+pub fn signed_bytes(n: i128) -> String {
+    let magnitude = n.unsigned_abs();
+    let clamped = u64::try_from(magnitude).unwrap_or(u64::MAX);
+    let shown = if magnitude > u128::from(u64::MAX) {
+        format!("over {}", bytes(clamped))
+    } else {
+        bytes(clamped)
+    };
+    if n < 0 {
+        format!("-{shown}")
+    } else {
+        format!("+{shown}")
+    }
+}
