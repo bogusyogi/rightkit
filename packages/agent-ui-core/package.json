@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./daemon-contract": "./scripts/daemon-contract/index.mjs",
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -323,6 +324,98 @@
       "types": "./dist/lib/types/inference.d.ts",
       "import": "./dist/lib/types/inference.js"
     },
+    "./lib/types/benchmarks-artifacts": {
+      "types": "./dist/lib/types/benchmarks-artifacts.d.ts",
+      "import": "./dist/lib/types/benchmarks-artifacts.js"
+    },
+    "./lib/types/delivery-environments-attention": {
+      "types": "./dist/lib/types/delivery-environments-attention.d.ts",
+      "import": "./dist/lib/types/delivery-environments-attention.js"
+    },
+    "./lib/types/drivers": {
+      "types": "./dist/lib/types/drivers.d.ts",
+      "import": "./dist/lib/types/drivers.js"
+    },
+    "./lib/types/execution": {
+      "types": "./dist/lib/types/execution.d.ts",
+      "import": "./dist/lib/types/execution.js"
+    },
+    "./lib/types/health-support": {
+      "types": "./dist/lib/types/health-support.d.ts",
+      "import": "./dist/lib/types/health-support.js"
+    },
+    "./lib/types/middleware-runtime": {
+      "types": "./dist/lib/types/middleware-runtime.d.ts",
+      "import": "./dist/lib/types/middleware-runtime.js"
+    },
+    "./lib/types/permissions-mcp-lsp": {
+      "types": "./dist/lib/types/permissions-mcp-lsp.d.ts",
+      "import": "./dist/lib/types/permissions-mcp-lsp.js"
+    },
+    "./lib/types/protocol-core": {
+      "types": "./dist/lib/types/protocol-core.d.ts",
+      "import": "./dist/lib/types/protocol-core.js"
+    },
+    "./lib/types/protocol-events": {
+      "types": "./dist/lib/types/protocol-events.d.ts",
+      "import": "./dist/lib/types/protocol-events.js"
+    },
+    "./lib/types/protocol-ops": {
+      "types": "./dist/lib/types/protocol-ops.d.ts",
+      "import": "./dist/lib/types/protocol-ops.js"
+    },
+    "./lib/types/protocol": {
+      "types": "./dist/lib/types/protocol.d.ts",
+      "import": "./dist/lib/types/protocol.js"
+    },
+    "./lib/types/recipes-local": {
+      "types": "./dist/lib/types/recipes-local.d.ts",
+      "import": "./dist/lib/types/recipes-local.js"
+    },
+    "./lib/types/remote-core": {
+      "types": "./dist/lib/types/remote-core.d.ts",
+      "import": "./dist/lib/types/remote-core.js"
+    },
+    "./lib/types/remote-schedules": {
+      "types": "./dist/lib/types/remote-schedules.d.ts",
+      "import": "./dist/lib/types/remote-schedules.js"
+    },
+    "./lib/types/schedules": {
+      "types": "./dist/lib/types/schedules.d.ts",
+      "import": "./dist/lib/types/schedules.js"
+    },
+    "./lib/types/sessions-tools": {
+      "types": "./dist/lib/types/sessions-tools.d.ts",
+      "import": "./dist/lib/types/sessions-tools.js"
+    },
+    "./lib/types/skills-learning": {
+      "types": "./dist/lib/types/skills-learning.d.ts",
+      "import": "./dist/lib/types/skills-learning.js"
+    },
+    "./lib/types/specs": {
+      "types": "./dist/lib/types/specs.d.ts",
+      "import": "./dist/lib/types/specs.js"
+    },
+    "./lib/types/triggers": {
+      "types": "./dist/lib/types/triggers.d.ts",
+      "import": "./dist/lib/types/triggers.js"
+    },
+    "./lib/bootProbation": {
+      "types": "./dist/lib/bootProbation.d.ts",
+      "import": "./dist/lib/bootProbation.js"
+    },
+    "./lib/logs": {
+      "types": "./dist/lib/logs.d.ts",
+      "import": "./dist/lib/logs.js"
+    },
+    "./lib/runRoles": {
+      "types": "./dist/lib/runRoles.d.ts",
+      "import": "./dist/lib/runRoles.js"
+    },
+    "./lib/sessionGroups": {
+      "types": "./dist/lib/sessionGroups.d.ts",
+      "import": "./dist/lib/sessionGroups.js"
+    },
     "./lib/types/references": {
       "types": "./dist/lib/types/references.d.ts",
       "import": "./dist/lib/types/references.js"
@@ -559,9 +652,22 @@
       "types": "./dist/lib/voice/dictation.d.ts",
       "import": "./dist/lib/voice/dictation.js"
     },
+    "./hooks/useWaitingSessionIds": {
+      "types": "./dist/hooks/useWaitingSessionIds.d.ts",
+      "import": "./dist/hooks/useWaitingSessionIds.js"
+    },
+    "./hooks/useSetupPending": {
+      "types": "./dist/hooks/useSetupPending.d.ts",
+      "import": "./dist/hooks/useSetupPending.js"
+    },
+    "./lib/worktrees/samePath": {
+      "types": "./dist/lib/worktrees/samePath.d.ts",
+      "import": "./dist/lib/worktrees/samePath.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
+    "scripts/daemon-contract",
     "dist",
     "README.md",
     "CHANGELOG.md",

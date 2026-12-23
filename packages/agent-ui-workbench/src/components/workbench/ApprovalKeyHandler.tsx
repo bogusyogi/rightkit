@@ -1,6 +1,12 @@
 import { useEffect } from "react";
+import { useEscapeOwner } from "@rightkit/react-shell/react";
 import type { PendingApproval } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
 import { registerShortcut } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
+
+function focusIsInApprovalCard(): boolean {
+  const active = document.activeElement;
+  return active instanceof Element && active.closest("[data-approval-card]") !== null;
+}
 
 export default function ApprovalKeyHandler({
   pendingApproval,
@@ -13,44 +19,34 @@ export default function ApprovalKeyHandler({
 }) {
   useEffect(() => {
     if (!pendingApproval) return;
-    // Same matching as the retired window listener: the bare key fires while typing, extra modifiers are
-    // ignored (Shift gives "Y"/"N"), and a binding another handler already claimed still fires.
-    const keys = { hidden: true, ignoreExtraModifiers: true, allowDefaultPrevented: true } as const;
+    const keys = { hidden: true, allowInInput: false, allowDefaultPrevented: false } as const;
+    const decide = (act: () => void) => (event: KeyboardEvent) => {
+      if (event.repeat || event.isComposing || !focusIsInApprovalCard()) return false;
+      act();
+      return true;
+    };
     const unregister = [
       registerShortcut({
         id: "approval.approve",
         chord: "y",
         label: "Approve",
         ...keys,
-        run: () => {
-          onApprove();
-          return true;
-        },
+        run: decide(onApprove),
       }),
       registerShortcut({
         id: "approval.deny",
         chord: "n",
         label: "Deny",
         ...keys,
-        run: () => {
-          onDeny();
-          return true;
-        },
-      }),
-      registerShortcut({
-        id: "approval.deny.esc",
-        chord: "esc",
-        label: "Deny",
-        ...keys,
-        run: () => {
-          onDeny();
-          return true;
-        },
+        run: decide(onDeny),
       }),
     ];
     return () => {
       for (const remove of unregister) remove();
     };
   }, [pendingApproval, onApprove, onDeny]);
+  useEscapeOwner(pendingApproval !== null, () => {
+    onDeny();
+  });
   return null;
 }

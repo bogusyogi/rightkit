@@ -1,88 +1,16 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Button, Dialog } from "@rightkit/react-shell/react";
-import {
-  getShortcutBindingConflicts,
-  type CustomizableShortcutAction,
-  type ShortcutActionId,
-  type ShortcutBindingConflict,
-} from "@rightkit/agent-ui-core/lib/shortcuts/schema";
-import {
-  formatShortcutForDisplay,
-  isRiskyBrowserShortcut,
-  keyToShortcutToken,
-  normalizeCombo,
-  resolveShortcutEventKey,
-  type ShortcutCombo,
-} from "@rightkit/agent-ui-core/lib/shortcuts/bindings";
+import { getShortcutBindingConflicts, type CustomizableShortcutAction, type ShortcutActionId } from "@rightkit/agent-ui-core/lib/shortcuts/schema";
+import { formatShortcutForDisplay, isRiskyBrowserShortcut, normalizeCombo, type ShortcutCombo } from "@rightkit/agent-ui-core/lib/shortcuts/bindings";
 import { rightKitShortcuts } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
-
-const MODIFIER_KEYS = new Set(["shift", "control", "alt", "meta"]);
-const MAX_SHORTCUT_KEY_COUNT = 3;
-const SECOND_CHORD_TIMEOUT_MS = 3000;
-
-type RecordingKeyboardEvent = {
-  altKey: boolean;
-  code: string;
-  ctrlKey: boolean;
-  isComposing: boolean;
-  key: string;
-  metaKey: boolean;
-  repeat: boolean;
-  shiftKey: boolean;
-};
-
-export type ShortcutRecordingState = {
-  chords: ShortcutCombo[];
-  livePreview: ShortcutCombo | null;
-  settled: boolean;
-};
+import { MODIFIER_KEYS, MAX_SHORTCUT_KEY_COUNT, SECOND_CHORD_TIMEOUT_MS, type ShortcutRecordingState, getPhysicalKeyCount, isCustomizableConflict, settleShortcutRecordingState, updateShortcutRecordingState } from "./shortcutRecording.js";
+export { type ShortcutRecordingState, settleShortcutRecordingState, updateShortcutRecordingState } from "./shortcutRecording.js";
 
 interface ShortcutRecordingDialogProps {
   action: CustomizableShortcutAction | null;
   overrides: Record<string, string>;
   onSave: (actionId: ShortcutActionId, combo: ShortcutCombo, replaceActionId?: ShortcutActionId) => void;
   onOpenChange: (open: boolean) => void;
-}
-
-function getPhysicalKeyCount(
-  event: Pick<RecordingKeyboardEvent, "altKey" | "ctrlKey" | "key" | "metaKey" | "shiftKey">,
-  includeEventKey = false,
-): number {
-  const keys = new Set<string>();
-  if (event.altKey) keys.add("alt");
-  if (event.ctrlKey) keys.add("control");
-  if (event.metaKey) keys.add("meta");
-  if (event.shiftKey) keys.add("shift");
-  if (includeEventKey) keys.add(event.key.toLowerCase());
-  return keys.size;
-}
-
-function isCustomizableConflict(
-  conflict: ShortcutBindingConflict,
-): conflict is ShortcutBindingConflict & { action: CustomizableShortcutAction } {
-  return conflict.action.customizable;
-}
-
-function getModifierPreview(event: RecordingKeyboardEvent): ShortcutCombo | null {
-  if (getPhysicalKeyCount(event) > MAX_SHORTCUT_KEY_COUNT) return null;
-  const parts: string[] = [];
-  if (event.metaKey || event.ctrlKey) parts.push("mod");
-  if (event.shiftKey) parts.push("shift");
-  if (event.altKey) parts.push("alt");
-  return parts.length > 0 ? normalizeCombo(parts.join("+")) : null;
-}
-
-function keyboardEventToCombo(event: RecordingKeyboardEvent): ShortcutCombo | null {
-  if (MODIFIER_KEYS.has(event.key.toLowerCase())) return null;
-  if (getPhysicalKeyCount(event, true) > MAX_SHORTCUT_KEY_COUNT) return null;
-  const key = keyToShortcutToken(resolveShortcutEventKey(event));
-  if (!key) return null;
-  const parts: string[] = [];
-  if (event.metaKey || event.ctrlKey) parts.push("mod");
-  if (event.shiftKey) parts.push("shift");
-  if (event.altKey) parts.push("alt");
-  parts.push(key);
-  return normalizeCombo(parts.join("+"));
 }
 
 function modifierKeyUpToCombo(event: ReactKeyboardEvent<HTMLDivElement>): ShortcutCombo | null {
@@ -94,27 +22,6 @@ function modifierKeyUpToCombo(event: ReactKeyboardEvent<HTMLDivElement>): Shortc
   if (event.shiftKey || key === "shift") parts.push("shift");
   if (event.altKey || key === "alt") parts.push("alt");
   return parts.length > 0 ? normalizeCombo(parts.join("+")) : null;
-}
-
-export function settleShortcutRecordingState(state: ShortcutRecordingState): ShortcutRecordingState {
-  return state.chords.length > 0 ? { ...state, livePreview: null, settled: true } : state;
-}
-
-export function updateShortcutRecordingState(
-  state: ShortcutRecordingState,
-  event: RecordingKeyboardEvent,
-  phase: "keydown" | "keyup",
-): ShortcutRecordingState {
-  if (event.repeat || event.isComposing) return state;
-  if (phase === "keyup") return { ...state, livePreview: getModifierPreview(event) };
-  if (event.key === "Backspace") return { chords: state.chords.slice(0, -1), livePreview: null, settled: false };
-  const chord = keyboardEventToCombo(event);
-  if (chord) {
-    if (state.settled) return { chords: [chord], livePreview: null, settled: false };
-    const chords = state.chords.length < 2 ? [...state.chords, chord] : state.chords;
-    return { chords, livePreview: null, settled: chords.length === 2 };
-  }
-  return { ...state, livePreview: getModifierPreview(event) };
 }
 
 export default function ShortcutRecordingDialog({ action, overrides, onSave, onOpenChange }: ShortcutRecordingDialogProps) {

@@ -1,0 +1,14 @@
+{
+  "package": "@rightkit/agent-rpc-client",
+  "capabilities": [
+    {
+      "capability": "agent-rpc-client",
+      "summary": "Node and Python clients for an agent binary's JSON-RPC stdio mode; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isTauriHost,
   searchWorkspaceMentions,
@@ -85,8 +85,10 @@ export function useComposerCompletions(options: UseComposerCompletionsOptions) {
   const triggerKey = `${state.mode}:${state.anchor.start}:${state.query}`;
   const dismissed = dismissedKey === triggerKey;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new completion trigger resets active option.
+  const resetKeyRef = useRef(triggerKey);
   useEffect(() => {
+    if (resetKeyRef.current === triggerKey) return;
+    resetKeyRef.current = triggerKey;
     setSelectedIndex(0);
   }, [triggerKey]);
 

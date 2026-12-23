@@ -13,6 +13,8 @@
 
 mod capture;
 mod cues;
+#[cfg(feature = "dictation")]
+pub mod dictation;
 mod host;
 mod preflight;
 mod protocol;

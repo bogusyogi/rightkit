@@ -71,7 +71,7 @@ export type RuntimeTab =
   | "automations"
   | "inbox";
 
-export type RuntimePaneProps = {
+export type RuntimePaneProps<Tab extends RuntimeTab = RuntimeTab> = {
   artifacts: ArtifactRow[];
   learning: LearningProposal[];
   benchmarks: BenchmarkReport[];
@@ -151,8 +151,8 @@ export type RuntimePaneProps = {
   webhookTriggerLoading: boolean;
   webhookTriggerError: string | null;
   webhookTriggerDraft: WebhookTriggerDraft;
-  runtimeTab: RuntimeTab;
-  onRuntimeTab: (tab: RuntimeTab) => void;
+  runtimeTab: Tab;
+  onRuntimeTab: (tab: Tab) => void;
   learningActionPending: string | null;
   onLearningDecision: (id: string, decision: "approve" | "reject") => void;
   harnessRadarPromotionPending: string | null;

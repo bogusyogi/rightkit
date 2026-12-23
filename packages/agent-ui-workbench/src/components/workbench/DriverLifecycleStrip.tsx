@@ -1,15 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
+import { useMemo } from "react";
 
-import { getDriverStatus } from "@rightkit/agent-ui-core/lib/daemon";
 import {
-  describeDriverRecovery,
-  describeDriverStatusError,
-  didResumeFromSnapshot,
-  isReconnectingBinding,
-  type DriverPollSnapshot,
   type DriverRecoveryReason,
 } from "@rightkit/agent-ui-core/lib/daemon/drivers";
+import { useDriverLifecycle } from "./useDriverLifecycle.js";
 import type {
   DaemonConfig,
   DriverBindingStatus,
@@ -17,8 +11,6 @@ import type {
   ExternalDriverKind,
 } from "@rightkit/agent-ui-core/lib/types";
 import { hostAppName } from "../../appName.js";
-
-const POLL_MS = 2_000;
 
 type Tone = "ready" | "active" | "attention" | "failed" | "idle";
 
@@ -157,10 +149,6 @@ function recoveryDetail(
   }
 }
 
-function activeBinding(drivers: DriverBindingStatus[], driverKind: ExternalDriverKind) {
-  return drivers.find((driver) => driver.driverKind === driverKind) ?? null;
-}
-
 export default function DriverLifecycleStrip({
   config,
   sessionId,
@@ -172,76 +160,16 @@ export default function DriverLifecycleStrip({
   driverKind: ExternalDriverKind;
   onManage: () => void;
 }) {
-  const [binding, setBinding] = useState<DriverBindingStatus | null>(null);
-  const [aggregateLifecycle, setAggregateLifecycle] = useState<
-    "ready" | "authentication_required" | "not_resumed" | null
-  >(null);
-  const [error, setError] = useState<string | null>(null);
-  const [errorStatus, setErrorStatus] = useState<number | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [justResumed, setJustResumed] = useState(false);
-  const previousSnapshotRef = useRef<DriverPollSnapshot | null>(null);
-
-  const refresh = useCallback(async () => {
-    if (!config) {
-      setError("Daemon not connected.");
-      setErrorStatus(null);
-      return;
-    }
-    setRefreshing(true);
-    try {
-      const next = await getDriverStatus(config, sessionId);
-      const nextBinding = activeBinding(next.drivers, driverKind);
-      const snapshot: DriverPollSnapshot | null = nextBinding
-        ? { lifecycle: nextBinding.lifecycle, vendorSessionId: nextBinding.vendorSessionId }
-        : null;
-      setJustResumed(didResumeFromSnapshot(previousSnapshotRef.current, snapshot));
-      previousSnapshotRef.current = snapshot;
-      setBinding(nextBinding);
-      setAggregateLifecycle(
-        next.lifecycle === "authentication_required" || next.lifecycle === "not_resumed"
-          ? next.lifecycle
-          : "ready",
-      );
-      setError(null);
-      setErrorStatus(null);
-    } catch (cause) {
-      // Never surface the raw wire-protocol error (operationId + HTTP
-      // status) here — describeDriverStatusError translates it into a calm,
-      // human message and passes through any genuine diagnostic untouched.
-      const described = describeDriverStatusError(cause);
-      setError(described.message);
-      setErrorStatus(described.status);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [config, driverKind, sessionId]);
-
-  useEffect(() => {
-    setBinding(null);
-    setAggregateLifecycle(null);
-    setError(null);
-    setErrorStatus(null);
-    setJustResumed(false);
-    previousSnapshotRef.current = null;
-    void refresh();
-    return setVisibleInterval(() => void refresh(), POLL_MS);
-  }, [refresh]);
-
-  const recoveryReason = describeDriverRecovery(binding, error ? errorStatus : null);
-  const reconnecting = !recoveryReason && !error && isReconnectingBinding(binding);
-  const resumed = !recoveryReason && !error && !reconnecting && justResumed;
-
-  const lifecycle = error
-    ? "status_unavailable"
-    : (binding?.lifecycle ??
-      // A binding always reports its own lifecycle, so the daemon's
-      // session-level "not_resumed" could only ever surface when there was no
-      // binding — i.e. nothing to resume. Telling the user to "reconnect the
-      // driver" in that state pointed at a control that could not help them.
-      (aggregateLifecycle === "authentication_required"
-        ? "authentication_required"
-        : "not_started"));
+  const {
+    binding,
+    error,
+    refreshing,
+    refresh,
+    recoveryReason,
+    reconnecting,
+    resumed,
+    lifecycle,
+  } = useDriverLifecycle({ config, sessionId, driverKind });
 
   let label: string;
   let tone: Tone;

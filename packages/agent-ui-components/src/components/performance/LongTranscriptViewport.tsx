@@ -25,24 +25,14 @@ export interface LongTranscriptViewportProps {
   pendingQuestion: PendingTranscriptQuestion | null;
   density: TranscriptDensity;
   renderGroup: (group: TranscriptGroup, index: number) => ReactNode;
-  /**
-   * Pass the existing transcript scroller when this viewport is mounted inside
-   * a larger transcript surface. With no ref, this component owns scrolling.
-   */
   scrollContainerRef?: RefObject<HTMLElement | null>;
   className?: string;
   rowEstimate?: number;
+  rowGap?: { px: number; className: string };
 }
 
 type ViewportState = { height: number; scrollTop: number };
 
-/**
- * Measured, overscanned transcript rows for long sessions. This is a renderer
- * projection only: all groups arrive as immutable props, and row measurement
- * uses browser layout rather than asking the daemon or workspace for data.
- * The short path remains ordinary document flow, preserving native selection
- * and the existing transcript layout for ordinary conversations.
- */
 export function LongTranscriptViewport({
   messages,
   pendingQuestion,
@@ -51,10 +41,10 @@ export function LongTranscriptViewport({
   scrollContainerRef,
   className,
   rowEstimate = TRANSCRIPT_ROW_ESTIMATE_PX,
+  rowGap = { px: 8, className: "gap-2" },
 }: LongTranscriptViewportProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const groupsCache = useRef(createTranscriptRenderCache());
-  const measuredSizes = useRef(new Map<string, number>());
   const observedRows = useRef(new Map<string, ResizeObserver>());
   const groups = projectTranscriptGroups(groupsCache.current, {
     messages,
@@ -62,7 +52,7 @@ export function LongTranscriptViewport({
     density,
   });
   const [viewport, setViewport] = useState<ViewportState>({ height: 600, scrollTop: 0 });
-  const [measurementVersion, setMeasurementVersion] = useState(0);
+  const [measuredSizes, setMeasuredSizes] = useState(() => new Map<string, number>());
   const isLong = groups.length > LONG_TRANSCRIPT_THRESHOLD;
   const rowKeys = useMemo(
     () => groups.map((group, index) => transcriptGroupKey(group, index)),
@@ -71,10 +61,13 @@ export function LongTranscriptViewport({
 
   useEffect(() => {
     const validKeys = new Set(rowKeys);
-    for (const key of measuredSizes.current.keys()) {
-      if (!validKeys.has(key)) measuredSizes.current.delete(key);
-    }
-    setMeasurementVersion((version) => version + 1);
+    setMeasuredSizes((previous) => {
+      const next = new Map<string, number>();
+      for (const [key, size] of previous) {
+        if (validKeys.has(key)) next.set(key, size);
+      }
+      return next;
+    });
   }, [rowKeys]);
 
   const updateViewport = useCallback(() => {
@@ -119,9 +112,11 @@ export function LongTranscriptViewport({
     }
     const updateMeasurement = () => {
       const height = element.getBoundingClientRect().height || element.offsetHeight;
-      if (height > 0 && measuredSizes.current.get(key) !== height) {
-        measuredSizes.current.set(key, height);
-        setMeasurementVersion((version) => version + 1);
+      if (height > 0) {
+        setMeasuredSizes((previous) => {
+          if (previous.get(key) === height) return previous;
+          return new Map(previous).set(key, height);
+        });
       }
     };
     updateMeasurement();
@@ -132,22 +127,21 @@ export function LongTranscriptViewport({
     observedRows.current.set(key, observer);
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: measurementVersion invalidates ref-backed row sizes.
   const layout = useMemo(() => {
     const sizes = new Map<number, number>();
     rowKeys.forEach((key, index) => {
-      const measured = measuredSizes.current.get(key);
+      const measured = measuredSizes.get(key);
       if (measured !== undefined) sizes.set(index, measured);
     });
-    const gap = density === "summary" ? 4 : density === "verbose" ? 16 : 8;
+    const gap = density === "summary" ? 4 : density === "verbose" ? 16 : rowGap.px;
     return layoutTranscriptRows(groups.length, sizes, rowEstimate, gap);
-  }, [density, groups.length, measurementVersion, rowEstimate, rowKeys]);
+  }, [density, groups.length, measuredSizes, rowEstimate, rowGap.px, rowKeys]);
 
   if (!isLong) {
     return (
       <div
         ref={rootRef}
-        className={`flex w-full flex-col ${densityGap(density)} ${className ?? ""}`.trim()}
+        className={`flex w-full flex-col ${densityGap(density, rowGap.className)} ${className ?? ""}`.trim()}
         data-transcript-render-mode="static"
       >
         {groups.map((group, index) => (
@@ -213,8 +207,8 @@ function transcriptGroupKey(group: TranscriptGroup, _index: number): string {
   return `${group.kind}:${group.id}`;
 }
 
-function densityGap(density: TranscriptDensity): string {
-  return density === "summary" ? "gap-1" : density === "verbose" ? "gap-4" : "gap-2";
+function densityGap(density: TranscriptDensity, comfortable: string): string {
+  return density === "summary" ? "gap-1" : density === "verbose" ? "gap-4" : comfortable;
 }
 
 export default LongTranscriptViewport;
