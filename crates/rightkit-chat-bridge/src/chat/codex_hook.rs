@@ -861,6 +861,27 @@ pub fn kept_body(session: &str, id: &str) -> Option<String> {
         .find_map(|root| kept_body_in(&root.join(session).join("claimed"), id))
 }
 
+/// Whether any hook inbox of chat `session` under the chat folder `chat` (Codex, Claude or a
+/// `hook-inbox` harness) holds message `id`: waiting, claimed or handed to the chat.
+pub(super) fn holds(chat: &Path, session: &str, id: &str) -> bool {
+    if !safe_component(session) || !safe_component(id) {
+        return false;
+    }
+    [chat.join("codex-inbox"), chat.join("claude-inbox")]
+        .into_iter()
+        .chain(
+            std::fs::read_dir(chat.join("hook-inbox"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|harness| harness.path()),
+        )
+        .any(|root| {
+            let dir = root.join(session);
+            dir.join(format!("{id}.txt")).exists() || handed_to_chat(&dir.join("claimed"), id, true)
+        })
+}
+
 /// `kept_body` for one `claimed` folder: the newest `.sent` or `.claimed` file of `id`.
 fn kept_body_in(claimed: &Path, id: &str) -> Option<String> {
     let (_, path) = std::fs::read_dir(claimed)
