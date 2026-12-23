@@ -131,3 +131,21 @@ export function relativeTime(iso: string, labels: RelativeTimeLabels, now = Date
   if (hours < 24) return labels.hours(hours);
   return labels.days(Math.floor(hours / 24));
 }
+
+export function hasPinTag(session: SessionRow): boolean {
+  const tags = session.tags ?? [];
+  const title = session.title.toLowerCase();
+  return tags.includes("pinned") || tags.includes("pin") || title.startsWith("📌") || title.startsWith("[pin]");
+}
+
+/** A model id without its provider prefix. */
+export function shortModel(model: string): string {
+  return model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model;
+}
+
+/** Enter and Space select a focused row. */
+export function selectRowOnKey(event: { key: string; preventDefault: () => void }, select: () => void): void {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  select();
+}

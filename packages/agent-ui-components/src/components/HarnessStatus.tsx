@@ -9,7 +9,8 @@
  * which provider id is "current" (typically the root conductor of
  * the selected session).
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
+import { attestationAge, useHarnessStatus } from "../hooks/useHarnessStatus.js";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import {
   CLI_PROVIDER_IDS,
@@ -17,7 +18,6 @@ import {
   getProviderDisplay,
   renderHarnessAttestation,
   shortDigest,
-  type CliHarnessAttestationRowWire,
   type CliProviderId,
 } from "@rightkit/agent-ui-core/lib/cliProviders";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
@@ -25,7 +25,6 @@ import {
   getCliProviderAttestation,
   listCliProviders,
   mutateCliProvider,
-  type DaemonCliProvider,
 } from "@rightkit/agent-ui-core/lib/daemon/cli-providers";
 import { hostAppName } from "../appName.js";
 
@@ -47,61 +46,26 @@ function isolationLabelFor(mode: string): string {
   return mode;
 }
 
+const verifyHarness = (config: DaemonConfig, providerId: CliProviderId) =>
+  mutateCliProvider(config, providerId, "verify-harness");
+
 export default function HarnessStatus({
   providerId,
   config,
   onRefresh,
   staleAfterSeconds = 24 * 60 * 60,
 }: HarnessStatusProps) {
-  const [rows, setRows] = useState<CliHarnessAttestationRowWire[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [provider, setProvider] = useState<DaemonCliProvider | null>(null);
-
   const target = providerId ?? CLI_PROVIDER_IDS[0];
-  const refresh = useCallback(async () => {
-    if (!config) return;
-    setLoading(true);
-    try {
-      const snapshot = await listCliProviders(config);
-      const current = snapshot.providers.find((item) => item.providerId === target) ?? null;
-      setProvider(current);
-      const attestation = current?.harness.attestationId
-        ? await getCliProviderAttestation(config, target)
-        : null;
-      setRows(attestation ? [{ attestationId: attestation.id, ...attestation }] : []);
-      setError(null);
-    } catch (err) {
-      setRows([]);
-      setError(err instanceof Error ? err.message : "unavailable");
-    } finally {
-      setLoading(false);
-    }
-    onRefresh?.();
-  }, [config, onRefresh, target]);
-
-  const verify = async () => {
-    if (!config) return;
-    setLoading(true);
-    try {
-      const snapshot = await mutateCliProvider(config, target, "verify-harness");
-      setProvider(snapshot.providers.find((item) => item.providerId === target) ?? null);
-      const current = snapshot.providers.find((item) => item.providerId === target) ?? null;
-      const attestation = current?.harness.attestationId
-        ? await getCliProviderAttestation(config, target)
-        : null;
-      setRows(attestation ? [{ attestationId: attestation.id, ...attestation }] : []);
-      setError(null);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Harness verification failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const { rows, error, loading, provider, refresh, verify } = useHarnessStatus({
+    target,
+    config,
+    onRefresh,
+    listProviders: listCliProviders,
+    getAttestation: getCliProviderAttestation,
+    verifyHarness,
+    loadFailedMessage: "unavailable",
+    verifyFailedMessage: "Harness verification failed",
+  });
 
   const row = useMemo(() => rows.find((r) => r.providerId === target) ?? null, [rows, target]);
   const display = getProviderDisplay(target);
@@ -109,9 +73,8 @@ export default function HarnessStatus({
 
   // Age derived from verifiedAt. The `attestation` is content-
   // addressed; the displayed age is purely diagnostic.
-  const ageMs = rendered ? Date.now() - Date.parse(rendered.attestation.verifiedAt) : null;
+  const { ageMs, isStale } = attestationAge(rendered?.attestation.verifiedAt ?? null, staleAfterSeconds);
   const ageLabel = ageMs !== null ? formatAgeLabel(ageMs) : null;
-  const isStale = ageMs !== null && ageMs > staleAfterSeconds * 1000;
 
   return (
     <section

@@ -2,6 +2,9 @@
 
 ## 0.1.3
 - New entry points `hooks/composer/useComposerSelection`, `useComposerMenus`, `useComposerPicking` and `useComposerSubmit`. `ComposerIsland` uses them and the shared attachment, template and elapsed-time code; only image files now join the byte attachments, every picked file still gets a reference.
+- `ConnectionSwitcher`, `HarnessStatus` and `BackgroundTasksPanel` use the hooks of the same name instead of private copies.
+- New: `components/useSessionListRows` (virtualised row placement and what a session row says). `components/sessionRowState` gains `hasPinTag`, `shortModel` and `selectRowOnKey`.
+- New: `lib/shellLayout` and `hooks/app/useShellShortcuts`, `useSessionDialogs`, `useShellPanels`, `useWaitingFilter`, `useShellAccounts`, `useFrameState` (the desk shell's rules and state). `useDockSurfaces` gains `toggleRail` and `foldRail`.
 
 - The skill list, governance, draft review and detail panels take more derivations from `@rightkit/agent-ui-settings`; `SkillEffectsText` is now `skillEffectsText` there.
 

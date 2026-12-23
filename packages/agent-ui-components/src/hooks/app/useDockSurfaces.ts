@@ -124,6 +124,14 @@ export function useDockSurfaces(currentProjectId: string) {
       return rest;
     });
   }, [currentProjectId, showRightPanel]);
+  const foldRail = () =>
+    setRailChoice((choice) => ({ ...choice, [currentProjectId]: "folded" }));
+  /** The header's rail button: an open rail folds; otherwise the right panel makes way for it. */
+  const toggleRail = () => {
+    const open = railOpen && !showRightPanel;
+    if (showRightPanel) closeRightPanel();
+    setRailChoice((choice) => ({ ...choice, [currentProjectId]: open ? "folded" : "open" }));
+  };
   return {
     projectLayout,
     maximizedPane,
@@ -142,5 +150,7 @@ export function useDockSurfaces(currentProjectId: string) {
     toggleUtilityPanel,
     railOpen,
     setRailChoice,
+    foldRail,
+    toggleRail,
   };
 }
