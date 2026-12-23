@@ -222,7 +222,7 @@ pub fn enrol(computer: &str, device: &str, public_hex: &str) -> Result<(), Strin
         .ok_or("the key is not a P-256 public key")?;
     let id = key_id(&public);
     let mut file = load().unwrap_or_else(|| json!({}));
-    let mut keys: Vec<Value> = file
+    let keys: Vec<Value> = file
         .get("keys")
         .and_then(Value::as_array)
         .cloned()
