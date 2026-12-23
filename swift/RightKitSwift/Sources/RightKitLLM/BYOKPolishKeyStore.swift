@@ -8,7 +8,8 @@ public struct BYOKPolishKeyStore {
         /// Nil only when no key is stored; throws when one may be there but cannot be read.
         public let read: (String) throws -> String?
         public let write: (String, String) throws -> Void
-        public let removeEverywhere: (String) -> Void
+        /// Throws when the key may still be stored or be brought back.
+        public let removeEverywhere: (String) throws -> Void
         public let hasCompletedMigration: () -> Bool
         /// False when the old key could not be read or moved, so it is tried again at the next launch.
         public let migrateLegacyItem: (_ service: String, _ provider: String) -> Bool
@@ -17,7 +18,7 @@ public struct BYOKPolishKeyStore {
         public init(
             read: @escaping (String) throws -> String?,
             write: @escaping (_ key: String, _ provider: String) throws -> Void,
-            removeEverywhere: @escaping (String) -> Void,
+            removeEverywhere: @escaping (String) throws -> Void,
             hasCompletedMigration: @escaping () -> Bool,
             migrateLegacyItem: @escaping (_ service: String, _ provider: String) -> Bool,
             markMigrationComplete: @escaping () -> Void
@@ -76,15 +77,15 @@ public struct BYOKPolishKeyStore {
         do { return try credentials.read(provider)?.isEmpty == false ? .saved : .missing } catch { return .unreadable }
     }
     public func save(_ key: String, for provider: String) throws {
-        guard !key.isEmpty else { deleteKey(for: provider); return }
+        guard !key.isEmpty else { try deleteKey(for: provider); return }
         try credentials.write(key, provider)
     }
     /// Only explicit user deletion calls this; disabling sync must never use it.
     /// It also withdraws the provider's cloud permission, so a key added later asks again.
-    public func deleteKey(for provider: String) {
+    public func deleteKey(for provider: String) throws {
         revokeCloudConsent(for: provider)
         if !credentials.hasCompletedMigration() { defaults.set(true, forKey: migratedKey(provider)) }
-        credentials.removeEverywhere(provider)
+        try credentials.removeEverywhere(provider)
     }
 
     public func hasCloudConsent(for provider: String) -> Bool {

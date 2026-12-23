@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed (bogusyogi/heardright#349): an old key waiting to be moved could bring back a key the user had deleted on another device. With sync on, a delete first writes a synced record of the deletion, holding no secret; a waiting move then removes the old item. Saving a key drops the record. Changed: `SyncedCredentialReconciler.removeEverywhere` and `BYOKPolishKeyStore.deleteKey(for:)` throw, `BYOKPolishSettings.Outcome` has `clearFailed`, `migrateLegacyValue` takes `deleteLegacy`. Written, not compiled.
 - Fixed: a Keychain read that failed looked like no saved key. Added `SyncedCredentialReconciler.readResult`, `BYOKPolishKeyStore.keyState(for:)` and `BYOKPolishSettings.unreadableProviders`; the `read` handle may throw.
 - Fixed: an old provider key that could not be moved was marked done and never tried again. `migrateLegacyValue` and `migrateLegacyItem` now say whether the move is settled, `BYOKPolishKeyStore` marks each provider, and a key the user deleted meanwhile does not come back. A current key that cannot be read is no longer replaced by the old one. Changed: `migrateLegacyValue` takes results, and the `migrateLegacyItem` handle returns `Bool`.
 - RightKitAppleCredentials, moved from a host app: `SyncedCredentialReconciler.save`, `removeEverywhere`, outcomes keyed by host account values, and `CredentialMigrationMarker`. Written, not compiled. Additive.
