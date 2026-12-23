@@ -64,7 +64,7 @@ try {
     assert.deepEqual(await send(signup), [429, { error: 'rate_limited' }]);
     assert.deepEqual(await send(undefined, env, 'GET'), [405, { error: 'method_not_allowed' }]);
     const hash = await hashIp(ip);
-    assert.deepEqual([...env.RATELIMIT.map.keys()], [`rl:${hash}`]);
+    assert.deepEqual([...env.RATELIMIT.map.keys()], [`rate:waitlist:${createHash('sha256').update(hash).digest('hex')}`]);
     const record = JSON.parse(env.WAITLIST.map.get('user@example.com'));
     assert.equal(record.ip_hash, hash);
     assert.equal(record.tool, 'brows');
