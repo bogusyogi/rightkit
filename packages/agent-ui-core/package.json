@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./daemon-contract": "./scripts/daemon-contract/index.mjs",
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -666,6 +667,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "scripts/daemon-contract",
     "dist",
     "README.md",
     "CHANGELOG.md",

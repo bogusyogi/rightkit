@@ -6,6 +6,7 @@
 //   rightkit-lint rules
 //   rightkit-lint comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>]
 //   rightkit-lint docs <check|report> [--update] [--root <dir>]
+//   rightkit-lint duplicates [--root <dir>] [--workspace <dir>] [--crate-prefix <p>] [--transitive]
 //   rightkit-lint admission [--root <dir>] [--json]
 //
 // admission checks every crate and npm package against its rightkit-ownership.json, the one admission
@@ -16,13 +17,15 @@
 // and does not refuse; at --tier release everything refuses: an app that is not
 // clean does not qualify or release.
 
+import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { CliError, usageError } from "../lib/cli-error.mjs";
 import { runComments } from "../lib/comments.mjs";
 import { runDocs } from "../lib/docs.mjs";
 
 const USAGE =
-  "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>] | admission [--root <dir>] [--json]";
+  "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>] | admission [--root <dir>] [--json] | duplicates [--root <dir>] [--workspace <dir>] [--crate-prefix <p>] [--transitive]";
 
 function parseSub(argv) {
   const [command, ...rest] = argv;
@@ -97,8 +100,17 @@ async function runAdmission(argv) {
   return result.findings.length ? 1 : 0;
 }
 
+function runDuplicates(argv) {
+  const script = fileURLToPath(new URL("../lib/duplicate-sweep.py", import.meta.url));
+  const python = process.platform === "win32" ? "python" : "python3";
+  const result = spawnSync(python, [script, ...argv], { stdio: "inherit" });
+  if (result.error) throw new Error(`cannot run ${python}: ${result.error.message}`);
+  return result.status ?? 2;
+}
+
 async function main() {
   const argv = process.argv.slice(2);
+  if (argv[0] === "duplicates") return runDuplicates(argv.slice(1));
   if (argv[0] === "comments" || argv[0] === "docs") return runSub(argv[0], argv.slice(1));
   if (argv[0] === "admission") return runAdmission(argv.slice(1));
   const options = parse(argv);
