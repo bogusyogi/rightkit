@@ -41,7 +41,7 @@ fn every_schema_declares_examples_and_they_validate() {
     for contract in Contract::ALL {
         if contract == Contract::ChannelMemory {
             // Its schema carries no `examples`; its fixtures under
-            // contracts/fixtures/channel-memory cover validation (tests/fixtures.rs).
+            // contracts/fixtures/channel-memory cover validation (qa/go/programs/contracts).
             continue;
         }
         let schema: Value = serde_json::from_str(contract.schema_source()).expect("schema is JSON");
