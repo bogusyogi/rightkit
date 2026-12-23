@@ -128,10 +128,10 @@ impl Records {
         };
         if let Some(file) = record.files.get_mut(index) {
             file.delivered = Some(how.to_string());
-            if let (Some(want), Some(sent)) = (&file.hash, sent) {
-                if want != sent {
-                    file.hash = None;
-                }
+            if let (Some(want), Some(sent)) = (&file.hash, sent)
+                && want != sent
+            {
+                file.hash = None;
             }
         }
         self.write(&record);

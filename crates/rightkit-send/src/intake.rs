@@ -4,7 +4,6 @@
 //! needs nothing of its own.
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,7 +12,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::inbound::{InboundSession, LegacySenders, Receipt, Receipts, Sessions, claim};
-use crate::manifest_store::{Kept, ListRefusal, ManifestStore};
+use crate::manifest_store::{Announce, Kept, ListRefusal, ManifestStore};
 use crate::proto::{reserve_unique, sanitize_relative};
 use crate::transport::{
     FILES_MAX, ManifestEntry, NameProblem, SMALL_MAX, SmallOf, split_name, strict_relative,
@@ -163,7 +162,17 @@ where
                 .manifests()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .announced(&peer, &id, parts, count, bytes, bare_allowed, u64::MAX);
+                .announced(
+                    &peer,
+                    Announce {
+                        id: &id,
+                        parts,
+                        count,
+                        bytes,
+                    },
+                    bare_allowed,
+                    u64::MAX,
+                );
             let manifest = match listed {
                 Ok(Some(all)) => {
                     host.legacy().clear(&peer);
@@ -189,12 +198,12 @@ where
                     .collect(),
                 None => names.iter().take(8).map(|n| (n.clone(), 0)).collect(),
             };
-            if let Some(tag) = &tag {
-                if let Err(reason) = host.check_tag(tag, count, bytes, manifest.as_deref()) {
-                    forget(&id);
-                    host.tag_refused(reason, false);
-                    return Screened::Dropped(reason);
-                }
+            if let Some(tag) = &tag
+                && let Err(reason) = host.check_tag(tag, count, bytes, manifest.as_deref())
+            {
+                forget(&id);
+                host.tag_refused(reason, false);
+                return Screened::Dropped(reason);
             }
             let auto = tag.is_some() && host.auto_eligible();
             let verdict = if auto {
@@ -315,7 +324,7 @@ pub enum SinkRefusal {
 }
 
 pub enum Begun<H: FileHost> {
-    Sink(FileSink<H>),
+    Sink(Box<FileSink<H>>),
     AlreadyCommitted,
 }
 
@@ -396,7 +405,7 @@ pub fn begin<H: FileHost>(
         host.discard(&final_path);
         BeginRefusal::Save(e.to_string())
     })?;
-    Ok(Begun::Sink(FileSink {
+    Ok(Begun::Sink(Box::new(FileSink {
         host,
         writer: Some(writer),
         final_path,
@@ -410,7 +419,7 @@ pub fn begin<H: FileHost>(
         last: Instant::now() - Duration::from_secs(1),
         done: 0,
         reported: 0,
-    }))
+    })))
 }
 
 /// One open file of an accepted batch.

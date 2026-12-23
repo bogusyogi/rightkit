@@ -219,7 +219,7 @@ pub enum Prompt {
     Sending {
         peer: Device,
         summary: Summary,
-        transfer: Option<Transfer>,
+        transfer: Option<Box<Transfer>>,
     },
 }
 
@@ -952,7 +952,7 @@ impl<H: Host> Model<H> {
         Prompt::Sending {
             peer: peer.clone(),
             summary: self.send_summary.clone(),
-            transfer: transfer.cloned(),
+            transfer: transfer.cloned().map(Box::new),
         }
     }
 
