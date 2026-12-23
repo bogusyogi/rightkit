@@ -32,6 +32,7 @@ let package = Package(
         .library(name: "RightKitCredentialProvider", targets: ["RightKitCredentialProvider"]),
         .library(name: "RightKitVaultProvider", targets: ["RightKitVaultProvider"]),
         .library(name: "RightKitVaultProviderFFI", targets: ["RightKitVaultProviderFFI"]),
+        .library(name: "RightKitMeshLink", targets: ["RightKitMeshLink"]),
         .library(name: "RightKitOverlay", targets: ["RightKitOverlay"]),
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
@@ -146,6 +147,10 @@ let package = Package(
         // symbols are unresolved, so this is a product of its own and no test target depends on it.
         .target(name: "CRightKitVaultProviderFFI", path: "swift/RightKitSwift/Sources/CRightKitVaultProviderFFI"),
         .target(name: "RightKitVaultProviderFFI", dependencies: ["CRightKitVaultProviderFFI", "RightKitVaultProvider"], path: "swift/RightKitSwift/Sources/RightKitVaultProviderFFI", swiftSettings: [.swiftLanguageMode(.v5)]),
+        // The Swift side of crate rightkit-mesh-ffi (a phone's side of the device mesh). A host links that crate's static
+        // library, so this is a product of its own and no test target depends on it.
+        .target(name: "CRightKitMeshFFI", path: "swift/RightKitSwift/Sources/CRightKitMeshFFI"),
+        .target(name: "RightKitMeshLink", dependencies: ["CRightKitMeshFFI", "RightKitCredentials"], path: "swift/RightKitSwift/Sources/RightKitMeshLink", linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("Security")]),
         .testTarget(name: "RightKitVaultProviderTests", dependencies: ["RightKitVaultProvider"], path: "swift/RightKitSwift/Tests/RightKitVaultProviderTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"], path: "swift/RightKitSwift/Tests/RightKitAppleCredentialsTests"),
         .target(name: "RightKitOverlay", path: "swift/RightKitSwift/Sources/RightKitOverlay"),
@@ -245,8 +250,9 @@ let package = Package(
         .target(name: "RightKitDiskImage", path: "swift/RightKitSwift/Sources/RightKitDiskImage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitDiskImageTests", dependencies: ["RightKitDiskImage"], path: "swift/RightKitSwift/Tests/RightKitDiskImageTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], path: "swift/RightKitSwift/Sources/RightKitAgentSessions"),
-        .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitLauncher"),
+        .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitLauncher"),
         .target(name: "RightKitPresentation", path: "swift/RightKitSwift/Sources/RightKitPresentation"),
+        .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"], path: "swift/RightKitSwift/Tests/RightKitPresentationTests"),
         .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], path: "swift/RightKitSwift/Tests/RightKitAgentSessionsTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"], path: "swift/RightKitSwift/Tests/RightKitLauncherTests"),
         .testTarget(name: "RightKitSendTests", dependencies: ["RightKitSend"], path: "swift/RightKitSwift/Tests/RightKitSendTests"),

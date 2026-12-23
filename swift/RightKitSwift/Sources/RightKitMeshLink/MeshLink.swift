@@ -1,7 +1,7 @@
 import Foundation
 import Security
 import RightKitCredentials
-import RightKitMeshFFI
+import CRightKitMeshFFI
 
 /// A paired computer.
 public struct Peer: Sendable, Hashable, Codable, Identifiable {

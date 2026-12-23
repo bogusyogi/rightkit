@@ -173,6 +173,7 @@ export function checkApproval({ approvedFile = APPROVED_FILE, version, digest })
 export const QUALIFY_COMMANDS = Object.freeze([
   ["swift", ["build"]],
   ["swift", ["test"]],
+  ["node", ["scripts/mesh-ffi-header.mjs"]],
   ...["iOS", "watchOS"].map((platform) => ["xcodebuild", ["build", "-scheme", "RightKitSwift-Package", "-destination", `generic/platform=${platform}`, "-skipPackagePluginValidation", "CODE_SIGNING_ALLOWED=NO"]]),
 ]);
 

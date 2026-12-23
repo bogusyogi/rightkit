@@ -1,6 +1,8 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- New product `RightKitMeshLink` (target `CRightKitMeshFFI` carries the C header): the Swift side of crate `rightkit-mesh-ffi`, replacing the path-only package `swift/RightKitMeshLink` so an app takes it from the tag. The host links the static library. Written, not compiled. Additive. See `docs/MeshLink.md`.
+- Moved from a host app (macOS), additive, written, not compiled: RightKitLauncher gains `RightKitCalculator`, `RightKitConversion`, `RightKitConversionLabels`, `RightKitCurrencyRates`, `RightKitNotes`, `RightKitNote`, `RightKitNoteFile` and `RightKitNoteMarkdown` (the host passes the notes folder and rate source; stored note files and `notes-index.json` are unchanged).
 - Fixed: a Keychain read that failed looked like no saved key. Added `SyncedCredentialReconciler.readResult`, `BYOKPolishKeyStore.keyState(for:)` and `BYOKPolishSettings.unreadableProviders`; the `read` handle may throw.
 - Fixed: an old provider key that could not be moved was marked done and never tried again. `migrateLegacyValue` and `migrateLegacyItem` now say whether the move is settled, `BYOKPolishKeyStore` marks each provider, and a key the user deleted meanwhile does not come back. A current key that cannot be read is no longer replaced by the old one. Changed: `migrateLegacyValue` takes results, and the `migrateLegacyItem` handle returns `Bool`.
 - RightKitAppleCredentials, moved from a host app: `SyncedCredentialReconciler.save`, `removeEverywhere`, outcomes keyed by host account values, and `CredentialMigrationMarker`. Written, not compiled. Additive.
