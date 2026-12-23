@@ -305,6 +305,17 @@ fn get_time(map: &Map<String, Value>, names: &[&str]) -> Option<i64> {
     }
 }
 
+/// The lease end of the record in the stored text (an envelope or a bare record), read the way
+/// the client itself reads a record. `None` when it holds no lease metadata.
+pub(crate) fn record_lease_end(text: &str) -> Option<i64> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let map = value.as_object()?;
+    let record = map.get("record").and_then(Value::as_object).unwrap_or(map);
+    StoredRecord::from_map(record)
+        .lease
+        .map(|lease| crate::lifecycle::lease_end(lease.expires_at, lease.grace_seconds))
+}
+
 /// The stored item: a revision, a state and (when active) a record.
 #[derive(Clone)]
 pub(crate) struct Envelope {

@@ -46,6 +46,7 @@ impl NativeEntitlementSource for Source {
                 device_binding: device.clone(),
                 clock_initialized: *initialized,
                 revision: revision.clone(),
+                lease_end: None,
             }),
             Input::Absent => NativeCredential::Absent,
             Input::Revoked => NativeCredential::Revoked,

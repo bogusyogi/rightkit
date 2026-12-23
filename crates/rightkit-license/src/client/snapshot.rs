@@ -10,10 +10,11 @@ use rightkit_credentials::handoff::{ErrorCode, Message, Mode, Snapshot};
 use rightkit_credentials::Secret;
 
 use super::LicenseClient;
+use crate::engine_snapshot::SNAPSHOT_LEASE_END;
 use crate::{
-    ClockStore, NativeCredential, NativeEntitlementSource, CLOCK_FRESH, CLOCK_INITIALIZED,
-    SNAPSHOT_CLOCK, SNAPSHOT_CLOCK_STATE, SNAPSHOT_DEVICE, SNAPSHOT_NAMES,
-    SNAPSHOT_NAMES_WITH_CLOCK, SNAPSHOT_TOKEN,
+    system_now_unix, ClockStore, NativeCredential, NativeEntitlementSource, NativeSourceError,
+    CLOCK_FRESH, CLOCK_INITIALIZED, SNAPSHOT_CLOCK, SNAPSHOT_CLOCK_STATE, SNAPSHOT_DEVICE,
+    SNAPSHOT_NAMES, SNAPSHOT_NAMES_WITH_CLOCK, SNAPSHOT_TOKEN,
 };
 
 /// One name of a snapshot before it is written.
@@ -21,6 +22,15 @@ enum Item {
     Value(Secret),
     Absent,
     Failed,
+}
+
+/// Add the lease end of a leased record to a snapshot the owner builds itself.
+fn with_lease_end(mut snapshot: Snapshot, lease_end: Option<i64>) -> Snapshot {
+    if let Some(end) = lease_end {
+        // A constant, distinct name: the insert cannot fail.
+        let _ = snapshot.insert_present(SNAPSHOT_LEASE_END, Secret::from_string(end.to_string()));
+    }
+    snapshot
 }
 
 /// Put `items` into a fresh snapshot. The names are constants that pass the handoff name check and
@@ -52,42 +62,76 @@ impl LicenseClient {
     /// absent. Send a fresh snapshot when the engine starts and after every change
     /// (`LicenseClient::invalidation`); the engine replaces what it holds as a whole.
     pub fn engine_snapshot(&self) -> Snapshot {
+        let read = self.snapshot_read();
+        let lease_end = lease_end_of(&read);
+        with_lease_end(three_names(read), lease_end)
+    }
+
+    /// The stored credential as an engine may have it: a lapsed lease is no licence, so an engine
+    /// of any version is told Free once the status view says expired.
+    fn snapshot_read(&self) -> Result<NativeCredential, NativeSourceError> {
         let read = match self.native_entitlement_source() {
             Ok(source) => source.read(),
             Err(_) => Ok(NativeCredential::Absent),
         };
-        match read {
-            Ok(NativeCredential::Signed(signed)) => snapshot_of([
-                (
-                    SNAPSHOT_TOKEN,
-                    Item::Value(Secret::from_string(signed.token)),
-                ),
-                (
-                    SNAPSHOT_DEVICE,
-                    Item::Value(Secret::from_string(signed.device_binding)),
-                ),
-                (
-                    SNAPSHOT_CLOCK,
-                    Item::Value(Secret::from_string(if signed.clock_initialized {
-                        CLOCK_INITIALIZED
-                    } else {
-                        CLOCK_FRESH
-                    })),
-                ),
-            ]),
-            Ok(_) => snapshot_of([
-                (SNAPSHOT_TOKEN, Item::Absent),
-                (SNAPSHOT_DEVICE, Item::Absent),
-                (SNAPSHOT_CLOCK, Item::Absent),
-            ]),
-            Err(_) => snapshot_of([
-                (SNAPSHOT_TOKEN, Item::Failed),
-                (SNAPSHOT_DEVICE, Item::Failed),
-                (SNAPSHOT_CLOCK, Item::Failed),
-            ]),
+        if let Some(end) = lease_end_of(&read) {
+            // The later of the wall clock and the ledger's mark, so turning the clock back does
+            // not revive a lease.
+            let mark = self
+                .native_clock_store()
+                .ok()
+                .and_then(|store| store.load().ok().flatten())
+                .map_or(i64::MIN, |state| state.highest_seen);
+            if system_now_unix().unwrap_or(i64::MIN).max(mark) >= end {
+                return Ok(NativeCredential::Absent);
+            }
         }
+        read
     }
+}
 
+fn lease_end_of(read: &Result<NativeCredential, NativeSourceError>) -> Option<i64> {
+    match read {
+        Ok(NativeCredential::Signed(signed)) => signed.lease_end,
+        _ => None,
+    }
+}
+
+/// The snapshot of the three names of [`SNAPSHOT_NAMES`].
+fn three_names(read: Result<NativeCredential, NativeSourceError>) -> Snapshot {
+    match read {
+        Ok(NativeCredential::Signed(signed)) => snapshot_of([
+            (
+                SNAPSHOT_TOKEN,
+                Item::Value(Secret::from_string(signed.token)),
+            ),
+            (
+                SNAPSHOT_DEVICE,
+                Item::Value(Secret::from_string(signed.device_binding)),
+            ),
+            (
+                SNAPSHOT_CLOCK,
+                Item::Value(Secret::from_string(if signed.clock_initialized {
+                    CLOCK_INITIALIZED
+                } else {
+                    CLOCK_FRESH
+                })),
+            ),
+        ]),
+        Ok(_) => snapshot_of([
+            (SNAPSHOT_TOKEN, Item::Absent),
+            (SNAPSHOT_DEVICE, Item::Absent),
+            (SNAPSHOT_CLOCK, Item::Absent),
+        ]),
+        Err(_) => snapshot_of([
+            (SNAPSHOT_TOKEN, Item::Failed),
+            (SNAPSHOT_DEVICE, Item::Failed),
+            (SNAPSHOT_CLOCK, Item::Failed),
+        ]),
+    }
+}
+
+impl LicenseClient {
     /// [`engine_snapshot`](Self::engine_snapshot) plus the anti-rollback high-water mark
     /// ([`SNAPSHOT_CLOCK_STATE`]), for an owner that keeps its ledger in the credential store
     /// (`LicenseClientConfig::with_credential_clock`) where an engine cannot read it (rightkit#1477).
@@ -100,10 +144,12 @@ impl LicenseClient {
     /// licence with no ledger yet is sent as `fresh` with an absent mark, as in the three-name
     /// snapshot.
     pub fn engine_snapshot_with_clock(&self) -> Snapshot {
-        let read = match self.native_entitlement_source() {
-            Ok(source) => source.read(),
-            Err(_) => Ok(NativeCredential::Absent),
-        };
+        let read = self.snapshot_read();
+        let lease_end = lease_end_of(&read);
+        with_lease_end(self.four_names(read), lease_end)
+    }
+
+    fn four_names(&self, read: Result<NativeCredential, NativeSourceError>) -> Snapshot {
         match read {
             Ok(NativeCredential::Signed(signed)) => {
                 let mark = match self.native_clock_store().map(|store| store.load()) {
@@ -176,9 +222,11 @@ impl LicenseClient {
             return Message::error(*id, ErrorCode::Invalid, None);
         }
         if asks_for(&SNAPSHOT_NAMES) {
-            Message::reply_snapshot(*id, self.engine_snapshot())
+            // A reply carries exactly the requested names, so no lease end: a lapsed lease is
+            // already answered as no licence.
+            Message::reply_snapshot(*id, three_names(self.snapshot_read()))
         } else if asks_for(&SNAPSHOT_NAMES_WITH_CLOCK) {
-            Message::reply_snapshot(*id, self.engine_snapshot_with_clock())
+            Message::reply_snapshot(*id, self.four_names(self.snapshot_read()))
         } else {
             Message::error(*id, ErrorCode::Invalid, None)
         }

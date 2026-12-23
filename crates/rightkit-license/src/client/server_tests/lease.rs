@@ -103,6 +103,20 @@ fn a_lease_that_does_not_verify_is_never_stored() {
 }
 
 #[test]
+fn another_key_over_a_held_lease_starts_its_own_generation_count() {
+    let f = fixture();
+    let client = f.client();
+    client.lease_activate(key(), None).unwrap();
+    client.refresh().unwrap();
+    assert_eq!(f.envelope()["record"]["lease"]["generation"], 2);
+    let other = f.service.lease_named("lease-2", 0);
+    f.service
+        .answer(LEASE, 200, json!({"ok": true, "lease": other}));
+    client.lease_activate(key(), None).unwrap();
+    assert_eq!(f.envelope()["record"]["lease"]["leaseId"], "lease-2");
+}
+
+#[test]
 fn an_older_lease_generation_is_refused_and_the_record_stands() {
     let f = fixture();
     let client = f.client();

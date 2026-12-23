@@ -51,6 +51,7 @@ mod bridge;
 mod clockstore;
 mod credential_queue;
 mod envelope;
+pub(crate) use envelope::record_lease_end;
 mod invalidation;
 mod lock;
 mod ops;
@@ -128,6 +129,10 @@ impl LicenseClient {
                 invalidation: LicenseInvalidation::new(),
             }),
             LicenseSetup::Configured(config) => {
+                // Owner-only, and an existing wider folder is tightened. Best effort: when it
+                // cannot be (another owner, a symlink) the folder stays as it was and the client
+                // behaves as before, so this never locks a licence out.
+                let _ = rightkit_fs::ensure_private_dir(&config.license_dir);
                 let invalidation = config.invalidation.clone().unwrap_or_default();
                 Ok(Self {
                     core: Some(Arc::new(Core::new(*config, device, invalidation.clone())?)),

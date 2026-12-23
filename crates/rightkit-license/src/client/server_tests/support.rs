@@ -339,6 +339,11 @@ impl Service {
 
     /// A signed lease envelope of `generation`, carrying a token bound to the device hash.
     fn lease(&self, generation: u64) -> Value {
+        self.lease_named("lease-1", generation)
+    }
+
+    /// As [`Self::lease`], for the lease `lease_id`.
+    pub fn lease_named(&self, lease_id: &str, generation: u64) -> Value {
         let at = now();
         let hash = if self.wrong_hash.load(SeqCst) {
             "another-device-hash"
@@ -346,7 +351,7 @@ impl Service {
             DEVICE_HASH
         };
         let envelope = LeaseEnvelope {
-            lease_id: "lease-1".to_string(),
+            lease_id: lease_id.to_string(),
             device_id_hash: hash.to_string(),
             pool: "computer".to_string(),
             issued_at: rfc3339(at),

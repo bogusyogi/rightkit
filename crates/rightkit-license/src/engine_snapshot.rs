@@ -84,6 +84,10 @@ pub const SNAPSHOT_NAMES_WITH_CLOCK: [&str; 4] = [
     SNAPSHOT_CLOCK,
     SNAPSHOT_CLOCK_STATE,
 ];
+/// The first second the owner's device lease no longer covers (Unix seconds, decimal). Sent only
+/// for a record with a lease, and only in a snapshot the owner builds itself: a reply to an
+/// engine's request carries exactly the requested names. An engine of an older version ignores it.
+pub(crate) const SNAPSHOT_LEASE_END: &str = "licence.lease-end";
 /// The most bytes a delivered ledger may have; a real one is under 200.
 const MAX_CLOCK_STATE_BYTES: usize = 1024;
 /// The owner's ledger exists, so a missing ledger in the engine is a refusal.
@@ -133,6 +137,8 @@ enum Held {
         clock_initialized: bool,
         /// The owner's ledger as delivered in the four-name snapshot; `None` for the three-name one.
         clock_state: Option<ClockState>,
+        /// [`SNAPSHOT_LEASE_END`], when it was delivered.
+        lease_end: Option<i64>,
     },
 }
 
@@ -227,6 +233,15 @@ impl EngineSnapshotCell {
                         .map(Some)
                         .ok_or(SnapshotError::Malformed),
                 };
+                // Absent is an owner of an older version or a record without a lease; a value that
+                // cannot be read refuses, so a limit the owner meant to send never goes missing.
+                let lease_end = match snapshot.get(SNAPSHOT_LEASE_END) {
+                    None | Some(Entry::Absent) => Some(None),
+                    entry => text_of(entry)
+                        .and_then(|text| text.trim().parse::<i64>().ok())
+                        .map(Some),
+                };
+                let device = device.filter(|_| lease_end.is_some());
                 match (token, device, clock_state) {
                     (_, _, Err(SnapshotError::OwnerReadFailed)) => (
                         Held::Unavailable(OWNER_READ_FAILED),
@@ -241,6 +256,7 @@ impl EngineSnapshotCell {
                             clock_initialized: text_of(snapshot.get(SNAPSHOT_CLOCK))
                                 != Some(CLOCK_FRESH),
                             clock_state,
+                            lease_end: lease_end.flatten(),
                         },
                         Ok(()),
                     ),
@@ -272,6 +288,13 @@ impl EngineSnapshotCell {
         match &*self.held() {
             Held::Present { device, .. } => Ok(device.to_string()),
             _ => Err("no device binding in the licence snapshot".to_owned()),
+        }
+    }
+
+    fn lease_end(&self) -> Option<i64> {
+        match &*self.held() {
+            Held::Present { lease_end, .. } => *lease_end,
+            _ => None,
         }
     }
 
@@ -319,12 +342,14 @@ impl EngineEntitlementsConfig {
         let for_device = cell.clone();
         let for_clock = cell.clone();
         let for_generation = cell.clone();
+        let for_lease = cell.clone();
         Self::new(pubkey, app, std::path::PathBuf::new(), move || {
             for_device.device()
         })
         .with_token_source(cell.clone())
         .with_clock_initialized(move || for_clock.clock_initialized())
         .with_generation(move || for_generation.generation())
+        .with_lease_end(move || for_lease.lease_end())
     }
 
     /// [`Self::from_snapshot`] under the Right Suite licence key from the contract

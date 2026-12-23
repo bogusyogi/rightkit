@@ -34,6 +34,7 @@ use super::view::{
     RejectReason, RevisionState, TrialView, ViewKind, ViewStage, ViewStatus,
 };
 use super::wire::{Answer, HttpRefreshTransport, Reply, Transport, TrialAnswer};
+use crate::lifecycle::{lease_capped, lease_end};
 use crate::{
     authenticate_token_any_device, evaluate_lifecycle, judge_refresh_response,
     refresh_and_reanchor, system_now_unix, verify_lease_envelope_fields, AntiRollbackClock,
@@ -474,18 +475,19 @@ impl Core {
             Admission::NonGranting(record) => (record, stored_revision(snap)),
             Admission::Signed { revision, record } => (record, Some(revision.to_owned())),
         };
-        let device_id = if record.device_id.is_empty() {
-            match self.device.device_id() {
-                Ok(id) => id,
-                Err(_) => {
-                    return Evaluation::refused(LicenseView::unverifiable(
-                        MessageCode::VerifyFailed,
-                        false,
-                    ))
-                }
+        // The token is checked against THIS machine, so a record copied from another one does not
+        // show as licensed. When the identity cannot be read right now, the id the record was
+        // bound to stands, so a read failure does not lock out a paying user (an engine still
+        // refuses then).
+        let device_id = match self.binding_of(record) {
+            Ok(id) if !id.trim().is_empty() => id,
+            _ if !record.device_id.is_empty() => record.device_id.clone(),
+            _ => {
+                return Evaluation::refused(LicenseView::unverifiable(
+                    MessageCode::VerifyFailed,
+                    false,
+                ))
             }
-        } else {
-            record.device_id.clone()
         };
         let Ok(wall) = wall_now() else {
             return Evaluation::refused(LicenseView::unverifiable(
@@ -544,13 +546,12 @@ impl Core {
         report: LifecycleReport,
     ) -> Evaluation {
         let mut lifecycle = report.lifecycle;
-        // A lease is good until its own expiry plus grace, whatever the nested token says.
-        if lifecycle.grants_access() {
-            if let (Some(lease), Some(now)) = (&record.lease, report.effective_now) {
-                if now >= lease.expires_at.saturating_add(lease.grace_seconds.max(0)) {
-                    lifecycle = Lifecycle::Expired;
-                }
-            }
+        if let Some(now) = report.effective_now {
+            let end = record
+                .lease
+                .as_ref()
+                .map(|lease| lease_end(lease.expires_at, lease.grace_seconds));
+            lifecycle = lease_capped(lifecycle, end, now);
         }
         let grants = lifecycle.grants_access();
         let entitlement = report.entitlement.clone();
@@ -1349,7 +1350,8 @@ impl Core {
             return Err(LicenseError::Verify);
         }
         if let Some(held) = prior.and_then(|p| p.lease.as_ref()) {
-            if lease.generation < held.generation {
+            // Generations order the answers for one lease; another lease starts its own count.
+            if lease.lease_id == held.lease_id && lease.generation < held.generation {
                 return Err(LicenseError::Verify);
             }
         }
