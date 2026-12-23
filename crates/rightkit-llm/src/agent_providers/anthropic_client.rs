@@ -2478,3 +2478,102 @@ mod cut_tool_call_tests {
         assert!(closed_tool_call("", "read_file", "{}", false).is_none());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn count_cache_control(value: &Value) -> usize {
+        match value {
+            Value::Object(map) => {
+                usize::from(map.contains_key("cache_control"))
+                    + map.values().map(count_cache_control).sum::<usize>()
+            }
+            Value::Array(items) => items.iter().map(count_cache_control).sum(),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn decoder_handles_lf_crlf_and_split_utf8() {
+        let data = r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"héllo — 你好 🎉"}}"#;
+        for delimiter in ["\n\n", "\r\n\r\n"] {
+            let bytes = format!("data: {data}{delimiter}").into_bytes();
+            for split in 0..=bytes.len() {
+                let mut decoder = AnthropicSseDecoder::new();
+                let mut frames = decoder.push(&bytes[..split]).unwrap();
+                frames.extend(decoder.push(&bytes[split..]).unwrap());
+                assert_eq!(
+                    frames,
+                    vec![vec![data.to_string()]],
+                    "split at byte {split}"
+                );
+                assert!(!decoder.has_incomplete_frame());
+            }
+        }
+    }
+
+    #[test]
+    fn decoder_rejects_malformed_utf8_and_oversized_frames() {
+        let mut malformed = AnthropicSseDecoder::new();
+        assert!(malformed.push(b"data: \xff\n\n").is_err());
+
+        let mut oversized = AnthropicSseDecoder::new();
+        let line = vec![b'x'; AnthropicSseDecoder::MAX_FRAME_BYTES];
+        let mut chunk = b"data: ".to_vec();
+        chunk.extend_from_slice(&line);
+        chunk.extend_from_slice(b"\ndata: x\n\n");
+        let error = oversized.push(&chunk).expect_err("frame must be bounded");
+        assert!(error.contains("SSE line exceeds limit"));
+    }
+
+    #[test]
+    fn direct_request_honors_custom_auth_and_version_headers() {
+        let client = AnthropicCompatClient::new_direct(
+            "model",
+            "https://direct.example/v1",
+            Some(("Authorization".into(), "Bearer sentinel".into())),
+            BTreeMap::from([("anthropic-version".into(), "2026-01-01".into())]),
+            &["127.0.0.1:443".parse().unwrap()],
+        );
+        let request = client.request_builder("https://direct.example/v1/messages");
+        let header = |name: &str| {
+            request
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(header("authorization"), Some("Bearer sentinel"));
+        assert_eq!(header("anthropic-version"), Some("2026-01-01"));
+    }
+
+    #[test]
+    fn explicit_breakpoints_never_exceed_four() {
+        let client =
+            AnthropicCompatClient::new("key", "claude-sonnet-4-5", "https://api.anthropic.com/v1");
+        let tools = vec![json!({"function":{"name":"a","parameters":{"type":"object"}}})];
+        let body = client.build_message_body(
+            vec![
+                json!({"role":"system","content":"s1"}),
+                json!({"role":"system","content":"s2"}),
+                json!({"role":"system","content":"s3"}),
+                json!({"role":"user","content":"hello"}),
+            ],
+            tools,
+            None,
+        );
+        assert!(count_cache_control(&body) <= 4);
+    }
+
+    #[test]
+    fn anthropic_tool_result_block_carries_is_error_only_when_failed() {
+        let (_, out) = anthropic_messages_split(vec![
+            json!({"role":"tool","tool_call_id":"a","content":"boom","is_error":true}),
+            json!({"role":"tool","tool_call_id":"b","content":"fine"}),
+        ]);
+        let blocks = out[0]["content"].as_array().unwrap();
+        assert_eq!(blocks[0]["is_error"], true);
+        assert!(blocks[1].get("is_error").is_none());
+    }
+}

@@ -49,8 +49,7 @@ fn symlinked_entries_escaping_dir_are_dropped_from_the_listing() {
     std::os::unix::fs::symlink(outer.path(), inner.path().join("outer-link")).unwrap();
     std::fs::write(inner.path().join("legit.md"), "ok").unwrap();
 
-    let (raws, truncated) =
-        scan_dir_keeping("Test", &inner.display(), LIST_DIR_CAP, None).unwrap();
+    let (raws, truncated) = scan_dir_keeping("Test", &inner.display(), LIST_DIR_CAP, None).unwrap();
     let listing = finish_listing(raws, truncated, &StubDocs);
     let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["legit.md"]);
