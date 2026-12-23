@@ -365,6 +365,13 @@ fn bind_runtime(requested: Option<PathBuf>) -> Result<(), String> {
     }
     let source = match requested {
         Some(path) => {
+            #[cfg(target_os = "ios")]
+            if rightkit_asr::static_ort::STATIC_API.installed() {
+                return Err(
+                    "ONNX Runtime is already bound to the statically linked runtime; it cannot be replaced"
+                        .into(),
+                );
+            }
             bind_library(&path)?;
             RuntimeSource::Library(path)
         }
@@ -414,54 +421,10 @@ fn bind_library(path: &Path) -> Result<(), String> {
         .map_err(|error| format!("initialise ONNX Runtime {}: {error}", path.display()))
 }
 
-/// iOS cannot load a separate ONNX Runtime library: the app links the static
-/// `onnxruntime.xcframework` (which Sherpa uses too). Hand ort that runtime's API
-/// table so it never tries to load one, then build rightkit_onnx's process
-/// environment (telemetry off, per-session thread pools) on it.
+/// The statically linked runtime, bound by its one owner in rightkit-asr.
 #[cfg(target_os = "ios")]
 fn bind_static() -> Result<(), String> {
-    use rightkit_onnx::ort;
-
-    // SAFETY: `OrtGetApiBase` is ONNX Runtime's C entry point, resolved at link time
-    // against the static runtime. It takes no arguments and returns a pointer to a
-    // table with static lifetime.
-    let base = unsafe { ort::sys::OrtGetApiBase() };
-    if base.is_null() {
-        return Err("linked ONNX Runtime returned no API base".into());
-    }
-    // SAFETY: `base` is non-null and points at the runtime's static `OrtApiBase`;
-    // `GetVersionString` returns a static NUL-terminated string.
-    let version = unsafe { CStr::from_ptr(((*base).GetVersionString)()) }
-        .to_str()
-        .map_err(|_| "linked ONNX Runtime version string is not UTF-8".to_string())?;
-    // The same floor ort applies when it loads a library itself.
-    let minor = version
-        .split('.')
-        .nth(1)
-        .and_then(|minor| minor.parse::<u32>().ok())
-        .unwrap_or(0);
-    if minor < ort::MINOR_VERSION {
-        return Err(format!(
-            "linked ONNX Runtime {version} is older than the 1.{}.x this build requires",
-            ort::MINOR_VERSION
-        ));
-    }
-    // SAFETY: as above; `GetApi` returns null for an unsupported version.
-    let api = unsafe { ((*base).GetApi)(ort::sys::ORT_API_VERSION) };
-    if api.is_null() {
-        return Err(format!(
-            "linked ONNX Runtime {version} does not serve API version {}",
-            ort::sys::ORT_API_VERSION
-        ));
-    }
-    // SAFETY: `api` is non-null and points at the runtime's static table for the
-    // requested version, which is at least as long as ort's `OrtApi`.
-    // `false` means ort already holds a table, which can only be this runtime's from
-    // an earlier call here whose environment creation failed; that table is kept.
-    let _ = ort::set_api(unsafe { (*api).clone() });
-    rightkit_onnx::ort_environment()
-        .map(|_| ())
-        .map_err(|error| format!("ONNX Runtime {version} environment: {error}"))
+    rightkit_asr::static_ort::ios::bind_static_runtime()
 }
 
 #[cfg(not(target_os = "ios"))]
