@@ -14,6 +14,11 @@ mod tests {
     /// `~/.config/<segment>/mcp.json` takes part. Process-wide and set once.
     fn isolate_home_config() {
         crate::agent_mcp::trust_gate::set_config_dir_segment("rightkit-mcp-tests-absent");
+        let named = rightkit_agent_config::env_name("MCP_CONFIG");
+        assert!(
+            std::env::var_os(&named).is_none(),
+            "unset {named}: it names real servers, which these tests would start"
+        );
     }
 
     /// A workspace stdio server that leaves `spawned.marker` behind if it is ever launched.
@@ -29,7 +34,8 @@ mod tests {
 
     fn temp_workspace(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rightkit-agent-mcp-trust-gate-test-{tag}-{}",
+            "rightkit-agent-mcp-trust-gate-test-{tag}-{}-{}",
+            std::process::id(),
             unix_timestamp_seconds()
         ));
         std::fs::create_dir_all(&dir).unwrap();

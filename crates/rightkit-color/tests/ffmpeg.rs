@@ -46,7 +46,7 @@ fn env(label: &str) -> Option<Env> {
     let base = std::env::var("RIGHTKIT_COLOR_ARTIFACTS")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir().join("rightkit-color-it-artifacts"));
-    let dir = base.join(label);
+    let dir = base.join(format!("{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     Some(Env {
