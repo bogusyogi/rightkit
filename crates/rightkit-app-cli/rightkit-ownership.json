@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-app-cli",
+  "capabilities": [
+    {
+      "capability": "app-cli",
+      "summary": "Terminal output shared by application command-line programs: escaped text and byte counts.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
