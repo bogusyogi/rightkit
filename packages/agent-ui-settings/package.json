@@ -7,6 +7,14 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/settings/keyboard/ShortcutRecordingDialog": {
+      "types": "./dist/components/settings/keyboard/ShortcutRecordingDialog.d.ts",
+      "import": "./dist/components/settings/keyboard/ShortcutRecordingDialog.js"
+    },
+    "./components/settings/tabs/execution/ExecutionBackendCard": {
+      "types": "./dist/components/settings/tabs/execution/ExecutionBackendCard.d.ts",
+      "import": "./dist/components/settings/tabs/execution/ExecutionBackendCard.js"
+    },
     "./components/settings/tabs/execution/RemoteStatusCard": {
       "types": "./dist/components/settings/tabs/execution/RemoteStatusCard.d.ts",
       "import": "./dist/components/settings/tabs/execution/RemoteStatusCard.js"

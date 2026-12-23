@@ -52,6 +52,10 @@ public final class MemoryPanelStore {
     private let writer: (@MainActor (String) async throws -> Void)?
     private let labels: MemoryPanelLabels
     public var canWrite: Bool { writer != nil }
+    public static let contentLimit = 4_000
+    public static func canSave(_ draft: String) -> Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.count <= contentLimit
+    }
     public var pinnedItems: [MemoryItem] { items.filter(\.pinned) }
     public var unpinnedItems: [MemoryItem] { items.filter { !$0.pinned } }
 

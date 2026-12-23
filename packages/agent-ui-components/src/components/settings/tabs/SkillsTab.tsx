@@ -11,6 +11,7 @@ import { OfflinePanel } from "@rightkit/agent-ui-settings/components/settings/ta
 import { SkillsInstalledView, SkillsProposalsView, SkillsTabHeader } from "./skills/SkillsTabViews.js";
 import { SkillTrainingPanel } from "./skills/SkillTrainingPanel.js";
 import type { SkillLifecycleAction, SkillsView } from "./skills/types.js";
+import { skillsTabClasses, type SkillsTabLook } from "./skills/skillsTabLook.js";
 
 // UI contract anchors preserved across decomposition: hasInstalledSkills Composer skill library No skills installed Installed skills Composer mention preview @security-check showInstallForm Skill creation SkillEmptyStep Use the New skill action above grid gap-2 sm:grid-cols-2 rounded-lg border border-line bg-panel px-3 py-2 Review before use Insert from composer Trigger and lifecycle stay visible. Source path is inspectable before use.
 export default function SkillsTab({
@@ -43,12 +44,13 @@ export default function SkillsTab({
   onToggle,
   onDelete,
   onQuarantineProposal,
-  onMarkBenchmark,
+  onRunBenchmark,
   onReviewDraftProvenance,
   onCreateTrainingRun,
   onProposeTrainingCandidate,
   onExecuteTrainingEpoch,
   onTransitionSkill,
+  look,
 }: {
   skillDirs: string[];
   skills: SkillItem[];
@@ -79,20 +81,22 @@ export default function SkillsTab({
   onToggle: () => void;
   onDelete: () => void;
   onQuarantineProposal: () => void;
-  onMarkBenchmark: (passed: boolean) => void;
+  onRunBenchmark: () => void;
   onReviewDraftProvenance: () => void;
   onCreateTrainingRun: () => void;
   onProposeTrainingCandidate: () => void;
   onExecuteTrainingEpoch: () => void;
   onTransitionSkill: (action: SkillLifecycleAction, operatorOverride?: boolean) => void;
+  look?: SkillsTabLook;
 }) {
+  const classes = skillsTabClasses(look);
   const [view, setView] = useState<SkillsView>("installed");
   const { selected, proposals, versions, verdicts, selectedProposal, installedSkill, installedContent } =
     selectSkillGovernance({ skills, selectedSlug, selectedContent, governance, selectedProposalId });
 
   return (
-    <section className="flex flex-col gap-5 p-6">
-      <SkillsTabHeader
+    <section className={classes.root}>
+      <SkillsTabHeader look={look}
         skillDirs={skillDirs}
         skillCount={skills.length}
         proposalCount={proposals.length}
@@ -107,9 +111,9 @@ export default function SkillsTab({
               : onRefresh
         }
       />
-      {error ? <OfflinePanel title="Skills unavailable." action={error} /> : null}
+      {error ? <classes.Offline title="Skills unavailable." action={error} /> : null}
       {view === "proposals" ? (
-        <SkillsProposalsView
+        <SkillsProposalsView look={look}
           proposals={proposals}
           versions={versions}
           verdicts={verdicts}
@@ -120,10 +124,10 @@ export default function SkillsTab({
           onSelectProposal={onSelectProposal}
           onSelectInstalledSkill={onSelect}
           onQuarantineProposal={onQuarantineProposal}
-          onMarkBenchmark={onMarkBenchmark}
+          onRunBenchmark={onRunBenchmark}
         />
       ) : view === "training" ? (
-        <SkillTrainingPanel
+        <SkillTrainingPanel look={look}
           runs={trainingRuns}
           selectedRunId={selectedTrainingRunId}
           runDraft={trainingRunDraft}
@@ -138,7 +142,7 @@ export default function SkillsTab({
           onExecuteEpoch={onExecuteTrainingEpoch}
         />
       ) : (
-        <SkillsInstalledView
+        <SkillsInstalledView look={look}
           skills={skills}
           selectedSlug={selectedSlug}
           selected={selected}

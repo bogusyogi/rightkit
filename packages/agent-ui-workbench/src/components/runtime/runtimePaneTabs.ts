@@ -23,6 +23,19 @@ export const RUNTIME_TABS: RuntimeTab[] = [
   "learning",
   "benchmarks",
   "taskgraph",
-  "automations",
-  "inbox",
 ];
+
+const RUNTIME_LAB_TABS: RuntimeTab[] = [
+  "taste",
+  "metrics",
+  "rollouts",
+  "finetuning",
+  "proposals",
+  "harness",
+  "learning",
+  "benchmarks",
+];
+
+export const RUNTIME_PICKER_TABS: RuntimeTab[] = RUNTIME_TABS.filter(
+  (tab) => !RUNTIME_LAB_TABS.includes(tab),
+);

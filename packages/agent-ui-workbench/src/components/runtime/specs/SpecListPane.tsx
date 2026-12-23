@@ -6,8 +6,10 @@ import type {
   SpecSelectionCallbacks,
   SpecStatusBadgeProps,
 } from "./types.js";
+import { presentSpecsLook, type SpecsLook } from "./specsLook.js";
 
-function SpecStatusBadge({ status }: SpecStatusBadgeProps) {
+function SpecStatusBadge({ status, look }: SpecStatusBadgeProps & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   const color =
     status === "done"
       ? "border-accent-2 text-accent-2"
@@ -17,25 +19,26 @@ function SpecStatusBadge({ status }: SpecStatusBadgeProps) {
           ? "border-accent-2 text-accent-2"
           : "border-line text-text-3";
   return (
-    <span className={`rounded border bg-panel px-2 py-0.5 text-[10px] font-semibold ${color}`}>
+    <span className={`${l.statusBadge} ${color}`}>
       {status}
     </span>
   );
 }
 
-function SpecCreateForm({ draft, pending, onDraft, onCreate }: SpecCreateDraftProps) {
+function SpecCreateForm({ draft, pending, onDraft, onCreate, look }: SpecCreateDraftProps & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   return (
     <div className="border-b border-line px-5 py-3">
       <input
         aria-label="Title"
-        className="mb-2 h-8 w-full rounded-md border border-line bg-panel px-3 text-[12px] text-text outline-none placeholder:text-text-3"
+        className={l.createTitle}
         placeholder="Title"
         value={draft.title}
         onChange={(event) => onDraft({ title: event.target.value })}
       />
       <textarea
         aria-label="Feature description"
-        className="min-h-24 w-full resize-y rounded-md border border-line bg-panel px-3 py-2 text-[12px] leading-relaxed text-text outline-none placeholder:text-text-3"
+        className={l.createBody}
         placeholder="Feature description"
         value={draft.description}
         onChange={(event) => onDraft({ description: event.target.value })}
@@ -56,16 +59,18 @@ function SpecListItems({
   specs,
   selectedSpecId,
   onSelect,
+  look,
 }: SpecSelectionCallbacks & {
   specs: SpecListPaneProps["specs"];
   selectedSpecId: SpecListPaneProps["selectedSpecId"];
-}) {
+} & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   return (
     <div className="flex flex-col divide-y divide-line">
       {specs.map((spec) => (
         <button
           className={`min-w-0 px-5 py-3 text-left ${
-            selectedSpecId === spec.id ? "bg-raised" : "bg-transparent hover:bg-panel"
+            selectedSpecId === spec.id ? "bg-raised" : l.rowIdle
           }`}
           key={spec.id}
           type="button"
@@ -75,12 +80,12 @@ function SpecListItems({
             <strong className="min-w-0 flex-1 truncate text-[13px] font-semibold text-text">
               {spec.title}
             </strong>
-            <SpecStatusBadge status={spec.status} />
+            <SpecStatusBadge look={look} status={spec.status} />
           </div>
-          <p className="mt-1 truncate text-[11px] text-text-3">
+          <p className={l.rowMeta}>
             {spec.functionalRequirements.length} req · {spec.successCriteria.length} criteria
           </p>
-          <code className="mt-1 block truncate text-[11px] text-accent-2">{spec.id}</code>
+          <code className={l.rowId}>{spec.id}</code>
         </button>
       ))}
     </div>
@@ -95,17 +100,19 @@ export default function SpecListPane({
   onSelect,
   onDraft,
   onCreate,
-}: SpecListPaneProps) {
+  look,
+}: SpecListPaneProps & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   return (
     <div className="min-w-0">
-      <div className="border-b border-line px-5 py-2 text-[11px] font-semibold uppercase text-text-3">
+      <div className={l.listHeading}>
         Specs
       </div>
-      <SpecCreateForm draft={draft} pending={pending} onDraft={onDraft} onCreate={onCreate} />
+      <SpecCreateForm look={look} draft={draft} pending={pending} onDraft={onDraft} onCreate={onCreate} />
       {specs.length === 0 ? (
         <EmptyState title="No specs">{"Spec-bound feature work appears here after an operator creates a feature spec."}</EmptyState>
       ) : (
-        <SpecListItems specs={specs} selectedSpecId={selectedSpecId} onSelect={onSelect} />
+        <SpecListItems look={look} specs={specs} selectedSpecId={selectedSpecId} onSelect={onSelect} />
       )}
     </div>
   );

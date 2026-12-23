@@ -1,18 +1,22 @@
 import { specOpPending } from "./derivations.js";
 import type { SpecExecutionActionsProps } from "./types.js";
 
+const ACTION_CLASS = "inline-flex h-8 items-center rounded-md border border-line bg-panel px-3 text-[12px] font-semibold text-text-2 disabled:cursor-not-allowed disabled:opacity-50";
+
 function ActionButton({
   disabled,
   pendingLabel,
   onClick,
+  className,
 }: {
   disabled: boolean;
   pendingLabel: string;
   onClick: () => void;
+  className: string;
 }) {
   return (
     <button
-      className="inline-flex h-8 items-center rounded-md border border-line bg-panel px-3 text-[12px] font-semibold text-text-2 disabled:cursor-not-allowed disabled:opacity-50"
+      className={className}
       disabled={disabled}
       type="button"
       onClick={onClick}
@@ -55,6 +59,7 @@ export default function SpecExecutionActions({
   onImplement,
   onBindSessionSpec,
   onClearSessionSpec,
+  actionClassName = ACTION_CLASS,
 }: SpecExecutionActionsProps) {
   const isPending = (op: string) => specOpPending(pending, op, specId);
   return (
@@ -74,7 +79,7 @@ export default function SpecExecutionActions({
       </button>
       {hasSessionBinding ? (
         <button
-          className="inline-flex h-8 items-center rounded-md border border-line bg-panel px-3 text-[12px] font-semibold text-text-2 disabled:cursor-not-allowed disabled:opacity-50"
+          className={actionClassName}
           type="button"
           onClick={onClearSessionSpec}
         >
@@ -82,16 +87,19 @@ export default function SpecExecutionActions({
         </button>
       ) : null}
       <ActionButton
+        className={actionClassName}
         disabled={isPending("clarify")}
         pendingLabel={isPending("clarify") ? "Checking" : "Clarify"}
         onClick={onClarify}
       />
       <ActionButton
+        className={actionClassName}
         disabled={isPending("plan")}
         pendingLabel={isPending("plan") ? "Planning" : "Plan"}
         onClick={onPlan}
       />
       <ActionButton
+        className={actionClassName}
         disabled={isPending("checklist")}
         pendingLabel={isPending("checklist") ? "Building" : "Checklist"}
         onClick={onChecklist}

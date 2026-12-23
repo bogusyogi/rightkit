@@ -22,8 +22,10 @@ import type {
   SpecFinding,
   SpecTrace,
 } from "@rightkit/agent-ui-core/lib/types";
+import { presentSpecsLook, type SpecsLook } from "./specsLook.js";
 
-function SpecAnalysisBadge({ status }: SpecAnalysisBadgeProps) {
+function SpecAnalysisBadge({ status, look }: SpecAnalysisBadgeProps & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   const color =
     status === "pass"
       ? "border-accent-2 text-accent-2"
@@ -31,13 +33,14 @@ function SpecAnalysisBadge({ status }: SpecAnalysisBadgeProps) {
         ? "border-danger text-danger"
         : "border-warning text-warning";
   return (
-    <span className={`rounded border bg-panel px-2 py-0.5 text-[10px] font-semibold ${color}`}>
+    <span className={`${l.analysisStatus} ${color}`}>
       {status}
     </span>
   );
 }
 
-function SpecCoverageStatus({ status }: SpecCoverageStatusProps) {
+function SpecCoverageStatus({ status, look }: SpecCoverageStatusProps & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   const label = status === "covered" ? "covered" : status === "partial" ? "partial" : "missing";
   const className =
     status === "covered"
@@ -47,21 +50,22 @@ function SpecCoverageStatus({ status }: SpecCoverageStatusProps) {
         : "border-line text-text-3";
   return (
     <span
-      className={`inline-flex rounded border bg-bg px-2 py-0.5 text-[10px] font-semibold uppercase ${className}`}
+      className={`${l.coverageStatus} ${className}`}
     >
       {label}
     </span>
   );
 }
 
-function SpecCoverageMatrix({ spec, tasks, trace }: SpecCoverageMatrixProps) {
+function SpecCoverageMatrix({ spec, tasks, trace, look }: SpecCoverageMatrixProps & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   const rows = buildSpecCoverageRows(spec, tasks, trace);
   const { covered, partial } = coverageTotals(rows);
   return (
     <div className="mt-3 rounded-md border border-line bg-panel">
       <div className="flex items-center gap-3 border-b border-line px-3 py-2">
         <strong className="text-[12px] text-text">Coverage matrix</strong>
-        <span className="text-[11px] text-text-3">
+        <span className={l.coverageNote}>
           {covered}/{rows.length} covered · {partial} partial
         </span>
       </div>
@@ -92,7 +96,7 @@ function SpecCoverageMatrix({ spec, tasks, trace }: SpecCoverageMatrixProps) {
                   <TableCell className="align-top">{row.mappedTasks}</TableCell>
                   <TableCell className="align-top">{row.evidence}</TableCell>
                   <TableCell className="align-top">
-                    <SpecCoverageStatus status={row.status} />
+                    <SpecCoverageStatus look={look} status={row.status} />
                   </TableCell>
                 </TableRow>
               ))}
@@ -104,15 +108,16 @@ function SpecCoverageMatrix({ spec, tasks, trace }: SpecCoverageMatrixProps) {
   );
 }
 
-function SpecAnalysisPanel({ analysis }: { analysis: SpecAnalysisRun }) {
+function SpecAnalysisPanel({ analysis, look }: { analysis: SpecAnalysisRun } & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   return (
     <div className="flex flex-col divide-y divide-line">
       <div className="px-5 py-3">
         <div className="flex items-center gap-2">
-          <SpecAnalysisBadge status={analysis.status} />
-          <code className="truncate text-[11px] text-text-3">{analysis.id}</code>
+          <SpecAnalysisBadge look={look} status={analysis.status} />
+          <code className={l.analysisId}>{analysis.id}</code>
         </div>
-        <p className="mt-2 text-[11px] text-text-3">
+        <p className={l.analysisSummary}>
           {analysis.coverage.requirementsWithTasks}/{analysis.coverage.requirementCount}{" "}
           requirements mapped · {analysis.coverage.buildableCriteriaWithEvidence}/
           {analysis.coverage.successCriteriaCount} criteria proven
@@ -124,10 +129,10 @@ function SpecAnalysisPanel({ analysis }: { analysis: SpecAnalysisRun }) {
         analysis.findings.map((finding: SpecFinding) => (
           <div className="px-5 py-3" key={finding.id}>
             <div className="flex items-center gap-2">
-              <span className="rounded border border-line bg-panel px-2 py-0.5 text-[10px] text-text-3">
+              <span className={l.findingSeverity}>
                 {finding.severity}
               </span>
-              <code className="truncate text-[11px] text-accent-2">{finding.kind}</code>
+              <code className={l.findingKind}>{finding.kind}</code>
             </div>
             <p className="mt-1 text-[12px] leading-relaxed text-text-2">{finding.message}</p>
           </div>
@@ -137,7 +142,8 @@ function SpecAnalysisPanel({ analysis }: { analysis: SpecAnalysisRun }) {
   );
 }
 
-function SpecEvidencePanel({ trace }: { trace: SpecTrace | null }) {
+function SpecEvidencePanel({ trace, look }: { trace: SpecTrace | null } & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   if (!trace?.evidence.length) {
     return (
       <EmptyState title="No trace evidence">{"Hash-bound artifacts with spec metadata appear here after implementation work produces evidence."}</EmptyState>
@@ -149,11 +155,11 @@ function SpecEvidencePanel({ trace }: { trace: SpecTrace | null }) {
         <div className="px-5 py-3" key={item.id}>
           <div className="flex items-center gap-2">
             <strong className="min-w-0 flex-1 truncate text-[12px] text-text">{item.path}</strong>
-            <span className="text-[11px] text-text-3">
+            <span className={l.coverageNote}>
               {specEvidenceState(item)}
             </span>
           </div>
-          <code className="mt-1 block truncate text-[11px] text-accent-2">{item.contentHash}</code>
+          <code className={l.evidenceHash}>{item.contentHash}</code>
         </div>
       ))}
     </div>
@@ -165,31 +171,33 @@ export default function SpecArtifactSummary({
   envelope,
   analysis,
   trace,
-}: SpecArtifactSummaryProps) {
+  look,
+}: SpecArtifactSummaryProps & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   const coverage = analysis?.coverage;
   const spec = envelope?.spec;
   return (
     <div className="min-w-0">
       <div className="grid grid-cols-5 gap-3 border-b border-line px-5 py-3">
-        <RuntimeStat label="Specs" value={specs.length} />
-        <RuntimeStat label="Tasks" value={envelope?.tasks.length ?? 0} />
-        <RuntimeStat label="Req mapped" value={coverage?.requirementsWithTasks ?? 0} />
-        <RuntimeStat label="Criteria proven" value={coverage?.buildableCriteriaWithEvidence ?? 0} />
-        <RuntimeStat label="Trace links" value={trace?.links.length ?? 0} />
+        <RuntimeStat containerClassName={look?.statContainer} labelClassName={look?.statLabel} label="Specs" value={specs.length} />
+        <RuntimeStat containerClassName={look?.statContainer} labelClassName={look?.statLabel} label="Tasks" value={envelope?.tasks.length ?? 0} />
+        <RuntimeStat containerClassName={look?.statContainer} labelClassName={look?.statLabel} label="Req mapped" value={coverage?.requirementsWithTasks ?? 0} />
+        <RuntimeStat containerClassName={look?.statContainer} labelClassName={look?.statLabel} label="Criteria proven" value={coverage?.buildableCriteriaWithEvidence ?? 0} />
+        <RuntimeStat containerClassName={look?.statContainer} labelClassName={look?.statLabel} label="Trace links" value={trace?.links.length ?? 0} />
       </div>
-      <div className="border-b border-line px-5 py-2 text-[11px] font-semibold uppercase text-text-3">
+      <div className={l.analysisHeading}>
         Analysis
       </div>
       {analysis ? (
-        <SpecAnalysisPanel analysis={analysis} />
+        <SpecAnalysisPanel look={look} analysis={analysis} />
       ) : (
         <EmptyState title="No analysis">{"Run analysis to see requirement, task, and evidence coverage."}</EmptyState>
       )}
-      <div className="border-y border-line px-5 py-2 text-[11px] font-semibold uppercase text-text-3">
+      <div className={l.evidenceHeading}>
         Evidence
       </div>
-      <SpecEvidencePanel trace={trace} />
-      {spec ? <SpecCoverageMatrix spec={spec} tasks={envelope?.tasks ?? []} trace={trace} /> : null}
+      <SpecEvidencePanel look={look} trace={trace} />
+      {spec ? <SpecCoverageMatrix look={look} spec={spec} tasks={envelope?.tasks ?? []} trace={trace} /> : null}
     </div>
   );
 }
