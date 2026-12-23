@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { StrictMode } from "react";
+import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
+import { StrictMode, useEffect } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { useSettings } from "../src/useSettings.js";
 import type { SettingsBackend, SettingsSnapshot, SettingsValues } from "../src/types.js";
@@ -182,6 +182,91 @@ describe("useSettings backend switch (generation ownership)", () => {
     expect(aPatchCalls).toBe(2);
     expect(result.current.values).toEqual({ theme: "b" });
     expect(result.current.error).toBeNull();
+  });
+
+  it("a late failure on A leaves B's own error and its dismissed load error as they are", async () => {
+    const aPatch = deferred<SettingsSnapshot>();
+    const a: SettingsBackend = {
+      load: () => Promise.resolve({ values: { theme: "a" }, revision: 1 }),
+      patch: () => aPatch.promise,
+    };
+    const b: SettingsBackend = {
+      load: () => Promise.reject(new Error("b cannot be read")),
+      patch: () => Promise.reject(new Error("b is full")),
+    };
+    const { result, rerender } = renderHook(({ bk }: { bk: SettingsBackend }) => useSettings(bk), { initialProps: { bk: a } });
+    await waitFor(() => expect(result.current.values).toEqual({ theme: "a" }));
+    const onA = result.current;
+    let late!: Promise<void>;
+    act(() => {
+      late = onA.set("theme", "a1");
+    });
+    rerender({ bk: b });
+    await waitFor(() => expect(result.current.error).toBe("b cannot be read"));
+    await act(() => result.current.set("theme", "b1"));
+    expect(result.current.error).toBe("b is full");
+
+    await act(async () => {
+      aPatch.reject(new Error("a is gone"));
+      await late;
+    });
+    expect(result.current.error).toBe("b is full");
+    // A handler that still holds A's write: its start does not clear B's error either.
+    await act(() => onA.set("theme", "a2"));
+    expect(result.current.error).toBe("b is full");
+  });
+
+  it("a child that dismisses B's load error as soon as B is shown is heard", async () => {
+    const a = immediateBackend({ theme: "a" }, 1).backend;
+    let loads = 0;
+    const b: SettingsBackend = {
+      // Known to fail before the switch; the read after it stays open.
+      load: () => (loads++ === 0 ? Promise.reject(new Error("b cannot be read")) : new Promise(() => {})),
+      patch: () => Promise.reject(new Error("unused")),
+    };
+    const other = renderHook(() => useSettings(b));
+    await waitFor(() => expect(other.result.current.error).toBe("b cannot be read"));
+
+    const seen: (string | null)[] = [];
+    function Child({ clearError }: { clearError: () => void }) {
+      useEffect(() => clearError(), [clearError]);
+      return null;
+    }
+    function Page({ backend }: { backend: SettingsBackend }) {
+      const settings = useSettings(backend);
+      seen.push(settings.error);
+      return <Child clearError={settings.clearError} />;
+    }
+    const page = render(<Page backend={a} />);
+    await act(async () => {});
+    page.rerender(<Page backend={b} />);
+    await act(async () => {});
+    expect(seen).toContain("b cannot be read");
+    expect(seen.at(-1)).toBeNull();
+  });
+
+  it("a write that fails after the switch back to its backend shows its error", async () => {
+    const aPatch = deferred<SettingsSnapshot>();
+    const a: SettingsBackend = {
+      load: () => Promise.resolve({ values: { theme: "a" }, revision: 1 }),
+      patch: () => aPatch.promise,
+    };
+    const b = immediateBackend({ theme: "b" }, 3);
+    const { result, rerender } = renderHook(({ bk }: { bk: SettingsBackend }) => useSettings(bk), { initialProps: { bk: a } });
+    await waitFor(() => expect(result.current.values).toEqual({ theme: "a" }));
+    let late!: Promise<void>;
+    act(() => {
+      late = result.current.set("theme", "a1");
+    });
+    rerender({ bk: b.backend });
+    await waitFor(() => expect(result.current.values).toEqual({ theme: "b" }));
+    await act(() => result.current.set("theme", "b1"));
+    rerender({ bk: a });
+    await act(async () => {
+      aPatch.reject(new Error("a is full"));
+      await late;
+    });
+    expect(result.current.error).toBe("a is full");
   });
 });
 
