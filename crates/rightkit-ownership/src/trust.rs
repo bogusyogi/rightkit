@@ -405,3 +405,59 @@ mod tests {
         assert_eq!(problems.len(), 3, "{problems:?}");
     }
 }
+
+#[cfg(test)]
+mod program_data_tests {
+    use super::*;
+
+    /// The ACL Windows gives a system folder in which every user may create entries: Users
+    /// (S-1-5-32-545) read, and add files and folders.
+    fn users_may_create() -> Value {
+        json!({
+            "ownerSID": "S-1-5-18",
+            "attributes": "Directory",
+            "elevated": false,
+            "directory": true,
+            "nonempty": true,
+            "access": [
+                {"identitySID": "S-1-5-18", "mask": 0x001f_01ff, "propagationFlags": 0, "type": "Allow"},
+                {"identitySID": "S-1-5-32-545", "mask": 0x0012_01bf, "propagationFlags": 0, "type": "Allow"},
+            ],
+        })
+    }
+
+    #[test]
+    fn users_may_create_entries_in_program_data_and_a_drive_root_only() {
+        let acl = users_may_create();
+        for ancestor in [
+            r"C:\ProgramData",
+            r"c:\programdata\",
+            "D:/ProgramData",
+            r"C:\",
+        ] {
+            let problems = evaluate_windows_acl(&acl, ancestor, true);
+            assert!(problems.is_empty(), "{ancestor}: {problems:?}");
+        }
+        for other in [
+            r"C:\programdata2",
+            r"C:\programdat",
+            r"C:\ProgramData\Orthic Labs",
+            r"C:\x\programdata",
+            r"\\server\programdata",
+            "",
+        ] {
+            let problems = evaluate_windows_acl(&acl, other, true);
+            assert!(
+                problems.iter().any(|p| p.contains("S-1-5-32-545")),
+                "{other}: {problems:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn program_data_must_be_an_existing_nonempty_folder() {
+        let mut acl = users_may_create();
+        acl["nonempty"] = json!(false);
+        assert!(!evaluate_windows_acl(&acl, r"C:\ProgramData", true).is_empty());
+    }
+}
