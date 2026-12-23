@@ -42,7 +42,10 @@ fn quit_checkpoint(ctx: &EngineCtx) {
             // with up-to-date query plans (covers any ANALYZE gap since the last download-all
             // or migration).
             db::pragma_optimize(conn);
-            db::audit(conn, "app", None, "quit");
+            // Nothing in the mailbox changes here, and quitting must not fail.
+            if let Err(e) = db::audit(conn, "app", None, "quit") {
+                crate::write_perf_diag(&format!("quit audit_failed reason={e}"));
+            }
         }
     };
 }
