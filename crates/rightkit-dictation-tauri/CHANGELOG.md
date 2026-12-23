@@ -5,7 +5,7 @@
 - `setup_calibration`, `mic_meter`, `microphone_permission` (feature `tauri`): the recognition test step, the setup microphone meter and the permission host. Moved from HeardRight. (bogusyogi/heardright#349)
 - `settings_effects::apply_at_revision`, `pill_looks::{event_for_visibility_refresh, refresh_after_visibility_change}`, `model_host::{EngineInfo, engine_info}`, and `VocabularyCommandStore` for `PersistedVocabulary`. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
 - `rightkit-audio` is now a dependency on every target; `rightkit-app-settings` is new and `rightkit-text-polish` is used with `store`.
-- BREAKING: `ModelPolicy::finalize_retired_switch`, `BackendPolicy::retired_until_replacement` and the installed-check argument of `BackendPolicy::resolve` are removed with the retired Unified lane.
+- Tests: a retired selection runs until its replacement is on disk.
 - `transcribe_file_options(path, verbatim)` on the runtime: a verbatim file transcript, with no text pipeline.
 - Tests for a cancelled dictation (nothing is inserted, late results are dropped) and for one insertion per final result. No behaviour change. (bogusyogi/heardright#349)
 

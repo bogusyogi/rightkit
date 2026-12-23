@@ -358,12 +358,16 @@ pub fn remove_retired_model_leftovers_for_root(models_root: &Path, retired: &[&s
     removed
 }
 
-/// [`remove_retired_model_leftovers_for_root`] for this install: every retired TDT revision.
+/// [`remove_retired_model_leftovers_for_root`] for this install: every retired TDT revision and
+/// the retired Unified model.
 pub fn remove_retired_model_leftovers() -> usize {
-    let retired: Vec<&str> = crate::model_paths::RETIRED_TDT_MODELS
+    let mut retired: Vec<&str> = crate::model_paths::RETIRED_TDT_MODELS
         .iter()
         .map(|(subdir, _)| *subdir)
         .collect();
+    retired.push(crate::local_model_status::local_asr_subdir(
+        crate::local_model_status::BACKEND_RETIRED,
+    ));
     let removed =
         remove_retired_model_leftovers_for_root(&crate::model_paths::install_base(), &retired);
     if removed > 0 {
@@ -387,7 +391,8 @@ pub fn reclaim_superseded_tdt() -> Option<u64> {
     }
 }
 
-/// Whether the TDT model is installed and resolvable. It may rest on the persisted activation
+/// Whether the TDT model is installed and resolvable (path selection: the settings layer keeps a
+/// retired-Unified selection running until this is true). It may rest on the persisted activation
 /// record; a gate that deletes uses [`tdt_installed_verified`] instead.
 pub fn tdt_installed() -> bool {
     let subdir = crate::model_paths::subdir_for_backend("parakeet-tdt");
@@ -400,6 +405,29 @@ pub fn tdt_installed() -> bool {
 pub fn tdt_installed_verified() -> bool {
     let subdir = crate::model_paths::subdir_for_backend("parakeet-tdt");
     crate::model_paths::resolve_model_dir_verified(subdir).is_some()
+}
+
+/// Whether a stored selection still names the retired backend with no replacement on disk.
+/// `replacement_installed` is asked only for the retired selection.
+fn retired_selection_pending(
+    selected: Option<&str>,
+    replacement_installed: impl FnOnce() -> bool,
+) -> bool {
+    selected == Some(crate::local_model_status::BACKEND_RETIRED) && !replacement_installed()
+}
+
+/// True when this install is still carrying the retired Unified model as its selected backend and
+/// has not yet downloaded its replacement. Drives the in-app "model replaced" notice.
+pub fn unified_replacement_pending() -> bool {
+    retired_selection_pending(
+        crate::settings::snapshot_asr_backend_raw().as_deref(),
+        tdt_installed,
+    )
+}
+
+/// Whether a replacement download is owed: a retired selection or a retired TDT revision.
+pub fn replacement_pending() -> bool {
+    unified_replacement_pending() || tdt_replacement_pending()
 }
 
 /// The launch-time reclaim of an app at `app_version`: nothing while older installs still need the
@@ -416,4 +444,64 @@ pub fn reclaim_after_upgrade(app_version: &str, log_prefix: &str) {
         );
     }
     remove_retired_model_leftovers();
+}
+
+#[cfg(test)]
+mod replacement_tests {
+    use super::*;
+
+    #[test]
+    fn a_retired_selection_without_the_replacement_is_owed_a_download() {
+        assert!(retired_selection_pending(Some("parakeet-unified"), || {
+            false
+        }));
+    }
+
+    #[test]
+    fn a_retired_selection_with_the_replacement_is_owed_nothing() {
+        assert!(!retired_selection_pending(Some("parakeet-unified"), || {
+            true
+        }));
+        assert!(!retired_selection_pending(Some("parakeet-tdt"), || panic!(
+            "not asked"
+        )));
+        assert!(!retired_selection_pending(None, || panic!("not asked")));
+    }
+
+    #[test]
+    fn a_retired_tdt_revision_is_owed_the_replacement() {
+        let models = tempfile::tempdir().expect("models root");
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(!windows_tdt_replacement_pending_for_root(models.path()));
+            let retired = models
+                .path()
+                .join(crate::model_paths::WINDOWS_TDT_OLDEST_SUBDIR);
+            std::fs::create_dir(&retired).expect("retired dir");
+            for file in [
+                "config.json",
+                "encoder-model.onnx",
+                "decoder_joint-model.onnx",
+                "vocab.txt",
+            ] {
+                std::fs::write(retired.join(file), b"x").expect("retired file");
+            }
+            assert!(windows_tdt_replacement_pending_for_root(models.path()));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(!macos_tdt_replacement_pending_for_root(models.path()));
+            let retired = models
+                .path()
+                .join(crate::model_paths::MACOS_TDT_PREVIOUS_SUBDIR);
+            for stage in ["MelSpectrogram", "AudioEncoder", "TextDecoder", "Joint"] {
+                std::fs::create_dir_all(retired.join(format!("{stage}.mlmodelc")))
+                    .expect("retired stage");
+            }
+            for file in ["pipeline.json", "vocab.txt"] {
+                std::fs::write(retired.join(file), b"x").expect("retired file");
+            }
+            assert!(macos_tdt_replacement_pending_for_root(models.path()));
+        }
+    }
 }

@@ -126,8 +126,8 @@ let package = Package(
         .target(name: "RightKitPillCABI"),
         .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay", "RightKitPillCABI"]),
         .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill", "RightKitPillCABI"]),
-        .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"]),
-        .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio"]),
+        .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore", "RightKitAudio", "RightKitSpeech"]),
+        .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"]),
         .testTarget(name: "RightKitOverlayTests", dependencies: ["RightKitOverlay"]),
         // FSEvents file watcher (macOS only; the target is empty on iOS). CoreServices from the SDK.
         .target(name: "RightKitWatch"),

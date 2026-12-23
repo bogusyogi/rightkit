@@ -3,6 +3,7 @@
 ## 0.2.4
 
 - `rightkit-lint deadcode check [--root <dir>] [--baseline <file>]`: the knip and jscpd ratchet against `ci/deadcode-baseline.json`. The app keeps its baseline and lists `knip` and `jscpd` in its own devDependencies.
+- Opt-in `"strict"` in `ci/comment-baseline.json` for `rightkit-lint comments`: also CSS, Java, `.cc`, `.cpp` and `.psm1`; Python docstrings and Python's own tokenizer; PowerShell's parser; TypeScript's parser when `strict.typescript` names a TypeScript 5 or 6 package folder; a narrower directive list; `generated/`, `dist/`, `target/`, `third_party/`, `.d.ts` and `.generated.*` left out. Without the key nothing changes.
 
 ## 0.2.3
 

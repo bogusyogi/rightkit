@@ -17,7 +17,7 @@
     "rightkit-lint": "./bin/rightkit-lint.mjs"
   },
   "scripts": {
-    "test": "node --test test/comments.test.mjs test/docs.test.mjs test/deadcode.test.mjs test/cli.test.mjs"
+    "test": "node --test test/comments.test.mjs test/docs.test.mjs test/deadcode.test.mjs test/strict.test.mjs test/cli.test.mjs"
   },
   "rightkit": {
     "publishCheck": {

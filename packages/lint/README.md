@@ -144,6 +144,10 @@ Agent-facing prose is read on every session, so it has a byte budget. The files 
 
 `include`, `generated` (paths or globs) and `ignoreRefs` (regular-expression sources for reference text to skip) are optional and kept by `--update`.
 
+## comments: strict mode
+
+`"strict": true` or `"strict": { "typescript": "<TypeScript 5 or 6 package folder, relative to the root>" }` in `ci/comment-baseline.json`. It also reads CSS, Java, `.cc`, `.cpp` and `.psm1`; counts Python docstrings (needs `py -3.11` on Windows, `python3` elsewhere); reads PowerShell with its parser when it is installed; keeps only the Rust, Swift, Kotlin, TypeScript/Vite/Biome, Python and `#Requires` directives; and leaves `generated/`, `dist/`, `target/`, `vendor/`, `third_party/`, `.d.ts` and `.generated.*` out. Without `typescript`, JS and TS use the built-in lexer. `check --update` keeps the key. Without `strict` nothing changes.
+
 ## deadcode: the knip and jscpd ratchet
 
 `rightkit-lint deadcode check [--root <dir>] [--baseline <file>]` runs `pnpm exec knip` and `pnpm exec jscpd` in the root and fails when any knip category, the jscpd clone count or the duplication percentage is above the baseline (default `ci/deadcode-baseline.json`: `{ "knip": { <every category>: n }, "jscpd": { "clones": n, "percentage": n } }`). The app lists `knip` and `jscpd` in its own devDependencies.

@@ -132,11 +132,11 @@ let package = Package(
         .target(name: "RightKitPillCABI", path: "swift/RightKitSwift/Sources/RightKitPillCABI"),
         .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay", "RightKitPillCABI"], path: "swift/RightKitSwift/Sources/RightKitDictationPill"),
         .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill", "RightKitPillCABI"], path: "swift/RightKitSwift/Tests/RightKitDictationPillTests"),
-        .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitVoiceCommand"),
+        .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore", "RightKitAudio", "RightKitSpeech"], path: "swift/RightKitSwift/Sources/RightKitVoiceCommand"),
         .testTarget(name: "RightKitOverlayTests", dependencies: ["RightKitOverlay"], path: "swift/RightKitSwift/Tests/RightKitOverlayTests"),
         // FSEvents file watcher (macOS only; the target is empty on iOS). CoreServices from the SDK.
         .target(name: "RightKitWatch", path: "swift/RightKitSwift/Sources/RightKitWatch"),
-        .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio"], path: "swift/RightKitSwift/Tests/RightKitVoiceCommandTests"),
+        .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"], path: "swift/RightKitSwift/Tests/RightKitVoiceCommandTests"),
         .testTarget(name: "RightKitWatchTests", dependencies: ["RightKitWatch"], path: "swift/RightKitSwift/Tests/RightKitWatchTests"),
         .target(name: "RightKitUI", path: "swift/RightKitSwift/Sources/RightKitUI"),
         .target(name: "RightKitDesign", path: "swift/RightKitSwift/Sources/RightKitDesign"),
