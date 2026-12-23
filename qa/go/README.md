@@ -44,7 +44,7 @@ platforms = ["macos", "windows"]
 go = { output = "qa-go/journeys-go", dir = "qa-e2e/go", test = "TestJ001" }
 ```
 
-`output` is `<gate workspace>/<stored program>` without `.exe`, `dir` is the package's folder. `qa-journeys check` reads the file and finds each test in its folder. `qa-journeys run --commit SHA --stored FILE --out NEWDIR` takes the reply of `gate stored --json`, checks each program against the gate's digest for that commit, and runs the journeys one after another without a time limit. It writes one log per journey and `result.json` (`rightkit.journeys.go/1`). Set the app's own journey switch in the environment.
+`output` is `<gate workspace>/<stored program>` without `.exe`, `dir` is the package's folder. `qa-journeys check` reads the file and finds each test in its folder. `qa-journeys run --commit SHA --stored FILE --out NEWDIR` takes the reply of `gate stored --commit SHA --to build`, checks each program against the gate's digest for that commit, and runs the journeys one after another without a time limit. It writes one log per journey and `result.json` (`rightkit.journeys.go/1`). Set the app's own journey switch in the environment.
 
 Only a journey whose test passed, with no part skipped, is `passed`. Without `--id` every journey of the platform that is not `state = "declared"` is chosen, and one that names no Go test is `missing`. An unknown id, another commit or a changed program is refused before anything starts. `release_critical` is not read: QA informs the owner and never blocks a release (`docs/design/SUITE-QA-ARCHITECTURE.md`). The result is not the receipt of the Rust `rightkit-qa` runner, and `right-release qa` does not accept it.
 

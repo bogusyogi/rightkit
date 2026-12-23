@@ -78,9 +78,9 @@ func app(t *testing.T, manifest string) fixture {
 	if Platform() == "windows" {
 		name += ".exe"
 	}
-	record, err := json.Marshal(map[string]any{"commit": testCommit, "to": "build", "class_a": "pass", "workspaces": map[string]any{
-		"qa-go": map[string]any{"not_stored": []string{}, "stored": []any{map[string]any{
-			"step": "build:1", "folder": bin, "sha256": map[string]string{name: fmt.Sprintf("%x", sha256.Sum256(program))}}}}}})
+	record, err := json.Marshal(map[string]any{"commit": testCommit, "to": "build", "class_a": "pass", "build_status": "pass",
+		"tests_status": "pass", "tree": testCommit, "workspaces": map[string]any{"qa-go": map[string]any{"build_status": "pass", "not_stored": []string{}, "stored": []any{map[string]any{
+			"step": "build:1", "class": "build", "folder": bin, "sha256": map[string]string{name: fmt.Sprintf("%x", sha256.Sum256(program))}}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,6 +190,19 @@ func TestRunRefusesBeforeAnythingStarts(t *testing.T) {
 		"declared id":      {args: []string{"--id", "J-002"}, says: "only declared"},
 		"another platform": {args: []string{"--id", "J-003"}, says: "not for"},
 		"another commit":   {args: []string{"--commit", strings.Repeat("a", 40)}, says: "not " + strings.Repeat("a", 40)},
+		"failed build": {says: "its build at", change: func(t *testing.T, f fixture) {
+			record, err := os.ReadFile(f.stored)
+			if err != nil {
+				t.Fatal(err)
+			}
+			failed := bytes.Replace(record, []byte(`{"qa-go":{"build_status":"pass"`), []byte(`{"qa-go":{"build_status":"fail"`), 1)
+			if bytes.Equal(failed, record) {
+				t.Fatal("the record has no build status")
+			}
+			if err := os.WriteFile(f.stored, failed, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		"changed program": {says: "hashes to", change: func(t *testing.T, f fixture) {
 			files, err := filepath.Glob(filepath.Join(f.root, "bin", "*"))
 			if err != nil || len(files) != 1 {

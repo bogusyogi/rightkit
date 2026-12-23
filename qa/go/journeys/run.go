@@ -60,7 +60,7 @@ const usage = `usage:
   qa-journeys check [--root DIR]
   qa-journeys run   [--root DIR] --commit SHA --stored FILE --out NEWDIR [--id ID]...
 
-FILE is the reply of "gate stored --json" for SHA ("-" reads standard input). Set the app's own switch
+FILE is the reply of "gate stored --commit SHA --to build" for SHA ("-" reads standard input). Set the app's own switch
 for journeys in the environment: without it they skip themselves, and a skipped journey is not a pass.`
 
 type idList []string
