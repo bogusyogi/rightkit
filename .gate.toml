@@ -158,6 +158,7 @@ features = "agent_mcp,advanced-http"
 features = "host"
 
 [workspace.rightkit-agent-tools]
+features = "grants-sqlite"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_build = [
   "cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli",
@@ -210,13 +211,32 @@ features = "agent_hooks-host-env"
 features = "commands"
 
 [workspace.rightkit-job-queue]
-features = "serve"
+features = "serve,input-file"
 
 [workspace.rightkit-llm]
 features = "agent_providers"
 
 [workspace.rightkit-models]
 features = "rightapps"
+
+# Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
+[workspace.rightkit-db]
+features = "cipher,encrypted-lifecycle,sqlcipher-libtomcrypt"
+
+[workspace.rightkit-device]
+features = "credentials"
+
+[workspace.rightkit-memory-client]
+features = "agent_host"
+
+[workspace.rightkit-qa-host]
+features = "history"
+
+[workspace.rightkit-tts]
+features = "engine"
+
+[workspace.rightkit-vault-mcp]
+features = "broker"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
@@ -226,7 +246,7 @@ features = "transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-l
 features = "store"
 
 [workspace.rightkit-dictation-tauri]
-features = "tauri"
+features = "tauri,tray"
 
 [workspace.rightkit-fsindex]
 features = "supervisor"
@@ -244,7 +264,7 @@ features = "project-budgets"
 features = "cli-run,tool-broker"
 
 [workspace.rightkit-tauri-shell]
-features = "background-update,companion,crash,daemon-host,host-services,image-pixels,logs,quick-fill,resident-attach,update"
+features = "background-update,companion,crash,daemon-host,host-services,image-pixels,logs,quick-fill,resident-attach,update,license,menubar-helper"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
