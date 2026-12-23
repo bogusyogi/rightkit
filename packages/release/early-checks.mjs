@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
+import { readBytes as keptBytes } from "./run-files.mjs";
 
 const parseToml = (text) => loadTomlParse()(text);
 
@@ -13,7 +14,7 @@ const joinRel = (dir, name) => {
   const joined = path.posix.normalize(dir ? `${dir}/${name}` : name || ".").replace(/\/+$/, "");
   return joined === "." ? "" : joined;
 };
-const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
+const readText = (root, rel) => keptBytes(root, rel)?.toString("utf8") ?? null;
 const SEMVER = /^\d+\.\d+\.\d+$/;
 
 function braceBlock(text, open) {

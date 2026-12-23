@@ -1,6 +1,10 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Moved from a host app (macOS), additive, written, not compiled: new target RightKitAIUsage (`ClaudeUsageResponse`, `ClaudeResetCredits`, `UsageResetCredits`, `ClaudeUsageText`, `ClaudeDesktopUsageCache` with a host zstd binding, `CodexUsagePayload`, `CodexAuthFile`). A Swift twin of `rightkit-ai-accounts`, so readings work with the engine off. Labels stay with the host.
+- Moved from a host app (macOS), additive, written, not compiled: new target RightKitClipboardStore (`ClipDisk`, `ClipSeal`, `ClipRetention`, the clipboard item and board types and their JSON form). The host supplies the magic bytes, Keychain service and account, log labels and default board colour; the stored format is unchanged.
+- Moved from a host app: RightKitLauncher `RightKitCurrencyRateStore` (rate fetch and JSON cache; the host passes the cache file, endpoints and recorder).
+- Fixed: the root manifest lacked `RightKitPresentationTests` and three RightKitLauncher dependencies.
 - New product `RightKitMeshLink` (target `CRightKitMeshFFI` carries the C header): the Swift side of crate `rightkit-mesh-ffi`, replacing the path-only package `swift/RightKitMeshLink` so an app takes it from the tag. The host links the static library. Written, not compiled. Additive. See `docs/MeshLink.md`.
 - Moved from a host app (macOS), additive, written, not compiled: RightKitLauncher gains `RightKitCalculator`, `RightKitConversion`, `RightKitConversionLabels`, `RightKitCurrencyRates`, `RightKitNotes`, `RightKitNote`, `RightKitNoteFile` and `RightKitNoteMarkdown` (the host passes the notes folder and rate source; stored note files and `notes-index.json` are unchanged).
 - Fixed: a Keychain read that failed looked like no saved key. Added `SyncedCredentialReconciler.readResult`, `BYOKPolishKeyStore.keyState(for:)` and `BYOKPolishSettings.unreadableProviders`; the `read` handle may throw.

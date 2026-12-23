@@ -61,6 +61,8 @@ let package = Package(
         .library(name: "RightKitNotifications", targets: ["RightKitNotifications"]),
         .library(name: "RightKitAgentSessions", targets: ["RightKitAgentSessions"]),
         .library(name: "RightKitLauncher", targets: ["RightKitLauncher"]),
+        .library(name: "RightKitClipboardStore", targets: ["RightKitClipboardStore"]),
+        .library(name: "RightKitAIUsage", targets: ["RightKitAIUsage"]),
         .library(name: "RightKitEngineClient", targets: ["RightKitEngineClient"]),
         .library(name: "RightKitEngine", targets: ["RightKitEngine"]),
         .library(name: "RightKitHub", targets: ["RightKitHub"]),
@@ -226,6 +228,10 @@ let package = Package(
         .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"]),
         .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"]),
+        // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
+        .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
+        .target(name: "RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
         .testTarget(name: "RightKitHubTests", dependencies: ["RightKitHub", "RightKitHubQA"]),

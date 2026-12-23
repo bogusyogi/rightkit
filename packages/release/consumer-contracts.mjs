@@ -3,6 +3,7 @@ import { thirdPartyCargoDepsDigest, thirdPartyPnpmDepsDigest } from "./license-n
 import fs from "node:fs";
 import path from "node:path";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
+import { readBytes as keptBytes } from "./run-files.mjs";
 
 const DATA_FILE = new URL("./consumer-contracts.json", import.meta.url);
 let cachedData = null;
@@ -13,8 +14,8 @@ export function contractData() {
 
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
 const HISTORY_TREE = /(^|\/)(evidence|release-evidence|receipts?|fixtures?|archive|audits|plans|handoffs?|reports?|provenance)\//i;
-const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8").replace(/^﻿/, ""); } catch { return null; } };
-const readBytes = (root, rel) => { try { return fs.readFileSync(path.join(root, rel)); } catch { return null; } };
+const readText = (root, rel) => keptBytes(root, rel)?.toString("utf8").replace(/^﻿/, "") ?? null;
+const readBytes = keptBytes;
 const lineOf = (text, offset) => { let line = 1; for (let i = text.indexOf("\n"); i !== -1 && i < offset; i = text.indexOf("\n", i + 1)) line += 1; return line; };
 const dirOf = (file) => (file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "");
 const join = (dir, rel) => (dir ? `${dir}/${rel}` : rel);

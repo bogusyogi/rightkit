@@ -42,7 +42,7 @@ rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
 rightkit-agent-policy = { version = "0.2.5", path = "../rightkit-agent-policy" }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
-rightkit-mcp = { version = "0.10.0", path = "../rightkit-mcp", features = ["agent_mcp"] }
+rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp"] }
 rightkit-agent-engine-history = { version = "0.1.6", path = "../rightkit-agent-engine-history" }
 rightkit-agent-host-traits = { version = "0.1.0", path = "../rightkit-agent-host-traits" }
 # `execution` (the launch-adapter types `ToolContext` carries) in every build; the PTY half (`pty`, which links `rightkit-pty`) only under `host`.
@@ -69,7 +69,7 @@ flate2 = "1"
 rightkit-browser = { version = "0.3.7", path = "../rightkit-browser", optional = true }
 rightkit-ocr = { version = "0.3.0", path = "../rightkit-ocr", default-features = false, features = ["native"], optional = true }
 rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg", features = ["agent_media"], optional = true }
-rightkit-agent-plugins = { version = "0.1.0", path = "../rightkit-agent-plugins", optional = true }
+rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins", optional = true }
 portable-pty = { version = "0.9", optional = true }
 # PNG and JPEG decode for the bounded image downscale (`tool_options::images_downscaled`), in every build.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.1.4
+## 0.2.0 (unpublished)
 
-Written, not compiled. Needs `rightkit-remote-gateway` 0.1.12.
+- **Breaking:** requires `rightkit-remote-gateway` 0.2; its `Settings` and `clean_site` are in the public API.
+Written, not compiled. Needs `rightkit-remote-gateway` 0.2.0.
 
 - `agent_tools::run`: the `browser.*` tools over this crate's browser, with the gate, the owner's approval for a press that may send, buy, publish or delete, and the refusal of sensitive input. `agent_tools::verify_fill_target`.
 - `agent_tools::SessionBrowser`: this browser as the gateway's saved-login and payment fill sees it.

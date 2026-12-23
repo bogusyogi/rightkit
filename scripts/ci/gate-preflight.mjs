@@ -115,10 +115,6 @@ export function manifestName(dir, file) {
   return /^\[package\][^\[]*?^name\s*=\s*"([^"]+)"/ms.exec(text)?.[1] ?? null;
 }
 
-const planRefusal = (error) => /\b(?:npm|Rust) global input\(s\) changed: [^\n]*/.exec(`${error?.stderr ?? ""}\n${error?.message ?? ""}`)?.[0] ?? null;
-/** A range that changes a shared input cannot be expanded into a CI dispatch. That stops a push, CI and publish; a build that named its workspaces dispatches nothing. */
-export const ciOnlyRefusal = (folders, error) => Boolean(folders?.length) && planRefusal(error) !== null;
-
 // The isolated repository deliberately has no remotes. Use only the Git
 // metadata of the source whose objects the gate has mounted, never its files.
 export function sourceRepositoryName(release) {
@@ -152,17 +148,16 @@ async function managed() {
   console.log(`preflight: repository rules on ${commit}, base ${parent}`);
   const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
   console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
-  const code = await main(["--commit", commit], { snapshot: root, folders });
-  console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
-  try {
-    const { windows, macos, scanned } = await planCommitted(root, parent);
-    console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
-  } catch (error) {
-    if (!ciOnlyRefusal(folders, error)) throw error;
-    console.log(`preflight: no CI plan for this range (a build that names its workspaces dispatches none, OD-31): ${planRefusal(error)}`);
-    // The plan chose what the secret scan reads; without one, the folders the build named are still read.
-    console.log(`preflight: ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);
+  const changed = folders ? execFileSync("git", ["diff", "--name-only", "-z", "--no-renames", parent, commit, "--"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean) : null;
+  const code = await main(["--commit", commit], { snapshot: root, folders, changed });
+  if (folders) {
+    // A build that names its workspaces dispatches no CI (OD-31), so no CI plan is made for it; the folders it named are still read for secrets.
+    console.log(`preflight: no CI plan for a build that names its workspaces; ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);
+    return code;
   }
+  console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
+  const { windows, macos, scanned } = await planCommitted(root, parent);
+  console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
   return code;
 }
 
