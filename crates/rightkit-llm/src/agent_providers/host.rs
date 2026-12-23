@@ -275,6 +275,16 @@ pub fn set_context_window_resolver(resolver: fn(&str) -> Option<u64>) -> bool {
     CONTEXT_WINDOW.set(resolver).is_ok()
 }
 
+/// The `context_window` that the user's and the workspace's configuration files give `model`, read
+/// anew on each call: the resolver for [`set_context_window_resolver`] of a host that keeps its
+/// limits in `rightkit_agent_config`.
+pub fn configured_context_window(model: &str) -> Option<u64> {
+    rightkit_agent_config::ConfigLoader::new()
+        .load_files_default()
+        .context_limits_for(model)
+        .context_window
+}
+
 /// The configured context window of `model`, when the host supplied a resolver and it knows one.
 pub(crate) fn context_window_for(model: &str) -> Option<u64> {
     CONTEXT_WINDOW.get().and_then(|resolver| resolver(model))

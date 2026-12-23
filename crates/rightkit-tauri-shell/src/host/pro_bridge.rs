@@ -909,6 +909,86 @@ impl UnsupportedProBridgeStatus {
     }
 }
 
+/// The caller check of [`unsupported_pro_bridge_commands!`](crate::unsupported_pro_bridge_commands).
+///
+/// # Errors
+///
+/// `forbidden` when `allowed` refuses the window `label` for `command`.
+pub fn authorize_stand_in(
+    label: &str,
+    command: &str,
+    allowed: fn(&str, &str) -> bool,
+) -> Result<(), String> {
+    if allowed(label, command) {
+        Ok(())
+    } else {
+        Err("forbidden".to_string())
+    }
+}
+
+/// Define, in the calling module, the four bridge commands of a platform that has no bridge: each
+/// checks its caller, the status answers [`UnsupportedProBridgeStatus`] with `detail`, and the
+/// setters change nothing. `allowed` takes the window label and the command name. The commands have
+/// the names of the real ones, so the page and the app's handler list are the same on every platform.
+#[macro_export]
+macro_rules! unsupported_pro_bridge_commands {
+    ($detail:expr, $allowed:expr $(,)?) => {
+        #[::tauri::command]
+        pub async fn pro_bridge_status(
+            webview: ::tauri::Webview<::tauri::Wry>,
+        ) -> ::std::result::Result<
+            $crate::host::pro_bridge::UnsupportedProBridgeStatus,
+            ::std::string::String,
+        > {
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_status",
+                $allowed,
+            )?;
+            Ok($crate::host::pro_bridge::UnsupportedProBridgeStatus::new(
+                $detail,
+            ))
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_set_sync_enabled(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            enabled: bool,
+        ) -> ::std::result::Result<(), ::std::string::String> {
+            let _ = enabled;
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_set_sync_enabled",
+                $allowed,
+            )
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_suppress_consumption(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            suppressed: bool,
+        ) -> ::std::result::Result<(), ::std::string::String> {
+            let _ = suppressed;
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_suppress_consumption",
+                $allowed,
+            )
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_after_activation(
+            webview: ::tauri::Webview<::tauri::Wry>,
+        ) -> ::std::result::Result<(), ::std::string::String> {
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_after_activation",
+                $allowed,
+            )
+        }
+    };
+}
+
 impl ProBridge {
     /// [`ProBridge::status`] marked as supported.
     pub fn supported_status(&self) -> SupportedProBridgeStatus {
@@ -927,5 +1007,24 @@ impl ProBridge {
         self.suppress_consumption(false)?;
         self.run_launch_algorithm();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod stand_in_tests {
+    use super::authorize_stand_in;
+
+    #[test]
+    fn a_stand_in_command_refuses_a_caller_the_host_does_not_allow() {
+        let allowed: fn(&str, &str) -> bool =
+            |label, command| label == "main" && command == "pro_bridge_status";
+        assert_eq!(
+            authorize_stand_in("main", "pro_bridge_status", allowed),
+            Ok(())
+        );
+        assert_eq!(
+            authorize_stand_in("other", "pro_bridge_status", allowed),
+            Err("forbidden".to_string())
+        );
     }
 }

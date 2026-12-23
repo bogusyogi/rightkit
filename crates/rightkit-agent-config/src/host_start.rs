@@ -73,10 +73,56 @@ pub fn remove_inherited_env(shared: &[&str], host: &[&str]) {
     }
 }
 
+/// The variables through which RightKit crates take a debugging or recording hook, by suffix.
+const PROVIDER_HOOKS: [&str; 6] = [
+    "OAUTH_CALLBACK_HOST",
+    "RECORD_REPLAY",
+    "DISABLE_DEFAULT_MCP",
+    "REPLAY_CORPUS_DIR",
+    "CONTEXT_INSPECTION_PATH",
+    "CONTEXT_INSPECTION_KEY",
+];
+
+/// How many of [`PROVIDER_HOOKS`] also go under the host's own prefix: the context inspection pair,
+/// last in the list, stays there, where the person who runs the host turns it on.
+const HOST_PREFIXED_HOOKS: usize = 4;
+
+/// Drop the inherited provider hooks, so a variable left in the environment that starts the host
+/// cannot redirect a sign-in, record traffic or turn off the default MCP servers. Call at start-up,
+/// before any other thread exists.
+pub fn remove_inherited_provider_hooks() {
+    remove_inherited_env(&PROVIDER_HOOKS, &PROVIDER_HOOKS[..HOST_PREFIXED_HOOKS]);
+}
+
 /// The TOML file at `path` as a JSON value; `None` when it is missing or unreadable.
 pub fn toml_file_as_json(path: &Path) -> Option<serde_json::Value> {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| text.parse::<toml::Table>().ok())
         .and_then(|table| serde_json::to_value(table).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_provider_hook_is_dropped_under_the_shared_prefix() {
+        let names = PROVIDER_HOOKS.map(|suffix| format!("RIGHTKIT_{suffix}"));
+        for name in &names {
+            std::env::set_var(name, "inherited");
+        }
+        remove_inherited_provider_hooks();
+        for name in &names {
+            assert!(std::env::var_os(name).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_the_context_inspection_pair_stays_under_the_host_prefix() {
+        assert_eq!(
+            PROVIDER_HOOKS[HOST_PREFIXED_HOOKS..],
+            ["CONTEXT_INSPECTION_PATH", "CONTEXT_INSPECTION_KEY"]
+        );
+    }
 }

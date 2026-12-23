@@ -13,7 +13,7 @@ use rightkit_child_process::{OwnedChild, OwnedCommand};
 use rightkit_daemon::loopback::app_client::{self, AppDaemon, AppPresence, AutostartClaimError};
 use rightkit_daemon::loopback::LoopbackAdopt;
 use rightkit_logs::{DetachedLog, Drainer, RotatingTextWriter};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 const LOG_FILE: &str = "daemon.log";
 const RAW_LOG_FILE: &str = "daemon.log.raw";
@@ -315,6 +315,20 @@ pub struct DaemonHostSpec {
     pub presence_label: &'static str,
 }
 
+/// The app's side of [`DaemonHost::handle_run_event`].
+pub struct DaemonRunHost {
+    /// Closing this window quits the app.
+    pub main_label: &'static str,
+    /// The first-run setup window.
+    pub setup_label: &'static str,
+    /// Save the placement of a window soon, after a move or a resize.
+    pub schedule_save: fn(&AppHandle, &str),
+    /// Save the placement of a window before the app ends.
+    pub save_now: fn(&AppHandle, &str),
+    /// The setup window is closing.
+    pub setup_closing: fn(&AppHandle),
+}
+
 /// The supervisor of one daemon.
 pub struct DaemonHost {
     spec: DaemonHostSpec,
@@ -589,6 +603,51 @@ impl DaemonHost {
         });
     }
 
+    /// Keep the daemon and the main window's placement in order over the app's run events. The first
+    /// exit request or close of the main window saves the placement, holds the exit back, and quits
+    /// the daemon before the app; the exit that follows passes. At the end the instance claim is
+    /// released before the last of the daemon's log is drained.
+    pub fn handle_run_event(
+        &'static self,
+        app: &AppHandle,
+        event: &RunEvent,
+        host: &DaemonRunHost,
+    ) {
+        match event {
+            RunEvent::Exit => {
+                crate::instance_claim::release(app);
+                self.finish_log_capture();
+            }
+            RunEvent::ExitRequested { api, .. } => {
+                self.log_event(app, "run event: exit requested");
+                if self.claim_exit_cleanup() {
+                    (host.save_now)(app, host.main_label);
+                    api.prevent_exit();
+                    self.quit_then_exit(app);
+                }
+            }
+            RunEvent::WindowEvent { label, event, .. } => match event {
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) if label == host.main_label => {
+                    (host.schedule_save)(app, label);
+                }
+                WindowEvent::CloseRequested { api, .. }
+                    if label == host.main_label && self.claim_exit_cleanup() =>
+                {
+                    self.log_event(app, &format!("window event: {label} close requested"));
+                    (host.save_now)(app, label);
+                    api.prevent_close();
+                    self.quit_then_exit(app);
+                }
+                WindowEvent::CloseRequested { .. } if label == host.setup_label => {
+                    self.log_event(app, &format!("window event: {label} close requested"));
+                    (host.setup_closing)(app);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
     /// True for the first caller only: that caller runs the exit sequence.
     pub fn claim_exit_cleanup(&self) -> bool {
         !self.exit_claimed.swap(true, Ordering::SeqCst)
@@ -642,4 +701,22 @@ impl DaemonHost {
 
 async fn within_budget<F: std::future::Future>(budget: Duration, work: F) -> Option<F::Output> {
     tokio::time::timeout(budget, work).await.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_exit_request_runs_the_cleanup() {
+        let host = DaemonHost::new(DaemonHostSpec {
+            daemon: || AppDaemon::new(None, 1, "test"),
+            command: |_| Err("not started".to_string()),
+            connected: |_, _| {},
+            presence_kind: "app",
+            presence_label: "test",
+        });
+        assert!(host.claim_exit_cleanup());
+        assert!(!host.claim_exit_cleanup());
+    }
 }

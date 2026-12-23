@@ -35,8 +35,8 @@
 //!    the session store (product name, journal-mode variable, browser artifact producer, latency
 //!    observer), bot messaging, orchestration, the attention crate (state folder, source-trust
 //!    header, default source), the daemon's source-trust header and HTTP user agent, and the
-//!    removal of inherited provider hooks (`OAUTH_CALLBACK_HOST`, `RECORD_REPLAY`,
-//!    `DISABLE_DEFAULT_MCP`, `REPLAY_CORPUS_DIR` under the shared and the host's prefix). The
+//!    removal of inherited provider hooks
+//!    (`rightkit_agent_config::remove_inherited_provider_hooks`, which holds the list). The
 //!    terminal-UI and hook crates are named by [`run`] itself from the configuration names.
 //! 4. **Options of this crate.** The [`host_options`] the host sets, every one of them once, and
 //!    the values it passes for the bundled skills, the web client files and the tool-registry

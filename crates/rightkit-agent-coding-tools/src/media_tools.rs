@@ -24,6 +24,7 @@
 use crate::context::ToolContext;
 use crate::shell::NativeCommandSandboxAdapter;
 use crate::tool_trait::{Tool, ToolResult};
+use rightkit_ffmpeg::agent_media::OcrFailure;
 use rightkit_sandbox::execution::{
     CommandLaunchSpec, ProcessLaunchAdapter as _, ProcessLaunchContext,
 };
@@ -206,13 +207,22 @@ pub const MEDIA_TOOL_NAMES: &[&str] = &[
 ];
 
 /// OS-native OCR through RightKit, native backend only (no ONNX fallback): the newline-joined line text.
-fn native_ocr(path: &std::path::Path) -> Result<String, String> {
+fn native_ocr(path: &std::path::Path) -> Result<String, OcrFailure> {
     let mut ocr = rightkit_ocr::Ocr::new(rightkit_ocr::OcrOptions::new(
         rightkit_ocr::BackendPreference::Native,
     ));
     ocr.recognize_file(path)
         .map(|result| result.text())
-        .map_err(|e| e.to_string())
+        .map_err(ocr_failure)
+}
+
+/// An OS without a recogniser is told apart from a failed read, so `ocr_onnx` can use tesseract.
+fn ocr_failure(error: rightkit_ocr::OcrError) -> OcrFailure {
+    if error.kind().is_backend_unavailable() {
+        OcrFailure::BackendUnavailable
+    } else {
+        OcrFailure::Failed(error.to_string())
+    }
 }
 
 #[async_trait::async_trait]
@@ -240,7 +250,7 @@ impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
         };
         // Live daemon owner supplies process lifecycle adapter explicitly;
         // media crate no longer owns an uninjectable raw spawn seam.
-        rightkit_ffmpeg::agent_media::set_ocr_provider(native_ocr);
+        rightkit_ffmpeg::agent_media::set_checked_ocr_provider(native_ocr);
         let adapter = GovernedMediaProcessLaunchAdapter {
             network_required: ctx.execution_network_profile.is_some(),
         };
@@ -272,6 +282,19 @@ impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
 mod tests {
     use super::*;
     use crate::ToolRegistry;
+
+    #[test]
+    fn a_missing_recogniser_is_not_reported_as_a_failed_read() {
+        let missing = rightkit_ocr::OcrError::BackendUnavailable(format!(
+            "{} no language pack",
+            rightkit_ocr::WINDOWS_OCR_UNAVAILABLE
+        ));
+        assert_eq!(ocr_failure(missing), OcrFailure::BackendUnavailable);
+
+        let failed = rightkit_ocr::OcrError::Runtime("bad image".into());
+        let message = failed.to_string();
+        assert_eq!(ocr_failure(failed), OcrFailure::Failed(message));
+    }
 
     #[test]
     fn media_tool_is_excluded_when_not_in_allow_list() {

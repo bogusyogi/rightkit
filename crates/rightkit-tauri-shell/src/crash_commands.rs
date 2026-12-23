@@ -42,12 +42,15 @@ pub enum SinkCaller {
     AnyWebview,
 }
 
+type RecordHook = Box<dyn Fn(&WindowErrorReport) + Send + Sync>;
+
 /// The native recording of renderer errors: the crash configuration (where reports go and what is
 /// redacted) and the rate limit shared by every report of the process.
 pub struct CrashSink {
     config: CrashConfig,
     gate: WindowErrorGate,
     caller: SinkCaller,
+    on_record: Option<RecordHook>,
 }
 
 impl CrashSink {
@@ -56,6 +59,7 @@ impl CrashSink {
             config,
             gate,
             caller: SinkCaller::default(),
+            on_record: None,
         }
     }
 
@@ -76,10 +80,23 @@ impl CrashSink {
         self
     }
 
+    /// Call `hook` after each report, also one the rate limit refused, for the host's own log. The
+    /// report is untrusted: log [`WindowErrorReport::kind_name`], not its text.
+    pub fn with_on_record(
+        mut self,
+        hook: impl Fn(&WindowErrorReport) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_record = Some(Box::new(hook));
+        self
+    }
+
     /// Record one renderer error as a window crash report, unless the gate refuses it. No path or
     /// recording state is returned to the renderer.
     pub fn record(&self, report: WindowErrorReport) {
         let _ = record_window_error(&self.config, &self.gate, &report);
+        if let Some(hook) = &self.on_record {
+            hook(&report);
+        }
     }
 }
 
@@ -89,7 +106,8 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, config: CrashConfig, gate: Window
     install_sink(app, CrashSink::new(config, gate))
 }
 
-/// [`install`] with a [`CrashSink`] the host built, for one with its own [`SinkCaller`] rule.
+/// [`install`] with a [`CrashSink`] the host built, for one with its own [`SinkCaller`] rule or
+/// [`CrashSink::with_on_record`] hook.
 pub fn install_sink<R: Runtime>(app: &AppHandle<R>, sink: CrashSink) -> bool {
     app.manage(sink)
 }
@@ -293,6 +311,22 @@ mod tests {
         sink.record(report("error", "second"));
 
         assert_eq!(out.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_record_hook_hears_every_report_also_a_rate_limited_one() {
+        let (config, out) = capturing_config();
+        let heard: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        let log = Arc::clone(&heard);
+        let gate = WindowErrorGate::new(Duration::from_secs(60), 1, 1);
+        let sink = CrashSink::new(config, gate)
+            .with_on_record(move |report| log.lock().unwrap().push(report.kind_name()));
+
+        sink.record(report("error", "first"));
+        sink.record(report("unhandledrejection", "second"));
+
+        assert_eq!(out.lock().unwrap().len(), 1);
+        assert_eq!(*heard.lock().unwrap(), ["error", "unhandledrejection"]);
     }
 
     #[test]
