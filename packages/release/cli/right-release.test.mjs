@@ -96,8 +96,6 @@ const GUARDED = [
   ["stage-xcframework", ["stage-xcframework", "--crate", "c", "--targets", "t", "--out", "x"], { spawn: ["stage-xcframework.mjs", "--crate", "c", "--targets", "t", "--out", "x"] }],
   ["sign-mac-files", ["sign-mac-files", "--dry-run"], { spawn: ["sign-mac-files.mjs", "--dry-run"] }],
   ["direct-release finalize", ["direct-release", "finalize", "--dry-run"], { spawn: ["direct-release-command.mjs", "finalize", "--dry-run"] }],
-  // development.mjs is gone (2eee8e4d3): dev is still guarded, and a green one finds no command.
-  ["dev", ["dev", "--platform", "win", "--dry-run"], { unknown: "dev" }],
   ["qa", ["qa", "--stage", "source", "--platform", "win"], { spawn: ["release-qa-command.mjs", "--stage", "source", "--platform", "win"] }],
   // Host uploads are retired (d31df74a9, 59d9402fe) and package needs the gate's stored result (b582d3371): refused at entry.
   ["upload", ["upload", "--release", "r1", "--platform", "win", "--tier", "patch"], { refused: /^right-release: use ship --no-upload/m }],
@@ -193,11 +191,12 @@ test("there is no flag that skips the check", (t) => {
     assert.equal(result.status, 1, flag);
     assert.deepEqual(result.calls, [], flag);
   }
-  // a help or version word is not a way past it either, also when it belongs to the command being run (after --)
-  for (const args of [["build", "--help"], ["recipe-build", "--help"], ["test", "--", "-v"]]) {
+  // asking for help starts at most the command's own script, with only --help; a help or version word is not a way past the check, also when it belongs to the command being run (after --)
+  for (const [status, ...args] of [[0, "build", "--help"], [0, "recipe-build", "--help"], [1, "test", "--", "-v"]]) {
     const result = runCli(t, repo, args);
-    assert.equal(result.status, 1, args.join(" "));
-    assert.deepEqual(result.calls, [], args.join(" "));
+    assert.equal(result.status, status, args.join(" "));
+    assert.deepEqual(result.spawns.filter((command) => command.at(-1) !== "--help"), [], args.join(" "));
+    if (status) assert.deepEqual(result.calls, [], args.join(" "));
   }
 });
 
@@ -227,9 +226,9 @@ test("a baseline entry cannot excuse what the build refuses: switches-inventory 
   }
 });
 
-test("build, packaging, addon build and the signing commands check HEAD; dev, doctor, test, the staging commands and sign-mac-files check what a compile would see", (t) => {
+test("build, packaging, addon build and the signing commands check HEAD; doctor, test, the staging commands and sign-mac-files check what a compile would see", (t) => {
   const worktree = (name) => CHECKED_COMMANDS.get(name) === "worktree";
-  assert.deepEqual(GUARDED.map(([name]) => name).filter(worktree).sort(), ["dev", "doctor", "sign-mac-files", "stage-sidecar", "stage-xcframework", "test"]);
+  assert.deepEqual(GUARDED.map(([name]) => name).filter(worktree).sort(), ["doctor", "sign-mac-files", "stage-sidecar", "stage-xcframework", "test"]);
   const reached = GUARDED.filter(([, , expected]) => !expected.refused);
   // HEAD is red, the tree on disk is fixed and uncommitted: the commands that read HEAD refuse, the others go on.
   const headRed = app(t, { red: true });

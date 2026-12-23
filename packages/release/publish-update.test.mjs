@@ -43,7 +43,7 @@ function sealedRelease({ installer = [], updater = [], distribution = { provider
 function plan(release, tier) {
   const { config, manifest, sealed } = release;
   const { routes } = desktopRoutes({ config, platform: "win", tier, manifest });
-  return planR2Publication({ config, platform: "win", tier, sealed, routes, signatureFor: (item) => `signature:${item.platform}`, pipelineVersion: "9.9.9" });
+  return planR2Publication({ config, platform: "win", tier, sealed, routes, signatureFor: (item) => `signature:${item.signature}`, pipelineVersion: "9.9.9" });
 }
 
 const INSTALLER = { file: "Fixture-Setup.exe", key: "fixture/installers/windows/current/Fixture-Setup.exe" };

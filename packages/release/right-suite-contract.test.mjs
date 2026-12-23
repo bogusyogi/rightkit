@@ -572,7 +572,9 @@ test("RightKit exposes one current version manifest", () => {
   // recordPublished rewrites the staged table on every publish; assert its shape, not a snapshot.
   for (const [name, version] of Object.entries(versions.stagedCargo)) assert.match(version, /^\d+\.\d+\.\d+$/, `stagedCargo ${name}`);
   for (const [name, list] of Object.entries(versions.legacyCargo ?? {})) for (const version of list) assert.match(version, /^\d+\.\d+\.\d+$/, `legacyCargo ${name}`);
-  assert.deepEqual(versions.stagedSwift, { "rightkit-swift": { url: "https://github.com/Orthic-Labs/rightkit", version: "0.8.1" } });
+  assert.deepEqual(Object.keys(versions.stagedSwift), ["rightkit-swift"]);
+  assert.equal(versions.stagedSwift["rightkit-swift"].url, "https://github.com/Orthic-Labs/rightkit");
+  assert.match(versions.stagedSwift["rightkit-swift"].version, /^\d+\.\d+\.\d+$/);
   getCurrentCargoVersionContract();
 });
 
@@ -1274,22 +1276,14 @@ function assertEvidenceWorkflow(text, name) {
   assert.doesNotMatch(text, /pull_request_target/, `${name} must not use pull_request_target`);
   pinnedActionLines(text, name);
 }
-// publish-app: dispatch only; one job in the protected app-publication environment; class A before publication; the staged archive
-// unpacked outside the checkout with links and foreign paths refused; release only through the door; secrets only in that job.
+// publish-app is retired (orthic#36 RK-02): a hand start refuses, and the old publication job is switched off.
 function assertAppPublishWorkflow(text, name) {
   const doc = parseYaml(text);
   assert.deepEqual(Object.keys(doc.on ?? {}), ["workflow_dispatch"], `${name}: dispatch only`);
   assert.deepEqual(doc.permissions, { contents: "read" }, `${name}: read-only token`);
-  assert.deepEqual(Object.keys(doc.jobs), ["publish"], `${name}: one job`);
-  const job = doc.jobs.publish;
-  assert.equal(job.environment, "app-publication", `${name}: protected environment`);
-  const runs = job.steps.map((step) => step.run ?? "").join("\n");
-  assert.ok(runs.indexOf("rightkit-gate check --commit HEAD") >= 0 && runs.indexOf("rightkit-gate check --commit HEAD") < runs.indexOf("rightkit-gate --to release"), `${name}: class A before release`);
-  assert.match(runs, /unpack="\$RUNNER_TEMP\/unpack-\$platform"/, `${name}: unpacked outside the checkout`);
-  assert.match(runs, /! -type f ! -type d/, `${name}: links and special files refused`);
-  assert.match(runs, /RIGHTKIT_PUBLISHER|--to release/, name);
-  assert.doesNotMatch(runs, /right-release (upload|build|publish)/, `${name}: nothing reaches right-release around the door`);
-  assert.equal(job.steps.find((step) => /--to release/.test(step.run ?? ""))?.env?.RIGHTKIT_PUBLISHER, "github-environment", name);
+  assert.deepEqual(Object.keys(doc.jobs), ["retired", "publish"], `${name}: the refusal and the switched-off job`);
+  assert.match(doc.jobs.retired.steps.map((step) => step.run ?? "").join("\n"), /^exit 1$/m, `${name}: refuses`);
+  assert.equal(doc.jobs.publish.if, "${{ false }}", `${name}: publishes nothing`);
 }
 
 // publish-owner (rightkit#1322): dispatch only, read-only token; a verify job proves the owner approval and the qualifying CI of the source commit and holds no secret and no

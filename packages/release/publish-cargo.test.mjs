@@ -878,7 +878,7 @@ test("from-evidence refuses a batch receipt that lints only some feature sets of
   ] };
   fx.save();
   // A 0.4.0 batch receipt: clippy ran on the first feature set only. The gate still accepts it; replay must not.
-  await assert.rejects(runCargoPublish(fx.options, fx.execute, fx.deps), /missing batch clippy feature\/target coverage: --features async/);
+  await assert.rejects(runCargoPublish(fx.options, fx.execute, fx.deps), /batch clippy missing configured feature\/target coverage: --features async/);
   assert.equal(fx.commands.length, 0);
   run.batch.checks.push(lint(["--features", "async"])); fx.save();
   await runCargoPublish(fx.options, fx.execute, fx.deps);
