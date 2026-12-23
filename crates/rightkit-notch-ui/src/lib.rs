@@ -20,6 +20,7 @@ pub mod liquid;
 pub mod monitors;
 pub mod motion;
 pub mod panels;
+pub mod readings;
 #[cfg(windows)]
 pub mod render;
 #[cfg(windows)]

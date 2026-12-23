@@ -15,6 +15,7 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "digest"], path = "../rightkit-fs" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 serde = { version = "1", features = ["derive"] }
@@ -22,7 +23,6 @@ serde_json = { version = "1" }
 sysinfo = { version = "0.40" }
 thiserror = { version = "2" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
-rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-launcher = { version = "0.2.2", path = "../rightkit-launcher" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 zstd = { version = "0.14", default-features = false }

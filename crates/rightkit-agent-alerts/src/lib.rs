@@ -1,6 +1,12 @@
 //! Decides when a provider's usage meters are worth telling someone about. The application words the events, and keeps
 //! its own record of which limits it has already announced.
 
+pub mod levels;
+pub mod plugin_asks;
+pub mod queue;
+pub mod sessions;
+pub mod toasts;
+
 use std::collections::BTreeMap;
 
 const WARN_PERCENT: u8 = 80;

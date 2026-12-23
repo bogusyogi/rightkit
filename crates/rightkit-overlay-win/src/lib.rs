@@ -77,11 +77,16 @@ mod window;
 #[cfg(windows)]
 mod win;
 
+#[cfg(windows)]
+mod native;
+
 pub mod arrange;
 pub mod display_color;
 pub mod icons;
 pub mod layer_cache;
 pub mod lease_banner;
+#[cfg(windows)]
+pub mod lease_window;
 pub mod raster;
 pub mod response_layout;
 pub mod splash;
@@ -89,6 +94,8 @@ pub mod splash_card;
 pub mod splash_progress;
 pub mod takeover_layout;
 pub mod takeover_request;
+#[cfg(windows)]
+pub mod takeover_window;
 
 pub use anim::{Animation, Easing, FrameInfo};
 pub use color::Rgba;

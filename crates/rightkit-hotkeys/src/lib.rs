@@ -20,6 +20,7 @@ pub mod hold;
 pub mod hook_chord;
 pub mod hook_detail;
 pub mod middle_click;
+pub mod portable;
 pub mod ptt;
 pub mod ptt_timer;
 pub mod register_status;
@@ -27,6 +28,8 @@ pub mod registration;
 pub mod release_edge;
 #[cfg(any(target_os = "macos", test))]
 mod release_handoff;
+pub mod single;
+pub mod slots;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -44,6 +47,8 @@ pub use hook_chord::{AlreadyBound, HookChords, HookOutcome};
 pub use hook_detail::{is_thread_message, KeyEventDetail, MouseEvent, MouseKind};
 pub use register_status::RegisterFailure;
 pub use registration::{HotkeyApi, Registrations, UnregisterFailure};
+pub use single::{SingleHotkey, SingleRegistrar, SingleStatus, SingleSync};
+pub use slots::{ChordSlots, SlotRegistrar, SlotReport};
 
 pub mod tap_hold;
 

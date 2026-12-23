@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.4
+- Additive, moved from a host. `menu`: popup menu entries, built and tracked for one choice. Not compiled or run.
+
+- Additive, moved from a host. `locale::user_locale_name`. Not compiled or run.
 - `accent::system_accent`: the Windows accent colour as `0xRRGGBB`. Moved from Pulse's `windows/src/settings.rs`. Not compiled here.
 - `thumbnails` (a cached thumbnail worker and `round_corners`) and `wic::bmp_to_png`. Moved from a host. Not compiled.
 - `event` (named auto-reset events, `post_message`, `double_click_ms`), `dropped` (files dropped on a window), `screen` (monitor rectangles, the window under a point, a GDI screen copy, the pointer drawn onto it) and `fileicon::thumbnail` (the shell's picture for a file). Moved from Pulse's `windows/src/send_sys.rs` and `shot.rs`. Not compiled.

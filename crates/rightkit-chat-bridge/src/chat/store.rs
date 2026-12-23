@@ -2290,9 +2290,9 @@ impl Store {
     }
 
     /// Whether a chat's hook run shows its owner the receipts of its sent messages
-    /// (`policy.json` key `chatReceiptNotices`; on when absent).
+    /// (`policy.json` key `chatReceiptNotices`; off when absent).
     pub fn receipt_notices(&self) -> bool {
-        self.policy_flag("chatReceiptNotices", true)
+        self.policy_flag("chatReceiptNotices", false)
     }
 
     /// Turn receipt notices in chat hooks on or off on this computer.
