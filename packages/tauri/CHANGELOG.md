@@ -2,7 +2,7 @@
 
 ## 0.4.9
 
-- `createInvoke` (also `./invoke`): `invoke` behind a shell guard, with the app's own words. Additive.
+- `createInvoke`: `invoke` behind a shell guard, with the app's own words. Additive.
 
 ## 0.4.8
 

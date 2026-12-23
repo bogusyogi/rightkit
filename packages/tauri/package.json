@@ -23,10 +23,6 @@
     "./window": {
       "types": "./dist/window.d.ts",
       "import": "./dist/window.js"
-    },
-    "./invoke": {
-      "types": "./dist/invoke.d.ts",
-      "import": "./dist/invoke.js"
     }
   },
   "files": [
