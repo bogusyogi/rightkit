@@ -22,7 +22,7 @@ const USAGE = [
   "  ci          Run compile, then qualify the whole commit on CI.",
   "  ci-only     Run preflight locally, then CI without a local compile.",
   "--json emits one machine-readable result with the executed engine identity; diagnostics stay on stderr.",
-  "Both CI routes wait for the exact run and reject --workspace.",
+  "Both CI routes wait for the exact run; the workflow runs the whole commit, so ci-only rejects --workspace.",
   "rightkit-gate preflight [--list | --rule-tier compile] | --version | --help",
   "Deprecated alias: check means preflight.",
 ].join("\n");

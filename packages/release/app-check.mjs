@@ -1665,7 +1665,7 @@ export function runAppCheck({ repo, mode = "commit", commit, only = null, baseli
       else unapproved = baselineGrowth(listed.entries, anchored.text, { repoKey: key, app }).map((g) => ({ ...g, anchor: anchored.anchor }));
     }
     for (const f of fresh) {
-      lines.push(`FAIL ${f.rule} (${f.gap}): ${f.problem}`);
+      lines.push(`FAIL ${f.rule}${f.gap ? ` (${f.gap})` : ""}: ${f.problem}`);
       if (f.fix) lines.push(`     fix: ${f.fix}`);
     }
     for (const f of known) lines.push(`KNOWN ${f.rule}: ${f.problem}`);
@@ -1832,7 +1832,7 @@ export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, sou
 
 export async function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = (s) => process.stderr.write(`${s}\n`), label = "check", rules = RULES, defaultRepo = null, cwd = process.cwd(), central, now, snapshot = null } = {}) {
   const arg = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
-  if (argv.includes("--list")) { for (const r of rules) out(`${r.id} (${r.gap}) ${tierOf(r)}`); return 0; }
+  if (argv.includes("--list")) { for (const r of rules) out(`${r.id}${r.gap ? ` (${r.gap})` : ""} ${tierOf(r)}`); return 0; }
   const tier = arg("--rule-tier") ?? "compile";
   const repo = arg("--repo") ? path.resolve(arg("--repo")) : defaultRepo ?? repoRoot(cwd);
   if (!repo) { err(`${label}: not inside a git repository (use --repo <dir>)`); return 2; }
