@@ -98,6 +98,10 @@
       "types": "./dist/processHistory.d.ts",
       "import": "./dist/processHistory.js"
     },
+    "./levels": {
+      "types": "./dist/levels.d.ts",
+      "import": "./dist/levels.js"
+    },
     "./visiblePoll": {
       "types": "./dist/visiblePoll.d.ts",
       "import": "./dist/visiblePoll.js"

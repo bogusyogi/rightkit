@@ -1,6 +1,13 @@
 # Changelog
 
 ## 0.1.6
+- Additive. `phone_attachment::HeldAttachment`: the JPEG held beside a pending approval, checked against the operation's size and sha256 and read in chunks. Not compiled here.
+- Additive. `linux_install`: parses a Linux release digest manifest and writes the guest install command; the host passes the bundle file names and the heredoc marker. Not compiled here.
+- Additive. `phone_typing` (`Typing`, `Job`, `Outcome`): the queue through which a local helper claims a phone's message and types it into a chat. `Typing::new` takes the helper's name for the fallback reasons. Not compiled here.
+
+- `join_request`: the queue of requests to be let in (id rule, replace-the-older rule, cap, one-time answer, retry back-off and lock), taken over from the app. Whether the host may be joined, the lock and the wording stay with it. Written, not compiled.
+
+- `tunnel`: the status bytes, the loopback connect and the token-proven local accept of a byte tunnel over a paired stream, taken over from the app. Who may open a tunnel stays the host's check. Written, not compiled.
 
 - Additive (bogusyogi/coderight#784). `phone_policy` gains `skills.install` (`SkillInstalls`, `SkillOffer`, `SkillInstaller`): a skill a paired phone offers is held on `Asks` until the owner at the computer allows it, and only then handed to the host's own install pipeline. Declined, unanswered or malformed offers install nothing; a retry with the same `clientMsgId` installs once. Not compiled; no host calls it yet.
 

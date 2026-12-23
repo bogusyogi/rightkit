@@ -580,8 +580,7 @@ pub fn delete_facts_by_owner(
             let rows = statement.query_map(params![path], |row| row.get::<_, String>(0))?;
             node_ids.extend(rows.collect::<Result<Vec<_>, _>>()?);
         }
-        // Every edge leaves a node of its own path (its evidence path is its source node's
-        // path), so the edges to replace are found through the source index. The previous
+        // The edges to replace are found through the source index. The previous
         // `evidence LIKE` scan read the whole edges table once per path: minutes for a 1.5M-row
         // graph refreshing a few hundred files (#635). Gathered before the nodes are deleted.
         let mut source_ids = node_ids.clone();
@@ -612,9 +611,12 @@ pub fn delete_facts_by_owner(
         // Edges leave through the source index directly: the same rows the former
         // select-then-delete-by-id pair removed, without holding their ids.
         {
-            let mut delete_edges = tx.prepare_cached("DELETE FROM edges WHERE source = ?1")?;
+            let mut delete_edges = tx.prepare_cached(
+                "DELETE FROM edges WHERE source = ?1 AND (?1 NOT LIKE 'domain:%' \
+                 OR IFNULL(json_extract(evidence, '$[0].path'), ?2) = ?2)",
+            )?;
             for source_id in &source_ids {
-                delete_edges.execute(params![source_id])?;
+                delete_edges.execute(params![source_id, path])?;
             }
         }
         tx.prepare_cached("DELETE FROM files WHERE path = ?1")?

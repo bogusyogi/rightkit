@@ -27,8 +27,6 @@ libc = { version = "0.2" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 sysinfo = { version = "0.40" }
-
-[target.'cfg(unix)'.dependencies]
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 
 [target.'cfg(target_os = "macos")'.dependencies]

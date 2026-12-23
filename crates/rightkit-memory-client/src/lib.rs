@@ -7,6 +7,7 @@
 
 pub mod backend;
 pub mod consolidation_status;
+pub mod enrolment;
 pub mod membrane;
 pub mod screening;
 pub mod store;

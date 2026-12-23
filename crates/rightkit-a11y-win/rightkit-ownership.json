@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-a11y-win",
+  "capabilities": [
+    {
+      "capability": "windows-uia-provider",
+      "summary": "UI Automation provider for self-painted Win32 windows",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -19,6 +19,7 @@ pub mod process_inspect;
 pub mod process_sampler;
 pub mod process_window;
 pub mod processes;
+pub mod drive_watch;
 pub mod smartctl;
 mod snapshot;
 pub mod system_history;

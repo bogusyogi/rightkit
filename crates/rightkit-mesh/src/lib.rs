@@ -24,6 +24,7 @@
 
 pub mod caps;
 pub mod circle;
+pub mod circle_ledger;
 pub mod endpoint;
 pub mod error;
 pub mod frame;
@@ -32,7 +33,9 @@ pub mod identity;
 pub mod keys;
 pub mod mailbox;
 pub mod pump;
+pub mod queue;
 pub mod seal;
+mod sealed_keys;
 pub mod settings;
 pub mod sync;
 pub mod transfer;
@@ -81,6 +84,7 @@ pub use hello::{ALPN_HELLO, HelloEvent, PeerHello, set_hello_observer};
 pub use identity::{IntroOutcome, PeerInfo, PeerTrust, public_key_for_seed, secret_key_from_seed};
 pub use mailbox::{Inbound, Mailbox, MailboxClient, PullReport};
 pub use seal::{KeyStore, MemoryKeyStore, PairKeys};
+pub use sealed_keys::{KeysUnreadable, SealedKeyStore};
 pub use settings::{MailboxTarget, MeshSettings};
 pub use sync::{Change, CollectionGate, PullResult, RecordStore, Stamp, supersedes};
 pub use transfer::{Begin, BulkReceiver, BulkSink, Delivery, Offer, SendOutcome};

@@ -1,4 +1,5 @@
 pub mod report;
+pub mod runs;
 
 use std::collections::BTreeMap;
 use std::io;

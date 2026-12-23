@@ -1,0 +1,245 @@
+//! The queue of requests to be let in: one asks, the owner allows or denies it, and the asker
+//! collects the answer once. Only the newest request stays open. The host holds the lock, checks
+//! that it may be joined at all, and words the refusals.
+
+use std::sync::{Arc, Mutex};
+
+pub const MAX_FAILS: u32 = 5;
+pub const CAP: usize = 8;
+
+pub struct JoinRequest {
+    pub id: String,
+    pub name: String,
+    pub at_ms: u64,
+    pub expires_ms: u64,
+    pub state: ReqState,
+    pub fails: u32,
+    pub retry_at_ms: u64,
+    pub pairing_id: Option<String>,
+    pub binding: Arc<ReqBinding>,
+}
+
+/// Ties what was made for a request to it, so that dropping the request also ends that.
+pub struct ReqBinding {
+    pub deadline_ms: u64,
+    pub cancelled: Mutex<bool>,
+}
+
+pub fn cancel_binding(binding: &ReqBinding) {
+    *binding.cancelled.lock().unwrap_or_else(|e| e.into_inner()) = true;
+}
+
+pub enum ReqState {
+    Pending,
+    Denied,
+    Ready(String),
+    Handed,
+}
+
+/// A request id is 32 to 64 hex digits; returned in lower case.
+pub fn parse_request_id(id: &str) -> Option<String> {
+    if id.len() < 32 || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(id.to_ascii_lowercase())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlreadyUsed;
+
+/// Queue a request. Returns when it expires and the pairings to close: those of expired and of
+/// every earlier request, which this one replaces.
+pub fn add(
+    requests: &mut Vec<JoinRequest>,
+    id: String,
+    name: &str,
+    now: u64,
+    ttl_ms: u64,
+) -> Result<(u64, Vec<String>), AlreadyUsed> {
+    let name: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        .take(40)
+        .collect();
+    let mut cancel: Vec<String> = Vec::new();
+    requests.retain(|r| {
+        let keep = r.expires_ms > now;
+        if !keep {
+            cancel_binding(&r.binding);
+            cancel.extend(r.pairing_id.clone());
+        }
+        keep
+    });
+    if requests.iter().any(|r| r.id == id) {
+        return Err(AlreadyUsed);
+    }
+    for r in requests.iter_mut() {
+        if matches!(r.state, ReqState::Pending) {
+            r.state = ReqState::Denied;
+        }
+        cancel_binding(&r.binding);
+        cancel.extend(r.pairing_id.take());
+    }
+    if requests.len() >= CAP {
+        requests.remove(0);
+    }
+    let expires_ms = now + ttl_ms;
+    requests.push(JoinRequest {
+        id,
+        name,
+        at_ms: now,
+        expires_ms,
+        state: ReqState::Pending,
+        fails: 0,
+        retry_at_ms: 0,
+        pairing_id: None,
+        binding: Arc::new(ReqBinding {
+            deadline_ms: expires_ms,
+            cancelled: Mutex::new(false),
+        }),
+    });
+    Ok((expires_ms, cancel))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Status {
+    Unknown,
+    Expired,
+    Pending { expires_ms: u64 },
+    Denied { locked: bool },
+    Used,
+    Ready(String),
+}
+
+/// Where request `id` stands. A ready answer is returned once.
+pub fn status(requests: &mut [JoinRequest], id: &str, now: u64) -> Status {
+    let Some(r) = requests.iter_mut().find(|r| r.id == id) else {
+        return Status::Unknown;
+    };
+    if r.expires_ms <= now {
+        return Status::Expired;
+    }
+    match &r.state {
+        ReqState::Pending => Status::Pending {
+            expires_ms: r.expires_ms,
+        },
+        ReqState::Denied => Status::Denied {
+            locked: r.fails >= MAX_FAILS,
+        },
+        ReqState::Handed => Status::Used,
+        ReqState::Ready(command) => {
+            let command = command.clone();
+            r.state = ReqState::Handed;
+            Status::Ready(command)
+        }
+    }
+}
+
+/// The request waiting for the owner, if any.
+pub fn pending(requests: &[JoinRequest], now: u64) -> Option<&JoinRequest> {
+    requests
+        .iter()
+        .find(|r| matches!(r.state, ReqState::Pending) && r.expires_ms > now)
+}
+
+/// Deny a waiting request. `false` when none with this id was waiting.
+pub fn deny(requests: &mut [JoinRequest], id: &str) -> bool {
+    match requests.iter_mut().find(|r| r.id == id) {
+        Some(r) if matches!(r.state, ReqState::Pending) => {
+            r.state = ReqState::Denied;
+            cancel_binding(&r.binding);
+            true
+        }
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateRefusal {
+    Unknown,
+    Expired,
+    Closed,
+    RetryLater,
+}
+
+/// Whether the owner check for request `id` may run now.
+pub fn gate(
+    requests: &[JoinRequest],
+    id: &str,
+    now: u64,
+) -> Result<Arc<ReqBinding>, GateRefusal> {
+    let r = requests
+        .iter()
+        .find(|r| r.id == id)
+        .ok_or(GateRefusal::Unknown)?;
+    if r.expires_ms <= now {
+        return Err(GateRefusal::Expired);
+    }
+    if !matches!(r.state, ReqState::Pending) {
+        return Err(GateRefusal::Closed);
+    }
+    if r.retry_at_ms > now {
+        return Err(GateRefusal::RetryLater);
+    }
+    Ok(r.binding.clone())
+}
+
+/// Count a failed owner check: the wait doubles and [`MAX_FAILS`] denies the request. Returns the
+/// count and whether it is now locked, or `None` for an unknown id.
+pub fn record_failure(requests: &mut [JoinRequest], id: &str, now: u64) -> Option<(u32, bool)> {
+    let r = requests.iter_mut().find(|r| r.id == id)?;
+    r.fails += 1;
+    r.retry_at_ms = now + (2000u64 << r.fails.min(8));
+    let locked = r.fails >= MAX_FAILS;
+    if locked {
+        r.state = ReqState::Denied;
+        cancel_binding(&r.binding);
+    }
+    Some((r.fails, locked))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u8) -> String {
+        format!("{n:032x}")
+    }
+
+    #[test]
+    fn a_newer_request_replaces_the_waiting_one() {
+        let mut requests = Vec::new();
+        add(&mut requests, id(1), "a<b>", 0, 100).unwrap();
+        assert_eq!(requests[0].name, "ab");
+        requests[0].pairing_id = Some("p".into());
+        let (_, cancel) = add(&mut requests, id(2), "c", 1, 100).unwrap();
+        assert_eq!(cancel, vec!["p".to_string()]);
+        assert_eq!(status(&mut requests, &id(1), 2), Status::Denied { locked: false });
+        assert_eq!(add(&mut requests, id(2), "c", 2, 100), Err(AlreadyUsed));
+        assert_eq!(pending(&requests, 2).map(|r| r.id.clone()), Some(id(2)));
+    }
+
+    #[test]
+    fn a_ready_answer_is_collected_once() {
+        let mut requests = Vec::new();
+        add(&mut requests, id(1), "a", 0, 100).unwrap();
+        requests[0].state = ReqState::Ready("go".into());
+        assert_eq!(status(&mut requests, &id(1), 1), Status::Ready("go".into()));
+        assert_eq!(status(&mut requests, &id(1), 1), Status::Used);
+        assert_eq!(status(&mut requests, &id(1), 100), Status::Expired);
+    }
+
+    #[test]
+    fn failed_checks_back_off_then_lock() {
+        let mut requests = Vec::new();
+        add(&mut requests, id(1), "a", 0, 1_000_000).unwrap();
+        assert_eq!(record_failure(&mut requests, &id(1), 0), Some((1, false)));
+        assert_eq!(gate(&requests, &id(1), 3_999).err(), Some(GateRefusal::RetryLater));
+        assert!(gate(&requests, &id(1), 4_000).is_ok());
+        for _ in 1..MAX_FAILS {
+            record_failure(&mut requests, &id(1), 0);
+        }
+        assert_eq!(gate(&requests, &id(1), 500_000).err(), Some(GateRefusal::Closed));
+        assert_eq!(status(&mut requests, &id(1), 1), Status::Denied { locked: true });
+    }
+}

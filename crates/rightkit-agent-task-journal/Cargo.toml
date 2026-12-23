@@ -17,6 +17,7 @@ path = "src/lib.rs"
 [features]
 default = []
 mesh-sync = ["dep:rightkit-mesh"]
+drive-sync = ["mesh-sync", "dep:rightkit-sync", "dep:rightkit-time"]
 
 [dependencies]
 rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
@@ -27,6 +28,11 @@ rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest", "fs"] }
 # The record store for device sync (`record_store.rs`, feature `mesh-sync`): `rightkit_mesh::RecordStore`. Optional, so the default journal does not link the network stack.
 rightkit-mesh = { version = "0.2.5", path = "../rightkit-mesh", default-features = false, optional = true }
+# The sync backend the journal carrier drives (`carrier.rs`, feature `drive-sync`) and its clock.
+rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, optional = true }
+rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }
+# The pause between polls of a relayed run (`relay.rs`).
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 # Message ids (`owner_thread.rs`).
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 serde = { version = "1.0", features = ["derive"] }
