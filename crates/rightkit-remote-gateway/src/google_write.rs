@@ -58,8 +58,6 @@ pub struct WritePolicy<'a> {
     pub calendar_description: &'a str,
 }
 
-/// The approval gate: `(tool, bind, summary, approval)`. With no approval it files one and answers
-/// the refusal that asks; with one it checks it against the bind.
 /// The most messages the agent sends in one hour and in one day.
 pub const SENDS_PER_HOUR: usize = 10;
 pub const SENDS_PER_DAY: usize = 50;
@@ -128,6 +126,8 @@ pub fn run_for_agent(
     }
 }
 
+/// The approval gate: `(tool, bind, summary, approval)`. With no approval it files one and answers
+/// the refusal that asks; with one it checks it against the bind.
 pub type Gate<'a> = &'a dyn Fn(&str, &str, &str, Option<&str>) -> Result<()>;
 
 fn invalid(why: impl Into<String>) -> Refusal {
