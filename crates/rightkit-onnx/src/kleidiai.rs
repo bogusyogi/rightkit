@@ -540,7 +540,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn probe_ownership_follows_binding_outcome() {
         use std::cell::Cell;
@@ -552,6 +551,7 @@ mod tests {
         }
         let closed = Cell::new(0);
         let path = Path::new("runtime");
+        #[cfg(target_os = "macos")]
         for error in [
             "missing OrtGetApiBase",
             "null API base",
