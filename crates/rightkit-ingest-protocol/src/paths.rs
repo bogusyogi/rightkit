@@ -142,7 +142,6 @@ pub fn app_data_root_for(pinned: Option<PathBuf>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::install_host;
     use std::path::{Path, PathBuf};
 
     #[test]
