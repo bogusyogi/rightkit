@@ -142,7 +142,7 @@ let package = Package(
         // Accessibility (AXUIElement reads/writes, window actions, AXObserver) and Carbon hot keys (macOS only; both targets are empty on iOS).
         .target(name: "RightKitAccessibility"),
         .testTarget(name: "RightKitAccessibilityTests", dependencies: ["RightKitAccessibility"]),
-        .target(name: "RightKitHotkeys"),
+        .target(name: "RightKitHotkeys", dependencies: ["RightKitAccessibility"]),
         .testTarget(name: "RightKitHotkeysTests", dependencies: ["RightKitHotkeys"]),
         // Window placement commands, geometry and the zoom-button maximizer (macOS; the geometry is portable).
         .target(name: "RightKitWindowControl", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay"], swiftSettings: [.swiftLanguageMode(.v5)]),
