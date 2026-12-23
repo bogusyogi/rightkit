@@ -542,9 +542,10 @@ pub fn rk_shell_clipboard_write(
         Some(s) => Some(b64::decode(s).ok_or("png is not base64")?),
         None => None,
     };
-    crate::clipboard::write(
+    crate::clipboard::write_from_page(
+        &state.app_id,
         &board_of(&payload.board),
-        &ClipboardContent {
+        ClipboardContent {
             text: payload.text,
             html: payload.html,
             png,
@@ -594,7 +595,8 @@ pub async fn rk_shell_clipboard_item(
         let state = app.state::<ShellState>();
         require(&state, Module::Clipboard)?;
         require(&state, Module::Broker)?;
-        crate::clipboard::take_item_with(
+        crate::clipboard::take_page_item(
+            &state.app_id,
             &state.broker,
             &state.clipboard_dir,
             state.clipboard,

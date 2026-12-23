@@ -48,7 +48,7 @@ serde = { version = "1", features = ["derive"] }
 walkdir = { version = "2.5.0" }
 regex = { version = "1.13.1" }
 rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "digest", "app-dirs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.6", default-features = false, features = ["fs", "digest", "app-dirs"], path = "../rightkit-fs" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings" }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }

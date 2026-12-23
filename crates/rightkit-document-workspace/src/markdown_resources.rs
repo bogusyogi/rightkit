@@ -4,11 +4,11 @@
 use crate::error::{broker_error, WorkspaceError};
 use crate::explorer::path_to_string;
 use crate::grants::{granted_file, PathGrants};
-use crate::links::links_allowed;
 use crate::path_text::text_below;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use rightkit_fs::atomic::create_dir_all_durable;
 use rightkit_fs::digest::sha256_bytes;
+use rightkit_fs::links_allowed;
 use rightkit_fs::{
     atomic_write_with_options, canonicalize_plain, contain, contain_lenient, numbered_candidates,
     AtomicWriteOptions, FsError, ReplaceMode,

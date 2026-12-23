@@ -21,7 +21,7 @@
 //   consumer-locks   G08  every tracked Cargo.lock (the root, each crate's own, ci/consumers/**, desktop-app-template, e2e-app, the example
 //                         apps and the spikes) lists each path crate at its crates/<name>/Cargo.toml version: a sibling version bump leaves
 //                         each dependent's lock stale (cargo --locked refuses a stale one: tauri-shell consumer-0-0, wv2-0_39, 2026-10-23;
-//                         e2e-app at cargo-deny's fetch, rightkit#2174)
+//                         e2e-app at cargo-deny's fetch, rightkit#2174), and with each dependency that manifest always needs
 //   published-contents-frozen G34  scripts/ci/published-contents.mjs: a push that changes a file a published crate's package ships, at
 //                         that version, that moves a crate onto a published version, or that lowers one, is refused; "published" is
 //                         either revision's feed, and crates pair by name so a moved folder is still checked (bogusyogi/orthic#36)
@@ -85,6 +85,7 @@ import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
 import { breakingVersionProblems } from "./ci/breaking-version.mjs";
+import { missingLockEdges } from "./ci/lock-edges.mjs";
 import { parseYaml } from "./ci/workflow-yaml.mjs";
 import { PUBLISH_ROUTE_CHECKS } from "./ci/publish-preflight.mjs";
 import { syncConsumerCopies } from "../packages/release/rightkit-sync.mjs";
@@ -383,6 +384,10 @@ function consumerLocks({ root, files }) {
       if (crate?.version && crate.version !== pkg.version) {
         out.push({ problem: `${lock} lists ${pkg.name} ${pkg.version} but ${crate.dir}/Cargo.toml is ${crate.version} (cargo --locked refuses to update it)`, fix: `set version = "${crate.version}" in the ${pkg.name} [[package]] entry of ${lock} (a path package: no registry change), or regenerate that lock in ${path.posix.dirname(lock)}; every crate that path-depends on ${pkg.name} owns its own lock and needs the same bump` });
       }
+    }
+    const manifestOf = (name) => (crates.has(name) ? readText(root, `${crates.get(name).dir}/Cargo.toml`) : null);
+    for (const { name, missing } of missingLockEdges(readText(root, lock), manifestOf)) {
+      out.push({ problem: `${lock} lists ${name} without ${missing.join(", ")}, which ${crates.get(name).dir}/Cargo.toml requires (cargo --locked refuses to update it)`, fix: `add ${missing.join(", ")} to the dependencies of the ${name} [[package]] entry of ${lock}, with a [[package]] entry for each one the lock does not have yet, or regenerate that lock in ${path.posix.dirname(lock)}` });
     }
   }
   return out;
