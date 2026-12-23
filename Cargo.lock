@@ -10418,6 +10418,7 @@ dependencies = [
  "rightkit-fs",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -10602,12 +10603,14 @@ dependencies = [
 name = "rightkit-agent-plugins"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "rightkit-agent-config",
  "rightkit-child-process",
  "rightkit-fs",
  "rightkit-sandbox",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]
