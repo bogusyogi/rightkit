@@ -2859,6 +2859,52 @@ pub fn catalog() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct FakeTransport {
+        delay: Duration,
+        output: ProcessOutput,
+    }
+    impl Transport for FakeTransport {
+        fn run<'a>(
+            &'a self,
+            _plan: &'a Plan,
+            _timeout: Duration,
+            _max_output: usize,
+        ) -> TransportFuture<'a> {
+            let delay = self.delay;
+            let output = ProcessOutput {
+                status: self.output.status,
+                stdout: self.output.stdout.clone(),
+                stderr: self.output.stderr.clone(),
+                timed_out: self.output.timed_out,
+                truncated: self.output.truncated,
+                cleanup_ok: self.output.cleanup_ok,
+                cleanup_error: self.output.cleanup_error.clone(),
+            };
+            Box::pin(async move {
+                time::sleep(delay).await;
+                Ok(output)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_uses_typed_argv_and_selected_developer_dir() {
+        let cwd = env::current_dir().unwrap();
+        let developer_dir = cwd.join("SelectedXcode/Contents/Developer");
+        let args = json!({"project": "Package.swift", "scheme": "Demo", "cwd": cwd, "developer_dir": developer_dir});
+        let value = invoke("project.settings", &args).await.unwrap();
+        assert_eq!(value["kind"], "plan");
+        assert_eq!(value["executable"], XCODEBUILD);
+        assert!(value["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item.as_str().unwrap() != "sh"));
+        assert_eq!(
+            value["env"]["DEVELOPER_DIR"],
+            developer_dir.to_str().unwrap()
+        );
+    }
 
     #[tokio::test]
     async fn rejects_shell_and_option_injection() {
@@ -2867,6 +2913,84 @@ mod tests {
         let args =
             json!({"project": "Demo.xcodeproj", "scheme": "Demo", "raw_args": ["-destination"]});
         assert!(invoke("project.build", &args).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn validates_required_scope() {
+        let args = json!({});
+        let error = invoke("project.build", &args).await.unwrap_err();
+        assert!(error.contains("project or workspace"));
+        let args = json!({"simulator_id": "abc"});
+        assert!(invoke("simulator.install", &args)
+            .await
+            .unwrap_err()
+            .contains("app_path"));
+    }
+
+    #[tokio::test]
+    async fn non_macos_execute_fails_closed() {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        let cwd = env::current_dir().unwrap();
+        // Execute-mode validates input paths before applying host capability
+        // gating, so use an existing portable directory as fixture input.
+        let args = json!({"project": cwd.clone(), "scheme": "Demo", "cwd": cwd, "execute": true});
+        let error = invoke("project.build", &args).await.unwrap_err();
+        assert!(error.contains("requires macOS"));
+    }
+
+    #[tokio::test]
+    async fn log_plan_is_finite_and_output_destinations_are_fresh() {
+        let cwd = env::current_dir().unwrap();
+        let log = invoke(
+            "simulator.logs",
+            &json!({"cwd": cwd.clone(), "simulator_id": "SIMULATOR-UDID"}),
+        )
+        .await
+        .unwrap();
+        let args = log["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(args.windows(2).any(|window| window == ["log", "show"]));
+        assert!(args.windows(2).any(|window| window == ["--last", "30s"]));
+        assert!(!args.contains(&"stream"));
+        let build = invoke("project.build", &json!({"cwd": cwd.clone(), "project": "Demo.xcodeproj", "scheme": "Demo", "derived_data_path": "new/DerivedData", "result_bundle_path": "new/Result.xcresult"})).await.unwrap();
+        let args = build["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(args.windows(2).any(|window| window
+            == [
+                "-derivedDataPath",
+                cwd.join("new/DerivedData").to_str().unwrap()
+            ]));
+    }
+
+    #[tokio::test]
+    async fn axe_plans_require_scoped_target_and_preserve_typed_selectors() {
+        let cwd = env::current_dir().unwrap();
+        let axe = cwd.join("axe");
+        let value = invoke("ui.tap", &json!({"cwd": cwd, "axe_path": axe, "udid": "SIMULATOR-UDID", "label": "Continue", "tap_style": "physical"})).await.unwrap();
+        assert_eq!(value["executable"], axe.to_str().unwrap());
+        let args = value["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(args
+            .windows(2)
+            .any(|window| window == ["--label", "Continue"]));
+        assert!(args
+            .windows(2)
+            .any(|window| window == ["--udid", "SIMULATOR-UDID"]));
+        assert!(invoke("ui.tap", &json!({"cwd": env::current_dir().unwrap(), "udid": "SIMULATOR-UDID", "label": "A", "x": 1, "y": 2})).await.is_err());
     }
 
     #[tokio::test]
@@ -2913,5 +3037,49 @@ mod tests {
         )
         .await
         .is_err());
+    }
+
+    #[tokio::test]
+    async fn transport_preserves_result_and_timeout() {
+        let plan = Plan::new(
+            "test",
+            "true",
+            Vec::new(),
+            env::current_dir().unwrap().display().to_string(),
+            vec!["test".to_string()],
+        );
+        let transport = FakeTransport {
+            delay: Duration::from_millis(1),
+            output: ProcessOutput {
+                status: Some(7),
+                stdout: "out".to_string(),
+                stderr: "err".to_string(),
+                timed_out: false,
+                truncated: false,
+                cleanup_ok: Some(true),
+                cleanup_error: None,
+            },
+        };
+        let output = run_with_transport(&plan, Duration::from_secs(1), 100, &transport)
+            .await
+            .unwrap();
+        assert_eq!(output.status, Some(7));
+        assert_eq!(output.stdout, "out");
+        let slow = FakeTransport {
+            delay: Duration::from_millis(100),
+            output: ProcessOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out: false,
+                truncated: false,
+                cleanup_ok: Some(true),
+                cleanup_error: None,
+            },
+        };
+        let output = run_with_transport(&plan, Duration::from_millis(1), 100, &slow)
+            .await
+            .unwrap();
+        assert!(output.timed_out);
     }
 }

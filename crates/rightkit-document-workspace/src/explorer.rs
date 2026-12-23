@@ -504,3 +504,7 @@ pub fn explorer_reveal(app_name: &str, path: &str) -> Result<(), WorkspaceError>
     rightkit_child_process::reveal::reveal(&canon, &scope)
         .map_err(|e| WorkspaceError::Other(e.to_string()))
 }
+
+#[cfg(all(test, unix))]
+#[path = "explorer_tests.rs"]
+mod explorer_tests;

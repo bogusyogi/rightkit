@@ -423,6 +423,15 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "agent_providers-os-keyring")]
+    #[test]
+    fn token_plan_service_namespace_is_distinct_from_api_key_service() {
+        assert_ne!(
+            TOKEN_PLAN_SERVICE,
+            crate::agent_providers::keystore::KeyStore::default_service()
+        );
+    }
+
     #[tokio::test]
     async fn live_refresh_updates_quota_and_rotates_refresh_credential() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
