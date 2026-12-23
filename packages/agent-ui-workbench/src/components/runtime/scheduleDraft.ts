@@ -1,3 +1,5 @@
+import { useState } from "react";
+import type { ScheduleRow } from "@rightkit/agent-ui-core/lib/types";
 import type { ScheduleDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
 
 export const scheduleTimeZoneOptions = [
@@ -23,4 +25,32 @@ export const scheduleTimeZoneOptions = [
 
 export function canSaveScheduleDraft(draft: ScheduleDraft, pending: boolean): boolean {
   return draft.cronExpr.trim().length > 0 && draft.prompt.trim().length > 0 && !pending;
+}
+
+export function isScheduleDraftPending(pendingId: string | null, draft: ScheduleDraft): boolean {
+  return pendingId === "create" || pendingId === `edit:${draft.editingId}`;
+}
+
+export function scheduleRowState(pendingId: string | null, schedule: ScheduleRow) {
+  const timeZone = schedule.timeZone || "UTC";
+  return {
+    timeZone,
+    timeZoneOptions: scheduleTimeZoneOptions.includes(timeZone)
+      ? scheduleTimeZoneOptions
+      : [timeZone, ...scheduleTimeZoneOptions],
+    zoneBusy: pendingId === `tz:${schedule.id}`,
+    editBusy: pendingId === `edit:${schedule.id}`,
+    runDisabled: pendingId === `run:${schedule.id}` || Boolean(schedule.paused),
+    pauseBusy: pendingId === `pause:${schedule.id}` || pendingId === `resume:${schedule.id}`,
+    deleteBusy: pendingId === schedule.id,
+  };
+}
+
+export function useScheduleDelete(onDelete: (id: string) => void) {
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const confirmDelete = () => {
+    if (pendingDelete) onDelete(pendingDelete);
+    setPendingDelete(null);
+  };
+  return { pendingDelete, setPendingDelete, confirmDelete };
 }

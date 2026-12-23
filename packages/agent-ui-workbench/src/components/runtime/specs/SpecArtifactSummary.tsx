@@ -8,7 +8,8 @@ import {
   TableRow,
 } from "@rightkit/react-shell/react";
 import RuntimeStat from "../RuntimeStat.js";
-import { buildSpecCoverageRows } from "./coverage.js";
+import { buildSpecCoverageRows, coverageTotals } from "./coverage.js";
+import { specEvidenceState } from "./derivations.js";
 import type {
   SpecAnalysisBadgeProps,
   SpecArtifactSummaryProps,
@@ -55,14 +56,13 @@ function SpecCoverageStatus({ status }: SpecCoverageStatusProps) {
 
 function SpecCoverageMatrix({ spec, tasks, trace }: SpecCoverageMatrixProps) {
   const rows = buildSpecCoverageRows(spec, tasks, trace);
-  const missing = rows.filter((row) => row.status === "missing").length;
-  const partial = rows.filter((row) => row.status === "partial").length;
+  const { covered, partial } = coverageTotals(rows);
   return (
     <div className="mt-3 rounded-md border border-line bg-panel">
       <div className="flex items-center gap-3 border-b border-line px-3 py-2">
         <strong className="text-[12px] text-text">Coverage matrix</strong>
         <span className="text-[11px] text-text-3">
-          {rows.length - missing}/{rows.length} covered · {partial} partial
+          {covered}/{rows.length} covered · {partial} partial
         </span>
       </div>
       {rows.length === 0 ? (
@@ -150,7 +150,7 @@ function SpecEvidencePanel({ trace }: { trace: SpecTrace | null }) {
           <div className="flex items-center gap-2">
             <strong className="min-w-0 flex-1 truncate text-[12px] text-text">{item.path}</strong>
             <span className="text-[11px] text-text-3">
-              {item.verdictPassed === false ? "failed" : item.shippable ? "shippable" : "open"}
+              {specEvidenceState(item)}
             </span>
           </div>
           <code className="mt-1 block truncate text-[11px] text-accent-2">{item.contentHash}</code>

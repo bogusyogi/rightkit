@@ -12,6 +12,8 @@ const DELIVERY_OPTIONS: ReadonlyArray<{ value: RecipeScheduleDraft["deliveryKind
   { value: "none", label: "none" },
 ];
 
+import { canScheduleRecipe } from "./recipeRules.js";
+
 export default function RecipeScheduleDialog({
   draft,
   recipe,
@@ -134,7 +136,7 @@ export default function RecipeScheduleDialog({
           <button
             type="button"
             className="inline-flex h-8 items-center gap-2 rounded border border-accent/50 bg-accent/10 px-3 text-[12px] font-semibold text-accent hover:bg-accent/15 disabled:opacity-40"
-            disabled={pending || !recipe || !draft.cronExpr.trim()}
+            disabled={!canScheduleRecipe(recipe, draft, pending)}
             onClick={onSubmit}
           >
             <Icon name="flag" size={13} />

@@ -1,3 +1,4 @@
+import { specOpPending } from "./derivations.js";
 import type { SpecExecutionActionsProps } from "./types.js";
 
 function ActionButton({
@@ -55,7 +56,7 @@ export default function SpecExecutionActions({
   onBindSessionSpec,
   onClearSessionSpec,
 }: SpecExecutionActionsProps) {
-  const isPending = (op: string) => pending === `${op}:${specId}`;
+  const isPending = (op: string) => specOpPending(pending, op, specId);
   return (
     <>
       {selectedIsBound ? (
