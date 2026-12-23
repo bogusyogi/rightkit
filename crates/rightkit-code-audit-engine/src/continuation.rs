@@ -773,6 +773,7 @@ mod tests {
         child: PathBuf,
     }
     fn source_snapshot(base: &Path) -> crate::snapshot::FrozenSnapshot {
+        crate::snapshot::tests::isolate_state_root();
         let source = base.join("source");
         fs::create_dir_all(&source).unwrap();
         let source = fs::canonicalize(source).unwrap();

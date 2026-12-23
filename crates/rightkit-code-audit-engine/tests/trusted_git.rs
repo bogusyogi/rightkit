@@ -27,6 +27,9 @@ fn real_git(root: &Path, args: &[&str]) {
     let status = Command::new(test_git())
         .env_remove("GIT_DIR")
         .env_remove("GIT_CONFIG_COUNT")
+        // No user or system config: it could sign the commit with the user's key or run hooks.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .arg("-C")
         .arg(root)
         .args(args)

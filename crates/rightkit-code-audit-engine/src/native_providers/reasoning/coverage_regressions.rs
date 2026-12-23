@@ -528,6 +528,7 @@ fn tracked_oversize_source_survives_snapshot_inventory_and_planning_as_a_gap() {
             .set_len(37_337_414)
             .unwrap();
         fn git(root: &Path, args: &[&str]) {
+            crate::snapshot::tests::isolate_state_root();
             let mut command = crate::trusted_git::owned_command(root).expect("trusted git");
             command
                 .command_mut()

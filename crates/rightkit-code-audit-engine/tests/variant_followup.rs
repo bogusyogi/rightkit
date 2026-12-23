@@ -44,7 +44,22 @@ const DB_SOURCE: &str = "fn run(q: &str) {\n    db.execute(&format!(\"select {q}
 const DB_ANCHOR: &str = "db.execute(&format!(\"select {q}\"));";
 const ALT_ANCHOR: &str = "pub fn other_query(q: &str) { db.execute(&format!(\"select {q}\")); }";
 
+/// Plan keys and epoch keys are written under the state root; keep them out of the user's data
+/// folder.
+fn isolate_state_root() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let dir = std::env::temp_dir().join(format!("legion-vf-state-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var(
+            rightkit_evidence_contracts::state_root::state_root_env(),
+            dir.canonicalize().unwrap(),
+        );
+    });
+}
+
 fn temp_dir(name: &str) -> PathBuf {
+    isolate_state_root();
     static NEXT: ::std::sync::atomic::AtomicU64 = ::std::sync::atomic::AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

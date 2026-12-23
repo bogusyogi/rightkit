@@ -11,6 +11,8 @@ fn capped_subtree_and_full_rebuild_preserve_existing_children() {
     cfg.watch = false;
     cfg.include_build_output = true;
     cfg.home_dirs = Some(Vec::new());
+    // Opening probes `$HOME/Library` for Full Disk Access; keep it out of the real home.
+    std::env::set_var("HOME", &root);
     // Initial crawl may be capped; seed the old store explicitly to represent a
     // previously complete index whose persisted footprint now exceeds its limit.
     cfg.write_budget = Some(crate::WriteBudgetConfig::new(u64::MAX).with_max_footprint(1));

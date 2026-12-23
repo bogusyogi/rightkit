@@ -1233,9 +1233,23 @@ pub(crate) mod tests {
             crate::digest(&b"source\n".to_vec()).unwrap()
         );
     }
+    // Capturing a snapshot writes a source cache under the state root; keep it out of the
+    // user's data folder.
+    pub(crate) fn isolate_state_root() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let dir = std::env::temp_dir().join(format!("legion-lib-state-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::env::set_var(
+                rightkit_evidence_contracts::state_root::state_root_env(),
+                dir.canonicalize().unwrap(),
+            );
+        });
+    }
     pub(crate) struct Fixture(PathBuf);
     impl Fixture {
         pub(crate) fn new() -> Self {
+            isolate_state_root();
             let mut nonce = [0u8; 8];
             getrandom::fill(&mut nonce).unwrap();
             let path =
