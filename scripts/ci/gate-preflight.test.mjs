@@ -104,3 +104,22 @@ test("the managed executable resolves the source parser and rejects a tree-only 
   fs.writeFileSync(path.join(copy, link), objects + "\n" + objects + "\n");
   assert.throws(() => managedInputs(copy, env), /source Git object directory/);
 });
+
+test("a build that names its workspaces is stopped by their units and by repository rules, not by another unit's records (OD-31)", async () => {
+  const { namedFolders, ofAnotherUnit } = await import("../preflight.mjs");
+  const toml = '[workspace.host-tools]\ndir = "."\n\n[workspace.ax-go]\ndir = "ax"\nkind = "go"\n\n[workspace.rightkit-qa]\nfeatures = "x"\n\n[workspace.vault-ui]\ndir = "packages/vault-ui"\n';
+  assert.equal(namedFolders("", toml), null);
+  assert.equal(namedFolders(undefined, toml), null);
+  assert.equal(namedFolders("host-tools", toml), null, "a workspace at the root is the whole repository");
+  assert.equal(namedFolders("ax-go missing", toml), null, "an unknown name checks everything");
+  assert.deepEqual(namedFolders("ax-go rightkit-qa vault-ui", toml), ["ax", "crates/rightkit-qa", "packages/vault-ui"]);
+  const surface = { problem: "@rightkit/agent-ui-core: packed export surface differs from reviewed npm.@rightkit/agent-ui-core surface" };
+  const recipe = { problem: "@rightkit/agent-ui-approvals: recipe file differs from reviewed inventory: ci/consumers/npm/agent-ui-approvals/package.json" };
+  const crate = { file: "crates/rightkit-mesh/Cargo.toml", problem: "feature circle-keys is not named" };
+  const docs = { problem: "INDEX.md differs from what scripts/generate-index.mjs writes" };
+  for (const failure of [surface, recipe, crate]) assert.equal(ofAnotherUnit(failure, ["ax"]), true);
+  assert.equal(ofAnotherUnit(docs, ["ax"]), false, "a problem about no unit stops every build");
+  assert.equal(ofAnotherUnit(crate, ["crates/rightkit-mesh"]), false);
+  assert.equal(ofAnotherUnit({ problem: "@rightkit/vault-ui: pins @rightkit/logs 0.1.0" }, ["packages/vault-ui"]), false, "its own unit, even when another is named beside it");
+  assert.equal(ofAnotherUnit({ file: "packages/vault-ui/src/a.ts", problem: "x" }, ["packages/vault-ui"]), false);
+});
