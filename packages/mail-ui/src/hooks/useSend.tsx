@@ -16,6 +16,7 @@ import {
   entryAddress,
   flushLocal,
   freeze,
+  freezeSettled,
   gmailDraftIdOf,
   hasContent,
   invalidRecipient,
@@ -28,6 +29,7 @@ import {
   saveLocal,
   settleSaves,
   snapshot,
+  splitHold,
   thaw,
   toSendReq,
   track,
@@ -44,6 +46,7 @@ import {
   getLocalDraft,
   listLocalDrafts,
 } from "../lib/ipc.js";
+import { createHeldSends } from "../lib/heldSends.js";
 import { reportFailure } from "../lib/reportFailure.js";
 
 /** The engine's refusal of a send it has not taken (`SEND_NOT_ACCEPTED` in rightkit-mail-engine). */
@@ -57,6 +60,10 @@ const GMAIL_SAVE_MS = 2500;
 const GMAIL_SAVE_HEAVY_MS = 20000;
 /** How long a quit waits for Gmail saves; the shell exits by itself after 15 s. */
 const QUIT_SAVE_WAIT_MS = 8000;
+/** A quit waits this long for a message whose Undo time is nearly over; one due later goes after the next start. */
+const QUIT_HOLD_WAIT_MS = 6000;
+/** The longest Undo time the settings offer; a stored deadline further away comes from a changed clock. */
+const MAX_HOLD_MS = 30_000;
 
 /** The open compose with its body as the editor holds it. */
 function current(): ComposeState | null {
@@ -111,13 +118,13 @@ export function useSend() {
   const compose = useAppStore((s) => s.compose);
   const lockState = useAppStore((s) => s.appLock?.state);
   const undoDelay = useAppStore((s) => s.undoDelay);
-  const pendingSend = useAppStore((s) => s.pendingSend);
+  const pendingSends = useAppStore((s) => s.pendingSends);
   const setCompose = useAppStore((s) => s.setCompose);
   const openDraft = useAppStore((s) => s.openDraft);
   const minimize = useAppStore((s) => s.minimizeCompose);
   const setErr = useAppStore((s) => s.setErr);
   const setPresend = useAppStore((s) => s.setPresend);
-  const setPendingSend = useAppStore((s) => s.setPendingSend);
+  const setPendingSends = useAppStore((s) => s.setPendingSends);
   const setSending = useAppStore((s) => s.setSending);
   const setScheduleOpen = useAppStore((s) => s.setScheduleOpen);
   const setScheduleAt = useAppStore((s) => s.setScheduleAt);
@@ -127,21 +134,21 @@ export function useSend() {
   const setAppLock = useAppStore((s) => s.setAppLock);
   const unlocked = !appLock || appLock.state === "disabled" || appLock.state === "unlocked";
 
-  const pendingSendTimer = useRef<number | null>(null); // undo-send hold timer
   const localTimer = useRef<number | null>(null); // local copy, at most this often
   const autosaveRef = useRef<number | null>(null); // debounced Gmail draft timer
-  const pendingSendRef = useRef(pendingSend);
   const inFlightSendRef = useRef<Promise<unknown>>(Promise.resolve());
   const fireSendRef = useRef<(pending: PendingSend) => Promise<void>>(async () => {});
   const autosaveNowRef = useRef<() => void>(() => {});
   const restoredRef = useRef(false);
   const quittingRef = useRef(false);
-  const refusedSendRef = useRef<SendReq | null>(null); // held send the app lock turned away
   const unconfirmedRef = useRef<ComposeState[]>([]); // failed sends that may or may not be queued
 
-  useEffect(() => {
-    pendingSendRef.current = pendingSend;
-  }, [pendingSend]);
+  const heldRef = useRef<ReturnType<typeof createHeldSends<PendingSend>> | null>(null);
+  const held = (heldRef.current ??= createHeldSends<PendingSend>({
+    idOf: (p) => p.draft.nonce,
+    fire: (p) => void fireSendRef.current(p),
+    onChange: setPendingSends,
+  }));
 
   /** Take the open compose off the screen; the caller owns its content from here. */
   function takeDown() {
@@ -259,10 +266,24 @@ export function useSend() {
     void (async () => {
       for (const key of await listLocalDrafts()) {
         const text = await getLocalDraft(key.account_id, key.id);
-        const draft = text === null ? null : parseLocalDraft(text);
-        const s = useAppStore.getState();
-        if (!draft || s.compose?.nonce === draft.nonce || pendingSendRef.current?.draft.nonce === draft.nonce) continue;
-        setAside(draft);
+        const stored = text === null ? null : parseLocalDraft(text);
+        if (!stored || useAppStore.getState().compose?.nonce === stored.nonce || held.known(stored.nonce)) continue;
+        const { draft, hold } = splitHold(stored);
+        if (!hold) {
+          setAside(draft);
+          continue;
+        }
+        // Sent before the app ended: it waits out the rest of its Undo time, then goes.
+        const pending: PendingSend = {
+          req: { ...toSendReq(draft, hold.accountId, []), from: hold.from },
+          draftId: draft.gmailDraftId,
+          draft,
+          archiveRef: hold.archiveRef ?? null,
+          archived: Promise.resolve(true),
+          hold,
+          saved: Promise.resolve(true),
+        };
+        held.hold(pending, Math.min(hold.until, Date.now() + MAX_HOLD_MS));
       }
     })().catch(() => {
       restoredRef.current = false; // locked: tried again when the lock changes
@@ -378,6 +399,10 @@ export function useSend() {
     dispatchSend(req, draftId, archiveRef);
   }
 
+  function holdMs(): number {
+    return Math.max(0, useAppStore.getState().undoDelay) * 1000;
+  }
+
   /** `of` is the compose the request was built from, when another one may be open by now. */
   function dispatchSend(
     req: SendReq,
@@ -391,12 +416,6 @@ export function useSend() {
       ? open
       : (useAppStore.getState().minimized.find((d) => d.nonce === of.nonce) ?? of);
     if (!c) return;
-    // Only one send can be held: an earlier one goes now rather than being forgotten.
-    const earlier = pendingSendRef.current;
-    if (pendingSendTimer.current && earlier) {
-      window.clearTimeout(pendingSendTimer.current);
-      void fireSend(earlier);
-    }
     const draft = { ...c, keep: true, gmailDraftId: c.gmailDraftId ?? draftId };
     // Archive the replied-to thread up front (independent of the send) so the
     // list updates immediately and there's no race with the post-send resync.
@@ -409,13 +428,10 @@ export function useSend() {
     if (onScreen) takeDown();
     else useAppStore.getState().setMinimized((all) => all.filter((d) => d.nonce !== c.nonce));
     // Hold the send behind an Undo toast for the configured delay (default 5s).
-    const pending: PendingSend = { req, draftId, draft, archiveRef, archived, saved: saveLocal(draft) };
-    pendingSendRef.current = pending;
-    setPendingSend(pending);
-    pendingSendTimer.current = window.setTimeout(
-      () => void fireSend(pending),
-      Math.max(0, undoDelay) * 1000
-    );
+    // The deadline is stored now: a locked database takes no more writes, and the app may be quit while locked.
+    const hold = { until: Date.now() + holdMs(), accountId: req.accountId, from: req.from, archiveRef };
+    const pending: PendingSend = { req, draftId, draft, archiveRef, archived, hold, saved: saveLocal({ ...draft, hold }) };
+    held.hold(pending, hold.until);
   }
 
   function sendCompose() {
@@ -451,14 +467,12 @@ export function useSend() {
   /** Dispatch a held send once the undo window elapses. */
   async function fireSend(pending: PendingSend) {
     const { req, draft } = pending;
-    pendingSendTimer.current = null;
-    pendingSendRef.current = null;
-    setPendingSend(null);
     setSending(true);
     let holdAgain = false;
     const work = (async () => {
       await pending.saved;
-      freeze(draft.nonce);
+      // A write that landed after the engine took the message would bring its held copy back.
+      await freezeSettled(draft.nonce);
       try {
         await sendEmail(req, {
           localDraftId: String(draft.nonce),
@@ -468,9 +482,9 @@ export function useSend() {
         // Turned away by the app lock, it is held again below and its draft stays with it.
         const error = String(e);
         const notQueued = error.startsWith(SEND_NOT_QUEUED);
-        holdAgain = error === SEND_NOT_ACCEPTED && !pendingSendRef.current;
+        holdAgain = error === SEND_NOT_ACCEPTED;
         if (holdAgain) thaw(draft.nonce);
-        else if (notQueued || error === SEND_NOT_ACCEPTED) restore(draft);
+        else if (notQueued) restore(draft);
         else await restoreIfKept(draft);
         throw notQueued ? error.slice(SEND_NOT_QUEUED.length) : e;
       }
@@ -485,7 +499,6 @@ export function useSend() {
       await work;
     } catch (e) {
       if (holdAgain) {
-        pendingSendRef.current = pending;
         // The only copy is here: hold it again until the app is unlocked. The lock is read first,
         // so a missed lock event cannot send it straight back into the refusal.
         try {
@@ -493,8 +506,7 @@ export function useSend() {
         } catch (statusError) {
           reportFailure("app.lock-status", statusError);
         }
-        refusedSendRef.current = req;
-        setPendingSend(pending);
+        held.hold(pending, null);
       } else {
         setErr(String(e));
       }
@@ -509,14 +521,12 @@ export function useSend() {
 
   // After unlock a refused send gets its undo window again, then goes.
   useEffect(() => {
-    const req = pendingSend?.req;
-    if (!unlocked || !req || refusedSendRef.current !== req) return;
-    refusedSendRef.current = null;
-    pendingSendTimer.current = window.setTimeout(
-      () => void fireSendRef.current(pendingSend),
-      Math.max(0, undoDelay) * 1000
-    );
-  }, [unlocked, pendingSend, undoDelay]);
+    if (!unlocked) return;
+    for (const p of held.waiting()) {
+      const hold = { ...p.hold, until: Date.now() + holdMs() };
+      held.hold({ ...p, hold, saved: saveLocal({ ...p.draft, hold }) }, hold.until);
+    }
+  }, [unlocked, pendingSends]);
 
   useEffect(() => {
     let active = true;
@@ -527,14 +537,10 @@ export function useSend() {
       await keepCurrent().catch(() => {});
       await Promise.all(useAppStore.getState().minimized.map(saveLocal));
       await flushLocal();
-      const held = pendingSendRef.current;
-      if (pendingSendTimer.current && held) {
-        window.clearTimeout(pendingSendTimer.current);
-        pendingSendTimer.current = null;
-        void fireSendRef.current(held);
-      }
       // A Gmail save under way records its draft id locally, or a second draft is made later.
-      await settleSaves(QUIT_SAVE_WAIT_MS);
+      // No message goes before its Undo time is over; one due later is stored and goes after the next start.
+      await Promise.all([settleSaves(QUIT_SAVE_WAIT_MS), held.settle(QUIT_HOLD_WAIT_MS)]);
+      for (const p of useAppStore.getState().pendingSends) void saveLocal({ ...p.draft, hold: p.hold });
       await flushLocal();
       // A send failure is already surfaced and persisted in the outbox or the local drafts.
       await inFlightSendRef.current;
@@ -545,19 +551,16 @@ export function useSend() {
     };
   }, []);
 
-  /** Cancel a held send and reopen the compose with its content restored. */
-  function undoSend() {
-    const held = pendingSendRef.current;
-    if (!held) return;
-    if (pendingSendTimer.current) window.clearTimeout(pendingSendTimer.current);
-    pendingSendTimer.current = null;
-    pendingSendRef.current = null;
-    setPendingSend(null);
-    openDraft(held.draft);
+  /** Cancel a held send and reopen the compose with its content restored; the newest when no `nonce` is given. */
+  function undoSend(nonce?: number) {
+    const taken = held.take(nonce);
+    if (!taken) return;
+    openDraft(taken.draft);
+    void saveLocal(taken.draft); // the stored copy must not go out any more
     // Undo of Send & Archive also brings the conversation back.
-    const ref = held.archiveRef;
+    const ref = taken.archiveRef;
     if (ref) {
-      held.archived
+      taken.archived
         .then(async (done) => {
           if (!done) return;
           await bulkAction([ref], "unarchive");

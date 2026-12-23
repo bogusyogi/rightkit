@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fix: queuing or scheduling a message and removing its local copy is one transaction. A copy that cannot be removed answers `not queued`; it used to stay beside the queued message. (bogusyogi/mailright#81)
 
 - Fix: reading a draft for its approval card, sending an approved draft and moving an approved thread to Trash panicked when the calling thread had no async runtime. The agent's Gmail adapters now make one Google client per action. Written, not compiled.
 - Fix: connecting or reconnecting an account, a sync and a mailbox action fail without changing anything when their audit record cannot be written. A message Gmail has already sent stays `sent`; there the failure goes to the performance log. (bogusyogi/mailright#81)

@@ -103,7 +103,7 @@ export function createFields(set: StoreSet): Omit<AppState, StoreActionKey> {
     minimized: [],
     aliases: [],
     sending: false,
-    pendingSend: null,
+    pendingSends: [],
     presend: null,
     scheduleOpen: false,
     scheduleAt: "",
