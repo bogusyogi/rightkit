@@ -1868,6 +1868,7 @@ pub fn start_resident_engine(lifecycle: LifecycleControl) -> Result<ResidentEngi
     install_lifecycle_control(lifecycle.clone())?;
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let runtime = runtime_from_installed_exe(&exe)?;
+    crate::paths::set_resident_workspace(runtime.workspace_root.clone());
     let emit_startup_stage = |stage: &str, stage_started: Instant| {
         crate::lifecycle_log::emit(serde_json::json!({
             "event": "membrane_startup_stage",

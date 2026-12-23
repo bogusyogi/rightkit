@@ -5,6 +5,7 @@
 - An installed binary is also one beside the engine binary on Linux or in a trusted shared runtime copy. The host names both at build time with `RIGHTKIT_CONTEXT_ENGINE_BINARY` and `RIGHTKIT_CONTEXT_SHARED_RUNTIME_DIR`.
 - `paths` carries the resident workspace and the skill library root.
 - Memory writes carrying secret material are refused with `memory_secret_refused` before they are embedded or stored, and `POST /remember` reports a failed write instead of returning an id.
+- Recovery uses the resident workspace once a resident sets it, adds `RecoveryStore::shared`, and reads the push session from the variable named by `RIGHTKIT_CONTEXT_PUSH_SESSION_ENV`.
 - `sensor_compile_control`, `sensor_one_shot`, `sensor_supervisor` and `wake` are public.
 - Uses `rightkit-memory-store` 0.2.6. A host names itself once at startup with `memdb::install_store_host_name`.
 

@@ -25,6 +25,13 @@ pub const SHARED_RUNTIME_DIR: Option<&str> = option_env!("RIGHTKIT_CONTEXT_SHARE
 /// `RIGHTKIT_CONTEXT_ENGINE_BINARY` when it builds; unset, no directory is recognised by it.
 pub const ENGINE_BINARY: Option<&str> = option_env!("RIGHTKIT_CONTEXT_ENGINE_BINARY");
 
+/// Name of the environment variable that carries the caller's push session. A host with its own
+/// name sets `RIGHTKIT_CONTEXT_PUSH_SESSION_ENV` when it builds.
+pub const PUSH_SESSION_ENV: &str = match option_env!("RIGHTKIT_CONTEXT_PUSH_SESSION_ENV") {
+    Some(name) => name,
+    None => "RIGHTKIT_CONTEXT_PUSH_SESSION",
+};
+
 pub const SKILL_LIBRARY_KIND: &str = "skill-library";
 
 static RESIDENT_WORKSPACE: OnceLock<PathBuf> = OnceLock::new();
