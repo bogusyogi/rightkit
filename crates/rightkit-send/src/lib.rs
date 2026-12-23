@@ -17,6 +17,7 @@ pub mod discovery;
 mod error;
 pub mod host_info;
 pub mod job_queue;
+pub mod manifest_store;
 pub mod net;
 mod policy;
 pub mod proto;

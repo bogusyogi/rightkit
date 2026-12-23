@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Added `manifest_store::ManifestStore<K>` and `Kept`: the bounded store of manifest chunks (entries per chunk and per batch, batches per peer, ten-minute life) that `transport::Receiver` held privately, public so a host with its own receive rules applies the same bounds. `Receiver` uses it; its verdicts are unchanged. Written, not compiled.
+
 ## 0.5.0
 
 Breaking: `net::request_json` takes the peer as one `net::Endpoint` (bogusyogi/pulse G2 packet review by CodeRight, 3 Dec 2026).
