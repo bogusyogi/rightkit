@@ -56,6 +56,7 @@ let package = Package(
         .library(name: "RightKitCLIProtocol", targets: ["RightKitCLIProtocol"]),
         .library(name: "RightKitURLPolicy", targets: ["RightKitURLPolicy"]),
         .library(name: "RightKitDaemonClient", targets: ["RightKitDaemonClient"]),
+        .library(name: "RightKitPresentation", targets: ["RightKitPresentation"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
@@ -181,5 +182,7 @@ let package = Package(
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
+        // Display value model for response surfaces: bounded text segmentation, composition, compact excerpts. Foundation only.
+        .target(name: "RightKitPresentation"),
     ],
 )
