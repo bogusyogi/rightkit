@@ -25,7 +25,7 @@ const Schema = "rightkit.journeys.go/1"
 // The states of a journey and of a test. Only Passed is a pass. A journey has the first state of this list that one of its tests has.
 const (
 	Failed  = "failed"
-	Blocked = "blocked" // the test ended with a message that says "BLOCKED:": it could not check the app
+	Blocked = "blocked" // every error (or the skip) says "BLOCKED:": the test could not check the app
 	Missing = "missing" // nothing ran: the entry names no Go test, or the program did not report on it
 	Skipped = "skipped" // the test, or a part of it, skipped itself
 	Passed  = "passed"
@@ -236,8 +236,30 @@ func runProgram(program, dir, test, logFile string) error {
 	return errors.Join(cmd.Run(), log.Close())
 }
 
-// blocked finds a message of a test (file, line, text) that says it is blocked.
-var blocked = regexp.MustCompile(`(?im)^ +\S+\.go:\d+: (.*\bblocked:.*)$`)
+var (
+	// The test program puts each error message between two control bytes.
+	errorText = regexp.MustCompile(`(?s)\x0f *\S+\.go:\d+: (.*?)\x0e`)
+	// plainText is a message that is no error, as t.Skip writes it.
+	plainText = regexp.MustCompile(`(?m)^ +\S+\.go:\d+: (.*)$`)
+	saysSo    = regexp.MustCompile(`(?i)\bblocked:`)
+)
+
+// blockedText is the message of a test that could not check the app: every error says so, or there is no error and a skip says so.
+func blockedText(log []byte, failed bool) string {
+	form := plainText
+	if failed {
+		form = errorText
+	}
+	first := ""
+	for _, m := range form.FindAllSubmatch(log, -1) {
+		if says := saysSo.Match(m[1]); says && first == "" {
+			first = strings.TrimSpace(string(m[1]))
+		} else if !says && failed {
+			return ""
+		}
+	}
+	return first
+}
 
 var report = regexp.MustCompile(`\x16 *--- (PASS|FAIL|SKIP): (\S+) \(`)
 
@@ -262,8 +284,10 @@ func judge(log []byte, test string, runErr error) (status, reason string) {
 			}
 		}
 	}
-	if said := blocked.FindSubmatch(log); said != nil && len(failed)+len(skipped) > 0 {
-		return Blocked, strings.TrimSpace(string(said[1]))
+	if len(failed)+len(skipped) > 0 && (runErr == nil || len(failed) > 0) {
+		if said := blockedText(log, len(failed) > 0); said != "" {
+			return Blocked, said
+		}
 	}
 	switch {
 	case len(failed) > 0:

@@ -38,6 +38,19 @@ func TestMadeUpBlocked(t *testing.T) {
 	}
 }
 
+func TestMadeUpFailThenBlocked(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Error("the app is wrong")
+		t.Fatal("BLOCKED: made up")
+	}
+}
+
+func TestMadeUpBlockedSkip(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Skip("blocked: made up")
+	}
+}
+
 func TestMadeUpSkip(t *testing.T) {
 	if os.Getenv(madeUp) != "" {
 		t.Skip("made up")
@@ -139,7 +152,7 @@ func (f fixture) result(t *testing.T) Result {
 
 func TestOnlyAPassIsAPass(t *testing.T) {
 	t.Setenv(madeUp, "1")
-	want := map[string]string{"TestMadeUpPass": Passed, "TestMadeUpFail": Failed, "TestMadeUpBlocked": Blocked, "TestMadeUpSkip": Skipped, "TestMadeUpSkippedPart": Skipped,
+	want := map[string]string{"TestMadeUpPass": Passed, "TestMadeUpFail": Failed, "TestMadeUpBlocked": Blocked, "TestMadeUpFailThenBlocked": Failed, "TestMadeUpBlockedSkip": Blocked, "TestMadeUpSkip": Skipped, "TestMadeUpSkippedPart": Skipped,
 		"TestMadeUpCrash": Failed, "TestMadeUpQuietExit": Failed}
 	for test, status := range want {
 		t.Run(test, func(t *testing.T) {
