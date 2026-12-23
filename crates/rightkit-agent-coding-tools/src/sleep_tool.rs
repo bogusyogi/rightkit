@@ -96,3 +96,48 @@ impl Tool for SleepTool {
         ToolResult::ok(format!("Slept for {} ms (requested: {} ms)", elapsed, ms))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::PermissionMode;
+    use rightkit_agent_policy::WorkspaceTrust;
+    use std::path::PathBuf;
+
+    fn ctx() -> ToolContext {
+        ToolContext::new(
+            "test",
+            PathBuf::from("/tmp"),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    #[tokio::test]
+    async fn sleep_reports_requested_milliseconds() {
+        let result = SleepTool.execute(json!({"milliseconds": 10}), &ctx()).await;
+        assert!(!result.is_error);
+        assert!(result.content.contains("10 ms"));
+    }
+
+    #[tokio::test]
+    async fn sleep_accepts_zero_milliseconds() {
+        let result = SleepTool.execute(json!({"milliseconds": 0}), &ctx()).await;
+        assert!(!result.is_error);
+    }
+
+    #[tokio::test]
+    async fn sleep_rejects_duration_over_maximum() {
+        let result = SleepTool
+            .execute(json!({"milliseconds": 61000}), &ctx())
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("exceeds maximum"));
+    }
+
+    #[tokio::test]
+    async fn sleep_rejects_missing_argument() {
+        let result = SleepTool.execute(json!({}), &ctx()).await;
+        assert!(result.is_error);
+    }
+}

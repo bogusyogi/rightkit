@@ -78,26 +78,27 @@ impl Endpoint {
     }
 
     /// A verified connection. A refusal of the host's identity is returned as
-    /// code `host_identity`, never retried.
-    pub(crate) fn connect(&self) -> Result<Client, ServiceError> {
+    /// code `host_identity`, never retried. The errors here are boxed: `ServiceError` and
+    /// `ConnectError` are large (clippy result_large_err).
+    pub(crate) fn connect(&self) -> Result<Client, Box<ServiceError>> {
         self.open(Some(CALL_DEADLINE))
-            .map_err(ConnectError::into_service_error)
+            .map_err(|e| Box::new(e.into_service_error()))
     }
 
     /// A verified connection for a call that runs until it is stopped (the event pump's
-    /// subscription): no call deadline. The error stays a `ConnectError`, the connection source
-    /// shape `Subscription::spawn` takes.
-    pub(crate) fn open_unbounded(&self) -> Result<Client, ConnectError> {
+    /// subscription): no call deadline. The error stays a `ConnectError`, which
+    /// `Subscription::spawn` takes from its connection source (unboxed there).
+    pub(crate) fn open_unbounded(&self) -> Result<Client, Box<ConnectError>> {
         self.open(None)
     }
 
-    fn open(&self, call_deadline: Option<Duration>) -> Result<Client, ConnectError> {
+    fn open(&self, call_deadline: Option<Duration>) -> Result<Client, Box<ConnectError>> {
         self.open_within(Some(CONNECT_DEADLINE), call_deadline)
     }
 
     /// A pooled connection: the pool hands over the time left for the attempt, which never
     /// exceeds `CONNECT_DEADLINE` for the connect and identity check itself.
-    fn open_pooled(&self, left: Option<Duration>) -> Result<Client, ConnectError> {
+    fn open_pooled(&self, left: Option<Duration>) -> Result<Client, Box<ConnectError>> {
         let connect = left.map_or(CONNECT_DEADLINE, |d| d.min(CONNECT_DEADLINE));
         self.open_within(Some(connect), Some(CALL_DEADLINE))
     }
@@ -106,7 +107,7 @@ impl Endpoint {
         &self,
         connect_deadline: Option<Duration>,
         call_deadline: Option<Duration>,
-    ) -> Result<Client, ConnectError> {
+    ) -> Result<Client, Box<ConnectError>> {
         let services = &crate::host::host().services;
         let config = ClientConfig::new(services.ui_service, services.shell_label)
             .suite(self.suite.clone())
@@ -131,10 +132,10 @@ impl Endpoint {
     /// A core starts locked whenever the lock is on, whatever it was launched with. When this
     /// shell holds a verification for it, hand that over on a verified connection. The unlock
     /// opens (and may migrate) the database, so each call is bounded by `deadline`.
-    pub(crate) fn restore_unlock(&self, deadline: Duration) -> Result<(), ServiceError> {
+    pub(crate) fn restore_unlock(&self, deadline: Duration) -> Result<(), Box<ServiceError>> {
         let client = self
             .open(Some(deadline))
-            .map_err(ConnectError::into_service_error)?;
+            .map_err(|e| e.into_service_error())?;
         let status = client.call(lock::LOCK_STATUS, json!({}))?;
         if !awaits_unlock(&status) {
             return Ok(());
@@ -146,6 +147,18 @@ impl Endpoint {
         )?;
         Ok(())
     }
+}
+
+/// `ClientPool::new` takes a connection source with a plain error; the ones here are boxed.
+fn unboxed_pooled<A, T, E>(open: impl Fn(A) -> Result<T, Box<E>>) -> impl Fn(A) -> Result<T, E> {
+    move |left| open(left).map_err(|e| *e)
+}
+
+/// The same for `Subscription::spawn`, whose source takes no argument.
+pub(super) fn unboxed<T, E>(
+    mut open: impl FnMut() -> Result<T, Box<E>>,
+) -> impl FnMut() -> Result<T, E> {
+    move || open().map_err(|e| *e)
 }
 
 /// Whether a `ui.lock_status` answer says an enabled lock is still closed.
@@ -198,7 +211,7 @@ impl IpcTransport {
     pub(crate) fn new(ep: Arc<Endpoint>) -> Self {
         let pooled = |ep: &Arc<Endpoint>| {
             let ep = ep.clone();
-            move |left| ep.open_pooled(left)
+            unboxed_pooled(move |left| ep.open_pooled(left))
         };
         Self {
             pool: ClientPool::new(POOL_SIZE, pooled(&ep)),
@@ -226,7 +239,7 @@ impl IpcTransport {
 
     /// Connect now, so a wrong host or a missing core shows at start-up. The verified
     /// connection is not kept: the pools open their own on the first call.
-    pub(crate) fn warm(&self) -> Result<(), ServiceError> {
+    pub(crate) fn warm(&self) -> Result<(), Box<ServiceError>> {
         self.ep.connect().map(drop)
     }
 }

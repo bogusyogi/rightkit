@@ -315,3 +315,20 @@ fn process_request(input: &[u8]) -> ToolResult {
     crate::read_file::read_rich_file_in_process(&path, &args)
         .unwrap_or_else(|| ToolResult::error("Rich parser received an unsupported file type"))
 }
+
+#[cfg(test)]
+mod worker_input_tests {
+    use super::*;
+
+    #[test]
+    fn worker_rejects_oversized_or_invalid_input() {
+        let oversized = vec![b'x'; MAX_REQUEST_BYTES + 1];
+        let oversized_result = process_request(&oversized);
+        assert!(oversized_result.is_error);
+        assert!(oversized_result.content.contains("safe input limit"));
+
+        let invalid = process_request(b"not-json");
+        assert!(invalid.is_error);
+        assert!(invalid.content.contains("Invalid rich parser request"));
+    }
+}

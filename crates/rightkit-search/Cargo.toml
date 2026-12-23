@@ -29,6 +29,7 @@ sha2 = { version = "0.11", optional = true }
 # the crate's test build links on a host with no system SQLite (Windows: `LNK1181 sqlite3.lib`) and runs the same bundled version
 # everywhere. Dev-dependencies do not reach the published library's features.
 rusqlite = { version = "0.41", features = ["bundled"] }
+tempfile = "3"
 
 [package.metadata.rightkit]
 continuous = false

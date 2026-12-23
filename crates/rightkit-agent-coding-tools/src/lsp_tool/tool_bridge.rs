@@ -7,7 +7,9 @@
 
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
-use rightkit_mcp::agent_mcp::{LspPosition, LspServerConfig};
+use rightkit_mcp::agent_mcp::{
+    stdio_server_spec, LspPosition, LspServerConfig, StdioConfig, TrustDecision, TrustStore,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -65,6 +67,18 @@ pub struct LspWorkspaceServer {
     pub server_args: Vec<String>,
 }
 
+/// What the user set in the LSP settings of one workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LspSettingsChange {
+    /// The new content of `lsp.json`; `None` leaves the file alone.
+    pub servers: Option<Vec<LspWorkspaceServer>>,
+    /// The entries the user approved one by one. The settings form is filled from `lsp.json`, so an
+    /// entry is not approved by being saved.
+    pub approved: Vec<LspWorkspaceServer>,
+    /// Allow, or stop allowing, language servers found on `PATH`; `None` leaves it as it is.
+    pub allow_discovered: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LspServerStatus {
@@ -75,6 +89,10 @@ pub struct LspServerStatus {
     pub discovered_path: Option<String>,
     pub effective_path: Option<String>,
     pub server_args: Vec<String>,
+    /// Where the server comes from, or why none starts: `path`, `workspace-config`, `fallback` (none
+    /// found), `approval-needed` (the user has not approved this `lsp.json` entry, so `configured_path`
+    /// and `server_args` are not used) or `not-allowed` (one is on `PATH`, but the user has not allowed
+    /// language servers in this workspace).
     pub source: String,
     pub available: bool,
 }
@@ -85,6 +103,10 @@ pub struct LspStatusView {
     pub workspace_root: String,
     pub config_path: String,
     pub fallback_enabled: bool,
+    /// The user allowed language servers found on `PATH` in this workspace.
+    pub discovered_allowed: bool,
+    /// Why the workspace's `lsp.json` could not be read; none of its entries is used then.
+    pub config_error: Option<String>,
     pub servers: Vec<LspServerStatus>,
 }
 
@@ -120,9 +142,7 @@ impl Tool for LspTool {
                 "query": { "type": "string", "description": "Workspace symbol search query" },
                 "path": { "type": "string", "description": "Workspace-relative or absolute file path" },
                 "line": { "type": "integer", "description": "1-based line number" },
-                "character": { "type": "integer", "description": "0-based character offset on the line" },
-                "server_path": { "type": "string", "description": "Optional explicit language-server executable path" },
-                "server_args": { "type": "array", "items": { "type": "string" } }
+                "character": { "type": "integer", "description": "0-based character offset on the line" }
             }
         })
     }
@@ -153,9 +173,9 @@ async fn workspace_symbols(args: Value, ctx: &ToolContext) -> ToolResult {
     } else {
         ctx.workspace_root.clone()
     };
-    let Some(server) = server_config_from_args_or_path(&args, &path, ctx) else {
+    let Some(server) = server_config_for_path(&path, ctx) else {
         return ToolResult::error(
-            "Workspace symbols require a configured or discovered language server.",
+            "Workspace symbols require a language server; none is available and allowed (see operation status).",
         );
     };
     let bridge = match live_bridge(&server, ctx).await {
@@ -185,7 +205,7 @@ async fn goto_definition(args: Value, ctx: &ToolContext) -> ToolResult {
         Ok(target) => target,
         Err(e) => return ToolResult::error(e),
     };
-    if let Some(server) = server_config_from_args_or_path(&args, &target.path, ctx) {
+    if let Some(server) = server_config_for_path(&target.path, ctx) {
         match bridge_goto_definition(server, &target, ctx).await {
             Ok(result) if !result.trim().is_empty() => return ToolResult::ok(result),
             Ok(_) => {}
@@ -213,8 +233,8 @@ async fn references(args: Value, ctx: &ToolContext) -> ToolResult {
         Ok(target) => target,
         Err(e) => return ToolResult::error(e),
     };
-    let Some(server) = server_config_from_args_or_path(&args, &target.path, ctx) else {
-        return ToolResult::error("References require a configured or discovered language server.");
+    let Some(server) = server_config_for_path(&target.path, ctx) else {
+        return ToolResult::error("References require a language server; none is available and allowed (see operation status).");
     };
     match bridge_references(server, &target, ctx).await {
         Ok(locations) if locations.is_empty() => ToolResult::ok("No references found."),
@@ -228,7 +248,7 @@ async fn hover(args: Value, ctx: &ToolContext) -> ToolResult {
         Ok(target) => target,
         Err(e) => return ToolResult::error(e),
     };
-    if let Some(server) = server_config_from_args_or_path(&args, &target.path, ctx) {
+    if let Some(server) = server_config_for_path(&target.path, ctx) {
         match bridge_hover(server, &target, ctx).await {
             Ok(content) if !content.trim().is_empty() => return ToolResult::ok(content),
             Ok(_) => {}
@@ -248,7 +268,7 @@ async fn diagnostics(args: Value, ctx: &ToolContext) -> ToolResult {
         Ok(path) => path,
         Err(e) => return ToolResult::error(e),
     };
-    if let Some(server) = server_config_from_args_or_path(&args, &path, ctx) {
+    if let Some(server) = server_config_for_path(&path, ctx) {
         let uri = file_uri(&path);
         let bridge = match live_bridge(&server, ctx).await {
             Ok(bridge) => bridge,
@@ -286,7 +306,7 @@ async fn diagnostics(args: Value, ctx: &ToolContext) -> ToolResult {
             Err(e) => ToolResult::error(format!("LSP diagnostics failed: {e}")),
         }
     } else {
-        ToolResult::ok("Diagnostics require a language server; none was configured or discovered.")
+        ToolResult::ok("Diagnostics require a language server; none is available and allowed (see operation status).")
     }
 }
 
@@ -429,5 +449,82 @@ fn local_goto_definition(target: &Target, ctx: &ToolContext) -> ToolResult {
             "Definitions for '{symbol}':\n{}",
             render_matches(&definitions)
         ))
+    }
+}
+
+#[cfg(test)]
+mod local_fallback_tests {
+    use super::*;
+    use crate::context::ToolContext;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn ctx(root: &std::path::Path) -> ToolContext {
+        ToolContext::new("s1", root, PermissionMode::Bypass, WorkspaceTrust::Trusted)
+    }
+
+    #[tokio::test]
+    async fn local_scan_skips_symlinked_directories() {
+        let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("lib.rs"),
+            "pub fn compute(x: i32) -> i32 { x + 1 }\n",
+        )
+        .unwrap();
+
+        // A symlinked directory that points back at the workspace root would
+        // make an unbounded recursive walk cycle forever; the scan must skip
+        // symlinks rather than follow them. A platform that refuses to create
+        // the link (unprivileged Windows) leaves the walk without a cycle to
+        // find, so the assertion still holds.
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(dir.path(), dir.path().join("cycle"));
+        #[cfg(windows)]
+        let _ = std::os::windows::fs::symlink_dir(dir.path(), dir.path().join("cycle"));
+
+        let result = LspTool
+            .execute(
+                json!({
+                    "operation": "goto_definition",
+                    "path": "lib.rs",
+                    "line": 1,
+                    "character": 10
+                }),
+                &ctx(dir.path()),
+            )
+            .await;
+
+        assert!(!result.is_error, "{}", result.content);
+        assert!(result.content.contains("lib.rs:1"), "{}", result.content);
+    }
+
+    #[tokio::test]
+    async fn local_fallback_refuses_oversized_target_file() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("huge.rs");
+        // Sparse-write a file that reports as larger than the fallback bound
+        // without actually allocating that much disk.
+        let f = std::fs::File::create(&file).unwrap();
+        f.set_len(3 * 1024 * 1024).unwrap();
+
+        let result = LspTool
+            .execute(
+                json!({
+                    "operation": "goto_definition",
+                    "path": "huge.rs",
+                    "line": 1,
+                    "character": 0
+                }),
+                &ctx(dir.path()),
+            )
+            .await;
+
+        assert!(result.is_error);
+        assert!(
+            result.content.contains("refuses files over"),
+            "{}",
+            result.content
+        );
     }
 }

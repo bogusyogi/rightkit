@@ -1346,3 +1346,224 @@ fn valid_info(value: &Value) -> bool {
             .get("engine_version")
             .is_none_or(|field| field.is_null() || field.is_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn role_wire_names_round_trip_and_rank_orders_takeover() {
+        for role in [
+            HostRole::HeardRightShell,
+            HostRole::HeardRightHeadless,
+            HostRole::ScrapeRight,
+            HostRole::CutRight,
+        ] {
+            assert_eq!(HostRole::from_wire(role.as_str()), Some(role));
+            assert_eq!(serde_json::to_value(role).unwrap(), json!(role.as_str()));
+            assert_eq!(HostRole::rank_table()[role.as_str()], role.rank());
+        }
+        assert!(HostRole::HeardRightShell.outranks(HostRole::CutRight));
+        assert!(!HostRole::CutRight.outranks(HostRole::CutRight));
+        assert_eq!(HostRole::parse_env(" CutRight "), Some(HostRole::CutRight));
+        assert_eq!(HostRole::parse_env("bogus"), None);
+    }
+
+    #[test]
+    fn engine_selector_serializes_as_wire_string_and_normalizes_input() {
+        assert_eq!(
+            serde_json::to_value(EngineSelector::whisper()).unwrap(),
+            json!("whisper")
+        );
+        assert_eq!(
+            serde_json::to_value(EngineSelector::Auto).unwrap(),
+            json!("auto")
+        );
+        let parsed: EngineSelector = serde_json::from_value(json!("  Parakeet ")).unwrap();
+        assert_eq!(parsed, EngineSelector::parakeet());
+        let auto: EngineSelector = serde_json::from_value(json!("")).unwrap();
+        assert_eq!(auto, EngineSelector::Auto);
+    }
+
+    #[test]
+    fn service_record_and_takeover_request_round_trip_through_json() {
+        let record = ServiceRecord {
+            protocol_major: SERVICE_PROTOCOL_MAJOR,
+            protocol_minor: SERVICE_PROTOCOL_MINOR_ENGINES,
+            role: HostRole::ScrapeRight,
+            pid: 4242,
+            endpoint: "pipe-or-socket".into(),
+            engine_version: "1.2.3".into(),
+        };
+        let back: ServiceRecord =
+            serde_json::from_str(&serde_json::to_string(&record).unwrap()).unwrap();
+        assert_eq!(back, record);
+        assert_eq!(
+            serde_json::to_value(&record).unwrap()["role"],
+            "scrape_right"
+        );
+
+        let ask = TakeoverRequest {
+            role: HostRole::HeardRightShell,
+            pid: 7,
+            requested_at_ms: 99,
+        };
+        let back: TakeoverRequest =
+            serde_json::from_value(serde_json::to_value(&ask).unwrap()).unwrap();
+        assert_eq!(back, ask);
+    }
+
+    #[test]
+    fn verbatim_round_trips_through_the_request_and_capabilities() {
+        let opts = FileOptions {
+            verbatim: true,
+            ..Default::default()
+        };
+        let req = ServiceEnvelope::file_request_with("r", "t", "/a.wav".into(), &opts);
+        assert!(req.file_options().verbatim, "a host reads the flag back");
+        let plain =
+            ServiceEnvelope::file_request_with("r", "t", "/a.wav".into(), &FileOptions::default());
+        assert!(!plain.file_options().verbatim);
+        assert!(plain.payload.as_ref().unwrap().get("verbatim").is_none());
+        let caps = ServiceEnvelope::capabilities_full("r", "t", &[], true)
+            .capabilities_info()
+            .unwrap();
+        assert!(caps.supports_verbatim() && caps.supports_file_transcription());
+        assert!(caps.capabilities.iter().any(|c| c == CAPABILITY_VERBATIM));
+        let caps = ServiceEnvelope::capabilities_with_engines("r", "t", &[])
+            .capabilities_info()
+            .unwrap();
+        assert!(!caps.supports_verbatim());
+    }
+
+    #[test]
+    fn timed_word_source_ms_is_optional_on_the_wire() {
+        // A 0.3 payload (no `source_ms`) still parses, and `source_ms` defaults to None.
+        let legacy: FileTranscript = serde_json::from_value(json!({
+            "text": "hi",
+            "srt": "",
+            "vtt": "",
+            "words": [{"text": "hi", "start_ms": 0, "end_ms": 400}]
+        }))
+        .unwrap();
+        assert_eq!(legacy.words, vec![TimedWord::new("hi", 0, 400)]);
+        assert_eq!(legacy.words[0].source_ms, None);
+
+        // A word without a source span serialises exactly as the 0.3 wire did.
+        let wire = serde_json::to_value(&legacy).unwrap();
+        assert_eq!(
+            wire["words"][0],
+            json!({"text": "hi", "start_ms": 0, "end_ms": 400})
+        );
+
+        // A word with a source span round-trips it.
+        let mut mapped = TimedWord::new("hi", 100, 300);
+        mapped.source_ms = Some((1000, 1200));
+        let transcript = FileTranscript {
+            text: "hi".into(),
+            srt: String::new(),
+            vtt: String::new(),
+            words: vec![mapped.clone()],
+        };
+        let value = serde_json::to_value(&transcript).unwrap();
+        assert_eq!(value["words"][0]["source_ms"], json!([1000, 1200]));
+        let back: FileTranscript = serde_json::from_value(value).unwrap();
+        assert_eq!(back.words, vec![mapped]);
+    }
+
+    fn fixture(name: &str) -> String {
+        std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("fixtures")
+                .join(name),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn frames_match_heardright_v1_fixtures_exactly() {
+        // Requests this client sends: byte-for-byte HeardRight's field set and order,
+        // modulo the client's own engine_version label.
+        let normalise = |s: &str| -> Value {
+            let mut v: Value = serde_json::from_str(s.trim()).unwrap();
+            v["engine_version"] = json!("x");
+            v
+        };
+        for (frame, name) in [
+            (
+                ServiceEnvelope::file_request("r1", "t", "a.wav".into()),
+                "v1_file_request.json",
+            ),
+            (ServiceEnvelope::health("r1", "t"), "v1_health_request.json"),
+        ] {
+            let ours = serde_json::to_string(&frame).unwrap();
+            assert_eq!(normalise(&ours), normalise(&fixture(name)), "{name}");
+            // Field order is part of "exact": same keys in the same order.
+            let keys = |s: &str| {
+                serde_json::from_str::<serde_json::Map<String, Value>>(s)
+                    .unwrap()
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(keys(&ours), keys(&fixture(name)), "{name} key order");
+        }
+        // Frames a v1 host sends: this client parses them.
+        let result: ServiceEnvelope =
+            serde_json::from_str(fixture("v1_file_result.json").trim()).unwrap();
+        assert_eq!(result.transcript().unwrap().words[0].end_ms, 100);
+        assert_eq!(result.transcript_result().unwrap().engine, None);
+        let handoff: ServiceEnvelope =
+            serde_json::from_str(fixture("v1_handoff_error.json").trim()).unwrap();
+        assert!(handoff
+            .error
+            .as_ref()
+            .is_some_and(|e| e.code == ERROR_HOST_HANDOFF && e.retryable));
+        let denied: ServiceEnvelope =
+            serde_json::from_str(fixture("v1_not_allowed_error.json").trim()).unwrap();
+        assert_eq!(denied.error.unwrap().code, ERROR_NOT_ALLOWED);
+        // Discovery files written by a v1 host parse; ours serialise back to the same fields.
+        let rec: ServiceRecord = serde_json::from_str(&fixture("v1_service_record.json")).unwrap();
+        assert_eq!(
+            (rec.role, rec.protocol_minor, rec.engine_version.as_str()),
+            (HostRole::HeardRightShell, 0, "0.9.0")
+        );
+        assert_eq!(
+            serde_json::to_value(&rec).unwrap(),
+            serde_json::from_str::<Value>(&fixture("v1_service_record.json")).unwrap()
+        );
+        let tk: TakeoverRequest = serde_json::from_str(&fixture("v1_takeover.json")).unwrap();
+        assert_eq!(tk.role, HostRole::ScrapeRight);
+        assert_eq!(
+            serde_json::to_value(&tk).unwrap(),
+            serde_json::from_str::<Value>(&fixture("v1_takeover.json")).unwrap()
+        );
+        let inst: InstalledEngine = serde_json::from_str(&fixture("v1_installed.json")).unwrap();
+        assert!(inst
+            .engine_path
+            .to_string_lossy()
+            .ends_with("heardright-engine.exe"));
+        // Endpoint naming.
+        let root = Path::new("/Users/me/Library/Application Support/Orthic Labs/shared");
+        assert_eq!(
+            service_dir(root),
+            root.join("runtime").join("speech-service")
+        );
+        assert_eq!(
+            endpoint_for(root, "x"),
+            root.join("runtime/speech-service/speech.sock")
+                .to_string_lossy()
+        );
+        assert_eq!(
+            SERVICE_ALLOWED_SCHEMAS,
+            [
+                "engine_health",
+                "engine_capabilities",
+                "engine_info",
+                "file_transcription_request",
+                // minor 3 (queue contract); HeardRight adds it with the queue
+                "file_transcription_status"
+            ]
+        );
+    }
+}

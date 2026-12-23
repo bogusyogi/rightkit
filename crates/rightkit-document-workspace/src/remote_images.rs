@@ -21,6 +21,7 @@ use serde::Serialize;
 use tokio::sync::Semaphore;
 use url::Url;
 
+use crate::grants::require_granted_by_text;
 use crate::PathGrants;
 
 /// Longest accepted image URL or origin.
@@ -148,6 +149,7 @@ impl RemoteImages {
         }
 
         let origin = origin.ok_or("An image origin is required")?;
+        require_granted_by_text(&document_path, grants)?;
         let canonical_path = grants.normalize_existing_file(&document_path)?;
         grants.require_granted_normalized(&canonical_path, "Markdown document")?;
         if !matches_session

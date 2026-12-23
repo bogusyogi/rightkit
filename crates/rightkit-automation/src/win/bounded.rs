@@ -195,3 +195,89 @@ pub fn mutation_circuit_open() -> bool {
 pub fn reset_mutation_circuit() {
     MUTATION_CIRCUIT_OPEN.store(false, Ordering::Release);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lane_zero_timeout_is_none() {
+        let lane = Lane::spawn("test-lane-zero");
+        assert_eq!(lane.run(Duration::ZERO, |_| 7), None);
+    }
+
+    /// Retry until the lane has released a finished job (the worker clears the flag just before
+    /// it replies, but a timed-out caller may return earlier than the job ends).
+    fn recover(lane: &Lane, value: i32) {
+        for _ in 0..1000 {
+            if lane.run(Duration::from_secs(2), move |_| value) == Some(value) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("lane never recovered");
+    }
+
+    #[test]
+    fn lane_refuses_immediately_while_busy() {
+        use std::sync::mpsc::channel;
+        let lane = Lane::spawn("test-lane-busy");
+        let (entered_tx, entered_rx) = channel::<()>();
+        let (release_tx, release_rx) = channel::<()>();
+        let a = lane.run(Duration::from_millis(50), move |_| {
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv();
+            1
+        });
+        assert_eq!(a, None);
+        entered_rx.recv().expect("job A entered");
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran_b = Arc::clone(&ran);
+        let started = Instant::now();
+        let b = lane.run(Duration::from_secs(5), move |_| {
+            ran_b.store(true, Ordering::SeqCst);
+            2
+        });
+        assert_eq!(b, None);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(!ran.load(Ordering::SeqCst), "refused job must never run");
+        release_tx.send(()).expect("release A");
+        recover(&lane, 3);
+    }
+
+    #[test]
+    fn lane_back_to_back_calls_never_see_false_busy() {
+        let lane = Lane::spawn("test-lane-b2b");
+        for i in 0..1000 {
+            assert_eq!(lane.run(Duration::from_secs(2), move |_| i), Some(i));
+        }
+    }
+
+    #[test]
+    fn lane_survives_a_panicking_job() {
+        let lane = Lane::spawn("test-lane-panic");
+        let r: Option<i32> = lane.run(Duration::from_secs(2), |_| panic!("probe panic"));
+        assert_eq!(r, None);
+        recover(&lane, 5);
+    }
+
+    #[test]
+    fn security_lane_answers_while_the_read_lane_is_held() {
+        use std::sync::mpsc::channel;
+        let (entered_tx, entered_rx) = channel::<()>();
+        let (release_tx, release_rx) = channel::<()>();
+        let held = with_deadline(Duration::from_millis(50), move |_| {
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv();
+            1
+        });
+        assert_eq!(held, None);
+        entered_rx.recv().expect("read lane held");
+        assert_eq!(with_deadline(Duration::from_secs(5), |_| 2), None);
+        assert_eq!(
+            with_deadline_security(Duration::from_secs(2), |_| 9),
+            Some(9)
+        );
+        release_tx.send(()).expect("release");
+    }
+}

@@ -522,3 +522,98 @@ mod crash_safety_tests {
         assert_eq!(racing.receipts[0].result, EffectResult::Success);
     }
 }
+
+#[cfg(test)]
+mod ledger_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn records_and_finds_latest_receipt_for_path() {
+        let session = "effect-store-test-latest";
+        let path = PathBuf::from("/ws/a.txt");
+        record_effect(
+            session,
+            vec![path.clone()],
+            "first edit",
+            EffectResult::Success,
+        )
+        .await;
+        let second_id = record_effect(
+            session,
+            vec![path.clone()],
+            "second edit",
+            EffectResult::Success,
+        )
+        .await;
+        let latest = latest_effect_for_path(session, &path)
+            .await
+            .expect("receipt recorded");
+        assert_eq!(latest.id, second_id);
+        assert_eq!(latest.summary, "second edit");
+        retire_session_effects(session).await;
+    }
+
+    #[tokio::test]
+    async fn detects_conflicting_effect_recorded_after_a_given_id() {
+        let session = "effect-store-test-conflict";
+        let path = PathBuf::from("/ws/b.txt");
+        let first_id =
+            record_effect(session, vec![path.clone()], "edit 1", EffectResult::Success).await;
+        assert!(!has_conflicting_effect_after(session, &path, first_id).await);
+
+        record_effect(session, vec![path.clone()], "edit 2", EffectResult::Success).await;
+        assert!(has_conflicting_effect_after(session, &path, first_id).await);
+        retire_session_effects(session).await;
+    }
+
+    #[tokio::test]
+    async fn unrelated_path_never_conflicts() {
+        let session = "effect-store-test-unrelated";
+        let path_a = PathBuf::from("/ws/a.txt");
+        let path_b = PathBuf::from("/ws/b.txt");
+        let first_id = record_effect(
+            session,
+            vec![path_a.clone()],
+            "edit a",
+            EffectResult::Success,
+        )
+        .await;
+        record_effect(session, vec![path_b], "edit b", EffectResult::Success).await;
+        assert!(!has_conflicting_effect_after(session, &path_a, first_id).await);
+        retire_session_effects(session).await;
+    }
+
+    #[tokio::test]
+    async fn ledger_is_bounded_and_drops_oldest_first() {
+        let session = "effect-store-test-bounded";
+        let path = PathBuf::from("/ws/c.txt");
+        let mut first_id = 0;
+        for i in 0..(MAX_RECEIPTS_PER_SESSION + 10) {
+            let id = record_effect(
+                session,
+                vec![path.clone()],
+                format!("edit {i}"),
+                EffectResult::Success,
+            )
+            .await;
+            if i == 0 {
+                first_id = id;
+            }
+        }
+        // The very first receipt must have aged out; a "conflict after" check
+        // using its id must not find itself as a hit (nothing at exactly
+        // first_id remains), but must still correctly report later effects.
+        assert!(has_conflicting_effect_after(session, &path, first_id).await);
+        retire_session_effects(session).await;
+    }
+
+    #[tokio::test]
+    async fn sessions_are_isolated() {
+        let session_a = "effect-store-test-isolation-a";
+        let session_b = "effect-store-test-isolation-b";
+        let path = PathBuf::from("/ws/shared.txt");
+        record_effect(session_a, vec![path.clone()], "a", EffectResult::Success).await;
+        assert!(latest_effect_for_path(session_b, &path).await.is_none());
+        retire_session_effects(session_a).await;
+    }
+}

@@ -50,6 +50,9 @@ impl PathGrants for Grants {
     fn revoke_path(&self, _: &str) -> Result<(), String> {
         unimplemented!()
     }
+    fn granted_at_or_above_by_text(&self, _: &str) -> bool {
+        unimplemented!()
+    }
 }
 
 fn document() -> (tempfile::TempDir, String) {

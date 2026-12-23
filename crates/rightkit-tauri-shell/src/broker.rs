@@ -75,6 +75,32 @@ fn display_matches(path: &Path, display: &str) -> bool {
     }
 }
 
+/// `path` by its text alone: one kind of slash, the Windows long-form prefix folded away, case
+/// folded where [`display_matches`] folds it.
+fn text_form(path: &str) -> String {
+    let mut text = path.replace('/', "\\");
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
+        {
+            text = format!(r"\\{}", &rest[4..]);
+        // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
+        } else if path.starts_with(r"\\?\") && rest.as_bytes().get(1) == Some(&b':') {
+            text = rest.to_string();
+        }
+    }
+    if cfg!(any(windows, target_os = "macos")) {
+        text = text.to_lowercase();
+    }
+    text
+}
+
+/// Whether a [`text_form`] names a network or device location.
+fn is_network(form: &str) -> bool {
+    form.starts_with(r"\\") || form.starts_with(r"\??\")
+}
+
 pub fn normalize_existing_file(path: impl AsRef<Path>) -> Result<PathBuf, ShellError> {
     let path = path.as_ref();
     let meta = std::fs::metadata(path)?;
@@ -157,6 +183,20 @@ impl PathBroker {
         Self::default()
     }
 
+    /// Whether `path`, by its text alone, is a granted file or a folder at or above one. It never
+    /// looks at the disk, so it can be asked about a network path before anything contacts the
+    /// server.
+    pub fn granted_at_or_above_by_text(&self, path: &str) -> bool {
+        let wanted = text_form(path);
+        let wanted = wanted.trim_end_matches('\\');
+        let holds = |granted: &PathBuf| {
+            text_form(&path_to_string(granted))
+                .strip_prefix(wanted)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+        };
+        !wanted.is_empty() && self.allowed.lock().is_ok_and(|a| a.iter().any(holds))
+    }
+
     /// A broker whose denial text names the app ("open it through {app_name} first"), taken from
     /// the shell's `app_name` config. An empty name reads as "the app".
     pub fn with_app_name(app_name: &str) -> Self {
@@ -197,8 +237,33 @@ impl PathBroker {
         Ok(self.allowed.lock().map_err(poisoned)?.contains(path))
     }
 
+    /// Looking at `\\server\share` on Windows contacts the server and can send it the login, so a
+    /// renderer's network path must match by text something already granted or written.
+    fn refuse_unopened_network(&self, path: &str) -> Result<(), ShellError> {
+        let wanted = text_form(path);
+        if !is_network(&wanted) {
+            return Ok(());
+        }
+        let same = |p: &PathBuf| text_form(&path_to_string(p)) == wanted;
+        if self.allowed.lock().map_err(poisoned)?.iter().any(same)
+            || self
+                .recent_writes
+                .lock()
+                .map_err(poisoned)?
+                .iter()
+                .any(same)
+        {
+            return Ok(());
+        }
+        Err(ShellError::BrokerDenied(format!(
+            "path is not authorized; open it through {} first",
+            self.app()
+        )))
+    }
+
     /// Canonicalise `path` and require it to be a granted existing file.
     pub fn require_file(&self, path: &str) -> Result<String, ShellError> {
+        self.refuse_unopened_network(path)?;
         let normalized = normalize_existing_file(path)?;
         if self.is_granted_normalized(&normalized)? {
             Ok(path_to_string(&normalized))
@@ -211,6 +276,7 @@ impl PathBroker {
     }
 
     pub fn require_write_target(&self, path: &str) -> Result<String, ShellError> {
+        self.refuse_unopened_network(path)?;
         let normalized = normalize_write_target(path)?;
         if self.is_granted_normalized(&normalized)? {
             Ok(path_to_string(&normalized))
@@ -245,6 +311,7 @@ impl PathBroker {
     /// Re-grant a save-as target that was just written (so the renderer cannot ask for any
     /// existing path to be granted).
     pub fn regrant_saved_target(&self, path: &str) -> Result<String, ShellError> {
+        self.refuse_unopened_network(path)?;
         let normalized = normalize_write_target(path)?;
         if !self.was_recently_written(&normalized)? {
             return Err(ShellError::BrokerDenied(format!(
@@ -309,6 +376,7 @@ impl PathBroker {
     /// Opaque URL id for a granted file. One stable live id per file: re-reading after an atomic
     /// edit overlaps in-flight range requests, and rotating would 403 the URL still loading.
     pub fn grant_stream(&self, path: &str) -> Result<String, ShellError> {
+        self.refuse_unopened_network(path)?;
         let normalized = normalize_existing_file(path)?;
         let allowed = self.allowed.lock().map_err(poisoned)?;
         if !allowed.contains(&normalized) {
@@ -391,5 +459,262 @@ impl PathBroker {
     pub fn revoke_site_root(&self, id: &str) -> Result<(), ShellError> {
         self.site_roots.lock().map_err(poisoned)?.remove(id);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(dir: &tempfile::TempDir, name: &str, body: &[u8]) -> PathBuf {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    fn canonical(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path).unwrap()
+    }
+
+    fn has_random_hex_suffix(token: &str, prefix: &str) -> bool {
+        let Some(suffix) = token.strip_prefix(prefix) else {
+            return false;
+        };
+        suffix.len() == 32 && suffix.chars().all(|c| c.is_ascii_hexdigit())
+    }
+
+    #[test]
+    fn known_token_does_not_grant_until_exchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fixture(&dir, "known-token.txt", b"ok");
+        let broker = PathBroker::default();
+
+        let token = broker.register_known_path(path.to_str().unwrap()).unwrap();
+        assert!(broker.require_file(path.to_str().unwrap()).is_err());
+
+        let granted = broker.grant_known(&token).unwrap();
+        assert_eq!(
+            broker.require_file(path.to_str().unwrap()).unwrap(),
+            granted
+        );
+
+        // One shot: replaying the exchanged token fails.
+        assert!(broker.grant_known(&token).is_err());
+    }
+
+    #[test]
+    fn stored_known_paths_are_canonicalized_before_granting() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("known-canonical-dir");
+        std::fs::create_dir_all(&sub).unwrap();
+        let path = sub.join("known-canonical.txt");
+        std::fs::write(&path, "ok").unwrap();
+        let non_canonical = sub
+            .join("..")
+            .join("known-canonical-dir")
+            .join("known-canonical.txt");
+        let broker = PathBroker::default();
+
+        let token = broker
+            .register_known_path(non_canonical.to_str().unwrap())
+            .unwrap();
+        let granted = broker.grant_known(&token).unwrap();
+
+        assert_eq!(
+            broker.require_file(path.to_str().unwrap()).unwrap(),
+            granted
+        );
+    }
+
+    #[test]
+    fn stream_token_is_revoked_with_path_and_not_revived_by_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fixture(&dir, "stream-token.pdf", b"%PDF-1.7\n");
+        let broker = PathBroker::default();
+
+        let granted = broker.grant_file(&path).unwrap();
+        let id = broker.grant_stream(&granted).unwrap();
+        assert_eq!(broker.resolve_stream(&id).unwrap().path, canonical(&path));
+
+        broker.revoke_path(&granted).unwrap();
+        assert!(broker.resolve_stream(&id).is_err());
+
+        // Reopening the same file grants it again, but the old stream id stays dead.
+        broker.grant_file(&path).unwrap();
+        assert!(broker.require_file(path.to_str().unwrap()).is_ok());
+        assert!(broker.resolve_stream(&id).is_err());
+    }
+
+    #[test]
+    fn site_root_token_resolves_until_revoked() {
+        let dir = tempfile::tempdir().unwrap();
+        let broker = PathBroker::default();
+
+        let token = broker.grant_site_root(dir.path()).unwrap();
+        assert!(has_random_hex_suffix(&token, "site-"));
+        assert_eq!(
+            broker.resolve_site_root(&token).unwrap(),
+            canonical(dir.path())
+        );
+
+        broker.revoke_site_root(&token).unwrap();
+        // A closed tab's URLs must die with it: the same token never resolves again.
+        assert!(broker.resolve_site_root(&token).is_err());
+        broker.revoke_site_root(&token).unwrap(); // idempotent
+    }
+
+    #[test]
+    fn site_root_grant_is_not_a_file_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = fixture(&dir, "secret.txt", b"s");
+        let broker = PathBroker::default();
+
+        broker.grant_site_root(dir.path()).unwrap();
+
+        // A site root widens only the containment-checked, MIME-allowlisted site scheme. It must not
+        // make arbitrary files in the tree readable through the document commands.
+        assert!(broker.require_file(secret.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn two_tabs_on_one_root_get_independent_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let broker = PathBroker::default();
+
+        let tab_a = broker.grant_site_root(dir.path()).unwrap();
+        let tab_b = broker.grant_site_root(dir.path()).unwrap();
+        assert_ne!(tab_a, tab_b);
+
+        broker.revoke_site_root(&tab_a).unwrap();
+
+        // Closing one tab must not tear down another tab open on the same project.
+        assert!(broker.resolve_site_root(&tab_a).is_err());
+        assert!(broker.resolve_site_root(&tab_b).is_ok());
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn revoke_ignores_case_on_case_insensitive_platforms() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fixture(&dir, "Case-Revoke.txt", b"ok");
+        let broker = PathBroker::default();
+        let display = broker.grant_file(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        broker.revoke_path(&display.to_uppercase()).unwrap();
+        let normalized = std::fs::canonicalize(dir.path())
+            .unwrap()
+            .join("Case-Revoke.txt");
+        assert!(!broker.is_granted_normalized(&normalized).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod restored_tests {
+    use super::*;
+
+    #[test]
+    fn the_broker_works_as_a_plain_library_type_without_any_plugin() {
+        // No Tauri app, no plugin: an app that owns its own commands can still use grants, stream ids,
+        // site roots and recovery authority directly.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.pdf");
+        std::fs::write(&file, b"%PDF").unwrap();
+        let broker = PathBroker::new();
+
+        let display = broker.grant_file(&file).unwrap();
+        assert!(broker.require_file(&display).is_ok());
+        let id = broker.grant_stream(&display).unwrap();
+        assert!(broker.resolve_stream(&id).is_ok());
+        let root = broker.grant_site_root(dir.path()).unwrap();
+        assert!(broker.resolve_site_root(&root).is_ok());
+        broker.revoke_path(&display).unwrap();
+        assert!(broker.resolve_stream(&id).is_err());
+    }
+}
+
+#[cfg(test)]
+mod network_path_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_at_or_above_an_opened_file_is_known_by_text() {
+        let broker = PathBroker::new();
+        assert!(!broker.granted_at_or_above_by_text(r"\\server"));
+        broker
+            .allowed
+            .lock()
+            .unwrap()
+            .insert(PathBuf::from(r"\\server\share\docs\a.md"));
+        for path in [
+            r"\\server\share\docs\a.md",
+            "//server/share/docs/",
+            r"\\?\UNC\server\share",
+        ] {
+            assert!(broker.granted_at_or_above_by_text(path), "{path}");
+        }
+        for path in [
+            r"\\server\share\doc",
+            r"\\server\share\docs\sub",
+            r"\\evil\share",
+            r"\\",
+            "",
+        ] {
+            assert!(!broker.granted_at_or_above_by_text(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn unopened_network_paths_are_refused_by_text() {
+        let broker = PathBroker::new();
+        for path in [
+            r"\\server\share\a.md",
+            "//server/share/a.md",
+            r"\/server/share/a.md",
+            r"/\server\share\a.md",
+            r"\\?\UNC\server\share\a.md",
+            r"\\.\pipe\x",
+            "//?/C:/../UNC/server/share/a.md",
+        ] {
+            // A disk look would answer with a not-found or I/O error instead.
+            for result in [
+                broker.require_file(path),
+                broker.require_write_target(path),
+                broker.regrant_saved_target(path),
+                broker.grant_stream(path),
+            ] {
+                assert!(
+                    matches!(result, Err(ShellError::BrokerDenied(_))),
+                    "{path}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_granted_network_path_passes_the_text_check_and_cannot_be_climbed_from() {
+        let broker = PathBroker::new();
+        broker
+            .grant_normalized(PathBuf::from(r"\\?\UNC\server\share\docs\a.md"))
+            .unwrap();
+        for path in [r"\\server\share\docs\a.md", "//server/share/docs/a.md"] {
+            assert!(broker.refuse_unopened_network(path).is_ok(), "{path}");
+        }
+        for path in [
+            r"\\server\share\docs\..\a.md",
+            r"\\server\share\docs\a.md\..\..\b.md",
+            r"\\server\share\other.md",
+        ] {
+            assert!(broker.refuse_unopened_network(path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_local_path_is_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.md");
+        std::fs::write(&file, "x").unwrap();
+        let broker = PathBroker::new();
+        let granted = broker.grant_file(&file).unwrap();
+        assert_eq!(broker.require_file(&granted).unwrap(), granted);
     }
 }

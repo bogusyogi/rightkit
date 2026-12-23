@@ -77,3 +77,25 @@ impl FinalizeArtifactTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use tempfile::tempdir;
+
+    #[test]
+    fn finalize_artifact_missing_id_returns_error() {
+        let dir = tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "s1",
+            dir.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let trust_store = dir.path().join("trust.db");
+        let result = FinalizeArtifactTool.execute_with_trust_path(json!({}), &ctx, &trust_store);
+        assert!(result.is_error);
+        assert!(result.content.contains("artifact_id"));
+    }
+}
