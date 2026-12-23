@@ -3,6 +3,7 @@
 ## 0.6.5
 
 - `exit_code_for`: the process exit code for a `JobError`.
+- Added: `run_cli_delivered` (exit 3 when the result cannot be written), `read_only_reply` (`--version` and `--help` before a host opens its stores) and `exit_with_error` (the CLI error envelope).
 
 ## 0.6.4
 

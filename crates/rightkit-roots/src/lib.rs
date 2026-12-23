@@ -33,6 +33,7 @@ mod app_root;
 pub mod injected_root;
 pub mod lock;
 pub mod mode;
+pub mod process;
 mod root_cutover;
 mod suite;
 

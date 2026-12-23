@@ -72,6 +72,8 @@ pub mod license;
 #[cfg(feature = "license")]
 pub mod license_access;
 #[cfg(feature = "license")]
+pub mod license_registration;
+#[cfg(feature = "license")]
 pub mod license_runtime;
 #[cfg(feature = "models")]
 pub mod models;
@@ -107,6 +109,10 @@ pub use legal::{
 };
 #[cfg(feature = "license")]
 pub use license::{LicenseHostService, LicenseOps, EVENT_LICENSE_CHANGED};
+#[cfg(feature = "license")]
+pub use license_registration::{
+    registered_http_client, registered_license_client, LicenseRegistration,
+};
 #[cfg(feature = "models")]
 pub use models::{DeclaredModel, ModelEntry, ModelState, ModelsHostService, EVENT_MODELS_ENTRY};
 pub use policy::{
