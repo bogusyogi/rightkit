@@ -888,7 +888,7 @@
     "rightkit-disk-cleanup": "0.2.8",
     "rightkit-docs": "0.1.9",
     "rightkit-doctor": "0.2.0",
-    "rightkit-document-workspace": "0.3.4",
+    "rightkit-document-workspace": "0.4.0",
     "rightkit-elevated-service": "0.1.0",
     "rightkit-email-alias": "0.1.0",
     "rightkit-embed": "0.7.2",
@@ -943,7 +943,7 @@
     "rightkit-media-gen-approvals": "0.1.3",
     "rightkit-media-gen-client": "0.1.1",
     "rightkit-media-gen-models": "0.1.1",
-    "rightkit-media-pipeline": "0.2.2",
+    "rightkit-media-pipeline": "0.2.3",
     "rightkit-memory": "0.4.0",
     "rightkit-memory-client": "0.3.0",
     "rightkit-memory-core": "0.2.2",
@@ -2343,6 +2343,9 @@
     "rightkit-media-gen-client": [
       "0.1.0"
     ],
+    "rightkit-media-pipeline": [
+      "0.2.2"
+    ],
     "rightkit-memory": [
       "0.3.0",
       "0.3.1"
@@ -2950,6 +2953,9 @@
     ],
     "rightkit-context-client": [
       "0.2.0"
+    ],
+    "rightkit-media-pipeline": [
+      "0.2.2"
     ]
   }
 }

@@ -64,3 +64,8 @@ pub fn env_var(suffix: &str) -> Option<String> {
         .ok()
         .or_else(|| std::env::var(format!("RIGHTKIT_{suffix}")).ok())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+}

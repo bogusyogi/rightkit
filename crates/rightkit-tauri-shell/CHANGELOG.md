@@ -2,6 +2,8 @@
 
 ## 0.8.23
 
+- Additive: `PathBroker::granted_at_or_above_by_text`, whether a path is an opened file or a folder at or above one, by its text alone.
+- Security: `require_file`, `require_write_target`, `regrant_saved_target` and `grant_stream` refuse a network or device path that matches no granted or just written file, before the disk is asked. On Windows, looking at such a path contacts that server.
 - Fix (feature `pro-bridge`): a state file that holds both flags but no `migrated` keeps its own `pro_resolution_enabled`. Before, the first read replaced it with `keychain_sync_enabled`.
 - Compatible number kept on purpose: `PickOptions` gains the field `keep_shortcuts`. It arrives as JSON from the page, so no caller builds it as a literal; 0.9.0 would move every app for one optional field.
 - Additive. Feature `companion` (off by default), moved from an app: `companion_tie` (a window that lives only beside its companion program), `owned_view::OwnedView` (the companion run hidden as a view child), `liveness::watch`, `darwin_notices::watch` and `macos_dock::set_policy_with_icon`. Not compiled.

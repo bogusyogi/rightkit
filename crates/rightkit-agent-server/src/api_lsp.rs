@@ -9,6 +9,10 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
+use rightkit_agent_coding_tools::lsp_tool::{
+    load_lsp_workspace_config, lsp_status, save_lsp_settings, LspSettingsChange, LspWorkspaceServer,
+};
+
 use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
@@ -19,7 +23,7 @@ pub fn lsp_routes() -> Router<DaemonState> {
 pub(crate) fn lsp_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
     schemas.insert(
-        "LspWorkspaceServer".to_string(),
+        "SaveLspServer".to_string(),
         json!({
             "type": "object",
             "required": ["language", "extensions", "serverPath", "serverArgs"],
@@ -27,7 +31,8 @@ pub(crate) fn lsp_openapi_components() -> Map<String, Value> {
                 "language": {"type": "string"},
                 "extensions": {"type": "array", "items": {"type": "string"}},
                 "serverPath": {"type": "string"},
-                "serverArgs": {"type": "array", "items": {"type": "string"}}
+                "serverArgs": {"type": "array", "items": {"type": "string"}},
+                "approved": {"type": "boolean"}
             },
             "additionalProperties": false
         }),
@@ -62,11 +67,13 @@ pub(crate) fn lsp_openapi_components() -> Map<String, Value> {
         "LspStatusView".to_string(),
         json!({
             "type": "object",
-            "required": ["workspaceRoot", "configPath", "fallbackEnabled", "servers"],
+            "required": ["workspaceRoot", "configPath", "fallbackEnabled", "discoveredAllowed", "servers"],
             "properties": {
                 "workspaceRoot": {"type": "string"},
                 "configPath": {"type": "string"},
                 "fallbackEnabled": {"type": "boolean"},
+                "discoveredAllowed": {"type": "boolean"},
+                "configError": {"type": ["string", "null"]},
                 "servers": {
                     "type": "array",
                     "items": {"$ref": "#/components/schemas/LspServerStatus"}
@@ -79,13 +86,14 @@ pub(crate) fn lsp_openapi_components() -> Map<String, Value> {
         "SaveLspConfigRequest".to_string(),
         json!({
             "type": "object",
-            "required": ["workspaceRoot", "servers"],
+            "required": ["workspaceRoot"],
             "properties": {
                 "workspaceRoot": {"type": "string"},
                 "servers": {
-                    "type": "array",
-                    "items": {"$ref": "#/components/schemas/LspWorkspaceServer"}
-                }
+                    "type": ["array", "null"],
+                    "items": {"$ref": "#/components/schemas/SaveLspServer"}
+                },
+                "allowDiscovered": {"type": ["boolean", "null"]}
             },
             "additionalProperties": false
         }),
@@ -119,8 +127,22 @@ pub struct LspQuery {
 #[serde(rename_all = "camelCase")]
 pub struct SaveLspConfigRequest {
     pub workspace_root: String,
+    /// The new content of `lsp.json`; absent leaves the file alone.
     #[serde(default)]
-    pub servers: Vec<rightkit_agent_coding_tools::lsp_tool::LspWorkspaceServer>,
+    pub servers: Option<Vec<SaveLspServer>>,
+    /// Allow language servers found on `PATH` in this workspace; absent leaves it as it is.
+    #[serde(default)]
+    pub allow_discovered: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveLspServer {
+    #[serde(flatten)]
+    pub server: LspWorkspaceServer,
+    /// The user approved this entry. False by default: the form is filled from the workspace's file.
+    #[serde(default)]
+    pub approved: bool,
 }
 
 async fn get_lsp_handler(
@@ -130,7 +152,7 @@ async fn get_lsp_handler(
     if workspace.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let status = rightkit_agent_coding_tools::lsp_tool::lsp_status(Path::new(workspace));
+    let status = lsp_status(Path::new(workspace));
     Ok(Json(
         serde_json::to_value(status).unwrap_or(serde_json::Value::Null),
     ))
@@ -142,24 +164,61 @@ async fn save_lsp_handler(
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
     let workspace = body.workspace_root.trim();
+    let entries = body.servers.as_deref().unwrap_or_default();
     if workspace.is_empty()
-        || body
-            .servers
-            .iter()
-            .any(|server| server.language.trim().is_empty() || server.server_path.trim().is_empty())
+        || entries.iter().any(|entry| {
+            entry.server.language.trim().is_empty() || entry.server.server_path.trim().is_empty()
+        })
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let config = rightkit_agent_coding_tools::lsp_tool::LspWorkspaceConfig {
-        servers: body.servers,
+    let change = LspSettingsChange {
+        approved: entries
+            .iter()
+            .filter(|entry| entry.approved)
+            .map(|entry| entry.server.clone())
+            .collect(),
+        servers: body
+            .servers
+            .as_ref()
+            .map(|entries| entries.iter().map(|entry| entry.server.clone()).collect()),
+        allow_discovered: body.allow_discovered,
     };
-    rightkit_agent_coding_tools::lsp_tool::write_lsp_workspace_config(
-        Path::new(workspace),
-        &config,
-    )
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let status = rightkit_agent_coding_tools::lsp_tool::lsp_status(Path::new(workspace));
+    if let Err(error) = load_lsp_workspace_config(Path::new(workspace)) {
+        tracing::warn!(%error, "LSP settings were not saved");
+        return Err(StatusCode::CONFLICT);
+    }
+    save_lsp_settings(Path::new(workspace), &change).map_err(|error| {
+        tracing::warn!(%error, "LSP settings were not saved");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    let status = lsp_status(Path::new(workspace));
     Ok(Json(
         serde_json::to_value(status).unwrap_or(serde_json::Value::Null),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_is_approved_only_when_the_request_says_so() {
+        let body: SaveLspConfigRequest = serde_json::from_value(json!({
+            "workspaceRoot": "/work",
+            "servers": [
+                {"language": "a", "extensions": [], "serverPath": "/bin/a", "serverArgs": []},
+                {"language": "b", "extensions": [], "serverPath": "/bin/b", "serverArgs": [], "approved": true}
+            ]
+        }))
+        .expect("request");
+        let approved: Vec<bool> = body
+            .servers
+            .expect("servers")
+            .iter()
+            .map(|entry| entry.approved)
+            .collect();
+        assert_eq!(approved, [false, true]);
+        assert_eq!(body.allow_discovered, None);
+    }
 }

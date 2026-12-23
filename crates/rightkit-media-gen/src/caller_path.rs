@@ -10,13 +10,13 @@ use std::path::PathBuf;
 pub const REFUSED: &str = "network and device paths are not accepted";
 
 /// True for a path Windows reads as a network or device path: two leading slashes in any mix
-/// (`\\server\share`, `//server/share`, `\/server`, `\\?\UNC\..`, `\\.\..`). The one exception is a
+/// (`\\server\share`, `//server/share`, `\/server`, `\\?\UNC\..`, `\\.\..`), or `\??\`. The one exception is a
 /// drive path in its long form (`\\?\C:\..`): this crate hands those out itself, because
 /// `canonicalize` returns them on Windows.
 pub fn is_network_or_device(raw: &str) -> bool {
     let slash = |c: char| c == '/' || c == '\\';
     if raw.chars().take_while(|c| slash(*c)).count() < 2 {
-        return false;
+        return raw.starts_with(slash) && raw.get(1..3) == Some("??");
     }
     !matches!(
         raw.strip_prefix(r"\\?\").map(str::as_bytes),
@@ -51,6 +51,8 @@ mod tests {
             r"\\.\C:\a.png",
             r"\\?\GLOBALROOT\Device\Mup\server\share\a.png",
             r"\\?\C:",
+            r"\??\UNC\server\share\a.png",
+            r"\??\C:\a.png",
         ] {
             assert_eq!(caller_path(raw).unwrap_err().message, REFUSED, "{raw}");
         }

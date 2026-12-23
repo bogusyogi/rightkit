@@ -310,3 +310,256 @@ pub(crate) fn uia_password_outcome(is_password: Option<bool>) -> SafetyOutcome {
         None => SafetyOutcome::Unavailable(GapKind::ReadFailed("UIA IsPassword")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clear(check: SafetyCheck) -> SafetyEvidence {
+        SafetyEvidence::new(check, SafetyOutcome::Clear)
+    }
+    fn found(check: SafetyCheck, r: SafetyReason) -> SafetyEvidence {
+        SafetyEvidence::new(check, SafetyOutcome::Found(r))
+    }
+    fn gap(check: SafetyCheck, k: GapKind) -> SafetyEvidence {
+        SafetyEvidence::new(check, SafetyOutcome::Unavailable(k))
+    }
+
+    #[test]
+    fn no_evidence_is_unknown_never_safe() {
+        match classify(&[]) {
+            CaptureSafety::Unknown(g) => assert_eq!(g[0].kind, GapKind::NoEvidence),
+            other => panic!("expected Unknown, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn all_clear_is_safe() {
+        let e = [
+            clear(SafetyCheck::SecureEventInput),
+            clear(SafetyCheck::WindowCapturable),
+        ];
+        assert_eq!(classify(&e), CaptureSafety::Safe);
+        assert!(classify(&e).is_safe());
+    }
+
+    #[test]
+    fn one_gap_makes_unknown() {
+        let e = [
+            clear(SafetyCheck::SecureEventInput),
+            gap(
+                SafetyCheck::FocusedSecureField,
+                GapKind::PermissionMissing("Accessibility"),
+            ),
+        ];
+        match classify(&e) {
+            CaptureSafety::Unknown(g) => {
+                assert_eq!(g.len(), 1);
+                assert_eq!(g[0].check, SafetyCheck::FocusedSecureField);
+            }
+            other => panic!("expected Unknown, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_finding_beats_gaps_and_clears() {
+        let e = [
+            clear(SafetyCheck::SecureEventInput),
+            gap(SafetyCheck::FocusedSecureField, GapKind::FocusOpaque),
+            found(
+                SafetyCheck::WindowCapturable,
+                SafetyReason::WindowSharingNone { window_id: 7 },
+            ),
+        ];
+        assert_eq!(
+            classify(&e),
+            CaptureSafety::Unsafe(vec![SafetyReason::WindowSharingNone { window_id: 7 }])
+        );
+    }
+
+    #[test]
+    fn duplicate_findings_are_listed_once() {
+        let r = SafetyReason::SecureEventInput;
+        let e = [
+            found(SafetyCheck::SecureEventInput, r.clone()),
+            found(SafetyCheck::SecureEventInput, r.clone()),
+        ];
+        assert_eq!(classify(&e), CaptureSafety::Unsafe(vec![r]));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sharing_state_mapping() {
+        assert_eq!(
+            sharing_outcome(3, Some(0)),
+            SafetyOutcome::Found(SafetyReason::WindowSharingNone { window_id: 3 })
+        );
+        assert_eq!(sharing_outcome(3, Some(1)), SafetyOutcome::Clear);
+        assert_eq!(sharing_outcome(3, Some(2)), SafetyOutcome::Clear);
+        assert_eq!(
+            sharing_outcome(3, Some(9)),
+            SafetyOutcome::Unavailable(GapKind::UnrecognisedValue(9))
+        );
+        assert!(matches!(
+            sharing_outcome(3, None),
+            SafetyOutcome::Unavailable(GapKind::ReadFailed(_))
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn row(window_id: u64, pid: i32, on_screen: bool, s: Option<i64>) -> WindowRow {
+        WindowRow {
+            window_id,
+            pid,
+            on_screen,
+            sharing_state: s,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn named_window_missing_or_foreign_is_a_gap() {
+        let rows = [row(10, 100, true, Some(2)), row(11, 200, true, Some(2))];
+        let missing = sharing_evidence(&rows, &Target::window(100, 99));
+        assert_eq!(
+            missing[0].outcome,
+            SafetyOutcome::Unavailable(GapKind::TargetWindowNotFound)
+        );
+        // Window 11 exists but belongs to pid 200, not 100.
+        let foreign = sharing_evidence(&rows, &Target::window(100, 11));
+        assert_eq!(
+            foreign[0].outcome,
+            SafetyOutcome::Unavailable(GapKind::TargetWindowNotFound)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn named_window_is_checked_even_off_screen() {
+        let rows = [row(10, 100, false, Some(0))];
+        let ev = sharing_evidence(&rows, &Target::window(100, 10));
+        assert_eq!(
+            ev[0].outcome,
+            SafetyOutcome::Found(SafetyReason::WindowSharingNone { window_id: 10 })
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn app_target_checks_its_on_screen_windows_only() {
+        let rows = [
+            row(10, 100, true, Some(2)),
+            row(11, 100, true, Some(0)),
+            row(12, 100, false, Some(0)),
+            row(13, 200, true, Some(0)),
+        ];
+        let ev = sharing_evidence(&rows, &Target::app(100));
+        assert_eq!(ev.len(), 2);
+        assert_eq!(ev[0].outcome, SafetyOutcome::Clear);
+        assert_eq!(
+            ev[1].outcome,
+            SafetyOutcome::Found(SafetyReason::WindowSharingNone { window_id: 11 })
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn app_with_no_visible_window_is_a_gap() {
+        let rows = [row(12, 100, false, Some(2))];
+        let ev = sharing_evidence(&rows, &Target::app(100));
+        assert_eq!(
+            ev[0].outcome,
+            SafetyOutcome::Unavailable(GapKind::NoVisibleWindow)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ax_secure_by_role_or_subrole() {
+        let secure = SafetyOutcome::Found(SafetyReason::SecureTextFieldFocused);
+        assert_eq!(ax_focus_outcome(Some("AXSecureTextField"), None), secure);
+        assert_eq!(
+            ax_focus_outcome(Some("AXTextField"), Some("AXSecureTextField")),
+            secure
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ax_plain_field_is_clear_and_containers_are_opaque() {
+        assert_eq!(
+            ax_focus_outcome(Some("AXTextField"), None),
+            SafetyOutcome::Clear
+        );
+        assert_eq!(
+            ax_focus_outcome(Some("AXButton"), None),
+            SafetyOutcome::Clear
+        );
+        for role in ["AXWebArea", "AXGroup", "AXScrollArea", "AXWindow"] {
+            assert_eq!(
+                ax_focus_outcome(Some(role), None),
+                SafetyOutcome::Unavailable(GapKind::FocusOpaque),
+                "{role}"
+            );
+        }
+        assert!(matches!(
+            ax_focus_outcome(None, None),
+            SafetyOutcome::Unavailable(GapKind::ReadFailed(_))
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn affinity_mapping() {
+        assert_eq!(affinity_outcome(5, Some(0)), SafetyOutcome::Clear);
+        for a in [0x1u32, 0x11] {
+            assert_eq!(
+                affinity_outcome(5, Some(a)),
+                SafetyOutcome::Found(SafetyReason::WindowDisplayAffinity {
+                    window_id: 5,
+                    affinity: a
+                })
+            );
+        }
+        assert_eq!(
+            affinity_outcome(5, Some(0x2)),
+            SafetyOutcome::Unavailable(GapKind::UnrecognisedValue(2))
+        );
+        assert!(matches!(
+            affinity_outcome(5, None),
+            SafetyOutcome::Unavailable(GapKind::ReadFailed(_))
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn es_password_counts_only_on_edit_classes() {
+        assert!(is_password_edit("Edit", 0x20 | 0x4000_0000));
+        assert!(is_password_edit("RICHEDIT50W", 0x20));
+        assert!(!is_password_edit("Edit", 0x4000_0000));
+        // 0x20 is another style on a button or a list box.
+        assert!(!is_password_edit("Button", 0x20));
+        assert!(!is_password_edit("ListBox", 0x20));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn uia_password_mapping() {
+        assert_eq!(
+            uia_password_outcome(Some(true)),
+            SafetyOutcome::Found(SafetyReason::PasswordFieldFocused)
+        );
+        assert_eq!(uia_password_outcome(Some(false)), SafetyOutcome::Clear);
+        assert!(matches!(
+            uia_password_outcome(None),
+            SafetyOutcome::Unavailable(_)
+        ));
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
+    fn other_platforms_are_unknown() {
+        let r = probe_capture_safety(&Target::app(1));
+        assert!(matches!(r.verdict, CaptureSafety::Unknown(_)));
+    }
+}

@@ -82,6 +82,29 @@ pub(crate) fn env_os(suffix: &str) -> Option<std::ffi::OsString> {
         .or_else(|| std::env::var_os(format!("RIGHTKIT_{suffix}")))
 }
 
+/// Refuses a network or device path a caller named, by its text, naming the key it came in.
+pub(crate) fn local(key: &str, raw: &str) -> GenResult<()> {
+    rightkit_media_gen::caller_path::caller_path(raw.trim())
+        .map(drop)
+        .map_err(|e| GenError::new(e.code, format!("{key}: {}", e.message)))
+}
+
+/// [`local`], except that a file of the app's own data or library folder passes: the user may keep
+/// either on a share, and the engine hands those paths out itself.
+pub(crate) fn local_or_own(ctx: &Context, key: &str, raw: &str) -> GenResult<()> {
+    let path = std::path::Path::new(raw);
+    let own = |root: std::path::PathBuf| {
+        path.starts_with(&root) || root.canonicalize().is_ok_and(|real| path.starts_with(real))
+    };
+    let climbs = path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir));
+    match local(key, raw) {
+        Err(_) if !climbs && (own(ctx.data_dir.clone()) || own(ctx.library_dir())) => Ok(()),
+        judged => judged,
+    }
+}
+
 /// Every command this crate handles.
 pub fn commands() -> Vec<&'static str> {
     let mut all = Vec::new();
