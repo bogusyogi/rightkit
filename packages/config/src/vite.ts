@@ -1,4 +1,5 @@
-import type { PluginOption, UserConfig } from "vite";
+import { fileURLToPath } from "node:url";
+import type { Plugin, PluginOption, UserConfig } from "vite";
 
 export interface RightkitViteOptions {
   /** Dev-server port. */
@@ -70,4 +71,37 @@ export function rightkitViteConfig(options: RightkitViteOptions): UserConfig {
       watch: { ignored: [...DEFAULT_WATCH_IGNORED, ...(options.watchIgnored ?? [])] },
     },
   };
+}
+
+/**
+ * KaTeX's stylesheet lists `.woff2`, `.woff` and `.ttf` for every face. WKWebView and WebView2 both
+ * take the first (`woff2`) source, so the fallbacks were never fetched but still shipped (~880 KB).
+ * Drop them before `vite:css` resolves the `url()`s, so only the woff2 files are emitted.
+ */
+export function katexWoff2Only(): Plugin {
+  return {
+    name: "katex-woff2-only",
+    enforce: "pre",
+    transform(code, id) {
+      if (!/[\\/]katex[\\/]dist[\\/]katex(?:\.min)?\.css(?:\?|$)/.test(id)) return null;
+      const transformed = code.replace(
+        /,\s*url\([^)]*\.(?:woff|ttf)\)\s*format\((["'])(?:woff|truetype)\1\)/g,
+        "",
+      );
+      if (/\.(?:woff|ttf)\)/.test(transformed)) {
+        this.error(
+          "KaTeX CSS still references .woff/.ttf fonts after stripping; update the pattern.",
+        );
+      }
+      return transformed === code ? null : { code: transformed, map: null };
+    },
+  };
+}
+
+/**
+ * Aliases Node's bare `stream` to the browser shim compiled beside this file (`browser-stream-shim.js`).
+ * jszip's browser bundle requires `stream` through its browserify map, so a Vite bundle needs this alias.
+ */
+export function nodeStreamAlias(): { find: string; replacement: string } {
+  return { find: "stream", replacement: fileURLToPath(new URL("./browser-stream-shim.js", import.meta.url)) };
 }

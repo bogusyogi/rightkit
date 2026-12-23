@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Ships its own host-toolbar editor adapter, so an app needs no patch and no bundler alias for `@eigenpal/docx-editor-react`.
+
 ## 0.2.2
 
 - The zoom control of the document tool bar stays on one row when the bar wraps.

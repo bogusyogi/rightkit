@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.27
+
+- Keyboard navigation is marked with `data-keyboard-nav`, replacing a product-named attribute.
+
 ## 0.3.26
 
 - A form box beside a paragraph is named by the words above it, not by the paragraph.
