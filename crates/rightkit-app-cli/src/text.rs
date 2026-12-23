@@ -55,3 +55,19 @@ pub fn signed_bytes(n: i128) -> String {
         format!("+{shown}")
     }
 }
+
+/// A byte count in decimal units, one decimal above 999 B.
+pub fn decimal_bytes(bytes: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < units.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", units[unit])
+    }
+}
