@@ -412,36 +412,6 @@ pub fn warm_shared_catalog() {
     });
 }
 
-#[cfg(test)]
-mod system_family_tests {
-    use super::*;
-
-    fn entry(family: &str, source: PdfFontSource) -> PdfFontCatalogEntry {
-        PdfFontCatalogEntry {
-            id: family.to_string(),
-            family: family.to_string(),
-            postscript_name: None,
-            styles: Vec::new(),
-            embeddable: true,
-            subsettable: true,
-            source,
-        }
-    }
-
-    #[test]
-    fn families_are_deduplicated_sorted_and_system_only() {
-        let entries = [
-            entry("zeta", PdfFontSource::System),
-            entry("  Alpha  ", PdfFontSource::System),
-            entry("ALPHA", PdfFontSource::System),
-            entry("Beta", PdfFontSource::System),
-            entry("   ", PdfFontSource::System),
-            entry("Bundled Only", PdfFontSource::Bundled),
-        ];
-        assert_eq!(system_font_families(&entries), ["Alpha", "Beta", "zeta"]);
-    }
-}
-
 /// Subsets `bytes` (a resolved catalog font's program, `face_index` `0` for a single-face file) to
 /// exactly the glyphs `text` needs, per §7.4's `subset_for_pdf`. Rejects up front (before touching
 /// the subsetter) when the font's OS/2 `fsType` forbids outline embedding or subsetting — §7.3

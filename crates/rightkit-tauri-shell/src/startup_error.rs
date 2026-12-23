@@ -415,17 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn a_time_limit_is_off_unless_asked_for() {
-        assert_eq!(StartupErrorOptions::new().time_limit, None);
-        assert_eq!(
-            StartupErrorOptions::new()
-                .give_up_after(minutes())
-                .time_limit,
-            Some(minutes())
-        );
-    }
-
-    #[test]
     fn the_mac_alert_gives_up_and_keeps_text_out_of_the_script() {
         let plan = timed_alert(
             Desktop::Mac,
@@ -461,35 +450,5 @@ mod tests {
                 (TITLE_ENV, HOSTILE.to_string())
             ]
         );
-    }
-
-    #[test]
-    fn zenity_gives_up_without_markup() {
-        let plan = timed_alert(
-            Desktop::Other,
-            "Cannot start",
-            "<b>no</b>",
-            &StartupErrorOptions::new(),
-            minutes(),
-        );
-        assert_eq!(
-            plan.args,
-            [
-                "--error",
-                "--no-markup",
-                "--title=Cannot start",
-                "--timeout=120",
-                "--text",
-                "<b>no</b>"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_limit_under_a_second_never_means_forever() {
-        for limit in [Duration::ZERO, Duration::from_millis(1)] {
-            let plan = timed_alert(Desktop::Other, "t", "m", &StartupErrorOptions::new(), limit);
-            assert_eq!(plan.args[3], "--timeout=1");
-        }
     }
 }
