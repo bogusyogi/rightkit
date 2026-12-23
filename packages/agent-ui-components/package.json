@@ -144,6 +144,18 @@
       "types": "./dist/components/review/useEditedFiles.d.ts",
       "import": "./dist/components/review/useEditedFiles.js"
     },
+    "./components/app/useLegalGate": {
+      "types": "./dist/components/app/useLegalGate.d.ts",
+      "import": "./dist/components/app/useLegalGate.js"
+    },
+    "./components/app/useAccountNotices": {
+      "types": "./dist/components/app/useAccountNotices.d.ts",
+      "import": "./dist/components/app/useAccountNotices.js"
+    },
+    "./components/app/composerIsland/useActivityStack": {
+      "types": "./dist/components/app/composerIsland/useActivityStack.d.ts",
+      "import": "./dist/components/app/composerIsland/useActivityStack.js"
+    },
     "./components/panels/useSearchPanel": {
       "types": "./dist/components/panels/useSearchPanel.d.ts",
       "import": "./dist/components/panels/useSearchPanel.js"

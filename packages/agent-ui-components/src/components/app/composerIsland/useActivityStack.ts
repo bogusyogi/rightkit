@@ -1,0 +1,59 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
+import type { GoalSnapshotV1 } from "@rightkit/agent-ui-core/lib/types";
+
+/** Agent and goal activity: running set, token total, live elapsed clock and goal editing. */
+export function useActivityStack({
+  agents,
+  goal,
+  onEditGoal,
+}: {
+  agents: SubAgentState[];
+  goal: GoalSnapshotV1 | null;
+  onEditGoal: (text: string) => void;
+}) {
+  const [agentsExpanded, setAgentsExpanded] = useState(false);
+  const [goalExpanded, setGoalExpanded] = useState(false);
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [goalDraft, setGoalDraft] = useState(goal?.objective ?? "");
+  const [now, setNow] = useState(Date.now());
+  const goalInputRef = useRef<HTMLInputElement>(null);
+  const running = useMemo(() => agents.filter((agent) => agent.status === "running"), [agents]);
+  const totalTokens = useMemo(
+    () => agents.reduce((total, agent) => total + (agent.tokensIn ?? 0) + (agent.tokensOut ?? 0), 0),
+    [agents],
+  );
+
+  useEffect(() => setGoalDraft(goal?.objective ?? ""), [goal?.objective]);
+  useEffect(() => {
+    if (goal?.status !== "active") return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [goal?.status]);
+  useEffect(() => {
+    if (editingGoal) goalInputRef.current?.focus();
+  }, [editingGoal]);
+
+  const saveGoal = () => {
+    const text = goalDraft.trim();
+    if (!text) return;
+    onEditGoal(text);
+    setEditingGoal(false);
+  };
+
+  return {
+    agentsExpanded,
+    setAgentsExpanded,
+    goalExpanded,
+    setGoalExpanded,
+    editingGoal,
+    setEditingGoal,
+    goalDraft,
+    setGoalDraft,
+    now,
+    goalInputRef,
+    running,
+    totalTokens,
+    saveGoal,
+  };
+}
