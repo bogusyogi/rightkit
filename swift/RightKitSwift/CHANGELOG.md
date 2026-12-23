@@ -1,5 +1,9 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- New target and product `RightKitManagedConfig`, moved from CodeRight's iOS app: `ManagedConnectionPreset`, `ManagedConfigurationPayload`, `ManagedConfigurationValidator` and the observable `ManagedConfigurationProvider` (ManagedApp on iOS 18.4 and later, plus the legacy `com.apple.configuration.managed` defaults key). Written, not compiled. Additive.
+
 ## 0.13.0 - 2026-12-23
 
 Password-vault copies (#2521), capture exclusion and one-shot sound (#413), device-code sign-in (#1705) and the control lint (#2011).
