@@ -421,8 +421,10 @@ tests = ["go vet ./...", "go test ./..."]
 dir = "qa/go"
 kind = "go"
 toolchain = "go1.27.5"
+# uichecks reads these from outside the Go module, which Go's test cache does not see: hence -count=1.
+extra_reads = ["packages/agent-ui-approvals", "packages/agent-ui-components", "packages/agent-ui-core", "packages/agent-ui-hooks", "packages/agent-ui-settings", "packages/agent-ui-web", "packages/agent-ui-workbench"]
 build = ["go build ./..."]
-tests = ["go vet ./...", "go test ./..."]
+tests = ["go vet ./...", "go test ./...", "go test -count=1 ./uichecks"]
 
 [workspace.vault-extension-core]
 dir = "packages/vault-extension-core"
@@ -515,7 +517,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/agent-ui-hooks^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-agent-ui-hooks.tgz\"", outputs = ["rightkit-agent-ui-hooks.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-agent-ui-hooks.tgz\"", outputs = ["rightkit-agent-ui-hooks.tgz"] },
@@ -543,7 +545,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-agent-ui-web.tgz\"", outputs = ["rightkit-agent-ui-web.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-agent-ui-web.tgz\"", outputs = ["rightkit-agent-ui-web.tgz"] },
