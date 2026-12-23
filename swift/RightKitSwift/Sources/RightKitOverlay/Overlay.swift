@@ -685,16 +685,15 @@ public final class RightKitOverlayPointerTracker {
     public func start() {
         guard !isRunning else { return }
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
-        let weakSelf = WeakTracker(self)
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { _ in
-            MainActor.assumeIsolated { weakSelf.value?.tick() }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
         }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { event in
-            MainActor.assumeIsolated { weakSelf.value?.tick() }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.tick() }
             return event
         }
-        let timer = Timer(timeInterval: pollInterval, repeats: true) { _ in
-            MainActor.assumeIsolated { weakSelf.value?.tick() }
+        let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -716,11 +715,6 @@ public final class RightKitOverlayPointerTracker {
         panel?.updateClickThrough(forMouseAt: location)
         onPointer?(location)
     }
-}
-
-private final class WeakTracker: @unchecked Sendable {
-    weak var value: RightKitOverlayPointerTracker?
-    init(_ value: RightKitOverlayPointerTracker) { self.value = value }
 }
 
 extension RightKitOverlayDisplays {

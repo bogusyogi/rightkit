@@ -78,28 +78,28 @@ public final class HardwareRecordingControls: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.resetForInputDisconnect() }
+            Task { @MainActor [weak self] in self?.resetForInputDisconnect() }
         })
         observers.append(NotificationCenter.default.addObserver(
             forName: .GCKeyboardDidConnect,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.attachKeyboard() }
+            Task { @MainActor [weak self] in self?.attachKeyboard() }
         })
         observers.append(NotificationCenter.default.addObserver(
             forName: .GCMouseDidDisconnect,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.resetMouse() }
+            Task { @MainActor [weak self] in self?.resetMouse() }
         })
         observers.append(NotificationCenter.default.addObserver(
             forName: .GCMouseDidConnect,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.attachMouse() }
+            Task { @MainActor [weak self] in self?.attachMouse() }
         })
         #endif
     }
@@ -137,7 +137,7 @@ public final class HardwareRecordingControls: ObservableObject {
         guard let keyboard = GCKeyboard.coalesced else { return }
         self.keyboard = keyboard
         keyboard.keyboardInput?.keyChangedHandler = { @Sendable [weak self] _, _, keyCode, pressed in
-            Task { @MainActor in self?.keyboardChanged(keyCode: keyCode, pressed: pressed) }
+            Task { @MainActor [weak self] in self?.keyboardChanged(keyCode: keyCode, pressed: pressed) }
         }
     }
 
@@ -147,7 +147,7 @@ public final class HardwareRecordingControls: ObservableObject {
         self.mouse = mouse
         middle.pressedChangedHandler = { @Sendable [weak self] (_: GCControllerButtonInput, _: Float, pressed: Bool) in
             guard pressed else { return }
-            Task { @MainActor in self?.middleButtonPressed() }
+            Task { @MainActor [weak self] in self?.middleButtonPressed() }
         }
     }
 

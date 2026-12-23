@@ -122,8 +122,9 @@ public final class PromptTemplateSyncHost {
 
     public func handlePush(userInfo: [AnyHashable: Any]) async -> BackgroundFetchOutcome {
         guard let coordinator else { return .noData }
-        nonisolated(unsafe) let payload = userInfo
-        return await configuration.push.handle(userInfo: payload, coordinator: coordinator)
+        let push = configuration.push
+        guard push.matches(userInfo: userInfo) else { return .noData }
+        return await push.run(coordinator: coordinator)
     }
 
     private func apply(_ result: SyncResult?, _ trigger: SyncTrigger) {

@@ -31,7 +31,7 @@ public final class RightKitAppIndex {
         let roots = self.roots
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let found = Self.scan(roots)
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.scanning = false
                 self.loaded = true
