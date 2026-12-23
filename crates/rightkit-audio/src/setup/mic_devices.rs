@@ -4,7 +4,7 @@
 //! selection function (the device snapshot it builds and the resolver it owns), so this crate
 //! needs no knowledge of how a saved microphone setting is encoded.
 
-use crate::capture::{list_input_devices, DeviceInfo};
+use crate::capture::{default_input, list_input_devices, DeviceInfo};
 
 /// One input device as a renderer-facing record. `id` and `channels` are widened to `i64` so the
 /// record crosses a JSON/IPC boundary without platform-width integers; `channels` defaults to `0`
@@ -22,6 +22,10 @@ pub struct MicDeviceView {
     /// Native channel count.
     #[serde(default)]
     pub channels: i64,
+    /// Set on the one device the default setting records from: `"system_default"` or
+    /// `"default_headset_replaced"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_for_default: Option<String>,
 }
 
 impl From<DeviceInfo> for MicDeviceView {
@@ -32,6 +36,7 @@ impl From<DeviceInfo> for MicDeviceView {
             default: device.is_default,
             platform_id: device.platform_id,
             channels: device.channels as i64,
+            used_for_default: None,
         }
     }
 }
@@ -40,7 +45,18 @@ impl From<DeviceInfo> for MicDeviceView {
 /// a UI host runs it on a blocking worker. The error is the enumeration error's text.
 pub fn list_input_device_views() -> Result<Vec<MicDeviceView>, String> {
     let devices = list_input_devices().map_err(|e| e.to_string())?;
-    Ok(devices.into_iter().map(MicDeviceView::from).collect())
+    let used = default_input(&devices).map(|(device, reason)| (device.id, reason));
+    Ok(devices
+        .into_iter()
+        .map(|device| {
+            let id = device.id;
+            let mut view = MicDeviceView::from(device);
+            view.used_for_default = used
+                .filter(|(used_id, _)| *used_id == id)
+                .map(|(_, reason)| reason.as_str().to_string());
+            view
+        })
+        .collect())
 }
 
 /// What a host's saved-microphone resolver decided. The host builds it from its own selection

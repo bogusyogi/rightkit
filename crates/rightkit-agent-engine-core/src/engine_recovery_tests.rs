@@ -45,12 +45,33 @@ impl LlmClient for Script {
     }
 }
 
+/// The state folder of these tests: a temp folder, never the user's.
+fn use_scratch_state() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let parent =
+            std::env::temp_dir().join(format!("rk-agent-engine-state-{}", std::process::id()));
+        std::fs::create_dir_all(&parent).expect("scratch state folder");
+        assert!(rightkit_agent_config::set_state_parent(
+            &parent.canonicalize().expect("canonical scratch folder")
+        ));
+    });
+}
+
+/// An engine that can really write: it holds the write tool and, as in every host, an origin sink,
+/// without which each call is refused before it runs.
 fn engine(name: &str, replies: Vec<Reply>) -> SessionEngine {
+    use_scratch_state();
     let root = std::env::temp_dir().join(format!("rk-recovery-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("workspace");
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(
+        rightkit_agent_coding_tools::write_file::WriteFileTool,
+    ));
     let mut engine = SessionEngine::new(
         Arc::new(Script(Mutex::new(replies.into()))),
-        Arc::new(ToolRegistry::new()),
+        Arc::new(tools),
         Arc::new(Conduit::new(256)),
         SessionEngineConfig {
             session_id: format!("recovery-{name}"),
@@ -58,6 +79,7 @@ fn engine(name: &str, replies: Vec<Reply>) -> SessionEngine {
             ..Default::default()
         },
     );
+    engine.set_run_origin_sink(Arc::new(crate::InMemoryOriginSink::always_ready()));
     engine.set_run_changes_sink(Arc::new(crate::InMemoryRunChangesSink::default()));
     engine
 }
@@ -496,6 +518,18 @@ async fn hook_feedback_follows_every_result_of_the_reply() {
         })
         .map(|(at, _)| at)
         .collect();
+    for id in ["one", "two"] {
+        assert!(
+            matches!(
+                &messages[result(id)],
+                TranscriptMessage::Tool {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{id} did not run: {messages:?}"
+        );
+    }
     assert_eq!(notes.len(), 2, "one note a call: {messages:?}");
     assert_eq!(result("two"), result("one") + 1, "{messages:?}");
     assert!(notes[0] > result("two"), "{messages:?}");

@@ -260,17 +260,22 @@ fn run_breakaway_helper(job: &WindowsJob, mode: &str, dir: &Path) -> (String, st
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let child = command.spawn().unwrap();
+    let mut child = command.spawn().unwrap();
     job.assign_child(&child).unwrap();
     fs::write(&gate, "go").unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
+    let text = loop {
         if let Ok(text) = fs::read_to_string(&out) {
-            return (text, child);
+            break text;
         }
-        assert!(Instant::now() < deadline, "helper reported nothing");
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("helper reported nothing");
+        }
         thread::sleep(Duration::from_millis(20));
-    }
+    };
+    (text, child)
 }
 
 fn reported_pid(report: &str) -> AdoptedProcess {

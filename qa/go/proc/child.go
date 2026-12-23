@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"sort"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -30,20 +31,33 @@ type Child struct {
 
 // Spawn starts the command contained and kills its tree when the test ends.
 func (o *OwnedCommand) Spawn(t testing.TB) (*Child, error) {
+	child, end, err := o.Start()
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(end)
+	return child, nil
+}
+
+// Start is Spawn outside a test: the caller runs end, which kills the tree, when
+// it is done with the child.
+func (o *OwnedCommand) Start() (child *Child, end func(), err error) {
 	c := o.command
 	cmd := c.ExecCmd()
 	cmd.SysProcAttr = ownedSysProcAttr(o.killOnExit)
-	child := &Child{cmd: cmd}
+	child = &Child{cmd: cmd}
 	var childEnds []*os.File
 	closeChildEnds := func() {
 		for _, f := range childEnds {
 			_ = f.Close()
 		}
 	}
-	fail := func(err error) (*Child, error) {
+	// child is read before the returns below set the results to nil.
+	started := child
+	fail := func(err error) (*Child, func(), error) {
 		closeChildEnds()
-		child.closeParentEnds()
-		return nil, err
+		started.closeParentEnds()
+		return nil, nil, err
 	}
 	switch c.inMode {
 	case StdioPiped:
@@ -87,10 +101,24 @@ func (o *OwnedCommand) Spawn(t testing.TB) (*Child, error) {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
 		child.closeParentEnds()
-		return nil, fmt.Errorf("contain pid %d: %w", child.pid, err)
+		return nil, nil, fmt.Errorf("contain pid %d: %w", child.pid, err)
 	}
-	t.Cleanup(func() { _, _ = child.TerminateTree() })
-	return child, nil
+	return child, func() { _, _ = started.TerminateTree() }, nil
+}
+
+// EndSignal names the signal that ended the child. It is empty when the child
+// exited by itself, is not reaped yet, or on Windows.
+func (c *Child) EndSignal() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state == nil {
+		return ""
+	}
+	status, ok := c.state.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() {
+		return ""
+	}
+	return status.Signal().String()
 }
 
 func (c *Child) closeParentEnds() {
