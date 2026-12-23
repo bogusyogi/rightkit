@@ -1,9 +1,12 @@
 // G02's closure pins, both sides: a pin that waits on an unpublished sibling does not stop a build and does stop that unit's
 // publish; a pin a published version could satisfy stops both (23 December 2026: 24 waiting pins stopped every local build).
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { npmSurface, publishPinProblems } from "../preflight.mjs";
-import { refusedPins } from "./publish-pins.mjs";
 
 const unit = "@rightkit/uses", file = "packages/uses/package.json";
 const tree = (siblingVersion) => new Map([
@@ -33,30 +36,38 @@ test("the sibling's publish is not refused for the unit that waits on it", () =>
   assert.deepEqual(publishPinProblems({ root: null, unit: "@rightkit/sibling", inventory, packages, pending }), []);
 });
 
-// The registry's own answer decides, never this tree's record of it.
-const pinned = (pin) => ({ npm: { [unit]: { closure: { install: { "@rightkit/sibling": pin, react: "19.3.1" } } } } });
-const npm = (...versions) => async (url) => {
-  assert.equal(url, "https://registry.npmjs.org/@rightkit%2fsibling"); // third-party pins are not asked here
-  return versions.length ? new Response(JSON.stringify({ name: "@rightkit/sibling", versions: Object.fromEntries(versions.map((v) => [v, {}])) })) : new Response("", { status: 404 });
-};
-const asked = async (pin, fetchImpl) => (await refusedPins([unit], { root: null, inventory: pinned(pin), packages: tree("0.1.5"), pending: new Set([unit, "@rightkit/sibling"]), fetchImpl })).map((p) => p.problem);
-const absent = (pin) => `${unit}: reviewed closure pins @rightkit/sibling ${pin}, which npm does not hold`;
-
-test("a pin on the tree's version of an unpublished sibling: the build is allowed, the publish is refused until npm holds it", async () => {
-  const packages = tree("0.1.5"), pending = new Set([unit, "@rightkit/sibling"]);
-  assert.deepEqual(pins(npmSurface({ root: null, inventory: pinned("0.1.5"), packages, pending })), []);
-  assert.deepEqual(await asked("0.1.5", npm("0.1.4")), [absent("0.1.5")]);
-  assert.deepEqual(await asked("0.1.5", npm()), [absent("0.1.5")]);
-  assert.deepEqual(await asked("0.1.5", npm("0.1.4", "0.1.5")), []);
-});
-
-test("a wrong version is refused: inside the range but never published, or published but outside the range", async () => {
-  assert.deepEqual(await asked("0.1.9", npm("0.1.4", "0.1.5")), [absent("0.1.9")]);
-  assert.deepEqual(await asked("0.1.4", npm("0.1.4", "0.1.5")), wanted);
-});
-
-test("an npm answer that cannot be read refuses the publish", async () => {
-  await assert.rejects(asked("0.1.5", async () => new Response("", { status: 503 })), /npm registry returned 503/);
-  await assert.rejects(asked("0.1.5", async () => new Response(JSON.stringify({ name: "@rightkit/other", versions: { "0.1.5": {} } }))), /malformed or foreign packument/);
-  await assert.rejects(asked("0.1.5", async () => { throw new Error("offline"); }), /offline/);
+// The real check, as a publish runs it, on a copy of this repository and against the real npm. Each case changes one reviewed
+// version in the copy. The check only reads; nothing is packed or uploaded.
+const repository = path.resolve(import.meta.dirname, "../..");
+const checked = "@rightkit/onboarding", dep = "@rightkit/legal-ui"; // every pin of this unit is on npm; it declares a range for this one
+test("the publish check on a copy of the repository: a right pin passes; a wrong one, or no answer from npm, refuses", (t) => {
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), "publish-pins-"));
+  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
+  for (const file of execFileSync("git", ["ls-files", "scripts", "packages", "ci", "package.json", "pnpm-workspace.yaml"], { cwd: repository, encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(Boolean)) {
+    if (!/^(scripts|packages\/release|ci)\/|package\.json$|\.yaml$/.test(file)) continue;
+    fs.mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
+    fs.copyFileSync(path.join(repository, file), path.join(copy, file));
+  }
+  for (const modules of ["node_modules", "packages/release/node_modules"]) fs.symlinkSync(path.join(repository, modules), path.join(copy, modules), "junction");
+  const recipes = path.join(copy, "ci/consumer-recipes.json"), reviewed = JSON.parse(fs.readFileSync(recipes, "utf8"));
+  const right = reviewed.npm[checked].closure.install[dep];
+  const check = (pin, env = {}) => {
+    reviewed.npm[checked].closure.install[dep] = pin;
+    fs.writeFileSync(recipes, JSON.stringify(reviewed));
+    const { status, stderr } = spawnSync(process.execPath, ["scripts/ci/publish-pins.mjs", checked], { cwd: copy, encoding: "utf8", env: { ...process.env, ...env } });
+    return { status, stderr };
+  };
+  assert.deepEqual(check(right), { status: 0, stderr: "" });
+  const never = right.replace(/\d+$/, "9999"); // inside the declared range, never published
+  const absent = check(never);
+  assert.equal(absent.status, 1);
+  assert.match(absent.stderr, new RegExp(`pins ${dep} ${never.replaceAll(".", "\\.")}, which npm does not hold`));
+  const old = check("0.1.0"); // published, but outside the declared range
+  assert.equal(old.status, 1);
+  assert.match(old.stderr, new RegExp(`pins ${dep} 0\\.1\\.0, outside the `));
+  assert.doesNotMatch(old.stderr, /npm does not hold/);
+  // The same right pin, with npm out of reach.
+  const silent = check(right, { NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://127.0.0.1:9", https_proxy: "http://127.0.0.1:9", NO_PROXY: "", no_proxy: "" });
+  assert.notEqual(silent.status, 0);
+  assert.match(silent.stderr, /fetch failed|ECONNREFUSED/);
 });
