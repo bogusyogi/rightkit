@@ -180,6 +180,10 @@
       "types": "./dist/components/runtime/specs/derivations.d.ts",
       "import": "./dist/components/runtime/specs/derivations.js"
     },
+    "./components/runtime/scoreTier": {
+      "types": "./dist/components/runtime/scoreTier.d.ts",
+      "import": "./dist/components/runtime/scoreTier.js"
+    },
     "./components/runtime/useBenchmarkForm": {
       "types": "./dist/components/runtime/useBenchmarkForm.d.ts",
       "import": "./dist/components/runtime/useBenchmarkForm.js"

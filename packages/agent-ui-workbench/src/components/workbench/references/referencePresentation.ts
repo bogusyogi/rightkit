@@ -54,3 +54,18 @@ export function isSafeLinkDestination(reference: ReferenceObject): boolean {
     return false;
   }
 }
+
+export type ReferencePresentation =
+  | { kind: "error" | "unsafe" | "external" | "skill" | "plain" }
+  | { kind: "action"; action: "preview" | "open" };
+
+/** How a reference may be shown. An error or an unsafe scheme comes before every clickable form. */
+export function referencePresentation(reference: ReferenceObject, hasHandler: boolean): ReferencePresentation {
+  if (reference.error) return { kind: "error" };
+  if (!isSafeLinkDestination(reference)) return { kind: "unsafe" };
+  if ((reference.kind === "external_link" || reference.kind === "repository") && !hasHandler) return { kind: "external" };
+  if (reference.kind === "skill") return { kind: "skill" };
+  if (hasHandler && reference.actions?.includes("preview")) return { kind: "action", action: "preview" };
+  if (hasHandler && reference.actions?.includes("open")) return { kind: "action", action: "open" };
+  return { kind: "plain" };
+}

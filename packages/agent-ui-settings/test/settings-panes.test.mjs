@@ -2,12 +2,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { settleShortcutRecordingState, updateShortcutRecordingState } from "../dist/components/settings/keyboard/shortcutRecording.js";
+import { classifyShortcutConflicts, settleShortcutRecordingState, updateShortcutRecordingState } from "../dist/components/settings/keyboard/shortcutRecording.js";
 import { readShortcutOverrides, SHORTCUT_OVERRIDES_STORAGE_KEY } from "../dist/components/settings/keyboard/shortcutOverrides.js";
 import { diagnosticsCardStatusClass, diagnosticsLabel, diagnosticsStatusClass } from "../dist/components/settings/tabs/shared.js";
 import { summarizeAppleSync } from "../dist/hooks/useAppleSync.js";
 import CliUpdatePanel from "../dist/components/settings/cliUpdate/CliUpdatePanel.js";
 import { largestGpuMemoryMb, localModelVram } from "../dist/components/settings/tabs/models/localModelVram.js";
+import { executionBackendSummary } from "../dist/components/settings/tabs/execution/executionBackendSummary.js";
+import { executionBackendActions } from "../dist/components/settings/tabs/execution/useExecutionDrafts.js";
+import { budgetFieldValue, withBudgetField } from "../dist/components/settings/tabs/useBudgetFields.js";
+import { pluginFacts } from "../dist/components/settings/tabs/plugins/pluginFacts.js";
+import { proposalFacts, skillState } from "../dist/components/settings/tabs/skills/skillViews.js";
+import { canSaveLspServers, serversAwaitingApproval } from "../dist/components/settings/lsp/lspServers.js";
+import { launchAtLoginState } from "../dist/hooks/useLaunchAtLogin.js";
+import { canGrantBrowserConsent } from "../dist/hooks/useBrowserConsent.js";
 const render = (component, props) => renderToStaticMarkup(h(component, props));
 const has = (html, ...texts) => texts.forEach((text) => assert.ok(html.includes(text), text));
 function withStorage(entries, run) {
@@ -103,4 +111,70 @@ test("a model's VRAM target is the recommended size, else the minimum", () => {
   assert.deepEqual(localModelVram({ recommendedVramMb: 12000, minVramMb: 8000, detectedVramMb: 16000 }), { targetMb: 12000, detectedMb: 16000 });
   assert.deepEqual(localModelVram({ recommendedVramMb: null, minVramMb: 8000, detectedVramMb: null }), { targetMb: 8000, detectedMb: null });
   assert.deepEqual(localModelVram({ recommendedVramMb: null, minVramMb: null, detectedVramMb: 0 }), { targetMb: null, detectedMb: null });
+});
+test("a blocking shortcut conflict hides the milder ones", () => {
+  const conflict = (id, kind, customizable = true) => ({ action: { id, customizable }, kind });
+  const mild = [conflict("a", "exact"), conflict("b", "contextual-prefix")];
+  const free = classifyShortcutConflicts(mild);
+  assert.deepEqual([free.blocked, free.exactConflict.action.id, free.contextualPrefixConflict.action.id], [false, "a", "b"]);
+  for (const blocking of [conflict("c", "exact", false), conflict("c", "prefix")]) {
+    const found = classifyShortcutConflicts([...mild, blocking]);
+    assert.deepEqual([found.blocked, found.exactConflict, found.contextualPrefixConflict], [true, undefined, undefined]);
+    assert.equal((found.protectedConflict ?? found.prefixConflict).action.id, "c");
+  }
+});
+test("a registry without profiles warns and one without an enabled backend blocks", () => {
+  const none = executionBackendSummary(null);
+  assert.deepEqual([none.defaultBackend, none.enabledCount, none.profilesStatus, none.enabledStatus], ["local", 0, "warn", "block"]);
+  const some = executionBackendSummary({ defaultBackend: "docker", backends: [{ enabled: true }, { enabled: false }], networkProfiles: [{ id: "p" }] });
+  assert.deepEqual([some.defaultBackend, some.enabledCount, some.profilesStatus, some.enabledStatus], ["docker", 1, "pass", "pass"]);
+});
+test("the default backend cannot be disabled and a disabled one cannot become the default", () => {
+  const backend = { enabled: true, isDefault: false, enabledPending: false, defaultPending: false };
+  assert.deepEqual(executionBackendActions(backend), { canToggleEnabled: true, canSetDefault: true });
+  assert.deepEqual(executionBackendActions({ ...backend, isDefault: true }), { canToggleEnabled: false, canSetDefault: false });
+  assert.deepEqual(executionBackendActions({ ...backend, enabled: false }), { canToggleEnabled: true, canSetDefault: false });
+  assert.deepEqual(executionBackendActions({ ...backend, enabledPending: true, defaultPending: true }), { canToggleEnabled: false, canSetDefault: false });
+});
+test("clearing a budget field keeps its limit", () => {
+  const budget = { perGoalMaxUsd: 5, maxWorkers: 2 };
+  assert.deepEqual(withBudgetField(budget, "perGoalMaxUsd", "7.5"), { perGoalMaxUsd: 7.5, maxWorkers: 2 });
+  assert.equal(withBudgetField(budget, "maxWorkers", "0").maxWorkers, 0);
+  assert.equal(withBudgetField(budget, "perGoalMaxUsd", ""), budget);
+  assert.equal(withBudgetField(budget, "perGoalMaxUsd", "abc"), budget);
+  assert.equal(budgetFieldValue({ perGoalMaxUsd: Number.NaN }, "perGoalMaxUsd"), 0);
+});
+test("a plugin's posture names the strongest limit it runs under", () => {
+  const posture = (sandbox) => pluginFacts({ providesTools: [], providesCommands: [], sandbox }).posture;
+  assert.equal(posture(undefined), "restricted");
+  assert.equal(posture({ isolation: "metadataOnly", allowAbsoluteEntry: true }), "metadataOnly");
+  assert.equal(posture({ isolation: "restrictedSubprocess", allowAbsoluteEntry: true }), "restricted");
+  assert.equal(posture({ isolation: "subprocess", allowAbsoluteEntry: true }), "loose");
+  assert.equal(posture({ isolation: "subprocess" }), "contained");
+});
+test("only an idle proposal in the proposed state can be quarantined", () => {
+  const can = (status, pendingId) => proposalFacts({ id: "p1", status }, [], [], pendingId).canQuarantine;
+  assert.deepEqual([can("proposed", null), can("active", null), can("proposed", "proposal:benchmark:p1")], [true, false, false]);
+  assert.equal(proposalFacts(null, [], [], null).canQuarantine, false);
+});
+test("a skill in use is active, and one out of use shows its lifecycle or disabled", () => {
+  assert.equal(skillState({ enabled: true, lifecycle: "approved" }), "active");
+  assert.equal(skillState({ enabled: true, active: false, lifecycle: "retired" }), "retired");
+  assert.equal(skillState({ enabled: false }), "disabled");
+});
+test("an unreadable language server file is never saved over", () => {
+  const state = { pendingId: null, workspaceRoot: "/repo", configError: null };
+  assert.equal(canSaveLspServers(state), true);
+  for (const over of [{ configError: "bad json" }, { workspaceRoot: " " }, { pendingId: "save" }]) assert.equal(canSaveLspServers({ ...state, ...over }), false);
+  assert.deepEqual(serversAwaitingApproval([{ source: "path" }, { source: "approval-needed" }]), [{ source: "approval-needed" }]);
+});
+test("a login item waiting for approval counts as registered", () => {
+  assert.deepEqual(launchAtLoginState({ supported: true, enabled: false, entry: null, loginItem: "requiresApproval" }), { supported: true, requiresApproval: true, registered: true });
+  assert.deepEqual(launchAtLoginState({ supported: true, enabled: false, entry: null }), { supported: true, requiresApproval: false, registered: false });
+  assert.equal(launchAtLoginState(null).supported, false);
+});
+test("browser consent needs a profile and a domain, and no grant in flight", () => {
+  const form = { profile: "Default", domains: ["example.com"], pending: false };
+  assert.equal(canGrantBrowserConsent(form), true);
+  for (const over of [{ profile: "" }, { domains: [] }, { pending: true }]) assert.equal(canGrantBrowserConsent({ ...form, ...over }), false);
 });

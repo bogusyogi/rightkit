@@ -7,6 +7,9 @@ import { preferenceManifest, validateApplyResponse } from "../dist/components/ru
 import { inboxKindLabel, summarizeWorkflowVersion } from "../dist/components/runtime/WorkflowControlPanels.js";
 import { parseMarkdown } from "../dist/components/runtime/markdownArtifact.js";
 import { FINDING_GROUPS, isCouncilJoinLink, isTerminalFinding, receiptAnchor } from "../dist/components/runtime/reviewRoom.js";
+import { mopRateTier, scoreTier } from "../dist/components/runtime/scoreTier.js";
+import { benchmarkRepeatsAllowed } from "../dist/components/runtime/useBenchmarkForm.js";
+import { workspaceFileActions } from "../dist/components/runtime/useWorkspaceFileViewer.js";
 const pick = (actual, expected) => assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, actual[key]])), expected);
 test("a unified diff tracks old and new line numbers", () => {
   const rows = parseDiffRows(["@@ -10,2 +10,3 @@", " context", "-old line", "+new line", "+extra line"].join("\n"));
@@ -128,4 +131,19 @@ test("only the private loopback join link shape is accepted", () => {
   assert.equal(isCouncilJoinLink("http://127.0.0.1:43119/pair"), false);
   assert.equal(isCouncilJoinLink("http://example.com:43119/join/private-capability"), false);
   assert.equal(isCouncilJoinLink("http://127.0.0.1:43119/join/private-capability?copy=true"), false);
+});
+test("scores are graded at 0.85 and 0.6, and a MOP rate above 0.1 is a danger", () => {
+  assert.deepEqual([0.85, 0.84, 0.6, 0.59].map(scoreTier), ["high", "medium", "medium", "low"]);
+  assert.deepEqual([0.1, 0.11].map(mopRateTier), ["good", "danger"]);
+});
+test("a benchmark repeats between 1 and 20 times", () => {
+  assert.deepEqual([0, 1, 20, 21, 500, Number.NaN].map(benchmarkRepeatsAllowed), [false, true, true, false, false, false]);
+});
+test("only a ready, changed and settled buffer can be saved", () => {
+  const buffer = { status: "ready", dirty: true, loading: false };
+  assert.deepEqual(workspaceFileActions(buffer), { canRevert: true, canSave: true });
+  assert.deepEqual(workspaceFileActions({ ...buffer, status: "stale" }), { canRevert: true, canSave: false });
+  assert.deepEqual(workspaceFileActions({ ...buffer, status: "error" }), { canRevert: true, canSave: false });
+  assert.deepEqual(workspaceFileActions({ ...buffer, dirty: false }), { canRevert: false, canSave: false });
+  assert.deepEqual(workspaceFileActions({ ...buffer, loading: true }), { canRevert: false, canSave: false });
 });

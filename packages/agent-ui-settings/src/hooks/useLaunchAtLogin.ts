@@ -6,6 +6,16 @@ import {
   type AutostartStatus,
 } from "@rightkit/agent-ui-core/lib/shellAutostart";
 
+/** A login item that waits for the user's approval is registered already. */
+export function launchAtLoginState(status: AutostartStatus | null) {
+  const requiresApproval = status?.loginItem === "requiresApproval";
+  return {
+    supported: status?.supported ?? false,
+    requiresApproval,
+    registered: requiresApproval || (status?.enabled ?? false),
+  };
+}
+
 export function useLaunchAtLogin() {
   const [status, setStatus] = useState<AutostartStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,5 +57,5 @@ export function useLaunchAtLogin() {
     }
   };
 
-  return { status, busy, error, change, openSettings };
+  return { status, ...launchAtLoginState(status), busy, error, change, openSettings };
 }

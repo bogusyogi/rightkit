@@ -12,10 +12,12 @@ export function useCopyState() {
       .writeText(text)
       .then(() => {
         setCopied(true);
+        setCopyFailed(false);
         setTimeout(() => setCopied(false), COPIED_MS);
       })
       .catch(() => {
         setCopyFailed(true);
+        setCopied(false);
         setTimeout(() => setCopyFailed(false), FAILED_MS);
       });
   }
