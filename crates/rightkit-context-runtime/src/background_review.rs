@@ -32,7 +32,6 @@ use rightkit_memory_core::{EventCursor, SessionEvent};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
