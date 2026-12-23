@@ -159,6 +159,10 @@
       "types": "./dist/hooks/useReadinessSnapshot.d.ts",
       "import": "./dist/hooks/useReadinessSnapshot.js"
     },
+    "./hooks/useLicenseUpdates": {
+      "types": "./dist/hooks/useLicenseUpdates.d.ts",
+      "import": "./dist/hooks/useLicenseUpdates.js"
+    },
     "./hooks/useApiKeyAccounts": {
       "types": "./dist/hooks/useApiKeyAccounts.d.ts",
       "import": "./dist/hooks/useApiKeyAccounts.js"

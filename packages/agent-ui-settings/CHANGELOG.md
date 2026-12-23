@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.2
+- Changed: the shortcut override storage key and change event are neutral by default. A host passes its own with `configureShortcutOverrides`.
+- New entry point `hooks/useLicenseUpdates`, and `telegramRules.setClearTelegramToken`.
 - New entry point `components/settings/tabs/skills/skillViews`: skill, proposal and training run derivations.
 - New entry point `hooks/useReadinessSnapshot`, used by the package diagnostics pane too.
 - Added: `hooks/useAnalyticsConsent`, used by the package consent card too.
