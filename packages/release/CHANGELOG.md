@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.37
+- Depends on `@rightkit/outdated` 0.3.2.
 - Added: `right-release kill-processes --platform mac|win` stops running app processes by exact name before a build (`pkill -x` on mac, `taskkill /IM` on Windows), from config `stopProcesses` (`{ mac: [...], win: [...] }`). Names must be plain process names; a platform without a list fails. It is refused by hand, like `runtime-stage`. Moved from an app's `scripts/kill-stale-app.mjs`.
 
 - Added, from a desktop app's release checks: `@rightkit/release/macos-sidecar-identity.mjs` `checkSidecarIdentity` (a macOS sidecar's unsigned digest may not change between sealed releases without an acknowledgement) and `@rightkit/release/required-files.mjs` `missingFiles` / `mismatchedFiles` (bundled files present and at their pinned sha256).
