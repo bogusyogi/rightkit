@@ -64,7 +64,7 @@ func spawnProcess(spec OwnerLaunch, tokenFile, logPath string, deadline time.Tim
 	cmd.Dir = spec.RunDir
 	cmd.Stdout = log
 	cmd.Stderr = log
-	cmd.Env = buildEnv(os.Environ(), removedSwitches, spec.Env, tokenFile,
+	cmd.Env = buildEnv(os.Environ(), append(append([]string(nil), removedSwitches...), spec.RemoveEnv...), spec.Env, tokenFile,
 		[]string{EnvHidden, EnvMute, EnvWindowLabel})
 	if spec.Hidden {
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
