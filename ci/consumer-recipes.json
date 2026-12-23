@@ -2912,7 +2912,7 @@
       "pkId": "PK34",
       "id": "ci/consumers/rightkit-hooks/src/main.rs",
       "files": {
-        "Cargo.toml": "cf7d67b61c1f2bceafbcf9d2a2b76d8597da7a0912791dc95af9dc174b9e92bf",
+        "Cargo.toml": "4d8218e0f6f98b4a1b864afbc7167daa8fe60cccc19c5337ac80bc8693402052",
         "README.md": "7b92ba222bcda5c0a6a37ab7de9c0433cdaa220a0c21ba576b81945ec9b0e8b9",
         "src/main.rs": "81b3c522d503e3cd84fc0be1efef048e20a4c99ab09f663df910f03b042d1e5b"
       }
@@ -4729,6 +4729,42 @@
         "Cargo.toml": "e2ce6e6b38f391da15d399ed6a9b3b116be2a6a7ab3153d6966d561fdf1b150f",
         "README.md": "7e93955dc120f736492364b174b116fe4787f3a5f1e24d4af9b6020921c057a2",
         "src/main.rs": "26542bd1ac3171e7863575d548663bdf4aace5e383a788b13f1b3c345048e072"
+      }
+    },
+    "rightkit-env": {
+      "pkId": "PK287",
+      "id": "ci/consumers/rightkit-env/src/main.rs",
+      "files": {
+        "Cargo.toml": "9093bb508953f7d722acbe854a5918aa4a3cce8fb79cfec62ed9e2aec76a0d6d",
+        "README.md": "4682f2bbf1d7117cc934f42dac351da12317708271763c7e511c90da9f2d4209",
+        "src/main.rs": "8ab3ce63e93533716c57409751d5e1f4ff1b8c91b684dbf46f299a41b90ddefb"
+      }
+    },
+    "rightkit-wait": {
+      "pkId": "PK288",
+      "id": "ci/consumers/rightkit-wait/src/main.rs",
+      "files": {
+        "Cargo.toml": "69087dfa7c9922bdb68d046f648d3f9020711212da5c140fef08b3f73b96129f",
+        "README.md": "d1e3405b5a43c00f283c56ad0b734abb0f0cef04a09b487341e8e4581553b32e",
+        "src/main.rs": "d60aa260bf0ef4775da5217f17bab27b96331f245988fb0f0ebfbc35b199dcd2"
+      }
+    },
+    "rightkit-sys": {
+      "pkId": "PK289",
+      "id": "ci/consumers/rightkit-sys/src/main.rs",
+      "files": {
+        "Cargo.toml": "20fde0dc6555bffdba626fba5fc929504f17c3de2b0c0c33b03f779452d1e5d0",
+        "README.md": "e2db27b36f7db50d83b90aa47b00df47cfe275bb1f5b5430114fe01113109547",
+        "src/main.rs": "dabc5981ee1ce2e1c67ce75106e1a3aec0054640c70cb35992d05fe2fe8feb91"
+      }
+    },
+    "rightkit-measure": {
+      "pkId": "PK290",
+      "id": "ci/consumers/rightkit-measure/src/main.rs",
+      "files": {
+        "Cargo.toml": "1f5ff3b814681d909e1f824bc64a91285834124d4c01a747f894e1431afccf41",
+        "README.md": "82784ade70e74c82c13972347ed3ecc71cddef2a7ca2f7202facea86246bd7cf",
+        "src/main.rs": "e9dd40192670f842e90d4a119770dd79e979c761f4875555b702ed65d9f683fb"
       }
     }
   }

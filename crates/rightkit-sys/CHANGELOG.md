@@ -1,0 +1,5 @@
+# Changelog
+
+## 0.1.0 (unpublished)
+
+- New crate. `heap`: `TaggedHeap` global allocator that counts live bytes and blocks per caller-chosen tag, plus the process heap totals. `process`, `thread`, `host`: exit hook, handle count, background thread priority, host name, effective user id, single-thread environment removal. `stop_signal` (Unix), `console`, `win`, `win_event`, `win_token` (`windows-api` feature), `darwin` (macOS).
