@@ -20,6 +20,7 @@ let package = Package(
         .library(name: "RightKitArtifacts", targets: ["RightKitArtifacts"]),
         .library(name: "RightKitPurchases", targets: ["RightKitPurchases"]),
         .library(name: "RightKitCloudSync", targets: ["RightKitCloudSync"]),
+        .library(name: "RightKitIngestSync", targets: ["RightKitIngestSync"]),
         .library(name: "RightKitStore", targets: ["RightKitStore"]),
         .library(name: "RightKitImportQueue", targets: ["RightKitImportQueue"]),
         .library(name: "RightKitLiveActivity", targets: ["RightKitLiveActivity"]),
@@ -40,6 +41,7 @@ let package = Package(
         .library(name: "RightKitDesign", targets: ["RightKitDesign"]),
         .library(name: "RightKitDB", targets: ["RightKitDB"]),
         .library(name: "RightKitFS", targets: ["RightKitFS"]),
+        .library(name: "RightKitIngest", targets: ["RightKitIngest"]),
         .library(name: "RightKitCredentials", targets: ["RightKitCredentials"]),
         .library(name: "RightKitAccessibility", targets: ["RightKitAccessibility"]),
         .library(name: "RightKitHotkeys", targets: ["RightKitHotkeys"]),
@@ -92,6 +94,8 @@ let package = Package(
         // Generic CloudKit record sync; Foundation/CloudKit/Network only.
         .target(name: "RightKitCloudSync", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitCloudSync"),
         .testTarget(name: "RightKitCloudSyncTests", dependencies: ["RightKitCloudSync"], path: "swift/RightKitSwift/Tests/RightKitCloudSyncTests"),
+        // Transcript library and phone -> Mac queue sync of a desktop ingestion app, and its synced-credential switch.
+        .target(name: "RightKitIngestSync", dependencies: ["RightKitCloudSync", "RightKitAppleCredentials"], path: "swift/RightKitSwift/Sources/RightKitIngestSync", swiftSettings: [.swiftLanguageMode(.v5)]),
         // App Group primitives, share-extension intake queue, Live Activity lifecycle, WatchConnectivity
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
         .target(name: "RightKitStore", path: "swift/RightKitSwift/Sources/RightKitStore"),
@@ -134,6 +138,8 @@ let package = Package(
         // Read-only reader for rightkit-db databases (Rust is the only writer); system SQLite3.
         .target(name: "RightKitDB", path: "swift/RightKitSwift/Sources/RightKitDB", linkerSettings: [.linkedLibrary("sqlite3")]),
         .testTarget(name: "RightKitDBTests", dependencies: ["RightKitDB"], path: "swift/RightKitSwift/Tests/RightKitDBTests"),
+        // Content ingestion: extractors, job queue, library and model store (iOS; the portable parts also build on macOS).
+        .target(name: "RightKitIngest", dependencies: ["RightKitArtifacts", "RightKitFS", "RightKitSpeech"], path: "swift/RightKitSwift/Sources/RightKitIngest", swiftSettings: [.swiftLanguageMode(.v5)]),
         // Data root (Orthic Labs/<App>), escape-safe dataDir, atomic write, verified copy, append. Foundation/CryptoKit only.
         .target(name: "RightKitFS", path: "swift/RightKitSwift/Sources/RightKitFS"),
         .testTarget(name: "RightKitFSTests", dependencies: ["RightKitFS"], path: "swift/RightKitSwift/Tests/RightKitFSTests"),

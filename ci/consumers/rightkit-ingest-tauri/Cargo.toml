@@ -1,0 +1,12 @@
+[package]
+name = "rightkit-ingest-tauri-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-ingest-tauri = { version = "=0.1.0" }
+rightkit-ingest-protocol = { version = "=0.1.0" }
+rightkit-roots = { version = "0.3.0" }

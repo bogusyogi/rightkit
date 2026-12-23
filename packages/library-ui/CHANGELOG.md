@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7 (unpublished)
+
+- `./queue`: `useHistoryLibrary`, history paging and filter helpers, `buildDesktopSourceGroups`. Additive.
+
+- `./queue`: the queue's logic as headless hooks and functions, with the engine calls injected by the host: `useQueueController` (`QueueClient`), `useQueueStore`, `useQueueIntake`, `useQueueActions`, `usePasteBarController`, `useJobSignIn`, `useQueueBoardFilter`, `useWorkbenchSelection`, `useWorkbenchPreview`, `useWorkspaceController`, `badgeTone` and the workspace list rules (`workspaceSources`). The package's queue components use the same hooks.
+- `useEngineEvents`: option `fallbackWithoutSnapshot` (default off) treats a subscription without a snapshot as failed and reads the queue with `get_jobs`.
+
 ## 0.2.6
 
 - Add `deliveryLibrarySource` (`./tauri`): a `LibrarySource` over a delivery-history host (query mapping, change subscription, export and save path, retention, recovery status, diagnostics export, app icons). Command and event names are options.
