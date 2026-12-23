@@ -662,8 +662,8 @@ mod network_folder_tests {
         fn normalize_existing_file(&self, _: &str) -> Result<PathBuf, String> {
             unimplemented!()
         }
-        fn path_to_string(&self, _: &Path) -> String {
-            unimplemented!()
+        fn path_to_string(&self, path: &Path) -> String {
+            path_to_string(path)
         }
         fn require_granted_normalized(&self, _: &Path, _: &str) -> Result<(), String> {
             unimplemented!()
