@@ -50,6 +50,7 @@ export * from "./controllers/useQueueBoardFilter.js";
 export * from "./controllers/useQueueController.js";
 export * from "./controllers/useQueueIntake.js";
 export * from "./controllers/useQueueStore.js";
+export * from "./controllers/useTranscriptDetailController.js";
 export * from "./controllers/useWorkbenchPreview.js";
 export * from "./controllers/useWorkbenchSelection.js";
 export * from "./controllers/useWorkspaceController.js";
