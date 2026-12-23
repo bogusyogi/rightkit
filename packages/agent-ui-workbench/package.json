@@ -211,6 +211,10 @@
     "./components/workbench/planEditing": {
       "types": "./dist/components/workbench/planEditing.d.ts",
       "import": "./dist/components/workbench/planEditing.js"
+    },
+    "./components/runtime/reviewRoom": {
+      "types": "./dist/components/runtime/reviewRoom.d.ts",
+      "import": "./dist/components/runtime/reviewRoom.js"
     }
   },
   "files": [

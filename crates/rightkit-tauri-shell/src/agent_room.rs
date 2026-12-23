@@ -4,8 +4,8 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rightkit_daemon::loopback::app_client::daemon_http_client;
 use futures_util::StreamExt;
+use rightkit_daemon::loopback::app_client::daemon_http_client;
 use rightkit_http::{AsyncClient, Request};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -115,7 +115,11 @@ async fn status_for(user_agent: &str, connection: &AgentRoomConnection) -> Resul
     response.json().map_err(|error| error.to_string())
 }
 
-fn start_stream<R: Runtime>(app: AppHandle<R>, user_agent: String, connection: AgentRoomConnection) {
+fn start_stream<R: Runtime>(
+    app: AppHandle<R>,
+    user_agent: String,
+    connection: AgentRoomConnection,
+) {
     if let Ok(mut task) = STREAM_TASK.lock() {
         if let Some(prior) = task.take() {
             prior.abort();
