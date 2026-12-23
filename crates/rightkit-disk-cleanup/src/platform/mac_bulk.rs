@@ -91,6 +91,15 @@ mod tests {
         for name in ["alpha.txt", "beta.bin", "gamma.log"] {
             fs::write(scratch.join(name), vec![7u8; 1_500]).unwrap();
         }
+        fs::write(scratch.join("empty"), b"").unwrap();
+        fs::write(scratch.join("large"), vec![7u8; 100_000]).unwrap();
+        fs::File::create(scratch.join("sparse"))
+            .unwrap()
+            .set_len(8 * 1024 * 1024)
+            .unwrap();
+        fs::hard_link(scratch.join("alpha.txt"), scratch.join("hard")).unwrap();
+        fs::create_dir(scratch.join("folder")).unwrap();
+        std::os::unix::fs::symlink(scratch.join("alpha.txt"), scratch.join("link")).unwrap();
         let dir = scratch.as_path();
         let (listed, truncated) = crate::platform::bulk_children_bounded(dir, 100_000).unwrap();
         assert!(!truncated);

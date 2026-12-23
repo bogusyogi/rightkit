@@ -270,7 +270,10 @@ fn planned_rows_are_refused() {
     assert!(
         matches!(
             error,
-            ProvisionError::Row { .. } | ProvisionError::Catalog(_)
+            ProvisionError::Row {
+                library: "onnxruntime",
+                ..
+            }
         ),
         "{error}"
     );

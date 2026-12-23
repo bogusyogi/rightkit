@@ -1583,9 +1583,79 @@ fn failed_pending_discard_preserves_recovery_during_abort() {
     keys.promote(Promote::FailNoWrite);
     keys.fail_discard(true);
     let report = store.rotate_key(RotationRequest::new(NEW));
-    assert!(matches!(report, RotationReport::NotCommitted { .. }));
-    assert_eq!(keys.recovery().as_deref(), Some(OLD));
+    assert!(
+        matches!(&report, RotationReport::NotCommitted { cleanup_pending, .. } if !cleanup_pending.is_empty()),
+        "the caller is told that the staged key is left: {report:?}"
+    );
+    // The old key is the primary again and opens the file. The new key was applied to the file
+    // before the rollback, so since 0.5.13 reopening keeps it in the recovery slot as well.
+    assert_eq!(keys.primary().as_deref(), Some(OLD));
+    assert_eq!(keys.recovery().as_deref(), Some(NEW));
     assert_eq!(keys.pending().as_deref(), Some(NEW));
     assert!(journal_exists(&path));
-    assert!(any_stored_key_opens(&path, &keys));
+    drop(store);
+    assert!(opens_with(&path, OLD));
+}
+
+#[test]
+fn after_a_failed_key_change_with_a_stuck_staged_key_restarts_and_the_next_change_lose_nothing() {
+    const THIRD: &str = "dGhpcmQta2V5";
+    let dir = tempfile::tempdir().unwrap();
+    let path = make_db(dir.path(), "stuck-staged.db", OLD);
+    let keys = FakeKeys::with_primary(OLD);
+    let store = EncryptedStore::open(config(&path, &keys)).unwrap();
+    keys.promote(Promote::FailNoWrite);
+    keys.fail_discard(true);
+    let report = store.rotate_key(RotationRequest::new(NEW));
+    assert!(
+        matches!(report, RotationReport::NotCommitted { .. }),
+        "{report:?}"
+    );
+    assert_eq!(count(&store), 1, "the data is readable at once");
+    drop(store);
+    assert!(opens_with(&path, OLD));
+    assert!(!opens_with(&path, NEW));
+
+    // Restarts while the key store still refuses the discard: the same keys in the same places.
+    for _ in 0..2 {
+        let store = EncryptedStore::open(config(&path, &keys)).unwrap();
+        assert_eq!(count(&store), 1);
+        assert_eq!(keys.primary().as_deref(), Some(OLD));
+        assert_eq!(keys.recovery().as_deref(), Some(NEW));
+        assert_eq!(keys.pending().as_deref(), Some(NEW));
+    }
+
+    // The key store works again: the next start finishes the cleanup and keeps the new key once.
+    keys.promote(Promote::Normal);
+    keys.fail_discard(false);
+    let store = EncryptedStore::open(config(&path, &keys)).unwrap();
+    assert_eq!(count(&store), 1);
+    assert_eq!(keys.primary().as_deref(), Some(OLD));
+    assert_eq!(keys.recovery().as_deref(), Some(NEW));
+    assert!(keys.pending().is_none());
+    assert!(!journal_exists(&path));
+
+    // A second change would destroy the kept key: refused with nothing changed, until allowed.
+    let refused = store.rotate_key(RotationRequest::new(THIRD));
+    assert!(
+        matches!(
+            &refused,
+            RotationReport::NotCommitted {
+                error: LifecycleError::RetainedKeyConflict,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(count(&store), 1);
+    assert_eq!(keys.primary().as_deref(), Some(OLD));
+    assert_eq!(keys.recovery().as_deref(), Some(NEW));
+    let changed = store.rotate_key(RotationRequest::new(THIRD).dropping_retained());
+    assert!(matches!(changed, RotationReport::Committed), "{changed:?}");
+    assert_eq!(count(&store), 1);
+    assert_eq!(keys.primary().as_deref(), Some(THIRD));
+    assert!(keys.pending().is_none());
+    drop(store);
+    assert!(opens_with(&path, THIRD));
+    assert!(!opens_with(&path, OLD));
 }

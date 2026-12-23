@@ -83,7 +83,7 @@ struct Fake(Arc<Mutex<State>>);
 
 impl Fake {
     fn set(&self, change: impl FnOnce(&mut State)) {
-        change(&mut *self.0.lock().unwrap());
+        change(&mut self.0.lock().unwrap());
     }
 }
 

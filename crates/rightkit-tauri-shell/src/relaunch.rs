@@ -287,3 +287,32 @@ fn wait_for_parent(_pid: u32, _wait: Duration) -> io::Result<()> {
         "update relaunch requires macOS or Windows",
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_relaunch_passes_the_path_as_an_argv_value() {
+        // A path that a shell would expand or split reaches the program whole.
+        let executable = PathBuf::from("/opt/Example $(x) 'y'/example");
+        let mut command = launch_command(executable.clone());
+        let command = command.command_mut();
+        assert_eq!(command.get_program(), executable.as_os_str());
+        assert_eq!(command.get_args().count(), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_bundled_app_relaunches_through_open_with_the_bundle_as_one_argument() {
+        let mut command = launch_command(PathBuf::from(
+            "/Applications/Example 'y' $(x).app/Contents/MacOS/example",
+        ));
+        let command = command.command_mut();
+        assert_eq!(command.get_program(), "/usr/bin/open");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["-a", "/Applications/Example 'y' $(x).app"]
+        );
+    }
+}

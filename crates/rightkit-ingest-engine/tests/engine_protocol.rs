@@ -145,7 +145,9 @@ impl Engine {
                     return if ok {
                         Ok(result.unwrap_or_default())
                     } else {
-                        Err(Box::new(error.expect("a failed response carries its error")))
+                        Err(Box::new(
+                            error.expect("a failed response carries its error"),
+                        ))
                     };
                 }
                 Frame::Event { event, .. } => events.extend(parse_event(&event)),

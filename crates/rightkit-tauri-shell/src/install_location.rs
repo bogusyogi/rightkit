@@ -201,3 +201,81 @@ pub fn launch_at_login_enabled(
     let spec = launch_at_login_spec(app, login).ok_or(login.not_installed_message)?;
     Ok(crate::autostart::status(&spec).enabled)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEGMENTS: BuildSegments<'static> = &[
+        ".rightkit-qa-bin",
+        ".rightkit-dev-bin",
+        "rightkit-build-control",
+    ];
+
+    fn is_build(path: &str) -> bool {
+        is_build_location(Path::new(path), SEGMENTS)
+    }
+
+    #[test]
+    fn a_folder_named_target_is_an_install_location() {
+        assert!(!is_build(
+            r"C:\Users\Target\AppData\Local\Example\example.exe"
+        ));
+        assert!(!is_build(
+            "/Applications/target/Example.app/Contents/MacOS/Example"
+        ));
+        assert!(!is_build(r"D:\target\Example\example.exe"));
+    }
+
+    #[test]
+    fn cargo_target_layouts_and_dev_stashes_are_build_locations() {
+        assert!(is_build(
+            &[r"D:\x\target", r"release\example.exe"].join("\\")
+        ));
+        assert!(is_build(r"D:\x\Target\Debug\deps\a.exe"));
+        assert!(is_build(
+            r"D:\x\target\x86_64-pc-windows-msvc\release\a.exe"
+        ));
+        assert!(is_build("/x/target/aarch64-apple-darwin/debug/a"));
+        assert!(is_build(r"C:\Users\a\.rightkit-qa-bin\a.exe"));
+        assert!(is_build(r"C:\Users\a\.rightkit-dev-bin\a.exe"));
+        assert!(is_build(r"C:\b\rightkit-build-control\ws\..\g\023\a.exe"));
+    }
+
+    #[test]
+    fn macos_login_entry_only_comes_from_applications_folders() {
+        let exe = "Example.app/Contents/MacOS/Example";
+        let installed = |path: &str, home: Option<&str>| {
+            is_macos_installed_location(Path::new(path), home.map(Path::new))
+        };
+        assert!(installed(&format!("/Applications/{exe}"), None));
+        assert!(installed(
+            &format!("/Users/a/Applications/{exe}"),
+            Some("/Users/a")
+        ));
+        // Mounted DMG, App Translocation, scratch and re-signed copies never register or repair.
+        for path in [
+            format!("/Volumes/Example/{exe}"),
+            format!("/private/var/folders/x/T/AppTranslocation/UUID/d/{exe}"),
+            format!("/Volumes/D/scratch/resigned/{exe}"),
+            format!("/Users/a/Downloads/{exe}"),
+            // Another user's Applications folder is not this user's.
+            format!("/Users/b/Applications/{exe}"),
+        ] {
+            assert!(!installed(&path, Some("/Users/a")), "{path}");
+        }
+        // A bare binary is not an app bundle.
+        assert!(!installed("/Applications/example", None));
+        // A translocated path is refused even if it names an Applications folder.
+        assert!(!installed(
+            &format!("/Applications/AppTranslocation/UUID/{exe}"),
+            None
+        ));
+    }
+
+    #[test]
+    fn a_build_location_is_never_eligible_for_a_login_entry() {
+        let build = Path::new("/Applications/target").join("release/Example.app/Contents/MacOS/a");
+        assert!(!is_eligible_install_location(&build, SEGMENTS));
+    }
+}

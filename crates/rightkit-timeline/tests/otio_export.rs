@@ -8,7 +8,7 @@ use serde_json::Value;
 const FPS30: Fps = Fps { num: 30, den: 1 };
 
 fn sid(name: &str) -> SourceId {
-    SourceId::new(blake3::hash(name.as_bytes()).to_hex().to_string()).unwrap()
+    SourceId::new(rightkit_fs::digest::blake3_bytes(name.as_bytes())).unwrap()
 }
 
 fn secs(s: f64) -> Ticks {

@@ -20,9 +20,9 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 ## Commands
 - Compile & test here through `gate` when the machine is free, naming every crate built; when it is busy with app builds use RightKit CI or a cloud chat on Linux, whichever is faster, & never wait in line behind apps (OD-35, `docs/CI.md`).
 - Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only).
-- Qualify each named package in CI before merge or publish; never hand-format.
+- Qualify each named package through `gate` before publish; never hand-format.
 - Record a red unit in `ci/known-red.json` with its reason; never publish a unit listed there.
-- Publish each named package via CI after its own qualification run passes (`docs/CI.md` "Publishing"); a green `main` is never required.
+- Publish each named package locally with `right-release publish-local` after its own gate build passes; CI only when Adrian asks (`docs/CI.md` "Publishing"); a green `main` is never required.
 
 ## Locked invariants
 - Keep shared source only under `rightkit/`.

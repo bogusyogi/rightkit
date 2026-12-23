@@ -7359,12 +7359,12 @@ mod runtime_evidence_tests {
             planning_work(&request, "reasoning.security", &text),
             planning_work(&request, "reasoning.correctness", &text),
         ];
-        assert!(crate::review_runtime::shared_seat_supported(&work).unwrap());
-        let shared = crate::review_runtime::initial_seat_request_bytes(&work).unwrap();
+        assert!(crate::review_runtime::tests::shared_seat_supported(&work).unwrap());
+        let shared = crate::review_runtime::tests::initial_seat_request_bytes(&work).unwrap();
         let single = work
             .iter()
             .map(|work| {
-                crate::review_runtime::initial_seat_request_bytes(std::slice::from_ref(work))
+                crate::review_runtime::tests::initial_seat_request_bytes(std::slice::from_ref(work))
                     .unwrap()
             })
             .max()

@@ -1610,3 +1610,6 @@ mod synthesized_formats {
         assert!(format_is_copyable(CF_DIB));
     }
 }
+
+#[cfg(test)]
+mod app_restored_tests;

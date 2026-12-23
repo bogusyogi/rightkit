@@ -83,3 +83,78 @@ pub struct ScheduleRunResourceLimits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_mb: Option<u32>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record with every field, camelCase on the wire.
+    const LEGACY_FULL: &str = r#"{
+        "schemaVersion": 1,
+        "scheduleId": "sched-abc123",
+        "epochMinute": 28521600,
+        "status": "completed",
+        "sessionId": "sess-xyz789",
+        "message": "run finished ok",
+        "startedAt": "2026-06-21T10:00:00Z",
+        "finishedAt": "2026-06-21T10:02:00Z",
+        "mode": "agent",
+        "toolset": "default",
+        "executionBackend": "local",
+        "resolvedExecutionBackend": "local",
+        "executionWorkspaceId": "ws-1",
+        "executionWorkspacePath": "/home/user/ws",
+        "resourceLimits": { "cpu": 2, "memoryMb": 4096, "diskMb": 8192 },
+        "workdir": "/home/user/ws/project",
+        "skills": ["read_file", "write_file"],
+        "deliveryKinds": ["webhook"],
+        "sourceRecipeId": "recipe-001",
+        "exitCode": 0,
+        "artifactPath": "/tmp/out.tar.gz",
+        "deliveryStatus": "delivered",
+        "deliveryErrors": []
+    }"#;
+
+    /// A record without schemaVersion, startedAt and finishedAt: those three
+    /// must fall back to their defaults.
+    const MINIMAL: &str = r#"{
+        "scheduleId": "sched-min",
+        "epochMinute": 1,
+        "status": "running",
+        "sessionId": "sess-min",
+        "message": ""
+    }"#;
+
+    #[test]
+    fn schedule_run_event_legacy_full_round_trips() {
+        let ev: ScheduleRunEvent =
+            serde_json::from_str(LEGACY_FULL).expect("full legacy record must deserialize");
+        assert_eq!(ev.schema_version, 1);
+        assert_eq!(ev.schedule_id, "sched-abc123");
+        assert_eq!(ev.epoch_minute, 28521600);
+        assert_eq!(ev.status, "completed");
+        assert_eq!(ev.session_id, "sess-xyz789");
+        assert_eq!(ev.started_at, "2026-06-21T10:00:00Z");
+        assert_eq!(ev.finished_at.as_deref(), Some("2026-06-21T10:02:00Z"));
+        assert_eq!(ev.mode, "agent");
+        let limits = ev.resource_limits.as_ref().expect("resourceLimits present");
+        assert_eq!(limits.cpu, Some(2));
+        assert_eq!(limits.memory_mb, Some(4096));
+        assert_eq!(ev.skills, vec!["read_file", "write_file"]);
+    }
+
+    #[test]
+    fn schedule_run_event_minimal_record_uses_defaults() {
+        let ev: ScheduleRunEvent =
+            serde_json::from_str(MINIMAL).expect("minimal record must deserialize");
+        // The three evidence fields default on a record that lacks them.
+        assert_eq!(ev.schema_version, 1);
+        assert_eq!(ev.started_at, "");
+        assert_eq!(ev.finished_at, None);
+        // The optional fields default too.
+        assert_eq!(ev.mode, "agent");
+        assert!(ev.toolset.is_none());
+        assert!(ev.resource_limits.is_none());
+        assert!(ev.skills.is_empty());
+    }
+}

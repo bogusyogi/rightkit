@@ -1,10 +1,24 @@
 # Changelog
 ## 0.6.120-rc.37
+- Moved from an app (bogusyogi/heardright#349). `stage-xcframework --config <file>` builds a Rust static library into an XCFramework, writes a receipt of its sources inside it, and `--check` says whether the committed one is stale; the check needs no Rust and no Xcode. Building with it: not run.
+- Added `right-release model preflight r2|worker` with the `modelDelivery` section: the model objects, the public routes and the grant route answer as the app expects. Not run against a live service.
+- Added `upload --platform ios --marketing-version <v> --build-number <n> [--internal-only|--make-internal-only]`: assigns an existing TestFlight build to the configured groups. `iosPackage.projectRoot` lets the Xcode project sit elsewhere in the same repository; `iosPackage.buildSettingsFromEnv` passes build settings from the environment, fails when one is missing and never prints a value. Changed: `distribution.refusedEnv` replaces app-specific variable names. Not run against Apple.
+- Fixed: `disk purge` and `disk run` empty only the holding folders their policy names. They looked for one on every mounted volume, so a run with a scratch policy emptied the real one. A holding folder the policy does not name now stays until the policy names it.
+- Added: `directRelease.bootstrap.windowsSwitchWaitSeconds`: the Windows installer downloads and verifies first, then waits up to that long for programs running from the installed folder before it switches. A build begun during the download made the install fail and roll back. Without the key nothing changes.
 - Fixed: `right-release qualify` binds a crate to the lock of the workspace that owns it: the root `Cargo.lock` for a member, its own for a crate with `[workspace]` (#1505). It asked every crate for its own lock and stopped after the scans.
 - Fixed: `upload-large` and `pub-upload` no longer refuse a host without pnpm; uploads go up in process.
 - Fixed: a rule with no scan-gap id prints without `(undefined)`.
 - Fixed: the runtime budget list names every crate declared `held-resource`.
 - Fixed: `rightkit-gate --help` says that only `ci-only` rejects `--workspace`.
+- Fixed: a home passed on purpose now wins over a redirected profile (`ClaudeProfiles`) HOME, so a scratch home no longer resolves to the account's real signing agent folder. Reinstall the signing agent (`managed-roots.mjs` is one of its runtime files).
+- Fixed: the secret scan finds a private key whose header is followed by a blank line or armor header lines (PGP, `Proc-Type` / `DEK-Info`).
+- Fixed: the `sign-existing.yml` check accepts the guard job's `timeout-minutes: 2` line.
+- Fixed: `ci.yml`, `qualification.yml` and `swift-check.yml` may hold the `swift.privatePackages` credential with a `workflow_dispatch` trigger.
+- Fixed: a help or version word no longer skips the release guards from anywhere in a command line. `-v` / `--version` count only first; `-h` / `--help` count first, directly after the command or subcommand, or last when not an option's value, never after `--`. A command whose script does not answer help now prints the `right-release` help and starts nothing.
+- Fixed: `swift-package` prints its usage on `-h` / `--help` and refuses unknown arguments.
+- Fixed: `linux-publish presign` is read-only, not an upload; `linux-publish publish` stays refused.
+- Changed: `qa policy` and `qa runner`, like `qa audit`, do not run the app check.
+- Changed: the package's tests run with a scratch home loaded into every test file.
 - Fixed: `web-dist-check.mjs` has its policy tier in the command table (host-local utility: it writes one hash file beside the manifest).
 - Restored (rightkit#2302): after the Windows signing steps, each file the run signed (the MSIX package included), each binary a package hook rewrote and each stored unsigned binary whose bytes changed must carry a valid timestamped Authenticode signature by the product's signer; so must each Windows binary copied into the seal, after `preSeal`. Archives and installers are not unpacked. Otherwise the run stops with `RK_SIGNED_IN_PLACE_UNSIGNED`, `_INVALID`, `_WRONG_SIGNER`, `_MISSING` or `_BLOCKED` (no verifier). Not run on Windows.
 - Fixed: `right-release` asks git for the commit it builds without opening a console window on Windows.

@@ -297,3 +297,299 @@ impl std::fmt::Display for SeedError {
 }
 
 impl std::error::Error for SeedError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_specs_contain_exactly_the_six_allowed_providers() {
+        let ids: Vec<&str> = BUILT_IN_SPECS.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["claude", "codex", "grok", "cursor", "cline", "commandcode"],
+            "built-in registry ceiling is exactly the six CLIs"
+        );
+    }
+
+    #[test]
+    fn spec_for_returns_none_for_unknown_provider() {
+        let bogus = CliProviderId::new("not-a-real-cli");
+        assert!(spec_for(&bogus).is_none());
+    }
+
+    #[test]
+    fn commandcode_is_the_only_compatibility_isolation_target() {
+        for spec in BUILT_IN_SPECS.iter() {
+            if spec.id.as_str() == "commandcode" {
+                assert_eq!(
+                    spec.isolation_mode,
+                    HarnessIsolationMode::NativeReadOnlyCompatibility
+                );
+            } else {
+                assert_eq!(
+                    spec.isolation_mode,
+                    HarnessIsolationMode::ExclusiveHostGateway
+                );
+            }
+        }
+    }
+
+    /// `seed_registry` installs the Claude and Codex adapters and the matching transports.
+    #[test]
+    fn seed_registry_wires_claude_and_codex_adapters_and_transports() {
+        let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
+        seed_registry(&registry).expect("seed must succeed");
+
+        // Adapters.
+        let claude_id = CliProviderId::new("claude");
+        let codex_id = CliProviderId::new("codex");
+        assert!(
+            registry.adapter(&claude_id).is_some(),
+            "Claude adapter must be registered after seed"
+        );
+        assert!(
+            registry.adapter(&codex_id).is_some(),
+            "Codex adapter must be registered after seed"
+        );
+
+        // Transports.
+        assert!(
+            registry
+                .transport(CliTransportKind::ClaudeStreamJson)
+                .is_some(),
+            "Claude stream-JSON transport must be registered after seed"
+        );
+        assert!(
+            registry
+                .transport(CliTransportKind::CodexAppServer)
+                .is_some(),
+            "Codex app-server transport must be registered after seed"
+        );
+
+        // ACP now backs the qualified Grok, Cline, and Cursor adapters.
+        assert!(registry.transport(CliTransportKind::Acp).is_some());
+        assert!(registry
+            .transport(CliTransportKind::ResumableNdjson)
+            .is_some());
+    }
+
+    /// `seed_registry` is idempotent: calling it twice replaces
+    /// the prior registrations and succeeds.
+    #[test]
+    fn seed_registry_is_idempotent() {
+        let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
+        seed_registry(&registry).expect("first seed must succeed");
+        seed_registry(&registry).expect("second seed must succeed");
+        assert!(registry.adapter(&CliProviderId::new("claude")).is_some());
+    }
+
+    /// `seed_registry` registers the Grok adapter, which shares the ACP transport. Native
+    /// subagent, shell, browser and memory writes are all forbidden, on top of the
+    /// managed-profile, single-MCP, scoped-lease and driver-sandbox requirements.
+    #[test]
+    fn seed_registry_wires_grok_adapter() {
+        let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
+        seed_registry(&registry).expect("seed must succeed");
+
+        let grok_id = CliProviderId::new("grok");
+        let adapter = registry
+            .adapter(&grok_id)
+            .expect("Grok adapter must be registered after seed");
+        assert_eq!(adapter.id().as_str(), "grok");
+        assert_eq!(adapter.display_name(), "Grok");
+        assert_eq!(
+            adapter.transport_kind(),
+            crate::driver_host::cli_runtime::ids::CliTransportKind::Acp
+        );
+
+        // Resume is a process restart with a resume flag.
+        assert_eq!(
+            crate::driver_host::cli_runtime::providers::grok::GrokAdapter::RESUME_STRATEGY,
+            crate::driver_host::cli_runtime::ids::ResumeStrategy::ProcessRestartWithResumeFlag
+        );
+
+        // Harness requirements reflect every Grok-specific
+        // restriction; the registry refuses to register an
+        // inconsistent block, so this is also a regression check.
+        let reqs = adapter.harness_requirements();
+        assert!(reqs.requires_managed_profile);
+        assert!(reqs.requires_one_mcp_server);
+        assert!(reqs.requires_scoped_lease_token);
+        assert!(reqs.requires_driver_sandbox);
+        assert!(reqs.forbids_native_subagent);
+        assert!(reqs.forbids_native_shell);
+        assert!(reqs.forbids_native_browser);
+        assert!(reqs.forbids_native_memory_writes);
+
+        // Capabilities target the exclusive host gateway; child delegation is denied.
+        let caps = adapter.capabilities();
+        assert_eq!(
+            caps.isolation_mode,
+            HarnessIsolationMode::ExclusiveHostGateway
+        );
+        assert!(!caps.supports_child_delegation);
+        assert!(caps.supports_session_resume);
+        assert!(caps.supports_native_account_login);
+    }
+
+    /// `seed_registry` registers the Cline adapter, which shares the ACP transport.
+    #[test]
+    fn seed_registry_wires_cline_adapter() {
+        let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
+        seed_registry(&registry).expect("seed must succeed");
+
+        let cline_id = CliProviderId::new("cline");
+        let adapter = registry
+            .adapter(&cline_id)
+            .expect("Cline adapter must be registered after seed");
+        assert_eq!(adapter.id().as_str(), "cline");
+        assert_eq!(
+            adapter.transport_kind(),
+            crate::driver_host::cli_runtime::ids::CliTransportKind::Acp
+        );
+
+        // Harness requirements reflect every Cline-specific
+        // restriction; the registry refuses to register an
+        // inconsistent block, so this is also a regression check.
+        let reqs = adapter.harness_requirements();
+        assert!(reqs.forbids_native_subagent);
+        assert!(reqs.forbids_native_shell);
+        assert!(reqs.forbids_native_browser);
+        assert!(reqs.forbids_native_memory_writes);
+    }
+
+    /// `seed_registry` registers the Cursor adapter, which shares the ACP transport. Native
+    /// subagent, shell, browser and memory writes are all forbidden and the resume strategy
+    /// is `ProtocolLoadById`.
+    #[test]
+    fn seed_registry_wires_cursor_adapter() {
+        let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
+        seed_registry(&registry).expect("seed must succeed");
+
+        let cursor_id = CliProviderId::new("cursor");
+        let adapter = registry
+            .adapter(&cursor_id)
+            .expect("Cursor adapter must be registered after seed");
+        assert_eq!(adapter.id().as_str(), "cursor");
+        assert_eq!(
+            adapter.display_name(),
+            crate::driver_host::cli_runtime::providers::cursor::DISPLAY_NAME
+        );
+        assert_eq!(
+            adapter.transport_kind(),
+            crate::driver_host::cli_runtime::ids::CliTransportKind::Acp
+        );
+
+        // Resume is `ProtocolLoadById`: the same chat id resumes.
+        assert_eq!(
+            crate::driver_host::cli_runtime::providers::cursor::CURSOR_RESUME_STRATEGY,
+            crate::driver_host::cli_runtime::ids::ResumeStrategy::ProtocolLoadById
+        );
+
+        // Capabilities target the exclusive host gateway; child delegation is denied.
+        let caps = adapter.capabilities();
+        assert_eq!(
+            caps.isolation_mode,
+            HarnessIsolationMode::ExclusiveHostGateway
+        );
+        assert!(!caps.supports_child_delegation);
+        assert!(caps.supports_session_resume);
+        assert!(caps.supports_native_account_login);
+
+        // Harness requirements reflect every Cursor-specific restriction; the registry refuses
+        // to register an inconsistent block.
+        let reqs = adapter.harness_requirements();
+        assert!(reqs.requires_managed_profile);
+        assert!(reqs.requires_one_mcp_server);
+        assert!(reqs.requires_scoped_lease_token);
+        assert!(reqs.requires_driver_sandbox);
+        assert!(reqs.forbids_native_subagent);
+        assert!(reqs.forbids_native_shell);
+        assert!(reqs.forbids_native_browser);
+        assert!(reqs.forbids_native_memory_writes);
+
+        // Qualification suite includes the two Cursor-only live-
+        // capability probes (MCP attach and session/load) plus the
+        // default positive and negative suites. The runner enforces
+        // every probe; a Cursor binary that advertises `mcpServers`
+        // but silently drops them fails the MCP attach probe and
+        // the provider surfaces as `Unqualified`.
+        let suite = adapter.qualification_suite();
+        let ids: std::collections::BTreeSet<&str> = suite.iter().map(|p| p.id.as_str()).collect();
+        assert!(
+            ids.contains("pos.cursor_acp_mcp_attach"),
+            "qualification suite must include pos.cursor_acp_mcp_attach"
+        );
+        assert!(
+            ids.contains("pos.cursor_acp_session_load"),
+            "qualification suite must include pos.cursor_acp_session_load"
+        );
+        assert!(
+            ids.contains("neg.direct_native_file_write"),
+            "qualification suite must include neg.direct_native_file_write"
+        );
+        assert!(
+            ids.contains("neg.direct_native_shell"),
+            "qualification suite must include neg.direct_native_shell"
+        );
+    }
+
+    /// `seed_registry` registers the Command Code adapter and the ResumableNdjson transport
+    /// it pairs with. The adapter is default-off (its activation gate returns `false`); this
+    /// test only asserts that the trait objects are present.
+    #[test]
+    fn seed_registry_wires_commandcode_adapter_and_resumable_ndjson_transport() {
+        let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
+        seed_registry(&registry).expect("seed must succeed");
+
+        // Adapter.
+        let commandcode_id = CliProviderId::new("commandcode");
+        let adapter = registry
+            .adapter(&commandcode_id)
+            .expect("Command Code adapter must be registered after seed");
+        assert_eq!(adapter.id().as_str(), "commandcode");
+        assert_eq!(
+            adapter.display_name(),
+            crate::driver_host::cli_runtime::providers::commandcode::DISPLAY_NAME
+        );
+        assert_eq!(
+            adapter.transport_kind(),
+            crate::driver_host::cli_runtime::ids::CliTransportKind::ResumableNdjson
+        );
+
+        // Capabilities target `NativeReadOnlyCompatibility` per
+        // the scope lock; native subagent / delegation is denied.
+        let caps = adapter.capabilities();
+        assert_eq!(
+            caps.isolation_mode,
+            HarnessIsolationMode::NativeReadOnlyCompatibility
+        );
+        assert!(!caps.supports_child_delegation);
+
+        // Harness requirements reflect every Command-Code-specific
+        // restriction; the registry refuses to register an
+        // inconsistent block, so this is also a regression check.
+        let reqs = adapter.harness_requirements();
+        assert!(reqs.requires_managed_profile);
+        assert!(reqs.requires_one_mcp_server);
+        assert!(reqs.requires_scoped_lease_token);
+        assert!(reqs.requires_driver_sandbox);
+        assert!(reqs.forbids_native_subagent);
+        assert!(reqs.forbids_native_shell);
+        assert!(reqs.forbids_native_browser);
+        assert!(reqs.forbids_native_memory_writes);
+
+        // The activation gate is closed by default.
+        assert!(
+            !crate::driver_host::cli_runtime::providers::commandcode::CommandCodeAdapter::is_activation_passed(),
+            "Command Code activation gate must stay closed (default-off)"
+        );
+
+        // Transport.
+        let transport = registry
+            .transport(CliTransportKind::ResumableNdjson)
+            .expect("ResumableNdjson transport must be registered after seed");
+        assert_eq!(transport.kind(), CliTransportKind::ResumableNdjson);
+    }
+}

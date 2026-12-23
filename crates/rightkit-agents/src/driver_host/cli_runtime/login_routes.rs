@@ -494,3 +494,75 @@ fn truncate(text: &str, max: usize) -> String {
     out.push('\u{2026}');
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deny_list_catches_synthetic_secrets() {
+        for needle in [
+            concat!("echo sk", "-abcdefghijklmnopqrstuvwxyz"),
+            "export OPENAI_API_KEY=sk-abc",
+            "ANTHROPIC_API_KEY=sk-ant-123",
+            concat!("AK", "IAABCDEFGHIJKLMNOPQRST"),
+            concat!("gh", "p_abcdefghijklmnopqrstuvwxyz"),
+            "xai-abcdefghijklmnopqrst",
+        ] {
+            assert!(
+                find_credential_match(needle).is_some(),
+                "deny-list must catch {needle:?}"
+            );
+        }
+        for benign in [
+            "Welcome to claude-code",
+            "logged in as person@example.com",
+            "saved 3 files",
+        ] {
+            assert!(
+                find_credential_match(benign).is_none(),
+                "benign log must not trip the deny-list: {benign:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn redact_replaces_matched_substrings_with_redacted_marker() {
+        let input = concat!(
+            "header OPENAI_API_KEY=sk",
+            "-abcdefghijklmnopqrstuvwxyz tail"
+        );
+        let out = redact_credential_bytes(input).expect("must match");
+        assert!(
+            !out.contains("sk-abc"),
+            "the literal key body must not survive redaction: {out}"
+        );
+        assert!(out.contains("<redacted>"), "marker must be present: {out}");
+        assert!(
+            out.contains("header"),
+            "non-secret context must survive: {out}"
+        );
+    }
+
+    #[test]
+    fn vendor_login_argv_returns_registered_providers() {
+        // Claude has no login route: a person's own `claude` login stays the CLI's.
+        let provider = CliProviderId::new("claude");
+        assert!(vendor_login_argv(&provider).is_none());
+        let provider = CliProviderId::new("codex");
+        let (binary, argv) = vendor_login_argv(&provider).expect("codex registered");
+        assert_eq!(binary, "codex");
+        assert_eq!(argv, &["login"]);
+        let unknown = CliProviderId::new("nope");
+        assert!(vendor_login_argv(&unknown).is_none());
+    }
+
+    #[test]
+    fn truncate_handles_short_and_long_inputs() {
+        assert_eq!(truncate("short", 10), "short");
+        let long = "x".repeat(300);
+        let out = truncate(&long, 10);
+        assert!(out.ends_with('\u{2026}'));
+        assert!(out.chars().count() <= 11);
+    }
+}

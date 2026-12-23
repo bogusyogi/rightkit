@@ -1067,3 +1067,373 @@ fn llmlingua_asset_paths() -> Result<(std::path::PathBuf, std::path::PathBuf), S
     let tokenizer = llmlingua_tokenizer_path()?;
     Ok((model, tokenizer))
 }
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn budget_compression_keeps_critical_lines_exactly() {
+        let src = concat!(
+            "This ordinary prose has enough words to be shortened substantially.\n",
+            "Error: request_id=req_42 at /srv/app.rs:19 must not retry 503\n",
+            "See https://example.test/run/42 for details.\n",
+            "```rust\nlet stable_id = 9;\n```\n",
+            "More ordinary prose which should be compacted under a small budget.\n"
+        );
+        let result = compress_to_budget_with_options(src, 80, true);
+        assert!(result.budget_met, "result: {result:?}");
+        for critical in [
+            "Error: request_id=req_42 at /srv/app.rs:19 must not retry 503\n",
+            "See https://example.test/run/42 for details.\n",
+            "```rust\nlet stable_id = 9;\n```\n",
+        ] {
+            assert!(
+                result.text.contains(critical),
+                "missing {critical:?}: {}",
+                result.text
+            );
+        }
+
+        // A budget below the text's size, so the critical lines survive a real cut.
+        let tight = compress_to_budget_with_options(src, 30, true);
+        assert!(tight.budget_met, "result: {tight:?}");
+        assert!(
+            tight.output_tokens < tight.input_tokens,
+            "result: {tight:?}"
+        );
+        for critical in [
+            "Error: request_id=req_42 at /srv/app.rs:19 must not retry 503\n",
+            "See https://example.test/run/42 for details.\n",
+            "```rust\nlet stable_id = 9;\n```\n",
+        ] {
+            assert!(
+                tight.text.contains(critical),
+                "missing {critical:?}: {}",
+                tight.text
+            );
+        }
+    }
+
+    #[test]
+    fn budget_compression_reports_protected_overflow_without_dropping() {
+        let src = "Error: request_id=req_42 at /srv/app.rs:19 must not retry 503\n";
+        let result = compress_to_budget_with_options(src, 1, true);
+        assert!(!result.budget_met);
+        assert_eq!(result.text, src);
+        assert!(result.protected_tokens > result.budget_tokens);
+    }
+
+    #[test]
+    fn drop_manifest_marks_identifier_and_error_loss_high_risk() {
+        let manifest = drop_manifest(
+            "Error: request_id=req_42 failed at workerTask 503\n",
+            "summary\n",
+        );
+        assert_eq!(manifest.dropped_error_lines, 1);
+        assert!(manifest.dropped_identifiers >= 2, "{manifest:?}");
+        assert!(manifest.dropped_numeric_literals >= 1, "{manifest:?}");
+        assert_eq!(manifest.risk, "high");
+        assert!(drop_manifest_meta(&manifest).contains("risk=high"));
+    }
+}
+
+#[cfg(all(test, feature = "llmlingua-onnx"))]
+mod llmlingua_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn token_chunks_cover_long_inputs_without_truncation() {
+        let tokens: Vec<usize> = (0..1_025).collect();
+        let chunks: Vec<Vec<usize>> = token_chunks(&tokens).map(|chunk| chunk.to_vec()).collect();
+        assert_eq!(
+            chunks.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![512, 512, 1]
+        );
+        assert_eq!(chunks.into_iter().flatten().collect::<Vec<_>>(), tokens);
+    }
+
+    fn approx_eq(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn softmax_keep_prob_picks_higher_logit() {
+        // If keep-logit is much higher than drop-logit, keep-prob → 1.
+        let p = softmax_keep_prob_two_class(&[-10.0, 10.0]);
+        assert!(approx_eq(p, 1.0), "expected ~1.0, got {p}");
+        // Symmetric.
+        let p = softmax_keep_prob_two_class(&[10.0, -10.0]);
+        assert!(approx_eq(p, 0.0), "expected ~0.0, got {p}");
+        // Equal logits → 0.5.
+        let p = softmax_keep_prob_two_class(&[1.5, 1.5]);
+        assert!(approx_eq(p, 0.5), "expected 0.5, got {p}");
+    }
+
+    #[test]
+    fn softmax_keep_prob_numerically_stable_for_large_logits() {
+        // Without subtract-max, exp(1000) overflows. With it, both inputs share
+        // the same shift so the ratio is stable.
+        let p = softmax_keep_prob_two_class(&[1000.0, 1001.0]);
+        assert!(p > 0.0 && p < 1.0, "expected in (0,1), got {p}");
+        // The logit-difference is 1, so keep-prob = e^1 / (1 + e^1) ≈ 0.7311.
+        assert!(approx_eq(p, 0.731_058_6), "expected ~0.7311, got {p}");
+    }
+
+    #[test]
+    fn select_keep_indices_respects_rate() {
+        // 10 tokens, all with equal keep-prob (no force). rate=0.5 → keep 5.
+        let keep_prob = vec![0.5; 10];
+        let force_mask = vec![false; 10];
+        let kept = select_keep_indices(&keep_prob, &force_mask, 0.5);
+        assert_eq!(kept.len(), 5);
+    }
+
+    #[test]
+    fn select_keep_indices_force_overrides_topk() {
+        // 10 tokens, force-keep the lowest-3 by keep-prob. rate=0.5 → keep 5,
+        // but 3 of those slots are forced; top-K fills the remaining 2 from
+        // the non-forced set.
+        // Initial keep_prob is descending: index 0 = 1.0, index 9 = 0.1.
+        // Then we zero out indices 0..3 so the forced tokens have the LOWEST
+        // keep-prob — they would never be picked by top-K alone, but the
+        // force-mask keeps them anyway.
+        let mut keep_prob: Vec<f32> = (0..10).map(|i| 1.0 - i as f32 * 0.1).collect();
+        keep_prob[0] = 0.0;
+        keep_prob[1] = 0.0;
+        keep_prob[2] = 0.0;
+        let force_mask = vec![
+            true, true, true, false, false, false, false, false, false, false,
+        ];
+        let kept = select_keep_indices(&keep_prob, &force_mask, 0.5);
+        assert!(kept.contains(&0), "forced token 0 must be kept");
+        assert!(kept.contains(&1), "forced token 1 must be kept");
+        assert!(kept.contains(&2), "forced token 2 must be kept");
+        assert_eq!(kept.len(), 5, "rate=0.5 → 5 kept, got {kept:?}");
+        // The 2 non-forced slots go to the highest remaining keep-prob tokens
+        // (indexes 3 and 4 with probs 0.7 and 0.6).
+        assert!(
+            kept.contains(&3) && kept.contains(&4),
+            "expected top-prob tokens 3 and 4 in {kept:?}"
+        );
+    }
+
+    #[test]
+    fn select_keep_indices_force_exceeds_budget_shrinks_topk() {
+        // 5 tokens, all forced. rate=0.5 → budget 3, but 5 forced → topk=0,
+        // all 5 forced are kept (over budget, accepted for simplicity).
+        let keep_prob = vec![0.1; 5];
+        let force_mask = vec![true; 5];
+        let kept = select_keep_indices(&keep_prob, &force_mask, 0.5);
+        assert_eq!(kept.len(), 5);
+    }
+
+    #[test]
+    fn select_keep_indices_rate_zero_keeps_only_force() {
+        // rate=0 → budget is clamped to 1; with no force, top-K picks 1 token.
+        // With force, force wins.
+        let keep_prob = vec![0.5; 5];
+        let force_mask = vec![false, true, false, false, false];
+        let kept = select_keep_indices(&keep_prob, &force_mask, 0.0);
+        assert_eq!(kept, [1].into_iter().collect());
+    }
+
+    #[test]
+    fn select_keep_indices_empty_input() {
+        let kept = select_keep_indices(&[], &[], 0.5);
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn resolve_asset_paths_default_dir_under_manifest() {
+        // No env vars → both assets resolve to manifest/assets/llmlingua/{name}.
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let (model, tok, default_dir) = resolve_asset_paths(&manifest, None, None);
+        assert_eq!(default_dir, manifest.join("assets").join("llmlingua"));
+        assert_eq!(model, default_dir.join("model.onnx"));
+        assert_eq!(tok, default_dir.join("tokenizer.json"));
+        // The default dir is built with PathBuf::join → native separators.
+        // The string round-trips identically regardless of platform.
+        let manifest_str = manifest.to_str().expect("manifest is valid UTF-8");
+        let default_str = default_dir.to_str().expect("default_dir is valid UTF-8");
+        assert!(
+            default_str.contains(manifest_str),
+            "default dir {default_str} should be under manifest {manifest_str}"
+        );
+    }
+
+    #[test]
+    fn missing_model_error_mentions_default_dir_and_readme_pointer() {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let (model, _, expected_default) = resolve_asset_paths(&manifest, None, None);
+        if model.is_file() {
+            stderr_line!("local model asset present, the missing-model branch cannot be reached");
+            return;
+        }
+        match llmlingua_asset_paths() {
+            Err(msg) => {
+                assert!(
+                    msg.contains(expected_default.to_str().unwrap()),
+                    "error should mention default dir; got: {msg}"
+                );
+                assert!(
+                    msg.contains("README.md"),
+                    "error should point at README.md; got: {msg}"
+                );
+            }
+            Ok((m, _)) => panic!("expected Err without a model; got {}", m.display()),
+        }
+    }
+
+    #[test]
+    #[ignore = "P2 release gate; run explicitly with --ignored after binding tokenizer assets"]
+    fn tokenizer_release_gate_requires_asset_and_measures_real_counts() {
+        let count = tokenizer_token_count("Hello, world.")
+            .expect("P2 release gate requires a readable LLMLingua tokenizer asset");
+        assert!(count > 0, "expected tokenizer count for non-empty fixture");
+
+        let tok_path = llmlingua_tokenizer_path().expect("tokenizer path resolves");
+        let tok = tokenizers::Tokenizer::from_file(&tok_path).expect("tokenizer loads");
+        // Round-trip a tiny input — exercises encode + decode without running
+        // the model. Catches path-resolution and tokenizer-config regressions.
+        let enc = tok.encode("Hello, world.", false).expect("encode ok");
+        assert_eq!(
+            count,
+            enc.get_ids().len(),
+            "public count must be tokenizer-derived"
+        );
+        assert!(!enc.get_ids().is_empty(), "expected non-empty ids");
+        let decoded = tok.decode(enc.get_ids(), true).expect("decode ok");
+        assert!(!decoded.is_empty(), "expected non-empty decode");
+    }
+
+    const THRESHOLD: f64 = 0.90;
+
+    fn word_set(s: &str) -> HashSet<String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|p| !p.is_empty())
+            .map(|p| p.to_lowercase())
+            .collect()
+    }
+
+    fn jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
+        if a.is_empty() && b.is_empty() {
+            return 1.0;
+        }
+        let inter = a.intersection(b).count() as f64;
+        let union = a.union(b).count() as f64;
+        if union == 0.0 {
+            1.0
+        } else {
+            inter / union
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the LLMLingua model.onnx and tokenizer.json; run explicitly with --ignored where they are"]
+    fn compress_matches_python_jaccard() {
+        if let Err(missing) = llmlingua_asset_paths() {
+            panic!("this test needs the LLMLingua model and tokenizer: {missing}");
+        }
+
+        // The 5 fixtures are embedded to keep the test self-contained —
+        // no filesystem dependency at test time (other than the model + tokenizer
+        // assets, which we already verified are present above).
+        const FIXTURES: &[(&str, &str)] = &[
+            (
+                "01_meeting.txt",
+                include_str!("../../data/spike-fixtures/01_meeting.txt"),
+            ),
+            (
+                "02_readme.txt",
+                include_str!("../../data/spike-fixtures/02_readme.txt"),
+            ),
+            (
+                "03_incident.txt",
+                include_str!("../../data/spike-fixtures/03_incident.txt"),
+            ),
+            (
+                "04_doc.txt",
+                include_str!("../../data/spike-fixtures/04_doc.txt"),
+            ),
+            (
+                "05_plan.txt",
+                include_str!("../../data/spike-fixtures/05_plan.txt"),
+            ),
+        ];
+
+        let golden_str = include_str!("../../tests/llmlingua_golden.json");
+        let golden: serde_json::Value =
+            serde_json::from_str(golden_str).expect("golden JSON parses");
+
+        let rate = 0.5_f32;
+        let mut min_score = f64::INFINITY;
+        let mut mean_sum = 0.0_f64;
+        let mut n_tested = 0_usize;
+
+        for (name, text) in FIXTURES {
+            let rust_out = compress(text, rate);
+            let py_compressed = golden[name]["compressed"]
+                .as_str()
+                .unwrap_or_else(|| panic!("missing golden entry for {name}"));
+
+            let rust_words = word_set(&rust_out);
+            let py_words = word_set(py_compressed);
+            let score = jaccard(&rust_words, &py_words);
+            min_score = min_score.min(score);
+            mean_sum += score;
+            n_tested += 1;
+
+            assert!(
+                score >= THRESHOLD,
+                "fixture {name}: word-Jaccard {score:.4} < threshold {THRESHOLD}\n\
+                 rust out: {rust_out:?}\n\
+                 py out:    {py_compressed:?}",
+            );
+        }
+        let mean = mean_sum / n_tested as f64;
+        stderr_line!(
+            "compress_matches_python_jaccard: min={min_score:.4} mean={mean:.4} threshold={THRESHOLD} (n={n_tested})"
+        );
+    }
+}
+
+#[cfg(test)]
+mod token_counter_tests {
+    use super::*;
+
+    #[test]
+    fn default_counter_is_the_word_count() {
+        assert_eq!(estimate_tokens("  one  two\nthree "), 3);
+        assert_eq!(truncate_with("one two three", 2, word_count), "one two");
+        assert_eq!(truncate_with("one two ", 2, word_count), "one two ");
+    }
+
+    #[test]
+    fn text_within_budget_is_returned_unchanged() {
+        let text = "alpha beta\n\ngamma\n";
+        let result = compress_to_budget_with_options(text, 3, true);
+        assert_eq!(result.text, text);
+        assert!(result.budget_met);
+    }
+
+    #[test]
+    fn a_trimmed_line_keeps_its_line_break() {
+        let text = "one two three four five six seven eight nine ten\nplain\n";
+        let result = compress_to_budget_with_options(text, 6, true);
+        assert!(result.budget_met);
+        assert!(result.text.contains('\n'));
+    }
+
+    #[test]
+    fn truncation_follows_the_counter_it_is_given() {
+        let chars = |text: &str| text.len();
+        assert_eq!(truncate_with("one two three", 8, chars), "one two");
+        assert_eq!(truncate_with("one two three", 2, chars), "");
+    }
+}
+
+#[cfg(test)]
+#[path = "compress/tests.rs"]
+mod tests;

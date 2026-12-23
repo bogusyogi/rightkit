@@ -46,6 +46,17 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The number of `#` of the raw string that starts at `i`, if one does.
+fn raw_string_hashes(b: &[char], i: usize) -> Option<usize> {
+    let ident = |at: usize| b[at].is_alphanumeric() || b[at] == '_';
+    let start = if i > 0 && b[i - 1] == 'b' { i - 1 } else { i };
+    if b[i] != 'r' || (start > 0 && ident(start - 1)) {
+        return None;
+    }
+    let hashes = b[i + 1..].iter().take_while(|c| **c == '#').count();
+    (b.get(i + 1 + hashes) == Some(&'"')).then_some(hashes)
+}
+
 /// Blank out comments, string and char literals (keeping length/newlines) so
 /// brace matching and token search only see code.
 fn strip_non_code(src: &str) -> String {
@@ -67,6 +78,21 @@ fn strip_non_code(src: &str) -> String {
             }
             out.push_str("  ");
             i += 2;
+        } else if let Some(hashes) = raw_string_hashes(&b, i) {
+            // r"\", r#"..."#: no escapes, so a backslash does not hide the closing quote.
+            let body = i + 1 + hashes + 1;
+            let mut end = body;
+            while end < b.len()
+                && !(b[end] == '"'
+                    && b[end + 1..].iter().take_while(|h| **h == '#').count() >= hashes)
+            {
+                end += 1;
+            }
+            end = (end + 1 + hashes).min(b.len());
+            for ch in &b[i..end] {
+                out.push(if *ch == '\n' { '\n' } else { ' ' });
+            }
+            i = end;
         } else if c == '"' {
             out.push('"');
             i += 1;
@@ -286,6 +312,23 @@ fn every_registered_command_is_seen_by_the_scanner() {
         missing.is_empty(),
         "registered commands the scanner did not find (new attribute shape?): {missing:?}"
     );
+}
+
+/// A raw string ending in a backslash hid every command after it (five in compose_assets.rs).
+#[test]
+fn a_raw_string_ending_in_a_backslash_hides_no_command() {
+    let sample = r##"
+fn slashes(raw: &str) -> String {
+    raw.replace('/', r"\").replace(r#"\"#, br"\{")
+}
+#[tauri::command]
+pub async fn after() -> bool {
+    verify_user("x")
+}
+"##;
+    let commands = commands_in(sample);
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert!(offender(&commands[0]).is_some());
 }
 
 /// The guard must not pass because the scanner stopped seeing anything.

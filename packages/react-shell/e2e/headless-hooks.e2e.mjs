@@ -122,7 +122,7 @@ describe("platform-ui headless hooks in real headless Chrome", { timeout: 60_000
       assert.equal(lines.some((l) => l.startsWith("doc-escape")), false);
     });
 
-    it("captureOpener render (default) vs effect, when React's own autoFocus already moved focus at commit", async () => {
+    it("focus returns to the opener with captureOpener render (default) and effect, also when React's own autoFocus moved focus at commit", async () => {
       await openModal("raf=1");
       await page.press("Escape");
       await page.waitFor("!document.querySelector('[role=dialog]')");
@@ -130,8 +130,8 @@ describe("platform-ui headless hooks in real headless Chrome", { timeout: 60_000
       await openModal("raf=1&capture=effect");
       await page.press("Escape");
       await page.waitFor("!document.querySelector('[role=dialog]')");
-      await page.frames(); // the restore, if any, is a microtask after the unmount
-      assert.notEqual(await activeId(), "opener"); // the opener captured was the dialog's own input, now gone
+      // By then focus is in the dialog, so no opener is captured: the focus history knows the button (#1154).
+      await eventually(async () => assert.equal(await activeId(), "opener"));
     });
 
     it("outside press modes: mousedown closes at once; click needs press and release outside; click-target closes after a drag from inside", async () => {

@@ -787,13 +787,30 @@ mod tests {
         let conn = test_conn();
         upsert_account(&conn, "a@x.com").unwrap();
         apply_messages(&conn, "a@x.com", &[msg("t1", &["INBOX"], false, 10)]).unwrap();
-        for q in ["appeal/review", "c^d", "(foo)", "- minus", "/", "***"] {
+        for q in [
+            "appeal/review",
+            "10:30",
+            "Re:invoice",
+            "c^d",
+            "(foo)",
+            "- minus",
+            "/",
+            "***",
+        ] {
             assert!(
                 crate::db::search_threads_scoped(&conn, q, None, None, None).is_ok(),
                 "query {q:?} must not fail FTS5"
             );
         }
-        // A word with a colon is an operator: an unknown one is refused by name, before any SQL (74dbaea6d).
+        let mut reply = msg("t2", &["INBOX"], false, 20);
+        reply.subject = "Re: invoice at 10:30".into();
+        apply_messages(&conn, "a@x.com", &[reply]).unwrap();
+        for q in ["10:30", "Re:invoice", "Re:\"invoice at\""] {
+            let found = crate::db::search_threads_scoped(&conn, q, None, None, None).unwrap();
+            let threads: Vec<_> = found.iter().map(|row| row.thread_id.as_str()).collect();
+            assert_eq!(threads, ["t2"], "{q}");
+        }
+        // Any other word with a colon is an operator: an unknown one is refused by name, before any SQL (74dbaea6d).
         let refused = crate::db::search_threads_scoped(&conn, "a:b", None, None, None)
             .err()
             .expect("an unknown operator is refused");

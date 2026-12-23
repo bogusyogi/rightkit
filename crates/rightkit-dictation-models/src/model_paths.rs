@@ -395,3 +395,43 @@ pub fn whisper_coreml_fallback_dir() -> PathBuf {
 fn stage_exists(dir: &Path, stem: &str) -> bool {
     dir.join(format!("{stem}.mlmodelc")).is_dir()
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn parakeet_readiness_requires_compiled_stages() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("AudioEncoder.mlpackage")).unwrap();
+        assert!(!super::stage_exists(tmp.path(), "AudioEncoder"));
+        std::fs::create_dir(tmp.path().join("AudioEncoder.mlmodelc")).unwrap();
+        assert!(super::stage_exists(tmp.path(), "AudioEncoder"));
+    }
+    use super::kws_ready;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn model_paths_kws_requires_exact_runtime_files() {
+        let root = std::env::temp_dir().join(format!(
+            "rightkit-kws-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock before epoch")
+                .as_nanos(),
+        ));
+        fs::create_dir_all(&root).expect("create KWS fixture");
+        for file in [
+            "encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx",
+            "decoder-epoch-13-avg-2-chunk-16-left-64.onnx",
+            "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx",
+            "tokens.txt",
+        ] {
+            fs::write(root.join(file), b"fixture").expect("write KWS fixture");
+        }
+        assert!(!kws_ready(&root));
+        fs::write(root.join("keywords.txt"), b"fixture").expect("write keyword fixture");
+        assert!(kws_ready(&root));
+        fs::remove_dir_all(root).expect("remove KWS fixture");
+    }
+}

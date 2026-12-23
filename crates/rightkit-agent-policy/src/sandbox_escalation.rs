@@ -259,3 +259,174 @@ pub fn sandbox_denial_prompt(
         grantable: !protected_secret,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_denial_escalates_strict_to_workspace_write() {
+        let outcome = evaluate_escalation(
+            SandboxTier::Strict,
+            "network",
+            TrustGateState::Trusted,
+            SandboxTier::Disabled,
+        );
+        assert!(outcome.escalated);
+        assert_eq!(outcome.tier, SandboxTier::WorkspaceWrite);
+    }
+
+    #[test]
+    fn process_spawn_denial_escalates_strict_to_workspace_write() {
+        let outcome = evaluate_escalation(
+            SandboxTier::Strict,
+            "process-spawn",
+            TrustGateState::Trusted,
+            SandboxTier::Disabled,
+        );
+        assert!(outcome.escalated);
+        assert_eq!(outcome.tier, SandboxTier::WorkspaceWrite);
+    }
+
+    #[test]
+    fn filesystem_denial_escalates_workspace_write_to_disabled() {
+        let outcome = evaluate_escalation(
+            SandboxTier::WorkspaceWrite,
+            "filesystem",
+            TrustGateState::Trusted,
+            SandboxTier::Disabled,
+        );
+        assert!(outcome.escalated);
+        assert_eq!(outcome.tier, SandboxTier::Disabled);
+    }
+
+    #[test]
+    fn other_category_never_escalates() {
+        let outcome = evaluate_escalation(
+            SandboxTier::Strict,
+            "other",
+            TrustGateState::Trusted,
+            SandboxTier::Disabled,
+        );
+        assert!(!outcome.escalated);
+        assert_eq!(outcome.tier, SandboxTier::Strict);
+        assert_eq!(outcome.rule_id, "sandbox-escalation:category-insufficient");
+    }
+
+    #[test]
+    fn unrecognized_label_never_escalates() {
+        let outcome = evaluate_escalation(
+            SandboxTier::Strict,
+            "unrecognized",
+            TrustGateState::Trusted,
+            SandboxTier::Disabled,
+        );
+        assert!(!outcome.escalated);
+        assert_eq!(outcome.rule_id, "sandbox-escalation:unrecognized-denial");
+    }
+
+    #[test]
+    fn unparseable_label_never_escalates() {
+        let outcome = evaluate_escalation(
+            SandboxTier::Strict,
+            "garbage-not-a-category",
+            TrustGateState::Trusted,
+            SandboxTier::Disabled,
+        );
+        assert!(!outcome.escalated);
+        assert_eq!(outcome.rule_id, "sandbox-escalation:unrecognized-denial");
+    }
+
+    #[test]
+    fn already_at_floor_never_escalates_further() {
+        let outcome = evaluate_escalation(
+            SandboxTier::Disabled,
+            "filesystem",
+            TrustGateState::Trusted,
+            SandboxTier::Disabled,
+        );
+        assert!(!outcome.escalated);
+        assert_eq!(outcome.tier, SandboxTier::Disabled);
+        assert_eq!(outcome.rule_id, "sandbox-escalation:already-at-floor");
+    }
+
+    #[test]
+    fn untrusted_workspace_never_escalates() {
+        for trust in [
+            TrustGateState::Unknown,
+            TrustGateState::Denied,
+            TrustGateState::Revoked,
+        ] {
+            let outcome =
+                evaluate_escalation(SandboxTier::Strict, "network", trust, SandboxTier::Disabled);
+            assert!(
+                !outcome.escalated,
+                "trust {trust:?} must not permit escalation"
+            );
+            assert_eq!(outcome.rule_id, "sandbox-escalation:blocked-by-trust-gate");
+        }
+    }
+
+    #[test]
+    fn ceiling_caps_escalation_even_when_trusted() {
+        // Trusted, but the workspace trust gate's ceiling caps at
+        // WorkspaceWrite: escalating a filesystem denial past that (to
+        // Disabled) must be refused even though the category and trust
+        // state would otherwise allow it.
+        let outcome = evaluate_escalation(
+            SandboxTier::WorkspaceWrite,
+            "filesystem",
+            TrustGateState::Trusted,
+            SandboxTier::WorkspaceWrite,
+        );
+        assert!(!outcome.escalated);
+        assert_eq!(outcome.tier, SandboxTier::WorkspaceWrite);
+        assert_eq!(outcome.rule_id, "sandbox-escalation:capped-by-ceiling");
+    }
+
+    #[test]
+    fn ceiling_permits_escalation_up_to_and_including_itself() {
+        let outcome = evaluate_escalation(
+            SandboxTier::Strict,
+            "network",
+            TrustGateState::Trusted,
+            SandboxTier::WorkspaceWrite,
+        );
+        assert!(outcome.escalated);
+        assert_eq!(outcome.tier, SandboxTier::WorkspaceWrite);
+    }
+
+    #[test]
+    fn every_step_yields_a_distinct_attributable_rule_id() {
+        use SandboxTier::{Disabled, Strict, WorkspaceWrite};
+        use TrustGateState::{Trusted, Unknown};
+        let ids: Vec<String> = [
+            (Strict, "network", Trusted, Disabled),
+            (Strict, "process-spawn", Trusted, Disabled),
+            (WorkspaceWrite, "filesystem", Trusted, Disabled),
+            (Strict, "unrecognized", Trusted, Disabled),
+            (Strict, "network", Unknown, Disabled),
+            (Disabled, "network", Trusted, Disabled),
+            (Strict, "other", Trusted, Disabled),
+            (Strict, "network", Trusted, Strict),
+        ]
+        .into_iter()
+        .map(|(tier, label, trust, ceiling)| {
+            evaluate_escalation(tier, label, trust, ceiling).rule_id
+        })
+        .collect();
+        assert_eq!(
+            ids,
+            [
+                "sandbox-escalation:network->landlock",
+                "sandbox-escalation:process-spawn->landlock",
+                "sandbox-escalation:filesystem->none",
+                "sandbox-escalation:unrecognized-denial",
+                "sandbox-escalation:blocked-by-trust-gate",
+                "sandbox-escalation:already-at-floor",
+                "sandbox-escalation:category-insufficient",
+                "sandbox-escalation:capped-by-ceiling",
+            ]
+        );
+    }
+}

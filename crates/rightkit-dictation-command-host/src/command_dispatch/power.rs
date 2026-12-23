@@ -186,3 +186,6 @@ fn cancel_pending_shutdown() -> DispatchResult {
 pub(super) fn destructive_power_enabled() -> bool {
     false
 }
+
+#[cfg(test)]
+mod tests;

@@ -78,3 +78,6 @@ pub use trust::{
     TrustEnvelope, DEFAULT_UNTRUSTED_CONTEXT_TAG,
 };
 pub use wire::{set_wire_shape, wire_shape, WireShape};
+
+#[cfg(test)]
+mod lib_tests;

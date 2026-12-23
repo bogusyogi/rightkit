@@ -146,3 +146,55 @@ impl RendererEvents {
         .map_err(|error| format!("schedule_failed={error}"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn native_drag_drop_payload_preserves_tauri_shape_for_all_variants() {
+        fn payload(event: tauri::DragDropEvent) -> serde_json::Value {
+            serde_json::to_value(
+                native_drag_drop_payload(&event).expect("known Tauri drag-drop event"),
+            )
+            .expect("serializable native drag-drop payload")
+        }
+
+        assert_eq!(
+            payload(tauri::DragDropEvent::Enter {
+                paths: vec![PathBuf::from(r"C:\Audio\voice.m4a")],
+                position: tauri::PhysicalPosition::new(12.5, 24.0),
+            }),
+            serde_json::json!({
+                "type": "enter",
+                "paths": [r"C:\Audio\voice.m4a"],
+                "position": { "x": 12.5, "y": 24.0 },
+            })
+        );
+        assert_eq!(
+            payload(tauri::DragDropEvent::Over {
+                position: tauri::PhysicalPosition::new(30.0, 40.5),
+            }),
+            serde_json::json!({
+                "type": "over",
+                "position": { "x": 30.0, "y": 40.5 },
+            })
+        );
+        assert_eq!(
+            payload(tauri::DragDropEvent::Drop {
+                paths: vec![PathBuf::from("clip.wav"), PathBuf::from("movie.mov")],
+                position: tauri::PhysicalPosition::new(50.0, 60.0),
+            }),
+            serde_json::json!({
+                "type": "drop",
+                "paths": ["clip.wav", "movie.mov"],
+                "position": { "x": 50.0, "y": 60.0 },
+            })
+        );
+        assert_eq!(
+            payload(tauri::DragDropEvent::Leave),
+            serde_json::json!({ "type": "leave" })
+        );
+    }
+}

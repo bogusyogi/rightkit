@@ -733,7 +733,8 @@ fn write_log_tail(dir: &Path, files: &[PathBuf], max: u64, secrets: &[String]) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hook::{set_recording_enabled, tests::SERIAL};
+    use crate::hook::set_recording_enabled;
+    use crate::test_support::SERIAL;
     use std::sync::atomic::AtomicUsize;
 
     const THRESHOLD: Duration = Duration::from_millis(500);

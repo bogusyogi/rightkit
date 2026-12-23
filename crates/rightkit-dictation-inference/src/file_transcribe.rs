@@ -234,3 +234,51 @@ fn resolve_ffmpeg(
         app_name()
     ))
 }
+
+#[cfg(test)]
+mod resolver_tests {
+    use super::*;
+
+    #[test]
+    fn denied_reads_become_typed_permission_errors() {
+        let usb = Path::new("/Volumes/D/talking.mp4");
+        for stderr in [
+            "/Volumes/D/talking.mp4: Operation not permitted",
+            "x: Permission denied",
+        ] {
+            let message = ffmpeg_read_error(usb, stderr);
+            assert!(message.starts_with("E_PERMISSION: "), "{message}");
+            assert!(message.contains("/Volumes/D/talking.mp4"), "{message}");
+        }
+        if cfg!(target_os = "macos") {
+            assert!(permission_error(usb).contains("Removable Volumes"));
+            assert!(permission_error(Path::new("/Users/a/x.mp4")).contains("Full Disk Access"));
+        }
+        assert!(is_permission_denied(&std::io::Error::from_raw_os_error(1)));
+        assert!(is_permission_denied(&std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied
+        )));
+        assert!(!is_permission_denied(&std::io::Error::from(
+            std::io::ErrorKind::NotFound
+        )));
+        assert!(ffmpeg_read_error(usb, "Invalid data found")
+            .starts_with("ffmpeg could not read this file: "));
+    }
+
+    #[test]
+    fn preflight_reads_readable_files_and_types_missing_ones() {
+        let path = std::env::temp_dir().join(format!("hr_preflight_{}.bin", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        assert_eq!(preflight_read(&path), Ok(()));
+        std::fs::remove_file(&path).unwrap();
+        assert!(preflight_read(&path)
+            .unwrap_err()
+            .starts_with("file not found: "));
+    }
+
+    #[test]
+    fn release_resolution_never_falls_back_to_path() {
+        assert!(resolve_ffmpeg(None, None).is_err());
+        assert!(resolve_ffmpeg(None, Some(std::ffi::OsStr::new("ffmpeg.exe"))).is_err());
+    }
+}

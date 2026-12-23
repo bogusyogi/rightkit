@@ -224,3 +224,120 @@ impl BackgroundSyncCoordinator {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A repository whose `origin` is not on github.com. The fetch is refused
+    /// before any connection is opened.
+    fn make_foreign_origin_fixture() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("clone");
+        let repo = git2::Repository::init(&path).expect("init");
+        repo.remote("origin", "https://example.invalid/owner/repo.git")
+            .expect("remote");
+        (dir, path)
+    }
+
+    #[test]
+    fn empty_target_list_produces_empty_results() {
+        let coordinator = BackgroundSyncCoordinator::new(
+            Vec::new(),
+            Duration::from_secs(5),
+            SyncCancelToken::new(),
+        );
+        assert!(coordinator.run().is_empty());
+    }
+
+    #[test]
+    fn pre_cancelled_token_skips_every_target_without_attempting_a_fetch() {
+        let target = SyncTarget {
+            workspace_root: PathBuf::from("/does/not/exist"),
+            remote: None,
+            token: None,
+        };
+        let cancel = SyncCancelToken::new();
+        cancel.cancel();
+        let coordinator = BackgroundSyncCoordinator::new(
+            vec![target.clone(), target],
+            Duration::from_secs(5),
+            cancel,
+        );
+        let results = coordinator.run();
+        assert_eq!(results.len(), 2);
+        for result in results {
+            assert_eq!(result.outcome, SyncOutcome::Cancelled);
+        }
+    }
+
+    #[test]
+    fn zero_deadline_times_out_before_any_fetch_starts() {
+        let target = SyncTarget {
+            workspace_root: PathBuf::from("/does/not/exist"),
+            remote: None,
+            token: None,
+        };
+        let coordinator =
+            BackgroundSyncCoordinator::new(vec![target], Duration::ZERO, SyncCancelToken::new());
+        let results = coordinator.run();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].outcome, SyncOutcome::TimedOut);
+    }
+
+    #[test]
+    fn missing_workspace_reports_a_failed_outcome_not_a_panic() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = SyncTarget {
+            workspace_root: dir.path().join("not-a-repo"),
+            remote: None,
+            token: None,
+        };
+        let coordinator = BackgroundSyncCoordinator::new(
+            vec![target],
+            Duration::from_secs(5),
+            SyncCancelToken::new(),
+        );
+        let results = coordinator.run();
+        assert_eq!(results.len(), 1);
+        match &results[0].outcome {
+            SyncOutcome::Failed(message) => assert!(!message.is_empty()),
+            other => panic!("expected Failed outcome, got {other:?}"),
+        }
+    }
+
+    /// `crate::git` fetches from HTTPS `github.com` remotes only; the sweep must
+    /// surface that refusal as `Failed` with the message, never as `Completed`.
+    #[test]
+    fn non_github_origin_is_refused_and_reported_as_failed() {
+        let (_dir, clone_path) = make_foreign_origin_fixture();
+        let target = SyncTarget {
+            workspace_root: clone_path,
+            remote: Some("origin".to_string()),
+            token: None,
+        };
+        let coordinator = BackgroundSyncCoordinator::new(
+            vec![target],
+            Duration::from_secs(30),
+            SyncCancelToken::new(),
+        );
+        let results = coordinator.run();
+        assert_eq!(results.len(), 1);
+        match &results[0].outcome {
+            SyncOutcome::Failed(message) => assert!(
+                message.contains("github.com"),
+                "expected the github.com-only refusal, got: {message}"
+            ),
+            other => panic!("expected Failed outcome, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cancel_token_clones_share_state() {
+        let token = SyncCancelToken::new();
+        let clone = token.clone();
+        assert!(!clone.is_cancelled());
+        token.cancel();
+        assert!(clone.is_cancelled());
+    }
+}

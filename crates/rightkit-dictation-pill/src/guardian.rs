@@ -402,4 +402,82 @@ mod tests {
         assert!(!c.take_due(t0 + Duration::from_millis(149)).any());
         assert!(c.take_due(t0 + GEOMETRY).evaluate);
     }
+
+    #[test]
+    fn a_scheduled_deadline_wins_over_the_degraded_cadence() {
+        let now = Instant::now();
+        let ahead = Duration::from_millis(40);
+        assert_eq!(next_wait(Some(now + ahead), now, true, &T), Some(ahead));
+        assert_eq!(
+            next_wait(Some(now), now + Duration::from_millis(5), false, &T),
+            Some(Duration::ZERO)
+        );
+    }
+
+    #[test]
+    fn burst_of_focus_events_yields_one_evaluation() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut c = Coalescer::new(T);
+        c.note(GuardianEvent::ForegroundChanged, t0);
+        c.note(GuardianEvent::GeometryChanged, t0 + ms(5));
+        c.note(GuardianEvent::WindowStateChanged, t0 + ms(10));
+
+        assert_eq!(c.take_due(t0 + ms(30)), Due::default());
+        assert_eq!(
+            c.take_due(t0 + ms(45)),
+            Due {
+                evaluate: true,
+                invariant: true
+            }
+        );
+        // The burst is consumed: nothing more fires until the settle pass.
+        assert_eq!(c.take_due(t0 + ms(60)), Due::default());
+    }
+
+    #[test]
+    fn focus_event_promotes_a_pending_geometry_deadline() {
+        let t0 = Instant::now();
+        let later = t0 + Duration::from_millis(10);
+        let mut c = Coalescer::new(T);
+        c.note(GuardianEvent::GeometryChanged, t0);
+        c.note(GuardianEvent::SpaceChanged, later);
+        assert_eq!(c.next_deadline(), Some(later + FOCUS));
+        assert_eq!(
+            c.take_due(later + FOCUS),
+            Due {
+                evaluate: true,
+                invariant: true
+            }
+        );
+    }
+
+    #[test]
+    fn one_settle_pass_follows_the_last_focus_event() {
+        let t0 = Instant::now();
+        let second = t0 + Duration::from_millis(100);
+        let pass = Due {
+            evaluate: true,
+            invariant: true,
+        };
+        let mut c = Coalescer::new(T);
+        c.note(GuardianEvent::ForegroundChanged, t0);
+        assert!(c.take_due(t0 + FOCUS).evaluate);
+        // A second focus event refreshes the settle pass rather than adding one.
+        c.note(GuardianEvent::ForegroundChanged, second);
+        assert_eq!(c.take_due(second + FOCUS), pass);
+        assert_eq!(c.take_due(t0 + SETTLE), Due::default());
+        assert_eq!(c.take_due(second + SETTLE), pass);
+        // Exactly one settle pass: the coalescer is idle again, so no timer remains.
+        assert!(c.is_idle());
+        assert_eq!(c.next_deadline(), None);
+        assert_eq!(c.take_due(t0 + Duration::from_secs(60)), Due::default());
+    }
+
+    #[test]
+    fn stop_event_never_schedules_work() {
+        let mut c = Coalescer::new(T);
+        c.note(GuardianEvent::Stop, Instant::now());
+        assert!(c.is_idle());
+    }
 }

@@ -2333,15 +2333,6 @@ mod testing {
             "durations": {"min_duration_s": 3, "max_duration_s": 15, "default_duration_s": 5}
         })
     }
-
-    /// A leaked catalogue of `models` for adapter tests; panics when any entry is invalid.
-    pub fn catalogue(models: Vec<Value>) -> &'static Catalogue {
-        let dir = std::env::temp_dir().join("rightkit-catalogue-none");
-        let doc = json!({"schema_version": 1, "models": models}).to_string();
-        let c = Catalogue::load(&doc, &dir.join("models.json"), &|_, _| false);
-        assert!(c.errors.is_empty(), "{:?}", c.errors);
-        Box::leak(Box::new(c))
-    }
 }
 
 #[cfg(test)]

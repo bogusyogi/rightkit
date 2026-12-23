@@ -15,6 +15,7 @@ use rightkit_workflow::{
     BundleRef, CancelToken, Capability, Controller, ControllerLink, DriverError, EnrolmentRequest,
     ExecContext, IdempotencyKey, ManualClock, Observation, ObservePolicy, Phase, ReconnectState,
     RemoteDriver, Run, StepDriver, StepRef, StepSpec, TransportError, WorkerEndpoint,
+    WorkerTransport,
 };
 use serde_json::json;
 

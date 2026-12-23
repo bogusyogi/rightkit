@@ -19,6 +19,16 @@ test("a PEM private key is its header followed by key data; the header alone is 
   assert.equal(PEM_PRIVATE_KEY.test(`${header()}\nMIIE\n`), false);
 });
 
+test("a key behind a blank line or armor headers is found; armor with no body is not", () => {
+  const armor = (kind, ...lines) => [["-----BEGIN ", kind, "PRIVATE KEY", kind === "PGP " ? " BLOCK" : "", "-----"].join(""), ...lines].join("\n");
+  const data = "A".repeat(64);
+  const encrypted = armor("RSA ", "Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0123456789ABCDEF", "", data);
+  for (const text of [armor("PGP ", "", data), armor("PGP ", "Version: made-up 1.0", "", data), encrypted]) {
+    for (const form of [text, text.replaceAll("\n", "\r\n"), JSON.stringify(text)]) assert.ok(PEM_PRIVATE_KEY.test(form), form);
+  }
+  for (const text of [armor("PGP ", "", "-----END"), armor("RSA ", "Proc-Type: 4,ENCRYPTED", ""), armor("", "", "paste the key here")]) assert.equal(PEM_PRIVATE_KEY.test(text), false, text);
+});
+
 test("the crate scan flags a file holding a key and passes one that only names the markers", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-pem-scan-"));
   try {

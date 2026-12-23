@@ -9,10 +9,12 @@
 //! `<root>/.<id>.previous-aside` for a replaced entry.
 
 use rightkit_models::http::{ModelHttpOptions, ProxyMode};
+#[cfg(unix)]
+use rightkit_models::AliasStatus;
 use rightkit_models::{
-    AliasStatus, CrashPoint, Error, ErrorCode, Event, Extract, FileSpec, FitKind, Hardware,
-    HardwareOverride, InstallOptions, Measurement, ModelSpec, Platform, ProfileAlias, RemoteRoute,
-    Requirements, RevisionSpec, Store, VerifyMode,
+    CrashPoint, Error, ErrorCode, Event, Extract, FileSpec, FitKind, Hardware, HardwareOverride,
+    InstallOptions, Measurement, ModelSpec, Platform, ProfileAlias, RemoteRoute, Requirements,
+    RevisionSpec, Store, VerifyMode,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -299,8 +301,8 @@ fn adopt_fails_closed_and_never_records_a_partial_adoption() {
             "{label}: nothing recorded"
         );
         assert!(
-            !store.revision_dir("demo", "2@q4").unwrap().exists(),
-            "{label}: no revision dir"
+            !store.verify("demo", "2@q4", VerifyMode::Presence),
+            "{label}: revision 2 is not there"
         );
         assert!(
             !tmp.path().join("models/.incoming/demo.adopt").exists(),
@@ -371,7 +373,7 @@ fn adopt_fails_closed_and_never_records_a_partial_adoption() {
 #[test]
 fn adopt_survives_a_kill_at_every_durable_step() {
     let fx = fx();
-    // Fresh key: the swap's only durable steps are the rename and the ledger.
+    // Fresh key: the tree brings its manifest, so once renamed in it is a complete install.
     for point in [CrashPoint::AfterSwap, CrashPoint::AfterState] {
         let tmp = tempfile::tempdir().unwrap();
         let store = local(Store::new(tmp.path().join("models"), "test-app"));
@@ -382,17 +384,8 @@ fn adopt_survives_a_kill_at_every_durable_step() {
         assert!(e.message.contains("injected crash"), "{e}");
         store.recover("demo").unwrap();
         let st = store.state("demo").unwrap();
-        match point {
-            CrashPoint::AfterSwap => {
-                assert!(st.active.is_none(), "{point:?}: not recorded");
-                assert!(st.revisions.is_empty(), "{point:?}: not recorded");
-                assert!(store.active_dir("demo").is_none());
-            }
-            _ => {
-                assert_eq!(st.active.as_deref(), Some("1@q4"));
-                assert!(store.verify("demo", "1@q4", VerifyMode::Full));
-            }
-        }
+        assert_eq!(st.active.as_deref(), Some("1@q4"), "{point:?}");
+        assert!(store.verify("demo", "1@q4", VerifyMode::Full), "{point:?}");
         // Retrying converges.
         store.adopt(&fx.spec, &opts("1"), from_dir(&d)).unwrap();
         assert!(store.verify("demo", "1@q4", VerifyMode::Full));
@@ -498,11 +491,17 @@ fn legacy_alias_follows_install_switch_and_remove() {
     assert_eq!(target(), Some(rev("2@q4")), "install re-points");
     assert_eq!(fs::read(alias.join("model.bin")).unwrap(), fx.v2);
 
-    store.rollback("demo", None).unwrap();
-    assert_eq!(target(), Some(rev("1@q4")), "rollback re-points");
-
-    store.uninstall_revision("demo", "1@q4").unwrap();
-    assert_eq!(target(), Some(rev("2@q4")), "removal falls back");
+    // Revision 1 was replaced: neither a rollback to it nor its removal moves the alias.
+    assert_eq!(
+        store.rollback("demo", None).unwrap_err().code,
+        ErrorCode::NoRollback
+    );
+    assert_eq!(
+        store.uninstall_revision("demo", "1@q4").unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(target(), Some(rev("2@q4")));
+    assert_eq!(fs::read(alias.join("model.bin")).unwrap(), fx.v2);
     assert_eq!(store.resolve("demo").unwrap().key, "2@q4");
 
     store.uninstall_revision("demo", "2@q4").unwrap();

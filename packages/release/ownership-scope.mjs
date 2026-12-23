@@ -48,13 +48,14 @@ export function iosOwnershipScope({ repoRoot, appRoot, target, nativeAssembly })
   };
   const specFile = spec.projectSpec ?? spec.project;
   if (typeof specFile !== "string") throw new Error("ios ownership scope: iosPackage.project or projectSpec is required");
-  const specDir = path.resolve(appRoot, path.posix.dirname(specFile.replaceAll("\\", "/")));
+  const sourceRoot = path.resolve(appRoot, spec.projectRoot ?? ".");
+  const specDir = path.resolve(sourceRoot, path.posix.dirname(specFile.replaceAll("\\", "/")));
   const roots = [];
   const projectDir = toRepo(specDir);
   if (projectDir === ".") throw new Error("ios ownership scope: the Xcode project sits at the repository root, so there is no narrower scope; declare the project in a subdirectory");
   roots.push(projectDir);
   if (spec.projectSpec) {
-    const ymlPath = path.resolve(appRoot, spec.projectSpec);
+    const ymlPath = path.resolve(sourceRoot, spec.projectSpec);
     if (existsSync(ymlPath)) {
       for (const local of projectYmlLocalPackagePaths(readFileSync(ymlPath, "utf8"))) roots.push(toRepo(path.resolve(specDir, local)));
     }

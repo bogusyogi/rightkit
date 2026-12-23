@@ -30,6 +30,7 @@
 use crate::error::{Error, ErrorCode, Result};
 use crate::store::{is_link, manifest_for, remove_tree, State, Store, VerifyMode};
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 /// Names under `<root>/<id>` that belonged to the revisioned store.
@@ -174,7 +175,7 @@ pub(crate) fn migrate_locked(store: &Store, id: &str) -> Result<bool> {
         crate::suite::manifest::write_manifest(&staged, &manifest_for(id, &key, &record.files))
             .map_err(|e| Error::new(ErrorCode::Io, e))?;
     }
-    carry_foreign(&dir, &staged, &[])?;
+    carry_foreign(&dir, &staged, &[], false)?;
     keep_old(&store.root, id, &old)?;
     rename(&dir, &old)?;
     rename(&staged, &dir)?;
@@ -183,27 +184,144 @@ pub(crate) fn migrate_locked(store: &Store, id: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Move every real top-level entry of `from` that the store does not own into `to`, unless `to`
-/// already has that name: the old layout's names ([`LEGACY_NAMES`]), `manifest.json`, `owned`
-/// (the previous manifest's top-level names) and links (old aliases) stay behind.
-pub(crate) fn carry_foreign(from: &Path, to: &Path, owned: &[String]) -> Result<()> {
-    let Ok(entries) = fs::read_dir(from) else {
-        return Ok(());
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(text) = name.to_str() else { continue };
-        let path = entry.path();
-        if LEGACY_NAMES.contains(&text)
-            || text == "manifest.json"
-            || owned.iter().any(|o| o == text)
-            || is_link(&path)
-            || exists(&to.join(&name))
-        {
-            continue;
-        }
-        fs::rename(&path, to.join(&name))
-            .map_err(|e| Error::io(format!("keep {}", path.display()), e))?;
+/// Move every file and folder of `from` that is not the store's into `to`. `manifest.json` and the
+/// files `owned` lists (paths relative to `from`, `/`-separated) stay behind, and in an entry of
+/// the old layout its names ([`LEGACY_NAMES`]) and links (old aliases) too. In a folder that holds
+/// owned files, only the others move.
+///
+/// What `to` already has under the same name wins. The old one stays behind, or, with
+/// `keep_both`, folders are merged and a file moves in as `<name>.previous` unless the bytes are
+/// the same.
+pub(crate) fn carry_foreign(
+    from: &Path,
+    to: &Path,
+    owned: &[String],
+    keep_both: bool,
+) -> Result<()> {
+    // An app may have a `state.json` of its own: only one that reads as the store's counts.
+    let state = from.join("state.json");
+    let old_layout = fs::symlink_metadata(&state).is_ok_and(|m| m.is_file())
+        && serde_json::from_slice::<State>(
+            &fs::read(&state).map_err(|e| Error::io(state.display(), e))?,
+        )
+        .is_ok();
+    let mut reserved = vec!["manifest.json", crate::suite::archive::REPLACED_FILES];
+    if old_layout {
+        reserved.extend(LEGACY_NAMES);
     }
-    Ok(())
+    let rules = Carry {
+        links: !old_layout,
+        keep_both,
+    };
+    rules.level(from, to, owned, &reserved)
+}
+
+struct Carry {
+    links: bool,
+    keep_both: bool,
+}
+
+impl Carry {
+    fn level(&self, from: &Path, to: &Path, owned: &[String], reserved: &[&str]) -> Result<()> {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
+        let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+        // Listed in full first: moving entries out while reading the folder can skip some.
+        let listed = fs::read_dir(from).and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>());
+        let entries = match listed {
+            Ok(entries) => entries,
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => return Ok(()),
+            Err(e) => return Err(Error::io(from.display(), e)),
+        };
+        for entry in entries {
+            let (name, path) = (entry.file_name(), entry.path());
+            // A name that is not UTF-8 is in no manifest: it is the app's.
+            let text = name.to_str().unwrap_or_default();
+            if reserved.contains(&text)
+                || owned.iter().any(|o| o == text)
+                || (is_link(&path) && !self.links)
+            {
+                continue;
+            }
+            let inside: Vec<String> = owned
+                .iter()
+                .filter_map(|o| o.strip_prefix(text)?.strip_prefix('/'))
+                .map(String::from)
+                .collect();
+            let mut target = to.join(&name);
+            let clash = exists(&target);
+            if real_dir(&path) && (!inside.is_empty() || (self.keep_both && real_dir(&target))) {
+                // The replacement may have a file where the old entry had this folder.
+                if clash && !real_dir(&target) {
+                    target = free_name(to, &name);
+                }
+                self.level(&path, &target, &inside, &[])?;
+                continue;
+            }
+            if !inside.is_empty() {
+                continue; // A link the model's own files were reached through.
+            }
+            if clash {
+                if !self.keep_both || same_bytes(&path, &target) {
+                    continue;
+                }
+                target = free_name(to, &name);
+            }
+            fs::create_dir_all(to).map_err(|e| Error::io(to.display(), e))?;
+            fs::rename(&path, &target)
+                .map_err(|e| Error::io(format!("keep {}", path.display()), e))?;
+        }
+        Ok(())
+    }
+}
+
+/// `<name>.previous` in `dir`, or `<name>.previous.<n>` with the first free `n`.
+fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    let mut base = name.to_os_string();
+    base.push(".previous");
+    (0u32..)
+        .map(|n| {
+            let mut name = base.clone();
+            if n > 0 {
+                name.push(format!(".{n}"));
+            }
+            dir.join(name)
+        })
+        .find(|p| !exists(p))
+        .expect("an unbounded range has a free name")
+}
+
+/// Two real files with the same content. Anything unreadable counts as different.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let (Ok(x), Ok(y)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else {
+        return false;
+    };
+    if !x.is_file() || !y.is_file() || x.len() != y.len() {
+        return false;
+    }
+    // An adopted model is hard-linked: gigabytes that need no reading.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (x.dev(), x.ino()) == (y.dev(), y.ino()) {
+            return true;
+        }
+    }
+    let open = |p: &Path| fs::File::open(p).map(|f| BufReader::with_capacity(1 << 20, f));
+    let (Ok(mut a), Ok(mut b)) = (open(a), open(b)) else {
+        return false;
+    };
+    loop {
+        let (Ok(x), Ok(y)) = (a.fill_buf(), b.fill_buf()) else {
+            return false;
+        };
+        let n = x.len().min(y.len());
+        if n == 0 {
+            return x.len() == y.len();
+        }
+        if x[..n] != y[..n] {
+            return false;
+        }
+        a.consume(n);
+        b.consume(n);
+    }
 }

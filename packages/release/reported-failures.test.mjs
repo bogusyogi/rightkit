@@ -104,7 +104,7 @@ test("L257 L258 L259: what a build refuses for its pins and packages is refused 
   assert.match(ownership(root, {}).detail, /dependency-not-allowlisted \(left-pad\) at src-tauri\/Cargo\.toml/);
   assert.match(describeRegistryError(new RightKitRegistryError("stale-pin", "RightKit pins are behind the latest published version: @rightkit/theme 0.3.1"), "demo"), /@rightkit\/theme 0\.3\.1/);
   // The command itself, with the registries out of reach and a disk that is never large enough.
-  const env = { NODE_OPTIONS: `--import=data:text/javascript,globalThis.fetch=async()=>{throw%20new%20Error("offline")}`, RIGHT_RELEASE_MIN_FREE_GB: "999999999" };
+  const env = { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=data:text/javascript,globalThis.fetch=async()=>{throw%20new%20Error("offline")}`, RIGHT_RELEASE_MIN_FREE_GB: "999999999" };
   const before = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
   Object.assign(process.env, env);
   try {

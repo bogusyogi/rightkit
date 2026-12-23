@@ -2,6 +2,7 @@
 
 ## 0.1.9
 
+- **Fixed: a document with two entries of exactly one name is refused as malformed.** The check saw only names that differ in case; of equal names the last was read.
 - `format_groups` and `stream_extensions`: the document format families and the extensions read as a stream, moved from an app.
 
 ## 0.1.8

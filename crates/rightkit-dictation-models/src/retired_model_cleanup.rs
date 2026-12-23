@@ -447,6 +447,48 @@ pub fn reclaim_after_upgrade(app_version: &str, log_prefix: &str) {
 }
 
 #[cfg(test)]
+mod leftover_tests {
+    use super::remove_retired_model_leftovers_for_root;
+
+    #[test]
+    fn leftovers_of_a_gone_model_are_removed_and_a_present_model_is_left_alone() {
+        let root = tempfile::tempdir().expect("models root");
+        // macOS reaches its temp folder through a link, which the confined helpers refuse.
+        let models = if cfg!(unix) {
+            root.path().canonicalize().unwrap()
+        } else {
+            root.path().to_path_buf()
+        };
+        let models = models.as_path();
+        let target = tempfile::tempdir().expect("link target");
+        std::fs::write(models.join("gone.operation.lock"), b"").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target.path(), models.join(".gone.symlink-aside")).unwrap();
+        std::fs::create_dir(models.join("present")).unwrap();
+        std::fs::write(models.join("present.operation.lock"), b"").unwrap();
+
+        let removed = remove_retired_model_leftovers_for_root(models, &["gone", "present"]);
+
+        assert_eq!(removed, if cfg!(unix) { 2 } else { 1 });
+        assert!(!models.join("gone.operation.lock").exists());
+        assert!(models
+            .join(".gone.symlink-aside")
+            .symlink_metadata()
+            .is_err());
+        assert!(target.path().is_dir(), "the link's target is never touched");
+        assert!(
+            models.join("present.operation.lock").exists(),
+            "a present model keeps its lock"
+        );
+        assert_eq!(
+            remove_retired_model_leftovers_for_root(models, &["gone"]),
+            0,
+            "idempotent"
+        );
+    }
+}
+
+#[cfg(test)]
 mod replacement_tests {
     use super::*;
 

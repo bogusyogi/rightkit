@@ -3,6 +3,10 @@
 ## 0.7.10
 
 - `network::is_metered()`: whether the operating system calls the current connection metered (macOS and iOS expensive or Low Data Mode, Windows connection cost), so an automatic download can wait. `None` when offline or unknown. No existing item changed.
+- An app's own files beside a model survive its upgrade, also when the upgrade is killed. A kill between moving the new entry in and carrying those files over lost them: the recovery deleted the replaced entry with them inside. Now the recovery carries them over first, and when that fails the replaced entry stays and the error names its folder. An archive install and a bundled seed (`ModelStore::seed_from_dir`), which dropped them without any kill, carry them over too, and a seed killed before its new entry landed puts the old one back. A file the old manifest does not list is the app's, also inside a model's folder; without a manifest the catalogue's file list decides. A name both sides have keeps the new file and the old one as `<name>.previous`.
+- `archive::extract_member` refuses a zip with two entries of the same name; it took one of them without a word.
+- `suite::archive::cleanup_staging_dirs` no longer deletes `.previous-aside` folders. Nothing in RightKit calls it; it goes in the next breaking release.
+- Windows: the folder link for a legacy model folder is a junction made directly, no longer through `cmd /C mklink`. A path with `&` was split there, and the user's own cmd start-up command ran first.
 
 ## 0.7.9
 

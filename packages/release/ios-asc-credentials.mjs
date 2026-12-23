@@ -26,7 +26,6 @@ export const ASC_ENV_NAMES = Object.freeze([
   "APPLE_API_KEY_PATH", "APPLE_API_KEY", "APPLE_API_ISSUER",
   "ASC_KEY_PATH", "ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_API_KEY", "ASC_API_KEY_PATH",
   "APP_STORE_CONNECT_API_KEY", "APP_STORE_CONNECT_API_KEY_PATH", "APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_ISSUER_ID",
-  "HR_IOS_ASC_KEY_PATH", "HR_IOS_ASC_KEY_ID", "HR_IOS_ASC_ISSUER_ID",
 ]);
 
 export function resolveAscCredentialSource(credentials, { env = process.env, label = "ASC credentials" } = {}) {
@@ -53,13 +52,14 @@ export function resolveAscCredentialSource(credentials, { env = process.env, lab
   return { ...source, account };
 }
 
-export function refuseIosAscEnv(env = process.env) {
+// appNames: the app's own credential variable names (distribution.refusedEnv), refused like the standard ones.
+export function refuseIosAscEnv(env = process.env, appNames = []) {
   for (const [name, value] of Object.entries(env)) {
     if (PEM_MARKER.test(String(value ?? ""))) {
       refuse("IOS_ASC_ENV_SECRET_REFUSED", `${name} is refused: App Store Connect key material must never be passed in the environment; keep it in the macOS login Keychain (right-release ios-credentials store)`);
     }
   }
-  refuseManagedEnvSecrets(env, ASC_ENV_NAMES);
+  refuseManagedEnvSecrets(env, [...ASC_ENV_NAMES, ...appNames]);
 }
 
 export function parseAscPrivateKey(text) {

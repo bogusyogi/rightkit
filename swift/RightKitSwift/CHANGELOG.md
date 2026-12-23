@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed: RightKitAgentSessions compiles: `RightKitCodexActivityMonitor.sessions` and `sessionsPublisher` are public, as its protocol asks, and `RightKitCodexThread` declares its public initializer in the type.
 - **Breaking**: RightKitAgentMobile `AgentModelRouting` is `@MainActor`, so that the main-actor `RoleModelRoutingStore` can conform in Swift 6. An app's own conformer is isolated to the main actor too.
 - **Breaking**: RightKitLLM `ProviderAccountStore` and `WebSearchCredentialStore` need `secrets:`; the default never compiled, because `SecretStore` needs the app's own Keychain service name. Pass `SecretStore(service:)` with the service the app already uses, or its stored keys are not found.
 - **Breaking**: RightKitAgentMobile `AgentHandoffBridge.makeStore` needs `git:` and `AgentHandoffLabels` needs `targetName:`; pass the app's `LocalGitService` and its wording for each `DaemonConfig.TargetKind`.
@@ -38,6 +39,7 @@
 - Moved from a host app (iOS), additive, written, not compiled: RightKitAgentClient `OptimisticPinToggle`; RightKitAgentMobile `SessionTranscriptSnapshot` and `LocalPendingCard.headline`.
 - Moved from a host app (iOS), additive, written, not compiled: RightKitLLM `RoleModelRoutingStore.startingSelection` and RightKitLicense `LicenseClaims.expiryDate`.
 - Moved from a host app, additive, written, not compiled: RightKitPurchases gains `ObservableTieredProStore` (Observation form of `TieredProStoreController`) and `TieredProFullOfferRule`; the controller's legacy lifetime id and its access-hint and blocked-state parameters are optional, and it takes a `store`. Defaults keep earlier behaviour. `TieredProProductIDs.legacyLifetime` is now `String?`.
+- Fixed (bogusyogi/heardright#349): an old key waiting to be moved could bring back a key the user had deleted on another device. With sync on, a delete first writes a synced record of the deletion, holding no secret; a waiting move then removes the old item. Saving a key drops the record. Changed: `SyncedCredentialReconciler.removeEverywhere` and `BYOKPolishKeyStore.deleteKey(for:)` throw, `BYOKPolishSettings.Outcome` has `clearFailed`, `migrateLegacyValue` takes `deleteLegacy`. Written, not compiled.
 - Moved from a host app (macOS), additive, written, not compiled: new target RightKitAIUsage (`ClaudeUsageResponse`, `ClaudeResetCredits`, `UsageResetCredits`, `ClaudeUsageText`, `ClaudeDesktopUsageCache` with a host zstd binding, `CodexUsagePayload`, `CodexAuthFile`). A Swift twin of `rightkit-ai-accounts`, so readings work with the engine off. Labels stay with the host.
 - Moved from a host app (macOS), additive, written, not compiled: new target RightKitClipboardStore (`ClipDisk`, `ClipSeal`, `ClipRetention`, the clipboard item and board types and their JSON form). The host supplies the magic bytes, Keychain service and account, log labels and default board colour; the stored format is unchanged.
 - Moved from a host app: RightKitLauncher `RightKitCurrencyRateStore` (rate fetch and JSON cache; the host passes the cache file, endpoints and recorder).

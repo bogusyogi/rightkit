@@ -129,7 +129,7 @@ fn absent_inventory_is_recorded_not_invented() {
 
 // ----------------------------------------------------------- domain contracts
 
-fn bind(inventory: &InventoryEnvelope, root: &PathBuf) -> Value {
+fn bind(inventory: &InventoryEnvelope, root: &std::path::Path) -> Value {
     let required = domain_contract::contracts_required(inventory);
     let inputs = domain_contract::contract_inputs_from_inventory(inventory, |path| {
         fs::read(root.join(path)).ok()

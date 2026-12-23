@@ -238,7 +238,7 @@ fn paired_scenarios_report_evidence_specific_outcomes() {
     );
 
     // Cancellation has no evidence: duplicate-delivery pass does not cover it.
-    let pairs = evaluate_pairs(&decls, &[dup_out.clone()]);
+    let pairs = evaluate_pairs(&decls, std::slice::from_ref(&dup_out));
     let pair = pairs
         .iter()
         .find(|p| p.pair_id == "checkout-pair")

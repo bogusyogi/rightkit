@@ -229,3 +229,6 @@ pub fn clear_persistent_coreml_caches() -> Result<CoreMlCacheRecompileResult, St
 pub fn clear_persistent_coreml_caches() -> Result<CoreMlCacheRecompileResult, String> {
     Err("Core ML cache recompilation is available on Apple Silicon Macs only".to_string())
 }
+
+#[cfg(test)]
+mod tests;

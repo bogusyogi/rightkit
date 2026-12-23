@@ -105,8 +105,14 @@ reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "
 [[check]]
 id = "gate-admission-stored"
 kind = "node"
-cmd = "node --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs"
+cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs"
 reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
+
+[[check]]
+id = "license-vector-contract"
+kind = "node"
+cmd = "node --test swift/contracts/contracts.test.mjs"
+reads = ["swift/contracts", "swift/RightKitSwift/Tests/RightKitLicenseTests/Contracts", "crates/rightkit-license/test-vectors", "packages/license/test-vectors"]
 
 [[check]]
 id = "ownership-approval-contracts"
@@ -131,6 +137,7 @@ build = [
 ]
 
 [workspace.rightkit-qa]
+features = "in-app-shot"
 extra_build = [
   { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
 ]
@@ -140,7 +147,8 @@ extra_build = [
 features = "desktop-context"
 
 [workspace.rightkit-credentials]
-features = "os-auth,protected-key,db-adapter"
+# db-adapter leaves the SQLCipher provider to the host; the build here picks the one the tests link.
+features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 [workspace.rightkit-password-vault]
@@ -177,8 +185,23 @@ extra_build = [
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
 
+[workspace.rightkit-agent-orchestration]
+features = "coding,spend"
+# coding-host links the OS credential store: only the supervision tests, which touch none, run with it.
+extra_b = ["cargo test -p rightkit-agent-orchestration --locked --release --features coding-host,spend --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-agent-orchestration --locked --release --features coding-host,spend --lib coding::supervision::"]
+
+[workspace.rightkit-agent-engine-storage]
+features = "workflow"
+
+[workspace.rightkit-agent-policy]
+features = "legion"
+
+[workspace.rightkit-context-runtime]
+features = "llmlingua-onnx"
+
 [workspace.rightkit-agents]
-features = "driver_host,session"
+features = "driver_host,session,agent_acp"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"
@@ -269,6 +292,8 @@ features = "sql"
 
 [workspace.rightkit-asr]
 features = "cohere,onnx-tdt"
+extra_b = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib xnnpack"]
 
 [workspace.rightkit-browser]
 features = "host-env,cookie-export,install"
@@ -309,6 +334,14 @@ features = "rightapps"
 extra_b = ["cargo test -p rightkit-models --locked --release --features dev-worker-override,rightapps --test dev_worker_override --no-run"]
 extra_tests = ["cargo test -p rightkit-models --locked --release --features dev-worker-override,rightapps --test dev_worker_override"]
 
+[workspace.rightkit-text-polish]
+features = "store"
+
+# These features change what the crate does, so their tests have a step of their own.
+[workspace.rightkit-dictation-models]
+extra_b = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib model_download_grant"]
+
 # Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
@@ -317,7 +350,7 @@ extra_b = ["cargo test -p rightkit-db --locked --release --features bundled --te
 extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled --test contract"]
 
 [workspace.rightkit-device]
-features = "credentials"
+features = "license-client"
 
 [workspace.rightkit-memory-client]
 features = "agent_host"
@@ -333,7 +366,7 @@ features = "broker"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
-features = "transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
+features = "cipher,drive,http,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-transcript-library]
 features = "store"
@@ -619,7 +652,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "node --test test/snapshot.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
@@ -842,7 +875,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/legal-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["node --test test/*.test.mjs"]
+tests = ["node --test test/*.test.mjs", "pnpm exec vitest run"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },
@@ -991,6 +1024,7 @@ dir = "packages/release"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ci"]
 b = ["node --check bin/rightkit-gate.mjs"]
+tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },

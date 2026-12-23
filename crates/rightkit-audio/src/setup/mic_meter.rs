@@ -701,3 +701,30 @@ fn log_health(
         ),
     );
 }
+
+#[cfg(test)]
+mod level_tests {
+    use super::*;
+
+    fn near(actual: f32, expected: f32) {
+        assert!((actual - expected).abs() < 0.01, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn measured_points_map_as_designed() {
+        assert_eq!(level(0.00002), 0.0);
+        near(level(0.00032), 0.14);
+        near(level(0.0040), 0.46);
+        near(level(0.0195), 0.66);
+        near(level(0.2), 0.94);
+        assert_eq!(level(0.34), 1.0);
+    }
+
+    #[test]
+    fn windows_ambient_passes_confirmation_and_idle_is_not_full() {
+        // A host confirmation level of 0.08.
+        assert!(level(0.00032) > 0.08);
+        assert!(level(0.0040) < 0.5);
+        assert!(level(0.0195) < 0.7);
+    }
+}

@@ -110,6 +110,14 @@ test("the real 0.6.120 split: static pass, a real gate build using RightKit unsi
   for (const argv of [["ship", "--platform", "mac"], ["upload", "--platform", "mac"], ["publish"]]) {
     assert.equal(cliRun(root, ...argv).status, 2, "real CLI must refuse " + argv.join(" "));
   }
+  // An existing iOS build passes the door on the stored class A; the fixture has no release config, so it stops before Apple.
+  const existing = ["upload", "--platform", "ios", "--marketing-version", "1.0.0", "--build-number", "7", "--apply"];
+  for (const argv of [existing, [...existing, "--internal-only"], [...existing, "--make-internal-only"]]) {
+    const run = cliRun(root, ...argv);
+    assert.notEqual(run.status, 0, argv.join(" "));
+    assert.doesNotMatch(run.stderr, /refused at entry:/, argv.join(" "));
+  }
+  assert.equal(cliRun(root, ...existing, "--release", "fx-1.2.3-deadbeef").status, 2, "a named release is never an existing build");
   put(root, "seed.txt", "dirty\n");
   git(root, "add", "-A"); git(root, "commit", "-q", "-m", "A second commit the gate never built (#1)\n\nContract: docs/CONTRACT.md#seam");
   const secondHead = git(root, "rev-parse", "HEAD");

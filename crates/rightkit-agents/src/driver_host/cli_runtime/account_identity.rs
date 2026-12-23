@@ -487,3 +487,87 @@ pub fn identity_for_profile(profile_id: &str) -> Option<crate::driver_host::Clau
         kind: Some("subscription".to_string()),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reads_only_named_non_secret_claude_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":" a@b.co ","organizationName":"Acme","displayName":"A",
+               "accessToken":"fake-access-SECRET","refreshToken":"SECRET2"},"projects":{}}"#,
+        )
+        .unwrap();
+        let id = read_identity(&CliProviderId::new("claude"), dir.path()).unwrap();
+        assert_eq!(id.email.as_deref(), Some("a@b.co"));
+        assert_eq!(id.organization.as_deref(), Some("Acme"));
+        let json = serde_json::to_string(&id).unwrap();
+        assert!(!json.contains("SECRET"));
+    }
+
+    #[test]
+    fn two_orgs_under_one_email_have_different_fingerprints() {
+        let write = |dir: &std::path::Path, org: &str| {
+            std::fs::write(
+                dir.join(".claude.json"),
+                format!(
+                    r#"{{"oauthAccount":{{"emailAddress":"a@b.co","organizationUuid":"{org}","organizationName":"Same"}}}}"#
+                ),
+            )
+            .unwrap();
+        };
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        write(one.path(), "11111111-aaaa");
+        write(two.path(), "22222222-bbbb");
+        let claude = CliProviderId::new("claude");
+        let (fp1, fp2) = (
+            fingerprint_for_home(&claude, one.path()).unwrap(),
+            fingerprint_for_home(&claude, two.path()).unwrap(),
+        );
+        assert_ne!(fp1, fp2);
+        assert_eq!(fp1.len(), 16);
+        // Same account, different spelling: same fingerprint.
+        assert_eq!(
+            account_fingerprint("claude", Some(" A@B.co "), Some("11111111-AAAA")),
+            Some(fp1)
+        );
+    }
+
+    #[test]
+    fn fingerprint_includes_provider_and_needs_some_identity() {
+        let claude = account_fingerprint("claude", Some("a@b.co"), None).unwrap();
+        let codex = account_fingerprint("codex", Some("a@b.co"), None).unwrap();
+        assert_ne!(claude, codex);
+        assert_eq!(account_fingerprint("claude", None, None), None);
+        assert_eq!(account_fingerprint("claude", Some("  "), Some("")), None);
+        // Fields cannot be shifted into one another.
+        assert_ne!(
+            account_fingerprint("claude", Some("a"), Some("b")),
+            account_fingerprint("claude", Some("ab"), None)
+        );
+    }
+
+    #[test]
+    fn missing_malformed_or_empty_metadata_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = CliProviderId::new("claude");
+        assert!(read_identity(&p, dir.path()).is_none());
+        std::fs::write(dir.path().join(".claude.json"), "{not json").unwrap();
+        assert!(read_identity(&p, dir.path()).is_none());
+        std::fs::write(dir.path().join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+        assert!(read_identity(&p, dir.path()).is_none());
+    }
+
+    #[test]
+    fn codex_never_reads_auth_json() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("auth.json"),
+            r#"{"tokens":{"id_token":"x"}}"#,
+        )
+        .unwrap();
+        assert!(read_identity(&CliProviderId::new("codex"), dir.path()).is_none());
+    }
+}

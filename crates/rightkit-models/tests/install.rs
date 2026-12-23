@@ -197,8 +197,11 @@ fn opts(rev: &str) -> InstallOptions {
 }
 
 #[test]
-fn install_resume_extract_upgrade_rollback_uninstall() {
-    let fx = fixture();
+fn install_resume_extract_upgrade_uninstall() {
+    let mut fx = fixture();
+    // A file only revision 1 has: the upgrade must take it away.
+    let old_only = file("old.bin", format!("{}/v2.bin", fx.server.base), &fx.v2);
+    fx.spec.revisions[0].files.push(old_only);
     let tmp = tempfile::tempdir().unwrap();
     let store = local(Store::new(tmp.path(), "test-app"));
 
@@ -245,26 +248,48 @@ fn install_resume_extract_upgrade_rollback_uninstall() {
             .already_installed
     );
 
-    // Upgrade keeps v1 for rollback.
-    let up = store.install(&fx.spec, &opts("2"), |_| {}).unwrap();
+    // The store keeps one revision per model: an upgrade replaces v1 and cleans it up.
+    assert!(out.dir.join("old.bin").is_file());
+    let mut events = Vec::new();
+    let up = store
+        .install(&fx.spec, &opts("2"), |e| events.push(e))
+        .unwrap();
     assert_eq!(up.previous.as_deref(), Some("1@q4"));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::Pruned { key } if key == "1@q4")));
+    assert!(
+        !up.dir.join("old.bin").exists(),
+        "revision 1's file is gone"
+    );
+    assert!(!tmp.path().join(".demo.previous-aside").exists());
     assert_eq!(
         std::fs::read(store.active_dir("demo").unwrap().join("model.bin")).unwrap(),
         fx.v2
     );
 
-    // Rollback flips the pointer; both revisions still verify.
-    assert_eq!(store.rollback("demo", None).unwrap(), "1@q4");
-    assert_eq!(
-        std::fs::read(store.active_dir("demo").unwrap().join("model.bin")).unwrap(),
-        fx.v1
-    );
     assert!(store.verify("demo", "2@q4", VerifyMode::Full));
+
+    // So there is nothing to roll back to, and a refused rollback changes nothing.
+    assert!(!store.verify("demo", "1@q4", VerifyMode::Presence));
+    for target in [None, Some("1@q4")] {
+        assert_eq!(
+            store.rollback("demo", target).unwrap_err().code,
+            ErrorCode::NoRollback,
+            "{target:?}"
+        );
+    }
+    assert_eq!(store.rollback("demo", Some("2@q4")).unwrap(), "2@q4");
+    assert_eq!(
+        store.uninstall_revision("demo", "1@q4").unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert!(store.active_dir("demo").is_some());
 
     // A corrupted active revision is not served.
     std::fs::write(
         store
-            .revision_dir("demo", "1@q4")
+            .revision_dir("demo", "2@q4")
             .unwrap()
             .join("model.bin"),
         b"short",
@@ -272,14 +297,52 @@ fn install_resume_extract_upgrade_rollback_uninstall() {
     .unwrap();
     assert!(store.active_dir("demo").is_none());
 
-    store.uninstall_revision("demo", "1@q4").unwrap();
-    assert_eq!(
-        store.state("demo").unwrap().active.as_deref(),
-        Some("2@q4"),
-        "falls back to a verified revision"
-    );
-    store.uninstall("demo").unwrap();
+    // Removing the one revision removes the model.
+    store.uninstall_revision("demo", "2@q4").unwrap();
+    assert!(store.state("demo").unwrap().active.is_none());
     assert!(!store.model_dir("demo").unwrap().exists());
+}
+
+#[test]
+fn a_failed_upgrade_leaves_the_installed_revision_loadable() {
+    let mut fx = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = local(Store::new(tmp.path(), "test-app"));
+    store.install(&fx.spec, &opts("1"), |_| {}).unwrap();
+    let still_loads = |label: &str| {
+        let dir = store.active_dir("demo").expect(label);
+        assert_eq!(
+            std::fs::read(dir.join("model.bin")).unwrap(),
+            fx.v1,
+            "{label}"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("runtime.bin")).unwrap(),
+            fx.lib,
+            "{label}"
+        );
+        assert!(store.verify("demo", "1@q4", VerifyMode::Full), "{label}");
+    };
+
+    // The download itself fails: the server has no such file.
+    let good_url = std::mem::replace(
+        &mut fx.spec.revisions[1].files[0].url,
+        format!("{}/gone.bin", fx.server.base),
+    );
+    assert!(store.install(&fx.spec, &opts("2"), |_| {}).is_err());
+    still_loads("missing on the server");
+
+    // The bytes arrive but are not the pinned ones.
+    fx.spec.revisions[1].files[0].url = good_url;
+    let good_sha = fx.spec.revisions[1].files[0].sha256.replace("0".repeat(64));
+    let err = store.install(&fx.spec, &opts("2"), |_| {}).unwrap_err();
+    assert_eq!(err.code, ErrorCode::HashMismatch);
+    still_loads("wrong bytes");
+
+    // With the right file the same upgrade goes through.
+    fx.spec.revisions[1].files[0].sha256 = good_sha;
+    store.install(&fx.spec, &opts("2"), |_| {}).unwrap();
+    assert!(store.verify("demo", "2@q4", VerifyMode::Full));
 }
 
 #[test]
@@ -303,10 +366,9 @@ fn pause_keeps_partial_and_next_install_resumes() {
         store.state("demo").unwrap().active.is_none(),
         "nothing activated"
     );
-    let part = store
-        .model_dir("demo")
-        .unwrap()
-        .join(".staging/2@q4/model.bin.part");
+    let part = tmp
+        .path()
+        .join(".incoming/demo.staging/2@q4/model.bin.part");
     assert!(
         part.is_file() && part.metadata().unwrap().len() > 0,
         "partial kept"
@@ -340,11 +402,7 @@ fn cancel_discards_staging() {
     assert_eq!(err.code, ErrorCode::Cancelled);
     assert!(store.state("demo").unwrap().active.is_none());
     assert!(
-        !store
-            .model_dir("demo")
-            .unwrap()
-            .join(".staging/2@q4")
-            .exists(),
+        !tmp.path().join(".incoming/demo.staging/2@q4").exists(),
         "cancel discards staging and .part files"
     );
     assert!(store.paused("demo").unwrap().is_empty());
@@ -525,12 +583,12 @@ fn repair_swap_survives_a_kill_at_every_durable_step() {
             "{point:?}: revision directory must exist after recovery"
         );
         assert!(
-            !store.model_dir("demo").unwrap().join(".aside").exists(),
+            !tmp.path().join(".demo.previous-aside").exists(),
             "{point:?}: aside cleaned up"
         );
         let body = std::fs::read(dir.join("model.bin")).unwrap();
         match point {
-            CrashPoint::AfterAside | CrashPoint::AfterSwap => {
+            CrashPoint::AfterAside => {
                 assert!(restored, "{point:?}: previous revision restored");
                 assert_eq!(
                     body, bad,
@@ -538,7 +596,8 @@ fn repair_swap_survives_a_kill_at_every_durable_step() {
                 );
                 assert!(store.active_dir("demo").is_some());
             }
-            CrashPoint::AfterState => {
+            // The replacement brings its own manifest, so once swapped in it is complete.
+            CrashPoint::AfterSwap | CrashPoint::AfterState => {
                 assert!(!restored);
                 assert_eq!(body, fx.v1, "{point:?}: committed replacement kept");
                 assert!(store.verify("demo", "2@q4", VerifyMode::Full));
@@ -549,6 +608,306 @@ fn repair_swap_survives_a_kill_at_every_durable_step() {
         assert_eq!(std::fs::read(dir.join("model.bin")).unwrap(), fx.v1);
         assert!(store.verify("demo", "2@q4", VerifyMode::Full));
     }
+}
+
+/// An app may keep its own files in a model's folder. Killed after the new entry is in place but
+/// before they are moved over, the upgrade must not lose them.
+#[test]
+fn a_kill_in_an_upgrade_keeps_the_apps_own_files() {
+    for point in [CrashPoint::AfterSwap, CrashPoint::AfterState] {
+        let fx = fixture();
+        let tmp = tempfile::tempdir().unwrap();
+        let store = local(Store::new(tmp.path(), "test-app"));
+        let dir = store.install(&fx.spec, &opts("1"), |_| {}).unwrap().dir;
+        std::fs::write(dir.join("notes.txt"), b"mine").unwrap();
+        std::fs::create_dir(dir.join("own")).unwrap();
+        std::fs::write(dir.join("own/settings"), b"mine too").unwrap();
+
+        let mut o = opts("2");
+        o.crash_after = Some(point);
+        let err = store.install(&fx.spec, &o, |_| {}).unwrap_err();
+        assert!(err.message.contains("injected crash"), "{err}");
+        assert!(!dir.join("notes.txt").exists(), "{point:?}: not moved yet");
+
+        store.recover("demo").unwrap();
+        assert_eq!(std::fs::read(dir.join("notes.txt")).unwrap(), b"mine");
+        assert_eq!(
+            std::fs::read(dir.join("own/settings")).unwrap(),
+            b"mine too"
+        );
+        assert_eq!(std::fs::read(dir.join("model.bin")).unwrap(), fx.v2);
+        assert!(store.verify("demo", "2@q4", VerifyMode::Full), "{point:?}");
+        assert!(!tmp.path().join(".demo.previous-aside").exists());
+    }
+}
+
+/// When the app's files cannot be moved over, the replaced entry stays with them inside, through
+/// every later recovery, and the error says where.
+#[cfg(unix)]
+#[test]
+fn files_that_cannot_be_moved_over_stay_in_the_replaced_entry() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &std::path::Path, mode| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    let fx = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = local(Store::new(tmp.path(), "test-app"));
+    let dir = store.install(&fx.spec, &opts("1"), |_| {}).unwrap().dir;
+    std::fs::create_dir(dir.join("own")).unwrap();
+    std::fs::write(dir.join("own/settings"), b"mine").unwrap();
+    // A folder that is not writable cannot move to another parent.
+    mode(&dir.join("own"), 0o555);
+
+    let aside = tmp.path().join(".demo.previous-aside");
+    let install = store.install(&fx.spec, &opts("2"), |_| {}).unwrap_err();
+    let recover = store.recover("demo").unwrap_err();
+    for err in [install, recover] {
+        assert!(
+            err.message.contains(&aside.display().to_string()),
+            "the error names the folder: {err}"
+        );
+    }
+    assert_eq!(std::fs::read(aside.join("own/settings")).unwrap(), b"mine");
+    let active = store.active_dir("demo").expect("the new revision loads");
+    assert_eq!(std::fs::read(active.join("model.bin")).unwrap(), fx.v2);
+
+    mode(&aside.join("own"), 0o755);
+    store.recover("demo").unwrap();
+    assert_eq!(std::fs::read(dir.join("own/settings")).unwrap(), b"mine");
+    assert!(!aside.exists());
+}
+
+/// A model folder with `files` and a manifest that lists `listed` of them.
+fn entry(dir: &std::path::Path, files: &[(&str, &str)], listed: &[&str]) {
+    for (path, body) in files {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, body).unwrap();
+    }
+    let listed: Vec<_> = listed
+        .iter()
+        .map(|path| serde_json::json!({ "path": path }))
+        .collect();
+    let manifest = serde_json::json!({"id": "demo", "version": "1", "files": listed});
+    std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+}
+
+#[test]
+fn recovery_moves_the_apps_files_over_and_drops_the_old_model() {
+    use rightkit_models::suite::archive::{cleanup_staging_dirs, recover_orphaned_install};
+    let tmp = tempfile::tempdir().unwrap();
+    let (aside, dest) = (
+        tmp.path().join(".demo.previous-aside"),
+        tmp.path().join("demo"),
+    );
+    entry(
+        &aside,
+        &[
+            ("model.bin", "old"),
+            ("onnx/part.bin", "old"),
+            ("onnx/notes.txt", "mine"),
+            ("both.txt", "mine"),
+            ("same.txt", "same"),
+        ],
+        &["model.bin", "onnx/part.bin"],
+    );
+    entry(
+        &dest,
+        &[
+            ("model.bin", "new"),
+            ("both.txt", "new"),
+            ("same.txt", "same"),
+        ],
+        &["model.bin", "both.txt", "same.txt"],
+    );
+    let stale = tmp.path().join(".demo.installing-1-1");
+    std::fs::create_dir(&stale).unwrap();
+
+    // The clean-up of dead installs leaves the replaced entry to the recovery.
+    cleanup_staging_dirs(tmp.path());
+    assert!(!stale.exists());
+    assert!(aside.join("onnx/notes.txt").is_file());
+
+    assert!(!recover_orphaned_install(tmp.path(), "demo").unwrap());
+    let read = |path: &str| std::fs::read_to_string(dest.join(path)).ok();
+    assert_eq!(read("model.bin").as_deref(), Some("new"));
+    assert_eq!(read("onnx/part.bin"), None, "a file of the old model");
+    assert_eq!(read("onnx/notes.txt").as_deref(), Some("mine"));
+    assert_eq!(read("both.txt").as_deref(), Some("new"), "the newer wins");
+    assert_eq!(read("both.txt.previous").as_deref(), Some("mine"));
+    assert_eq!(read("same.txt.previous"), None, "no copy of equal bytes");
+    assert!(!aside.exists());
+}
+
+/// What an app may keep is not limited to plain new names: a folder the new model has a file
+/// for, a link, and a file called like one of the old layout's.
+#[cfg(unix)]
+#[test]
+fn recovery_moves_over_whatever_the_app_kept() {
+    use rightkit_models::suite::archive::recover_orphaned_install;
+    let tmp = tempfile::tempdir().unwrap();
+    let (aside, dest) = (
+        tmp.path().join(".demo.previous-aside"),
+        tmp.path().join("demo"),
+    );
+    entry(
+        &aside,
+        &[
+            ("onnx/part.bin", "old"),
+            ("onnx/notes.txt", "mine"),
+            ("state.json", "mine"),
+        ],
+        &["onnx/part.bin"],
+    );
+    std::os::unix::fs::symlink("state.json", aside.join("link")).unwrap();
+    entry(&dest, &[("onnx", "new")], &["onnx"]);
+
+    recover_orphaned_install(tmp.path(), "demo").unwrap();
+    let read = |path: &str| std::fs::read_to_string(dest.join(path)).ok();
+    assert_eq!(read("onnx").as_deref(), Some("new"));
+    assert_eq!(read("onnx.previous/notes.txt").as_deref(), Some("mine"));
+    assert_eq!(read("onnx.previous/part.bin"), None);
+    assert_eq!(read("state.json").as_deref(), Some("mine"));
+    assert_eq!(read("link").as_deref(), Some("mine"));
+    assert!(!aside.exists());
+}
+
+/// An entry may be a link to a folder elsewhere. Replacing it takes the link away and leaves that
+/// folder alone.
+#[cfg(unix)]
+#[test]
+fn replacing_a_linked_entry_leaves_the_linked_folder_alone() {
+    use rightkit_models::suite::archive::recover_orphaned_install;
+    let tmp = tempfile::tempdir().unwrap();
+    let elsewhere = tmp.path().join("elsewhere");
+    entry(
+        &elsewhere,
+        &[("model.bin", "old"), ("notes.txt", "mine")],
+        &["model.bin"],
+    );
+    let root = tmp.path().join("models");
+    let aside = root.join(".demo.previous-aside");
+    entry(&root.join("demo"), &[("model.bin", "new")], &["model.bin"]);
+    std::os::unix::fs::symlink(&elsewhere, &aside).unwrap();
+
+    recover_orphaned_install(&root, "demo").unwrap();
+    assert!(std::fs::symlink_metadata(&aside).is_err(), "link is gone");
+    assert!(elsewhere.join("model.bin").is_file());
+    assert!(elsewhere.join("notes.txt").is_file());
+    assert!(!root.join("demo/notes.txt").exists());
+}
+
+/// Killed right after an archive landed in place of an entry without a manifest, the recovery
+/// knows the model's files from the list the install left in the replaced entry.
+#[test]
+fn an_entry_without_a_manifest_is_judged_by_the_list_the_install_left() {
+    use rightkit_models::suite::archive::recover_orphaned_install;
+    let tmp = tempfile::tempdir().unwrap();
+    let (aside, dest) = (
+        tmp.path().join(".demo.previous-aside"),
+        tmp.path().join("demo"),
+    );
+    entry(
+        &aside,
+        &[("old.bin", "old"), ("notes.txt", "mine")],
+        &["old.bin"],
+    );
+    std::fs::rename(
+        aside.join("manifest.json"),
+        aside.join(".replaced-files.json"),
+    )
+    .unwrap();
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::write(dest.join("model.bin"), "new").unwrap();
+
+    recover_orphaned_install(tmp.path(), "demo").unwrap();
+    assert!(dest.join("notes.txt").is_file());
+    assert!(!dest.join("old.bin").exists());
+    assert!(!dest.join(".replaced-files.json").exists());
+    assert!(!aside.exists());
+}
+
+/// Whose files are whose is never guessed from a manifest that is there but cannot be read.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_manifest_stops_the_recovery_and_loses_nothing() {
+    use rightkit_models::suite::archive::recover_orphaned_install;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (aside, dest) = (
+        tmp.path().join(".demo.previous-aside"),
+        tmp.path().join("demo"),
+    );
+    entry(
+        &aside,
+        &[("model.bin", "old"), ("notes.txt", "mine")],
+        &["model.bin"],
+    );
+    entry(&dest, &[("other.bin", "new")], &["other.bin"]);
+    let manifest = aside.join("manifest.json");
+    let mode =
+        |mode| std::fs::set_permissions(&manifest, std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o000);
+    let err = recover_orphaned_install(tmp.path(), "demo").unwrap_err();
+    assert!(err.contains(&aside.display().to_string()), "{err}");
+    assert!(aside.join("notes.txt").is_file());
+
+    mode(0o644);
+    recover_orphaned_install(tmp.path(), "demo").unwrap();
+    assert!(dest.join("notes.txt").is_file());
+    assert!(!dest.join("model.bin").exists(), "a file of the old model");
+}
+
+/// Deleting the replaced entry can be cut short too. What is left must still say which files were
+/// the model's, or the next recovery would take them for the app's.
+#[cfg(unix)]
+#[test]
+fn a_half_deleted_replaced_entry_still_knows_the_models_files() {
+    use rightkit_models::suite::archive::recover_orphaned_install;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (aside, dest) = (
+        tmp.path().join(".demo.previous-aside"),
+        tmp.path().join("demo"),
+    );
+    entry(&aside, &[("onnx/part.bin", "old")], &["onnx/part.bin"]);
+    entry(&dest, &[("model.bin", "new")], &["model.bin"]);
+    let locked = aside.join("onnx");
+    let mode =
+        |mode| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o555);
+    recover_orphaned_install(tmp.path(), "demo").unwrap();
+    assert!(locked.join("part.bin").is_file(), "could not be deleted");
+    assert!(aside.join("manifest.json").is_file(), "goes last");
+
+    mode(0o755);
+    recover_orphaned_install(tmp.path(), "demo").unwrap();
+    assert!(!aside.exists());
+    assert!(!dest.join("onnx").exists(), "nothing of the old model");
+}
+
+/// An archive install over an entry an earlier kill left aside: the app's file in it goes along.
+#[test]
+fn an_archive_install_settles_an_older_aside_first() {
+    use rightkit_models::suite::archive::install_tar_gz;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("models");
+    let (aside, dest) = (root.join(".demo.previous-aside"), root.join("demo"));
+    entry(
+        &aside,
+        &[("model.bin", "old"), ("notes.txt", "mine")],
+        &["model.bin"],
+    );
+    entry(&dest, &[("model.bin", "newer")], &["model.bin"]);
+    let archive = tmp.path().join("pkg.tgz");
+    std::fs::write(&archive, tar_gz("pkg", "model.bin", b"newest")).unwrap();
+
+    install_tar_gz(&archive, &root, "demo").unwrap();
+    assert_eq!(std::fs::read(dest.join("model.bin")).unwrap(), b"newest");
+    assert_eq!(std::fs::read(dest.join("notes.txt")).unwrap(), b"mine");
+    assert!(!dest.join("model.bin.previous").exists());
+    assert!(!aside.exists());
 }
 
 /// Test stores may reach the local mock server on 127.0.0.1 and nothing else.

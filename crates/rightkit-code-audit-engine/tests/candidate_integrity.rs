@@ -457,20 +457,29 @@ fn authenticated_stage_receipt_binds_real_process_packet_source_and_verdict() {
         stage_observation, validate_stage_observations,
     };
     let (rows, plan, stage, verdict, host) = observed_batch_fixture();
-    let observation = stage_observation(&stage, &[verdict.clone()], &host, &rows).unwrap();
+    let observation =
+        stage_observation(&stage, std::slice::from_ref(&verdict), &host, &rows).unwrap();
     assert_ne!(observation["observedContextId"], verdict["contextId"]);
-    assert!(
-        validate_stage_observations(&plan, &rows, &[verdict.clone()], &[observation.clone()])
-            .unwrap()
-            .is_empty()
-    );
-    let missing = validate_stage_observations(&plan, &rows, &[verdict.clone()], &[]).unwrap();
+    assert!(validate_stage_observations(
+        &plan,
+        &rows,
+        std::slice::from_ref(&verdict),
+        std::slice::from_ref(&observation)
+    )
+    .unwrap()
+    .is_empty());
+    let missing =
+        validate_stage_observations(&plan, &rows, std::slice::from_ref(&verdict), &[]).unwrap();
     assert!(missing[0].contains("adjudication-host-unverified"));
     let mut wrong_packet = observation.clone();
     wrong_packet["workPacketDigest"] = json!("sha256:foreign-packet");
-    assert!(
-        validate_stage_observations(&plan, &rows, &[verdict.clone()], &[wrong_packet]).is_err()
-    );
+    assert!(validate_stage_observations(
+        &plan,
+        &rows,
+        std::slice::from_ref(&verdict),
+        &[wrong_packet]
+    )
+    .is_err());
     let mut altered = verdict.clone();
     altered["rationale"] = json!("model output rewritten after observed physical response");
     let gaps = validate_stage_observations(&plan, &rows, &[altered], &[observation]).unwrap();
@@ -495,33 +504,44 @@ fn source_delivery_never_counts_unread_ranges_or_skeleton_placeholders() {
     let verdict = json!({"candidateId":"observed","stage":"batch","workItemId":batch.item_id,
         "workPacketDigest":rightkit_evidence_contracts::canonical_digest(&batch.packet).unwrap(),"contextId":batch.context_id});
     host["deliveredExcerpts"] = json!([{"path":"src/handler.ts","mode":"skeleton","startLine":1,"endLine":100,"content":"{ ... }","anchors":["src/handler.ts:1-100"]}]);
-    let observation = stage_observation(&stage, &[verdict.clone()], &host, &rows).unwrap();
+    let observation =
+        stage_observation(&stage, std::slice::from_ref(&verdict), &host, &rows).unwrap();
     let gaps =
-        validate_stage_observations(&plan, &rows, &[verdict.clone()], &[observation]).unwrap();
+        validate_stage_observations(&plan, &rows, std::slice::from_ref(&verdict), &[observation])
+            .unwrap();
     assert!(gaps
         .iter()
         .any(|gap| gap.contains("required range not delivered")));
     host["deliveredExcerpts"][0]["mode"] = json!("raw");
     host["deliveredExcerpts"][0]["content"] =
         json!("one physical source line cannot prove one hundred lines");
-    let observation = stage_observation(&stage, &[verdict.clone()], &host, &rows).unwrap();
-    assert!(
-        !validate_stage_observations(&plan, &rows, &[verdict.clone()], &[observation])
-            .unwrap()
-            .is_empty()
-    );
+    let observation =
+        stage_observation(&stage, std::slice::from_ref(&verdict), &host, &rows).unwrap();
+    assert!(!validate_stage_observations(
+        &plan,
+        &rows,
+        std::slice::from_ref(&verdict),
+        &[observation]
+    )
+    .unwrap()
+    .is_empty());
     host["deliveredExcerpts"][0]["content"] = json!((1..=100)
         .map(|line| format!("source line {line}\n"))
         .collect::<String>());
     host["deliveredExcerpts"][0]["sourceSide"] = json!("baseline");
-    let observation = stage_observation(&stage, &[verdict.clone()], &host, &rows).unwrap();
-    assert!(
-        !validate_stage_observations(&plan, &rows, &[verdict.clone()], &[observation])
-            .unwrap()
-            .is_empty()
-    );
+    let observation =
+        stage_observation(&stage, std::slice::from_ref(&verdict), &host, &rows).unwrap();
+    assert!(!validate_stage_observations(
+        &plan,
+        &rows,
+        std::slice::from_ref(&verdict),
+        &[observation]
+    )
+    .unwrap()
+    .is_empty());
     host["deliveredExcerpts"][0]["sourceSide"] = json!("selected");
-    let observation = stage_observation(&stage, &[verdict.clone()], &host, &rows).unwrap();
+    let observation =
+        stage_observation(&stage, std::slice::from_ref(&verdict), &host, &rows).unwrap();
     assert!(
         validate_stage_observations(&plan, &rows, &[verdict], &[observation])
             .unwrap()
@@ -542,12 +562,15 @@ fn authenticated_retries_keep_history_without_authorizing_changed_response() {
     host["contextId"] = json!("native-session-actual-2");
     host["processId"] = json!(4124);
     host["responseDigest"] = json!("sha256:physical-response-two");
-    let current = stage_observation(&stage, &[verdict.clone()], &host, &rows).unwrap();
-    assert!(
-        validate_stage_observations(&plan, &rows, &[verdict.clone()], &[old, current.clone()])
-            .unwrap()
-            .is_empty()
-    );
+    let current = stage_observation(&stage, std::slice::from_ref(&verdict), &host, &rows).unwrap();
+    assert!(validate_stage_observations(
+        &plan,
+        &rows,
+        std::slice::from_ref(&verdict),
+        &[old, current.clone()]
+    )
+    .unwrap()
+    .is_empty());
     assert!(
         validate_stage_observations(&plan, &rows, &[verdict], &[current.clone(), current]).is_err()
     );
@@ -575,7 +598,7 @@ fn data_reliability_and_release_proofs_omit_security_attacker_requirements() {
             "evidence":[{"file":"src/handler.ts","line":4}]});
         let output = adjudicate_scanner_candidates_isolated(
             &rows,
-            &[input.clone()],
+            std::slice::from_ref(&input),
             "sha256:domain-parent",
             ContextPolicy::Attested,
         )

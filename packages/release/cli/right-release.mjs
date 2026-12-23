@@ -6,8 +6,8 @@ import { assertReleaseExecutionAllowed } from "../execution-policy.mjs";
 import { installSpawnLedger } from "../spawn-ledger.mjs";
 import { hostUploadRefusalMessage } from "../host-upload-refusal.mjs";
 import { DISPATCH_SCRIPTS } from "../command-table.mjs";
-import { classifyCommand, commandAdmission, conflictingFlags, desktopPublication } from "../command-policy.mjs";
-import { POLICY_TIERS } from "../command-table.mjs";
+import { asksForHelp, classifyCommand, commandAdmission, conflictingFlags, desktopPublication, iosExistingBuild } from "../command-policy.mjs";
+import { COMMAND_TABLE, POLICY_TIERS } from "../command-table.mjs";
 
 import { armCompilerTripwire } from "../compiler-tripwire.mjs";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,7 +45,16 @@ async function requireGreenCheck() {
   for (const line of refused.lines) console.error(line);
   process.exit(refused.exitCode);
 }
-const helpOrVersion = args.includes("-h") || args.includes("--help") || args.includes("-v") || args.includes("--version");
+// -v / --version is right-release's own only as the first word; asksForHelp says where a help word counts.
+const helpOrVersion = asksForHelp(args) || first === "-v" || first === "--version";
+// Only these scripts stop on -h / --help before acting. Help for any other command is the general help, printed here, and nothing is started.
+const HELP_SCRIPTS = new Set(["apple-profile-create.mjs", "apple-profile-renew.mjs", "app-sync-command.mjs", "build-release.mjs", "deps.mjs", "github-release.mjs", "hardeningscan.mjs", "ios-credentials-command.mjs", "model-promote.mjs", "release.mjs", "ship-command.mjs", "swift-package-command.mjs", "upload-release.mjs"]);
+// These two dispatch to another script than the command table names, and that one does not answer help.
+const dispatchesElsewhere = (first === "publish" && ["cargo", "npm", "swift"].includes(args[1])) || (first === "build" && args.includes("--web"));
+if (asksForHelp(args) && COMMAND_TABLE[first] && (dispatchesElsewhere || !HELP_SCRIPTS.has(COMMAND_TABLE[first][0]))) {
+  printHelp();
+  process.exit(0);
+}
 // Refuse ambiguous flags and unqualified uploads before the app check.
 // Desktop publication, including a seal rehearsal, needs the selected gate result.
 {
@@ -59,7 +68,7 @@ const helpOrVersion = args.includes("-h") || args.includes("--help") || args.inc
     process.exit(2);
   }
   const signHalf = verdict.tier === POLICY_TIERS.hostAdmitted && (first === "package" || (first === "qa" && !["audit", "policy", "runner"].includes(args[1])));
-  if (!helpOrVersion && ((!dryRun && signHalf) || desktopPublication(args))) {
+  if (!helpOrVersion && ((!dryRun && signHalf) || desktopPublication(args) || (iosExistingBuild(args) && args.includes("--apply")))) {
     const { spawnSync } = await import("node:child_process");
     const { readGateStored } = await import("../gate-release-admission.mjs");
     const { readSourceSplit } = await import("../source-split.mjs");
@@ -117,7 +126,8 @@ if (first === "scan" || first === "steps" || first === "typecheck") {
   process.exit(await ({ scan: scanCommand, steps: stepsCommand, typecheck: typecheckCommand })[first](args.slice(1)));
 }
 
-if (!helpOrVersion) await requireGreenCheck();
+// The staleness check builds nothing and is itself a check, so no green check guards it.
+if (!helpOrVersion && !(first === "stage-xcframework" && args.includes("--check"))) await requireGreenCheck();
 
 if (first === "--version" || first === "-v") {
   // The version child above owns the exit; no other command runs beside it.
@@ -173,11 +183,14 @@ if (first === "--version" || first === "-v") {
   run("inventory-check.mjs", args.slice(2));
 } else if (first === "model") {
   const rest = args.slice(1);
-  if (rest[0] !== "promote") {
-    console.error("right-release model: expected promote");
+  if (rest[0] === "preflight") {
+    run("model-delivery-preflight.mjs", rest.slice(1));
+  } else if (rest[0] === "promote") {
+    run("model-promote.mjs", rest.slice(1));
+  } else {
+    console.error("right-release model: expected promote or preflight");
     process.exit(2);
   }
-  run("model-promote.mjs", rest.slice(1));
 } else if (first === "addon") {
   run("addon-command.mjs", args.slice(1));
 } else if (first === "direct-release") {
@@ -306,6 +319,7 @@ Commands:
   upload --release <id> --platform mac|win --tier patch|update
                                                       Upload one sealed release; never builds
   upload --platform ios --release <id> [--apply]       Sealed IPA to TestFlight, then the exact build into the beta groups; dry run unless --apply (macOS)
+  upload --platform ios --marketing-version <v> --build-number <n> [--internal-only|--make-internal-only] [--apply]  Groups of a build already in App Store Connect
   ios-credentials store --key-id <KEYID> --issuer <uuid> | check
                                                       Put the App Store Connect API key (stdin), key id and issuer into the login Keychain once, or check them; never a file (macOS)
   steps --qualification-plan --host <os> [--root <repo>] [--verify <file>]   Generate or verify source-bound gate and installed-QA obligations
@@ -358,6 +372,7 @@ Commands:
                                                       Registry, account, dependency, app & hygiene drift (public endpoints)
   model promote --authority <app-key> --config <file> [--dry-run]
                                                       Sign and promote one runtime/model artifact
+  model preflight <r2|worker> [--config <file>]       Read-only proof of the pinned model objects and the model Worker (config modelDelivery)
   addon doctor|build|upload|adopt <options>           Manage a signed headless add-on
   provision-model [--config <file>] [--id <bundle>] [--dry-run]  Fetch each modelBundles entry's pinned files into its dest, verifying size and sha256 (resumable; nothing unpinned)
   direct-release finalize [--config <file>] [--output-dir <dir>] [--dry-run]  Archive (.zip for Windows, .tar.gz for macOS/Linux), SLSA provenance and CycloneDX SBOM, signed release manifest, install.ps1/install.sh bootstraps (with optional postSwapArgs), and publication plans (checked; uploads nothing)

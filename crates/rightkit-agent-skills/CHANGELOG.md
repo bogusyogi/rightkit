@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- `/tree` answers on the daemon's slash API like every other interactive command: it says the command runs in the terminal session. Before, the API did not know it.
 
 - **Breaking:** requires `rightkit-agent-config` 0.2. The names a host sets are read from that copy; a host that sets them on 0.1 gets the defaults.
 - Additive. `host_catalog::install_skill_catalog()` installs the `rightkit-agent-host-traits` `SkillCatalog` over this crate (manifest parsing, triggered skills, catalog listing), moved from CodeRight. New dependency `rightkit-agent-host-traits`. Not compiled or run.
