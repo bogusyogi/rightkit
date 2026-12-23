@@ -21,9 +21,9 @@ use rightkit_agent_orchestration::coding::subagent_routing::{
 
 use crate::api::DaemonSubagentSupervisor;
 use crate::api::{
-    build_subagent_fork, cleanup_subagent_worktree, confined_worktree_refusal,
-    decorate_user_payload_with_system_reminder, dynamic_user_turn_reminder, lock_recover,
-    native_spawn_route, now_iso, now_millis, prepare_subagent_workspace, publish_agent_roster,
+    build_subagent_fork, cleanup_subagent_worktree, decorate_user_payload_with_system_reminder,
+    dynamic_user_turn_reminder, lock_recover, native_spawn_route, now_iso, now_millis,
+    plain_worktree_refusal, prepare_subagent_workspace, publish_agent_roster,
     record_subagent_runtime_span, record_subagent_transcript_artifact, BudgetDecision, DaemonState,
     LiveSession, RunBudgetLedger, RunSubagentBudget, SubagentIdentity, SubagentSpan,
     SubagentSpanExecution, SubagentSpanSubject,
@@ -1622,6 +1622,7 @@ impl DaemonState {
             // Set for a child that works in the parent's workspace and started alone: how many
             // children the parent had started by then.
             let mut alone_since = None;
+            let mut own_worktree = None;
             if options.worktree.is_none()
                 && subagent_may_write(
                     &role,
@@ -1639,10 +1640,12 @@ impl DaemonState {
                     }
                     None => (0, 0),
                 };
-                match default_subagent_worktree(&parent_workspace, in_flight).await {
-                    Ok(worktree) => {
-                        alone_since = worktree.is_none().then_some(started);
-                        options.worktree = worktree;
+                match default_subagent_worktree(&parent_workspace, &role, &sub_id, in_flight).await
+                {
+                    Ok(None) => alone_since = Some(started),
+                    Ok(made) => {
+                        options.worktree = Some(Default::default());
+                        own_worktree = made;
                     }
                     Err(reason) => {
                         tracing::info!(%reason, "sub-agent shares its parent's workspace");
@@ -1650,14 +1653,13 @@ impl DaemonState {
                     }
                 }
             }
-            let (workspace, cleanup_worktree) = match prepare_subagent_workspace(
-                &parent_workspace,
-                &role,
-                &sub_id,
-                &options,
-            )
-            .await
-            {
+            let prepared = match own_worktree {
+                Some(path) => Ok((path, None)),
+                None => {
+                    prepare_subagent_workspace(&parent_workspace, &role, &sub_id, &options).await
+                }
+            };
+            let (workspace, cleanup_worktree) = match prepared {
                 Ok(prepared) => prepared,
                 Err(e) => {
                     if let Some(parent) = parent_session.as_ref() {
@@ -2983,28 +2985,41 @@ pub(crate) fn shared_workspace_note(reason: &str) -> String {
     format!("This sub-agent worked in the parent's workspace while another one was running, so both may have changed the same files. It got no worktree of its own: {reason}")
 }
 
-/// The worktree of a sub-agent that may write and whose caller asked for none: its own when others
-/// are running (its slot is already admitted, so `in_flight` counts it), else none. `Err` is why it
-/// shares the workspace all the same: the default must not fail a child nobody asked to isolate.
-pub(crate) async fn default_subagent_worktree(
-    parent_workspace: &str,
-    in_flight: u32,
-) -> Result<Option<rightkit_agent_coding_tools::SubagentWorktreeOptions>, String> {
-    if in_flight <= 1 {
-        return Ok(None);
-    }
-    if let Some(reason) = confined_worktree_refusal(parent_workspace) {
-        return Err(reason);
+/// Why a sub-agent nobody asked to isolate gets no worktree in this workspace, or `None`.
+async fn default_worktree_refusal(parent_workspace: &str) -> Option<String> {
+    let place =
+        std::path::Path::new(parent_workspace).join(rightkit_agent_config::state_dir_name());
+    if let Some(reason) = plain_worktree_refusal(parent_workspace, &place) {
+        return Some(reason);
     }
     // A worktree is cut from the parent's HEAD.
     if !workspace_has_head_commit(parent_workspace).await {
-        return Err("git found no commit in the workspace to make one from".into());
+        return Some("git found no commit in the workspace to make one from".into());
     }
-    Ok(Some(rightkit_agent_coding_tools::SubagentWorktreeOptions {
-        branch: None,
-        path: None,
-        cleanup: false,
-    }))
+    None
+}
+
+/// Makes the worktree of a sub-agent that may write and whose caller asked for none, when others are
+/// running (its slot is already admitted, so `in_flight` counts it). `Err` is why it shares the
+/// workspace all the same: the default must not fail a child nobody asked to isolate.
+pub(crate) async fn default_subagent_worktree(
+    parent_workspace: &str,
+    role: &str,
+    sub_id: &str,
+    in_flight: u32,
+) -> Result<Option<String>, String> {
+    if in_flight <= 1 {
+        return Ok(None);
+    }
+    if let Some(reason) = default_worktree_refusal(parent_workspace).await {
+        return Err(reason);
+    }
+    let options = rightkit_agent_coding_tools::SubagentSpawnOptions {
+        worktree: Some(Default::default()),
+        ..Default::default()
+    };
+    let (path, _) = prepare_subagent_workspace(parent_workspace, role, sub_id, &options).await?;
+    Ok(Some(path))
 }
 
 /// Why a child that started alone in the parent's workspace shared it all the same: the parent
@@ -3017,7 +3032,7 @@ pub(crate) async fn shared_with_a_later_child(
     if now <= then {
         return None;
     }
-    default_subagent_worktree(parent_workspace, 2).await.err()
+    default_worktree_refusal(parent_workspace).await
 }
 
 /// True when `workspace` is a git checkout whose HEAD names a commit, so a worktree can be cut

@@ -1301,7 +1301,7 @@ pub(crate) fn governed_workspace_worktree_pool(
 }
 
 /// Why git, confined to the workspace alone, cannot make a worktree in it, or `None` when it can.
-pub(crate) fn confined_worktree_refusal(parent_workspace: &str) -> Option<String> {
+fn confined_worktree_refusal(parent_workspace: &str) -> Option<String> {
     let workspace = std::path::Path::new(parent_workspace);
     rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
         workspace,
@@ -1309,6 +1309,25 @@ pub(crate) fn confined_worktree_refusal(parent_workspace: &str) -> Option<String
         &workspace.join(rightkit_agent_config::state_dir_name()),
     )
 }
+
+/// Why the older way, where git may write to the main repository, cannot make a worktree at `path`,
+/// or `None` when it can.
+pub(crate) fn plain_worktree_refusal(
+    parent_workspace: &str,
+    path: &std::path::Path,
+) -> Option<String> {
+    rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
+        std::path::Path::new(parent_workspace),
+        std::path::Path::new(&crate::api_environments::managed_sandbox_root(
+            parent_workspace,
+        )),
+        path,
+    )
+}
+
+/// Two `git worktree add` in one repository at the same moment can fail: one reads the record the
+/// other has only half written ("failed to read .git/worktrees/<name>/commondir").
+static WORKTREE_ADD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(crate) async fn prepare_subagent_workspace(
     parent_workspace: &str,
@@ -1341,19 +1360,16 @@ pub(crate) async fn prepare_subagent_workspace(
     let refusal = if interchangeable {
         confined_worktree_refusal(parent_workspace)
     } else if worktree.path.is_none() {
-        rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
-            &parent,
-            std::path::Path::new(&crate::api_environments::managed_sandbox_root(
-                parent_workspace,
-            )),
-            std::path::Path::new(&path),
-        )
+        plain_worktree_refusal(parent_workspace, std::path::Path::new(&path))
     } else {
         None
     };
     if let Some(reason) = refusal {
         return Err(format!("failed to create sub-agent worktree: {reason}"));
     }
+    // A git that hangs must not hold up every later sub-agent: after a minute, go on without the turn.
+    let turn = std::time::Duration::from_secs(60);
+    let _one_at_a_time = tokio::time::timeout(turn, WORKTREE_ADD.lock()).await.ok();
     if interchangeable {
         let process_adapter =
             crate::main_runtime::governed_child_process_launcher().map_err(|error| {
