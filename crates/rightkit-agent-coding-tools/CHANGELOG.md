@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- **Security:** `view_image` compares whole folder names (a workspace `/work/app` no longer admits `/work/app-secret`) and refuses a path outside the workspace, or one with `..`, before the disk is asked. `worktree_enter` and `worktree_exit` refuse a network path and a path or branch that git would read as an option; on Windows a path needs a drive letter or is relative.
 - **Security, breaking:** the `lsp` tool no longer takes `server_path` and `server_args`; they started any program as a read-only call. A server named in a workspace's `lsp.json` starts only after the user entered exactly its path, arguments and extensions in the settings (`lsp_tool::save_lsp_servers`, kept outside the workspace); until then `PATH` discovery is used and the status source is `approval-needed`. An entry that is already in an `lsp.json` has to be removed and entered again once; saving the form does not approve it. Relative `PATH` entries are skipped.
 - Breaking: `browser_consent::imported_profile_name` is gone; `rightkit_browser::imported_profile_name` is the one rule for it. Two browser profiles never share one private copy. Requires `rightkit-browser` 0.3.17.
 - `list_mcp_sources` names the `needs-auth` state (#1245).
