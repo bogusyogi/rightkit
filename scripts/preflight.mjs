@@ -220,7 +220,7 @@ function npmRecipes({ root }) {
 
 /** Closure pins of a unit's direct dependencies that fall outside the range the unit declares (`workspace:` read as the
  *  workspace package's version, the way pnpm packs it). */
-export function closurePinsOutsideRanges(manifest, entry, packages) {
+export function closurePinsOutsideRanges(manifest, entry, packages, pending = new Set()) {
   const out = [];
   const install = entry?.closure?.install ?? {};
   for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) for (const [dep, spec] of Object.entries(manifest[field] ?? {})) {
@@ -228,13 +228,16 @@ export function closurePinsOutsideRanges(manifest, entry, packages) {
     if (typeof pin !== "string") continue;
     let range = String(spec);
     const workspace = /^workspace:(.*)$/.exec(range);
+    // waiting: the range starts at the sibling's own version in this tree, and that version is not published yet, so no
+    // published version is inside it. The pin cannot be fixed until the sibling goes out; it is no fault of this commit's build.
+    const waiting = Boolean(workspace) && ["^", "~", "*", ""].includes(workspace[1]) && pending.has(dep);
     if (workspace) {
       const local = packages.get(dep)?.manifest?.version;
       if (!local) continue;
       const kind = workspace[1];
       range = kind === "^" || kind === "~" ? `${kind}${local}` : kind === "*" || kind === "" ? local : kind;
     }
-    if (!range.split("||").some((alt) => satisfies(pin, alt.trim() || "*", "npm"))) out.push({ dep, pin, range });
+    if (!range.split("||").some((alt) => satisfies(pin, alt.trim() || "*", "npm"))) out.push({ dep, pin, range, waiting });
   }
   return out;
 }
@@ -259,17 +262,29 @@ export function npmSurface({ root, inventory = readJson(root, "ci/consumer-recip
     // Only a unit whose version is not yet published: its consumer runs at the next publish. A published unit's pins were
     // checked when it went out (83 stale pins across 22 recipes today, none of them blocking until that unit is bumped).
     if (!pending.has(unit)) continue;
-    out.push(...closurePinProblems(unit, pkg, entry, packages));
+    // A pin that waits on an unpublished sibling stops that unit's publish (publishPinProblems), not a build: with it here, no
+    // workspace could build until the sibling was published, and nothing could be published without a build (23 December 2026).
+    out.push(...closurePinProblems(unit, pkg, entry, packages, pending).filter((p) => !p.waiting));
   }
   return out;
 }
 
 /** npm-surface's G02 problems for one unit: each closure pin outside the range the unit declares. */
-export function closurePinProblems(unit, pkg, entry, packages) {
-  return closurePinsOutsideRanges(pkg.manifest, entry, packages).map(({ dep, pin, range }) => ({
+export function closurePinProblems(unit, pkg, entry, packages, pending = new Set()) {
+  return closurePinsOutsideRanges(pkg.manifest, entry, packages, pending).map(({ dep, pin, range, waiting }) => ({
     problem: `${unit}: reviewed closure pins ${dep} ${pin}, outside the ${range} that ${pkg.file} declares`,
-    fix: `pin ${dep} in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json to a published version inside ${range}`,
+    fix: waiting
+      ? `publish ${dep} ${packages.get(dep).manifest.version} first, then pin it in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json`
+      : `pin ${dep} in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json to a published version inside ${range}`,
+    waiting,
   }));
+}
+
+/** Every closure-pin problem of one unit about to be published, the waiting ones included: its consumer would install a
+ *  sibling older than the range it declares. Each publish route asks this of each unit before it packs (scripts/ci/publish-pins.mjs). */
+export function publishPinProblems({ root, unit, inventory = readJson(root, "ci/consumer-recipes.json"), packages = workspacePackages(root), pending = new Set(pendingPublication(root).npm) }) {
+  const pkg = packages.get(unit), entry = inventory?.npm?.[unit];
+  return pkg && entry ? closurePinProblems(unit, pkg, entry, packages, pending) : [];
 }
 
 // G02's own failure, frozen (bogusyogi/orthic#36 proposal 32): @rightkit/agent-ui-approvals 0.2.2's real inputs at
