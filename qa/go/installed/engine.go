@@ -251,7 +251,7 @@ type StopRecord struct {
 	ShutdownError    string   `json:"shutdown_error,omitempty"`
 	ExitCode         *int32   `json:"exit_code"`
 	Signal           string   `json:"signal,omitempty"` // what ended it, when no exit code
-	Steps           []Step   `json:"steps"`
+	Steps            []Step   `json:"steps"`
 	Cleaned          bool     `json:"cleaned"`
 	LeftBehind       []Row    `json:"left_behind,omitempty"`
 	TreeGone         bool     `json:"tree_confirmed_gone"`

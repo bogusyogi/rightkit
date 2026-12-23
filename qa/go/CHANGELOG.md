@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `installed`: checks of an installed app's engine from outside: signature and quarantine, a staged copy, the delivery receipt, the engine's requests over its pipes, snapshots of folders, and a stop that proves nothing is left running. It replaces `@rightkit/qa`'s `installed-harness` and `process-tree`.
+- Add to `proc`: `OwnedCommand.Start` for a program that is no test, `Child.EndSignal`, and `ProcessEntry.Created`.
+- Fix `proc` on macOS: `TerminateTree` no longer fails for a child that already left and was not collected.
 - Fix `owner`: a control token file that cannot be removed is an error of `Quit` and of a failed launch, with its path; a scratch folder that stays fails the test (`TestHarness`).
 - Add to `owner`: `App.QuitAtEnd`, which quits at the end of a journey and fails it when that did not go clean.
 - Add `vaultscreen`: create, save, lock and import in a vault app's window in a `rightctl` session, type a secret without waiting on its value, reach controls by Tab and check that they are named.
