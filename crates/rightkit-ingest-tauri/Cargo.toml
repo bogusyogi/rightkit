@@ -49,11 +49,15 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 
 [dev-dependencies]
-# The recovery tests run the real engine: `examples/recovery_engine_host.rs` is `engine_main`. No
-# cycle: the engine crate does not depend on this one.
+# The recovery tests run the real engine, `engine_main`. No cycle: the engine crate does not depend on this one.
 rightkit-ingest-engine = { version = "0.1.0", path = "../rightkit-ingest-engine" }
 rightkit-speech-client = { version = "0.5.5", path = "../rightkit-speech-client" }
 tempfile = "3"
+
+# The program is also the engine it starts, so it has its own `main`.
+[[test]]
+name = "engine_recovery"
+harness = false
 
 [package.metadata.rightkit]
 continuous = true

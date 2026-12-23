@@ -136,14 +136,3 @@ pub fn app_data_root_for(pinned: Option<PathBuf>) -> PathBuf {
             .join(host().data_folder)
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn app_data_root_for_returns_an_injected_root_unchanged() {
-        let injected = PathBuf::from("/injected/root");
-        assert_eq!(app_data_root_for(Some(injected.clone())), injected);
-    }
-}

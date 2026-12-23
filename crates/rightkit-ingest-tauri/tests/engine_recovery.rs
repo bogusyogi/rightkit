@@ -1,16 +1,17 @@
-//! The shell's engine supervisor over the real engine process (`examples/recovery_engine_host.rs`,
-//! `engine_main` under a neutral host identity): a killed engine is replaced and serves again.
+//! The shell's engine supervisor over the real engine process (this same
+//! program: `engine_main` under a neutral host identity): a killed engine is replaced and serves again.
 //! Every wait has a deadline, so a stalled engine fails the test.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rightkit_ingest_engine::engine_main;
 use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, LicenceNames};
 use rightkit_ingest_tauri::shell_config::{ShellConfig, WindowSurface};
 use rightkit_roots::mode::AppId;
+use rightkit_speech_client::HostRole;
 
-/// The engine's name in its `hello` frame, and the names the shell installs. The engine example
-/// installs the same values in `examples/recovery_engine_host.rs`.
+/// The names the shell and the engine install.
 fn host() -> IngestHostConfig {
     IngestHostConfig {
         product: "Test Host",
@@ -61,31 +62,12 @@ fn shell_config() -> ShellConfig {
         legal_manifest: "{}",
         legal_contract: "{}",
         legal_namespace: "rightkit-test-host",
-        engine_binary: "recovery_engine_host",
+        engine_binary: "rightkit-test-engine",
         cloudkit_helper_bundle: "RightkitTestCloudKitHelper.app",
         apple_credential_helper: "RightkitTestCredentials",
         apple_team_id: "TESTTEAMID",
         sync_consent_marker: "rightkit-test-host.sync.v1",
     }
-}
-
-/// The engine example, which `cargo test` builds beside this test's binary in `target/<profile>/examples`.
-fn engine_binary() -> PathBuf {
-    let exe = std::env::current_exe().expect("test binary path");
-    let profile = exe
-        .parent()
-        .and_then(Path::parent)
-        .expect("the target profile folder");
-    let binary = profile.join("examples").join(format!(
-        "recovery_engine_host{}",
-        std::env::consts::EXE_SUFFIX
-    ));
-    assert!(
-        binary.is_file(),
-        "no engine example at {}; cargo test builds it",
-        binary.display()
-    );
-    binary
 }
 
 /// Total wall-clock cap for a single test. If exceeded the test fails, but
@@ -242,7 +224,10 @@ fn start(test_env: &RecoveryTestEnv) -> rightkit_ingest_tauri::engine_supervisor
     // The supervisor reads the host's names, which a host installs at start.
     rightkit_ingest_tauri::shell_config::install(shell_config()).expect("shell config");
     rightkit_ingest_tauri::engine_supervisor::EngineSupervisor::start_awaiting_init(
-        engine_binary().to_string_lossy().to_string(),
+        std::env::current_exe()
+            .expect("this program's path")
+            .to_string_lossy()
+            .to_string(),
         rightkit_job_queue::RestartPolicy::default(),
         Some(test_env.data_dir()),
     )
@@ -276,7 +261,6 @@ fn wait_ready(
 }
 
 /// The engine is killed while it serves a host: a new process takes over and answers.
-#[test]
 fn recovers_after_the_engine_is_killed() {
     with_hard_timeout("recovers_after_the_engine_is_killed", || {
         let test_env = RecoveryTestEnv::new("recovers-after-kill");
@@ -303,7 +287,6 @@ fn recovers_after_the_engine_is_killed() {
 /// #175: `Init` is built off the setup thread and sent after the child is already
 /// running. The deferred `Init` must be kept for replay, so an engine killed after
 /// it still comes back Ready.
-#[test]
 fn deferred_init_is_replayed_after_the_engine_is_killed() {
     with_hard_timeout(
         "deferred_init_is_replayed_after_the_engine_is_killed",
@@ -328,4 +311,43 @@ fn deferred_init_is_replayed_after_the_engine_is_killed() {
             supervisor.shutdown();
         },
     );
+}
+
+/// The checks, or with `--data-dir <folder>` first the engine they start: this program is both, so no
+/// check looks for another program's file.
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--data-dir") => {
+            let root = args.get(1).expect("--data-dir needs a folder");
+            rightkit_ingest_protocol::isolate_user_folders(Path::new(root));
+            engine_main(host(), HostRole::Neutral);
+        }
+        _ => run(&args),
+    }
+}
+
+/// Runs each check whose name holds one of the filters in `args`, or all. A failure ends the run.
+fn run(args: &[String]) {
+    let checks: [(&str, fn()); 2] = [
+        (
+            "recovers_after_the_engine_is_killed",
+            recovers_after_the_engine_is_killed,
+        ),
+        (
+            "deferred_init_is_replayed_after_the_engine_is_killed",
+            deferred_init_is_replayed_after_the_engine_is_killed,
+        ),
+    ];
+    let filters: Vec<&String> = args.iter().filter(|arg| !arg.starts_with('-')).collect();
+    for (name, check) in checks {
+        if !filters.is_empty() && !filters.iter().any(|filter| name.contains(filter.as_str())) {
+            continue;
+        }
+        println!("test {name} ...");
+        if !args.iter().any(|arg| arg == "--list") {
+            check();
+            println!("test {name} ... ok");
+        }
+    }
 }
