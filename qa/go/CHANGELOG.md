@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix `owner`: a control token file that cannot be removed is an error of `Quit` and of a failed launch, with its path; a scratch folder that stays fails the test (`TestHarness`).
+- Add to `owner`: `App.QuitAtEnd`, which quits at the end of a journey and fails it when that did not go clean.
 - Add `vaultscreen`: create, save, lock and import in a vault app's window in a `rightctl` session, type a secret without waiting on its value, reach controls by Tab and check that they are named.
 - Add to `owner`: `QaConfig.RealDataDir` and `ReadRealDataFile` (the app's data folder as `[snapshot]` names it).
 - Add to `owner`: `QaConfig.ReadDataState` and `DataState.Changed`, which show that the folders `[snapshot]` covers did not change.
