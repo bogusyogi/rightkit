@@ -304,6 +304,14 @@
       "types": "./dist/components/runtime/specs/derivations.d.ts",
       "import": "./dist/components/runtime/specs/derivations.js"
     },
+    "./components/runtime/useBenchmarkForm": {
+      "types": "./dist/components/runtime/useBenchmarkForm.d.ts",
+      "import": "./dist/components/runtime/useBenchmarkForm.js"
+    },
+    "./components/runtime/finetuningFraction": {
+      "types": "./dist/components/runtime/finetuningFraction.d.ts",
+      "import": "./dist/components/runtime/finetuningFraction.js"
+    },
     "./components/workbench/transcriptParsing": {
       "types": "./dist/components/workbench/transcriptParsing.d.ts",
       "import": "./dist/components/workbench/transcriptParsing.js"
