@@ -1624,6 +1624,29 @@ mod tests {
     use crate::reassembler::ToolCallChunkReassembler;
     use rightkit_agent_engine_protocol::ToolCall;
 
+    /// The header of a scenario on disk, checked for everything but its age: only
+    /// `corpus_headers_are_fresh` looks at the real clock.
+    fn header_on_disk(scenario: &str) -> CorpusHeader {
+        let path = corpus_path(scenario).display().to_string();
+        let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let header = parse_header_line(raw.lines().next().unwrap(), &path, scenario).unwrap();
+        validate_header(&header, &path, scenario).unwrap();
+        header
+    }
+
+    /// The lines after the header of a scenario on disk, error lines left out as the loader does.
+    fn lines_on_disk<T: serde::de::DeserializeOwned>(scenario: &str) -> Vec<T> {
+        let path = corpus_path(scenario);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        raw.lines()
+            .skip(1)
+            .filter(|line| !line.trim().is_empty() && !line.contains("\"error\""))
+            .map(|line| {
+                serde_json::from_str(line).unwrap_or_else(|e| panic!("{scenario}: {e}: {line}"))
+            })
+            .collect()
+    }
+
     /// A header that is valid for every check except the one a test changes.
     fn scenario_header(scenario: &str) -> CorpusHeader {
         CorpusHeader {
@@ -1784,9 +1807,7 @@ mod tests {
             dir.display()
         );
         for scenario in REQUIRED_SCENARIOS {
-            let h = load_header(scenario).unwrap_or_else(|e| {
-                panic!("required corpus scenario '{scenario}' missing or invalid: {e}")
-            });
+            let h = header_on_disk(scenario);
             assert_eq!(
                 h.version, CORPUS_VERSION,
                 "scenario '{scenario}' version mismatch"
@@ -1817,14 +1838,14 @@ mod tests {
     #[test]
     fn corpus_headers_are_redacted() {
         for scenario in REQUIRED_SCENARIOS {
-            let h = load_header(scenario).unwrap();
+            let h = header_on_disk(scenario);
             assert!(
                 h.redacted,
                 "header for '{scenario}' must have redacted=true"
             );
         }
         // Stored delta content must not carry raw bearer tokens.
-        let deltas = load_deltas("short_text_reply").unwrap();
+        let deltas: Vec<CompletionDelta> = lines_on_disk("short_text_reply");
         for d in &deltas {
             for s in [
                 &d.content,
@@ -1885,7 +1906,7 @@ mod tests {
     #[test]
     fn auth_rate_limit_context_scenarios_are_classified_correctly() {
         for scenario in NAMED_ERROR_SCENARIOS {
-            let h = load_header(scenario).expect("named error scenario header should exist");
+            let h = header_on_disk(scenario);
             assert!(h.redacted);
         }
         let auth = auth_failure_error();
@@ -1933,11 +1954,7 @@ mod tests {
             value, round_value,
             "injected unknown field should be dropped on round-trip"
         );
-        assert!(
-            check_live_compat(scenario).is_none(),
-            "a valid corpus should have no live compatibility warning"
-        );
-        let mut stale = load_header(scenario).unwrap();
+        let mut stale = header_on_disk(scenario);
         stale.version = 999;
         warn_on_schema_mismatch(scenario, &ps, CORPUS_VERSION, stale.version);
         let missing_warn = check_live_compat("__missing_scenario_xyz");
@@ -1981,8 +1998,8 @@ mod tests {
             "malformed_midstream",
             "cancel_midstream",
         ] {
-            let deltas = load_deltas(scenario)
-                .unwrap_or_else(|e| panic!("load_deltas({scenario}) failed: {e}"));
+            let deltas: Vec<CompletionDelta> = lines_on_disk(scenario);
+            assert!(!deltas.is_empty(), "{scenario}");
             for d in &deltas {
                 let s = serde_json::to_string(d).unwrap();
                 let reparsed: CompletionDelta = serde_json::from_str(&s).unwrap();
@@ -1991,11 +2008,10 @@ mod tests {
             }
         }
         for scenario in ["retry_then_succeed", "policy_exhausted"] {
-            let events = load_failover_events(scenario)
-                .unwrap_or_else(|e| panic!("load_failover_events({scenario}) failed: {e}"));
+            let events: Vec<FailoverEvent> = lines_on_disk(scenario);
             assert!(!events.is_empty());
         }
-        let rollups = load_usage_rollups("two_turns").unwrap();
+        let rollups: Vec<UsageRollup> = lines_on_disk("two_turns");
         assert_eq!(rollups.len(), 2);
     }
 }

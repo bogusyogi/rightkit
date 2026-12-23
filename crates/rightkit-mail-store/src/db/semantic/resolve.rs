@@ -146,9 +146,8 @@ pub fn verify_model_files_present(dir: &Path, model_id: &str) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::semantic::model_install::{
-        model_spec, scratch_dir, store_app, PinnedFile, MODEL_ID,
-    };
+    use crate::db::semantic::model_install::scratch::scratch_dir;
+    use crate::db::semantic::model_install::{model_spec, store_app, PinnedFile, MODEL_ID};
     use rightkit_models::InstallOptions;
 
     #[test]

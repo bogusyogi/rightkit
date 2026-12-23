@@ -1119,3 +1119,6 @@ impl KeywordStream {
         self.result.take_unreported(&mut self.reported_last_frame)
     }
 }
+
+#[cfg(test)]
+mod parity_tests;
