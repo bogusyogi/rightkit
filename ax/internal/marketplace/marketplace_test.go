@@ -502,6 +502,13 @@ func TestValidateFetchClonesTheRef(t *testing.T) {
 	writeFile(t, work, "gitconfig", "")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(work, "gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// The user ignore and attributes files still default to ~/.config/git.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	// A git hook exports these, and they would aim git at the real repository.
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
 	repo := filepath.Join(work, "pulse")
 	pulseCheckout(t, work, pulseDescription, "pulse", "0.1.0")
 	git := func(args ...string) string {

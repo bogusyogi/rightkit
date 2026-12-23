@@ -243,3 +243,29 @@ pub fn configure_dpi_awareness(on_error: fn(&str, &str)) -> DpiMode {
     }
     DpiMode::Unaware
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monitor_id_stops_at_nul() {
+        let mut info = MONITORINFOEXW::default();
+        for (i, c) in "\\\\.\\DISPLAY2".encode_utf16().enumerate() {
+            info.szDevice[i] = c;
+        }
+        assert_eq!(monitor_id(&info), "\\\\.\\DISPLAY2");
+    }
+
+    #[test]
+    fn monitor_id_empty_when_unset() {
+        assert_eq!(monitor_id(&MONITORINFOEXW::default()), "");
+    }
+
+    #[test]
+    fn monitor_id_full_length_without_nul() {
+        let mut info = MONITORINFOEXW::default();
+        info.szDevice.fill(b'A' as u16);
+        assert_eq!(monitor_id(&info).len(), info.szDevice.len());
+    }
+}

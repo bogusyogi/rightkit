@@ -684,3 +684,17 @@ pub fn request_dense(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn missing_model_dir_reports_dense_unavailable() {
+        let error = super::load_eg2()
+            .err()
+            .expect("loader must refuse without a model dir");
+        assert!(
+            error.starts_with("dense_unavailable"),
+            "unexpected reason: {error}"
+        );
+    }
+}

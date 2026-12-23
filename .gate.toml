@@ -246,7 +246,7 @@ features = "agent_hooks-host-env"
 features = "commands"
 
 [workspace.rightkit-job-queue]
-features = "serve,input-file"
+features = "serve,input-file,service"
 
 [workspace.rightkit-llm]
 features = "agent_providers"

@@ -391,3 +391,74 @@ pub fn shim_main(
     }
     0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IDENTITY: BrokerIdentity = BrokerIdentity {
+        server: "test",
+        token_env: "RIGHTKIT_TEST_RUN_TOKEN",
+        shim_flag: "--test-mcp",
+        suite_label: "agent-test",
+        service: "agent",
+        role: "test-agent-broker",
+        client_app: "test-agent-shim",
+        version: "0",
+        unreachable: "the run did not answer",
+        max_connections: 4,
+        max_line_bytes: 1024 * 1024,
+    };
+
+    struct Echo;
+    impl ToolBridge for Echo {
+        fn list(&self) -> Vec<Value> {
+            vec![json!({"name": "echo"})]
+        }
+        fn call(&self, _name: &str, _arguments: &Value) -> CallAnswer {
+            CallAnswer {
+                text: "ran".to_string(),
+                is_error: false,
+                image: None,
+            }
+        }
+        fn reply_dropped(&self) {}
+    }
+
+    /// A shim with the run's secret is served; one with a wrong secret is answered
+    /// `unauthenticated` by the host, gets no connection, and nothing runs.
+    #[test]
+    fn the_broker_serves_only_a_shim_with_the_run_secret() {
+        let scratch = Suite::per_run_temp("broker-test").expect("scratch folder");
+        let config_path = scratch.root().join("mcp.json");
+        let (hosted, queue) = start(&IDENTITY, &config_path).expect("broker");
+        let written = std::fs::read_to_string(&config_path).expect("mcp config");
+        let config: Value = serde_json::from_str(&written).expect("mcp config is JSON");
+        let server = &config["mcpServers"][IDENTITY.server];
+        let root = PathBuf::from(server["args"][2].as_str().expect("suite root"));
+        let secret = PrivateSecret::from_hex(
+            server["env"][IDENTITY.token_env]
+                .as_str()
+                .expect("run secret"),
+        )
+        .expect("run secret is hex");
+
+        let done = AtomicBool::new(false);
+        let (served, refused_list, refused_call) = std::thread::scope(|scope| {
+            scope.spawn(|| queue.serve(&done, &Echo));
+            let served = Upstream::connect(&IDENTITY, &root, &secret).list();
+            let other = PrivateSecret::generate().expect("another secret");
+            let mut wrong = Upstream::connect(&IDENTITY, &root, &other);
+            let refused_list = wrong.list();
+            let refused_call = wrong.call("any", &json!({}));
+            done.store(true, Ordering::SeqCst);
+            (served, refused_list, refused_call)
+        });
+        hosted.shutdown();
+
+        assert_eq!(served.len(), 1);
+        assert!(refused_list.is_empty());
+        let (text, is_error, _) = refused_call;
+        assert!(is_error && text.contains("engine_unreachable"));
+    }
+}
