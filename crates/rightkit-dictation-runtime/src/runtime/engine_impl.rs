@@ -27,6 +27,9 @@ impl EngineRuntime {
             pending_send_enter: false,
             pending_local_only: false,
             stop_started_at: None,
+            yielding: false,
+            pending_takeover: false,
+            unsent_final: None,
         }
     }
 
@@ -217,6 +220,7 @@ impl EngineRuntime {
             EngineState::Recording { .. } | EngineState::Transcribing { .. } => {
                 Err("busy: finalizing previous dictation".to_string())
             }
+            _ if self.yielding => Err("busy: handing over to another app".to_string()),
             EngineState::Idle => {
                 self.focus
                     .lock()

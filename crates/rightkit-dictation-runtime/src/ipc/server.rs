@@ -64,6 +64,22 @@ pub fn run(runtime: Arc<Mutex<EngineRuntime>>) -> anyhow::Result<()> {
     }
     ensure_worker_event_pump(&runtime, &writer, &worker_pump_started)
         .map_err(|err| anyhow::anyhow!("worker event pump failed before ready: {err}"))?;
+    // A takeover stops a live recording the way a spoken cancel-to-history does: the shell is told
+    // the recording ended, then receives the transcript for history.
+    crate::speech_service::on_yield_stop(Box::new({
+        let writer = writer.clone();
+        move |session_id: &str, stop_target| {
+            emit_event(
+                &writer,
+                EngineSchemaName::TranscribingStarted,
+                Some(session_id.to_string()),
+                Some(EnginePayload::TranscribingStarted {
+                    stop_kind: Some(rightkit_dictation_core::engine::StopKind::CancelToHistory),
+                    stop_target,
+                }),
+            );
+        }
+    }));
     // Machine-wide speech service endpoint (model is warm). Failure must not
     // take down dictation; it is logged and the engine continues stdio-only.
     let _speech_service = match crate::speech_service::start(

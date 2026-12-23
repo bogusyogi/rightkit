@@ -8,6 +8,7 @@
 - A `Neutral` headless service does not exit when idle: no other app can start it again. HeardRight's headless host still exits after 10 idle minutes.
 - A host that finds the model lease held before the holder has published its record waits up to 30 s for the record, then asks for the takeover, instead of failing as busy.
 - Requires `rightkit-dictation-inference` 0.3.0.
+- A host that yields to a takeover first stops a live recording and keeps its transcript in history (not typed), waiting up to 15 s; after that it cancels the recording and leaves the app's draft row for recovery. No new recording starts once it is yielding. A recording stopped this way runs no voice command and sends no keystroke, even if it sounds like a command. The 15 s also cover telling the app and sending the transcript, and the host does not leave before the transcript is sent or that time is up.
 
 ## 0.3.3
 

@@ -69,6 +69,9 @@ pub(crate) struct FinalizeCapture {
     /// the unrelated local `local_only` STRING binding phase 2 already uses
     /// for the deterministic L0-polished text (see `finalize_phase2_process`).
     pub(crate) local_only_stop: bool,
+    /// The takeover stopped this recording (always with `local_only_stop`): the words go to history
+    /// as spoken, so no command, keystroke or selection read runs.
+    pub(crate) takeover_stop: bool,
     pub(crate) recording_context: Option<rightkit_dictation_core::engine::RecordingContext>,
     pub(crate) context_request_attempted: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) context_original_binding: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -203,6 +206,7 @@ impl EngineRuntime {
         let stop_started_at = self.stop_started_at.take();
         let send_enter = std::mem::take(&mut self.pending_send_enter);
         let local_only_stop = std::mem::take(&mut self.pending_local_only);
+        let takeover_stop = std::mem::take(&mut self.pending_takeover);
         let (mut transcript, stop_evidence, addressed) = match result {
             Ok(final_transcript) => (
                 final_transcript.text,
@@ -270,6 +274,7 @@ impl EngineRuntime {
                 last_delivery_text,
                 last_pasted_delivery_id,
                 local_only_stop,
+                takeover_stop,
                 recording_context: self.focus.lock().recording_start_context(),
                 context_request_attempted: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
                     false,
@@ -395,7 +400,12 @@ pub(crate) fn finalize_unlocked_typed(
             // `ipc/dispatch.rs`).
             let _ = rt.begin_stop(session_id, send_enter, false);
         }
-        rt.finalize_phase1_capture_typed(session_id, result, audio_secs, standalone_action)
+        let phase1 =
+            rt.finalize_phase1_capture_typed(session_id, result, audio_secs, standalone_action);
+        if matches!(phase1, FinalizePhase1::Done(_)) {
+            rt.unsent_final = Some(session_id.to_string());
+        }
+        phase1
     };
     let (capture, generation) = match phase1 {
         FinalizePhase1::Done(result) => return result,
@@ -408,6 +418,8 @@ pub(crate) fn finalize_unlocked_typed(
     let is_current = move || check_runtime.lock().sequence_matches(generation);
     let commit = finalize_phase2_process(capture, &is_current)?;
     let mut rt = runtime.lock();
+    // Same lock as the commit: a yielding host never sees the session ended with nothing owed.
+    rt.unsent_final = Some(session_id.to_string());
     Ok(rt.finalize_phase3_commit(session_id, generation, commit))
 }
 
@@ -597,6 +609,7 @@ pub(crate) fn finalize_phase2_process(
         last_delivery_text,
         last_pasted_delivery_id,
         local_only_stop,
+        takeover_stop,
         recording_context,
         context_request_attempted,
         context_original_binding,
@@ -631,8 +644,9 @@ pub(crate) fn finalize_phase2_process(
     // dictation here — one source of truth (catalog command, app launch, or
     // macOS shortcut), so the two can't drift. KWS owns zephyr stop/send/cancel;
     // matching final-ASR phrases remain dictation here.
+    let standalone_action = standalone_action.filter(|_| !takeover_stop);
     let auto_fired_standalone = standalone_action.is_some();
-    if !auto_fired_standalone {
+    if !takeover_stop && !auto_fired_standalone {
         if let Some(commit) = chain_commit(
             &session_id,
             &transcript,
@@ -648,6 +662,9 @@ pub(crate) fn finalize_phase2_process(
         // `classify_tapped` runs the classifier `classify_action` wraps; the match below is
         // `classify_action`'s own mapping, so the value is unchanged.
         use crate::command_classify::CommandClassification;
+        if takeover_stop {
+            return None;
+        }
         match crate::command_classify::classify_tapped(
             &transcript,
             crate::settings::is_pro(),
@@ -821,7 +838,7 @@ pub(crate) fn finalize_phase2_process(
     // fresh stop-time UIA/AX capture so the selection—not the command word—
     // becomes the L2/L3 source and the active selection receives the paste.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    let selected_transform_from_ax = if ai_transform.is_none() {
+    let selected_transform_from_ax = if !takeover_stop && ai_transform.is_none() {
         captured_field
             .as_ref()
             .and_then(|field| {
@@ -887,7 +904,8 @@ pub(crate) fn finalize_phase2_process(
     // a clipboard-preserving synthetic Ctrl+C. Runs in the UNLOCKED phase 2,
     // so the fetch's ~300ms worst-case poll never holds the runtime mutex.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    if !selected_transform_from_ax
+    if !takeover_stop
+        && !selected_transform_from_ax
         && ai_transform.is_none()
         && rightkit_text_polish::text_pipeline::is_bare_summarize_trigger(&transcript)
     {
