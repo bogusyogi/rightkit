@@ -343,27 +343,13 @@ fn run(call: &Call, args: &Value) -> Result<Value> {
             // Tier 2: it needs `remoteDocs` as well. The gateway lists it only when the manifest
             // row names it (`docs_read`); what it returns passes the secret redactor like a file's
             // text, since it goes to OpenAI.
-            let mut answer = docs::read(
+            // The text is redacted on every door, as files.read's is (#578 D5).
+            docs::read(
                 &settings,
                 need_path(call)?,
                 call.pages.as_deref(),
                 call.max_chars,
-            )?;
-            // Redacted on every door, as files.read is (#578 D5), not only for the gateway.
-            {
-                let mut masked = 0usize;
-                if let Some(pages) = answer["pages"].as_array_mut() {
-                    for page in pages {
-                        if let Some(text) = page["text"].as_str() {
-                            let (clean, count) = redact::redact(text);
-                            masked += count;
-                            page["text"] = Value::String(clean);
-                        }
-                    }
-                }
-                answer["redactions"] = json!(masked);
-            }
-            Ok(answer)
+            )
         }
         "docs.write" => docs_write::write(&settings, call.origin, args),
         "files.patch" => files_write::patch(&settings, call.origin, args),

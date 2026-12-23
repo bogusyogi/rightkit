@@ -28,6 +28,7 @@
 use super::confine;
 use super::files::secret_file;
 use super::package;
+use super::redact;
 use super::settings::{HARD_DOCS_MAX_BYTES, Settings};
 use super::{Refusal, Result};
 use rightkit_docs::{Content, DocsError, DocumentRead, Limits, ReadOptions, Source};
@@ -246,7 +247,15 @@ pub fn read(
             (first, last.min(total))
         }
     };
+    // Masked with the whole document in view, before the pages and the budget cut it: the caller
+    // chooses the first page, and a secret may begin on the one before.
+    let (all, masked) = redact_pages(&all);
     let slice = window(&all, first, last, budget);
+    let redactions: usize = slice
+        .pages
+        .iter()
+        .map(|page| masked[(page.page - 1) as usize])
+        .sum();
     let chars: usize = slice.pages.iter().map(|p| p.chars).sum();
     let text_bytes: usize = slice.pages.iter().map(|p| p.text.len()).sum();
     let empty = slice.pages.iter().filter(|p| p.text.is_empty()).count();
@@ -277,7 +286,23 @@ pub fn read(
         "emptyPages": empty,
         "bytes": text_bytes,
         "returned": returned,
+        "redactions": redactions,
     }))
+}
+
+/// The pages with secrets masked, and how many masks each holds.
+fn redact_pages(all: &[String]) -> (Vec<String>, Vec<usize>) {
+    let text = all.join("\n");
+    let secrets = redact::secrets(text.as_bytes());
+    let mut start = 0usize;
+    all.iter()
+        .map(|page| {
+            let end = start + page.len();
+            let (clean, count) = redact::mask(text.as_bytes(), &secrets, start..end);
+            start = end + 1;
+            (redact::into_text(clean), count)
+        })
+        .unzip()
 }
 
 /// `--pages`: `N` or `A-B`, both 1 or more and `A` not above `B`.
@@ -513,5 +538,22 @@ pub(super) fn refusal(error: DocsError) -> Refusal {
                 app = crate::config::product()
             ),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_pages;
+
+    #[test]
+    fn a_key_that_runs_over_a_page_break_is_masked_on_both_pages() {
+        let dashes = "-----";
+        let pages = [
+            format!("one\n{dashes}BEGIN PRIVATE KEY{dashes}\nMIIE"),
+            format!("vQIB\n{dashes}END PRIVATE KEY{dashes}\ntwo"),
+        ];
+        let (clean, counts) = redact_pages(&pages);
+        assert_eq!(clean, ["one\n[redacted]", "[redacted]\ntwo"]);
+        assert_eq!(counts, [1, 1]);
     }
 }

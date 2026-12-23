@@ -120,12 +120,13 @@ pub fn info(settings: &Settings, path: &str, args: &Value, _gateway: bool) -> Re
     if let Some(wanted) = tail {
         let size = meta.len();
         let start = size.saturating_sub(TAIL_WINDOW);
+        let from = start.saturating_sub(redact::CONTEXT as u64);
         handle
-            .seek(SeekFrom::Start(start))
+            .seek(SeekFrom::Start(from))
             .map_err(|e| Refusal::new("read_failed", format!("could not seek: {}", e.kind())))?;
         let mut bytes = Vec::new();
         (&mut handle)
-            .take(TAIL_WINDOW)
+            .take(start - from + TAIL_WINDOW)
             .read_to_end(&mut bytes)
             .map_err(|e| Refusal::new("read_failed", format!("could not read: {}", e.kind())))?;
         if bytes.contains(&0) {
@@ -134,21 +135,24 @@ pub fn info(settings: &Settings, path: &str, args: &Value, _gateway: bool) -> Re
                 "tail reads text files; this one holds binary data",
             ));
         }
-        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        let mut first = ((start - from) as usize).min(bytes.len());
         // A window that starts inside the file starts inside a line: drop that partial line.
         let mut more_before = start > 0;
         if start > 0
-            && let Some(newline) = text.find('\n')
+            && let Some(newline) = bytes[first..].iter().position(|b| *b == b'\n')
         {
-            text.drain(..=newline);
+            first += newline + 1;
         }
-        let lines: Vec<&str> = text.lines().collect();
+        let lines: Vec<&[u8]> = bytes[first..].split_inclusive(|b| *b == b'\n').collect();
         if lines.len() > wanted {
             more_before = true;
         }
         let kept = &lines[lines.len().saturating_sub(wanted)..];
-        let joined = kept.join("\n");
-        let (joined, redactions) = redact::redact(&joined);
+        // Masked with what stands before the kept lines in view: a secret may start there.
+        let shown = kept.iter().map(|line| line.len()).sum::<usize>();
+        let (clean, redactions) = redact::redact_window(&bytes, bytes.len() - shown..bytes.len());
+        let clean = String::from_utf8_lossy(&clean).into_owned();
+        let joined = clean.lines().collect::<Vec<_>>().join("\n");
         let mut block = json!({
             "lines": kept.len(),
             "text": joined,
@@ -180,7 +184,8 @@ pub fn info(settings: &Settings, path: &str, args: &Value, _gateway: bool) -> Re
 /// On every door (local CLI, engine, gateway; #578 D5, B7/R12: the agent never sees the secret)
 /// files that usually hold secrets (`secret_file`) are refused (`sensitive_path`) on top of the
 /// credential folders, and a text window passes `redact`. `_gateway` no longer changes either. `bytes`, `size` and `nextOffset` stay in source bytes, so a
-/// redacted window can be shorter than they say. A binary (base64) window cannot be redacted.
+/// redacted window can be shorter than they say. The secrets are looked for in the window and
+/// `redact::CONTEXT` bytes on each side of it, and masked before a binary window becomes base64.
 pub fn read(
     settings: &Settings,
     path: &str,
@@ -213,27 +218,35 @@ pub fn read(
     }
     let (mut file, meta) = confine::open_regular(&roots, &resolved)?;
     let size = meta.len();
-    if offset > 0 {
-        file.seek(SeekFrom::Start(offset))
+    // The window is read with what stands around it: the caller chooses where it starts and ends,
+    // and a secret is known by its beginning.
+    let before = offset.min(redact::CONTEXT as u64);
+    if offset > before {
+        file.seek(SeekFrom::Start(offset - before))
             .map_err(|e| Refusal::new("read_failed", format!("could not seek: {}", e.kind())))?;
     }
-    // One byte more than the window tells whether the file goes on.
+    // At least one byte more than the window tells whether the file goes on.
     let mut bytes = Vec::new();
-    file.take(limit.saturating_add(1))
+    file.take(limit.saturating_add(before + redact::CONTEXT as u64))
         .read_to_end(&mut bytes)
         .map_err(|e| Refusal::new("read_failed", format!("could not read: {}", e.kind())))?;
-    let more = bytes.len() as u64 > limit;
-    if more {
-        bytes.truncate(limit as usize);
-    }
-    let (encoding, content, used) = encode(&bytes, more);
-    let used = used as u64;
-    let truncated = more || used < bytes.len() as u64;
-    let (content, redactions) = if encoding == "utf-8" {
-        redact::redact(&content)
+    let start = (before as usize).min(bytes.len());
+    let more = (bytes.len() - start) as u64 > limit;
+    let end = if more {
+        start + limit as usize
     } else {
-        (content, 0)
+        bytes.len()
     };
+    let (encoding, used) = encoding(&bytes[start..end], more);
+    let truncated = more || used < end - start;
+    // Masked before it is encoded, so a window that is not UTF-8 text carries no secret either.
+    let (clean, redactions) = redact::redact_window(&bytes, start..start + used);
+    let content = if encoding == "utf-8" {
+        redact::into_text(clean)
+    } else {
+        b64::encode(&clean)
+    };
+    let used = used as u64;
     let mut answer = json!({
         "ok": true,
         "path": confine::display(&resolved.path),
@@ -390,6 +403,9 @@ pub fn read_more(
     let mut last_returned = 0u64;
     let mut next_line: Option<u64> = None;
     let mut ended = false;
+    // What stands before and after the returned lines, for the redactor.
+    let mut before: Vec<u8> = Vec::new();
+    let mut after: Vec<u8> = Vec::new();
     loop {
         line.clear();
         let got = std::io::BufRead::read_until(&mut reader, b'\n', &mut line).map_err(read_fail)?;
@@ -405,14 +421,20 @@ pub fn read_more(
             ));
         }
         if number_now < first {
+            before.extend_from_slice(&line);
+            if before.len() > 4 * redact::CONTEXT {
+                before.drain(..before.len() - redact::CONTEXT);
+            }
             continue;
         }
         if end.is_some_and(|last| number_now > last) {
+            after.extend_from_slice(&line);
             break;
         }
         let text = String::from_utf8_lossy(&line);
         if !out.is_empty() && (out.len() + text.len()) as u64 > limit {
             next_line = Some(number_now);
+            after.extend_from_slice(&line);
             break;
         }
         // A first line longer than the limit is cut at a character boundary so progress is made.
@@ -422,6 +444,7 @@ pub fn read_more(
                 cut -= 1;
             }
             out.push_str(&text[..cut]);
+            after.extend_from_slice(&text.as_bytes()[cut..]);
             last_returned = number_now;
             next_line = Some(number_now + 1);
             break;
@@ -434,7 +457,19 @@ pub fn read_more(
             "the file has {number_now} lines; startLine is after the last one"
         )));
     }
-    let (content, redactions) = redact::redact(&out);
+    after.truncate(redact::CONTEXT);
+    if !ended {
+        (&mut reader)
+            .take((redact::CONTEXT - after.len()) as u64)
+            .read_to_end(&mut after)
+            .map_err(read_fail)?;
+    }
+    let shown = before.len()..before.len() + out.len();
+    let mut around = before;
+    around.extend_from_slice(out.as_bytes());
+    around.extend_from_slice(&after);
+    let (clean, redactions) = redact::redact_window(&around, shown);
+    let content = redact::into_text(clean);
     let mut answer = json!({
         "ok": true,
         "path": confine::display(&resolved.path),
@@ -655,26 +690,22 @@ pub(super) fn secret_file(path: &Path) -> bool {
         || (name.starts_with("credentials") && name.ends_with(".json"))
 }
 
-/// The window as text or base64, and how many of its bytes that covers. A window cut in the
-/// middle of a UTF-8 character ends before it (the next window starts there); when that leaves
-/// nothing (a window smaller than one character) the window is base64, so `nextOffset` always
-/// moves forward.
-fn encode(bytes: &[u8], cut_here: bool) -> (&'static str, String, usize) {
+/// Whether the window is text or base64, and how many of its bytes the answer covers. A window cut
+/// in the middle of a UTF-8 character ends before it (the next window starts there); when that
+/// leaves nothing (a window smaller than one character) the window is base64, so `nextOffset`
+/// always moves forward.
+fn encoding(bytes: &[u8], cut_here: bool) -> (&'static str, usize) {
     match std::str::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => ("utf-8", text.to_string(), bytes.len()),
+        Ok(text) if !text.contains('\0') => ("utf-8", bytes.len()),
         Err(error)
             if cut_here
                 && error.error_len().is_none()
                 && error.valid_up_to() > 0
                 && !bytes[..error.valid_up_to()].contains(&0) =>
         {
-            let valid = error.valid_up_to();
-            let text = std::str::from_utf8(&bytes[..valid])
-                .unwrap_or_default()
-                .to_string();
-            ("utf-8", text, valid)
+            ("utf-8", error.valid_up_to())
         }
-        _ => ("base64", b64::encode(bytes), bytes.len()),
+        _ => ("base64", bytes.len()),
     }
 }
 
@@ -858,7 +889,8 @@ impl Walk<'_> {
                 if !is_dir && !kind.is_file() {
                     continue;
                 }
-                if confine::sensitive(Path::new(&name))
+                // The whole path: `.config/gh` is two names, and the folder may be `.config`.
+                if confine::sensitive(&dir.join(&name))
                     || (is_dir && confine::protected(&dir.join(&name)))
                 {
                     continue;
@@ -940,12 +972,21 @@ impl Walk<'_> {
         }
         let text = std::str::from_utf8(&bytes).ok()?;
         let mut matches = Vec::new();
+        let mut secrets = None;
         for (number, line) in text.lines().enumerate() {
             if !line.to_lowercase().contains(self.needle) {
                 continue;
             }
-            let shown: String = line.trim().chars().take(MATCH_CHARS).collect();
-            let shown = redact::redact(&shown).0;
+            // Secrets are masked with the whole file in view, and the line must still match then:
+            // a search must not confirm a guess at a secret.
+            let secrets = secrets.get_or_insert_with(|| redact::secrets(&bytes));
+            let start = line.as_ptr() as usize - text.as_ptr() as usize;
+            let (clean, _) = redact::mask(&bytes, secrets, start..start + line.len());
+            let clean = redact::into_text(clean);
+            if !clean.to_lowercase().contains(self.needle) {
+                continue;
+            }
+            let shown: String = clean.trim().chars().take(MATCH_CHARS).collect();
             matches.push(json!({"line": number + 1, "text": shown}));
             if matches.len() >= MATCHES_PER_FILE {
                 break;

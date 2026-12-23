@@ -880,7 +880,7 @@ fn now_nanos() -> [u8; 16] {
 /// The next output of a session from `cursor` (default: where the last read stopped), as text.
 fn output(session: &Session, origin: Origin, cursor: Option<u64>, max_bytes: usize) -> Value {
     let finished = poll_exit(session);
-    let (bytes, from, next, dropped) = {
+    let (bytes, around, from, next, dropped) = {
         let buffer = lock(&session.buffer);
         let mut state = lock(&session.state);
         state.last_used = Instant::now();
@@ -898,17 +898,31 @@ fn output(session: &Session, origin: Origin, cursor: Option<u64>, max_bytes: usi
             end = start + e.valid_up_to();
         }
         let bytes = buffer.data[start..end].to_vec();
+        // What stands before and after the window, for the redactor: the caller chooses the cursor.
+        let around = (
+            buffer.data[start.saturating_sub(redact::CONTEXT)..start].to_vec(),
+            buffer.data[end..(end + redact::CONTEXT).min(buffer.data.len())].to_vec(),
+        );
         let next = from + bytes.len() as u64;
         state.read_pos = next;
-        (bytes, from, next, dropped)
+        (bytes, around, from, next, dropped)
     };
-    let mut text = String::from_utf8_lossy(&bytes).into_owned();
-    if session.pty.is_some() {
-        text = strip_ansi(&text);
-    }
+    let plain = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes);
+        if session.pty.is_some() {
+            strip_ansi(&text)
+        } else {
+            text.into_owned()
+        }
+    };
+    let mut text = plain(&bytes);
     let mut redactions = 0;
     if origin == Origin::Gateway {
-        (text, redactions) = redact::redact(&text);
+        let before = plain(&around.0);
+        let shown = before.len()..before.len() + text.len();
+        let all = [before, text, plain(&around.1)].concat();
+        let (clean, count) = redact::redact_window(all.as_bytes(), shown);
+        (text, redactions) = (redact::into_text(clean), count);
     }
     let (exit_code, signal) = {
         let state = lock(&session.state);

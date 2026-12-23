@@ -15,7 +15,8 @@
 //! * Google API keys: `AIza` and 35 key characters;
 //! * `Bearer ` and 20 or more token characters;
 //! * PEM blocks, from the five-dash BEGIN marker to the end of the matching END marker, or to the end of
-//!   the text when it has none;
+//!   the text (at most `CONTEXT` bytes) when it has none; and the key lines up to an END marker whose
+//!   BEGIN was cut off;
 //! * the value after `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`, `apikey` or
 //!   `access_key` followed by `=` (or `:` for the first three words), up to a space, quote,
 //!   comma, semicolon or `&`.
@@ -26,26 +27,135 @@
 //! names, such as a pairing key. A gateway runs it as its release gate: seed fake secrets, run
 //! every method, and fail if it finds one in an output or the audit log.
 
+use std::ops::Range;
+
 const MASK: &str = "[redacted]";
 
-/// The text with secrets replaced, and how many were.
+/// How many bytes before and after a window a caller of [`redact_window`] hands over, when there
+/// are that many. It is longer than any key or PEM block, so a secret that starts before the
+/// window is known. A PEM block is looked for over at most this many bytes.
+pub const CONTEXT: usize = 64 * 1024;
+
+/// The text with secrets replaced, and how many were. For a part of a longer text use
+/// [`redact_window`]: the start of a secret may lie outside the part.
 pub fn redact(text: &str) -> (String, usize) {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
+    let (clean, count) = redact_window(text.as_bytes(), 0..text.len());
+    (into_text(clean), count)
+}
+
+/// `bytes[window]` with secrets replaced, and how many were. Secrets are looked for in all of
+/// `bytes`, so one that begins before the window or ends after it is masked in the window too.
+/// The mask is the same whatever part of the secret the window covers.
+pub fn redact_window(bytes: &[u8], window: Range<usize>) -> (Vec<u8>, usize) {
+    mask(bytes, &secrets(bytes), window)
+}
+
+/// Bytes that were text before [`mask`] as text again.
+pub fn into_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+}
+
+/// `bytes[window]` with each of `secrets` (as [`secrets`] returns them for the same `bytes`)
+/// replaced, and how many were: for several windows of one text.
+pub fn mask(bytes: &[u8], secrets: &[Range<usize>], window: Range<usize>) -> (Vec<u8>, usize) {
+    let end = window.end.min(bytes.len());
+    let mut at = window.start.min(end);
+    let mut out = Vec::with_capacity(end - at);
     let mut count = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if let Some((start, end)) = find(bytes, i) {
-            out.push_str(&text[i..start]);
-            out.push_str(MASK);
-            count += 1;
-            i = end;
-            continue;
-        }
-        out.push_str(&text[i..]);
-        break;
+    let first = secrets.partition_point(|secret| secret.end <= at);
+    for secret in secrets[first..]
+        .iter()
+        .take_while(|secret| secret.start < end)
+    {
+        out.extend_from_slice(&bytes[at..secret.start.max(at)]);
+        out.extend_from_slice(MASK.as_bytes());
+        count += 1;
+        at = secret.end.min(end);
     }
+    out.extend_from_slice(&bytes[at..end]);
     (out, count)
+}
+
+/// Where the secrets of `bytes` are, in order and apart from each other. The bytes need not be
+/// UTF-8. When they hold NUL bytes they are looked at a second time without them, so ASCII secrets
+/// in UTF-16 text are found.
+pub fn secrets(bytes: &[u8]) -> Vec<Range<usize>> {
+    let mut found = plain_secrets(bytes);
+    if bytes.contains(&0) {
+        let (kept, at): (Vec<u8>, Vec<usize>) = bytes
+            .iter()
+            .enumerate()
+            .filter(|(_, byte)| **byte != 0)
+            .map(|(index, byte)| (*byte, index))
+            .unzip();
+        found.extend(
+            plain_secrets(&kept)
+                .into_iter()
+                .map(|secret| at[secret.start]..at[secret.end - 1] + 1),
+        );
+    }
+    found.sort_by_key(|secret| secret.start);
+    let mut apart: Vec<Range<usize>> = Vec::with_capacity(found.len());
+    for secret in found {
+        match apart.last_mut() {
+            Some(last) if secret.start < last.end => last.end = last.end.max(secret.end),
+            _ => apart.push(secret),
+        }
+    }
+    apart
+}
+
+fn plain_secrets(bytes: &[u8]) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut from = 0usize;
+    while let Some((start, end)) = find(bytes, from) {
+        orphan_pem_ends(bytes, from..start, &mut found);
+        found.push(start..end);
+        from = end;
+    }
+    orphan_pem_ends(bytes, from..bytes.len(), &mut found);
+    found
+}
+
+/// PEM END markers in `part` have no BEGIN: the text was cut inside the block. The key lines that
+/// run up to the marker are masked with it.
+fn orphan_pem_ends(bytes: &[u8], part: Range<usize>, found: &mut Vec<Range<usize>>) {
+    let mut from = part.start;
+    while let Some(at) = position(&bytes[from..part.end], PEM_END) {
+        let marker = from + at;
+        let mut start = marker;
+        while start > from {
+            let byte = bytes[start - 1];
+            if byte.is_ascii_alphanumeric()
+                || matches!(byte, b'+' | b'/' | b'=' | b'\\' | b'\n' | b'\r')
+            {
+                start -= 1;
+                continue;
+            }
+            // Spaces count only as the indent of a line.
+            let blank = bytes[from..start]
+                .iter()
+                .rev()
+                .take_while(|b| matches!(**b, b' ' | b'\t'))
+                .count();
+            let line = start - blank;
+            if blank == 0 || (line > from && bytes[line - 1] != b'\n') {
+                break;
+            }
+            start = line;
+        }
+        let after = marker + PEM_END.len();
+        let rest = &bytes[after..part.end];
+        let line = position(rest, b"\n").unwrap_or(rest.len());
+        let end = after + position(&rest[..line], b"-----").map_or(line, |close| close + 5);
+        found.push(start..end);
+        from = end;
+    }
+}
+
+fn position(bytes: &[u8], wanted: &[u8]) -> Option<usize> {
+    bytes.windows(wanted.len()).position(|part| part == wanted)
 }
 
 /// The first secret at or after `from`: its start and end byte offsets.
@@ -150,15 +260,17 @@ fn exactly(rest: &[u8], prefix: &[u8], len: usize, ok: impl Fn(u8) -> bool) -> O
     }
 }
 
-/// The end of a PEM block that starts at `rest[0]`.
+const PEM_END: &[u8] = concat!("-----", "END ").as_bytes();
+
+/// The end of a PEM block that starts at `rest[0]`, at most `CONTEXT` bytes on.
 fn pem_end(rest: &[u8]) -> usize {
-    const END: &[u8] = concat!("-----", "END ").as_bytes();
-    let Some(end_at) = rest.windows(END.len()).position(|w| w == END) else {
+    let rest = &rest[..rest.len().min(CONTEXT)];
+    let Some(end_at) = position(rest, PEM_END) else {
         return rest.len();
     };
     // The END line closes with its own `-----`.
-    let after = end_at + END.len();
-    match rest[after..].windows(5).position(|w| w == b"-----") {
+    let after = end_at + PEM_END.len();
+    match position(&rest[after..], b"-----") {
         Some(close) => after + close + 5,
         None => rest.len(),
     }

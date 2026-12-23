@@ -400,7 +400,18 @@ fn closest_region(text: &str, old: &str) -> Option<String> {
     const LINE_CHARS: usize = 200;
     const HINT_CHARS: usize = 2000;
     let want: Vec<&str> = old.lines().map(str::trim).collect();
-    let have: Vec<&str> = text.lines().take(SCAN_MAX).collect();
+    // Masked with the whole file in view, before it is compared: neither the hint nor which lines
+    // it picks may tell a secret.
+    let secrets = redact::secrets(text.as_bytes());
+    let have: Vec<String> = text
+        .lines()
+        .take(SCAN_MAX)
+        .map(|line| {
+            let start = line.as_ptr() as usize - text.as_ptr() as usize;
+            let (clean, _) = redact::mask(text.as_bytes(), &secrets, start..start + line.len());
+            redact::into_text(clean)
+        })
+        .collect();
     if want.is_empty() || have.is_empty() {
         return None;
     }
@@ -435,7 +446,6 @@ fn closest_region(text: &str, old: &str) -> Option<String> {
             break;
         }
     }
-    let (shown, _) = redact::redact(&shown);
     Some(format!(
         "Closest text, lines {}-{}:\n{}",
         start + 1,
