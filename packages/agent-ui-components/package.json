@@ -201,6 +201,22 @@
       "types": "./dist/hooks/useShellUiState.d.ts",
       "import": "./dist/hooks/useShellUiState.js"
     },
+    "./hooks/app/useCliAccountProfiles": {
+      "types": "./dist/hooks/app/useCliAccountProfiles.d.ts",
+      "import": "./dist/hooks/app/useCliAccountProfiles.js"
+    },
+    "./hooks/composer/useElapsedSeconds": {
+      "types": "./dist/hooks/composer/useElapsedSeconds.d.ts",
+      "import": "./dist/hooks/composer/useElapsedSeconds.js"
+    },
+    "./hooks/composer/useMenuNavigation": {
+      "types": "./dist/hooks/composer/useMenuNavigation.d.ts",
+      "import": "./dist/hooks/composer/useMenuNavigation.js"
+    },
+    "./lib/composer/attachmentFiles": {
+      "types": "./dist/lib/composer/attachmentFiles.d.ts",
+      "import": "./dist/lib/composer/attachmentFiles.js"
+    },
     "./hooks/useTemplateLibrary": {
       "types": "./dist/hooks/useTemplateLibrary.d.ts",
       "import": "./dist/hooks/useTemplateLibrary.js"
