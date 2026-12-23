@@ -20,9 +20,9 @@ export interface RetryGroup {
   jobs: DisplayJob[];
 }
 
-/** Failed jobs that can be retried blind, grouped per MediaSpec (sign-in failures are left). */
+/** Failed jobs that can be retried blind, grouped per MediaSpec (sign-in failures and transcriptions of a saved download are left). */
 export function retryGroups(jobs: readonly DisplayJob[]): RetryGroup[] {
-  const failed = jobs.filter((j) => j.stage === "error" && !j.needs_auth);
+  const failed = jobs.filter((j) => j.stage === "error" && !j.needs_auth && !j.attach_to);
   const groups = new Map<string, RetryGroup>();
   for (const j of failed) {
     const key = JSON.stringify(j.media ?? null);
@@ -38,12 +38,17 @@ export function canRetryJob(job: Pick<DisplayJob, "stage">): boolean {
   return job.stage === "error" || job.stage === "cancelled";
 }
 
-/** Retries one job: the after-sign-in path when it waits on a sign-in, else a plain re-run. */
-export function retryJob<J extends Pick<DisplayJob, "needs_auth">>(
+/** Retries one job: a saved download's transcription on that download, the after-sign-in path when it waits on a sign-in, else a plain re-run. */
+export function retryJob<J extends Pick<DisplayJob, "needs_auth" | "attach_to">>(
   job: J,
-  actions: { retryAfterSignin: (job: J) => void; rerun: (job: J) => void },
+  actions: {
+    retryAfterSignin: (job: J) => void;
+    rerun: (job: J) => void;
+    transcribeSaved: (targetId: string) => void;
+  },
 ): void {
-  if (job.needs_auth) actions.retryAfterSignin(job);
+  if (job.attach_to) actions.transcribeSaved(job.attach_to);
+  else if (job.needs_auth) actions.retryAfterSignin(job);
   else actions.rerun(job);
 }
 
