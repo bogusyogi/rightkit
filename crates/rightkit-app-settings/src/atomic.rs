@@ -163,3 +163,38 @@ fn into_io(e: Error) -> io::Error {
         other => io::Error::other(other),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_fs::FsError;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_refused_protection_is_a_typed_error_not_an_io_error() {
+        let dest = PathBuf::from("settings.json");
+        for refused in [
+            FsError::UnsafeAcl(dest.clone()),
+            FsError::TooPermissive(dest.clone()),
+            FsError::NotOwned(dest.clone()),
+        ] {
+            match publish_error(&dest, refused) {
+                Error::Protection { path, reason } => {
+                    assert_eq!(path, dest);
+                    assert!(!reason.is_empty());
+                }
+                other => panic!("expected Error::Protection, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn other_publish_failures_keep_their_classification() {
+        let dest = PathBuf::from("settings.json");
+        let io = FsError::Io {
+            path: dest.clone(),
+            source: io::Error::other("disk"),
+        };
+        assert!(matches!(publish_error(&dest, io), Error::Io(_)));
+    }
+}

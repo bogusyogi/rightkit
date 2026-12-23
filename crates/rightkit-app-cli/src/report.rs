@@ -127,3 +127,28 @@ pub fn collect_omitted(v: &Value, path: &str, found: &mut Vec<(String, u64)>) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_missing_metric_says_why_and_a_present_one_carries_its_label() {
+        let gone = json!({"value": null, "state": "off", "reason": "off"});
+        assert_eq!(metric(&gone, Kind::Percent), "unavailable (off)");
+        let there = json!({"value": 12.5, "label": "est"});
+        assert_eq!(metric(&there, Kind::Percent), "12.5% [est]");
+    }
+
+    #[test]
+    fn omitted_counts_are_found_below_the_root() {
+        let mut found = Vec::new();
+        collect_omitted(
+            &json!({"a": [{"omitted_rows": 3, "omitted": 0}]}),
+            "data",
+            &mut found,
+        );
+        assert_eq!(found, [("data.a[0].omitted_rows".to_string(), 3)]);
+    }
+}

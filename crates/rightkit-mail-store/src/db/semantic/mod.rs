@@ -134,3 +134,42 @@ pub fn shared_embedder(
         })
         .clone()
 }
+
+#[cfg(test)]
+mod label_change_tests;
+#[cfg(test)]
+mod pipeline_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enabled_flag_round_trips() {
+        let conn = crate::db::tests::test_conn();
+        assert!(!is_enabled(&conn));
+        set_enabled(&conn, true).unwrap();
+        assert!(is_enabled(&conn));
+        set_enabled(&conn, false).unwrap();
+        assert!(!is_enabled(&conn));
+    }
+
+    #[test]
+    fn configured_model_id_defaults_to_shipped_gemma() {
+        let conn = crate::db::tests::test_conn();
+        assert_eq!(configured_model_id_with(&conn, None), "embeddinggemma2-q4");
+        assert_eq!(
+            configured_model_id_with(&conn, Some(String::new())),
+            "embeddinggemma2-q4"
+        );
+    }
+
+    #[test]
+    fn configured_model_id_honors_the_test_run_selector() {
+        let conn = crate::db::tests::test_conn();
+        assert_eq!(
+            configured_model_id_with(&conn, Some("bge-small-en-v1.5".to_string())),
+            "bge-small-en-v1.5"
+        );
+    }
+}

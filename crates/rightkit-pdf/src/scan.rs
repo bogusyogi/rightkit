@@ -444,3 +444,64 @@ pub fn scanned_pages(bytes: &[u8]) -> Result<Vec<u32>, RasterError> {
         })
         .collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::{gray_2x2, one_page_pdf, scan_doc, PageFixture};
+    use lopdf::{dictionary, Stream};
+
+    #[test]
+    fn an_image_only_page_is_scanned() {
+        let doc = scan_doc(b"q 72 0 0 72 0 0 cm /Im0 Do Q", gray_2x2(), vec![]);
+        let p = classify_page_doc(&doc, 1).unwrap();
+        assert_eq!(p.image_count, 1);
+        assert!(!p.has_text);
+        assert!(p.is_scanned());
+    }
+
+    #[test]
+    fn a_small_image_does_not_make_a_scan() {
+        let doc = scan_doc(b"q 10 0 0 10 0 0 cm /Im0 Do Q", gray_2x2(), vec![]);
+        assert!(!classify_page_doc(&doc, 1).unwrap().is_scanned());
+    }
+
+    #[test]
+    fn a_text_page_is_not_scanned() {
+        let doc = one_page_pdf(PageFixture::for_content(
+            b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        ));
+        let p = classify_page_doc(&doc, 1).unwrap();
+        assert!(p.has_text && p.has_visible_text);
+        assert!(!p.is_scanned());
+    }
+
+    #[test]
+    fn invisible_text_over_an_image_counts_as_a_text_layer() {
+        let doc = scan_doc(
+            b"q 72 0 0 72 0 0 cm /Im0 Do Q BT 3 Tr 0 0 Td (hi) Tj ET",
+            gray_2x2(),
+            vec![],
+        );
+        let p = classify_page_doc(&doc, 1).unwrap();
+        assert!(p.has_text && !p.has_visible_text);
+        assert!(!p.is_scanned());
+    }
+
+    #[test]
+    fn a_blank_page_is_not_scanned() {
+        let doc = one_page_pdf(PageFixture::for_content(b""));
+        let p = classify_page_doc(&doc, 1).unwrap();
+        assert_eq!(p.image_count, 0);
+        assert!(!p.is_scanned());
+    }
+
+    #[test]
+    fn scanned_pages_reads_bytes() {
+        let mut doc = scan_doc(b"q 72 0 0 72 0 0 cm /Im0 Do Q", gray_2x2(), vec![]);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        assert_eq!(scanned_pages(&bytes).unwrap(), vec![1]);
+        assert!(classify_page(&bytes, 2).is_err());
+    }
+}

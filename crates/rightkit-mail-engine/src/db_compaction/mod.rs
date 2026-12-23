@@ -28,6 +28,9 @@ use crate::db::free_space as disk;
 mod verify;
 pub(crate) use verify::recover_interrupted;
 
+#[cfg(test)]
+mod tests;
+
 /// Free pages must exceed both of these.
 const MIN_FREE_BYTES: u64 = 1 << 30;
 const MIN_FREE_PERCENT: u64 = 25;

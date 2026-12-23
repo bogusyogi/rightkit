@@ -153,3 +153,14 @@ fn log_line(op: &'static str, ms: u128, tail: &str) {
     let line = format!("RTM repo {} ms={} {}", op, ms, tail);
     crate::write_perf_diag(&line);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_operation_is_always_logged_from_the_threshold() {
+        assert!(!should_log_slow(REPOSITORY_SLOW_MS - 1));
+        assert!(should_log_slow(REPOSITORY_SLOW_MS));
+    }
+}

@@ -42,6 +42,7 @@ pub mod markdown;
 pub mod memory_provenance;
 pub mod memory_provider;
 pub mod memory_review;
+mod outside_path;
 pub mod paths;
 pub mod provenance;
 pub mod pull;

@@ -110,3 +110,23 @@ pub fn rows<A>(
         });
     settings.chain(constants).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_published_scalars_are_taken_and_rows_follow_the_subsystem() {
+        let settings = [
+            Setting::new("on", "a", "true", "true", "cpu"),
+            Setting::new("text", "b", "-", "-", "cpu"),
+        ];
+        let document = json!({"settings": {"on": false, "text": "x", "other": 1}});
+        let values = published(&document, &settings);
+        assert_eq!(values.len(), 1);
+        let constants = [Constant::new("tick", "b", "1 s", "x:1", "wk")];
+        let found = rows(&settings, &constants, &values, Some("b"), |area| *area);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1]["knob"], "tick");
+    }
+}

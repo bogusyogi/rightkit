@@ -539,3 +539,106 @@ pub fn default_backend() -> &'static str {
         "cpu"
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_or_wrong_size_files_are_rejected() {
+        let d = std::env::temp_dir().join(format!("gqts-models-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!files_present(&d));
+        assert!(verify(&d, false).is_err());
+        std::fs::write(d.join(MANIFEST[0].name), b"short").unwrap();
+        std::fs::write(d.join(MANIFEST[1].name), b"short").unwrap();
+        assert!(!files_present(&d));
+        assert!(verify(&d, false).unwrap_err().contains("expected"));
+        let _ = std::fs::remove_file(d.join(MANIFEST[0].name));
+        let _ = std::fs::remove_file(d.join(MANIFEST[1].name));
+    }
+
+    #[test]
+    fn sha256_of_known_bytes() {
+        let p = std::env::temp_dir().join(format!("gqts-sha-{}", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        assert_eq!(
+            sha256_file(&p).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn mode_manifest_names_match_the_exporter_for_each_1_7b_mode() {
+        assert!(mode_manifest(Mode::Base).is_none());
+        for mode in [Mode::CustomVoice, Mode::VoiceDesign] {
+            let manifest = mode_manifest(mode).expect("1.7B mode entry");
+            let stem = format!("qwen3-tts-1.7b-{}", mode_stem(mode));
+            assert_eq!(manifest.files.len(), 3);
+            assert!(manifest.files.iter().all(|f| f.name.starts_with(&stem)));
+            assert!(manifest.files.iter().all(|f| f.name.ends_with(".gguf")));
+            // Unpinned entries stay unverified until a real export is measured.
+            assert!(manifest
+                .files
+                .iter()
+                .all(|f| f.bytes.is_none() && f.sha256.is_none()));
+        }
+    }
+
+    fn mode_stem(mode: Mode) -> &'static str {
+        match mode {
+            Mode::CustomVoice => "customvoice",
+            Mode::VoiceDesign => "voicedesign",
+            Mode::Base => "base",
+        }
+    }
+
+    #[test]
+    fn caller_data_root_must_be_absolute_and_is_used_verbatim() {
+        let root = std::env::temp_dir().join("gqts-caller-root");
+        assert_eq!(data_root_in(Some(root.as_path())).unwrap(), root);
+        assert!(data_root_in(Some(Path::new("relative/root")))
+            .unwrap_err()
+            .0
+            .contains("not absolute"));
+        assert_eq!(
+            try_voices_dir_in(Some(root.as_path())).unwrap(),
+            root.join("voices").join("local")
+        );
+    }
+
+    #[test]
+    fn select_runtime_ignores_the_environment_and_skips_system_copies() {
+        let dir = std::env::temp_dir().join(format!("gqts-ort-select-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(rightkit_onnx::runtime_filename());
+        std::fs::write(&file, b"x").unwrap();
+        // Explicit inputs only: one installed directory.
+        assert_eq!(
+            select_runtime(vec![dir.clone()]).as_deref(),
+            Some(file.as_path())
+        );
+        // No directory holds a runtime: nothing is selected.
+        assert_eq!(select_runtime(vec![]).as_deref(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inherited_ort_dylib_path_is_never_honoured() {
+        // Adapted: the `dev-overrides` feature and its environment read were removed on purpose in
+        // 8811af2d2 (rightkit#1437), so ORT_DYLIB_PATH is never consulted in any build.
+        let dir = std::env::temp_dir().join(format!("gqts-ort-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let injected = dir.join("injected-runtime");
+        std::fs::write(&injected, b"x").unwrap();
+        std::env::set_var("ORT_DYLIB_PATH", &injected);
+        // The data root is the temp folder, not the user's; the injected file is in no searched dir.
+        let found = find_onnxruntime_in(Some(dir.as_path()), None);
+        std::env::remove_var("ORT_DYLIB_PATH");
+        assert_ne!(found.as_deref(), Some(injected.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

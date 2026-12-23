@@ -458,7 +458,7 @@ pub struct ReferenceInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<u32>,
     /// `fal_storage`: a local file is uploaded to the user's fal storage first, and only with the
-    /// run's `confirm_fal_upload: true`. `none`: only public https URLs are accepted.
+    /// app's one-time token for that file. `none`: only public https URLs are accepted.
     pub local_upload: &'static str,
 }
 

@@ -66,3 +66,78 @@ pub fn wire_message(event: &RuntimeEvent) -> (&'static str, Value) {
     };
     (name, payload)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::install_host;
+
+    /// One event per window name.
+    fn one_per_name() -> Vec<RuntimeEvent> {
+        vec![
+            RuntimeEvent::SyncStarted {
+                account_id: "a".into(),
+            },
+            RuntimeEvent::SyncCompleted {
+                account_id: "a".into(),
+                changed: 1,
+            },
+            RuntimeEvent::SyncFailed {
+                account_id: "a".into(),
+                error: "e".into(),
+            },
+            RuntimeEvent::ThreadsInvalidated,
+            RuntimeEvent::SnoozeDue {
+                account_id: "a".into(),
+                subject: "s".into(),
+            },
+            RuntimeEvent::ServiceDegraded {
+                service: "sync",
+                error: "e".into(),
+            },
+            RuntimeEvent::ApprovalCreated {
+                approval_id: "ap1".into(),
+            },
+            RuntimeEvent::LockChanged { locked: true },
+            RuntimeEvent::SemanticModelInstallProgress {
+                phase: "download".into(),
+                done: 5,
+                total: 9,
+                file: Some("m.onnx".into()),
+            },
+        ]
+    }
+
+    #[test]
+    fn every_kind_of_event_has_a_distinct_wire_name() {
+        install_host();
+        let mut seen = std::collections::HashSet::new();
+        for e in one_per_name() {
+            assert!(seen.insert(wire_name(&e)), "duplicate name for {e:?}");
+        }
+    }
+
+    #[test]
+    fn approval_created_reaches_the_window_as_the_bare_id() {
+        install_host();
+        let (name, payload) = wire_message(&RuntimeEvent::ApprovalCreated {
+            approval_id: "ap1".into(),
+        });
+        assert_eq!(name, host().events.approval_pending);
+        assert_eq!(payload, Value::String("ap1".into()));
+    }
+
+    #[test]
+    fn progress_and_lock_payloads_keep_their_fields() {
+        install_host();
+        let (_, p) = wire_message(&RuntimeEvent::SemanticModelInstallProgress {
+            phase: "done".into(),
+            done: 2,
+            total: 2,
+            file: None,
+        });
+        assert_eq!(p, json!({"phase":"done","done":2,"total":2,"file":null}));
+        let (_, l) = wire_message(&RuntimeEvent::LockChanged { locked: false });
+        assert_eq!(l, json!({"locked": false}));
+    }
+}

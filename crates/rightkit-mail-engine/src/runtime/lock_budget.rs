@@ -96,3 +96,35 @@ pub fn should_pause() -> bool {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     over_budget(&mut w, now)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A window of its own: the process-wide one is shared with every other test.
+    fn window(waits: &[(usize, u128)]) -> VecDeque<Sample> {
+        waits
+            .iter()
+            .flat_map(|&(n, wait_ms)| {
+                (0..n).map(move |_| Sample {
+                    at_ms: 1_000,
+                    wait_ms,
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sync_pauses_only_while_recent_waits_are_over_budget() {
+        assert!(over_budget(&mut window(&[(20, 400)]), 1_000));
+        assert!(!over_budget(&mut window(&[(20, 10)]), 1_000));
+        let later = 1_000 + LOCK_WAIT_WINDOW_MS + 1;
+        assert!(!over_budget(&mut window(&[(20, 400)]), later));
+    }
+
+    #[test]
+    fn p95_matches_hand_computed_value_for_known_distribution() {
+        // 95 at 10 ms then 5 at 500 ms: the 95th value is the last 10.
+        assert_eq!(p95_ms(&window(&[(95, 10), (5, 500)])), Some(10));
+    }
+}
