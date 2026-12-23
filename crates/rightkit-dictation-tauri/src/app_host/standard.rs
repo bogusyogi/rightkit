@@ -42,6 +42,9 @@ pub struct HostHistoryStores {
     pub open_encrypted: fn() -> Result<Box<dyn HistoryStore>, String>,
 }
 
+/// Takes the process name and window title of a delivered destination.
+pub type DeliveryTip = fn(Option<&str>, Option<&str>);
+
 /// The application's pill.
 #[derive(Clone, Copy)]
 pub struct HostPill {
@@ -50,7 +53,7 @@ pub struct HostPill {
     /// Native overlay windows delivery must not treat as the destination.
     pub overlay_handles: Option<fn() -> Vec<isize>>,
     /// Told the process name and window title of a delivered destination, for a tip.
-    pub delivery_tip: Option<fn(Option<&str>, Option<&str>)>,
+    pub delivery_tip: Option<DeliveryTip>,
 }
 
 /// Cross-device sync of history, on the platforms that have it.
