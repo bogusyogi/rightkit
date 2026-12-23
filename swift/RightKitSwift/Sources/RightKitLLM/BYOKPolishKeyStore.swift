@@ -9,7 +9,8 @@ public struct BYOKPolishKeyStore {
         public let write: (String, String) throws -> Void
         public let removeEverywhere: (String) -> Void
         public let hasCompletedMigration: () -> Bool
-        public let migrateLegacyItem: (_ service: String, _ provider: String) -> Void
+        /// False when the old key could not be read or moved, so it is tried again at the next launch.
+        public let migrateLegacyItem: (_ service: String, _ provider: String) -> Bool
         public let markMigrationComplete: () -> Void
 
         public init(
@@ -17,7 +18,7 @@ public struct BYOKPolishKeyStore {
             write: @escaping (_ key: String, _ provider: String) throws -> Void,
             removeEverywhere: @escaping (String) -> Void,
             hasCompletedMigration: @escaping () -> Bool,
-            migrateLegacyItem: @escaping (_ service: String, _ provider: String) -> Void,
+            migrateLegacyItem: @escaping (_ service: String, _ provider: String) -> Bool,
             markMigrationComplete: @escaping () -> Void
         ) {
             self.read = read
@@ -76,6 +77,7 @@ public struct BYOKPolishKeyStore {
     /// It also withdraws the provider's cloud permission, so a key added later asks again.
     public func deleteKey(for provider: String) {
         revokeCloudConsent(for: provider)
+        if !credentials.hasCompletedMigration() { defaults.set(true, forKey: migratedKey(provider)) }
         credentials.removeEverywhere(provider)
     }
 
@@ -101,9 +103,20 @@ public struct BYOKPolishKeyStore {
         return StaticLLMCredentials(values)
     }
 
+    /// Moves each provider's old key once. Until every one is settled the whole is not marked done.
     public func migrateLegacyKeysIfNeeded() {
         guard !credentials.hasCompletedMigration() else { return }
-        for provider in providerIDs { credentials.migrateLegacyItem(legacyService, provider) }
+        for provider in providerIDs where !defaults.bool(forKey: migratedKey(provider)) {
+            if credentials.migrateLegacyItem(legacyService, provider) {
+                defaults.set(true, forKey: migratedKey(provider))
+            }
+        }
+        guard providerIDs.allSatisfy({ defaults.bool(forKey: migratedKey($0)) }) else { return }
         credentials.markMigrationComplete()
+        for provider in providerIDs { defaults.removeObject(forKey: migratedKey(provider)) }
     }
+
+    /// One provider's move is settled: done, or its key was deleted by the user since, so the old
+    /// value must not come back.
+    private func migratedKey(_ provider: String) -> String { "\(legacyService).migrated.\(provider)" }
 }
