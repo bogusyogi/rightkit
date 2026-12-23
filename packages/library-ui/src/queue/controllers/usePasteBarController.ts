@@ -27,8 +27,12 @@ export interface PasteBarClient {
 
 const OUTPUT_MODE_VALUES: readonly MediaMode[] = ["transcribe", "audio", "video", "images"];
 
-const defaultProfileQueued = (accepted: ProfileImagesResponse["accepted"], profile: string) =>
-  `Queued ${accepted} posts from ${profile}`;
+export interface PasteBarLabels {
+  /** Name of the output mode group. */
+  output: string;
+  /** The notice after the images of a profile were queued. */
+  profileQueued: (accepted: ProfileImagesResponse["accepted"], profile: string) => string;
+}
 
 /** Draft, output mode, quality and submit state of a paste bar, with no markup. */
 export function usePasteBarController({
@@ -46,16 +50,12 @@ export function usePasteBarController({
   pro?: boolean;
   /** Starting output and qualities (the host's stored preferences). */
   defaults?: { output?: MediaMode; videoQuality?: VideoQuality; audioQuality?: AudioQuality };
-  labels?: {
-    /** Name of the output mode group. */
-    output?: string;
-    profileQueued?: (accepted: ProfileImagesResponse["accepted"], profile: string) => string;
-  };
+  labels: PasteBarLabels;
 }) {
   const clientRef = useRef(client);
   clientRef.current = client;
-  const profileQueuedRef = useRef(defaultProfileQueued);
-  profileQueuedRef.current = labels?.profileQueued ?? defaultProfileQueued;
+  const profileQueuedRef = useRef(labels.profileQueued);
+  profileQueuedRef.current = labels.profileQueued;
   const draftRef = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState("");
   const [focused, setFocused] = useState(false);
@@ -91,7 +91,7 @@ export function usePasteBarController({
     value: mediaMode,
     options: OUTPUT_MODE_VALUES.map((value) => ({ value, disabled: unavailable(value) })),
     onChange: setMediaMode,
-    label: labels?.output ?? "Output",
+    label: labels.output,
     disabled: submitBlocked,
   });
   /** Why the chosen mode is unavailable; the host words it. */

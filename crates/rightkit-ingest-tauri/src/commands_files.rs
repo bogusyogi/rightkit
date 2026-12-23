@@ -95,10 +95,10 @@ pub async fn transcribe_saved_media(
 
 fn transcribe_saved_media_blocking(id: String, queue: &Queue) -> Result<JobInfo, String> {
     if !crate::license::entitlements_snapshot().combined_media {
-        return Err(format!(
-            "Transcribing a saved download needs {} Pro. Upgrade in Settings.",
-            rightkit_ingest_protocol::host::host().product
-        ));
+        return Err(rightkit_ingest_protocol::host::host()
+            .text
+            .transcribe_saved_needs_pro
+            .to_string());
     }
     let row = transcript_row(&id, queue)?;
     let job = attach_attempt_from_row(&id, &row, &queue.snapshot())?;
@@ -241,10 +241,10 @@ fn save_transcript_as_blocking(
     let format = rightkit_ingest_protocol::ExportFormat::parse(&format)
         .ok_or_else(|| "unknown transcript export format".to_string())?;
     if format.is_timed() && !crate::license::entitlements_snapshot().timed_formats {
-        return Err(format!(
-            "Timed formats need {} Pro. Upgrade in Settings.",
-            rightkit_ingest_protocol::host::host().product
-        ));
+        return Err(rightkit_ingest_protocol::host::host()
+            .text
+            .timed_formats_need_pro
+            .to_string());
     }
     let detail = queue.get_transcript_full(id)?;
     let content = transcript_export_content(&detail, format)?;

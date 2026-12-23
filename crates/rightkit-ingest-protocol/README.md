@@ -7,7 +7,7 @@ What the shell and the engine process of a desktop ingestion app must agree on:
 - the one private data root (`app_data_root`), the settings reader and the file names of bundled
   tools;
 - the licence record's location (`license`);
-- `host`, the names the app supplies.
+- `host`, the names and the user's sentences (`IngestText`) the app supplies.
 
 ## Host contract
 

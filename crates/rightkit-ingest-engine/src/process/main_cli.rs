@@ -3,7 +3,8 @@
 //! Starts the engine in-process, queues every input through the same queue the
 //! desktop app uses (normal library or explicit workspace), prints progress
 //! to stderr and one result line per job to stdout, then exits. Transcription
-//! runs in HeardRight; with no speech service a job fails "HeardRight required".
+//! runs in HeardRight; with no speech service a job fails with the host's
+//! `speech_unavailable`.
 
 use super::*;
 use serde::{Deserialize, Serialize};

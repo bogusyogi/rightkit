@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use rightkit_ingest_protocol::host::host;
 use rightkit_ingest_protocol::{
     parse_duplicate_rejection, AuthStateSnapshot, DoctorReport, EngineError, EngineRequest,
     EntitlementsSnapshot, HistoryRow, JobInfo, Settings, SubmitOutcome, TranscriptDetail,
@@ -21,7 +22,7 @@ pub fn default_ytdlp_cmd() -> Vec<String> {
     vec![installed_ytdlp_path()
         .unwrap_or_else(|| {
             std::env::temp_dir()
-                .join(rightkit_ingest_protocol::host::host().data_folder)
+                .join(host().data_folder)
                 .join("missing-runtime")
                 .join(crate::runtime_paths::ytdlp_binary_name())
         })
@@ -64,7 +65,7 @@ pub fn rejected_job_error_text(reason: &str) -> String {
 /// Error text for a submit skipped because the URL is already queued or
 /// running. Used only where a duplicate must read as a refusal (`submit`).
 pub fn duplicate_notice_text(input: &str) -> String {
-    format!("Already queued: {}", input.trim())
+    host().text.already_queued.replace("{input}", input.trim())
 }
 
 /// Managed Tauri state. Constructed once in `main.rs::setup` from the
@@ -370,9 +371,10 @@ mod tests {
 
     #[test]
     fn duplicate_notice_names_the_input() {
+        crate::test_support::install_for_tests();
         assert_eq!(
             duplicate_notice_text(" https://example.com/a "),
-            "Already queued: https://example.com/a"
+            "already_queued: https://example.com/a"
         );
     }
 

@@ -8,6 +8,7 @@
 //! the engine writes the txt/md/timed artifacts and upserts the history row
 //! under the canonical item id, so a re-import merges instead of duplicating.
 
+use rightkit_ingest_protocol::host::host;
 use rightkit_ingest_protocol::{
     HistoryPage, HistoryRow, JobInfo, Kind, Stage, TranscriptDetail, TranscriptImport,
 };
@@ -89,19 +90,20 @@ pub fn job_for_request(request: &QueueRequestPayload) -> Result<JobInfo, String>
     })
 }
 
-/// Human-readable per-stage text for the phone's `QUEUED ON MAC` row —
+/// The app's per-stage text for the phone's `QUEUED ON MAC` row —
 /// becomes `statusDetail` on the QueueRequest record.
 pub fn status_detail(stage: Stage, pct: u8) -> String {
+    let text = &host().text;
     let phase = match stage {
-        Stage::Queued => "Queued on this Mac",
-        Stage::Detecting => "Reading the link",
-        Stage::Downloading => "Downloading",
-        Stage::Fetched => "Downloaded — waiting to transcribe",
-        Stage::Transcribing => "Transcribing",
-        Stage::Writing => "Writing the transcript",
-        Stage::Done => "Done",
-        Stage::Error => "Failed",
-        Stage::Cancelled => "Cancelled",
+        Stage::Queued => text.stage_queued,
+        Stage::Detecting => text.stage_detecting,
+        Stage::Downloading => text.stage_downloading,
+        Stage::Fetched => text.stage_fetched,
+        Stage::Transcribing => text.stage_transcribing,
+        Stage::Writing => text.stage_writing,
+        Stage::Done => text.stage_done,
+        Stage::Error => text.stage_failed,
+        Stage::Cancelled => text.stage_cancelled,
     };
     match stage {
         Stage::Downloading | Stage::Transcribing | Stage::Writing if pct > 0 => {
@@ -182,10 +184,14 @@ mod tests {
 
     #[test]
     fn status_detail_shows_progress_only_while_working() {
-        assert_eq!(status_detail(Stage::Queued, 0), "Queued on this Mac");
-        assert_eq!(status_detail(Stage::Transcribing, 40), "Transcribing — 40%");
-        assert_eq!(status_detail(Stage::Transcribing, 0), "Transcribing");
-        assert_eq!(status_detail(Stage::Done, 100), "Done");
+        crate::test_host::install_test_host();
+        assert_eq!(status_detail(Stage::Queued, 0), "stage_queued");
+        assert_eq!(
+            status_detail(Stage::Transcribing, 40),
+            "stage_transcribing — 40%"
+        );
+        assert_eq!(status_detail(Stage::Transcribing, 0), "stage_transcribing");
+        assert_eq!(status_detail(Stage::Done, 100), "stage_done");
     }
 
     #[test]

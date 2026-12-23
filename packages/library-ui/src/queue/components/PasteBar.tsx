@@ -11,8 +11,16 @@ import type { MediaMode } from "../lib/mediaSelection.js";
 import {
   usePasteBarController,
   type PasteBarClient,
+  type PasteBarLabels,
 } from "../controllers/usePasteBarController.js";
 import { libraryAppName as hostAppName } from "../../host.js";
+
+export type PasteBarHelpLabels = PasteBarLabels & {
+  /** The draft is a local file and the output needs a link. */
+  needsLink: string;
+  /** The source has no video or images. */
+  audioOnly: string;
+};
 
 type PasteBarProps = {
   onAdd: (inputs: string[], media?: MediaSpec) => Promise<boolean> | boolean;
@@ -25,6 +33,7 @@ type PasteBarProps = {
   pro?: boolean;
   /** Starting output and qualities (the host's stored preferences). */
   defaults?: { output?: MediaMode; videoQuality?: VideoQuality; audioQuality?: AudioQuality };
+  labels: PasteBarHelpLabels;
 };
 const OUTPUT_MODES = [
   { value: "transcribe", label: "Transcribe", Icon: Text },
@@ -46,6 +55,7 @@ export function PasteBar({
   onOpenPro,
   pro = false,
   defaults,
+  labels,
 }: PasteBarProps) {
   const {
     draftRef,
@@ -78,12 +88,13 @@ export function PasteBar({
     submitBlocked,
     pro,
     defaults,
+    labels,
   });
   const help =
     unavailableReason === "local"
-      ? "Downloads require a media link."
+      ? labels.needsLink
       : unavailableReason === "audio_only"
-        ? "This source provides audio only. Choose Audio."
+        ? labels.audioOnly
         : null;
   return (
     <div className="entry">

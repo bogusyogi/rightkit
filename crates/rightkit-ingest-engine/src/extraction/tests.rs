@@ -235,6 +235,6 @@ fn saved_media_transcription_needs_pro() {
     attach.attach_to = Some("library-item-1".into());
     let sink = CollectSink::default();
     let err = expect_err(fetch(&sink, &settings_in(&out), &attach, false));
-    assert!(err.error.contains("Pro"), "{}", err.error);
+    assert_eq!(err.error, "transcribe_saved_needs_pro");
     assert!(!out.join("_work").exists());
 }

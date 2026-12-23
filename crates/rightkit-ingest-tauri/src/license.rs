@@ -20,7 +20,7 @@
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use rightkit_device::{credentials::CredentialStore, DeviceService};
-use rightkit_ingest_protocol::host::host;
+use rightkit_ingest_protocol::host::{host, IngestText};
 use rightkit_ingest_protocol::license as shared;
 use rightkit_ingest_protocol::{
     entitlements_snapshot_for_tier, EntitlementsSnapshot, LicenseTier, SecretValue,
@@ -260,19 +260,12 @@ pub(crate) fn pro_granted() -> bool {
 }
 
 /// Native paid-command gate: a fresh, fully verified entitlement per call, never a cached tier.
-pub fn require_pro(feature: &str) -> Result<(), String> {
+pub fn require_pro(denied: fn(&IngestText) -> &'static str) -> Result<(), String> {
     if pro_granted() {
         Ok(())
     } else {
-        Err(paid_denied(feature))
+        Err(denied(&host().text).to_string())
     }
-}
-
-fn paid_denied(feature: &str) -> String {
-    format!(
-        "{feature} needs {} Pro. Upgrade in Settings.",
-        host().product
-    )
 }
 
 /// The capabilities the licence grants right now, as the engine gates on them: Pro while a
@@ -391,9 +384,7 @@ fn artifact_authorization(
         "patch" => Ok(None),
         "update" => signed
             .map(|token| Some(format!("Bearer {}", token.expose())))
-            .ok_or_else(|| {
-                "A current signed Pro entitlement is required to install this update.".to_string()
-            }),
+            .ok_or_else(|| host().text.update_needs_pro.to_string()),
         _ => Err("update manifest tier must be \"patch\" or \"update\"".to_string()),
     }
 }
@@ -430,11 +421,11 @@ impl<T> Pending<T> {
             .lock()
             .map_err(|_| "update state poisoned".to_string())?;
         match pending.take() {
-            None => Err("Check for an update first.".to_string()),
+            None => Err(host().text.update_not_checked.to_string()),
             Some((found, value)) if found == check_id => Ok(value),
             other => {
                 *pending = other;
-                Err("This update check is out of date. Check for updates again.".to_string())
+                Err(host().text.update_check_stale.to_string())
             }
         }
     }
@@ -544,37 +535,38 @@ mod tests {
 
     #[test]
     fn an_empty_slot_asks_for_a_check_first() {
+        install_for_tests();
         let slot: Pending<&str> = Pending::new();
-        assert_eq!(
-            slot.take_matching("a").unwrap_err(),
-            "Check for an update first."
-        );
+        assert_eq!(slot.take_matching("a").unwrap_err(), "update_not_checked");
     }
 
     #[test]
     fn the_matching_id_takes_the_update_once() {
+        install_for_tests();
         let slot = Pending::new();
         slot.store("check-1".into(), Some("update-1")).unwrap();
         assert_eq!(slot.take_matching("check-1").unwrap(), "update-1");
         // Taken: a second install of the same id has nothing to install.
         assert_eq!(
             slot.take_matching("check-1").unwrap_err(),
-            "Check for an update first."
+            "update_not_checked"
         );
     }
 
     #[test]
     fn a_stale_id_is_refused_and_leaves_the_newer_update_in_place() {
+        install_for_tests();
         let slot = Pending::new();
         slot.store("check-1".into(), Some("update-1")).unwrap();
         slot.store("check-2".into(), Some("update-2")).unwrap();
         let error = slot.take_matching("check-1").unwrap_err();
-        assert!(error.contains("out of date"), "{error}");
+        assert_eq!(error, "update_check_stale");
         assert_eq!(slot.take_matching("check-2").unwrap(), "update-2");
     }
 
     #[test]
     fn a_swapped_id_never_yields_another_checks_update() {
+        install_for_tests();
         let slot = Pending::new();
         slot.store("check-1".into(), Some("update-1")).unwrap();
         assert!(slot.take_matching("check-9").is_err());
@@ -585,12 +577,13 @@ mod tests {
 
     #[test]
     fn a_check_that_finds_nothing_clears_the_pending_update() {
+        install_for_tests();
         let slot = Pending::new();
         slot.store("check-1".into(), Some("update-1")).unwrap();
         slot.store("check-2".into(), None).unwrap();
         assert_eq!(
             slot.take_matching("check-1").unwrap_err(),
-            "Check for an update first."
+            "update_not_checked"
         );
     }
 
@@ -598,11 +591,8 @@ mod tests {
     fn a_refused_store_refuses_the_paid_gate_with_the_upgrade_message() {
         install_for_tests();
         assert_eq!(
-            require_pro("Source sign-in").unwrap_err(),
-            format!(
-                "Source sign-in needs {} Pro. Upgrade in Settings.",
-                host().product
-            )
+            require_pro(|text| text.sign_in_needs_pro).unwrap_err(),
+            "sign_in_needs_pro"
         );
         assert!(!pro_granted());
     }
@@ -618,6 +608,7 @@ mod tests {
 
     #[test]
     fn artifact_authorization_follows_the_tier() {
+        install_for_tests();
         let secret = || Some(SecretValue::new("tok".to_string()));
         assert_eq!(artifact_authorization("patch", secret()).unwrap(), None);
         assert_eq!(
