@@ -25,7 +25,8 @@ export function assertOwnerDoc(doc) {
   const run = text(publish);
   // S6: @rightkit/release publishes here like any other npm package; no folder or name is singled out.
   assert.doesNotMatch(run, /"\$PACKAGE" == "packages\/|"\$name" == "@rightkit\//);
-  assert.match(run, /npm publish --provenance --access public --ignore-scripts/);
+  assert.match(run, /npm publish --provenance --access public --ignore-scripts --tag "\$tag" "\$RUNNER_TEMP\/packed\/package\.tgz"/, "the built archive is published, a prerelease under its own label");
+  assert.match(run, /bash scripts\/ci\/pack-npm\.sh "\$PACKAGE" "\$RUNNER_TEMP\/packed"/, "the package is built and packed first");
   assert.match(run, /\^@rightkit\/\[a-z0-9-\]\+\$/, "the package name must be an @rightkit package");
   assert.match(run, /private/, "a private package is refused");
   assert.match(run, /package\.json/, "the package folder must exist");
@@ -44,6 +45,8 @@ const mutations = [
   ["a package exclusion by folder returns", (d) => { d.jobs.publish.steps[0].run += '\nif [[ "$PACKAGE" == "packages/release" ]]; then exit 1; fi'; }],
   ["a package exclusion by name returns", (d) => { const s = d.jobs.publish.steps.at(-1); s.run = 'if [[ "$name" == "@rightkit/release" ]]; then exit 1; fi\n' + s.run; }],
   ["provenance goes", (d) => { const s = d.jobs.publish.steps.at(-1); s.run = s.run.replace("--provenance ", ""); }],
+  ["the package is published unbuilt", (d) => { d.jobs.publish.steps = d.jobs.publish.steps.filter((s) => !/pack-npm/.test(String(s.run ?? ""))); }],
+  ["a prerelease goes out as latest", (d) => { const s = d.jobs.publish.steps.at(-1); s.run = s.run.replace('--tag "$tag" ', ""); }],
   ["id-token goes", (d) => { d.jobs.publish.permissions["id-token"] = "read"; }],
   ["the package check goes", (d) => { d.jobs.publish.steps = d.jobs.publish.steps.filter((s) => !/@rightkit\/\[a-z0-9-\]/.test(String(s.run ?? ""))); }],
 ];
