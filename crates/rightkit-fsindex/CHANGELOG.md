@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.7
+Additive. `watchdog`: `CounterWindow`, `RescanWindow`, `Signal` and `running_state`, what a host needs to watch a live index; the limits stay with the host. Written, not compiled.
 Additive. `policy::TripLadder` is the pause-and-switch-off breaker for an index that uses too much: the trip count, the doubling pause and its one-day cap. The host keeps the settings, the clock and the saved file. Written, not compiled.
 
 ## 0.6.6
