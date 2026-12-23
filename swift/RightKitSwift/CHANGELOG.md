@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Moved from a host app: `ConnectionDiagnosticsRunner`, `DiagnosticCheck` and `ConnectionDiagnosticsCopy` (RightKitAgentClient); `FeedbackDiagnosticsBlock`, `OnceRecord` and `JSONEventDelivery` (RightKitDiagnostics). Written, not compiled.
 - Moved from a host app: `ComposerDictationSession` (RightKitDictationCapture, iOS), `ModelSetupController.readyModelDirectory`/`activeDownloadProgress` (RightKitSpeech), and `PendingAttachment`/`AttachmentIngestor` (RightKitUI). The host supplies wording. Written, not compiled.
 - RightKitAccount: `AccountSessionStatus(session:)` reads the status of a stored session without the actor. Written, not compiled. Additive.
 - RightKitAgentMobile, moved from a host app: `AgentSessionStore`, `AgentSessionRecord`, `AgentSessionUsage`, `QueuedInstruction`, `AgentInstructionQueue` and `AgentInstructionOrigin`, generic over the host's `AgentSessionMessage` and `AgentSessionUsageTotals`, in the same stored JSON form. The host supplies the wording. Written, not compiled. Additive.
