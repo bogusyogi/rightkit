@@ -82,7 +82,7 @@ export const DOMAINS = [
   { id: "agents", name: "Agents and automation", packages: [
     "rightkit-agent-tools", "rightkit-agents", "rightkit-automation", "rightkit-browser", "rightkit-qa-driver", "rightkit-mcp",
     "rightkit-workflow", "rightkit-hooks", "@rightkit/hooks"] },
-  { id: "qa", name: "QA", packages: ["rightkit-qa", "@rightkit/qa", "@rightkit/qa-chrome", "@rightkit/ax"] },
+  { id: "qa", name: "QA", packages: ["rightkit-qa", "@rightkit/qa", "@rightkit/qa-chrome"] },
   { id: "release", name: "Release and build tooling", packages: [
     "@rightkit/release", "@rightkit/ci", "@rightkit/issues-tracker", "@rightkit/outdated", "rightkit-ownership", "rightkit-platform-rules",
     "@rightkit/build-control-policy"] },

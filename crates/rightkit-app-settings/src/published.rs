@@ -14,6 +14,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The largest published state file read: 16 MiB.
 pub const PUBLISHED_MAX_BYTES: u64 = 16 * 1024 * 1024;
@@ -94,4 +95,112 @@ pub fn patch_frontend_document(
         .patch(1, patch, None)
         .map(|state| document_snapshot(Some(state)))
         .map_err(|error| error.to_string())
+}
+
+/// Whether changing a setting from `current` to `wanted` needs its owner's yes. `order` lists the
+/// setting's values from the strictest: moving to the first, or to one no later than the current
+/// one, is safe. A list is safe only when it keeps everything it held. No change is safe.
+pub fn needs_confirmation(wanted: &Value, current: &Value, order: &[Value]) -> bool {
+    if wanted == current {
+        return false;
+    }
+    let place = |value: &Value| order.iter().position(|step| step == value);
+    let safe = match (wanted.as_array(), current.as_array()) {
+        (Some(next), Some(held)) => held.iter().all(|item| next.contains(item)),
+        _ => place(wanted)
+            .is_some_and(|next| next == 0 || place(current).is_some_and(|held| next <= held)),
+    };
+    !safe
+}
+
+/// The writing side of a published state file: it writes only what changed, and holds back a
+/// change to the live section alone while nobody is looking.
+#[derive(Debug)]
+pub struct StatePublisher {
+    live_marker: &'static str,
+    hidden_pace: Duration,
+    last: Option<Published>,
+}
+
+#[derive(Debug)]
+struct Published {
+    json: String,
+    settled: String,
+    at: Instant,
+}
+
+impl StatePublisher {
+    /// `live_marker` starts the last part of the state, which changes on its own; while unseen,
+    /// a change to that part alone is written at most every `hidden_pace`.
+    pub const fn new(live_marker: &'static str, hidden_pace: Duration) -> Self {
+        Self {
+            live_marker,
+            hidden_pace,
+            last: None,
+        }
+    }
+
+    fn settled<'a>(&self, json: &'a str) -> &'a str {
+        json.rfind(self.live_marker).map_or(json, |at| &json[..at])
+    }
+
+    fn due(&self, json: &str, visible: impl FnOnce() -> bool) -> bool {
+        let Some(was) = &self.last else {
+            return true;
+        };
+        if json == was.json {
+            return false;
+        }
+        !(self.settled(json) == was.settled && was.at.elapsed() < self.hidden_pace && !visible())
+    }
+
+    /// Writes `json` to `path` when it is due, or always with `force`. Returns whether it was
+    /// written.
+    pub fn publish(
+        &mut self,
+        path: &Path,
+        json: String,
+        force: bool,
+        visible: impl FnOnce() -> bool,
+    ) -> rightkit_fs::Result<bool> {
+        if !force && !self.due(&json, visible) {
+            return Ok(false);
+        }
+        let options = rightkit_fs::AtomicOptions {
+            private: false,
+            create_parents: false,
+            durable: false,
+        };
+        rightkit_fs::atomic_write_with(path, options, |file| {
+            std::io::Write::write_all(file, json.as_bytes())
+        })?;
+        self.last = Some(Published {
+            settled: self.settled(&json).to_string(),
+            json,
+            at: Instant::now(),
+        });
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_stricter_or_equal_value_goes_without_a_yes() {
+        let order = [json!("off"), json!("ask"), json!("on")];
+        assert!(!needs_confirmation(&json!("on"), &json!("on"), &order));
+        assert!(!needs_confirmation(&json!("off"), &json!("on"), &order));
+        assert!(needs_confirmation(&json!("on"), &json!("ask"), &order));
+        assert!(needs_confirmation(&json!("other"), &json!("ask"), &order));
+        assert!(needs_confirmation(&json!("ask"), &Value::Null, &order));
+    }
+
+    #[test]
+    fn a_list_goes_without_a_yes_only_when_it_keeps_what_it_held() {
+        let held = json!(["a"]);
+        assert!(!needs_confirmation(&json!(["a", "b"]), &held, &[]));
+        assert!(needs_confirmation(&json!(["b"]), &held, &[]));
+    }
 }

@@ -12,7 +12,6 @@ Which package is in which app, and how far each app has ported, is in [docs/PORT
 
 | Package | Runtime | Responsibility |
 |---|---|---|
-| [`@rightkit/ax`](packages/ax) | Node CLI | Agent-experience, plugin, conformance, behavioral, and adversarial gates (`right-ax`) |
 | [`@rightkit/ci`](packages/ci) | Node CLI | Public-repository GitHub Actions workflow templates and visibility gate (`right-git`) |
 | [`@rightkit/issues-tracker`](packages/issues-tracker) | Node CLI | Per-repository `issues.html` tracker generated from GitHub issues (`right-issues`) |
 | [`@rightkit/legal`](packages/legal) | TypeScript | Legal manifest schema 2, assent receipt, and release-contract primitives |
@@ -28,6 +27,7 @@ Which package is in which app, and how far each app has ported, is in [docs/PORT
 | [`@rightkit/tauri`](packages/tauri) | TypeScript | Typed Tauri host adapters for license, device, log, and diagnostics commands |
 | [`@rightkit/app-update`](packages/app-update) | TypeScript | Runtime update policy helper |
 | [`RightKitSwift`](swift/RightKitSwift) | Swift package | Apple-platform license, diagnostics, artifacts, purchases, sync, store, speech, and UI primitives (44 library products at 0.9.8) |
+| [`ax`](ax) | Go module + command | Agent-experience gates over a product's plugin, MCP server and command line: static, conformance, behavioural, adversarial, one scorecard (`right-ax`) |
 | [`plugin-install`](plugin-install) | Go module + command | Registers a product's agent plugin with each harness, reads it back, removes the product's earlier registrations (`right-plugin`); [contract](docs/PLUGIN-INSTALL.md) |
 
 This repository (`bogusyogi/rightkit`) is the only source home for shared RightKit crates, npm packages, and the Swift package. Apps consume the published crates and npm packages, and the Swift package by exact tag. Consumers must not depend on this checkout, a sibling path, or a Git URL for crates or npm packages; `right-release` checks refuse such dependencies.

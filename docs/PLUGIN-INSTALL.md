@@ -2,7 +2,7 @@
 
 One Go module, `plugin-install`, registers a product's agent plugin with every coding harness on a computer, reads back what each harness recorded, and removes the product's own earlier registrations. It was cut out of Legion's updater, where macOS and Windows installs had used it. Go products import the package. Other products build `cmd/right-plugin` and run it.
 
-The product ships its plugin: a payload folder with the marketplace files, and the plugin in it. `@rightkit/ax` creates and checks those files. This module never rewrites a hook file, so `args`, `if` filters and `commandWindows` reach the harness as shipped.
+The product ships its plugin: a payload folder with the marketplace files, and the plugin in it. `right-ax` (the Go module in `ax/`) creates and checks those files. This module never rewrites a hook file, so `args`, `if` filters and `commandWindows` reach the harness as shipped.
 
 ## Product description
 
@@ -49,11 +49,14 @@ A hook file that cannot be parsed, for example one with comments, is left alone 
 ## Command
 
 ```
+right-plugin assemble --spec FILE --source DIR --out DIR [--version VER] [--platform OS]
 right-plugin install|refresh|repair|uninstall|status --product FILE --current DIR
              [--client ID[,ID]] [--profile DIR]... [--find-profiles] [--home DIR] [--confirm]
 ```
 
-Without `--confirm` it prints the plan and changes nothing. `--profile` names another Claude Code configuration folder and `--find-profiles` looks for them under the home folder.
+`assemble` builds one universal multi-harness plugin bundle (`plugin/` plus `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`) from a `right-plugin-bundle` JSON spec: copying declared assets, wiring root `hooks.json` for Antigravity and `hooks/claude-hooks.json` for Claude Code (avoiding `hooks/hooks.json` warnings), projecting Claude markdown agents into Antigravity `agents/*.md`, normalizing `.antigravity-plugin/plugin.json`, flattening `.muse-plugin/plugin.json` skill paths when requested, and generating vendor-neutral root `plugin.json` (`agent-plugins.org` 1.0.0 with `extensions.com.openai`).
+
+Without `--confirm` registration operations print the plan and change nothing. `--profile` names another Claude Code configuration folder and `--find-profiles` looks for them under the home folder.
 
 It prints one JSON object on stdout: `schemaVersion` 1, `kind` `right-plugin`, `product`, `version`, `operation`, `confirmed`, `status`, `steps`, `hosts`, `problems` and `profiles`. Each profile has its own `dir`, `status`, `steps`, `hosts` and `problems`. In `hosts`, `state` is `current`, `stale`, `absent`, `not-detected`, `unmanaged` or `unreadable`, `approval` is `pending` or `approved` for Codex, `disabled` is a plugin that is switched off in Claude Code, and `old` lists earlier registrations that remain.
 

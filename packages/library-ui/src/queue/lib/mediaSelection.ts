@@ -293,6 +293,11 @@ export function mediaSpecForMode(
   return { action, video: videoQuality };
 }
 
+/** The video quality a plan may request: the free tier stops at 1080p, so 4K and source fall back to it. */
+export function allowedVideoQuality(quality: VideoQuality, pro: boolean): VideoQuality {
+  return !pro && (quality === "p2160" || quality === "source") ? "p1080" : quality;
+}
+
 /** Human-readable output badge for a submitted queue row. */
 export function outputLabelForJob(job: Pick<JobInfo, "media">): string {
   const media = job.media;

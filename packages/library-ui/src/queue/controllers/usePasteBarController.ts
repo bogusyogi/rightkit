@@ -9,6 +9,7 @@ import type {
 import { formatInvokeError } from "../lib/errorMessage.js";
 import { isPlaylistUrl, playlistQueuedNotice, type PlaylistResponse } from "../lib/playlistUrl.js";
 import {
+  allowedVideoQuality,
   imageSpecForInputs,
   isProfileUrl,
   mediaKindForInputs,
@@ -63,17 +64,17 @@ export function usePasteBarController({
   const [profileError, setProfileError] = useState<string | null>(null);
   const [authPrompt, setAuthPrompt] = useState<{ platform: string; url: string } | null>(null);
   // WS-5: "+ Transcript" upgrades an audio/video download to action:"both".
-  const [withTranscript, setWithTranscript] = useState(false);
+  const [wantsTranscript, setWithTranscript] = useState(false);
+  // Download plus transcript in one job is a paid option.
+  const withTranscript = pro && wantsTranscript;
   const [mediaMode, setMediaMode] = useState<MediaMode>(defaults?.output ?? "transcribe");
   const [videoQuality, setVideoQuality] = useState<VideoQuality>(defaults?.videoQuality ?? "p1080");
   const [audioQuality, setAudioQuality] = useState<AudioQuality>(defaults?.audioQuality ?? "best");
   const source = useMemo(() => mediaKindForInputs(draft), [draft]);
   // Free tier caps video downloads at 1080p — 4K/source stay visible but
   // Pro-marked.
-  const effectiveVideoQuality: VideoQuality =
-    !pro && (videoQuality === "p2160" || videoQuality === "source")
-      ? "p1080"
-      : videoQuality;
+  const effectiveVideoQuality = allowedVideoQuality(videoQuality, pro);
+  const linkCount = draft.split(/\r?\n/).filter((line) => line.trim()).length;
   const unavailable = (mode: MediaMode) => {
     if (!draft.trim()) return false;
     // "Save images" needs at least one image-capable line; mixed drafts
@@ -154,7 +155,7 @@ export function usePasteBarController({
           effectiveVideoQuality,
           mediaKindForInputs(inputText),
           audioQuality,
-          pro && withTranscript,
+          withTranscript,
         );
         if (await sendPlaylist(inputs[0], playlistSpec)) {
           setDraft((current) => (current === inputText ? "" : current));
@@ -183,7 +184,7 @@ export function usePasteBarController({
         effectiveVideoQuality,
         mediaKindForInputs(inputText),
         audioQuality,
-        pro && withTranscript,
+        withTranscript,
       );
       if (await onAdd(inputs, spec)) {
         setDraft((current) => (current === inputText ? "" : current));
@@ -228,6 +229,7 @@ export function usePasteBarController({
     draftRef,
     draft,
     setDraft,
+    linkCount,
     focused,
     setFocused,
     submitting,

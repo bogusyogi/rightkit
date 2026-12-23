@@ -33,6 +33,7 @@ pub mod published_usage;
 pub mod publisher_process;
 pub mod runs;
 pub mod switcher;
+pub mod switcher_card;
 pub mod sync;
 pub mod usage_live;
 pub mod usage_windows;

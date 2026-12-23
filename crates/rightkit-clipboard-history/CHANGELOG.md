@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.4.3
+- Additive, moved from a host. `card_cache` (Windows): `CardCache` (thumbnails and file paths of the cards shown) and `preview_content`. Not compiled or run.
+- Additive, moved from a host. `control` (Windows): what keys, mouse, drag and menu commands do to an open clipboard browser (`Browse`, `BrowserControl`); the host keeps drawing, layout and wording. `app_colours::AppColours`: the source-app colour cache in `appcolours.json`, format unchanged. Not compiled or run.
+
+- Additive, moved from a host. `browse`: popover filters, screenshot stacking, source apps, board picker rows, popover state and colour helpers of a clipboard browser. Not compiled or run.
 - `win::Clip` with `win::read_clip`, `win::replace_with_paths` and `win::replace_with_text`: the clipboard as a send reads and writes it. Moved from a host. Not compiled.
 - `win::read_path_bufs`, `win::read_image`, `win::bmp_file`, `win::Offered`/`win::offered`, `drag::drag_paths` and `drag::drag_text`. Moved from Pulse's `windows/src/send_sys.rs` and `send_drag.rs`. Not compiled.
 - Additive, moved from a host. `strip`: `StripScroll` (scroll position of a strip of equal cards: clamp, reveal the selected card, wheel) and `StripGeometry` (run, limit, step, selection move). Not compiled or run.

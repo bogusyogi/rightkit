@@ -10107,6 +10107,9 @@ dependencies = [
 [[package]]
 name = "rightkit-agent-alerts"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "rightkit-agent-coding-tools"
@@ -10855,9 +10858,11 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-db",
  "rightkit-disk-cleanup",
+ "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-http",
  "rightkit-system-monitor",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "sysinfo",
@@ -11358,7 +11363,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-context-protocol",
  "rightkit-daemon",
@@ -11568,6 +11573,7 @@ dependencies = [
  "getrandom 0.4.3",
  "mdns-sd",
  "rightkit-child-process",
+ "rightkit-crypto",
  "rightkit-fs",
  "rightkit-http",
  "rightkit-logs",
@@ -12390,7 +12396,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-i18n"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
 ]
@@ -13181,6 +13187,7 @@ name = "rightkit-overlay-win"
 version = "0.1.9"
 dependencies = [
  "rightkit-overlay",
+ "rightkit-wait",
  "serde_json",
  "windows-sys 0.61.2",
 ]

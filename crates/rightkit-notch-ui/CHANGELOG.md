@@ -6,6 +6,8 @@
 - Added `wheel_face` (Windows): paints a `wheel` tool wheel from the host's `Style`, text masks and icons; and `wheel::circle`.
 - `card::Panel<A>`: a card and the host action behind each button. Moved from a host. Not compiled.
 
+- Additive, moved from a host. `readings`: elapsed and reset buckets, percentage, rate, size and temperature text for cards. Not compiled or run.
+
 Additive.
 
 - Added `survey` (Windows): the worker that surveys each panel's monitor, cloaking and cover behind a `Host` trait, with the host's sample beside it.

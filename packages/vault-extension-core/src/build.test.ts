@@ -105,6 +105,16 @@ test("build: the folder loads, names no bare package and is built once", () => {
   }
 });
 
+test("build: a content script that is not a classic script is refused", () => {
+  const root = extension();
+  try {
+    writeFileSync(join(root, "dist", "content.js"), 'import x from "y";\n(() => {})();\n');
+    assert.throws(() => buildExtension({ root, ...BUILD }), /must not contain import or export/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("build: a built folder with inline script, a remote URL or code from a string is refused", () => {
   const root = extension();
   try {

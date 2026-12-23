@@ -48,9 +48,9 @@ pub use owner_change::{
     BadOrder, ChangeOutcome, Gauge, Handed,
 };
 pub use published::{
-    document_snapshot, load_frontend_document, open_frontend_document, open_published_state,
-    patch_frontend_document, read_published_state, read_published_state_of,
-    read_published_state_strict, PUBLISHED_MAX_BYTES,
+    document_snapshot, load_frontend_document, needs_confirmation, open_frontend_document,
+    open_published_state, patch_frontend_document, read_published_state, read_published_state_of,
+    read_published_state_strict, StatePublisher, PUBLISHED_MAX_BYTES,
 };
 pub use request::{ChangeRequest, ChangeRequestQueue, RequestOutcome, RequestPolicy};
 pub use rightkit_fs::PublicationDurability;

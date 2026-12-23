@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { main } from "../preflight.mjs";
+import { main, namedFolders } from "../preflight.mjs";
 import { repositoryName } from "../../packages/release/consumer-input-contracts.mjs";
 import { loadTomlParse } from "../../packages/release/toml-parser.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
@@ -69,7 +69,11 @@ export async function planCommitted(dir, parent) {
   }
   const { crates, packages: dirs } = planHygiene(selections);
   const targets = scanTargets(crates, dirs);
-  // A finding the hygiene scan admits by its fixture record is admitted here too; an invalid records file is refused.
+  return { ...counts, scanned: await scanFolders(dir, targets) };
+}
+
+/** The secret scan over the given folders; returns how many it read. A finding the hygiene scan admits by its fixture record is admitted here too; an invalid records file is refused. */
+export async function scanFolders(dir, targets) {
   const { records = new Map(), problems: invalid = [] } = readSecretScanRecords(dir);
   const problems = [...invalid];
   for (const target of targets) {
@@ -77,7 +81,7 @@ export async function planCommitted(dir, parent) {
     problems.push(...violations.map((file) => `${target}/${file}`));
   }
   if (problems.length) throw new Error(`secret scan refused ${problems.join(", ")}`);
-  return { ...counts, scanned: targets.length };
+  return targets.length;
 }
 
 // Gate 0.6.13 runs in the checkout itself. An older Gate runs in a copy that has no installed packages and reads the source
@@ -102,6 +106,18 @@ export function managedInputs(dir, env) {
   }
   return { commit, parent, release };
 }
+
+/** The package name a Cargo.toml or package.json declares, or null when the file is absent. */
+export function manifestName(dir, file) {
+  let text;
+  try { text = read(dir, file); } catch { return null; }
+  if (file.endsWith("package.json")) { try { return JSON.parse(text).name ?? null; } catch { return null; } }
+  return /^\[package\][^\[]*?^name\s*=\s*"([^"]+)"/ms.exec(text)?.[1] ?? null;
+}
+
+const planRefusal = (error) => /\b(?:npm|Rust) global input\(s\) changed: [^\n]*/.exec(`${error?.stderr ?? ""}\n${error?.message ?? ""}`)?.[0] ?? null;
+/** A range that changes a shared input cannot be expanded into a CI dispatch. That stops a push, CI and publish; a build that named its workspaces dispatches nothing. */
+export const ciOnlyRefusal = (folders, error) => Boolean(folders?.length) && planRefusal(error) !== null;
 
 // The isolated repository deliberately has no remotes. Use only the Git
 // metadata of the source whose objects the gate has mounted, never its files.
@@ -134,10 +150,19 @@ async function managed() {
   for (const problem of problems) console.error(`preflight: ${problem}`);
   if (problems.length) return 1;
   console.log(`preflight: repository rules on ${commit}, base ${parent}`);
-  const code = await main(["--commit", commit], { snapshot: root });
+  const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
+  console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
+  const code = await main(["--commit", commit], { snapshot: root, folders });
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
-  const { windows, macos, scanned } = await planCommitted(root, parent);
-  console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
+  try {
+    const { windows, macos, scanned } = await planCommitted(root, parent);
+    console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
+  } catch (error) {
+    if (!ciOnlyRefusal(folders, error)) throw error;
+    console.log(`preflight: no CI plan for this range (a build that names its workspaces dispatches none, OD-31): ${planRefusal(error)}`);
+    // The plan chose what the secret scan reads; without one, the folders the build named are still read.
+    console.log(`preflight: ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);
+  }
   return code;
 }
 

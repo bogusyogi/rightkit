@@ -180,8 +180,8 @@ fn fill(
     };
     // Connects only when the template has a reference, and after the output check.
     let connect = || owner_engine(cli);
-    let filled = inject(template, cli.scheme, output, connect, &CANCEL, &pause).map_err(
-        |error| {
+    let filled =
+        inject(template, cli.scheme, output, connect, &CANCEL, &pause).map_err(|error| {
             if let InjectError::Template(reason) = &error {
                 eprintln!("{}: {reason}", cli.app);
             }
@@ -189,8 +189,7 @@ fn fill(
                 Ok(failure) => Refusal::from(failure),
                 Err(refused) => refused,
             }
-        },
-    )?;
+        })?;
     match filled {
         Some(text) => print(text.as_bytes()),
         None => Ok(ExitCode::SUCCESS),

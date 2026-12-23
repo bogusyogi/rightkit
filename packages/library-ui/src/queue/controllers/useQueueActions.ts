@@ -2,7 +2,7 @@ import { useCallback, useRef } from "react";
 import type { DisplayJob, MediaSpec } from "../contract.js";
 import { alreadyQueuedNotice, duplicatesOf } from "../lib/alreadyQueued.js";
 import { addJobsFailure, formatInvokeError } from "../lib/errorMessage.js";
-import { insertAccepted } from "../lib/jobState.js";
+import { insertAccepted, isTerminalStage } from "../lib/jobState.js";
 import { isMac } from "../lib/platform.js";
 import type { QueueClient } from "./queueClient.js";
 import type { QueueStore } from "./useQueueStore.js";
@@ -20,9 +20,9 @@ export interface RetryGroup {
   jobs: DisplayJob[];
 }
 
-/** Failed jobs that can be retried blind, grouped per MediaSpec (sign-in failures are left). */
+/** Failed jobs that can be retried blind, grouped per MediaSpec (sign-in failures are left; a transcription of a saved download retries on that download). */
 export function retryGroups(jobs: readonly DisplayJob[]): RetryGroup[] {
-  const failed = jobs.filter((j) => j.stage === "error" && !j.needs_auth);
+  const failed = jobs.filter((j) => j.stage === "error" && !j.needs_auth && !j.attach_to);
   const groups = new Map<string, RetryGroup>();
   for (const j of failed) {
     const key = JSON.stringify(j.media ?? null);
@@ -31,6 +31,25 @@ export function retryGroups(jobs: readonly DisplayJob[]): RetryGroup[] {
     groups.set(key, group);
   }
   return [...groups.values()];
+}
+
+/** Whether one job offers a retry: it failed or was cancelled. */
+export function canRetryJob(job: Pick<DisplayJob, "stage">): boolean {
+  return job.stage === "error" || job.stage === "cancelled";
+}
+
+/** Retries one job: a saved download's transcription on that download, the after-sign-in path when it waits on a sign-in, else a plain re-run. */
+export function retryJob<J extends Pick<DisplayJob, "needs_auth" | "attach_to">>(
+  job: J,
+  actions: {
+    retryAfterSignin: (job: J) => void;
+    rerun: (job: J) => void;
+    transcribeSaved: (targetId: string) => void;
+  },
+): void {
+  if (job.attach_to) actions.transcribeSaved(job.attach_to);
+  else if (job.needs_auth) actions.retryAfterSignin(job);
+  else actions.rerun(job);
 }
 
 /** Remove, cancel, re-run, clear and retry over the queue store. */
@@ -118,6 +137,35 @@ export function useQueueActions(args: {
     [rerunSource],
   );
 
+  const submittingRef = useRef(new Set<string>());
+  /** Starts a transcription of a saved download; it replaces the failed ones. Resolves to the error text, if any. */
+  const submitTranscription = useCallback(
+    async (targetId: string): Promise<string | null> => {
+      if (submittingRef.current.has(targetId)) return null;
+      submittingRef.current.add(targetId);
+      try {
+        const job = await clientRef.current.transcribeSavedMedia(targetId);
+        const ended = jobsRef.current.filter((j) => j.id !== job.id && j.attach_to === targetId && canRetryJob(j));
+        insertJobs([job]);
+        await Promise.all(ended.map((j) => removeJob(j.id)));
+        return null;
+      } catch (e) {
+        return formatInvokeError(e);
+      } finally {
+        submittingRef.current.delete(targetId);
+      }
+    },
+    [insertJobs, removeJob],
+  );
+  const transcribeSaved = useCallback(
+    (targetId: string) => {
+      void submitTranscription(targetId).then((error) => {
+        if (error) reportError(error);
+      });
+    },
+    [submitTranscription, reportError],
+  );
+
   // Re-run from the detail view, then return to the queue so the freshly
   // queued job is visible (the detail view can't show queue state).
   const rerunFromDetail = useCallback(
@@ -176,7 +224,11 @@ export function useQueueActions(args: {
   // spec — a single call's `media` applies to every input in it).
   const retryAllFailed = useCallback(async () => {
     const groups = retryGroups(jobs);
-    if (!groups.length) return;
+    const targets = new Set(
+      jobs.flatMap((j) => (j.stage === "error" && j.attach_to ? [j.attach_to] : [])),
+    );
+    for (const j of jobs) if (j.attach_to && !isTerminalStage(j.stage)) targets.delete(j.attach_to);
+    if (!groups.length && !targets.size) return;
     // Each group is applied immediately after ITS acceptance: a later
     // group's rejection must not hide already-accepted replacements (or
     // re-submit them on the next retry), and a failed group keeps its old
@@ -217,10 +269,14 @@ export function useQueueActions(args: {
         if (failed.message) failures.push(failed.message);
       }
     }
+    for (const target of targets) {
+      const error = await submitTranscription(target);
+      if (error) failures.push(error);
+    }
     // Errors aggregate: a later group's success must not clear an earlier
     // group's failure — every rejected group still has its old rows.
     if (failures.length) reportError(failures.join(" · "));
-  }, [jobs, notify, reportError]);
+  }, [jobs, notify, reportError, submitTranscription]);
 
   // After the user signs in and closes the sign-in browser, release any
   // lingering profile browser so the cookie store can be read, then re-run.
@@ -272,6 +328,7 @@ export function useQueueActions(args: {
     clearCompleted,
     clearAll,
     retryAllFailed,
+    transcribeSaved,
     retryAfterSignin,
   };
 }

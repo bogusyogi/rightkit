@@ -14,6 +14,7 @@ import { formatInvokeError } from "../lib/errorMessage.js";
 import { useFlash } from "../lib/flash.js";
 import { isTerminalStage } from "../lib/jobState.js";
 import { toLibraryDetail } from "../lib/libraryDetail.js";
+import { isImageRow, savedMediaKind } from "../lib/mediaSelection.js";
 import type { TranscriptFileAction } from "../lib/transcriptActions.js";
 import { copyTextToClipboard } from "../lib/workbench.js";
 
@@ -90,6 +91,32 @@ export function transcriptExportOptions(
   ];
 }
 
+/** What a transcript record holds, and so which parts of the reader apply to it. */
+export function transcriptViewState(detail: TranscriptDetail, tab: DetailTab = "txt") {
+  // Image jobs (#248) are recorded as carousels, so the image check must run
+  // before the carousel check; `slides` lists the saved image files.
+  const isImages = isImageRow(detail);
+  const isCarousel = !isImages && detail.slides.length > 0;
+  const hasTranscript = Boolean(detail.text.trim());
+  const mediaParts = detail.media_path?.split(/[\\/]/);
+  const downloadOnly = Boolean(detail.media_path && !hasTranscript && !isCarousel);
+  return {
+    isImages,
+    isCarousel,
+    hasTranscript,
+    hasTimedText: Boolean(detail.timed_text?.trim()),
+    findable: hasTranscript && !isCarousel && tab !== "srt",
+    hasUrl: Boolean(detail.url?.trim()),
+    mediaKind: savedMediaKind(detail.media_meta, detail.media_path),
+    mediaName: mediaParts?.[mediaParts.length - 1],
+    downloadOnly,
+    /** A saved recording that still lacks a transcript. Saved images have no sound. */
+    canTranscribe: downloadOnly && !isImages,
+    /** A transcript with a saved download beside it. */
+    hasDownloadActions: Boolean(hasTranscript && detail.media_path),
+  };
+}
+
 /** Load, refetch, find, playback, copy, file actions and save-as of one transcript. */
 export function useTranscriptDetailController(args: {
   jobId: string;
@@ -97,7 +124,7 @@ export function useTranscriptDetailController(args: {
   desktop: boolean;
   client: TranscriptDetailClient;
   labels: TranscriptDetailLabels;
-  /** A second job id whose terminal event also refetches. */
+  /** The running transcription of this saved download; the record is refetched when it ends. */
   attachAttemptId?: string;
   onError?: (message: string) => void;
   onRerun?: (input: string) => void;
@@ -187,16 +214,18 @@ export function useTranscriptDetailController(args: {
   // the view converges on the artifacts that actually exist.
   useEffect(() => {
     const un = client.current.onJobUpdate((event) => {
-      // WS-6: an attach attempt carries its own job id — its terminal event
-      // still means this row's transcript changed, so refetch on either id.
-      const match = event.id === jobId || event.id === attachAttemptId;
-      if (!match || !isTerminalStage(event.stage)) return;
+      if (event.id !== jobId || !isTerminalStage(event.stage)) return;
       void loadDetail();
     });
     return () => {
       un.then((f) => f());
     };
-  }, [jobId, attachAttemptId, loadDetail]);
+  }, [jobId, loadDetail]);
+  const lastAttempt = useRef(attachAttemptId);
+  useEffect(() => {
+    if (lastAttempt.current && lastAttempt.current !== attachAttemptId) void loadDetail();
+    lastAttempt.current = attachAttemptId;
+  }, [attachAttemptId, loadDetail]);
 
   // The record in the reader's shape, for the RightKit reader parts.
   const reader = useMemo(() => (detail ? toLibraryDetail(detail) : null), [detail]);

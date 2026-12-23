@@ -6,13 +6,12 @@
   "scripts": {
     "check:syntax": "node scripts/check-syntax.mjs",
     "test:ci": "pnpm --dir packages/ci test",
-    "test:ax": "pnpm --dir packages/ax test",
     "build:qa": "pnpm --dir packages/qa build",
     "build:license": "pnpm --dir packages/license build",
     "build:logs": "pnpm --dir packages/logs build",
     "build:tauri": "pnpm --dir packages/tauri build",
     "build:app-update": "pnpm --dir packages/app-update build",
-    "test": "node scripts/check-syntax.mjs && pnpm run test:ci && pnpm run test:ax"
+    "test": "node scripts/check-syntax.mjs && pnpm run test:ci"
   },
   "devDependencies": {
     "@rightkit/ci": "workspace:*",

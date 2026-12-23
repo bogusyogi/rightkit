@@ -2,7 +2,7 @@ import { cx } from "@rightkit/react-shell/react";
 import type { JobInfo } from "../contract.js";
 import { invoke } from "../lib/ipc/index.js";
 import { useJobSignIn, type JobSignInClient } from "../controllers/useJobSignIn.js";
-import { statusText } from "../lib/jobDisplay.js";
+import { statusText, userFacingError } from "../lib/jobDisplay.js";
 import { buttonClass, errorTextClass, panelClass, primaryButtonClass, subtlePanelClass } from "../../ui.js";
 import { Clipboard, LogIn, PanelRightOpen, RotateCcw } from "lucide-react";
 
@@ -79,7 +79,7 @@ export function JobStatePreview({
               errorTextClass,
             )}
           >
-            {job.error.replace(/\byt-dlp\b/gi, "media downloader")}
+            {userFacingError(job.error)}
           </div>
         )}
       </div>

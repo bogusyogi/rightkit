@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (unpublished)
+
+- Added on `ClientError`: `certainly_not_sent`, `may_run_in_process(write)` and `write_outcome_unknown`. They state once when a failed request may run in process instead and when a write's outcome is unknown (rightkit#2103). Nothing else changed.
+
 ## 0.2.0
 
 - Breaking for dependents: dependency requirements `rightkit-context-protocol` 0.1 -> 0.2, `rightkit-daemon` 0.5 -> 0.8. 0.1.1 was published before these requirements were raised; a semver-breaking dependency is a breaking change, so they ship as 0.2.0 instead of changing 0.1.1 in place (#1572). No source change in this crate since 0.1.1.

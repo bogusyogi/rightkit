@@ -19,6 +19,9 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
   whose `abi_version()` differs from `WASM_ABI_VERSION` is refused. Core errors arrive as `CoreError` with a code and
   a fixed message. A heap past `WASM_HEAP_CEILING_BYTES` is a `memory` error. A cost this build cannot allocate is
   refused, never lowered.
+- **`rightkit-vault-wasm-build`** (`bin/build-wasm.mjs`): run in the app's web package, it builds `pkg/rp_wasm.js` and
+  `pkg/rp_wasm_bg.wasm` from the exact pins in `wasm/Cargo.toml` and `wasm/Cargo.lock`, with the heap ceiling above, and
+  writes `pkg/wasm-build.json` (pins and SHA-256). It needs the pinned `wasm-bindgen` CLI and installs nothing.
 - **`startVaultWorker(deps)`** (`worker.ts`): the worker's command set (`status`, `enroll`, `unlock`, `lock`,
   `query_metadata`, `get_item`, `collections`, `save_item`, `delete_item`, `prepare_reveal`, `totp`, `generate`,
   `acknowledge_revision`, `sync.pass`, `recovery.prepare`, `recovery.finish`, `recovery.saved`). The app passes the scope, the bound wasm

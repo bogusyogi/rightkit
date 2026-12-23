@@ -81,6 +81,8 @@ test("the pane deletes only what was asked about, and moves its version after a 
   failing.confirmDelete(item);
   await failing.remove();
   assert.deepEqual([failing.getState().mode.kind, failing.getState().error, failing.getState().version], ["delete", "said", 0]);
+  failing.clearError();
+  assert.deepEqual([failing.getState().mode.kind, failing.getState().error], ["delete", ""]);
 });
 
 const status = (step: string, error?: string) => ({ revoked: false, prf: { present: false }, pair: { step, ...(error ? { error } : {}) } });
