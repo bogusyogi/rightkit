@@ -3,6 +3,9 @@
 ## 0.4.6
 
 - Fix: the semantic model page shows download progress, and shows the model as installed while meaning search is off. The reason meaning search could not be switched on stays on screen. (bogusyogi/mailright#61)
+- Add `inboxToolbarModel().snooze.submitPicker(value, report)`: it parses the picked date-time, snoozes the selection, or passes the problem's message (`snoozeProblem`) to `report`.
+- Add `useMailSidebar().canCompose`, `activeMailboxId` and `activeLabelId`.
+- Add `useThreadRow().openName`, the subject or, when there is none, the sender.
 
 ## 0.4.5
 
