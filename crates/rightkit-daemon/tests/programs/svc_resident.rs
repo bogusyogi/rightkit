@@ -41,8 +41,7 @@ impl Handler for Resident {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.len() < 4 {
-        eprintln!("usage: svc_resident <suite-root> <service> <role> <rank> [ignore-shutdown]");
-        std::process::exit(2);
+        return; // Started bare, as every test target is once.
     }
     let suite = Suite::at(&a[0]).expect("suite");
     let allow = Allowlist::new().allow("shell", ["echo", "whoami", "shutdown"]);

@@ -1,15 +1,18 @@
-//! End-to-end: real example host and client processes over the current-user-only endpoint,
+//! End-to-end: real host and client processes over the current-user-only endpoint,
 //! discovery through service.json, and the spawn claim and takeover paths between processes.
+
+mod support;
 
 use rightkit_daemon::*;
 use serde_json::json;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use support::program;
 
 /// A child process whose stdout lines arrive on a channel. Killed when dropped.
 struct Proc {
@@ -32,27 +35,12 @@ impl Drop for Proc {
     }
 }
 
-fn example(name: &str) -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let file = if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_string()
-    };
-    exe.parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("examples")
-        .join(file)
-}
-
-fn start_example(name: &str, args: &[&str]) -> Proc {
-    let mut child = Command::new(example(name))
+fn start_program(name: &str, args: &[&str]) -> Proc {
+    let mut child = Command::new(program(name))
         .args(args)
         .stdout(Stdio::piped())
         .spawn()
-        .unwrap_or_else(|e| panic!("spawn {name} (build examples with cargo test): {e}"));
+        .unwrap_or_else(|e| panic!("spawn {name}: {e}"));
     let out = child.stdout.take().unwrap();
     let (tx, lines) = channel();
     std::thread::spawn(move || {
@@ -66,7 +54,7 @@ fn start_example(name: &str, args: &[&str]) -> Proc {
 /// A host for service `demo` under `root`, with `marker` as its scratch directory.
 fn start_host(root: &Path, role: &str, rank: u8, marker: &Path) -> Proc {
     let rank = rank.to_string();
-    start_example(
+    start_program(
         "svc_host",
         &[s(root), "demo", role, rank.as_str(), s(marker)],
     )
@@ -343,7 +331,7 @@ fn competing_recoverer_processes_yield_exactly_one_owner_and_killed_owner_is_rec
     std::fs::write(SpawnClaim::path(&suite, "demo"), "4000000000 1").unwrap();
     let mut racers: Vec<Proc> = Vec::new();
     for _ in 0..8 {
-        racers.push(start_example(
+        racers.push(start_program(
             "svc_claim",
             &[s(suite.root()), "demo", s(&go), "4000"],
         ));
@@ -397,7 +385,7 @@ fn race(suite: &Suite, marker: &Path, ids: &[&str]) -> (Vec<Proc>, usize) {
     let racers: Vec<Proc> = ids
         .iter()
         .map(|id| {
-            start_example(
+            start_program(
                 "svc_race",
                 &[s(suite.root()), "demo", s(&go), *id, s(marker)],
             )
@@ -495,7 +483,7 @@ fn connect_deadline_against_silent_and_never_accepting_hosts() {
     // accepts: connect must come back with the typed timeout.
     for mode in ["accept", "noaccept"] {
         let (_d, suite) = setup();
-        let mute = start_example("svc_mute", &[s(suite.root()), "demo", mode]);
+        let mute = start_program("svc_mute", &[s(suite.root()), "demo", mode]);
         assert!(
             mute.line(20).starts_with("READY"),
             "{mode}: mute host ready"
@@ -654,7 +642,7 @@ fn release_resolve_ignores_the_environment_and_the_working_directory() {
     let cwd = tempfile::tempdir().unwrap();
     let cases: [&[(&str, &str)]; 2] = [&[], &HOSTILE];
     for env in cases {
-        let out = Command::new(example("svc_host"))
+        let out = Command::new(program("svc_host"))
             .arg("--resolve")
             .current_dir(cwd.path())
             .env_clear()

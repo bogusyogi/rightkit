@@ -41,6 +41,9 @@ impl Handler for Owner {
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.len() < 5 {
+        return; // Started bare, as every test target is once.
+    }
     let suite = Suite::at(&a[0]).expect("suite");
     let service = a[1].clone();
     let go = PathBuf::from(&a[2]);

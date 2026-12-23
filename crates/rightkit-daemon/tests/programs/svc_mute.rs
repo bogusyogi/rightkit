@@ -7,6 +7,9 @@ fn main() {
     use rightkit_daemon::{endpoint_for, Suite, PROTOCOL_MAJOR, PROTOCOL_MINOR};
     use std::os::unix::net::UnixListener;
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.len() < 3 {
+        return; // Started bare, as every test target is once.
+    }
     let suite = Suite::at(&a[0]).expect("suite");
     let dir = suite
         .private_service_subdir(&a[1], "")
