@@ -576,10 +576,8 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
             "too many messages are waiting to be read again; the cursor is held",
         );
     }
-    counts.incomplete |= held_back
-        || !found.advanced
-        || found.listing_full
-        || pass.poll.pending.len() > elsewhere;
+    counts.incomplete |=
+        held_back || !found.advanced || found.listing_full || pass.poll.pending.len() > elsewhere;
     if found.listing_full {
         pass.poll.recover_max = max.saturating_mul(2);
     } else {
@@ -1018,7 +1016,10 @@ pub(crate) mod tests {
         }
         fn warn(&self, _: &str, _: &str) {}
         fn holds_claim(&self, claim_id: &str) -> bool {
-            !self.unclaimed.iter().any(|id| mail_claim_id(id) == claim_id)
+            !self
+                .unclaimed
+                .iter()
+                .any(|id| mail_claim_id(id) == claim_id)
         }
     }
 
@@ -1217,6 +1218,8 @@ pub(crate) mod tests {
         assert!(matches!(poll_read(&at), Ok(p) if p.cursor.as_deref() == Some("new")));
         let newer = br#"{"cursor":"9","notBeforeMs":1,"lastOkAt":3000}"#;
         assert!(cursor_apply(&at, newer, |_, _| {}).is_ok());
-        assert!(matches!(poll_read(&at), Ok(p) if p.cursor.as_deref() == Some("9") && p.pending.len() == 1));
+        assert!(
+            matches!(poll_read(&at), Ok(p) if p.cursor.as_deref() == Some("9") && p.pending.len() == 1)
+        );
     }
 }
