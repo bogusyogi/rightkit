@@ -60,6 +60,7 @@ let package = Package(
         .library(name: "RightKitCLIProtocol", targets: ["RightKitCLIProtocol"]),
         .library(name: "RightKitURLPolicy", targets: ["RightKitURLPolicy"]),
         .library(name: "RightKitDaemonClient", targets: ["RightKitDaemonClient"]),
+        .library(name: "RightKitAgentClient", targets: ["RightKitAgentClient"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
@@ -170,5 +171,7 @@ let package = Package(
         .target(name: "RightKitURLPolicy", path: "swift/RightKitSwift/Sources/RightKitURLPolicy"),
         .target(name: "CRightKitDarwinNotify", path: "swift/RightKitSwift/Sources/CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"], path: "swift/RightKitSwift/Sources/RightKitDaemonClient"),
+        .target(name: "RightKitAgentClient", path: "swift/RightKitSwift/Sources/RightKitAgentClient"),
+        .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient"], path: "swift/RightKitSwift/Tests/RightKitAgentClientTests"),
     ],
 )
