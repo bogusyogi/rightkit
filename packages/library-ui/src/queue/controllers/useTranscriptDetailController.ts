@@ -99,6 +99,7 @@ export function transcriptViewState(detail: TranscriptDetail, tab: DetailTab = "
   const isCarousel = !isImages && detail.slides.length > 0;
   const hasTranscript = Boolean(detail.text.trim());
   const mediaParts = detail.media_path?.split(/[\\/]/);
+  const downloadOnly = Boolean(detail.media_path && !hasTranscript && !isCarousel);
   return {
     isImages,
     isCarousel,
@@ -108,7 +109,9 @@ export function transcriptViewState(detail: TranscriptDetail, tab: DetailTab = "
     hasUrl: Boolean(detail.url?.trim()),
     mediaKind: savedMediaKind(detail.media_meta, detail.media_path),
     mediaName: mediaParts?.[mediaParts.length - 1],
-    downloadOnly: Boolean(detail.media_path && !hasTranscript && !isCarousel),
+    downloadOnly,
+    /** A saved recording that still lacks a transcript. Saved images have no sound. */
+    canTranscribe: downloadOnly && !isImages,
     /** A transcript with a saved download beside it. */
     hasDownloadActions: Boolean(hasTranscript && detail.media_path),
   };
@@ -121,7 +124,7 @@ export function useTranscriptDetailController(args: {
   desktop: boolean;
   client: TranscriptDetailClient;
   labels: TranscriptDetailLabels;
-  /** A second job id whose terminal event also refetches. */
+  /** The running transcription of this saved download; the record is refetched when it ends. */
   attachAttemptId?: string;
   onError?: (message: string) => void;
   onRerun?: (input: string) => void;
@@ -211,16 +214,18 @@ export function useTranscriptDetailController(args: {
   // the view converges on the artifacts that actually exist.
   useEffect(() => {
     const un = client.current.onJobUpdate((event) => {
-      // WS-6: an attach attempt carries its own job id — its terminal event
-      // still means this row's transcript changed, so refetch on either id.
-      const match = event.id === jobId || event.id === attachAttemptId;
-      if (!match || !isTerminalStage(event.stage)) return;
+      if (event.id !== jobId || !isTerminalStage(event.stage)) return;
       void loadDetail();
     });
     return () => {
       un.then((f) => f());
     };
-  }, [jobId, attachAttemptId, loadDetail]);
+  }, [jobId, loadDetail]);
+  const lastAttempt = useRef(attachAttemptId);
+  useEffect(() => {
+    if (lastAttempt.current && lastAttempt.current !== attachAttemptId) void loadDetail();
+    lastAttempt.current = attachAttemptId;
+  }, [attachAttemptId, loadDetail]);
 
   // The record in the reader's shape, for the RightKit reader parts.
   const reader = useMemo(() => (detail ? toLibraryDetail(detail) : null), [detail]);

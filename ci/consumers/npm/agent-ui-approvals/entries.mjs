@@ -1,0 +1,6 @@
+// Reviewed entry points of @rightkit/agent-ui-approvals: the names each one exports. Keys are the reviewed export surface.
+export const entries = {
+  ".": {"values":["AGENT_FILE_MAX","APPROVAL_TIMEOUT_MS","ATTACH_NOTICE","DELETE_NOTICE","FORWARD_NOTICE","agentAuditEntry","agentLabels","agentScopes","approvalKind","approvalLabels","approvalOutcome","approvalThreadModel","approveAriaLabel","approveLabel","auditScope","decisionMessage","defaultAgentLabels","defaultApprovalLabels","denyAriaLabel","emptyQueue","fileToBase64","formatCountdown","hostAppName","isExpired","kindHeading","kindNotice","nothingUnlessApproved","queuePosition","queueReducer","requestSentence","secondsLeft","setHostAppName","useAgentApprovals","useAgentsSettingsModel","useApprovalCardModel"],"types":["AgentLabels","AgentScopesWire","AgentsSettingsModel","ApprovalCardModel","ApprovalCardModelOptions","ApprovalContent","ApprovalLabels","ApprovalOutcomeLabels","ApprovalRequestModel","AuditScopeWire","QueueAction","QueueState"]},
+  "./approvals/lib/toolApproval": {"values":["approvalDisplayDetail","approvalKind","approvalRequestPaths","describeApprovalRequest"],"types":["ApprovalKind"]},
+  "./package.json": {"file":"./package.json"},
+};

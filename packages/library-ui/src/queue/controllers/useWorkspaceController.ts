@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { moveIndex } from "@rightkit/platform-ui/headless";
-import type { DisplayJob, HistoryRow, JobEvent, JobInfo } from "../contract.js";
-import { formatInvokeError } from "../lib/errorMessage.js";
-import { applyJobEvent, isTerminalStage } from "../lib/jobState.js";
+import type { DisplayJob, HistoryRow, JobInfo } from "../contract.js";
+import { isTerminalStage } from "../lib/jobState.js";
 import { selectWorkbenchJobId } from "../lib/workbench.js";
 import {
   DEFAULT_WORKSPACE_LABELS,
@@ -22,8 +21,6 @@ export interface WorkspaceHistoryPage {
 }
 
 export interface WorkspaceClient {
-  getJobs: () => Promise<JobInfo[]>;
-  onJobUpdate: (listener: (event: { payload: JobEvent }) => void) => Promise<() => void>;
   /** One page of the unfiltered history; `null` asks for the first. */
   getHistoryPage: (cursor: string | null) => Promise<WorkspaceHistoryPage>;
   transcribeSavedMedia: (id: string) => Promise<JobInfo>;
@@ -35,6 +32,8 @@ type SourceGroups<S> = { active: S[]; recent: S[]; saved: S[] };
 export function useWorkspaceController<S extends WorkspaceSource>(args: {
   client: WorkspaceClient;
   jobs: DisplayJob[];
+  /** Adds an accepted job to the queue store that owns `jobs`. */
+  insertJobs: (added: JobInfo[]) => void;
   requestedId?: string | null;
   onSelectionChange?: (id: string | null) => void;
   onError: (message: string) => void;
@@ -49,85 +48,33 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
   mergeRows: (current: HistoryRow[], incoming: HistoryRow[]) => HistoryRow[];
   labels?: Partial<WorkspaceLabels>;
 }) {
-  const { jobs, requestedId, onSelectionChange, onError, groupSources, mergeRows } = args;
+  const { jobs, insertJobs, requestedId, onSelectionChange, onError, groupSources, mergeRows } = args;
   const clientRef = useRef(args.client);
   clientRef.current = args.client;
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<WorkspaceSourceFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(requestedId ?? null);
   const [history, setHistory] = useState<HistoryRow[]>([]);
+  const lastRowRef = useRef<string | undefined>(undefined);
+  lastRowRef.current = history[history.length - 1]?.id;
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
-  // WS-6: attach attempts (transcribe a saved download) are queue jobs that
-  // target an existing library row — they never go through add_jobs, so the
-  // app-level job reconciliation never inserts them. Track them here: the
-  // snapshot supplies attempts already in flight, live events drive them,
-  // and the detail view's submit callback registers fresh ones immediately.
-  const [attachJobs, setAttachJobs] = useState<Map<string, DisplayJob>>(() => new Map());
-  // The snapshot effect runs once; read the latest error sink through a ref.
-  const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
-  useEffect(() => {
-    let live = true;
-    clientRef.current
-      .getJobs()
-      .then((list) => {
-        if (!live) return;
-        setAttachJobs((cur) => {
-          const next = new Map(cur);
-          for (const job of list) {
-            if (job.attach_to) next.set(job.id, job as DisplayJob);
-          }
-          return next;
-        });
-      })
-      .catch((e) => onErrorRef.current?.(formatInvokeError(e)));
-    return () => {
-      live = false;
-    };
-  }, []);
-  useEffect(() => {
-    const unlisten = clientRef.current.onJobUpdate((event) => {
-      setAttachJobs((cur) => {
-        const job = cur.get(event.payload.id);
-        if (!job) return cur;
-        const next = new Map(cur);
-        next.set(event.payload.id, applyJobEvent(job, event.payload));
-        return next;
-      });
-    });
-    return () => {
-      void unlisten.then((off) => off());
-    };
-  }, []);
-  const trackAttempt = (job: JobInfo) => {
-    setAttachJobs((cur) => new Map(cur).set(job.id, job as DisplayJob));
-  };
-  // Attempts the app-level jobs array already owns win; tracked attempts
-  // fill the gap between submit and the next snapshot.
-  const mergedJobs = useMemo(() => {
-    const known = new Set(jobs.map((job) => job.id));
-    const extra = [...attachJobs.values()].filter((job) => !known.has(job.id));
-    return extra.length ? [...extra, ...jobs] : jobs;
-  }, [jobs, attachJobs]);
+  // Attach attempts (transcribe a saved download) are queue jobs that target an existing library row.
   const attemptByTarget = useMemo(() => {
     const map = new Map<string, DisplayJob>();
-    for (const job of mergedJobs) {
+    for (const job of jobs) {
       if (job.attach_to && !isTerminalStage(job.stage)) map.set(job.attach_to, job);
     }
     return map;
-  }, [mergedJobs]);
-  const historyIds = useMemo(() => new Set(history.map((row) => row.id)), [history]);
+  }, [jobs]);
+  // A finished attempt wrote into its download's row and has no record of its own.
+  const listedJobs = useMemo(
+    () => jobs.filter((job) => !(job.attach_to && job.stage === "done")),
+    [jobs],
+  );
   const completedKey = jobs
-    .filter((job) => job.stage === "done")
-    .map((job) => job.id)
-    .sort()
-    .join("|");
-  // An attach attempt reaching done means its target row's transcript
-  // surfaces changed — refetch history so the item shows them.
-  const attachDoneKey = [...attachJobs.values()]
     .filter((job) => job.stage === "done")
     .map((job) => job.id)
     .sort()
@@ -139,12 +86,22 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
   useEffect(() => {
     let current = true;
     setHistoryLoading(true);
-    clientRef.current
-      .getHistoryPage(null)
-      .then((page) => {
+    // Reloads as far as the list was loaded, so a row from a later page stays in it.
+    const lastRow = lastRowRef.current;
+    const reload = async () => {
+      let page = await clientRef.current.getHistoryPage(null);
+      let rows = page.rows;
+      while (current && page.next_cursor && lastRow && !rows.some((row) => row.id === lastRow)) {
+        page = await clientRef.current.getHistoryPage(page.next_cursor);
+        rows = mergeRows(rows, page.rows);
+      }
+      return { rows, cursor: page.next_cursor };
+    };
+    reload()
+      .then(({ rows, cursor }) => {
         if (current) {
-          setHistory(page.rows);
-          setHistoryCursor(page.next_cursor);
+          setHistory(rows);
+          setHistoryCursor(cursor);
           setHistoryError(null);
         }
       })
@@ -157,7 +114,7 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
     return () => {
       current = false;
     };
-  }, [completedKey, attachDoneKey]);
+  }, [completedKey]);
   const loadMoreHistory = () => {
     if (!historyCursor || historyLoadingMore) return;
     setHistoryLoadingMore(true);
@@ -179,16 +136,16 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
     }
   }, [query, filter, historyCursor, historyLoadingMore]);
   const allSources = useMemo(() => {
-    const groups = groupSources(mergedJobs, history);
+    const groups = groupSources(listedJobs, history);
     return [...groups.active, ...groups.recent, ...groups.saved];
-  }, [mergedJobs, history, groupSources]);
+  }, [listedJobs, history, groupSources]);
   const sources = useMemo(() => {
     const statusFilter = isStatusFilter(filter) ? filter : "all";
-    const groups = groupSources(mergedJobs, history, query, statusFilter);
+    const groups = groupSources(listedJobs, history, query, statusFilter);
     return [...groups.active, ...groups.recent, ...groups.saved].filter((source) =>
       matchesSourceFilter(source, filter),
     );
-  }, [filter, history, mergedJobs, query, groupSources]);
+  }, [filter, history, listedJobs, query, groupSources]);
   const selectedSource = allSources.find((source) => source.id === selectedId) ?? null;
   const selectedJob = selectedSource?.type === "queue" ? selectedSource.job : null;
   const selectedMetadata = history.find((row) => row.id === selectedId);
@@ -200,13 +157,18 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
       (requestedId === selectedId && historyLoading)
     )
       return;
-    const preferred = selectWorkbenchJobId(mergedJobs, null);
+    // The selected attempt finished: show the download it belongs to.
+    const target = jobs.find((job) => job.id === selectedId)?.attach_to;
+    const preferred =
+      target && allSources.some((source) => source.id === target)
+        ? target
+        : selectWorkbenchJobId(listedJobs, null);
     setSelectedId(
       allSources.some((source) => source.id === preferred)
         ? preferred
         : (allSources[0]?.id ?? null),
     );
-  }, [allSources, historyLoading, mergedJobs, requestedId, selectedId]);
+  }, [allSources, historyLoading, jobs, listedJobs, requestedId, selectedId]);
   const select = (id: string | null) => {
     setSelectedId(id);
     onSelectionChange?.(id);
@@ -225,15 +187,23 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
     const next = sources[moveIndex(index, sources.length, move, false)];
     if (next) select(next.id);
   };
-  /** Set for a saved row the history still holds: transcribes it and tracks the attempt. */
+  const submittingTargets = useRef(new Set<string>());
+  /** Transcribes a saved download into its own row and tracks the attempt; a second call while one is being submitted does nothing. */
+  const transcribeSaved = (targetId: string) => {
+    const submitting = submittingTargets.current;
+    if (submitting.has(targetId)) return;
+    submitting.add(targetId);
+    void clientRef.current
+      .transcribeSavedMedia(targetId)
+      .then((job) => insertJobs([job]))
+      .catch((cause) => onError?.(String(cause)))
+      .finally(() => submitting.delete(targetId));
+  };
+  /** Set for a finished row, also while it is listed as a queue job. */
   const transcribeSelected =
-    selectedSource?.type === "saved" && historyIds.has(selectedSource.id)
-      ? () => {
-          void clientRef.current
-            .transcribeSavedMedia(selectedSource.id)
-            .then((job) => trackAttempt(job))
-            .catch((cause) => onError?.(String(cause)));
-        }
+    selectedSource &&
+    (selectedSource.type === "saved" || selectedSource.job.stage === "done")
+      ? () => transcribeSaved(selectedSource.id)
       : undefined;
 
   return {
@@ -245,15 +215,13 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
     select,
     moveSelection,
     history,
-    historyIds,
     historyLoading,
     historyError,
     historyCursor,
     historyLoadingMore,
     loadMoreHistory,
-    mergedJobs,
     attemptByTarget,
-    trackAttempt,
+    transcribeSaved,
     allSources,
     sources,
     sections,
