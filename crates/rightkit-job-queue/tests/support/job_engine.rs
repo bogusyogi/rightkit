@@ -85,8 +85,8 @@ impl JobHandler for H {
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    // Run by itself, as a test target is: nothing to host.
-    if a.is_empty() {
+    // Run by itself, as a test target is, perhaps with a test filter: nothing to host.
+    if a.len() < 5 {
         return;
     }
     let suite = Suite::at(&a[0]).expect("suite");
