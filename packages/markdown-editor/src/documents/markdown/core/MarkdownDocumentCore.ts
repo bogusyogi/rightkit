@@ -289,6 +289,7 @@ export class MarkdownDocumentCore {
       changeMap: changeMap.summary,
       origin: command.origin,
       label: command.label,
+      ...(command.selectionBefore ? { selectionBefore: command.selectionBefore } : {}),
       coalesceKey: command.coalesceKey ?? "",
       isolateHistory: command.isolateHistory ?? false,
       timestampMs,
@@ -470,7 +471,7 @@ export class MarkdownDocumentCore {
     this.sourceMap = newMap;
     this.revisionNumber = newMap.revision;
     const priorSelection = this.consumeSelectionHint();
-    const selectionHint = priorSelection
+    const mapped = priorSelection
       ? {
           ...priorSelection,
           anchor: changeMap.mapPos(
@@ -491,6 +492,11 @@ export class MarkdownDocumentCore {
           ),
         }
       : null;
+    // The mapped cursor can end up in the block below a removed one; the recorded one cannot.
+    const before = origin === "undo" ? group.commands[0]?.selectionBefore : undefined;
+    const selectionHint: MarkdownSelectionHint | null = before
+      ? { surface: "prosemirror", nodeId: null, assoc: -1, ...before }
+      : mapped;
     const summary: MarkdownCommitSummary = {
       revision: newMap.revision,
       oldToNew: changeMap.summary.changes,
@@ -505,7 +511,6 @@ export class MarkdownDocumentCore {
     };
     this.notifySubscribers(summary, newMap);
     this.publishCurrentRawSource();
-    void origin;
     return summary;
   }
 

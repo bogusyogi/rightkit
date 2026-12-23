@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/markdown-editor",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel.",
   "license": "MIT OR Apache-2.0",
   "type": "module",

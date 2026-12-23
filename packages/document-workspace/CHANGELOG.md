@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.25
+
+- A form field whose printed name runs over several lines is called by the whole name.
+- `Save or discard the form values first` goes away once the form is saved.
+- The bar with `Save changes` in the Pages panel covers the list behind it.
+
 ## 0.3.24
 
 - Form boxes and black-out marks follow the page when its size on screen changes. Before, a mark drawn right after the panel opened could land beside the place that was dragged.

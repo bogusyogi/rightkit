@@ -79,6 +79,8 @@ export interface MarkdownCommand {
    * rounded to ms if omitted.
    */
   readonly timestampMs?: number;
+  /** Where the cursor stood before the edit; undo puts it back there. */
+  readonly selectionBefore?: { readonly anchor: number; readonly head: number };
 }
 
 /**

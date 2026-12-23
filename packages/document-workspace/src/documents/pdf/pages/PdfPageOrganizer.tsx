@@ -322,7 +322,7 @@ export function PdfPageOrganizer({
 
       {/* Stays in view, however long the list of pages is. */}
       <div
-        className="sticky bottom-0 -mx-3 flex items-center justify-between gap-3 border-t px-3 py-3"
+        className="sticky -bottom-3 -mx-3 -mb-3 flex items-center justify-between gap-3 border-t px-3 py-3"
         style={{ background: "var(--surface)", borderColor: "var(--line)" }}
       >
         <button

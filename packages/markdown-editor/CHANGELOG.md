@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Undo puts the cursor back where it stood before the edit. After undoing a new line it used to land in the block below, so the next words went into the wrong paragraph.
+
 ## 0.4.1
 
 - Pictures stored next to a Markdown file show on the page again, at their own size. They stayed hidden after a first failed attempt.

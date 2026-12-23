@@ -33,15 +33,35 @@ async function phrases(pdf: PDFDocumentProxy, pageNumber: number): Promise<Run[]
   return runs;
 }
 
+/** A label that wraps: the lines above `run` that start where it does, joined to it. */
+function wholeText(run: Run, runs: readonly Run[]): string {
+  let { text, baseline } = run;
+  for (let lines = 0; lines < 4; lines++) {
+    if (/^\d+[a-z]?\s/.test(text)) break;
+    const line = runs.find(
+      (other) =>
+        other.baseline > baseline + 4 &&
+        other.baseline < baseline + 11 &&
+        other.left <= run.left + 2 &&
+        run.left - other.left < 20,
+    );
+    if (!line) break;
+    text = `${line.text} ${text}`;
+    baseline = line.baseline;
+  }
+  return text;
+}
+
 function nearest(runs: readonly Run[], distance: (run: Run) => number | null): string | null {
-  let best: { text: string; distance: number } | null = null;
+  let best: { run: Run; distance: number } | null = null;
   for (const run of runs) {
     const value = distance(run);
     if (value !== null && (best === null || value < best.distance)) {
-      best = { text: run.text, distance: value };
+      best = { run, distance: value };
     }
   }
-  const text = best?.text.replace(/(\s*\.){3,}/g, " ").replace(/\s+/g, " ").trim();
+  const text = (best ? wholeText(best.run, runs) : "")
+    .replace(/(\s*\.){3,}/g, " ").replace(/\s+/g, " ").trim();
   if (!text) return null;
   return text.length > MAX_LABEL ? `${text.slice(0, MAX_LABEL).trimEnd()}…` : text;
 }

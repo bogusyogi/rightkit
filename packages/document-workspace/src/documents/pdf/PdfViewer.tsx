@@ -901,6 +901,9 @@ export function PdfViewer({
     [currentSha, editSession.session.mode, formDirty, setTextEditActive],
   );
 
+  useEffect(() => {
+    if (!formDirty) setWriteError((message) => (message === FORM_NOT_SAVED ? null : message));
+  }, [formDirty]);
   const closeSidePanel = useCallback(() => {
     if (formDirty) return setWriteError(FORM_NOT_SAVED);
     setSidePanel(null);
