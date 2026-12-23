@@ -8,7 +8,7 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 1.
+Flagged mismatches: 9.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
@@ -240,7 +240,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-social-analytics` | crates.io | 0.3.1 | 0.3.1 | 0.3.1 | ok | social-analytics | Social campaign analytics without a store: tracked short links (public-https destination checks, UTM tagging, deterministic link ids, redirect-route rules), platform insight pulls and the metric registry, manual metric CSV import and calendar change proposals, over host-implemented stores. |
 | `rightkit-social-inbox` | crates.io | 0.3.1 | 0.3.1 | 0.3.1 | ok | social-inbox | Signed social webhook inbox core: constant-time HMAC-SHA256 signature verification, bounded body decoding, app-secret handling, Meta delivery parsing into bounded events, and keyword matching for comment automation. |
 | `rightkit-social-publish` | crates.io | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published | social-publish | Social platform publish adapters (X, Bluesky, Mastodon, Threads, Instagram, Facebook, LinkedIn, Pinterest, TikTok, YouTube) with a no-retry HTTP layer, Retry-After parsing, media checks, pinned API versions and error-text redaction. |
-| `rightkit-speech-client` | crates.io | 0.5.3 | 0.5.3 | 0.5.3 | ok | shared-speech-service | Client and contract for the Orthic Labs shared speech service (one resident engine per machine), built on rightkit-daemon. Wire-compatible with HeardRight's v1 host. |
+| `rightkit-speech-client` | crates.io | 0.5.4 | 0.5.3 | 0.5.3 | **MISMATCH staged 0.5.3 != source 0.5.4** | shared-speech-service | Client and contract for the Orthic Labs shared speech service (one resident engine per machine), built on rightkit-daemon. Wire-compatible with HeardRight's v1 host. |
 | `rightkit-spend` | crates.io | 0.2.5 | 0.2.4 | 0.2.5 | staged, not yet published | spend-ledger | Spend reservation, allowance and compare-and-swap ledger on SQLite: integer micro-units, idempotent reserve, atomic multi-cap reserve, carry-over, budgets, reconciliation, cap audit. |
 | `rightkit-sync` | crates.io | 0.4.6 | 0.4.6 | 0.4.6 | ok | cloud-sync | Brand-neutral desktop/mobile cloud sync engine: change tokens, tombstones, last-writer-wins conflicts, resumable batches, offline queue, retry/backoff. |
 | `rightkit-sync-keys` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | sync-key-management | End-to-end sync key management for Right Suite apps: account data key, versioned rotation, per-zone key derivation, OS credential storage, and device-approval key transfer (X25519 + short code + AEAD). |
@@ -281,17 +281,18 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-win-ui` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | win32-ui-toolkit | Win32 UI toolkit: RAII window and GDI wrappers, software canvas, GDI surface and text painter, vector glyphs, shell file icons. Empty on other systems. |
 | `rightkit-workflow` | crates.io | 0.2.4 | 0.2.4 | 0.2.4 | ok | scenario-runtime | Shared scenario interpreter and durable state machine for the RightKit scenario runtime (RK8): perform separated from observe_until, idempotency keys, append-only fsync journal, leases with fencing tokens, cooperative cancellation, retake replay, and a remote worker transport trait boundary |
 
-## npm packages (55)
+## npm packages (56)
 
 | Package | Registry | Source | Published | Staged | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|---|
-| `@rightkit/agent-ui-approvals` | npm | 0.3.0 | 0.3.0 | 0.3.0 | ok |  | agent-ui-approvals | Headless agent approval queue, approval card model and agent settings model. Screens belong to the app. |
-| `@rightkit/agent-ui-components` | npm | 0.1.2 | 0.1.2 | 0.1.2 | ok |  | agent-ui-components | Coding-agent UI components: app frame, chat, composer, review, panels, delivery, remote and usage. |
+| `@rightkit/agent-rpc-client` | npm | 0.1.0 | none recorded |  | **MISMATCH public package has no release record** |  |  | Thin Node and Python clients for an agent binary's JSON-RPC mode over stdio. |
+| `@rightkit/agent-ui-approvals` | npm | 0.3.1 | 0.3.0 | 0.3.0 | **MISMATCH staged 0.3.0 != source 0.3.1** |  | agent-ui-approvals | Headless agent approval queue, approval card model and agent settings model. Screens belong to the app. |
+| `@rightkit/agent-ui-components` | npm | 0.1.3 | 0.1.2 | 0.1.2 | **MISMATCH staged 0.1.2 != source 0.1.3** |  | agent-ui-components | Coding-agent UI components: app frame, chat, composer, review, panels, delivery, remote and usage. |
 | `@rightkit/agent-ui-core` | npm | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
 | `@rightkit/agent-ui-hooks` | npm | 0.1.2 | 0.1.1 | 0.1.1 | **MISMATCH staged 0.1.1 != source 0.1.2** |  | agent-ui-hooks | React hooks for coding-agent UIs: sessions, composer, workspace files, approvals and runtime. |
-| `@rightkit/agent-ui-settings` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | agent-ui-settings | Settings panes for coding-agent UIs. |
+| `@rightkit/agent-ui-settings` | npm | 0.1.2 | 0.1.1 | 0.1.1 | **MISMATCH staged 0.1.1 != source 0.1.2** |  | agent-ui-settings | Settings panes for coding-agent UIs. |
 | `@rightkit/agent-ui-web` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | agent-ui-web | Browser client for a coding-agent daemon: transcript, input bar, diff, model and usage panels. |
-| `@rightkit/agent-ui-workbench` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | agent-ui-workbench | Workbench and runtime panels for coding-agent UIs. |
+| `@rightkit/agent-ui-workbench` | npm | 0.1.2 | 0.1.1 | 0.1.1 | **MISMATCH staged 0.1.1 != source 0.1.2** |  | agent-ui-workbench | Workbench and runtime panels for coding-agent UIs. |
 | `@rightkit/app-update` | npm | 0.4.12 | 0.4.10 | 0.4.12 | staged, not yet published |  | update-policy | Shared runtime update policy helper for Right Suite Tauri apps. |
 | `@rightkit/ax` | npm | 0.3.2 | 0.3.2 | 0.3.2 | ok | right-ax | agent-experience-gates | Suite-wide agent-experience (AX) + agent-plugins.org conformance layer: plugin scaffolding/validation and AXA-1 static/conformance/behavioral gates over one product's MCP/CLI surface. |
 | `@rightkit/blender-worker` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | blender-render-worker | Blender render worker (Python): job protocol, scene authoring, product review and look development, shipped as source for a host to install. |
@@ -310,7 +311,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/legal-ui` | npm | 0.4.2 | 0.4.2 | 0.4.2 | ok |  | legal-ui | The one first-run / re-acceptance legal gate screen for Right Suite desktop apps. |
 | `@rightkit/library-ui` | npm | 0.2.7 | 0.2.6 | 0.2.7 | staged, not yet published |  | library-ui | Library list and reader over a host-supplied LibrarySource (no IPC); ScrapeRight queue screens on ./queue. |
 | `@rightkit/license` | npm | 0.3.7 | 0.3.6 | 0.3.7 | staged, not yet published |  | licensing | Native licence invoke client & safe display views for Right Suite apps. |
-| `@rightkit/lint` | npm | 0.2.3 | 0.2.3 | 0.2.3 | ok | rightkit-lint | lint-rules | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
+| `@rightkit/lint` | npm | 0.2.4 | 0.2.3 | 0.2.3 | **MISMATCH staged 0.2.3 != source 0.2.4** | rightkit-lint | lint-rules | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
 | `@rightkit/logs` | npm | 0.1.10 | 0.1.9 | 0.1.10 | staged, not yet published |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
 | `@rightkit/mail-ui` | npm | 0.4.6 | 0.4.5 | 0.4.6 | staged, not yet published |  | mail-ui | Headless mail client: models, store, IPC client, sandboxed email frame and compose editor core. Screens belong to the app. |
 | `@rightkit/markdown-editor` | npm | 0.4.3 | 0.4.3 | 0.4.3 | ok |  | markdown-editor | Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel. |
@@ -332,7 +333,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/system-ui` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok |  | system-ui | System views (storage, cleanup, duplicates, drive health, apps, activity) and chart helpers for desktop utility apps, over typed clients the host supplies. |
 | `@rightkit/tauri` | npm | 0.4.9 | 0.4.8 | 0.4.9 | staged, not yet published |  | tauri-host-adapters | Typed host adapters for shared Right Suite Tauri commands. |
 | `@rightkit/tauri-shell` | npm | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published |  | desktop-shell | Typed renderer bridge for the rightkit-tauri-shell Tauri crate: window controls, menu/tray events, deep links, autostart, rich clipboard, engine calls. |
-| `@rightkit/terminal-ui` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | terminal-ui-components | Persistent terminal pane and its React hook. |
+| `@rightkit/terminal-ui` | npm | 0.1.1 | 0.1.0 | 0.1.0 | **MISMATCH staged 0.1.0 != source 0.1.1** |  | terminal-ui-components | Persistent terminal pane and its React hook. |
 | `@rightkit/theme` | npm | 0.3.6 | 0.3.5 | 0.3.6 | staged, not yet published | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
 | `@rightkit/vault-extension-core` | npm | 0.3.0 | 0.2.0 | 0.3.0 | staged, not yet published |  |  | Rules and headless engine of a password-vault browser extension: background controller, page agent, frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules. |
 | `@rightkit/vault-ui` | npm | 0.2.0 | 0.1.1 | 0.2.0 | staged, not yet published |  |  | Headless client logic for a password vault window: typed engine calls, item editing, approvals, sync state, pairing, timed reveal and clipboard. No copy, theme or components. |
