@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   createBot,
+  deleteBot,
+  exportBot,
   getBot,
+  importBot,
   listBots,
+  runBot,
   updateBot,
   type BotListItem,
   type BotProfileView,
@@ -55,6 +59,18 @@ export interface BotsPaneLabels {
   create: string;
   saved: string;
   created: string;
+  run: string;
+  pause: string;
+  enable: string;
+  export: string;
+  remove: string;
+  import: string;
+  submitted: (scheduleId: string) => string;
+  enabled: string;
+  paused: string;
+  exported: string;
+  removed: string;
+  imported: string;
 }
 
 /** Bots pane behaviour: list, selected profile, drafts, triggers and guarded actions. */
@@ -160,6 +176,40 @@ export function useBotsPane({
     setTriggerValue("");
   };
 
+  const runNow = (target: BotProfileView) =>
+    void perform(labels.run, async () => {
+      const result = await runBot(config, target.id, workspaceRoot);
+      setNotice(labels.submitted(result.scheduleId));
+    });
+  const toggleEnabled = (target: BotProfileView) =>
+    void perform(target.enabled ? labels.pause : labels.enable, async () => {
+      const next = await updateBot(config, { ...target, enabled: !target.enabled }, workspaceRoot);
+      setProfile(next);
+      setNotice(next.enabled ? labels.enabled : labels.paused);
+    });
+  const copyExport = (target: BotProfileView) =>
+    void perform(labels.export, async () => {
+      const value = await exportBot(config, target.id);
+      await navigator.clipboard.writeText(JSON.stringify(value, null, 2));
+      setNotice(labels.exported);
+    });
+  const remove = (target: BotProfileView) =>
+    void perform(labels.remove, async () => {
+      await deleteBot(config, target.id, workspaceRoot);
+      setProfile(null);
+      setSelectedId(null);
+      await refresh();
+      setNotice(labels.removed);
+    });
+  const importPaused = () =>
+    void perform(labels.import, async () => {
+      const imported = await importBot(config, importText);
+      setImportText("");
+      await refresh();
+      setSelectedId(imported.id);
+      setNotice(labels.imported);
+    });
+
   return {
     bots,
     selectedId,
@@ -182,6 +232,11 @@ export function useBotsPane({
     perform,
     saveDraft,
     addTrigger,
+    runNow,
+    toggleEnabled,
+    copyExport,
+    remove,
+    importPaused,
     setProfile,
     setNotice,
   };
