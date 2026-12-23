@@ -923,7 +923,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open_at(&dir.path().join("budgets.sqlite3"), CONFIG).unwrap();
         let made = store.create("web", "25.50", "usd").unwrap();
-        assert_eq!(made["limit"], "25.5");
+        assert_eq!(made["limit"], "25.50");
         assert_eq!(made["currency"], "USD");
         assert_eq!(made["approved"], false);
         let listed = store.list().unwrap();
