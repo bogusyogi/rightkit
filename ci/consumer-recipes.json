@@ -2269,6 +2269,27 @@
         "ci/consumers/npm/vault-extension-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
+    },
+    "@rightkit/agent-rpc-client": {
+      "pkId": "PK92",
+      "id": "ci/consumers/npm/agent-rpc-client/consumer.mjs",
+      "recipeId": "agent-rpc-client-stdio-session-consumer",
+      "scenarios": 7,
+      "surface": [
+        ".",
+        "./python"
+      ],
+      "closure": {
+        "install": {},
+        "declaredOnly": []
+      },
+      "files": {
+        "ci/consumers/npm/agent-rpc-client/README.md": "346b6dfd0fbecade55e649289aa68099e20af33156837506c4daaf2933115dfb",
+        "ci/consumers/npm/agent-rpc-client/consumer.mjs": "291e4140ff16f7d8f285db3e705750ece2a1e1e974039066c0c5201723a47706",
+        "ci/consumers/npm/agent-rpc-client/package.json": "d2e218864d1a410e78102537aba9d1c3f5b3cd320cbc392b78899ddcbd06adb4",
+        "ci/consumers/npm/agent-rpc-client/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
+        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+      }
     }
   },
   "cargo": {

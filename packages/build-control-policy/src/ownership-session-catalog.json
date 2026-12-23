@@ -3,6 +3,16 @@
   "version": "3.0.0",
   "capabilities": [
     {
+      "package": "rightkit-a11y-win",
+      "capability": "windows-uia-provider",
+      "summary": "UI Automation provider for self-painted Win32 windows",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-adapt",
       "capability": "governed-behavioral-learning",
       "summary": "Governed behavioural learning from agent transcripts (taste preferences and insights), deterministic and model-free.; declaration-only detection (no precise implementation fingerprint)",
@@ -44,6 +54,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-alerts",
+      "capability": "usage-limit-alerts",
+      "summary": "Threshold, reset and limit detection over usage meters",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
@@ -522,8 +542,19 @@
       "detection": "fingerprinted",
       "policyNotes": [
         "Apps reach the JavaVM, the application Context and Keystore through rightkit-android; app crates do not depend on jni directly for context capture.",
-        "App-specific UniFFI exports (model load, PCM sessions) belong in the app's own cdylib; the dependency allowlist decision for uniffi in app crates is made outside this file.",
+        "Model load and PCM sessions come from rightkit-dictation-ffi (feature session), linked into the app's own cdylib; the dependency allowlist decision for uniffi in app crates is made outside this file.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-app-cli",
+      "capability": "app-cli",
+      "summary": "Terminal output shared by application command-line programs: escaped text and byte counts.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -1178,6 +1209,17 @@
       "policyNotes": [
         "CDP replacement does not establish WebDriver, Playwright assertion or QA feature parity.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-build-script",
+      "capability": "build-script",
+      "summary": "Build-script helpers for Right Suite apps: build identity lines, Cargo profile name and link arguments, build environment reads, cross-target Tauri config, SwiftPM static libraries and Windows manifest and icon embedding",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -2238,6 +2280,27 @@
       ]
     },
     {
+      "package": "rightkit-elevated-service",
+      "capability": "elevated-runner-service",
+      "summary": "Windows service that runs owner-approved, pinned commands under the owner's elevated token",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps configure this crate instead of shipping their own elevated service."
+      ]
+    },
+    {
+      "package": "rightkit-email-alias",
+      "capability": "email-alias",
+      "summary": "Email alias create and remove at SimpleLogin, Addy.io and Fastmail (masked email): one fixed host per provider, owner approval per change, checked inputs and replies, fixed-text errors; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-embed",
       "capability": "embeddings",
       "summary": "Local text embeddings",
@@ -2268,6 +2331,17 @@
       "package": "rightkit-engine-host",
       "capability": "engine-host",
       "summary": "Engine CLI and stdio sidecar framework; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-env",
+      "capability": "env",
+      "summary": "One owner of process environment reads: text, OS-string, non-empty and presence reads, and the full variable list.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -3437,6 +3511,17 @@
       ]
     },
     {
+      "package": "rightkit-measure",
+      "capability": "measure",
+      "summary": "An application's own performance record: tiered JSONL windows of process, operation and gauge figures, and the reports over them.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-media-control",
       "capability": "media-session-control",
       "summary": "Session-owned pause and restore of external media playback, with Windows GSMTC and a host backend interface.",
@@ -4144,7 +4229,7 @@
     {
       "package": "rightkit-passkeys",
       "capability": "passkeys",
-      "summary": "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record.; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record. The plugin module adds the codec, ceremonies, host rules, daemon connection and Windows COM glue of a platform passkey plugin.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -4501,6 +4586,17 @@
       "package": "rightkit-remote-gateway",
       "capability": "remote-agent-gateway",
       "summary": "Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-remote-run",
+      "capability": "remote-run",
+      "summary": "Running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest, output paging and the approved-run engines over a host trait.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -4969,6 +5065,17 @@
       ]
     },
     {
+      "package": "rightkit-sys",
+      "capability": "sys",
+      "summary": "Safe functions over small platform calls: tagged heap accounting, process and thread calls, console and stop signals, Windows windows, events and tokens, and macOS notifications, polling and permissions.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-sysmem",
       "capability": "sysmem",
       "summary": "Platform memory calls behind a safe API: allocator pressure relief, physical memory on Windows, monitor colour profile",
@@ -5404,9 +5511,31 @@
       ]
     },
     {
+      "package": "rightkit-vault-cli",
+      "capability": "vault-cli",
+      "summary": "Command-line access to a vault: secret references, .env profiles, templates, owner-approved read, run and inject, shell completions; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-vault-connectors",
       "capability": "vault-connectors",
       "summary": "Typed service connectors for the RightPass broker: fixed host, method and path template per action, policy-gated, request-forgery guarded, allow-listed redacted responses and a receipt per call; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-vault-engine",
+      "capability": "vault-engine",
+      "summary": "Engine-process modules around the vault command set: import and export, health, passkey service, browser lock signal, SSH agent endpoints, agent wiring to those endpoints, lock on session and power events; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -5460,6 +5589,28 @@
       ]
     },
     {
+      "package": "rightkit-vault-provider",
+      "capability": "vault-provider",
+      "summary": "Shared core of a vault's platform providers: open the vault file with a root key, list and reveal logins for a verified target, save a login, create and sign passkeys through rightkit-passkeys, enrol a phone, fill cards and addresses, and the AutoFill calls of a read-only copy; safe Rust, no JNI, no C ABI; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-vault-provider-ffi",
+      "capability": "vault-provider-ffi",
+      "summary": "C ABI over rightkit-vault-provider for a native host's static library: open with a root key, list identities, fill, save, create and sign passkeys, enrol and generate, with zeroing buffers; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-vault-ssh",
       "capability": "vault-ssh-agent",
       "summary": "RightPass sign-only SSH agent: ssh-agent wire protocol server over a stream, session-bind verification, per-key host/session/confirm/expiry policy, engine-side signing helper; declaration-only detection (no precise implementation fingerprint)",
@@ -5493,6 +5644,17 @@
       ]
     },
     {
+      "package": "rightkit-vault-workload",
+      "capability": "vault-workload",
+      "summary": "Vault access for unattended machines: signed expiring workload credentials, secrets sealed to one machine, signed revocation lists, OIDC sign-in and the broker that enforces them; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-video-project",
       "capability": "video-project",
       "summary": "Video project layer for Right Suite apps: project files, sources and their integrity, revisions on the timeline, render jobs, and portable project bundles.; declaration-only detection (no precise implementation fingerprint)",
@@ -5507,6 +5669,17 @@
       "package": "rightkit-voice-commands",
       "capability": "voice-commands",
       "summary": "Voice command recognition: typed command actions, spoken-command catalog and matching, app-launch and shortcut queries, external link allowlist check.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-wait",
+      "capability": "wait",
+      "summary": "Named timer waits: poll a check until a deadline, or settle for a fixed interval, on a thread or on tokio.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -5559,9 +5732,19 @@
       ]
     },
     {
+      "package": "@rightkit/agent-rpc-client",
+      "capability": "agent-rpc-client",
+      "summary": "Node and Python clients for an agent binary's JSON-RPC stdio mode; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "@rightkit/agent-ui-approvals",
       "capability": "agent-ui-approvals",
-      "summary": "Agent approval queue and cards, agent settings, remote approvals, owner PIN and secure-box settings views.",
+      "summary": "Agent approval queue and cards, and agent settings.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -7113,6 +7296,31 @@
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates (competing dependencies and distinctive implementation code); published two-host replacement qualification is not recorded."
       ]
+    },
+    {
+      "package": "@rightkit/vault-extension-core",
+      "capability": "vault-extension-core",
+      "summary": "Rules and headless engine of a password-vault browser extension: background controller, page agent, frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "@rightkit/vault-ui",
+      "capability": "password-vault-window",
+      "summary": "Headless logic for a vault window: typed engine calls, item editing, approvals, sync state, pairing, timed reveal and clipboard.",
+      "fingerprints": [],
+      "detection": "declaration-only"
+    },
+    {
+      "package": "@rightkit/vault-web",
+      "capability": "password-vault-client",
+      "summary": "Browser vault client: wasm vault core behind a crypto worker, ciphertext-only IndexedDB store, typed UI client.",
+      "fingerprints": [],
+      "detection": "declaration-only"
     },
     {
       "package": "@rightkit/video-ui",
