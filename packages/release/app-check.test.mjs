@@ -49,7 +49,7 @@ test("a rule that throws is a FAIL, never a pass", (t) => {
 });
 
 test("every rule names its scan-gap family or the invariant it enforces", () => {
-  for (const rule of RULES) assert.match(rule.gap, /^(G\d{2}|P\d+|SC-R\d|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2}|GC-A\d{2}|EC-\d{2}|EN\d–EN\d)$/, rule.id);
+  for (const rule of RULES) assert.match(rule.gap, /^(G\d{2}|P\d+|SC-R\d{1,2}|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2}|GC-A\d{2}|EC-\d{2}|EN\d–EN\d)$/, rule.id);
 });
 
 // ---- P11 of docs/PIPELINE-ARCHITECTURE.md: one client name ---------------------------------------------------------------
@@ -1610,7 +1610,7 @@ test("the README states the whole checked set with its modes, the baseline contr
 test("the README's rule table lists every app rule, with its gap, in the order the check runs them, and describes G22", () => {
   const readme = fs.readFileSync(new URL("./README.md", import.meta.url), "utf8");
   const section = /## The app check[^\n]*\n([\s\S]*?)\n## /.exec(readme)?.[1] ?? "";
-  const rows = [...section.matchAll(/^\| `([a-z0-9-]+)` \| ((?:G\d{2}|P\d+|SC-R\d|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2})) \| (.+) \|$/gm)].map((m) => [m[1], m[2]]);
+  const rows = [...section.matchAll(/^\| `([a-z0-9-]+)` \| ([^ |]+) \| (.+) \|$/gm)].map((m) => [m[1], m[2]]);
   assert.deepEqual(rows, RULES.map((r) => [r.id, r.gap]), "one row per rule in RULES, so a new rule cannot ship undocumented");
   assert.ok(RULES.some((r) => r.id === "e2e-under-cargo-test" && r.gap === "G22"));
   for (const phrase of ["`--no-run`", "`rightkit-qa run-tests`", "`rightkit-qa journeys run`", "`--test qa_surface_guard`", "`e2e-under-cargo-test|<file>|<script or crate>`"]) assert.ok(section.includes(phrase), `the G22 paragraph names ${phrase}`);
