@@ -27,6 +27,15 @@ public struct AccountSessionStatus: Equatable, Sendable {
     }
 
     public static let signedOut = AccountSessionStatus(signedIn: false, email: nil, expiresAt: nil)
+
+    /// The status of a stored session, read without the actor; nil is signed out.
+    public init(session: StoredAccountSession?) {
+        guard let session else {
+            self = .signedOut
+            return
+        }
+        self.init(signedIn: true, email: session.email, expiresAt: session.issuedAtUnix + AccountSessionStore.sessionTTLSeconds)
+    }
 }
 
 public protocol AccountSessionKeyStoring: Sendable {
