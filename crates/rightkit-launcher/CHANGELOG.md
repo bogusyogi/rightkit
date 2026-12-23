@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Added `rank`: `score` (ordered-letter match score), `keyword_argument` and `matches_item`.
+
 ## 0.2.3
 
 - Added `usage::Usage::held_bytes`, for a host's memory diagnostics.
