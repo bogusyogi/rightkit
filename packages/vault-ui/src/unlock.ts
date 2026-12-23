@@ -133,14 +133,14 @@ export function createUnlock({ vault, status, needKey: askKey, keepTypedOnFailur
   };
 }
 
-/** What the unlock screen offers for this status and what is typed. */
-export function unlockEligibility(status: VaultStatus, typed: Pick<UnlockState, "password" | "busy" | "deviceBusy">) {
-  const creating = !status.exists;
+/** What the unlock screen offers for this status and what is typed. A host with no status offers a plain unlock. */
+export function unlockEligibility(status: VaultStatus | undefined, typed: Pick<UnlockState, "password" | "busy" | "deviceBusy">) {
+  const creating = status !== undefined && !status.exists;
   return {
     creating,
-    deviceOffered: !creating && status.device_unlock?.state === "enrolled",
+    deviceOffered: !creating && status?.device_unlock?.state === "enrolled",
     /** The platform's name for its device unlock, empty when it gives none. */
-    mechanism: status.device_unlock?.mechanism?.trim() || "",
+    mechanism: status?.device_unlock?.mechanism?.trim() || "",
     canSubmit: !typed.busy && !typed.deviceBusy && typed.password.length > 0,
   };
 }
