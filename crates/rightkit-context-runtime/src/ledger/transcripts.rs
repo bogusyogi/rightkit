@@ -1888,7 +1888,9 @@ pub fn expand(
 // ---- status ----
 
 /// What the lane holds and how each source fared. An unavailable or empty source is reported as
-/// such, never as corruption; `enabled` mirrors the manifest.
+/// such, never as corruption; `enabled` mirrors the manifest. `revocationsPending` names the
+/// revoked sources whose rows are still stored, also while the lane is off; it is null when the
+/// manifest cannot be read. A host may forget a revocation only once it is not named there.
 pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, String> {
     let manifest = load_manifest(manifest);
     let (enabled, manifest_error) = match &manifest {
@@ -1896,18 +1898,33 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
         Ok(None) => (false, None),
         Err(e) => (false, Some(e.clone())),
     };
+    let conn = db.lock();
+    let pending = match &manifest {
+        Ok(Some(m)) if schema_present(&conn) => {
+            let mut pending = Vec::new();
+            for id in &m.revoked {
+                if has_rows(&conn, id)? {
+                    pending.push(id.as_str());
+                }
+            }
+            Some(pending)
+        }
+        Ok(_) => Some(Vec::new()),
+        Err(_) => None,
+    };
     // Off, or a manifest that cannot be read: nothing stored is described (counts and sources are
     // history metadata too); the stored copy is kept until an explicit erase.
     if !enabled {
         return Ok(
             serde_json::json!({"enabled":false,"manifestError":manifest_error,
+            "revocationsPending":pending,
             "stored":false,"conversations":0,"messages":0,"sources":[]}),
         );
     }
-    let conn = db.lock();
     if !schema_present(&conn) {
         return Ok(
             serde_json::json!({"enabled":enabled,"manifestError":manifest_error,
+            "revocationsPending":pending,
             "stored":false,"conversations":0,"messages":0,"sources":[]}),
         );
     }
@@ -1937,6 +1954,7 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
         .map_err(|e| e.to_string())?;
     Ok(
         serde_json::json!({"enabled":enabled,"manifestError":manifest_error,"stored":true,
+        "revocationsPending":pending,
         "conversations":count("SELECT COUNT(*) FROM ledger_tx_conversations")?,
         "messages":count("SELECT COUNT(*) FROM ledger_tx_messages WHERE state='current'")?,
         "revisions":count("SELECT COUNT(*) FROM ledger_tx_messages")?,
@@ -2237,10 +2255,14 @@ mod archive_tests {
                 a.find("peer-dell", "quince").is_err(),
                 "refused before the next pass deletes it"
             );
+            let pending =
+                |a: &Archive| status(&a.db, &a.manifest()).unwrap()["revocationsPending"].clone();
+            assert_eq!(pending(&a), serde_json::json!(["peer-dell"]));
             for _ in 0..2 {
                 a.pass().unwrap();
                 assert_eq!(a.stored("peer-dell"), (0, 1));
                 assert_eq!(a.stored("home"), (1, 1));
+                assert_eq!(pending(&a), serde_json::json!([]));
             }
             // Paired again: the mark is gone and the history is read anew.
             a.list(true, &["home", "peer-dell"], None);

@@ -1,6 +1,7 @@
 //! A local mirror of other devices' chat history, one folder per device, written as Codex rollout
 //! files so the ordinary Codex adapter reads them. The host supplies the pull and its deletion
-//! rules; a device that is no longer listed, or that refuses, has its mirror removed.
+//! rules; a device whose pairing ended, or that refuses, has its mirror removed. A device that is
+//! only absent from the lists keeps it: a registry that could not be read looks the same.
 
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -22,7 +23,7 @@ pub trait MirrorHost {
     fn remove_tree(&self, path: &Path) -> io::Result<()>;
     /// A step whose failure is recorded and otherwise ignored; a missing target is not one.
     fn gone(&self, step: &str, result: io::Result<()>);
-    /// This device's history may no longer be kept: it refused, or it is not listed any more. Told
+    /// This device's history may no longer be kept: it refused, or its pairing ended. Told
     /// before its mirror is removed, so that a host can record it first: the folder being gone does
     /// not say why. When it fails, the mirror stays and the next call tries again.
     fn revoked(&self, label: &str) -> io::Result<()>;
@@ -48,7 +49,7 @@ pub fn label_is_for(label: &str, device_id: &str) -> bool {
 
 /// The label each device's mirror goes by. A device that was renamed keeps the mirror it has: a new
 /// label would read as an unpaired device and a new one.
-fn labels(root: &Path, peers: &[(String, String)]) -> Vec<(String, String)> {
+fn labels(root: &Path, peers: &[(String, String)], ended: &[String]) -> Vec<(String, String)> {
     let mut present: Vec<String> = std::fs::read_dir(root)
         .map(|entries| {
             entries
@@ -70,7 +71,9 @@ fn labels(root: &Path, peers: &[(String, String)]) -> Vec<(String, String)> {
             // Two devices whose ids start alike are told apart by name only.
             let alone = peers
                 .iter()
-                .filter(|(other, _)| label_id(other) == label_id(id))
+                .map(|(other, _)| other)
+                .chain(ended.iter().filter(|other| *other != id))
+                .filter(|other| label_id(other) == label_id(id))
                 .count()
                 == 1;
             let kept = (alone && !present.contains(&label))
@@ -208,23 +211,28 @@ fn write_chunk(
     writeln!(file, "{line}")
 }
 
-/// Brings the mirror under `root` up to date with `peers` (device id and name). Mirrors of devices
-/// not listed are removed even when `on` is false; nothing is pulled then. One call takes at most
+/// Brings the mirror under `root` up to date with `peers` (device id and name). Mirrors of
+/// `ended`, the ids of devices whose pairing was revoked, are removed even when `on` is false;
+/// nothing is pulled then. A mirror that belongs to neither is kept. One call takes at most
 /// `rounds` pulls from each device.
 pub fn mirror(
     host: &dyn MirrorHost,
     root: &Path,
     peers: &[(String, String)],
+    ended: &[String],
     on: bool,
     rounds: usize,
 ) {
-    let labels = labels(root, peers);
+    let labels = labels(root, peers, ended);
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let label = name.strip_suffix(".cursor.json").unwrap_or(&name);
             // The folder and its cursor file are two entries; the first one removes both.
-            if !labels.iter().any(|(_, wanted)| wanted == label) && entry.path().exists() {
+            if !labels.iter().any(|(_, wanted)| wanted == label)
+                && ended.iter().any(|id| label_is_for(label, id))
+                && entry.path().exists()
+            {
                 revoke(host, root, label);
             }
         }
@@ -345,12 +353,16 @@ mod tests {
         vec![("dev_abcdef99".to_string(), name.to_string())]
     }
 
+    fn ended() -> Vec<String> {
+        vec!["dev_abcdef99".to_string()]
+    }
+
     #[test]
     fn a_renamed_device_keeps_its_mirror() {
         let dir = tempfile::tempdir().unwrap();
         mirrored(dir.path(), "dell-abcdef");
         let host = Host::default();
-        mirror(&host, dir.path(), &peers("Office PC"), true, 1);
+        mirror(&host, dir.path(), &peers("Office PC"), &[], true, 1);
         assert!(host.revoked.borrow().is_empty());
         assert!(dir.path().join("dell-abcdef").is_dir());
         assert!(label_is_for("dell-abcdef", "dev_abcdef99"));
@@ -358,14 +370,43 @@ mod tests {
     }
 
     #[test]
+    fn a_device_in_neither_list_keeps_its_mirror() {
+        let dir = tempfile::tempdir().unwrap();
+        mirrored(dir.path(), "dell-abcdef");
+        let host = Host::default();
+        for on in [true, false] {
+            // What a missing or unreadable registry looks like.
+            mirror(&host, dir.path(), &[], &[], on, 1);
+            mirror(&host, dir.path(), &[], &["dev_123456".into()], on, 1);
+        }
+        assert!(host.revoked.borrow().is_empty());
+        assert!(dir.path().join("dell-abcdef").is_dir());
+    }
+
+    #[test]
+    fn a_device_does_not_take_over_the_mirror_of_an_ended_one_with_a_like_id() {
+        let dir = tempfile::tempdir().unwrap();
+        mirrored(dir.path(), "dell-abcdef");
+        let host = Host::default();
+        let other = [("dev_abcdef11".to_string(), "Studio".to_string())];
+        mirror(&host, dir.path(), &other, &ended(), true, 1);
+        assert_eq!(*host.revoked.borrow(), ["dell-abcdef"]);
+        assert!(!dir.path().join("dell-abcdef").exists());
+    }
+
+    #[test]
     fn an_unpaired_and_a_refusing_device_are_each_recorded_once_and_removed() {
-        for (listed, on) in [(vec![], true), (vec![], false), (peers("Dell"), true)] {
+        for (listed, ended, on) in [
+            (vec![], ended(), true),
+            (vec![], ended(), false),
+            (peers("Dell"), vec![], true),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             mirrored(dir.path(), "dell-abcdef");
             let host = Host::default();
             host.refuse.set(true);
             for _ in 0..2 {
-                mirror(&host, dir.path(), &listed, on, 1);
+                mirror(&host, dir.path(), &listed, &ended, on, 1);
             }
             assert_eq!(*host.revoked.borrow(), ["dell-abcdef"]);
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -378,10 +419,10 @@ mod tests {
         mirrored(dir.path(), "dell-abcdef");
         let host = Host::default();
         host.record_fails.set(true);
-        mirror(&host, dir.path(), &[], true, 1);
+        mirror(&host, dir.path(), &[], &ended(), true, 1);
         assert!(dir.path().join("dell-abcdef").is_dir());
         host.record_fails.set(false);
-        mirror(&host, dir.path(), &[], true, 1);
+        mirror(&host, dir.path(), &[], &ended(), true, 1);
         assert_eq!(*host.revoked.borrow(), ["dell-abcdef"]);
         assert!(!dir.path().join("dell-abcdef").exists());
     }
