@@ -73,7 +73,7 @@ impl LiveRefresh {
         mut host: H,
         root: PathBuf,
         since: u64,
-        log_failure: fn(&str),
+        log_failure: impl FnOnce(&str),
     ) {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let spawned = std::thread::Builder::new()

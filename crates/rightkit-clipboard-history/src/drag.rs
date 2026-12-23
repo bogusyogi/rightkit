@@ -653,6 +653,35 @@ impl Drop for OleApartment {
     }
 }
 
+/// Drags files out as a file list; true when another app took them.
+pub fn drag_paths<P: AsRef<std::ffi::OsStr>>(paths: &[P]) -> bool {
+    !paths.is_empty()
+        && run(Drag {
+            formats: vec![(win::CF_HDROP, win::hdrop_bytes(paths))].into(),
+            tabs: Vec::new(),
+            cards: Vec::new(),
+        })
+        .accepted
+}
+
+/// Drags text out; true when another app took it.
+pub fn drag_text(text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let units: Vec<u8> = text
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    run(Drag {
+        formats: vec![(win::CF_UNICODETEXT, units)].into(),
+        tabs: Vec::new(),
+        cards: Vec::new(),
+    })
+    .accepted
+}
+
 /// Drags `carried` until the button is let go, and says where it landed.
 pub fn run(carried: Drag) -> Outcome {
     // SAFETY: the reserved pointer must be null.

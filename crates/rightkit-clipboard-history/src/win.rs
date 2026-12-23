@@ -224,8 +224,16 @@ pub fn read_text(_open: &Open, max_bytes: usize) -> Option<String> {
     }
 }
 
-/// The paths of a file copy (`CF_HDROP`).
-pub fn read_paths(_open: &Open) -> Vec<String> {
+/// The paths of a file copy (`CF_HDROP`), lossy where a name is not valid Unicode.
+pub fn read_paths(open: &Open) -> Vec<String> {
+    read_path_bufs(open)
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The paths of a file copy (`CF_HDROP`), unchanged.
+pub fn read_path_bufs(_open: &Open) -> Vec<std::path::PathBuf> {
     let mut paths = Vec::new();
     if !available(CF_HDROP) {
         return paths;
@@ -246,15 +254,86 @@ pub fn read_paths(_open: &Open) -> Vec<String> {
             let copied =
                 DragQueryFileW(drop, index, buffer.as_mut_ptr(), buffer.len() as u32) as usize;
             if copied > 0 && copied <= length {
-                paths.push(
-                    std::ffi::OsString::from_wide(&buffer[..copied])
-                        .to_string_lossy()
-                        .into_owned(),
-                );
+                paths.push(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+                    &buffer[..copied],
+                )));
             }
         }
     }
     paths
+}
+
+/// The picture held on the clipboard and its file extension: the registered "PNG" format when
+/// an app offers it (`png`), otherwise the DIB as a complete `.bmp` file (`bmp`). `max` bounds
+/// the bytes read.
+pub fn read_image(open: &Open, max: usize) -> Option<(Vec<u8>, &'static str)> {
+    if let Some(png) = read_bytes(open, formats().png, max) {
+        return Some((png, "png"));
+    }
+    let dib = read_bytes(open, CF_DIB, max)?;
+    bmp_file(&dib).map(|file| (file, "bmp"))
+}
+
+/// A `CF_DIB` block (header, colour table, pixels) as the bytes of a `.bmp` file.
+pub fn bmp_file(dib: &[u8]) -> Option<Vec<u8>> {
+    let u32_at = |at: usize| {
+        dib.get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let header = u32_at(0)? as usize;
+    if !(40..=dib.len()).contains(&header) {
+        return None;
+    }
+    let bits = dib.get(14..16).map(|b| u16::from_le_bytes([b[0], b[1]]))? as u32;
+    let compression = u32_at(16)?;
+    let used = u32_at(32)?;
+    let colours: usize = if used > 0 {
+        used as usize
+    } else if bits <= 8 {
+        1usize << bits
+    } else {
+        0
+    };
+    let masks = if header == 40 {
+        match compression {
+            3 => 12,
+            6 => 16,
+            _ => 0,
+        }
+    } else {
+        0
+    };
+    let offset = 14 + header + masks + colours * 4;
+    if offset > 14 + dib.len() {
+        return None;
+    }
+    let total = 14 + dib.len();
+    let mut file = Vec::with_capacity(total);
+    file.extend_from_slice(b"BM");
+    file.extend_from_slice(&(total as u32).to_le_bytes());
+    file.extend_from_slice(&[0, 0, 0, 0]);
+    file.extend_from_slice(&(offset as u32).to_le_bytes());
+    file.extend_from_slice(dib);
+    Some(file)
+}
+
+/// What the clipboard offers, told from its list of formats alone (nothing is read).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offered {
+    Nothing,
+    Text,
+    /// Files or a picture.
+    Other,
+}
+
+pub fn offered() -> Offered {
+    if [CF_HDROP, CF_DIB, formats().png].into_iter().any(available) {
+        Offered::Other
+    } else if available(CF_UNICODETEXT) {
+        Offered::Text
+    } else {
+        Offered::Nothing
+    }
 }
 
 // ---- writing (the clipboard must be open) -------------------------------------------------
@@ -347,5 +426,33 @@ pub fn global_from(bytes: &[u8]) -> Handle {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
         GlobalUnlock(memory);
         memory
+    }
+}
+
+#[cfg(test)]
+mod bmp_tests {
+    use super::bmp_file;
+
+    fn dib(bits: u16) -> Vec<u8> {
+        let mut dib = vec![0u8; 40];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[14..16].copy_from_slice(&bits.to_le_bytes());
+        dib
+    }
+
+    #[test]
+    fn a_dib_gains_a_file_header_that_points_past_its_colour_table() {
+        let mut block = dib(8);
+        block.extend_from_slice(&[0u8; 256 * 4 + 4]);
+        let file = bmp_file(&block).unwrap_or_default();
+        assert_eq!(&file[0..2], b"BM");
+        assert_eq!(file.len(), 14 + block.len());
+        assert_eq!(&file[10..14], &(14u32 + 40 + 1024).to_le_bytes());
+    }
+
+    #[test]
+    fn a_short_or_truncated_dib_is_refused() {
+        assert!(bmp_file(&[0u8; 8]).is_none());
+        assert!(bmp_file(&dib(8)).is_none());
     }
 }
