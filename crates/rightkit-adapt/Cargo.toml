@@ -21,6 +21,3 @@ rightkit-fs = { version = "0.5.0", features = ["digest"], path = "../rightkit-fs
 regex = { version = "1" }
 ring = { version = "0.17" }
 rightkit-agent-transcript = { version = "0.1.0", path = "../rightkit-agent-transcript" }
-
-[dev-dependencies]
-tempfile = "3"
