@@ -2,7 +2,7 @@
 
 ## 0.5.0
 
-- Fixed: a page whose receipts did not fit is cut again to fill the room that is left, instead of ending nearly empty; and an answer is no longer refused as `blueprint_oversized` while what it repeats on every page can still be dropped. The dropped entries are `byte_ceiling` omissions, and a tight page may hold one item in all.
+- Fixed: a page whose receipts did not fit is cut again to fill the room that is left, instead of ending nearly empty; and a paged answer is no longer refused as `blueprint_oversized` while what it repeats on every page can still be dropped. The dropped entries are `byte_ceiling` omissions, evidence keeps its path and hash, and a tight page may hold one item in all. `staleSources.pathsCount` holds the full count when the list of changed files is cut; the label used to count what was left.
 - Fixed: paging `impact`, `expand`, `search`, `traverse` and the architecture flows view can no longer skip items when a page and its receipts exceed the byte bound; receipts are cut or a shorter page is made, and the cursor follows it (`traverse` also reads `pageRows`; test `tests/paging_receipts.rs`). Pages are filled to the byte bound, and while more remains the repeated candidate preview takes at most about half of a page (bogusyogi/heardright#349). Not compiled.
 - Fixed: git reads run with `GIT_OPTIONAL_LOCKS=0`, so one killed at its deadline no longer leaves an empty `.git/index.lock` in the user's repository.
 - Per-symbol surface digests (02.1): `files.surface_symbols` holds one digest per symbol, and a refresh of a file whose surface changed re-resolves by name only the symbols whose digest changed, appeared or went. A change to a re-export or macro, and a file with no stored digests, still names the whole file.

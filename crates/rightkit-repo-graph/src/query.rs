@@ -1769,8 +1769,43 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
     cut_collections(result, budget, request, 2);
 }
 
+/// Reduce every evidence entry outside the paged lists to the file and hash it cites, so the
+/// answer-time check still re-hashes that file. Returns how many entries got shorter.
+fn shorten_evidence(result: &mut Value, protected: &[&str]) -> usize {
+    let Value::Object(top) = result else {
+        return 0;
+    };
+    let mut stack: Vec<&mut Value> = top
+        .iter_mut()
+        .filter(|(key, _)| *key != "omissions" && !protected.contains(&key.as_str()))
+        .map(|(_, value)| value)
+        .collect();
+    let mut shortened = 0;
+    while let Some(node) = stack.pop() {
+        match node {
+            Value::Object(map) => {
+                for (key, child) in map.iter_mut() {
+                    match child {
+                        Value::Array(entries) if key == "evidence" => {
+                            for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
+                                let before = entry.len();
+                                entry.retain(|name, _| name == "path" || name == "contentHash");
+                                shortened += usize::from(entry.len() < before);
+                            }
+                        }
+                        child => stack.push(child),
+                    }
+                }
+            }
+            Value::Array(list) => stack.extend(list.iter_mut()),
+            _ => {}
+        }
+    }
+    shortened
+}
+
 /// `fit_envelope_bytes` over the lists of at least `shortest` entries: 2 leaves every list one
-/// entry, 1 also empties lists.
+/// entry, 1 also empties lists. Evidence is never emptied, only shortened.
 fn cut_collections(result: &mut Value, budget: usize, request: &BlueprintRequest, shortest: usize) {
     if request.input.get("projection").and_then(Value::as_str) == Some("candidates") {
         if let Value::Object(object) = result {
@@ -1831,7 +1866,10 @@ fn cut_collections(result: &mut Value, budget: usize, request: &BlueprintRequest
                     // A lone candidate larger than the whole budget is dropped
                     // (recorded as a byte_ceiling omission) rather than
                     // failing the entire response as oversized.
+                    let evidence =
+                        shortest < 2 && segments.last().is_some_and(|name| name == "evidence");
                     if !protected.contains(&path.as_str())
+                        && !(evidence && list.len() == 1)
                         && (list.len() >= shortest || (is_candidates && list.len() == 1))
                     {
                         let size = serde_json::to_vec(node).map(|b| b.len()).unwrap_or(0);
@@ -1879,9 +1917,29 @@ fn cut_collections(result: &mut Value, budget: usize, request: &BlueprintRequest
         let Some((segments, _)) = largest_collection(result, false, protected, shortest)
             .or_else(|| largest_collection(result, true, protected, shortest))
         else {
-            return;
+            let shortened = if shortest < 2 {
+                shorten_evidence(result, protected)
+            } else {
+                0
+            };
+            if shortened == 0 {
+                return;
+            }
+            if let Some(omissions) = result["omissions"].as_array_mut() {
+                omissions.push(
+                    json!({"reason": "byte_ceiling", "field": "evidence", "count": shortened}),
+                );
+            }
+            continue;
         };
         let path = segments.join(".");
+        if path == "freshnessReceipt.staleSources.paths" {
+            // The answer's label counts the changed files after this cut.
+            let stale = &mut result["freshnessReceipt"]["staleSources"];
+            if stale.get("pathsCount").is_none() {
+                stale["pathsCount"] = json!(stale["paths"].as_array().map_or(0, Vec::len));
+            }
+        }
         let Some(node) = collection_at(result, &segments) else {
             return;
         };
