@@ -35,3 +35,21 @@ func TestAnEmptyProbeIsRefused(t *testing.T) {
 		t.Fatal("an empty probe was accepted")
 	}
 }
+
+func TestOnlyATextCanBeSaved(t *testing.T) {
+	for _, c := range []struct {
+		held []kind
+		want string
+	}{
+		{nil, ""},
+		{[]kind{kindText}, ""},
+		{[]kind{kindStyle, kindText}, ""},
+		{[]kind{kindText, kindPicture}, "a picture"},
+		{[]kind{kindText, kindFile}, "a file"},
+		{[]kind{kindStyle}, "something that is not text"},
+	} {
+		if got := unsaved(c.held); got != c.want {
+			t.Errorf("%v: %q, want %q", c.held, got, c.want)
+		}
+	}
+}
