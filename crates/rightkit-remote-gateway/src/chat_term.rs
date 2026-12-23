@@ -35,6 +35,10 @@ mod imp {
 
     /// Most lines of screen history one read returns, and the default.
     const LINES_MAX: u64 = 2000;
+    /// Lines above the returned ones that the redactor looks at: more than any PEM block has.
+    const LINES_ABOVE: u64 = 300;
+    /// Printed by tmux between the two captures.
+    const CAPTURE_MARK: &str = "rightkit-capture-from-here";
     const LINES_DEFAULT: u64 = 200;
     /// Most bytes of screen text returned (the newest).
     const READ_MAX: usize = 64 * 1024;
@@ -243,8 +247,44 @@ mod imp {
         };
         let pane = pane_of(target.pid)?;
         let from = format!("-{lines}");
-        let screen = tmux_run(&["capture-pane", "-p", "-J", "-t", &pane, "-S", &from])?;
-        let (masked, redactions) = redact::redact(&screen);
+        // The lines above are captured too, in the same tmux call, for the redactor: the caller
+        // chooses `lines`, and a secret may begin above them. They are never returned.
+        let (above, last_above) = (
+            format!("-{}", lines + LINES_ABOVE),
+            format!("-{}", lines + 1),
+        );
+        let captured = tmux_run(&[
+            "capture-pane",
+            "-p",
+            "-J",
+            "-t",
+            &pane,
+            "-S",
+            &above,
+            "-E",
+            &last_above,
+            ";",
+            "display-message",
+            "-p",
+            "-t",
+            &pane,
+            CAPTURE_MARK,
+            ";",
+            "capture-pane",
+            "-p",
+            "-J",
+            "-t",
+            &pane,
+            "-S",
+            &from,
+        ])?;
+        let mark = format!("{CAPTURE_MARK}\n");
+        let (before, screen) = captured
+            .split_once(&mark)
+            .ok_or_else(|| Refusal::new("read_failed", "the terminal's text could not be read"))?;
+        let all = [before, screen].concat();
+        let (clean, redactions) = redact::redact_window(all.as_bytes(), before.len()..all.len());
+        let masked = redact::into_text(clean);
         // The newest bytes are kept.
         let mut start = masked.len().saturating_sub(READ_MAX);
         while !masked.is_char_boundary(start) {

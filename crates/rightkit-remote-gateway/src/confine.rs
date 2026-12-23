@@ -382,7 +382,9 @@ pub fn resolve(roots: &[Root], requested: &str) -> Result<Resolved> {
         .strip_prefix(&roots[root].path)
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    if sensitive(&relative) || protected(&anchor) {
+    // The whole path, not only the part below the folder: with `~/.config` approved, `gh` below it
+    // is `.config/gh`. The folder itself passed the same check in `approved_roots`.
+    if sensitive(&anchor) || protected(&anchor) {
         return Err(Refusal::new(
             "sensitive_path",
             format!(
