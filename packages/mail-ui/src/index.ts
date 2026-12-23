@@ -110,10 +110,10 @@ export {
 export type { InboxEmptyKind, InboxEmptyStateInput, InboxToolbarInput } from "./models/inboxParts.js";
 export { useThreadRow, highlightSegments } from "./models/useThreadRow.js";
 export type { HighlightSegment, ThreadRowOptions } from "./models/useThreadRow.js";
-export { useReaderView } from "./models/useReaderView.js";
+export { useReaderView, useOpenMessageScroll } from "./models/useReaderView.js";
 export { useReaderToolbar } from "./models/useReaderToolbar.js";
 export { useReaderMessage } from "./models/useReaderMessage.js";
-export { useMessageInvite } from "./models/useMessageInvite.js";
+export { useMessageInvite, type InviteCardModel } from "./models/useMessageInvite.js";
 export { useMessageMenu } from "./models/useMessageMenu.js";
 export type { MessageMenuId, MessageMenuItem, SnoozePreset } from "./models/useMessageMenu.js";
 export {

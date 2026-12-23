@@ -86,8 +86,30 @@ function inviteWhen(invite: MessageInvite): string {
   return converted ? text : `${text} (${label(twoZones ? endZone : zone)})`;
 }
 
-/** Null until the open message is known to carry an invite. */
-export function useMessageInvite(accountId: string | undefined, messageId: string, open: boolean) {
+export interface InviteCardModel {
+  invite: MessageInvite;
+  /** The event's time, already in the reader's words. */
+  when: string;
+  answering: InviteResponse | null;
+  failure: string;
+  answer: (response: InviteResponse) => void;
+  openInCalendar: (() => void) | null;
+}
+
+/**
+ * Null until the open message is known to carry an invite. Takes the message alone, or the account
+ * and message as before; with no account, the open thread's account is used.
+ */
+export function useMessageInvite(messageId: string, open?: boolean): InviteCardModel | null;
+export function useMessageInvite(accountId: string | undefined, messageId: string, open?: boolean): InviteCardModel | null;
+export function useMessageInvite(...args: [string, boolean?] | [string | undefined, string, boolean?]): InviteCardModel | null {
+  const [first, second, third] = args as [string | undefined, string | boolean | undefined, boolean | undefined];
+  const withAccount = typeof second === "string";
+  const accountArg = withAccount ? first : undefined;
+  const messageId = (withAccount ? second : first) as string;
+  const open = ((withAccount ? third : second) as boolean | undefined) ?? true;
+  const openAccount = useAppStore((s) => s.openThread?.account_id);
+  const accountId = accountArg ?? openAccount;
   const setErr = useAppStore((s) => s.setErr);
   const [state, setState] = useState<{ key: string; invite: MessageInvite } | null>(null);
   const [answering, setAnswering] = useState<InviteResponse | null>(null);
