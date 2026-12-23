@@ -5855,17 +5855,6 @@
       ]
     },
     {
-      "package": "@rightkit/ax",
-      "capability": "agent-experience-gates",
-      "summary": "Suite-wide agent-experience (AX) + agent-plugins.org conformance layer: plugin scaffolding/validation and AXA-1 static/conformance/behavioral gates over one product's MCP/CLI surface.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "@rightkit/blender-worker",
       "capability": "blender-render-worker",
       "summary": "Blender render worker: job protocol, scene authoring, product review and look development; declaration-only detection (no precise implementation fingerprint)",
