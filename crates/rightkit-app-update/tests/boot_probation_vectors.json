@@ -1,0 +1,61 @@
+[
+  {"name": "no update is on probation", "maxBootAttempts": 2, "steps": [
+    {"boot": "1.0.0", "expect": {"kind": "none"}},
+    {"stored": null}
+  ]},
+  {"name": "a healthy start ends the probation", "maxBootAttempts": 2, "steps": [
+    {"begin": {"from": "1.0.0", "to": "1.1.0"}},
+    {"stored": {"fromVersion": "1.0.0", "toVersion": "1.1.0", "bootAttempts": 0}},
+    {"boot": "1.1.0", "expect": {"kind": "probation", "toVersion": "1.1.0", "bootAttempts": 1}},
+    {"stored": {"fromVersion": "1.0.0", "toVersion": "1.1.0", "bootAttempts": 1}},
+    {"healthy": true},
+    {"stored": null},
+    {"boot": "1.1.0", "expect": {"kind": "none"}}
+  ]},
+  {"name": "a version that never reports healthy is declared failed once", "maxBootAttempts": 2, "steps": [
+    {"begin": {"from": "1.0.0", "to": "1.1.0"}},
+    {"boot": "1.1.0", "expect": {"kind": "probation", "toVersion": "1.1.0", "bootAttempts": 1}},
+    {"boot": "1.1.0", "expect": {"kind": "probation", "toVersion": "1.1.0", "bootAttempts": 2}},
+    {"boot": "1.1.0", "expect": {"kind": "reinstallRequired", "failedVersion": "1.1.0", "fromVersion": "1.0.0", "bootAttempts": 3}},
+    {"stored": null},
+    {"boot": "1.1.0", "expect": {"kind": "none"}}
+  ]},
+  {"name": "another running version supersedes the record", "maxBootAttempts": 2, "steps": [
+    {"begin": {"from": "1.0.0", "to": "1.1.0"}},
+    {"boot": "1.2.0", "expect": {"kind": "stale"}},
+    {"stored": null}
+  ]},
+  {"name": "a new install starts the count again", "maxBootAttempts": 1, "steps": [
+    {"begin": {"from": "1.0.0", "to": "1.1.0"}},
+    {"boot": "1.1.0", "expect": {"kind": "probation", "toVersion": "1.1.0", "bootAttempts": 1}},
+    {"begin": {"from": "1.0.0", "to": "1.1.0"}},
+    {"stored": {"fromVersion": "1.0.0", "toVersion": "1.1.0", "bootAttempts": 0}},
+    {"boot": "1.1.0", "expect": {"kind": "probation", "toVersion": "1.1.0", "bootAttempts": 1}}
+  ]},
+  {"name": "the failure names the last stage the failed start reached", "maxBootAttempts": 1, "steps": [
+    {"record": {"fromVersion": "1.0.0", "toVersion": "1.1.0", "bootAttempts": 1, "lastStage": "engine"}},
+    {"boot": "1.1.0", "expect": {"kind": "reinstallRequired", "failedVersion": "1.1.0", "fromVersion": "1.0.0", "bootAttempts": 2, "lastStage": "engine"}}
+  ]},
+  {"name": "a new start forgets the stage of the one before", "maxBootAttempts": 2, "steps": [
+    {"record": {"fromVersion": "1.0.0", "toVersion": "1.1.0", "bootAttempts": 0, "lastStage": "engine"}},
+    {"boot": "1.1.0", "expect": {"kind": "probation", "toVersion": "1.1.0", "bootAttempts": 1}},
+    {"stored": {"fromVersion": "1.0.0", "toVersion": "1.1.0", "bootAttempts": 1}}
+  ]},
+  {"name": "the install path is kept, a retired .previous path is dropped", "maxBootAttempts": 1, "steps": [
+    {"record": {"fromVersion": "1.0.0", "toVersion": "1.1.0", "bootAttempts": 0, "installPath": "/Applications/App.app", "previousPath": "/Applications/App.app.previous"}},
+    {"boot": "1.1.0", "expect": {"kind": "probation", "toVersion": "1.1.0", "bootAttempts": 1}},
+    {"stored": {"fromVersion": "1.0.0", "toVersion": "1.1.0", "bootAttempts": 1, "installPath": "/Applications/App.app"}},
+    {"boot": "1.1.0", "expect": {"kind": "reinstallRequired", "failedVersion": "1.1.0", "fromVersion": "1.0.0", "bootAttempts": 2, "installPath": "/Applications/App.app"}}
+  ]},
+  {"name": "an unusable install is refused and nothing is stored", "maxBootAttempts": 2, "steps": [
+    {"begin": {"from": "", "to": "1.1.0"}, "refused": true},
+    {"begin": {"from": "1.0.0", "to": ""}, "refused": true},
+    {"begin": {"from": "1.0.0", "to": "1.1.0\n"}, "refused": true},
+    {"begin": {"from": "1.0.0", "to": "1.1.0", "installPath": "/"}, "refused": true},
+    {"begin": {"from": "1.0.0", "to": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"}, "refused": true},
+    {"begin": {"from": "1.0.0", "to": "1.1.0", "installPath": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "refused": true},
+    {"begin": {"from": "1.0.0", "to": "1.1.0", "installPath": "/App\n"}, "refused": true},
+    {"begin": {"from": "1.0.0", "to": "1.1.0", "installPath": "/Applications/App.app.previous"}, "refused": true},
+    {"stored": null}
+  ]}
+]

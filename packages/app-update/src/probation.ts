@@ -17,6 +17,13 @@ export function previousInstallPath(installPath: string): string {
   return `${trimmed}${PREVIOUS_SUFFIX}`;
 }
 
+/** The native owner's rule for a version and an install path: 1 to 256 bytes of UTF-8, no control characters. */
+function recordText(what: string, value: string): void {
+  if (typeof value !== 'string' || value === '' || new TextEncoder().encode(value).length > 256 || /\p{Cc}/u.test(value)) {
+    throw new Error(`boot probation: ${what} is 1 to 256 bytes with no control characters`);
+  }
+}
+
 export interface BootProbationRecord {
   fromVersion: string;
   toVersion: string;
@@ -24,6 +31,8 @@ export interface BootProbationRecord {
   bootAttempts: number;
   /** The fixed install path this update replaced in place (sentinel context only). */
   installPath?: string;
+  /** The last boot stage the new version reported. Written by the native owner; read here for the failure. */
+  lastStage?: string;
   /** @deprecated Legacy records may carry it; it is ignored and never restored from. */
   previousPath?: string;
 }
@@ -41,6 +50,8 @@ export interface BootFailureInfo {
   toVersion: string;
   installPath?: string;
   bootAttempts: number;
+  /** How far the failed boot got, when a stage was reported. */
+  lastStage?: string;
   guidance: 'reinstall';
 }
 
@@ -58,6 +69,8 @@ export type BootProbationDecision =
       fromVersion: string;
       bootAttempts: number;
       installPath?: string;
+      /** How far the failed boot got, when a stage was reported. */
+      lastStage?: string;
       guidance: 'reinstall';
     }
   /** A record existed for a different version (superseded); it was cleared. */
@@ -89,6 +102,10 @@ export interface BootProbation {
  * Boot-probation state machine for runtime updates. Pure policy: it counts boots and decides;
  * the host owns persistence and reinstall guidance. Opt-in; the update client behaves
  * identically without it.
+ *
+ * A Tauri app does not use this: its owner is native (`rightkit-app-update` `BootProbation`, reached through
+ * `createNativeBootProbation`), because a renderer that cannot start cannot count its own failed start. Both keep
+ * the same record and run the same vectors.
  */
 export function createBootProbation(config: BootProbationConfig): BootProbation {
   const maxBootAttempts = config.maxBootAttempts ?? 2;
@@ -103,8 +120,13 @@ export function createBootProbation(config: BootProbationConfig): BootProbation 
   });
   return {
     async begin(fromVersion, toVersion, options) {
+      recordText('from version', fromVersion);
+      recordText('to version', toVersion);
       // Same fixed-path validation the old rollback path enforced; the path is sentinel context only.
-      if (options?.installPath !== undefined) previousInstallPath(options.installPath);
+      if (options?.installPath !== undefined) {
+        recordText('install path', options.installPath);
+        previousInstallPath(options.installPath);
+      }
       await config.storage.write(sentinel({
         fromVersion,
         toVersion,
@@ -127,6 +149,7 @@ export function createBootProbation(config: BootProbationConfig): BootProbation 
           toVersion: record.toVersion,
           ...(record.installPath ? { installPath: record.installPath } : {}),
           bootAttempts,
+          ...(record.lastStage ? { lastStage: record.lastStage } : {}),
           guidance: 'reinstall',
         };
         await config.onBootFailure?.(info);
@@ -137,6 +160,7 @@ export function createBootProbation(config: BootProbationConfig): BootProbation 
           fromVersion: record.fromVersion,
           bootAttempts,
           ...(record.installPath ? { installPath: record.installPath } : {}),
+          ...(record.lastStage ? { lastStage: record.lastStage } : {}),
           guidance: 'reinstall',
         };
       }
