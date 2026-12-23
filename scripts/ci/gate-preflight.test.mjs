@@ -123,3 +123,13 @@ test("a build that names its workspaces is stopped by their units and by reposit
   assert.equal(ofAnotherUnit({ problem: "@rightkit/vault-ui: pins @rightkit/logs 0.1.0" }, ["packages/vault-ui"]), false, "its own unit, even when another is named beside it");
   assert.equal(ofAnotherUnit({ file: "packages/vault-ui/src/a.ts", problem: "x" }, ["packages/vault-ui"]), false);
 });
+
+test("a shared-input range stops a CI dispatch, not a build that named its workspaces (OD-31)", async () => {
+  const { ciOnlyRefusal } = await import("./gate-preflight.mjs");
+  const refusal = Object.assign(new Error("Command failed: node scripts/ci/gate.mjs --plan"), { stderr: "Error: npm global input(s) changed: package.json, pnpm-lock.yaml; define reviewed coverage" });
+  assert.equal(ciOnlyRefusal(["ax"], refusal), true);
+  assert.equal(ciOnlyRefusal(null, refusal), false, "no names: push, CI and publish still refuse");
+  assert.equal(ciOnlyRefusal([], refusal), false);
+  assert.equal(ciOnlyRefusal(["ax"], new Error("expected plan for windows, got macos")), false, "any other planning failure stops every build");
+  assert.equal(ciOnlyRefusal(["ax"], Object.assign(new Error("x"), { stderr: "secret found in crates/a/src/lib.rs" })), false);
+});
