@@ -36,7 +36,7 @@
     "build": "tsc",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs && tsc -p tsconfig.test.json && node --test dist-test/*.test.js"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

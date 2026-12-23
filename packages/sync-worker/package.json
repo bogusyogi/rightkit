@@ -14,7 +14,8 @@
     "migrate:remote": "node scripts/migrate.mjs --remote",
     "build:selfhost": "tsc -p tsconfig.selfhost.json",
     "selfhost": "node dist/selfhost/main.js",
-    "test:selfhost": "tsc -p tsconfig.selfhost.json && node --test \"test/selfhost/**/*.test.mjs\""
+    "test:selfhost": "tsc -p tsconfig.selfhost.json && node --test \"test/selfhost/**/*.test.mjs\"",
+    "test": "tsc -p tsconfig.selfhost.json && node --test test/*.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250900.0",
