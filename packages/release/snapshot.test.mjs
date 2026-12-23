@@ -5,6 +5,7 @@
 import "./test-support/broker-guard.mjs";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { needsRealHost } from "./test-support/real-host.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1335,7 +1336,7 @@ test("5.15 native: the real managed root exists, is a real directory (and on the
   if (fs.existsSync(real) && process.platform !== "win32") assert.equal(fs.statSync(real).mode & 0o077, 0, `the real snapshot root ${real} grants nothing to group or other`);
 });
 
-test("5.15 native: sync and verify beneath the real managed root (a test-only subdirectory, removed afterwards); the path is read back, and on the Mac it is on the managed volume", { skip: realManaged && fs.existsSync(realManaged) ? false : "the host has no real managed root (a Mac or Dell with the managed volume)" }, (t) => {
+test("5.15 native: sync and verify beneath the real managed root (a test-only subdirectory, removed afterwards); the path is read back, and on the Mac it is on the managed volume", { skip: needsRealHost("syncs a snapshot into a subdirectory of the real managed root") || (realManaged && fs.existsSync(realManaged) ? false : "the host has no real managed root (a Mac or Dell with the managed volume)") }, (t) => {
   const f = fixture(t);
   const sub = path.join(realManaged, `rk-l5s-5-15-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
   assert.ok(path.basename(sub).startsWith("rk-l5s-5-15-"));
@@ -1355,7 +1356,7 @@ test("5.15 native: sync and verify beneath the real managed root (a test-only su
 // Row 5.16: the Linux root, end to end through the CLI (the resolution rules are tested with the root tests above).
 test("5.16 native Linux root: a configured root is honoured by the CLI; with no file, XDG state; with neither, ~/.local/state; RIGHTKIT_SNAPSHOT_ROOT changes nothing", { skip: process.platform === "linux" ? false : "the Linux root rule; the resolution is also asserted for platform linux on every host" }, (t) => {
   const f = fixture(t);
-  const home = path.join(os.homedir(), `.rk-l5s-root-test-${process.pid}-${crypto.randomBytes(3).toString("hex")}`);
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-l5s-root-test-")));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const run = (o) => { const out = [], err = []; const code = snapshotCommand({ cwd: f.repo, platform: "linux", out: (m) => out.push(m), err: (m) => err.push(m), acquireOwnership: () => ({ handle: "h", joined: false, reclaimed: null, release: () => ({ released: true }) }), ...o }, ["--commit", f.commit, "--json"]); return { code, out, err }; };
   const key = repoKey(keyPath(f.repo));

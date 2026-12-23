@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { spawnSync } from "./background-process.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 import { repoKey, keyPath, syncSnapshot, verifySnapshot } from "./snapshot.mjs";
 
 const named = (e) => e?.code === REAL_ROOT_ERROR_CODE && /RK_TEST_REAL_MANAGED_ROOT/.test(e.message);
@@ -211,7 +212,7 @@ test("5.25 the real roots are the host's fixed managed root (Mac, Dell), never a
 });
 
 const realRoot = process.platform === "darwin" ? "/Volumes/D/.rightkit-managed" : process.platform === "win32" ? "D:\\.rightkit-managed" : null;
-test("5.25 native (Mac, Dell): the actual real managed root's snapshots/ and build-ownership/ refuse every probe with RK_TEST_REAL_MANAGED_ROOT and their listings are unchanged", { skip: realRoot && fs.existsSync(realRoot) ? false : "the host has no real managed root (a Mac or Dell with the managed volume)" }, async (t) => {
+test("5.25 native (Mac, Dell): the actual real managed root's snapshots/ and build-ownership/ refuse every probe with RK_TEST_REAL_MANAGED_ROOT and their listings are unchanged", { skip: needsRealHost("probes writes under the real managed root, which only the guard under test stops") || (realRoot && fs.existsSync(realRoot) ? false : "the host has no real managed root (a Mac or Dell with the managed volume)") }, async (t) => {
   const probe = `rk-guard-probe-${process.pid}-${Date.now()}`;
   const subs = ["snapshots", "build-ownership"].map((n) => path.join(realRoot, n)).filter((d) => fs.existsSync(d));
   const before = subs.map((d) => [d, listing(d)]);

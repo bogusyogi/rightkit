@@ -12,6 +12,7 @@ import { PER_FILE, generateSteps, holdToReads, lockRootsOf, plan, scanCommand, t
 import { TSC_PROJECT, runScans } from "../deterministic-scans.mjs";
 import { codeClosure } from "../code-closure.mjs";
 import { loadTomlParse } from "../toml-parser.mjs";
+import { needsRealHost, realHost } from "../test-support/real-host.mjs";
 
 // bogusyogi/orthic#36 (reviewer's conditions, comment 7644173975): a Class A check may say it reads less than the
 // repository only where that is shown, held on every run, and keyed on the checker's code and the tools.
@@ -970,7 +971,10 @@ test("cargoLayoutWord: a narrowed row carries its workspace's word; a row that r
 });
 
 // cargo is run where the step list of a Cargo workspace is made, and by the test of cargo itself.
-const haveCargo = (() => { try { execFileSync("cargo", ["--version"], { cwd: ROOT, stdio: "ignore" }); return true; } catch { return false; } })();
+// The real cargo runs on hosted CI, or locally only with the real-host switch: not even its version is asked otherwise.
+const mayRunCargo = process.env.CI === "true" || realHost;
+const haveCargo = mayRunCargo && (() => { try { execFileSync("cargo", ["--version"], { cwd: ROOT, stdio: "ignore" }); return true; } catch { return false; } })();
+const NO_CARGO = mayRunCargo ? "cargo is not on this machine" : needsRealHost("runs the real cargo");
 
 function cargoRepo(t) {
   const dir = temp(t, "rk-reads-cargo-");
@@ -988,7 +992,7 @@ function cargoRepo(t) {
   return { dir, write, git, commit, keys };
 }
 
-test("a change inside a crate runs that crate's listing again; a new, lost or renamed file and a manifest run every listing; another change runs none", { skip: haveCargo ? false : "cargo is not on this machine: the step list of a Cargo workspace cannot be made" }, (t) => {
+test("a change inside a crate runs that crate's listing again; a new, lost or renamed file and a manifest run every listing; another change runs none", { skip: haveCargo ? false : `${NO_CARGO}: the step list of a Cargo workspace cannot be made` }, (t) => {
   const { dir, write, git, commit, keys } = cargoRepo(t);
   let before = keys(commit("one"));
   const rows = ["cargo-package-list:a", "cargo-package-list:b"];
@@ -1040,7 +1044,7 @@ test("a change inside a crate runs that crate's listing again; a new, lost or re
   }
 });
 
-test("a link in a crate, and a workspace that cannot be read, put the listing back on the whole repository with no word", { skip: process.platform === "win32" ? "makes a link" : haveCargo ? false : "cargo is not on this machine" }, (t) => {
+test("a link in a crate, and a workspace that cannot be read, put the listing back on the whole repository with no word", { skip: process.platform === "win32" ? "makes a link" : haveCargo ? false : NO_CARGO }, (t) => {
   const { dir, write, commit, keys } = cargoRepo(t);
   commit("one");
   const row = (id) => generateSteps(dir, { host: "linux", runner: "right-release" }).list.checks.find((c) => c.id === id);
@@ -1054,7 +1058,7 @@ test("a link in a crate, and a workspace that cannot be read, put the listing ba
   assert.equal(keys(sha).size > 0, true);
 });
 
-test("cargo itself: a listing is the same in a tree that holds only what its row reads and the names of the other files, and fails without the names", { skip: haveCargo ? false : "cargo is not on this machine" }, (t) => {
+test("cargo itself: a listing is the same in a tree that holds only what its row reads and the names of the other files, and fails without the names", { skip: haveCargo ? false : NO_CARGO }, (t) => {
   const full = temp(t, "rk-reads-cargo-full-");
   const write = writer(full);
   const { "Cargo.lock": _lock, ...files } = MINI; // cargo writes the lockfile below
