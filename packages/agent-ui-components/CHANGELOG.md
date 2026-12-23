@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- New: `hooks/useTemplatePicker` (prompt-template picker state, filtering, grouping, dismissal and group editing).
 - New entry points: `components/app/composerBarHelpers`, `components/app/composerIsland/format`, `hooks/app/useAppAdminActions`, `hooks/app/useAppEffects`, `hooks/useComposerCompletions`.
 - `useAppEffects` loads tasks when the engine becomes healthy, owns Escape through `useEscapeOwner` at the lowest priority, takes an optional `permissions` store, and no longer requires `loadPluginMarketplace` or `clearQueuedMessages`.
 - `useComposerCompletions` keeps the active option until the trigger changes.

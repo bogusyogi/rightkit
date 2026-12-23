@@ -96,6 +96,10 @@
       "types": "./dist/hooks/useComposerCompletions.d.ts",
       "import": "./dist/hooks/useComposerCompletions.js"
     },
+    "./hooks/useTemplatePicker": {
+      "types": "./dist/hooks/useTemplatePicker.d.ts",
+      "import": "./dist/hooks/useTemplatePicker.js"
+    },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"
