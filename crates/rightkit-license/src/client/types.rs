@@ -443,3 +443,84 @@ pub(crate) fn valid_host(host: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts_must_be_bare_dns_names() {
+        for good in ["heardright.app", "coderight.cc", "a-b.example.co"] {
+            assert!(valid_host(good), "{good}");
+        }
+        for bad in [
+            "",
+            "localhost",
+            "https://x.app",
+            "x.app:443",
+            "x.app/path",
+            "user@x.app",
+            ".x.app",
+            "x.app.",
+            "x..app",
+            "X.app",
+            "x app.com",
+            "-x.app",
+        ] {
+            assert!(!valid_host(bad), "{bad}");
+        }
+    }
+
+    fn memory_store() -> Store {
+        use rightkit_credentials::{Config, Namespace, UnavailableBackend};
+        Store::open(
+            Config::new(Namespace::new("suite-config-test").unwrap())
+                .backend(std::sync::Arc::new(UnavailableBackend("test"))),
+        )
+    }
+
+    #[test]
+    fn client_suite_config_builds_without_literals() {
+        for app in crate::suite_api::registered_apps() {
+            let built = LicenseClientConfig::suite(app, "1.2.3", memory_store(), "/tmp/lic");
+            match crate::suite_api::app_license_host(app) {
+                Ok(host) => {
+                    let config = built.unwrap_or_else(|e| panic!("{app}: {e:?}"));
+                    assert_eq!(config.app, *app);
+                    assert_eq!(config.host, host);
+                    assert_eq!(config.public_key, crate::suite_api::LICENSE_PUBLIC_KEY);
+                    assert_eq!(config.app_version, "1.2.3");
+                    assert_eq!(config.origin(), format!("https://{host}"));
+                }
+                // No host declared: refused, never a borrowed host.
+                Err(_) => assert!(
+                    matches!(built, Err(LicenseError::Unconfigured)),
+                    "{app} must not get a guessed host"
+                ),
+            }
+        }
+        for bad in ["nosuchapp", "ember", "Mail", "a/b", ""] {
+            assert!(
+                matches!(
+                    LicenseClientConfig::suite(bad, "1", memory_store(), "/tmp/lic"),
+                    Err(LicenseError::Unconfigured)
+                ),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn app_keys_are_plain() {
+        assert!(valid_app("heardright") && valid_app("post-right_2"));
+        assert!(!valid_app("") && !valid_app("Heard") && !valid_app("a/b") && !valid_app("a b"));
+    }
+
+    #[test]
+    fn a_secret_string_never_prints() {
+        let secret = SecretString::new("SENTINEL_KEY_VALUE");
+        assert!(!format!("{secret:?}").contains("SENTINEL"));
+        assert_eq!(secret.expose(), "SENTINEL_KEY_VALUE");
+        assert!(SecretString::new("  \n").is_blank());
+    }
+}

@@ -41,6 +41,8 @@ mod runtime;
 mod semantic_job;
 mod store_host;
 mod sync;
+#[cfg(test)]
+mod test_support;
 mod translate;
 mod wal_checkpoint;
 mod webimg;
@@ -218,5 +220,31 @@ pub fn write_perf_diag(message: &str) {
     ) {
         let prefix = host::host().identity.log_prefix;
         eprintln!("[{prefix}] diagnostics log not written: {e}");
+    }
+}
+
+#[cfg(test)]
+mod startup_diag_tests {
+    // The line carries no `account=` or `label=` key: redacting one reads the token salt from
+    // the OS credential store, which a test must not touch.
+
+    #[test]
+    fn startup_log_lines_are_scrubbed_at_the_sink() {
+        crate::test_support::install_host();
+        let folder = crate::db::data_dir();
+        assert!(folder.starts_with(std::env::temp_dir()), "{folder:?}");
+
+        super::write_startup_diag(
+            "STARTUP_SCRUB_PROBE failed at C:\\Users\\jane\\x for jane.doe@example.com",
+        );
+
+        let text = std::fs::read_to_string(folder.join("startup.log")).unwrap();
+        let line = text
+            .lines()
+            .rev()
+            .find(|l| l.contains("STARTUP_SCRUB_PROBE"))
+            .expect("the line was written");
+        assert!(!line.contains("jane.doe@example.com"), "{line}");
+        assert!(!line.contains("Users\\jane"), "{line}");
     }
 }

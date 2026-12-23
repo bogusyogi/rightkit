@@ -266,3 +266,36 @@ pub(super) fn normalize_instagram_cookies(input: &str) -> Result<String, String>
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod netscape_tests {
+    use super::*;
+
+    const HEADER: &str = "# Netscape HTTP Cookie File\n";
+
+    #[test]
+    fn instagram_cookies_are_read_once_per_name_and_other_hosts_are_ignored() {
+        let text = format!(
+            "{HEADER}.instagram.com\tTRUE\t/\tTRUE\t1893456000\tcsrftoken\tabc\n\
+             .instagram.com\tTRUE\t/\tTRUE\t1893456000\tCSRFTOKEN\tdup\n\
+             .example.com\tTRUE\t/\tTRUE\t0\tother\tzzz\n"
+        );
+        assert_eq!(
+            cookie_pairs_from_netscape(&text),
+            vec!["csrftoken=abc".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_http_only_prefix_is_read_not_dropped() {
+        let text =
+            format!("{HEADER}#HttpOnly_.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tsecret\n");
+        assert!(has_instagram_session_cookie(&text));
+    }
+
+    #[test]
+    fn a_malformed_file_yields_no_cookies() {
+        assert!(cookie_pairs_from_netscape("instagram.com\tTRUE\tnot-enough-fields\n").is_empty());
+        assert!(!has_instagram_session_cookie("not a cookie file"));
+    }
+}

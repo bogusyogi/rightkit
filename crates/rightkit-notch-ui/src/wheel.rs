@@ -308,3 +308,28 @@ pub fn circle(cx: f32, cy: f32, radius: f32) -> Vec<(f32, f32)> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FOUR: Geometry = Geometry {
+        count: 4,
+        reach: 0.0,
+    };
+
+    #[test]
+    fn the_first_segment_is_centred_at_the_top() {
+        assert_eq!(FOUR.segment(0.0, -FOUR.ring()), Some(0));
+        assert_eq!(FOUR.segment(FOUR.ring(), 0.0), Some(1));
+        assert_eq!(FOUR.segment(0.0, 0.0), None);
+        assert!(FOUR.is_centre(0.0, 0.0));
+        assert_eq!(FOUR.segment(0.0, -FOUR.outer() - 1.0), None);
+    }
+
+    #[test]
+    fn a_petal_is_gone_once_drawn_in() {
+        assert!(petal(DRAWN_IN, FOUR, CENTRE).is_none());
+        assert!(petal(0.0, FOUR, CENTRE).is_some());
+    }
+}

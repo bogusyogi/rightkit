@@ -17,7 +17,7 @@ public final class RightKitShortcuts {
         fetching = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let found = RightKitShortcuts.list()
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.fetching = false

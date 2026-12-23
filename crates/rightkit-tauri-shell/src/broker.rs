@@ -86,7 +86,10 @@ fn text_form(path: &str) -> String {
         {
             text = format!(r"\\{}", &rest[4..]);
         // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
-        } else if path.starts_with(r"\\?\") && rest.as_bytes().get(1) == Some(&b':') {
+        // A letter before the colon: `\\?\::{GUID}` names a shell place, not a drive.
+        } else if path.starts_with(r"\\?\")
+            && matches!(rest.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+        {
             text = rest.to_string();
         }
     }
@@ -239,7 +242,7 @@ impl PathBroker {
 
     /// Looking at `\\server\share` on Windows contacts the server and can send it the login, so a
     /// renderer's network path must match by text something already granted or written.
-    fn refuse_unopened_network(&self, path: &str) -> Result<(), ShellError> {
+    pub(crate) fn refuse_unopened_network(&self, path: &str) -> Result<(), ShellError> {
         let wanted = text_form(path);
         if !is_network(&wanted) {
             return Ok(());
@@ -674,6 +677,7 @@ mod network_path_tests {
             r"\\?\UNC\server\share\a.md",
             r"\\.\pipe\x",
             "//?/C:/../UNC/server/share/a.md",
+            r"\\?\::{208D2C60-3AEA-1069-A2D7-08002B30309D}\\\evil\share",
         ] {
             // A disk look would answer with a not-found or I/O error instead.
             for result in [

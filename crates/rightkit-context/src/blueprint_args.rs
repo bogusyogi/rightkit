@@ -172,3 +172,51 @@ pub fn saved_progress(error: &str) -> u64 {
         })
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn repo_flag_is_taken_from_anywhere_except_as_a_federate_repo() {
+        let (repo, rest) = split_repo_flag(&words("search x --repo /a")).unwrap();
+        assert_eq!(repo, Some(PathBuf::from("/a")));
+        assert_eq!(rest, words("search x"));
+        let (repo, rest) = split_repo_flag(&words("federate --repo /a")).unwrap();
+        assert_eq!(repo, None);
+        assert_eq!(rest, words("federate --repo /a"));
+        assert!(split_repo_flag(&words("--repo /a")).is_err());
+    }
+
+    #[test]
+    fn inline_value_flags_are_split_and_checked() {
+        assert_eq!(
+            normalize_blueprint_flags(words("status --deadline-ms=5")).unwrap(),
+            words("status --deadline-ms 5")
+        );
+        assert!(normalize_blueprint_flags(words("status --max-bytes 0")).is_err());
+        assert!(normalize_blueprint_flags(words("status --max-bytes")).is_err());
+    }
+
+    #[test]
+    fn read_deadline_is_never_below_the_resident_default() {
+        assert_eq!(
+            blueprint_read_deadline(&words("status")),
+            BLUEPRINT_DEADLINE
+        );
+        assert_eq!(
+            blueprint_read_deadline(&words("grep x")),
+            Duration::from_secs(12)
+        );
+    }
+
+    #[test]
+    fn saved_progress_needs_a_deadline_refusal() {
+        assert_eq!(saved_progress("deadline_exceeded {\"progressSaved\":7}"), 7);
+        assert_eq!(saved_progress("other {\"progressSaved\":7}"), 0);
+    }
+}

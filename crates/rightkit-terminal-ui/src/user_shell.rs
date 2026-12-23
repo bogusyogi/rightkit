@@ -368,3 +368,15 @@ pub fn frame_with_pending_context(prompt: &str) -> String {
     }
     format!("{}\n\n{prompt}", blocks.join("\n\n"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_distinguishes_bang_and_double_bang() {
+        assert!(parse("!ls").is_some_and(|s| !s.exclude_from_context));
+        assert!(parse("!!ls").is_some_and(|s| s.exclude_from_context));
+        assert!(parse("!").is_none());
+    }
+}

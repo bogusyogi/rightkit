@@ -704,9 +704,8 @@ impl JobTable {
 /// uncapped count, a total order that pages without gaps or duplicates (including the
 /// `COALESCE(send_at, created_ms)` order), and cursors bound to the query that issued them.
 /// Databases live in a temporary directory.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_table_query_tests {
-    #![cfg(feature = "store")]
     use crate::rusqlite::{params, Connection};
     use crate::{
         ExtColumn, JobCursor, JobOrder, JobQuery, JobResult, JobTable, StatusModel, StoreConfig,

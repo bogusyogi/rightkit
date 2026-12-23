@@ -71,3 +71,68 @@ fn host_name() -> String {
                 .to_string()
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_host::install_test_host;
+
+    #[test]
+    fn first_load_is_off_and_persists_a_stable_identity() {
+        install_test_host();
+        let dir = tempfile::tempdir().unwrap();
+        let first = SyncSettings::load(dir.path());
+        assert!(!first.enabled, "sync is off until the user turns it on");
+        assert!(!first.device_id.is_empty() && !first.device_name.is_empty());
+        let again = SyncSettings::load(dir.path());
+        assert_eq!(again.device_id, first.device_id);
+        assert_eq!(again.device_name, first.device_name);
+    }
+
+    #[test]
+    fn saved_toggle_survives_a_reload() {
+        install_test_host();
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = SyncSettings::load(dir.path());
+        settings.enabled = true;
+        settings.save(dir.path());
+        assert!(SyncSettings::load(dir.path()).enabled);
+        assert!(dir.path().join(settings_file_name()).is_file());
+    }
+
+    #[test]
+    fn a_save_replaces_the_file_whole() {
+        install_test_host();
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = SyncSettings::load(dir.path());
+        settings.device_name = "first".into();
+        settings.save(dir.path());
+        settings.device_name = "second".into();
+        settings.save(dir.path());
+        let text = std::fs::read_to_string(dir.path().join(settings_file_name())).unwrap();
+        assert!(text.contains("second") && !text.contains("first"));
+        assert_eq!(SyncSettings::load(dir.path()).device_name, "second");
+    }
+
+    #[test]
+    fn unreadable_settings_fall_back_to_off_with_a_new_identity() {
+        install_test_host();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(settings_file_name()), b"{not json").unwrap();
+        let settings = SyncSettings::load(dir.path());
+        assert!(!settings.enabled);
+        assert!(!settings.device_id.is_empty());
+    }
+
+    #[test]
+    fn wire_names_are_camel_case() {
+        let json = serde_json::to_value(SyncSettings {
+            enabled: true,
+            device_id: "d".into(),
+            device_name: "n".into(),
+        })
+        .unwrap();
+        assert_eq!(json["deviceId"], "d");
+        assert_eq!(json["deviceName"], "n");
+    }
+}

@@ -42,3 +42,6 @@ rightkit-color = { version = "0.1.0", path = "../rightkit-color", optional = tru
 
 # rightkit-typeset's citationberg 0.7.0 pins quick-xml 0.38.4 (RUSTSEC-2026-0194, RUSTSEC-2026-0195); a [patch] does not reach
 # dependents, so every workspace that links rightkit-typeset carries the same vendored fix (vendor/citationberg/VENDORED.md).
+
+[dev-dependencies]
+tempfile = "3"

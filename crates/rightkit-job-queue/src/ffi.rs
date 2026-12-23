@@ -1030,9 +1030,8 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ffi"))]
 mod ffi_abi_tests {
-    #![cfg(feature = "ffi")]
     // C ABI coverage (`ffi` feature): drives the `extern "C"` entry points the way a Swift host
     // would, against the real scriptable `engine_fixture` child and a real `rightkit-daemon` host.
     // The ABI keeps process-global state (factory, registered snapshot, handle table), so every case

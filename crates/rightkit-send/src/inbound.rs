@@ -232,4 +232,14 @@ mod tests {
         assert!(receipts.read("b1", "../a1").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn an_unstarted_session_has_the_start_wait() {
+        let mut map = sessions();
+        assert!(expire(&mut map, Duration::from_secs(60), Duration::ZERO).is_empty());
+        assert_eq!(
+            expire(&mut map, Duration::ZERO, Duration::from_secs(60)),
+            vec![("batch".to_string(), "t".to_string(), false)]
+        );
+    }
 }

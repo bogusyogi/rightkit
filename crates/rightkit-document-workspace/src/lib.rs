@@ -32,6 +32,7 @@ pub mod image_system_windows;
 pub mod inline_assets;
 pub mod legacy_import;
 pub mod library;
+mod links;
 pub mod markdown_index;
 pub mod markdown_resources;
 mod path_text;

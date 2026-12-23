@@ -48,3 +48,6 @@ pub(crate) fn allowlist() -> Allowlist {
     names.push(SHUTDOWN);
     Allowlist::new().allow(crate::host::host().services.shell_label, names)
 }
+
+#[cfg(test)]
+mod policy_tests;

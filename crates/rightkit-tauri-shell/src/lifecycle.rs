@@ -818,6 +818,23 @@ mod lifecycle_host_tests {
     use tauri::plugin::Plugin;
 
     #[test]
+    fn lifecycle_only_defaults_show_on_ready_and_cache_repair_off_unless_the_host_turns_them_on() {
+        // show on ready: (module in set, lifecycle_only, explicit)
+        assert!(!show_on_ready_installed(false, true, None));
+        assert!(!show_on_ready_installed(false, true, Some(false)));
+        assert!(show_on_ready_installed(false, true, Some(true)));
+        // Not lifecycle_only: the module alone decides, an explicit call does not resurrect it.
+        assert!(show_on_ready_installed(true, false, None));
+        assert!(!show_on_ready_installed(false, false, Some(true)));
+        // cache repair: (explicit, lifecycle_only)
+        assert!(!repair_cache_enabled(None, true));
+        assert!(repair_cache_enabled(Some(true), true));
+        assert!(!repair_cache_enabled(Some(false), true));
+        assert!(repair_cache_enabled(None, false));
+        assert!(!repair_cache_enabled(Some(false), false));
+    }
+
+    #[test]
     fn hide_to_background_goes_accessory_on_hide_and_regular_on_reveal() {
         assert_eq!(
             activation_for(true, Visibility::Hidden, false),

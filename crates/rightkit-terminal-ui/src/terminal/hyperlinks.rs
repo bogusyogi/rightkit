@@ -659,3 +659,193 @@ pub(crate) fn mark_buffer_hyperlinks(
         logical_row += rendered_height;
     }
 }
+
+#[cfg(test)]
+mod regression_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_web_destinations_receive_osc8() {
+        fn linked(destination: &str, text: &str) -> String {
+            let line = HyperlinkLine {
+                source: None,
+                line: Line::from(text.to_string()),
+                hyperlinks: vec![TerminalHyperlink::web(
+                    /*columns*/ 0..text.len(),
+                    destination.to_string(),
+                )],
+            };
+            decorate_spans(&line)
+                .iter()
+                .map(|span| span.content.to_string())
+                .collect()
+        }
+        assert!(linked("https://example.com/a", "a").contains("\x1b]8;;"));
+        assert_eq!(linked("mailto:a@example.com", "a"), "a");
+        assert_eq!(
+            linked("https://example.com/\u{7}safe", "a"),
+            "\x1b]8;;https://example.com/safe\x07a\x1b]8;;\x07"
+        );
+        assert!(linked("https://example.com/a", "visible").ends_with("visible\x1b]8;;\x07"));
+    }
+
+    #[test]
+    fn discovers_punctuated_web_url_columns() {
+        assert_eq!(
+            web_links_in_text("See (https://example.com/a)."),
+            vec![TerminalHyperlink::web(
+                /*columns*/ 5..26,
+                "https://example.com/a".to_string(),
+            )]
+        );
+    }
+
+    #[test]
+    fn hyperlink_columns_follow_a_long_prefix_without_wrapping() {
+        let prefix = "a".repeat(65_536);
+        let destination = "https://example.com/long-prefix";
+        let text = format!("{prefix} {destination}");
+
+        assert_eq!(
+            HyperlinkLine::new(Line::from(text.clone())).width(),
+            text.len()
+        );
+        assert_eq!(
+            web_links_in_text(&text),
+            vec![TerminalHyperlink::web(
+                /*columns*/ 65_537..65_537 + destination.len(),
+                destination.to_string(),
+            )]
+        );
+    }
+
+    #[test]
+    fn preserves_balanced_parentheses_in_bare_web_urls() {
+        let destination = "https://en.wikipedia.org/wiki/Function_(mathematics)";
+        assert_eq!(
+            web_links_in_text(&format!("See ({destination}).")),
+            vec![TerminalHyperlink::web(
+                /*columns*/ 5..5 + usize::from(destination.cell_width()),
+                destination.to_string(),
+            )]
+        );
+    }
+
+    #[test]
+    fn decorates_a_contiguous_web_link_with_one_osc8_pair() {
+        let destination = "https://example.com/a/very/long/path";
+        let line = HyperlinkLine {
+            source: None,
+            line: Line::from(destination),
+            hyperlinks: vec![TerminalHyperlink::web(
+                /*columns*/ 0..usize::from(destination.cell_width()),
+                destination.to_string(),
+            )],
+        };
+
+        assert_eq!(
+            decorate_spans(&line),
+            vec![Span::from(format!(
+                "\x1b]8;;{destination}\x07{destination}\x1b]8;;\x07"
+            ))]
+        );
+        assert_eq!(
+            decorate_spans(&HyperlinkLine::new(Line::from("not linked"))),
+            vec![Span::from("not linked")]
+        );
+    }
+
+    #[test]
+    fn wrapping_maps_repeated_link_labels_by_source_position() {
+        let mut source = HyperlinkLine::new(Line::from("here here"));
+        source.hyperlinks.push(TerminalHyperlink::web(
+            /*columns*/ 5..9,
+            "https://example.com".to_string(),
+        ));
+
+        let wrapped = remap_wrapped_line(&source, vec![Line::from("here here")]);
+
+        assert_eq!(
+            wrapped[0].hyperlinks,
+            vec![TerminalHyperlink::web(
+                /*columns*/ 5..9,
+                "https://example.com".to_string(),
+            )]
+        );
+    }
+
+    #[test]
+    fn wrapping_maps_multiple_links_across_indented_unicode_lines() {
+        let text = "alpha 😀here middle there end";
+        let first_start = text.find("here").expect("first link");
+        let second_start = text.find("there").expect("second link");
+        let first_column = usize::from(text[..first_start].cell_width());
+        let second_column = usize::from(text[..second_start].cell_width());
+        let mut source = HyperlinkLine::new(Line::from(text));
+        source.hyperlinks.push(TerminalHyperlink::web(
+            first_column..first_column + usize::from("here".cell_width()),
+            "https://example.com/first".to_string(),
+        ));
+        source.hyperlinks.push(TerminalHyperlink::web(
+            second_column..second_column + usize::from("there".cell_width()),
+            "https://example.com/second".to_string(),
+        ));
+
+        let wrapped = remap_wrapped_line(
+            &source,
+            vec![
+                Line::from("  alpha 😀here"),
+                Line::from("    middle there end"),
+            ],
+        );
+
+        assert_eq!(
+            wrapped,
+            vec![
+                HyperlinkLine {
+                    source: None,
+                    line: Line::from("  alpha 😀here"),
+                    hyperlinks: vec![TerminalHyperlink::web(
+                        /*columns*/ 10..14,
+                        "https://example.com/first".to_string(),
+                    )],
+                },
+                HyperlinkLine {
+                    source: None,
+                    line: Line::from("    middle there end"),
+                    hyperlinks: vec![TerminalHyperlink::web(
+                        /*columns*/ 11..16,
+                        "https://example.com/second".to_string(),
+                    )],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn trusted_file_destination_receives_osc8_without_enabling_plain_file_links() {
+        let temp_dir = tempfile::tempdir().expect("temp directory");
+        let file_url = Url::from_file_path(temp_dir.path().join("viewer.html"))
+            .expect("test path should convert to file URL");
+        let mut link = TerminalHyperlink::web(
+            /*columns*/ 0..4,
+            "https://codex.invalid/viewer".to_string(),
+        );
+        link.retarget_to_trusted_file(&file_url);
+        let line = HyperlinkLine {
+            source: None,
+            line: Line::from("view"),
+            hyperlinks: vec![link],
+        };
+
+        assert_eq!(
+            decorate_spans(&line),
+            vec![Span::from(format!(
+                "\x1b]8;;{file_url}\x07view\x1b]8;;\x07"
+            ))]
+        );
+    }
+}

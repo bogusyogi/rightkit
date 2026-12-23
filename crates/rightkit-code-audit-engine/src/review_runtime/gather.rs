@@ -187,3 +187,26 @@ impl Controller<'_> {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gathering_cannot_supply_findings_or_unbounded_requests() {
+        assert!(validated_requests(json!({"contextRequests":[],"noAdditionalContextReason":"Mandatory excerpts already cover this narrow lane."})).is_ok());
+        assert!(validated_requests(json!({"contextRequests":[]})).is_err());
+        assert!(validated_requests(
+            json!({"contextRequests":[],"noAdditionalContextReason":" ","findings":[]})
+        )
+        .is_err());
+        let request = json!({"tool":"audit.read_file","arguments":{"path":"src/lib.rs","startLine":1,"endLine":4}});
+        assert!(
+            validated_requests(json!({"contextRequests":vec![request.clone(); MAX_REQUESTS]}))
+                .is_ok()
+        );
+        assert!(
+            validated_requests(json!({"contextRequests":vec![request; MAX_REQUESTS + 1]})).is_err()
+        );
+    }
+}

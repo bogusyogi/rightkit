@@ -144,3 +144,6 @@ pub fn gate_workspace_stdio_servers(
     }
     (approved_names, pending)
 }
+
+#[cfg(test)]
+mod trust_gate_tests;

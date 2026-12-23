@@ -161,7 +161,7 @@ where Attributes.ContentState: Sendable {
     }
 
     public func attach(to adapter: any AgentActivityEventAdapter) {
-        installAnswerHandler { [weak adapter] threadId, requestId, choice, isPermission in
+        installAnswerHandler { @MainActor [weak adapter] threadId, requestId, choice, isPermission in
             await adapter?.answer(
                 threadId: threadId,
                 requestId: requestId,

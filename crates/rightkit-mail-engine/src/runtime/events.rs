@@ -72,3 +72,43 @@ impl EventSink for EventHub<RuntimeEvent> {
         self.publish(event);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_daemon::subscription::Received;
+
+    #[test]
+    fn a_subscriber_gets_a_snapshot_then_events_in_order() {
+        let hub = event_hub();
+        let rx = hub.subscribe();
+        let sent = [
+            RuntimeEvent::ApprovalCreated {
+                approval_id: "x".into(),
+            },
+            RuntimeEvent::LockChanged { locked: true },
+        ];
+        for event in sent.clone() {
+            hub.emit(event);
+        }
+        let mut got = Vec::new();
+        while let Ok(Received::Event(event)) = rx.try_recv() {
+            got.push(event);
+        }
+        let mut expected = vec![RuntimeEvent::ThreadsInvalidated];
+        expected.extend(sent);
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn a_runtime_event_serializes_with_its_kind_tag_and_fields() {
+        let e = RuntimeEvent::ServiceDegraded {
+            service: "sync",
+            error: "rate limited".into(),
+        };
+        let s = serde_json::to_string(&e).unwrap();
+        assert!(s.contains("\"kind\":\"service_degraded\""), "{s}");
+        assert!(s.contains("\"service\":\"sync\""), "{s}");
+        assert!(s.contains("\"error\":\"rate limited\""), "{s}");
+    }
+}

@@ -92,11 +92,33 @@ export function publishedVersions(...feeds) {
  * Returns [{ kind, dir, crate, version, was, files }].
  */
 /** A file's text with its test-only code taken out (owner ruling, 2026-12-23: a change that is only test code needs no version).
- * Rust: a block that begins with `#[cfg(test)]` and then `mod <name> {` at one indentation (any depth: private code inside a platform
+ * Rust (`#[cfg(test)]` below also means `#[cfg(all(test, ...))]`, see testAttribute): a block that begins with `#[cfg(test)]` and then `mod <name> {` at one indentation (any depth: private code inside a platform
  * module), up to the first line that is exactly that indentation plus `}` (the code is rustfmt-ed, so that line closes the module; a
  * raw string with such a line ends the block early and the rest counts as product), and the two lines `#[cfg(test)]` + `mod <name>;`
  * at one indentation. Cargo.toml: the
  * `[dev-dependencies]` table. Nothing else: a `#[cfg(test)]` fn, use or const is product code. A block with no closing line stays. */
+/** Is the line an attribute that compiles its item only for tests? `#[cfg(test)]`, or `#[cfg(all(...))]` with `test` as a direct member:
+ * every member of all() must hold, so the item never reaches a product build. `any(test, ...)` and `not(test)` do reach one and are no
+ * test attributes, nor is `test` nested deeper (`all(unix, any(test, x))`). Returns the indentation, or null. */
+export function testAttribute(line) {
+  const m = /^( *)#\[cfg\((.*)\)\]$/.exec(line ?? "");
+  if (!m) return null;
+  const cfg = m[2].trim();
+  if (cfg === "test") return m[1];
+  const all = /^all\s*\((.*)\)$/.exec(cfg);
+  if (!all) return null;
+  const members = []; let depth = 0; let cur = ""; let quote = false;
+  for (const ch of all[1]) {
+    if (ch === '"') quote = !quote;
+    if (!quote && ch === "(") depth += 1;
+    if (!quote && ch === ")") depth -= 1;
+    if (depth < 0) return null; // the all( closed early: `all(a) , b)` is not one all()
+    if (!quote && depth === 0 && ch === ",") { members.push(cur.trim()); cur = ""; } else cur += ch;
+  }
+  if (depth !== 0 || quote) return null;
+  members.push(cur.trim());
+  return members.includes("test") ? m[1] : null;
+}
 export function withoutTestCode(rel, text) {
   const lines = String(text ?? "").split("\n");
   const out = [];
@@ -113,7 +135,8 @@ export function withoutTestCode(rel, text) {
   for (let i = 0; i < lines.length; i++) {
     // The one empty line rustfmt keeps before such an item goes with it.
     const drop = (last) => { if (out.at(-1) === "") out.pop(); i = last; };
-    const attr = /^( *)#\[cfg\(test\)\]$/.exec(lines[i]);
+    const indent = testAttribute(lines[i]);
+    const attr = indent === null ? null : [lines[i], indent];
     const next = attr ? lines[i + 1] ?? "" : "";
     if (attr && next.startsWith(attr[1]) && /^mod [A-Za-z_][A-Za-z0-9_]*;$/.test(next.slice(attr[1].length))) { drop(i + 1); continue; }
     if (attr && next.startsWith(attr[1]) && /^mod [A-Za-z_][A-Za-z0-9_]* \{$/.test(next.slice(attr[1].length))) {
@@ -146,7 +169,7 @@ export function isTestModuleFile(rel, read) {
   if (!m) return false;
   return m.parents.some((parent) => {
     const lines = String(read(parent) ?? "").split("\n");
-    return lines.some((line, i) => line === `mod ${m.name};` && lines[i - 1] === "#[cfg(test)]");
+    return lines.some((line, i) => line === `mod ${m.name};` && testAttribute(lines[i - 1]) === "");
   });
 }
 /** A Rust file under the crate's own `tests/` folder: test code even when the package ships it. */

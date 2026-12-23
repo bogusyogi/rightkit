@@ -290,3 +290,244 @@ impl SyncRuntime {
         self.followup.swap(false, Ordering::SeqCst)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cloud_sync_schema::{record_type, TranscriptPayload};
+    use crate::test_bridge::FakeBridge;
+    use crate::test_host::install_test_host;
+    use crate::test_zone::TestZone;
+    use rightkit_sync::{read_tombstone, AlwaysAvailable, PassOutcome};
+
+    fn settings() -> SyncSettings {
+        SyncSettings {
+            enabled: true,
+            device_id: "mac1".into(),
+            device_name: "Studio".into(),
+        }
+    }
+
+    /// The transport of a zone that answers every call, as iCloud would.
+    fn zone_transport(zone: &TestZone) -> Transport {
+        Transport::new(
+            Arc::new(zone.clone()),
+            Arc::new(AlwaysAvailable),
+            Arc::new(|| {}),
+        )
+    }
+
+    fn phone_transcript(id: &str) -> RawRecord {
+        let payload = TranscriptPayload {
+            id: id.to_string(),
+            title: Some("From the phone".into()),
+            text: "spoken words".into(),
+            markdown: None,
+            timed_json: None,
+            source: "https://example.com".into(),
+            kind: Some("article".into()),
+            duration_s: None,
+            created_at_ms: 1_000,
+            updated_at_ms: 1_000,
+            origin_device_id: "phone".into(),
+            request_id: None,
+        };
+        let mut record = RawRecord::new(record_type::TRANSCRIPT, id);
+        payload.apply_to(&mut record);
+        record
+    }
+
+    #[test]
+    fn the_consent_gate_switches_the_inner_auth_off_without_touching_it() {
+        let gate = SwitchAuth::new(Arc::new(AlwaysAvailable));
+        assert!(gate.enabled());
+        assert_eq!(gate.availability(), Ok(()));
+        gate.set_enabled(false);
+        assert!(!gate.enabled());
+        assert_eq!(
+            gate.availability(),
+            Ok(()),
+            "availability is the inner auth's"
+        );
+        gate.set_enabled(true);
+        assert!(gate.enabled());
+    }
+
+    #[test]
+    fn an_unavailable_transport_fails_every_call_with_the_reason() {
+        let transport = Transport::unavailable("no CloudKit here");
+        let reason = SyncError::Unavailable("no CloudKit here".to_string());
+        assert_eq!(transport.auth.availability(), Err(reason.clone()));
+        assert_eq!(transport.backend.prepare(), Err(reason.clone()));
+        assert!(matches!(transport.backend.fetch_changes(None), Err(e) if e == reason));
+        assert!(matches!(transport.backend.fetch_record("x"), Err(e) if e == reason));
+        assert!(matches!(
+            transport.backend.save_records(&[], SavePolicy::Overwrite),
+            Err(e) if e == reason
+        ));
+    }
+
+    #[test]
+    fn the_observer_forgets_published_ids_only_when_the_engine_forgets_the_zone() {
+        let view = Arc::new(PublishedView::default());
+        let observer = TracingObserver::tracking(view.clone());
+        for forgetting in [
+            "zone_recreated",
+            "account_switched",
+            "consent_granted",
+            "ledger_recovered",
+        ] {
+            view.replace(["a".to_string()]);
+            observer.event(forgetting, "");
+            assert!(!view.contains("a"), "{forgetting} must clear the view");
+        }
+        view.replace(["a".to_string()]);
+        observer.event("pass_started", "");
+        assert!(view.contains("a"), "other events leave it alone");
+        TracingObserver::plain().event("zone_recreated", "no view bound");
+    }
+
+    #[test]
+    fn a_pass_publishes_mac_history_announces_the_device_and_imports_the_phones_transcripts() {
+        let dir = tempfile::tempdir().unwrap();
+        install_test_host();
+        let zone = TestZone::default();
+        zone.seed(phone_transcript("phone-1"));
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("r1", "mac words");
+        let transport = zone_transport(&zone);
+        let mut runtime =
+            SyncRuntime::new(dir.path(), bridge.clone(), &transport, &settings()).unwrap();
+
+        let report = runtime.run_pass();
+        assert_eq!(report.outcome, PassOutcome::Synced, "{report:?}");
+        assert!(zone.record("mac-r1").is_some(), "the Mac row is published");
+        assert!(
+            zone.record("device-mac1").is_some(),
+            "the device is announced"
+        );
+        let imported = bridge.imported();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].item_id, "phone-1");
+        assert_eq!(imported[0].text, "spoken words");
+        assert!(runtime.ledger().remote_versions.contains_key("mac-r1"));
+    }
+
+    #[test]
+    fn a_row_deleted_on_the_mac_becomes_a_tombstone_in_the_zone() {
+        let dir = tempfile::tempdir().unwrap();
+        install_test_host();
+        let zone = TestZone::default();
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("r1", "mac words");
+        let transport = zone_transport(&zone);
+        let mut runtime =
+            SyncRuntime::new(dir.path(), bridge.clone(), &transport, &settings()).unwrap();
+        assert_eq!(runtime.run_pass().outcome, PassOutcome::Synced);
+
+        bridge.remove_row("r1");
+        let report = runtime.run_pass();
+        assert_eq!(report.outcome, PassOutcome::Synced, "{report:?}");
+        let record = zone.record("mac-r1").expect("tombstone record");
+        assert_eq!(
+            read_tombstone(&record).map(|(id, _)| id),
+            Some("mac-r1".to_string())
+        );
+    }
+
+    #[test]
+    fn a_published_row_is_not_rewritten_on_the_next_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        install_test_host();
+        let zone = TestZone::default();
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("r1", "mac words");
+        let transport = zone_transport(&zone);
+        let mut runtime = SyncRuntime::new(dir.path(), bridge, &transport, &settings()).unwrap();
+        assert_eq!(runtime.run_pass().outcome, PassOutcome::Synced);
+        // A rewrite can keep the same fields and still change the zone's version tag, so both
+        // are compared: an identical rewrite must fail this test.
+        let stored = |zone: &TestZone| {
+            zone.record("mac-r1")
+                .map(|r| (r.fields.clone(), r.change_tag.clone()))
+        };
+        let after_first = stored(&zone);
+        assert!(after_first.is_some(), "the row was published");
+        assert_eq!(runtime.run_pass().outcome, PassOutcome::Synced);
+        assert_eq!(stored(&zone), after_first);
+    }
+
+    #[test]
+    fn a_switched_off_consent_gate_stops_the_pass_and_the_zone_gets_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        install_test_host();
+        let zone = TestZone::default();
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("r1", "mac words");
+        let transport = zone_transport(&zone);
+        transport.auth.set_enabled(false);
+        let mut runtime = SyncRuntime::new(dir.path(), bridge, &transport, &settings()).unwrap();
+        let report = runtime.run_pass();
+        assert_eq!(report.outcome, PassOutcome::Disabled);
+        assert_eq!(zone.record_count(), 0);
+    }
+
+    #[test]
+    fn a_failed_history_read_fails_the_pass_and_infers_no_deletions() {
+        let dir = tempfile::tempdir().unwrap();
+        install_test_host();
+        let zone = TestZone::default();
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("r1", "mac words");
+        let transport = zone_transport(&zone);
+        let mut runtime =
+            SyncRuntime::new(dir.path(), bridge.clone(), &transport, &settings()).unwrap();
+        assert_eq!(runtime.run_pass().outcome, PassOutcome::Synced);
+
+        bridge.fail_history_with("db busy");
+        let report = runtime.run_pass();
+        assert!(!matches!(report.outcome, PassOutcome::Synced), "{report:?}");
+        let record = zone.record("mac-r1").expect("record still there");
+        assert!(
+            read_tombstone(&record).is_none(),
+            "a short history read must not delete anything"
+        );
+    }
+
+    #[test]
+    fn the_engine_ledger_survives_a_relaunch() {
+        let dir = tempfile::tempdir().unwrap();
+        install_test_host();
+        let zone = TestZone::default();
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("r1", "mac words");
+        let transport = zone_transport(&zone);
+        {
+            let mut runtime =
+                SyncRuntime::new(dir.path(), bridge.clone(), &transport, &settings()).unwrap();
+            assert_eq!(runtime.run_pass().outcome, PassOutcome::Synced);
+        }
+        assert!(dir.path().join(ENGINE_LEDGER_FILE_NAME).is_file());
+        let relaunched = SyncRuntime::new(dir.path(), bridge, &transport, &settings()).unwrap();
+        assert!(relaunched.ledger().remote_versions.contains_key("mac-r1"));
+    }
+
+    fn quiet_runtime(dir: &Path) -> Result<SyncRuntime, String> {
+        install_test_host();
+        let transport = zone_transport(&TestZone::default());
+        SyncRuntime::new(
+            dir,
+            Arc::new(FakeBridge::default()),
+            &transport,
+            &settings(),
+        )
+    }
+
+    #[test]
+    fn answering_with_nothing_pending_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = quiet_runtime(dir.path()).unwrap();
+        assert!(runtime.consent_request().is_none());
+        assert!(runtime.grant_consent("B", ConsentChoice::Merge).is_err());
+    }
+}
