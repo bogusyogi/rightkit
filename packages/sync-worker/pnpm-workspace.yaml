@@ -1,8 +1,7 @@
 overrides:
   # GHSA-37g9-w4hg-h9qr (ws >=8.0.0 <8.23.0), reached through wrangler.
   ws: ^8.23.0
-
-# Neither package needs its install script here: both ship their program in a per-platform package.
+# Neither needs its install script here; pnpm refuses an install that leaves the choice open. The gate row says the same with --ignore-scripts.
 allowBuilds:
   esbuild: false
   workerd: false
