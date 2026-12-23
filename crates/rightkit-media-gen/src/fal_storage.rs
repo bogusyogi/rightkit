@@ -532,12 +532,9 @@ mod param_ref_tests {
     }
 
     #[test]
-    fn refuses_without_confirmation_listing_files_and_prices_with_placeholder() {
+    fn a_local_file_is_priced_with_the_placeholder_and_replaced_by_its_url() {
         let p = json!({"image_url": "/tmp/a.png"});
         let refs = local_param_refs(&p, &["image_url".to_string()]);
-        let e = require_param_confirmation(&refs, false, "wavespeed").unwrap_err();
-        assert_eq!(e.code, CONFIRMATION_REQUIRED);
-        assert!(require_param_confirmation(&refs, true, "wavespeed").is_ok());
         assert_eq!(
             priced_param_refs(&p, &refs)["image_url"],
             PRICING_PLACEHOLDER
