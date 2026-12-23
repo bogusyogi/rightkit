@@ -32,6 +32,22 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 `synthetic` makes the logins of import, speed and memory journeys at run time and writes them as a Chrome password export. Remove that file in a defer: it holds the made-up passwords in plain text.
 
+## Running journeys
+
+`journeys` (command `cmd/qa-journeys`) runs the Go journeys that an app lists in `journeys.toml`. It compiles nothing. An entry names its test next to its other keys:
+
+```toml
+[[journey]]
+id = "J-001"
+title = "..."
+platforms = ["macos", "windows"]
+go = { output = "qa-go/journeys-go", dir = "qa-e2e/go", test = "TestJ001" }
+```
+
+`output` is `<gate workspace>/<stored program>` without `.exe`, `dir` is the package's folder. `qa-journeys check` reads the file and finds each test in its folder. `qa-journeys run --commit SHA --stored FILE --out NEWDIR` takes the reply of `gate stored --json`, checks each program against the gate's digest for that commit, and runs the journeys one after another without a time limit. It writes one log per journey and `result.json` (`rightkit.journeys.go/1`). Set the app's own journey switch in the environment.
+
+Only a journey whose test passed, with no part skipped, is `passed`. Without `--id` every journey of the platform that is not `state = "declared"` is chosen, and one that names no Go test is `missing`. An unknown id, another commit or a changed program is refused before anything starts. `release_critical` is not read: QA informs the owner and never blocks a release (`docs/design/SUITE-QA-ARCHITECTURE.md`). The result is not the receipt of the Rust `rightkit-qa` runner, and `right-release qa` does not accept it.
+
 ## Journeys that write
 
 An app's own journeys build on the session with `appdriver` (attributes, windows, waits), `liveapp`, `eventlog` (reads only what this run appended to the app's log), `capturejourney`, `desktopcapture`, `pageaudit`, `overlayqa`, `proof` and `signing`. None of them records, types into another app or writes the clipboard.
