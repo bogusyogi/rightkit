@@ -23,10 +23,20 @@ use crate::api::{lock_recover, now_iso, touch_session, DaemonState, LiveSession}
 
 /// A rewind (or redo) command for the engine task (which owns the engine transcript).
 pub(crate) struct RewindRequest {
-    target: Option<RewindTarget>,
+    change: Change,
+    /// Gets `None` when nothing was changed.
     resp: tokio::sync::oneshot::Sender<Option<String>>,
-    /// Redo: the messages to put back (the command then removes nothing).
-    restore: Option<Vec<TranscriptMessage>>,
+}
+
+enum Change {
+    /// Drop the last user message.
+    LastUser,
+    ToPoint(RewindTarget),
+    /// Put back what an undo removed, if both histories are as it left them.
+    Redo {
+        live: Arc<LiveSession>,
+        stash: RedoStash,
+    },
 }
 
 /// Rewind to a point: the prompt as [`select_point`] gave it, and what the cut needs to
@@ -68,44 +78,23 @@ impl RewindRequest {
     /// Legacy `POST /sessions/{id}/rewind`: drop the last user message.
     pub(crate) fn last_user(resp: tokio::sync::oneshot::Sender<Option<String>>) -> Self {
         Self {
-            target: None,
+            change: Change::LastUser,
             resp,
-            restore: None,
-        }
-    }
-
-    fn to_point(target: RewindTarget, resp: tokio::sync::oneshot::Sender<Option<String>>) -> Self {
-        Self {
-            target: Some(target),
-            resp,
-            restore: None,
-        }
-    }
-
-    fn redo(
-        messages: Vec<TranscriptMessage>,
-        resp: tokio::sync::oneshot::Sender<Option<String>>,
-    ) -> Self {
-        Self {
-            target: None,
-            resp,
-            restore: Some(messages),
         }
     }
 
     /// Run on the engine task: truncate (or restore) the engine transcript and answer.
     pub(crate) fn apply(self, engine: &mut rightkit_agent_engine_core::SessionEngine) {
-        if let Some(messages) = self.restore {
-            engine.restore_messages(messages);
-            let _ = self.resp.send(Some(String::new()));
-            return;
-        }
-        let removed = match self.target {
-            None => engine.trim_before_last_user(),
+        let changed = match self.change {
+            Change::LastUser => engine.trim_before_last_user(),
             // A prompt the engine has not begun is in the history and not yet in its
-            // transcript, so the count would name an older one.
-            Some(target) if target.live.prompt_waiting() => None,
-            Some(target) => {
+            // transcript, so the count would name an older one, or a redo would land after it.
+            Change::ToPoint(RewindTarget { live, .. }) | Change::Redo { live, .. }
+                if live.prompt_waiting() =>
+            {
+                None
+            }
+            Change::ToPoint(target) => {
                 let tails = cut_both(
                     &mut lock_recover(&target.live.transcript, "session.transcript"),
                     &target.point,
@@ -121,8 +110,12 @@ impl RewindRequest {
                     target.point.text
                 })
             }
+            Change::Redo { live, stash } => stash.restore(
+                &mut lock_recover(&live.transcript, "session.transcript"),
+                |messages| engine.restore_messages(messages),
+            ),
         };
-        let _ = self.resp.send(removed);
+        let _ = self.resp.send(changed);
     }
 }
 
@@ -137,6 +130,23 @@ struct RedoStash {
     /// valid while it is unchanged, i.e. while no new turn has run.
     live_len_after: usize,
     text: String,
+}
+
+impl RedoStash {
+    /// Put the removed messages back in `history` and the engine, or change neither: only a
+    /// history as the undo left it takes them.
+    fn restore(
+        self,
+        history: &mut Vec<TranscriptMessage>,
+        restore_engine: impl FnOnce(Vec<TranscriptMessage>),
+    ) -> Option<String> {
+        if history.len() != self.live_len_after {
+            return None;
+        }
+        restore_engine(self.engine_tail);
+        history.extend(self.live_tail);
+        Some(self.text)
+    }
 }
 
 fn redo_stashes() -> &'static std::sync::Mutex<HashMap<String, RedoStash>> {
@@ -241,11 +251,14 @@ fn rewindable(message: &TranscriptMessage) -> Option<(&str, String, &str)> {
     (!text.is_empty()).then_some((id.as_str(), text, created_at.as_str()))
 }
 
-/// Changes whenever a prompt is added to or removed from the history.
+/// Changes whenever a turn is added to or removed from the history, also one the picker does not
+/// offer (a relayed message): a rewind would remove it too.
 fn history_revision(messages: &[TranscriptMessage]) -> String {
     let mut rows = String::new();
-    for (id, _, created_at) in messages.iter().filter_map(rewindable) {
-        rows.push_str(&format!("{id}\0{created_at}\n"));
+    for message in messages {
+        if let TranscriptMessage::User { id, created_at, .. } = message {
+            rows.push_str(&format!("{id}\0{created_at}\n"));
+        }
     }
     rightkit_fs::digest::sha256_bytes(rows.as_bytes())
 }
@@ -455,8 +468,21 @@ pub(crate) async fn rewind_points(
     Ok(points)
 }
 
-/// Restore the session to just before `point` (see the module docs).
+/// Restore the session to just before `point` (see the module docs). It runs on a task of its
+/// own, so a client that goes away cannot leave the cut without its marker and redo stash.
 pub(crate) async fn rewind_to_message(
+    state: &DaemonState,
+    session_id: &str,
+    point: &RewindPoint,
+    mode: RewindMode,
+) -> Result<RewindReport, String> {
+    let (state, session_id, point) = (state.clone(), session_id.to_string(), point.clone());
+    tokio::spawn(async move { rewind_now(&state, &session_id, &point, mode).await })
+        .await
+        .map_err(|error| format!("rewind task failed: {error}"))?
+}
+
+async fn rewind_now(
     state: &DaemonState,
     session_id: &str,
     point: &RewindPoint,
@@ -499,7 +525,10 @@ pub(crate) async fn rewind_to_message(
             removed: removed_tx,
         };
         live.rewind_tx
-            .send(RewindRequest::to_point(target, resp_tx))
+            .send(RewindRequest {
+                change: Change::ToPoint(target),
+                resp: resp_tx,
+            })
             .await
             .map_err(|_| "The session engine is not accepting rewinds.".to_string())?;
         let (Some(_), Ok(removed)) = (resp_rx.await.unwrap_or(None), removed_rx.await) else {
@@ -643,10 +672,18 @@ impl RedoRefusal {
 /// Re-apply the most recent undo: the removed messages go back into the engine
 /// and the shared transcript, and the files return to the state the undo
 /// replaced (see `HistoryStore::redo_since`). Refused once a new turn has run.
+/// Runs on a task of its own, as [`rewind_to_message`] does.
 pub(crate) async fn redo_last_undo(
     state: &DaemonState,
     session_id: &str,
 ) -> Result<RewindReport, RedoRefusal> {
+    let (state, session_id) = (state.clone(), session_id.to_string());
+    tokio::spawn(async move { redo_now(&state, &session_id).await })
+        .await
+        .map_err(|error| RedoRefusal::Unavailable(format!("redo task failed: {error}")))?
+}
+
+async fn redo_now(state: &DaemonState, session_id: &str) -> Result<RewindReport, RedoRefusal> {
     ensure_live(state, session_id).await;
     let live = state
         .get_session(session_id)
@@ -665,8 +702,31 @@ pub(crate) async fn redo_last_undo(
         };
         stash
     };
-    let live_len = lock_recover(&live.transcript, "session.transcript").len();
-    if live_len != stash.live_len_after {
+    let text = stash.text.clone();
+    let conversation = !stash.engine_tail.is_empty();
+    let restored = if conversation {
+        let (resp_tx, resp_rx) = tokio::sync::oneshot::channel::<Option<String>>();
+        let request = RewindRequest {
+            change: Change::Redo {
+                live: live.clone(),
+                stash,
+            },
+            resp: resp_tx,
+        };
+        live.rewind_tx.send(request).await.map_err(|_| {
+            RedoRefusal::Unavailable("The session engine is not accepting redo.".into())
+        })?;
+        resp_rx
+            .await
+            .map_err(|_| RedoRefusal::Unavailable("The session engine did not answer.".into()))?
+    } else {
+        // An undo of files alone needs no engine, but a turn since then voids it as well.
+        stash.restore(
+            &mut lock_recover(&live.transcript, "session.transcript"),
+            |_| (),
+        )
+    };
+    if restored.is_none() {
         // The stash is spent: a later turn made the undone state unreachable.
         let workspace_root = live.workspace_root.clone();
         let session = session_id.to_string();
@@ -683,23 +743,10 @@ pub(crate) async fn redo_last_undo(
     }
     touch_session(&live);
     let mut report = RewindReport {
-        text: stash.text.clone(),
+        text: text.clone(),
+        conversation_rewound: conversation,
         ..RewindReport::default()
     };
-    if !stash.engine_tail.is_empty() {
-        let (resp_tx, resp_rx) = tokio::sync::oneshot::channel::<Option<String>>();
-        live.rewind_tx
-            .send(RewindRequest::redo(stash.engine_tail, resp_tx))
-            .await
-            .map_err(|_| {
-                RedoRefusal::Unavailable("The session engine is not accepting redo.".into())
-            })?;
-        resp_rx
-            .await
-            .map_err(|_| RedoRefusal::Unavailable("The session engine did not answer.".into()))?;
-        lock_recover(&live.transcript, "session.transcript").extend(stash.live_tail);
-        report.conversation_rewound = true;
-    }
     let workspace_root = live.workspace_root.clone();
     let session = session_id.to_string();
     let redone = tokio::task::spawn_blocking(move || {
@@ -714,7 +761,7 @@ pub(crate) async fn redo_last_undo(
     .map_err(|error| RedoRefusal::Unavailable(format!("file redo task failed: {error}")))?;
     report.files_restored = redone.restored;
     report.file_conflicts = redone.failed;
-    let preview: String = stash.text.chars().take(80).collect();
+    let preview: String = text.chars().take(80).collect();
     live.conduit
         .emit(|seq| ProtocolEvent::HumanSteeringInjected {
             session_id: session_id.to_string(),
@@ -849,5 +896,40 @@ mod selection_tests {
         assert_eq!(ids(&removed.engine), ["usr-1"]);
         assert_eq!(ids(&removed.live), ["user-1", "user-2"]);
         assert!(history.is_empty());
+    }
+
+    #[test]
+    fn a_relayed_message_makes_an_older_list_stale() {
+        let mut history = vec![prompt("user-1", "t1")];
+        let mut chosen = point(Some("user-1"), "t1");
+        chosen.history_revision = Some(history_revision(&history));
+        assert!(selected(&history, &chosen).is_some());
+        let mut relayed = prompt("relay-1", "t2");
+        if let TranscriptMessage::User { pinned, .. } = &mut relayed {
+            *pinned = true;
+        }
+        history.push(relayed);
+        assert_eq!(selected(&history, &chosen), None);
+    }
+
+    #[test]
+    fn a_redo_after_another_prompt_changes_neither_transcript() {
+        let stash = || RedoStash {
+            engine_tail: vec![prompt("usr-2", "t")],
+            live_tail: vec![prompt("user-2", "t2")],
+            live_len_after: 1,
+            text: "again".to_string(),
+        };
+        let mut history = vec![prompt("user-1", "t1"), prompt("user-3", "t3")];
+        let refused = stash().restore(&mut history, |_| panic!("the engine was changed"));
+        assert_eq!(refused, None);
+        assert_eq!(ids(&history), ["user-1", "user-3"]);
+
+        history.truncate(1);
+        let mut engine = Vec::new();
+        let restored = stash().restore(&mut history, |messages| engine = messages);
+        assert_eq!(restored.as_deref(), Some("again"));
+        assert_eq!(ids(&engine), ["usr-2"]);
+        assert_eq!(ids(&history), ["user-1", "user-2"]);
     }
 }
