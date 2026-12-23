@@ -315,12 +315,13 @@ func changedPackageDirs(paths []string) []string {
 	return slices.Compact(found)
 }
 
-func apiSources(repoPath, head string, paths []string, maxAPIBytes int) ([]APISource, error) {
+// root is the folder that holds packages/ and crates/: "rightkit/" in a workspace, "" in the rightkit repository.
+func apiSources(repoPath, head, root string, paths []string, maxAPIBytes int) ([]APISource, error) {
 	sources := []APISource{}
 	total := 0
 	for _, dir := range changedPackageDirs(paths) {
 		for _, name := range []string{"README.md", "API.md", "api.md", "ARCHITECTURE.md"} {
-			relPath := "rightkit/" + dir + "/" + name
+			relPath := root + dir + "/" + name
 			text, found, err := readAt(repoPath, head, relPath)
 			if err != nil {
 				return nil, err
@@ -438,7 +439,8 @@ func buildPacket(repoPath, base, head string, bounded LimitSet) (Packet, error) 
 
 	catalogContent := stringify(catalog, "")
 	catalogBytes := redact.Text(string(catalogContent))
-	api, err := apiSources(repoPath, headCommit, changedFiles, bounded.MaxAPIBytes)
+	root := strings.TrimSuffix(catalogPath, "packages/release/rightkit-ownership.json")
+	api, err := apiSources(repoPath, headCommit, root, changedFiles, bounded.MaxAPIBytes)
 	if err != nil {
 		return none, err
 	}

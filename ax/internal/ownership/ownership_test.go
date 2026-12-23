@@ -253,6 +253,19 @@ func TestMatchesNodeBytes(t *testing.T) {
 	}
 }
 
+// The rightkit repository holds packages/ at its root; a workspace holds it under rightkit/.
+func TestAPIDocsAreReadFromTheRepositoryRootToo(t *testing.T) {
+	requireGit(t)
+	repo := filepath.Join("..", "..", "..")
+	sources, err := apiSources(repo, "HEAD", "", []string{"packages/terminal-ui/package.json"}, Limits.MaxAPIBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) == 0 || sources[0].Path != "packages/terminal-ui/README.md" {
+		t.Fatalf("no API doc of the changed package: %+v", sources)
+	}
+}
+
 // The repository's own catalog at HEAD must fit a packet. Before, the path named the workspace
 // layout (not found at the root of rightkit) and the cap was 96 KiB (the catalog is 343 KB).
 func TestPacketBuildsAgainstTheRepositoryCatalog(t *testing.T) {

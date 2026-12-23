@@ -34,8 +34,6 @@ fn credential_store(service: &str) -> Result<Store, String> {
     ))
 }
 
-/// Build the client over `<app local data>/license`, creating the directory. The credential store
-/// is never prompted for.
 /// Creates the licence directory owner-only. An existing directory is hardened to owner-only too
 /// (`rightkit_fs::private::ensure_private_dir` re-applies the mode to the leaf and refuses a symlink).
 fn ensure_license_dir(license_dir: &Path) -> Result<(), String> {
@@ -43,6 +41,8 @@ fn ensure_license_dir(license_dir: &Path) -> Result<(), String> {
         .map_err(|error| format!("could not create the licence directory: {error}"))
 }
 
+/// Build the client over `<app local data>/license`, creating the directory. The credential store
+/// is never prompted for.
 pub fn build_license_client(
     app: &AppHandle<Wry>,
     spec: &LicenseClientSpec,
