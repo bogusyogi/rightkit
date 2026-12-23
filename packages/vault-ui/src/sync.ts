@@ -3,7 +3,7 @@
  * the typed client, the one severity used for a sync status, and what the person may do now. Nothing here holds a key:
  * the engine owns the device keys, the roster and every check.
  */
-import type { EngineCall } from "./engine.js";
+import { EngineError, type EngineCall } from "./engine.js";
 import type { PairingMessage, JoinBundle } from "./pairing.js";
 
 export type SyncCommand =
@@ -160,6 +160,18 @@ export function createSyncClient(call: EngineCall<SyncCommand>) {
     /** One pass now. Answers the status after it. A halted sync (rollback, fork, revoked) does not run. */
     now: () => call<SyncStatus>("vault.sync.now"),
     devices: async () => (await call<{ devices: SyncDevice[] }>("vault.sync.devices")).devices,
+    /**
+     * The devices, or `"off"` when this device has no sync server: a normal state, not a fault. Every other refusal,
+     * including `sync_off` for any other reason, is thrown.
+     */
+    devicesOrOff: async (): Promise<SyncDevice[] | "off"> => {
+      try {
+        return (await call<{ devices: SyncDevice[] }>("vault.sync.devices")).devices;
+      } catch (e) {
+        if (e instanceof EngineError && e.code === "sync_off" && (await call<SyncStatus>("vault.sync.status")).code === "not_configured") return "off";
+        throw e;
+      }
+    },
     /** Pairing, approver side. 1: the new device's request in, the offer to carry back out. */
     pairBegin: (request: PairingMessage) => call<{ session: string; offer: PairingMessage; expires_in: number; relay: false }>("vault.sync.pair_begin", { request }),
     /** 2: the new device's reveal in, the short code to show out. Both screens must show the same code. */
@@ -223,4 +235,28 @@ export function syncSeverity(status: SyncStatus | undefined): SyncSeverity {
 export function syncNowAllowed(status: SyncStatus, busy: boolean): boolean {
   if (busy || status.state === "off") return false;
   return !(status.state === "halted" && status.code !== "server_contradicts_roster");
+}
+
+export type SyncIssueId =
+  | "not_member" | "conflicts" | "delete_conflicts" | "deferred_exports" | "diverged_exports" | "rotation_owed" | "rejected_ops" | "refused";
+
+export interface SyncIssue {
+  id: SyncIssueId;
+  count: number;
+}
+
+/** What a status asks the person to look at, in the order to show it. Nothing while sync is off. */
+export function syncIssues(status: SyncStatus | undefined): SyncIssue[] {
+  if (!status || status.state === "off") return [];
+  const counted: [SyncIssueId, number][] = [
+    ["not_member", status.member === false ? 1 : 0],
+    ["conflicts", status.conflicts ?? 0],
+    ["delete_conflicts", status.delete_conflicts ?? 0],
+    ["deferred_exports", status.deferred_exports ?? 0],
+    ["diverged_exports", status.diverged_exports ?? 0],
+    ["rotation_owed", status.rotation_owed ?? 0],
+    ["rejected_ops", status.rejected_ops ?? 0],
+    ["refused", (status.refused_ops ?? 0) + (status.import_refused ?? 0)],
+  ];
+  return counted.filter(([, count]) => count).map(([id, count]) => ({ id, count }));
 }

@@ -8,6 +8,8 @@
 //! Everything the plugin does not support is either ignored where ignoring cannot weaken a check (extensions,
 //! PIN/UV auth parameters, which the plugin replaces with its own user-verification step) or refused (`up = false`).
 
+#![forbid(unsafe_code)]
+
 use super::cbor::{self, Value};
 
 /// Largest encoded request accepted, in bytes.

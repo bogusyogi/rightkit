@@ -17,31 +17,3 @@ pub mod ultra_model;
 pub mod whisper_model;
 
 pub use rightkit_dictation_telemetry::{app_paths, system_identity, telemetry};
-
-use std::sync::OnceLock;
-
-pub struct RetiredModelSettingsProvider {
-    pub selected_backend: fn() -> Option<String>,
-    pub finalize_retired_switch: fn() -> Result<(), String>,
-}
-
-static RETIRED_SETTINGS: OnceLock<RetiredModelSettingsProvider> = OnceLock::new();
-
-pub fn install_retired_settings_provider(provider: RetiredModelSettingsProvider) -> bool {
-    RETIRED_SETTINGS.set(provider).is_ok()
-}
-
-mod settings {
-    pub(crate) fn snapshot_asr_backend_raw() -> Option<String> {
-        super::RETIRED_SETTINGS
-            .get()
-            .and_then(|provider| (provider.selected_backend)())
-    }
-
-    pub(crate) fn finalize_retired_unified_switch() -> Result<(), String> {
-        super::RETIRED_SETTINGS
-            .get()
-            .ok_or_else(|| "retired model settings provider not installed".to_string())
-            .and_then(|provider| (provider.finalize_retired_switch)())
-    }
-}

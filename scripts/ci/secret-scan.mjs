@@ -4,7 +4,9 @@
 // key and token patterns in any text file, and files that must never ship (.env, *.pem, *.p8, *.p12, *.key,
 // target/, node_modules/). Usage:
 //   node scripts/ci/secret-scan.mjs --crates "<crate names>" --dirs "<package dirs>"
-// Exits 1 when any directory has a violation, 2 on a bad argument. It reads files only.
+// A reviewed file is admitted by a "fixture" record of its path and content sha256 in .rightkit/secret-scan-records.json,
+// so the record ends when the file changes; a file refused by name is never admitted.
+// Exits 1 when any directory has a violation or the records file is invalid, 2 on a bad argument. It reads files only.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,17 +29,26 @@ export function scanTargets(crates, dirs) {
   return [...new Set(targets)];
 }
 
+/** The violations of one scanned directory that no fixture record admits. */
+export async function unrecordedViolations(root, target, violations, records) {
+  const { FORBIDDEN_PACKAGE_PATH, matchesFixtureRecord } = await import("../../packages/release/secret-scan.mjs");
+  return violations.filter((file) => FORBIDDEN_PACKAGE_PATH.test(file) || !matchesFixtureRecord(records, `${target}/${file}`, fs.readFileSync(path.join(root, target, file))));
+}
+
 async function main() {
   let targets;
   try { targets = scanTargets(list("--crates"), list("--dirs")); } catch (error) { console.error(`secret-scan: ${error.message}`); process.exit(2); }
   const { scanCrateForSecrets } = await import("../../packages/release/publish-cargo.mjs");
-  const failures = [];
+  const { readSecretScanRecords } = await import("../../packages/release/secret-scan.mjs");
+  const { records = new Map(), problems = [] } = readSecretScanRecords(ROOT);
+  const failures = [...problems];
+  for (const problem of problems) console.log(`FAIL ${problem}`);
   let scanned = 0;
   for (const target of targets) {
     const dir = path.join(ROOT, target);
     if (!fs.existsSync(dir)) { failures.push(`${target}: directory not found`); console.log(`FAIL ${target}: directory not found`); continue; }
     scanned += 1;
-    const violations = scanCrateForSecrets(dir);
+    const violations = await unrecordedViolations(ROOT, target, scanCrateForSecrets(dir), records);
     console.log(`${violations.length ? "FAIL" : "ok  "} ${target}${violations.length ? `: ${violations.join(", ")}` : ""}`);
     if (violations.length) failures.push(`${target}: ${violations.join(", ")}`);
   }

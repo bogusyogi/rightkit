@@ -130,6 +130,35 @@ pub enum NormalizedEventKind {
         action: String,
         details: Value,
     },
+    /// The vendor withdrew an approval request. Close its card and never answer it; an id the
+    /// host does not know is ignored.
+    ApprovalWithdrawn {
+        request_id: String,
+    },
+    /// A piece of the model's thinking, live.
+    ThinkingDelta {
+        text: String,
+    },
+    /// A finished block of thinking.
+    ThinkingCompleted {
+        text: String,
+    },
+    /// Tool arguments as they arrive. The first one of a call names it (`call_id`,
+    /// `tool_name`, empty `partial_json`); the rest match it by `index`.
+    ToolArgumentsDelta {
+        index: Option<u64>,
+        call_id: Option<String>,
+        tool_name: Option<String>,
+        partial_json: String,
+    },
+    /// A reply failed (`error` of a main-thread assistant message).
+    AssistantError {
+        error: crate::event::AssistantError,
+    },
+    /// A retry, a lost transcript write, a model refusal or a progress report (Claude only).
+    Notice {
+        notice: crate::event::SessionNotice,
+    },
     TurnCompleted,
     /// Terminal turn plus provider-reported token split. Kept in the
     /// normalized event so long-lived CLI sessions retain cache hit/write
@@ -139,10 +168,16 @@ pub enum NormalizedEventKind {
         completion_tokens: u32,
         cache_read_tokens: u32,
         cache_creation_tokens: u32,
+        /// `structured_output` (Claude only; every other driver sets `None`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        structured_output: Option<Value>,
     },
     TurnInterrupted,
     TurnFailed {
         message: String,
+        /// The stated reason (Claude only; every other driver sets `None`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<crate::event::TurnFailureReason>,
     },
     GatewayReady,
     /// Vendor rate-limit telemetry (Claude `rate_limit_event`). `account` is
@@ -158,6 +193,10 @@ pub enum NormalizedEventKind {
         utilization: Option<f64>,
         overage_status: Option<String>,
         error_code: Option<String>,
+        /// The whole report, set when the vendor sent overage, threshold, scope or credit
+        /// fields.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        details: Option<Box<crate::event::RateLimitInfo>>,
     },
     /// Per-turn cost and per-model usage from the vendor `result` summary,
     /// attributed to `account` when the caller knows it.

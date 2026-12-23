@@ -8,15 +8,21 @@
 //! path registers the hook: the foreground and background shells,
 //! `NativeCommandSandboxAdapter`, `process_launch::LocalProcessLaunchAdapter`
 //! (MCP servers, vendor drivers, operator terminals, worktree tooling); a host that starts its
-//! own children (a driver host's direct vendor launch) calls these functions itself. The Linux PTY
-//! transport (`managed_pty_linux`) and the streamed PTY backend do not anchor their child, so a
-//! PTY child is not tied to the host by this module.
+//! own children (a driver host's direct vendor launch) calls these functions itself. No managed PTY
+//! backend uses the anchor thread: each ties the PTY child's whole session with
+//! `rightkit_child_process::tie_session_to_parent` (see `managed_pty`).
 //!
 //! The death signal reaches the direct child only, so every anchored spawn also
 //! calls [`tie_group_or_kill`], which ties the child's whole process group to
 //! the host; a child that cannot be tied is killed and the launch fails.
 //! macOS has no death signal and relies on that watchdog only. A grandchild that
-//! left the group with its own `setsid` is not covered.
+//! left the group with its own `setsid` is not covered. `process_launch` additionally ties the
+//! child's session, so jobs in their own process groups die with the host too.
+//!
+//! No operating system call used here guarantees the whole tree. Not covered: a process that
+//! left the session with `setsid`; a job outside the leader's group whose recorded relatives all
+//! exited within one watchdog scan; a host that dies between the spawn and the tie (Linux still
+//! kills the direct child); and a watchdog that is itself killed together with the host.
 
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;

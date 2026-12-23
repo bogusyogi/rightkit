@@ -1,6 +1,6 @@
 # @rightkit/qa-chrome
 
-Chrome for Testing resolver, launcher and graceful closer for repository QA harnesses. No runtime dependencies. Regular Google Chrome is never used as a fallback.
+Chrome for Testing resolver, launcher and graceful closer for repository QA harnesses. No runtime dependencies. Regular Google Chrome is never used as a fallback; a harness that needs an installed browser names it (see [Installed Edge or Chrome](#installed-edge-or-chrome)).
 
 | Item | Value |
 |---|---|
@@ -38,6 +38,20 @@ import { launchChromeForTesting } from "@rightkit/qa-chrome";
 const browser = await launchChromeForTesting({ args: ["--headless=new"] });
 // connect to browser.wsEndpoint
 await browser.close(); // CDP Browser.close, then SIGTERM (not on Windows), then SIGKILL; profile removed
+```
+
+## Installed Edge or Chrome
+
+A probe that must test the browser people actually have (for example what Windows UI Automation reads from it) passes that browser's `executablePath`. Resolution never finds an installed browser by itself, and a run made this way is not a Chrome for Testing result: the version is whatever the machine has, and the launcher's error messages still say Chrome for Testing.
+
+```js
+const browser = await launchChromeForTesting({
+  executablePath: installedBrowserPath, // msedge.exe or chrome.exe
+  headless: false,
+  windowsHide: false, // a visible window on Windows
+  userDataDir: scratchProfileDir, // yours to remove; never a person's own profile
+  args: ["--window-position=100,100", "--window-size=900,700"],
+});
 ```
 
 ## Known issues

@@ -113,13 +113,14 @@ struct StatusEntry {
 
 /// Parses NUL-separated `git status --porcelain=v1 -z` output, mirroring
 /// `parseStatus`: rejects malformed records and paths that escape the
-/// repository, skips nested git-repo directories and ignored overlay
-/// prefixes, and consumes the extra rename/copy source field.
+/// repository, skips nested git-repo directories, ignored overlay
+/// prefixes and files the analysis scope withholds, and consumes the extra rename/copy source field.
 fn parse_status(root: &Path, bytes: &[u8]) -> Result<Vec<StatusEntry>, &'static str> {
     let text = String::from_utf8_lossy(bytes);
     let fields: Vec<&str> = text.split('\0').collect();
     let mut entries = Vec::new();
     let mut index = 0usize;
+    let exclude = crate::analysis_scope::RepositoryExclude::load(root);
     while index < fields.len() {
         let field = fields[index];
         if field.is_empty() {
@@ -143,6 +144,7 @@ fn parse_status(root: &Path, bytes: &[u8]) -> Result<Vec<StatusEntry>, &'static 
         if IGNORED_OVERLAY_PREFIXES
             .iter()
             .any(|prefix| path.starts_with(prefix))
+            || exclude.withholds(&path)
         {
             index += 1;
             continue;

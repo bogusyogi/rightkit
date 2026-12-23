@@ -59,6 +59,20 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command 
     command
 }
 
+/// The async [`command_terminal`](crate::command_terminal): no Windows creation flag, and on Unix
+/// no descriptor above stderr.
+pub fn command_terminal(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    // windowless: not applied on purpose, this child writes to the caller's console
+    let command = tokio::process::Command::new(program);
+    #[cfg(unix)]
+    let command = {
+        let mut command = command;
+        crate::SanitizeDescriptors::sanitize_descriptors(&mut command, &[]);
+        command
+    };
+    command
+}
+
 /// Makes the command's child lead a new session (`setsid`) on Unix, so a later
 /// [`terminate_tree`] or session sweep finds it as the session leader without a hand-written
 /// `pre_exec`. A no-op on Windows (use [`OwnedCommand`](crate::OwnedCommand) for job containment).

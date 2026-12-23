@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-native-host"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Browser native-messaging host for the Right Suite password vault: bounded length-prefixed JSON on stdio, the calling extension checked against the host manifest's allowlist, and a small fixed method surface that decides every fill with the credential matcher."
@@ -19,9 +19,14 @@ path = "src/lib.rs"
 name = "rightkit-vault-native-host"
 path = "src/main.rs"
 
+[features]
+default = []
+# `commands`: `browser.*` as a command set for an app's engine.
+commands = ["rightkit-password-vault/engine"]
+
 [dependencies]
 rightkit-password-vault = { version = "0.3.1", path = "../rightkit-password-vault", default-features = false }
-rightkit-daemon = { version = "0.9.5", path = "../rightkit-daemon" }
+rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = "1.9"

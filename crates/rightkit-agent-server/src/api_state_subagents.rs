@@ -1,3 +1,22 @@
+/// The route named `provider_id`, else one whose model is `model`, with the id it is configured
+/// under: that id, not the caller's, is what its saved key and model prefix belong to.
+fn matched_provider_route<'a>(
+    config: &'a rightkit_agent_config::HostConfig,
+    provider_id: &str,
+    model: &str,
+) -> Option<(&'a str, &'a rightkit_agent_config::ProviderRouteConfig)> {
+    config
+        .provider_routes
+        .get_key_value(provider_id)
+        .or_else(|| {
+            config
+                .provider_routes
+                .iter()
+                .find(|(_, route)| route.model.trim().eq_ignore_ascii_case(model.trim()))
+        })
+        .map(|(id, route)| (id.as_str(), route))
+}
+
 /// Credentials resolve per route only: this route's env var, then this
 /// provider's stored key. Another route's (global) key is never reused.
 fn configured_provider_api_key(
@@ -524,7 +543,9 @@ fn fork_seed_from(
     // user turn gets the reminder it was sent with (the posture is the session's current one).
     // The session's posture is stated on the first turn (and again when it changes, which the
     // transcript does not record): the seed states it on the first user turn only.
-    let state_note = crate::api::session_state_text(parent);
+    // What the parent actually told first (with its git snapshot); the current posture only when it told none.
+    let state_note = crate::api::first_told_session_state(&parent.id)
+        .or_else(|| crate::api::session_state_text(parent));
     let mut first_user_turn = true;
     transcript[..cut]
         .iter()

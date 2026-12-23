@@ -181,7 +181,7 @@ impl TaskBoard {
                 self.task_source_seen = true;
                 let title = text(input, &["subject", "title", "content", "description"])
                     .unwrap_or_default();
-                let blocked_by = blocked_by(input).unwrap_or_default();
+                let blocked_by = id_list(input, "blockedBy").unwrap_or_default();
                 self.insert_task(id, title, TaskStatus::Pending, blocked_by);
                 self.creating.insert(id.to_string());
             }
@@ -190,12 +190,21 @@ impl TaskBoard {
                 let Some(target) = text(input, &["taskId", "id"]) else {
                     return;
                 };
-                let status = input
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .and_then(parse_status);
+                let word = input.get("status").and_then(Value::as_str);
+                // Claude deletes a task through its status; it is gone, not still pending.
+                if word == Some("deleted") {
+                    self.delete_task(&target);
+                    return;
+                }
+                let status = word.and_then(parse_status);
                 let title = text(input, &["subject", "title"]);
-                let blockers = blocked_by(input);
+                let blockers = id_list(input, "blockedBy");
+                let added = id_list(input, "addBlockedBy").unwrap_or_default();
+                for blocked in id_list(input, "addBlocks").unwrap_or_default() {
+                    if let Some(task) = self.tasks.get_mut(&blocked) {
+                        add_blocker(task, &target);
+                    }
+                }
                 if let Some(task) = self.tasks.get_mut(&target) {
                     if let Some(status) = status {
                         task.status = status;
@@ -205,6 +214,9 @@ impl TaskBoard {
                     }
                     if let Some(blockers) = blockers {
                         task.blocked_by = blockers;
+                    }
+                    for blocker in &added {
+                        add_blocker(task, blocker);
                     }
                 }
             }
@@ -217,6 +229,18 @@ impl TaskBoard {
                 self.replace_list(&steps);
             }
             _ => {}
+        }
+    }
+
+    /// Remove a task, and its id from every other task's blockers.
+    fn delete_task(&mut self, id: &str) {
+        if self.tasks.remove(id).is_none() {
+            return;
+        }
+        self.order.retain(|slot| slot != id);
+        self.creating.remove(id);
+        for task in self.tasks.values_mut() {
+            task.blocked_by.retain(|blocker| blocker != id);
         }
     }
 
@@ -326,21 +350,24 @@ fn text(input: &Value, keys: &[&str]) -> Option<String> {
     })
 }
 
-/// `blockedBy` as task ids; numbers are read as their decimal text. `None` when absent.
-fn blocked_by(input: &Value) -> Option<Vec<String>> {
-    input
-        .get("blockedBy")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| match item {
-                    Value::String(id) => Some(id.clone()),
-                    Value::Number(id) => Some(id.to_string()),
-                    _ => None,
-                })
-                .collect()
-        })
+fn add_blocker(task: &mut Task, blocker: &str) {
+    if !task.blocked_by.iter().any(|known| known == blocker) {
+        task.blocked_by.push(blocker.to_string());
+    }
+}
+
+/// The task ids under `key`; numbers are read as their decimal text. `None` when absent.
+fn id_list(input: &Value, key: &str) -> Option<Vec<String>> {
+    input.get(key).and_then(Value::as_array).map(|items| {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Value::String(id) => Some(id.clone()),
+                Value::Number(id) => Some(id.to_string()),
+                _ => None,
+            })
+            .collect()
+    })
 }
 
 /// A status word the vendors use. `None` for a word this crate does not know.

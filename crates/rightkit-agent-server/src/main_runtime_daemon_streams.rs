@@ -353,6 +353,10 @@ fn terminal_sse_exit_code(line: &str) -> Option<i32> {
                 || content.starts_with("Plan rejected")
                 || content.starts_with("PartiallyComplete (")
                 || content.starts_with("Rejected (")
+                || content.starts_with("Run not finished: ")
+                || content.starts_with("Run partly finished: ")
+                || content.starts_with("Run paused: ")
+                || content.starts_with("Run needs ")
             {
                 Some(1)
             } else {

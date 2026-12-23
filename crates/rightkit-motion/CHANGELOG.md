@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Additive (feature `encode`): `EncodeOverrides { vp9_crf, audio_codec }` with `render_with_overrides` and `render_with_fallback_overrides`, so a `RenderJob` render can set the VP9 CRF and use Opus audio (bogusyogi/rightkit#803). `RenderJob`, `render` and `render_with_fallback` and their defaults are unchanged.
+
 ## 0.4.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.4.0 requires 0.4.9. The 0.4.0 manifest on crates.io stays as published; this version carries the new requirements.

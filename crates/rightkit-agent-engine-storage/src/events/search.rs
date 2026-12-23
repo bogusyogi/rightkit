@@ -1,5 +1,7 @@
 use crate::error::Result;
 use crate::Storage;
+use rightkit_db::rusqlite::{self, types::Value};
+use rightkit_search::{Compiled, Param};
 
 /// One session that matched a full-text search, with a highlighted snippet.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,24 +19,30 @@ impl Storage {
     /// user input can't trip FTS syntax errors. An empty/term-less query returns
     /// no matches.
     pub fn search_sessions(&self, query: &str, limit: usize) -> Result<Vec<SessionMatch>> {
-        let Some(match_expr) = fts_match_expr(query) else {
+        let Some(compiled) = compile_query(query) else {
             return Ok(Vec::new());
         };
-        // rightkit-search owns the match expression and the snippet expression
-        // (MATCH_START/MATCH_END markers). Its compiled WHERE is an `IN (SELECT
-        // rowid ...)` subquery, which cannot feed `snippet()` or `rank`; see
-        // docs/rightkit-exceptions/outside-M-rows.md E-3.
-        let sql = format!(
-            "SELECT events_fts.session_id, COALESCE(s.title, ''), {snippet} \
-             FROM {table} \
-             LEFT JOIN sessions s ON s.id = {table}.session_id \
-             WHERE {table} MATCH ?1 \
-             ORDER BY rank",
-            snippet = rightkit_search::snippet::fts_snippet_expr(FTS_TABLE, 12),
-            table = FTS_TABLE,
-        );
+        // rightkit-search owns the match expression, the ranked statement and the
+        // snippet expression (MATCH_START/MATCH_END markers).
+        let snippet = rightkit_search::snippet::fts_snippet_expr(FTS_TABLE, 12);
+        let Some(sql) = compiled.ranked_join_select(
+            &format!("{FTS_TABLE}.session_id, COALESCE(s.title, ''), {snippet}"),
+            FTS_TABLE,
+            &format!("LEFT JOIN sessions s ON s.id = {FTS_TABLE}.session_id"),
+        ) else {
+            return Ok(Vec::new());
+        };
+        // Binding order: the outer MATCH, then the compiled predicate's own params.
+        let params = compiled
+            .fts_match
+            .iter()
+            .map(|expr| Value::Text(expr.clone()))
+            .chain(compiled.params.iter().map(|param| match param {
+                Param::Text(text) => Value::Text(text.clone()),
+                Param::Int(int) => Value::Integer(*int),
+            }));
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map((&match_expr,), |row| {
+        let rows = stmt.query_map(rusqlite::params_from_iter(params), |row| {
             Ok(SessionMatch {
                 session_id: row.get(0)?,
                 title: row.get(1)?,
@@ -88,14 +96,17 @@ impl Storage {
 const FTS_TABLE: &str = "events_fts";
 
 /// Turn arbitrary user text into a safe FTS5 query: each whitespace-separated word
-/// becomes a quoted prefix term, ANDed. `rightkit-search` compiles the expression;
-/// `None` when no term has an alphanumeric character (matches nothing).
-fn fts_match_expr(query: &str) -> Option<String> {
+/// becomes a quoted prefix term, ANDed. `rightkit-search` compiles the query;
+/// `None` when it cannot be compiled. A query with no alphanumeric term compiles
+/// without a MATCH expression, so there is nothing to rank.
+///
+/// The `+` on the rowid stops SQLite from driving the outer FTS scan through the
+/// compiled `IN (SELECT rowid ...)` predicate.
+fn compile_query(query: &str) -> Option<Compiled> {
     let mut terms = rightkit_search::Query::default();
     terms.text = query.split_whitespace().map(str::to_owned).collect();
-    let compiled = rightkit_search::Schema::new()
-        .fts(FTS_TABLE, "events.rowid")
+    rightkit_search::Schema::new()
+        .fts(FTS_TABLE, "+events_fts.rowid")
         .compile(&terms)
-        .ok()?;
-    compiled.fts_match.filter(|expr| !expr.is_empty())
+        .ok()
 }

@@ -1,9 +1,9 @@
 //! Layered merge logic for [`HostConfig`].
 
 use crate::types::{
-    BudgetConfig, FeatureConfig, HooksConfig, HostConfig, LoopDetectorSettings, MemoryConfig,
-    ModelConfig, OrchestrationConfig, PermissionsConfig, PromptConfig, RemoteConfig, SessionConfig,
-    ToolsConfig, TuiConfig, TurnConfig,
+    BudgetConfig, DaemonConfig, FeatureConfig, HooksConfig, HostConfig, LoopDetectorSettings,
+    MemoryConfig, ModelConfig, OrchestrationConfig, PermissionsConfig, PromptConfig, RemoteConfig,
+    SessionConfig, ToolsConfig, TuiConfig, TurnConfig,
 };
 use std::collections::HashMap;
 
@@ -68,6 +68,9 @@ pub fn merge(base: HostConfig, overlay: HostConfig) -> HostConfig {
         compaction: crate::types::CompactionConfig {
             builtin_summarizer_routes: base.compaction.builtin_summarizer_routes
                 || overlay.compaction.builtin_summarizer_routes,
+        },
+        daemon: DaemonConfig {
+            keep_resident: option_scalar(base.daemon.keep_resident, overlay.daemon.keep_resident),
         },
         turn: TurnConfig {
             max_wall_clock_minutes: option_scalar(
@@ -449,4 +452,20 @@ pub fn merge_with_report(
 
     let merged = merge(base, overlay);
     (merged, report)
+}
+
+#[cfg(test)]
+mod daemon_tests {
+    use super::{merge, HostConfig};
+
+    #[test]
+    fn keep_resident_survives_a_save_and_a_merge_and_defaults_to_unset() {
+        let mut saved = HostConfig::default();
+        assert!(!toml::to_string(&saved).expect("write").contains("[daemon]"));
+        saved.daemon.keep_resident = Some(true);
+        let text = toml::to_string(&saved).expect("write");
+        let read: HostConfig = toml::from_str(&text).expect("read");
+        let merged = merge(read, HostConfig::default());
+        assert_eq!(merged.daemon.keep_resident, Some(true));
+    }
 }

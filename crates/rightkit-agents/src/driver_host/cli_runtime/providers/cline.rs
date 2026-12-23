@@ -555,7 +555,9 @@ fn reject_byok_string(
             return Err(CliAdapterError::new(
                 provider_id.clone(),
                 "cline_byok_rejected",
-                format!("{field} contains a forbidden BYOK token ({forbidden}); Cline launches exclusively through the Cline account"),
+                format!(
+                    "{field} contains a forbidden BYOK token ({forbidden}); Cline launches exclusively through the Cline account"
+                ),
             ));
         }
     }
@@ -686,6 +688,7 @@ fn translate_session_update(
         "turnInterrupted" | "turn_interrupted" => NormalizedEventKind::TurnInterrupted,
         "turnFailed" | "turn_failed" => NormalizedEventKind::TurnFailed {
             message: string_field(&update_object, "message"),
+            reason: None,
         },
         "sessionReady" | "session_ready" | "sessionStarted" => {
             NormalizedEventKind::SessionStarted {

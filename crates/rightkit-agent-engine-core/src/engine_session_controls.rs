@@ -641,6 +641,35 @@ impl SessionEngine {
         self.steer_rx = Some(rx);
     }
 
+    /// `text` as a steering-channel message that the loop reads as guidance, even when it
+    /// looks like a control command (`/stop`, `/reprompt ..`, a JSON directive).
+    pub fn steer_message(text: &str) -> String {
+        if InterjectionDirective::parse(text.to_string())
+            == InterjectionDirective::Steer(text.to_string())
+        {
+            text.to_string()
+        } else {
+            serde_json::json!({ "kind": "steer", "text": text }).to_string()
+        }
+    }
+
+    /// Close the steering channel and return, in order, the text no turn delivered.
+    /// The host must stop its own senders in the same critical section.
+    pub fn close_steer_channel(&mut self) -> Vec<String> {
+        let Some(mut rx) = self.steer_rx.take() else {
+            return Vec::new();
+        };
+        rx.close();
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|raw| match InterjectionDirective::parse(raw) {
+                InterjectionDirective::Steer(text) | InterjectionDirective::Reprompt(text) => {
+                    Some(text)
+                }
+                InterjectionDirective::Cancel { .. } => None,
+            })
+            .collect()
+    }
+
     /// Attach asynchronous host-state observations. They are drained only at
     /// the next provider-turn boundary, before live steering is consumed.
     pub fn set_provider_boundary_receiver(
@@ -1581,7 +1610,7 @@ impl SessionEngine {
                 return Err(EngineError::Compaction(error.to_string()));
             }
         };
-        let Some(result) = result else {
+        let Some(mut result) = result else {
             // Close the started/compacted pair: a started event with no
             // terminal event would leave observers waiting forever.
             return Ok(CompactionOutcome {
@@ -1591,6 +1620,10 @@ impl SessionEngine {
                 archive: None,
             });
         };
+
+        if crate::host_options::compaction_pins_open_tasks() {
+            result.pin_open_tasks(&self.session_owned_tasks());
+        }
 
         // Typed no-gain stop: a replacement that does not shrink the context
         // is refused before any archive or mutation, and recorded with its own
@@ -1834,41 +1867,11 @@ impl SessionEngine {
     /// The operator approved a plan with "approve and clear context": the engine context before the
     /// planning turn is replaced by one message holding the plan, so the work starts from the plan
     /// alone (A209-2). Model-free: the same authoritative boundary a replay applies, recorded as a
-    /// `SessionCompacted` event (tier `plan`, one retained turn) so a restart rebuilds the same
-    /// context. The human-facing transcript stays complete.
+    /// `SessionCompacted` event (tier `plan`, `PLAN_CLEAR_RETAINED_TURNS`) so a restart rebuilds the
+    /// same context. The human-facing transcript stays complete.
     pub(super) fn apply_plan_context_reset(&mut self, plan: &str) {
-        // The compactor keeps pinned messages and the latest user message before its cut through a
-        // rebuild, so the earlier chat would survive it. "Clear context" means it is gone: everything
-        // before the newest user message (the turn that asked for the plan) is dropped first, except
-        // the pinned system messages that carry the session's own instructions.
-        {
-            let messages = self.transcript.messages().to_vec();
-            let newest_user = messages
-                .iter()
-                .rposition(|message| {
-                    matches!(
-                        message,
-                        rightkit_agent_engine_protocol::TranscriptMessage::User { .. }
-                    )
-                })
-                .unwrap_or(0);
-            let kept: Vec<rightkit_agent_engine_protocol::TranscriptMessage> = messages
-                .into_iter()
-                .enumerate()
-                .filter(|(index, message)| {
-                    *index >= newest_user
-                        || matches!(
-                            message,
-                            rightkit_agent_engine_protocol::TranscriptMessage::System {
-                                pinned: true,
-                                ..
-                            }
-                        )
-                })
-                .map(|(_, message)| message)
-                .collect();
-            self.transcript.replace(kept);
-        }
+        // Read before the earlier messages (and the summaries naming owned tasks) are dropped.
+        let owned_tasks = self.session_owned_tasks();
         let tokens_before = u64::from(crate::compactor::estimate_transcript_tokens(
             self.transcript.messages(),
         ));
@@ -1877,9 +1880,17 @@ impl SessionEngine {
             "The operator approved the plan below and cleared the earlier conversation. \
              Continue from this plan only.\n\n{plan}"
         );
+        let summary = if crate::host_options::compaction_pins_open_tasks() {
+            crate::compactor::with_open_tasks(&summary, &owned_tasks)
+        } else {
+            summary
+        };
         let epoch = self.compaction_epoch.saturating_add(1);
         let compactor = {
-            let built = crate::compactor::Compactor::new(0, 1);
+            let built = crate::compactor::Compactor::new(
+                0,
+                crate::compactor::PLAN_CLEAR_RETAINED_TURNS as usize,
+            );
             match self.memory_block_provider.clone() {
                 Some(provider) => built.with_memory_block_provider(provider),
                 None => built,
@@ -1914,7 +1925,7 @@ impl SessionEngine {
             tokens_after,
             epoch,
             command_id: String::new(),
-            retained_turns: 1,
+            retained_turns: crate::compactor::PLAN_CLEAR_RETAINED_TURNS,
         });
         self.usage.context_tokens = tokens_after;
         self.reset_pressure_from_rebuilt_context(tokens_after);
@@ -2196,6 +2207,7 @@ impl SessionEngine {
             0.0
         };
         let session_id = sid.to_string();
+        let provider = self.llm.message_origin().map(|origin| origin.provider);
         self.emit(|seq| ProtocolEvent::TurnUsage {
             session_id,
             seq,
@@ -2218,6 +2230,7 @@ impl SessionEngine {
             total_ms,
             rate_limit,
             cache_ttl_ms,
+            provider,
         });
     }
 }

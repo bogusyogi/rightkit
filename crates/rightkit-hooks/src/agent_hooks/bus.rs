@@ -13,6 +13,24 @@ pub trait ProcessLaunchAdapter: Send + Sync {
         envs: Vec<(&'static str, String)>,
         context: rightkit_sandbox::execution::ProcessLaunchContext,
     ) -> Result<std::process::Output, String>;
+
+    /// Whether [`run_with_stdin`](Self::run_with_stdin) delivers its bytes to the hook. A
+    /// launcher that does not is never handed a payload the environment cannot carry.
+    fn accepts_stdin(&self) -> bool {
+        false
+    }
+
+    /// [`run`](Self::run) with `stdin` written to the hook's standard input, then closed. The
+    /// default drops the bytes.
+    async fn run_with_stdin(
+        &self,
+        command: String,
+        envs: Vec<(&'static str, String)>,
+        context: rightkit_sandbox::execution::ProcessLaunchContext,
+        _stdin: Vec<u8>,
+    ) -> Result<std::process::Output, String> {
+        self.run(command, envs, context).await
+    }
 }
 
 struct LocalProcessLaunchAdapter;
@@ -32,11 +50,12 @@ impl Drop for CancelOnDrop {
 }
 
 /// Runs the hook through RightKit's bounded runner on a blocking thread: owned process tree, hidden
-/// console on Windows, null stdin, first `HOOK_STREAM_CAPTURE_LIMIT` bytes of each stream kept and
+/// console on Windows, `stdin` (or null stdin), first `HOOK_STREAM_CAPTURE_LIMIT` bytes of each stream kept and
 /// the rest drained, exit status (code and signal) typed.
 fn run_hook_blocking(
     cmd: &str,
     envs: &[(&'static str, String)],
+    stdin: Option<Vec<u8>>,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<std::process::Output, String> {
     #[cfg(windows)]
@@ -44,11 +63,20 @@ fn run_hook_blocking(
     #[cfg(not(windows))]
     let (sh, flag) = ("sh", "-c");
     let mut owned = rightkit_child_process::OwnedCommand::new(sh);
-    owned
-        .command_mut()
-        .arg(flag)
-        .arg(cmd)
-        .envs(envs.iter().map(|(k, v)| (*k, v.as_str())));
+    let command = owned.command_mut();
+    command.envs(envs.iter().map(|(k, v)| (*k, v.as_str())));
+    // `arg` escapes a quote as `\"`, which `cmd` does not read. With `/S`, `cmd` strips exactly the
+    // outer pair added here and runs the rest as written.
+    #[cfg(windows)]
+    let quoted = cmd.contains('"');
+    #[cfg(not(windows))]
+    let quoted = false;
+    if quoted {
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::raw_arg(command, format!("/S /C \"{cmd}\""));
+    } else {
+        command.arg(flag).arg(cmd);
+    }
     // Providers R46: no credential, daemon token or licence locator reaches a hook process.
     for (name, _) in std::env::vars_os() {
         if name
@@ -58,9 +86,10 @@ fn run_hook_blocking(
             owned.command_mut().env_remove(name);
         }
     }
-    let options = rightkit_child_process::StreamOptions::new()
+    let mut options = rightkit_child_process::StreamOptions::new()
         .stdout_tail_cap(0)
         .stderr_tail_cap(0);
+    options.input = stdin;
     let limit = HOOK_STREAM_CAPTURE_LIMIT as usize;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
@@ -94,6 +123,18 @@ fn run_hook_blocking(
     })
 }
 
+async fn run_local(
+    cmd: String,
+    envs: Vec<(&'static str, String)>,
+    stdin: Option<Vec<u8>>,
+) -> Result<std::process::Output, String> {
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _stop_on_drop = CancelOnDrop(cancel.clone());
+    tokio::task::spawn_blocking(move || run_hook_blocking(&cmd, &envs, stdin, &cancel))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 #[async_trait::async_trait]
 impl ProcessLaunchAdapter for LocalProcessLaunchAdapter {
     async fn run(
@@ -102,11 +143,21 @@ impl ProcessLaunchAdapter for LocalProcessLaunchAdapter {
         envs: Vec<(&'static str, String)>,
         _context: rightkit_sandbox::execution::ProcessLaunchContext,
     ) -> Result<std::process::Output, String> {
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let _stop_on_drop = CancelOnDrop(cancel.clone());
-        tokio::task::spawn_blocking(move || run_hook_blocking(&cmd, &envs, &cancel))
-            .await
-            .map_err(|error| error.to_string())?
+        run_local(cmd, envs, None).await
+    }
+
+    fn accepts_stdin(&self) -> bool {
+        true
+    }
+
+    async fn run_with_stdin(
+        &self,
+        cmd: String,
+        envs: Vec<(&'static str, String)>,
+        _context: rightkit_sandbox::execution::ProcessLaunchContext,
+        stdin: Vec<u8>,
+    ) -> Result<std::process::Output, String> {
+        run_local(cmd, envs, Some(stdin)).await
     }
 }
 
@@ -143,6 +194,28 @@ pub enum PreToolUseOutcome {
 pub struct PreToolUseReport {
     pub outcome: PreToolUseOutcome,
     pub additional_context: Vec<String>,
+}
+
+/// The finished tool call [`HookBus::run_post_tool_use`] tells the hooks about.
+#[derive(Debug, Clone, Copy)]
+pub struct PostToolUseCall<'a> {
+    pub session_id: &'a str,
+    pub tool: &'a str,
+    pub tool_use_id: &'a str,
+    pub tool_input: &'a serde_json::Value,
+    pub content: &'a str,
+    pub is_error: bool,
+}
+
+/// What the `PostToolUse` and `PostToolUseFailure` hooks answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PostToolUseReport {
+    /// The new result text, when a `"rewrite": true` hook changed it.
+    pub content: Option<String>,
+    /// Block reasons and context for the model, in hook order.
+    pub feedback: Vec<String>,
+    /// Non-blocking failures, each with the event whose hook failed.
+    pub errors: Vec<(&'static str, String)>,
 }
 
 /// A lifecycle event published on the hook bus.
@@ -485,9 +558,10 @@ impl HookBus {
         &self,
         session_id: &str,
         tool_name: &str,
+        tool_use_id: &str,
         args: &serde_json::Value,
     ) -> PreToolUseOutcome {
-        self.run_pre_tool_use_report(session_id, tool_name, args)
+        self.run_pre_tool_use_report(session_id, tool_name, tool_use_id, args)
             .await
             .outcome
     }
@@ -498,6 +572,7 @@ impl HookBus {
         &self,
         session_id: &str,
         tool_name: &str,
+        tool_use_id: &str,
         args: &serde_json::Value,
     ) -> PreToolUseReport {
         use crate::agent_hooks::chain::{run_chain, HookDecision};
@@ -527,6 +602,7 @@ impl HookBus {
             Some(tool_name),
             Some(args),
             &[],
+            &serde_json::json!({ "tool_use_id": tool_use_id }),
         )
         .await;
         let outcome = match report.decision {
@@ -568,6 +644,28 @@ impl HookBus {
         input: Option<&serde_json::Value>,
         extra_envs: &[(&'static str, String)],
     ) -> crate::agent_hooks::chain::ChainReport {
+        self.run_event_hooks_with_fields(
+            event,
+            session_id,
+            target,
+            input,
+            extra_envs,
+            &serde_json::Value::Null,
+        )
+        .await
+    }
+
+    /// [`run_event_hooks`](Self::run_event_hooks) with more fields for the event JSON a command
+    /// hook reads on standard input (a JSON object). They are not cut to an environment limit.
+    pub async fn run_event_hooks_with_fields(
+        &self,
+        event: &str,
+        session_id: &str,
+        target: Option<&str>,
+        input: Option<&serde_json::Value>,
+        extra_envs: &[(&'static str, String)],
+        fields: &serde_json::Value,
+    ) -> crate::agent_hooks::chain::ChainReport {
         let specs = match self.specs_for(event) {
             Ok(specs) => specs,
             Err(error) => {
@@ -593,70 +691,96 @@ impl HookBus {
             target,
             input,
             extra_envs,
+            fields,
         )
         .await
     }
 
-    /// Run the `PostToolUse` command hooks that declare `"rewrite": true`, in order, and wait for
-    /// each (bounded by its own timeout). The tool result is in `RIGHTKIT_HOOK_RESULT`; a hook
-    /// answers with `{"updatedOutput": "..."}` to replace it and/or `{"additionalContext": "..."}`
-    /// to append a note. Returns the new text, or `None` when nothing changed. A hook that fails
-    /// or times out leaves the result as it was. Hooks without `rewrite` are not run here: the
-    /// daemon's hook runner serves them fire-and-forget.
-    pub async fn rewrite_post_tool_result(
-        &self,
-        session_id: &str,
-        tool: &str,
-        is_error: bool,
-        content: &str,
-    ) -> Option<String> {
+    /// Run the `PostToolUse` command hooks, then the `PostToolUseFailure` ones when the call
+    /// failed, in order, and wait for each (bounded by its own timeout). As in Claude Code the hook
+    /// reads `tool_input`, `tool_response` and `tool_use_id` on standard input, and an exit 2, a
+    /// `"decision": "block"` or an `additionalContext` is feedback for the model; the tool already
+    /// ran, so nothing here undoes it. `tool_response` is `{"content", "isError"}`.
+    ///
+    /// Only a hook that declares `"rewrite": true` changes the result text itself: it also gets
+    /// the text in `RIGHTKIT_HOOK_RESULT` and answers with `{"updatedOutput": "..."}` to replace it
+    /// and/or `{"additionalContext": "..."}` to append a note. A hook that fails or times out
+    /// leaves the result as it was.
+    pub async fn run_post_tool_use(&self, call: PostToolUseCall<'_>) -> PostToolUseReport {
         // One env string must stay under the kernel's limit (see `MAX_HOOK_ARGS_ENV_BYTES`).
         const MAX_RESULT_ENV_BYTES: usize = 100 * 1024;
-        let specs: Vec<crate::agent_hooks::chain::HookSpec> = self
-            .specs_for("PostToolUse")
-            .ok()?
-            .into_iter()
-            .filter(|spec| spec.rewrite)
-            .collect();
-        if specs.is_empty() {
-            return None;
+        let mut out = PostToolUseReport::default();
+        let mut current = std::borrow::Cow::Borrowed(call.content);
+        let events: &[&'static str] = if call.is_error {
+            &["PostToolUse", "PostToolUseFailure"]
+        } else {
+            &["PostToolUse"]
+        };
+        for &event in events {
+            let specs = match self.specs_for(event) {
+                Ok(specs) => specs,
+                Err(error) => {
+                    out.errors.push((event, error));
+                    continue;
+                }
+            };
+            for spec in &specs {
+                let rewrite = spec.rewrite && event == "PostToolUse";
+                let mut envs = vec![
+                    (
+                        "RIGHTKIT_HOOK_IS_ERROR",
+                        if call.is_error { "1" } else { "0" }.to_string(),
+                    ),
+                    ("RIGHTKIT_HOOK_CALL_ID", call.tool_use_id.to_string()),
+                ];
+                if rewrite {
+                    let mut end = current.len().min(MAX_RESULT_ENV_BYTES);
+                    while !current.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    envs.push(("RIGHTKIT_HOOK_RESULT", current[..end].to_string()));
+                }
+                let mut fields = serde_json::json!({
+                    "tool_input": call.tool_input,
+                    "tool_response": { "content": current, "isError": call.is_error },
+                });
+                if event == "PostToolUseFailure" {
+                    fields["error"] = serde_json::Value::from(&*current);
+                }
+                let report = crate::agent_hooks::chain::run_chain(
+                    &self.launcher,
+                    &self.launch_context,
+                    std::slice::from_ref(spec),
+                    event,
+                    call.session_id,
+                    Some(call.tool),
+                    None,
+                    &envs,
+                    &fields,
+                )
+                .await;
+                let denied = report.is_denied();
+                out.errors
+                    .extend(report.errors.into_iter().map(|error| (event, error)));
+                if rewrite {
+                    if let Some(output) = report.updated_output {
+                        current = output.into();
+                    }
+                    for note in report.additional_context {
+                        current = format!("{current}\n\n{note}").into();
+                    }
+                } else {
+                    out.feedback.extend(report.additional_context);
+                }
+                if denied {
+                    out.feedback.extend(report.reason);
+                }
+            }
         }
-        let mut current = content.to_string();
-        let mut changed = false;
-        for spec in &specs {
-            let mut end = current.len().min(MAX_RESULT_ENV_BYTES);
-            while !current.is_char_boundary(end) {
-                end -= 1;
-            }
-            let envs = vec![
-                ("RIGHTKIT_HOOK_RESULT", current[..end].to_string()),
-                (
-                    "RIGHTKIT_HOOK_IS_ERROR",
-                    if is_error { "1" } else { "0" }.to_string(),
-                ),
-            ];
-            let report = crate::agent_hooks::chain::run_chain(
-                &self.launcher,
-                &self.launch_context,
-                std::slice::from_ref(spec),
-                "PostToolUse",
-                session_id,
-                Some(tool),
-                None,
-                &envs,
-            )
-            .await;
-            if let Some(output) = report.updated_output {
-                current = output;
-                changed = true;
-            }
-            for note in report.additional_context {
-                current.push_str("\n\n");
-                current.push_str(&note);
-                changed = true;
-            }
+        if let std::borrow::Cow::Owned(text) = current {
+            out.content = Some(text);
         }
-        changed.then_some(current)
+        out
     }
 
     /// True when any `PreToolUse` hook is configured (or the configuration is
@@ -694,12 +818,21 @@ impl HookBus {
         reason: &str,
         consecutive_blocks: usize,
     ) -> HookOutcome {
-        self.run_blocking_stop_event_for_role(event, session_id, reason, consecutive_blocks, None)
-            .await
+        self.run_blocking_stop_event_for_role(
+            event,
+            session_id,
+            reason,
+            consecutive_blocks,
+            None,
+            "",
+        )
+        .await
     }
 
     /// [`run_blocking_stop_event`](Self::run_blocking_stop_event) for a sub-agent: its role is in
-    /// `RIGHTKIT_HOOK_ROLE`, as it is for the `SubagentStart` hooks.
+    /// `RIGHTKIT_HOOK_ROLE`, as it is for the `SubagentStart` hooks. `last_assistant_message` is
+    /// the answer the turn would end with; `stop_hook_active` in the event JSON is true once a
+    /// hook has already kept this turn going.
     pub async fn run_blocking_stop_event_for_role(
         &self,
         event: &str,
@@ -707,6 +840,7 @@ impl HookBus {
         reason: &str,
         consecutive_blocks: usize,
         role: Option<&str>,
+        last_assistant_message: &str,
     ) -> HookOutcome {
         let mut extras = vec![
             ("RIGHTKIT_HOOK_REASON", reason.to_string()),
@@ -722,8 +856,11 @@ impl HookBus {
             event,
             session_id,
             extras,
+            serde_json::json!({
+                "stop_hook_active": consecutive_blocks > 0,
+                "last_assistant_message": last_assistant_message,
+            }),
             "Completion denied by blocking Stop hook",
-            "Blocking Stop hook exited with error (exit 1)",
             // Rule 54: a blocking Stop hook that cannot run still proceeds, with an `Error`.
             false,
         )
@@ -751,8 +888,8 @@ impl HookBus {
             "PreCommit",
             session_id,
             vec![("RIGHTKIT_HOOK_DIFF", diff.to_string())],
+            serde_json::Value::Null,
             "Commit denied by PreCommit auditor gate",
-            "PreCommit hook exited with error (exit 1)",
             // Rule 54: an auditor gate that cannot run (timeout, cannot start) blocks the commit.
             // Exit 1 is the hook's own verdict and stays a non-blocking error.
             true,
@@ -767,13 +904,12 @@ impl HookBus {
         event: &str,
         session_id: &str,
         extras: Vec<(&'static str, String)>,
+        fields: serde_json::Value,
         default_deny: &'static str,
-        default_error: &'static str,
         unrunnable_blocks: bool,
     ) -> HookOutcome {
-        let _ = default_error;
         let report = self
-            .run_event_hooks(event, session_id, None, None, &extras)
+            .run_event_hooks_with_fields(event, session_id, None, None, &extras, &fields)
             .await;
         if report.is_denied() {
             return HookOutcome::Deny(report.reason.unwrap_or_else(|| default_deny.to_string()));

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.2
+- #1128: `authorization_request_for` checks the whole host of `redirect_uri`, so a lookalike such as `http://127.0.0.1.example.com` is refused. Not compiled.
+
+- #1128: `OAuthClient::exchange_form` and `OAuthClient::parse_token_response` let a host send the `exchange_code` request over its own transport. `exchange_code` is unchanged. `rightkit-llm` needs a release that has them. Not compiled.
+
 ## 0.11.1
 
 - Added `server::ServerStoreAdapter<S: server::TokenStore>` (feature `server`): presents a server-mode store (`SealedFileTokenStore`, `KeychainTokenStore` or any other `server::TokenStore`) as the crate-root `TokenStore`, for one fixed provider name, so a `credentials::Resolver` or `rightkit-google-apis`'s `Google::with_store` can run over the sealed file store. Failures map to `OAuthError::Storage("token store unavailable")` (or `NeedsReauth` when the store asks for reauthorization); `Debug` prints `ServerStoreAdapter { [redacted] }`. No token, key or path reaches an error, a log or `Debug`. No existing item changed.

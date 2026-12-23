@@ -5,6 +5,8 @@
 //! than [`MAX_ITEMS`] items and any length that does not fit in the bytes left, and it never allocates from a
 //! length it has not checked against the input. The writer only emits definite, shortest-form heads.
 
+#![forbid(unsafe_code)]
+
 /// Deepest nesting accepted. A CTAP2 request nests at most map -> array -> map -> map.
 pub const MAX_DEPTH: usize = 8;
 /// Most items (every key, value and element counts) in one document.

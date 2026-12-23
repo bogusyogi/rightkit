@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Requires `rightkit-agent-config` 0.2.0.
+
 ## 0.1.4
 
 - `PluginLoader::install` (stages in a hidden folder and swaps with renames, keeps no previous version, never follows a symlink), `PluginLoader::remove`, `InstalledPlugin`, `ReplacedPlugin` and a public `validate_plugin_id`, all re-exported at the crate root. The id check now also refuses a leading dot.

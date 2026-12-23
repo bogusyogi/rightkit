@@ -19,7 +19,6 @@
 //! [`OrchestrationGovernance`] layer that allows/denies actions, a
 //! [`VerificationParser`], and a [`RunWatchdog`] that detects stalled runs.
 
-pub mod artifact_rollback;
 pub mod builtins;
 pub mod catalog;
 pub mod checkpoint;
@@ -39,7 +38,6 @@ pub mod goal_loop;
 pub mod governance;
 pub mod handoff_brief;
 pub mod host;
-pub mod info_flow;
 pub mod jury;
 pub mod mechanism;
 pub mod orchestrator;
@@ -56,13 +54,10 @@ pub mod review_panel;
 pub mod role_pack;
 pub mod role_pack_mcp;
 pub mod rollout;
-pub mod roster_proof;
 pub mod router;
-pub mod router_proof;
 pub mod run_governance;
 pub mod session_recap;
 pub mod sibling_hold;
-pub mod skill_agent;
 pub mod small_model_utility;
 pub mod spawn;
 #[cfg(feature = "spend")]
@@ -81,7 +76,6 @@ pub mod unbacked_work_gate;
 pub mod verification;
 pub mod watchdog;
 
-pub use artifact_rollback::{ArtifactRollback, ArtifactVersion};
 pub use checkpoint::{
     resume_graph, run_graph_resumable, run_graph_resumable_with_conductor_and_handoff_archive,
     GraphCheckpointStore, ResumeGraphRequest,
@@ -123,7 +117,6 @@ pub use handoff_brief::SkeletonizeConfig;
 pub use handoff_brief::{
     estimate_baseline_tokens, ContextItem, HandoffArchiveConfig, HandoffBrief, HandoffBriefBuilder,
 };
-pub use info_flow::{E2RTreeSearch, InfoFlowRouter, RoutingMode, SkillBankRouter};
 pub use jury::{JurorVerdict, JuryDecision, JurySystem};
 pub use orchestrator::{
     recovering_worker, run_graph, run_graph_with_checkpoint_hook, run_graph_with_conductor,
@@ -144,17 +137,7 @@ pub use review_panel::{
     PanelMemberResult, PanelRunResult, ReviewPanel,
 };
 pub use rollout::{Rollout, RolloutConfig, RolloutEvent, RolloutStage};
-pub use roster_proof::{
-    block_on_sync, roster_corpus, rule_path_latency_p95_ms, score_roster_router,
-    total_cost_if_routed_to, AlwaysCapableRosterBaseline, CheapestCapableBaseline,
-    DispatchRouterRosterAdapter, ModelChoice, RosterLabeledTask, RosterProofReport,
-    RosterRouterAdapter, RosterRouterUnderTest, RosterTaskScore, RubricTag,
-};
 pub use router::AgentRouter;
-pub use router_proof::{
-    held_out_corpus, score_router, AlwaysCapableRouter, AlwaysCheapRouter, DispatchRouterAdapter,
-    InvertedRouter, LabeledTask, ModelTier, ProofReport, RouterUnderTest, TaskScore,
-};
 pub use spawn::{spawn_with_capabilities, SpawnPlan, SpawnRequest, SpawnTranscriptArtifact};
 pub use subagent_routing::{
     derive_context_request, resolve_invocation, CapabilityGrant, ContextRequest, PrefixChangeEvent,

@@ -1390,6 +1390,14 @@
       "sha256": "30a06df9ee42e7c4ddc87fc09cda46b18394308df3929c169bd93edf971142fc",
       "reviewer": "Independent Oracle source review in two passes (legion:oracle, claude-sonnet-5-6): no finding that blocks the tag. Clear All and the text-recognition stall were fixed after the first pass and rechecked. Open: host text in the transcript sync module, and tombstones kept when an alias merge fails. Some support files were sampled, not read in full",
       "reviewRef": "agent-review:oracle-rks-0.12.0-0cad0230e-194afe788-PASS-2026-12-22"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.13.0",
+      "sha256": "b4a4d685ed0863e62eafa72a0918af312117dfa5d810baaa91c42082310a2bd4",
+      "reviewer": "Independent Oracle source review (legion:oracle, claude-opus-5-6), two reviewers with a recheck each: PASS with notes, no finding that blocks the tag. RightKitVaultProvider was read in full by the first; RightKitAudio, RightKitOAuth, RightKitOverlay and the control lint changes by the second, at the commit named here. Source review only: the build and tests are the tag workflow's. Open: a closed page whose code expires during the extra poll reports deviceCodeExpired, not cancelled; assertPasskey, VaultCopyIdentitySource, key zeroing and one-shot sound completion have no test; an unreadable identity listing throws a raw DecodingError (it fails closed). Unchanged supporting files were sampled",
+      "reviewRef": "agent-review:oracle-rks-0.13.0-77e726138-7f2d28088-PASS-2026-12-23"
     }
   ]
 }

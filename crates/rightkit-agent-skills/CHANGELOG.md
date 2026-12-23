@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- Additive. `host_catalog::install_skill_catalog()` installs the `rightkit-agent-host-traits` `SkillCatalog` over this crate (manifest parsing, triggered skills, catalog listing), moved from CodeRight. New dependency `rightkit-agent-host-traits`. Not compiled or run.
+- Requires `rightkit-agent-config` 0.2.0.
+
 ## 0.2.3
 
 - `/side` (`/btw`) describes what it now does: a read-only question about the chat, answered on its own request prefix and not added to it. The help no longer speaks of a throwaway fork.

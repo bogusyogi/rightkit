@@ -22,6 +22,7 @@ pub mod router;
 pub mod sse;
 pub(crate) mod test_summary;
 pub(crate) mod transcript_steps;
+pub(crate) mod uploads;
 pub mod validation;
 
 pub(crate) use router::sessions_routes;

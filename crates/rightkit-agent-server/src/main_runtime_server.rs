@@ -219,7 +219,7 @@ async fn serve(
     let mut storage_open_failure: Option<String> = None;
     let storage: Option<SharedStorage> =
         match crate::daemon::migrate::open_with_migration_report(&db_path) {
-            Ok((s, migration_report)) => {
+            Ok((mut s, migration_report)) => {
                 // Exclusive DB-lifetime ownership is held before storage opens.
                 // An unresolved prior-process fence is an unknown outcome,
                 // never permission to dispatch the accepted input again.
@@ -254,6 +254,12 @@ async fn serve(
                 if migration_report.applied_migrations {
                     eprintln!("[serve] database migrations applied on startup");
                 }
+                // Here the database is this process's alone and nothing serves or runs yet, so a
+                // tool call still unfinished belongs to a process that is gone.
+                crate::session_startup_recovery::settle_unfinished_tool_calls(
+                    &mut s,
+                    &rightkit_agent_engine_protocol::now_iso(),
+                );
                 Some(SharedStorage::new(s))
             }
             Err(e) => {
@@ -361,7 +367,12 @@ async fn serve(
         None
     };
     let engine_route_provider = engine_cfg.as_ref().and_then(|cfg| {
-        engine_route_provider(&config, model.as_deref(), provider.as_deref(), &cfg.model_id)
+        engine_route_provider(
+            &config,
+            model.as_deref(),
+            provider.as_deref(),
+            &cfg.model_id,
+        )
     });
 
     // Load agent overrides from config files and apply them on top of builtins.
@@ -578,24 +589,29 @@ async fn serve(
         // `serve --resident` is how installed-service launches (SCM, launchd,
         // systemd --user, the per-user task lane) declare they must survive
         // the no-client linger window. It only ever turns the toggle on and
-        // is intentionally not persisted: the settings store stays the sole
-        // writer, so uninstalling the service cleanly reverts residency.
-        s.keep_daemon_resident = s.keep_daemon_resident || resident;
+        // is intentionally not persisted, so uninstalling the service cleanly
+        // reverts residency; the saved setting (`[daemon] keep-resident`) is
+        // written by the settings save alone.
+        s.keep_daemon_resident =
+            s.keep_daemon_resident || resident || config.daemon.keep_resident.unwrap_or(false);
     }
     if let Some(mut cfg) = engine_cfg {
         cfg.fallback_models = config.model.fallback_models.clone();
         // Boss model from config overrides the CLI --model flag. The setting
         // accepts either a raw model slug or an agent alias such as
         // "conductor"; resolve aliases before building the provider route.
-        let route_provider = if resolved_boss_model.is_empty() || resolved_boss_model == cfg.model_id {
-            engine_route_provider
-        } else {
-            None
-        };
+        let route_provider =
+            if resolved_boss_model.is_empty() || resolved_boss_model == cfg.model_id {
+                engine_route_provider
+            } else {
+                None
+            };
         if !resolved_boss_model.is_empty() {
             cfg.model_id = resolved_boss_model;
         }
-        state = state.with_engine(cfg).with_engine_route_provider(route_provider);
+        state = state
+            .with_engine(cfg)
+            .with_engine_route_provider(route_provider);
     }
     if !agent_overrides.is_empty() {
         state.agent_registry = Arc::new(effective_registry);

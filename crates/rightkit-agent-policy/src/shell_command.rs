@@ -191,6 +191,13 @@ fn classify_posix(command: &str, depth: usize, sandboxed: bool) -> ShellCommandC
         }
     }
 
+    // Last, so that a destructive command on such a path keeps its destructive mark.
+    if let Some(path) = withheld_read_path(tree.root_node(), command) {
+        return approval(format!(
+            "shell command names a credential or key path the file tools refuse to read: {path}"
+        ));
+    }
+
     ShellCommandClassification::Routine
 }
 
@@ -667,6 +674,55 @@ fn assignment_key<'a>(node: Node<'_>, src: &'a str) -> &'a str {
         .ok()
         .and_then(|text| text.split('=').next())
         .unwrap_or("")
+}
+
+/// The first argument or redirect target that names a credential or key file (POL-03): an
+/// allow-listed reader such as `cat` must not hand the model what `read_file` refuses. The list
+/// is the read-deny list less `*secret*` and `*credential*`, which match ordinary source files.
+/// It reads the command text only, so a wildcard or a recursive read that never spells the name
+/// is not seen.
+fn withheld_read_path(root: Node<'_>, src: &str) -> Option<String> {
+    let patterns = crate::default_read_deny()
+        .into_iter()
+        .filter(|pattern| pattern != "**/*secret*" && pattern != "**/*credential*")
+        // `?*` wants a file stem, so the `jq` filter `.key` is not taken for a key file.
+        .map(|pattern| match pattern.strip_prefix("**/*.") {
+            Some(extension) => format!("**/?*.{extension}"),
+            None => pattern,
+        })
+        .chain(std::iter::once("**/.git-credentials".to_string()));
+    let Ok(withheld) = crate::DenyGlobSet::with_patterns(patterns, Vec::<String>::new()) else {
+        return Some("(the read-deny list could not be built)".to_string());
+    };
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if matches!(
+            node.kind(),
+            "word" | "string" | "raw_string" | "concatenation" | "ansi_c_string"
+        ) {
+            let text = node.utf8_text(src.as_bytes()).unwrap_or("");
+            // The shell drops quotes and unquoted backslashes before it opens the file; a
+            // quoted Windows path keeps its backslashes. Check both spellings.
+            let unquoted = text.trim_start_matches('$').replace(['"', '\''], "");
+            for spelling in [unquoted.replace('\\', ""), unquoted] {
+                // `--file=PATH` and `REV:PATH` carry the path after a separator.
+                let pieces = std::iter::once(spelling.as_str()).chain(spelling.split(['=', ':']));
+                for piece in pieces.filter(|piece| !piece.is_empty()) {
+                    // `piece/_` catches the directory itself (`ls ~/.ssh`, `cd ~/.aws`).
+                    if withheld.is_read_denied(piece)
+                        || withheld.is_read_denied(&format!("{piece}/_"))
+                    {
+                        return Some(piece.to_string());
+                    }
+                }
+            }
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            stack.push(child);
+        }
+    }
+    None
 }
 
 fn has_unsafe_file_redirect(root: Node<'_>, src: &str) -> bool {

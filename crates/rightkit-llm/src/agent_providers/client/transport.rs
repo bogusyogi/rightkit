@@ -13,8 +13,8 @@ use super::retry::{
     record_stream_establishment_outcome, retry_after_secs,
 };
 use super::wire::{
-    can_continue_incomplete, continuation_messages, incomplete_output_error,
-    is_incomplete_finish_reason, merge_continuation, strip_think_tags,
+    admit_terminal_tool_calls, can_continue_incomplete, continuation_messages,
+    incomplete_output_error, is_incomplete_finish_reason, merge_continuation, strip_think_tags,
     validate_complete_tool_calls, Chunk, StreamAccum,
 };
 use super::{
@@ -429,7 +429,12 @@ fn codex_responses_event_stream_with_deadline(
                         if let Some(id) = call_id {
                             if let Some((name, arguments_json)) = accum.tool_calls.get(id) {
                                 let call = ToolCall { id: id.to_string(), name: name.clone(), arguments_json: if arguments_json.trim().is_empty() { "{}".into() } else { arguments_json.clone() } };
-                                validate_complete_tool_calls(std::slice::from_ref(&call))?;
+                                // With either host option the terminal event decides: the reply may
+                                // turn out cut here, or finished with arguments to answer.
+                                let options = crate::agent_providers::host::host_options();
+                                if !options.truncated_tool_call_recovery && !options.forward_malformed_tool_calls {
+                                    validate_complete_tool_calls(std::slice::from_ref(&call))?;
+                                }
                                 // Held until the terminal event: a failing stream must not leak a call.
                             }
                         }
@@ -437,8 +442,13 @@ fn codex_responses_event_stream_with_deadline(
                     _ => {}
                 }
                 if accum.got_terminal {
-                    let calls = accum.ordered_tool_calls();
-                    validate_complete_tool_calls(&calls)?;
+                    let options = crate::agent_providers::host::host_options();
+                    let calls = admit_terminal_tool_calls(
+                        accum.ordered_tool_calls(),
+                        accum.finish_reason.as_deref(),
+                        options.truncated_tool_call_recovery,
+                        options.forward_malformed_tool_calls,
+                    )?;
                     for call in calls {
                         if emitted.insert(call.id.clone()) { yield ProviderStreamEvent::ToolCall(call); }
                     }
@@ -1061,7 +1071,14 @@ impl OpenAiCompatClient {
             // retry is reached.
             let cut_at_limit = options.truncated_tool_call_recovery
                 && finish_reason.as_deref().is_some_and(is_incomplete_finish_reason);
-            let leftover = match reassembler.drain_completed() {
+            let forward_malformed = options.forward_malformed_tool_calls
+                && finish_reason.as_deref().is_some_and(|reason| !is_incomplete_finish_reason(reason));
+            let drained = if forward_malformed {
+                reassembler.drain_unchecked_arguments()
+            } else {
+                reassembler.drain_completed()
+            };
+            let leftover = match drained {
                 Ok(ready) => ready,
                 Err(_) if cut_at_limit => {
                     dropped_tool.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1075,14 +1092,18 @@ impl OpenAiCompatClient {
                     name: ready.name,
                     arguments_json: ready.arguments,
                 };
-                validate_complete_tool_calls(std::slice::from_ref(&call))?;
-                if !emitted_tool_call_ids.insert(call.id.clone()) {
-                    Err(ProviderError::Sse(format!(
-                        "provider emitted duplicate tool call id `{}`",
-                        call.id
-                    )))?;
+                let admitted = admit_terminal_tool_calls(
+                    vec![call], finish_reason.as_deref(), false, forward_malformed,
+                )?;
+                for call in admitted {
+                    if !emitted_tool_call_ids.insert(call.id.clone()) {
+                        Err(ProviderError::Sse(format!(
+                            "provider emitted duplicate tool call id `{}`",
+                            call.id
+                        )))?;
+                    }
+                    pending_calls.push(call);
                 }
-                pending_calls.push(call);
             }
             // Completion needs a finish_reason, or a `[DONE]` that closed a
             // non-empty generation (some compatible servers omit the
@@ -1100,6 +1121,13 @@ impl OpenAiCompatClient {
             }
             if finish_reason.is_none() && !(got_done && produced_output) {
                 Err(ProviderError::Sse("stream ended before completion".into()))?;
+            }
+            if options.forward_malformed_tool_calls
+                && finish_reason
+                    .as_deref()
+                    .is_some_and(crate::agent_providers::client::is_safety_finish_reason)
+            {
+                pending_calls.clear();
             }
             for call in pending_calls {
                 partial.tool_calls.push(call.clone());

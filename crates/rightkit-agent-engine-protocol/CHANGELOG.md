@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Documented: `retained_turns` of `u32::MAX` marks a plan context clear (bogusyogi/coderight#66).
+- `turnUsage` has an optional `provider` field (bogusyogi/coderight#605). Breaking only for a pattern that names every field of `TurnUsage` without `..`.
+- `toolApprovalRequested` has an optional `details` field (`ApprovalCardDetails`: a vendor CLI's title, display name, description, reason, suggestions and default). Breaks code that builds the variant or names all its fields.
+
 ## 0.4.2
 
 - New event `hookError` (`ProtocolEvent::HookError`): a hook failed without blocking, so the turn went on (bogusyogi/coderight#170, #1980). Fields: `hookEvent` (the hook event it ran for), `hook` (the hook's label, when the engine's message names it), `toolCallId` (when the event is about one tool call) and `error` (the cause, secrets redacted, at most 500 characters). It is a durable fact. A hook that blocks is still reported by `toolPolicyEvent` (`hook_block`).

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Additive (bogusyogi/coderight#784). `phone_policy` gains `skills.install` (`SkillInstalls`, `SkillOffer`, `SkillInstaller`): a skill a paired phone offers is held on `Asks` until the owner at the computer allows it, and only then handed to the host's own install pipeline. Declined, unanswered or malformed offers install nothing; a retry with the same `clientMsgId` installs once. Not compiled; no host calls it yet.
+
 ## 0.1.4
 
 Compiled and clippy-clean on Linux with the pinned Rust 1.99.1; a scratch run checked the lock. Not installed; no journey run. Additive.

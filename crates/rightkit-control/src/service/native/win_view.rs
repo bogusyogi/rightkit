@@ -196,6 +196,28 @@ fn mouse_params(e: &MouseEv) -> String {
     )
 }
 
+/// Drops one file at a CSS point through the browser engine's own drag input, so the page gets
+/// trusted `dragenter`, `dragover` and `drop` events carrying the real file.
+pub fn drop_file<R: Runtime>(
+    win: &WebviewWindow<R>,
+    path: &std::path::Path,
+    x: f64,
+    y: f64,
+) -> Result<(), String> {
+    let path = path.to_str().ok_or("the file path is not valid Unicode")?;
+    for kind in ["dragEnter", "dragOver", "drop"] {
+        let params = serde_json::json!({
+            "type": kind,
+            "x": x,
+            "y": y,
+            // dragOperationsMask 1 is "copy".
+            "data": {"items": [], "files": [path], "dragOperationsMask": 1},
+        });
+        cdp(win, "Input.dispatchDragEvent", params.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn mouse<R: Runtime>(
     win: &WebviewWindow<R>,
     kind: Mouse,

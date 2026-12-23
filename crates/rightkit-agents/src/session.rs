@@ -255,6 +255,8 @@ struct Pending {
     input: Value,
     /// Claude `request_id` or the Codex JSON-RPC id, exactly as received.
     wire_id: Value,
+    /// The turn count when it was asked; see [`Shared::epoch`].
+    epoch: u64,
 }
 
 enum Request {
@@ -267,6 +269,10 @@ struct Shared {
     kind: Kind,
     stdin: Mutex<Option<Box<dyn Write + Send>>>,
     pending: Mutex<HashMap<String, Pending>>,
+    /// Ids the CLI withdrew: never made answerable again.
+    withdrawn: Mutex<std::collections::HashSet<String>>,
+    /// Bumped, under the `pending` lock, each time pending approvals are released.
+    epoch: AtomicU64,
     session_id: Mutex<Option<String>>,
     turn: Mutex<Option<String>>,
     requests: Mutex<HashMap<u64, Request>>,
@@ -320,6 +326,39 @@ impl Shared {
         self.write_line(&frame.to_string())
     }
 
+    /// Take every pending approval: none of them can be answered by the host any more.
+    fn release_pending(&self) -> Vec<(String, Pending)> {
+        let mut pending = lock(&self.pending);
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        pending.drain().collect()
+    }
+
+    /// Put back a request whose answer never left, unless it was withdrawn or released in
+    /// between. The check and the insert happen under one `pending` lock.
+    fn restore_pending(&self, id: &str, request: &Pending) {
+        let mut pending = lock(&self.pending);
+        if request.epoch != self.epoch.load(Ordering::SeqCst) || lock(&self.withdrawn).contains(id)
+        {
+            return;
+        }
+        pending.insert(
+            id.to_string(),
+            Pending {
+                tool: request.tool.clone(),
+                input: request.input.clone(),
+                wire_id: request.wire_id.clone(),
+                epoch: request.epoch,
+            },
+        );
+    }
+
+    /// Remove a withdrawn request. `false` when it was not pending.
+    fn withdraw_pending(&self, id: &str) -> bool {
+        let mut pending = lock(&self.pending);
+        lock(&self.withdrawn).insert(id.to_string());
+        pending.remove(id).is_some()
+    }
+
     // ---- Claude ----
 
     fn claude_line(&self, parser: &mut StreamParser, line: &str) {
@@ -336,8 +375,37 @@ impl Shared {
                                 tool: tool.clone(),
                                 input: input.clone(),
                                 wire_id: Value::String(id.clone()),
+                                epoch: self.epoch.load(Ordering::SeqCst),
                             },
                         );
+                    }
+                    if let AgentEvent::ApprovalWithdrawn { request_id } = &event {
+                        // Already answered: the host has nothing left to close.
+                        if !self.withdraw_pending(request_id) {
+                            continue;
+                        }
+                    }
+                    // The result line ends the turn, whether it succeeded, failed or was
+                    // interrupted. What is still unanswered is denied, never approved.
+                    if let AgentEvent::ResultDetail(_) = &event {
+                        for (id, request) in self.release_pending() {
+                            let request_id = request.wire_id.as_str().unwrap_or(&id);
+                            let _ = self.write_line(&claude::permission_deny_frame(
+                                request_id,
+                                "The turn ended before an answer",
+                                false,
+                            ));
+                            self.emit_agent(AgentEvent::ApprovalResolved { id });
+                        }
+                    }
+                    if let AgentEvent::UnhandledControlRequest {
+                        request_id,
+                        subtype,
+                    } = &event
+                    {
+                        // A closed stdin means the CLI is no longer waiting.
+                        let _ =
+                            self.write_line(&claude::unhandled_control_reply(request_id, subtype));
                     }
                     self.emit_agent(event);
                 }
@@ -376,6 +444,7 @@ impl Shared {
                                 tool: tool.clone(),
                                 input: input.clone(),
                                 wire_id: id,
+                                epoch: self.epoch.load(Ordering::SeqCst),
                             },
                         );
                     }
@@ -410,7 +479,16 @@ impl Shared {
                             *lock(&self.turn) = turn;
                         }
                     }
-                    "turn/completed" | "turn/failed" => *lock(&self.turn) = None,
+                    "turn/completed" | "turn/failed" => {
+                        *lock(&self.turn) = None;
+                        for (id, request) in self.release_pending() {
+                            let _ = self.write_line(&codex::approval_response_frame(
+                                &request.wire_id,
+                                Decision::Cancel,
+                            ));
+                            self.emit_agent(AgentEvent::ApprovalResolved { id });
+                        }
+                    }
                     _ => {}
                 }
                 for event in events {
@@ -579,6 +657,9 @@ impl Session {
                 }
             }
         }
+        if matches!(config.backend, Backend::Claude(_)) && config.extras.claude.file_checkpointing {
+            command.env(claude::FILE_CHECKPOINTING_VAR, "true");
+        }
         for (key, value) in &config.env {
             command.env(key, value);
         }
@@ -596,6 +677,8 @@ impl Session {
             kind,
             stdin: Mutex::new(Some(stdin)),
             pending: Mutex::new(HashMap::new()),
+            withdrawn: Mutex::default(),
+            epoch: AtomicU64::new(0),
             session_id: Mutex::new(None),
             turn: Mutex::new(None),
             requests: Mutex::new(HashMap::new()),
@@ -654,7 +737,7 @@ impl Session {
                         return Err(SessionError::Startup(format!(
                             "no app-server handshake within {:?}",
                             config.startup_timeout
-                        )))
+                        )));
                     }
                 }
             }
@@ -751,7 +834,43 @@ impl Session {
         let pending = lock(&self.shared.pending)
             .remove(id)
             .ok_or_else(|| SessionError::UnknownApproval(id.to_string()))?;
-        self.answer(id, &pending, &decision)
+        self.answer(id, &pending, &decision, &[])
+    }
+
+    /// Allow a pending Claude request and save rules with it ("always allow"). Every update
+    /// must pass [`claude::check_permission_update`]; a refused one leaves the request pending.
+    pub fn approve_with_updates(&self, id: &str, updates: &[Value]) -> Result<(), SessionError> {
+        if self.shared.kind == Kind::Codex {
+            return Err(SessionError::Config(
+                "permission updates are a Claude feature".into(),
+            ));
+        }
+        updates
+            .iter()
+            .try_for_each(claude::check_permission_update)
+            .map_err(SessionError::Config)?;
+        let pending = lock(&self.shared.pending)
+            .remove(id)
+            .ok_or_else(|| SessionError::UnknownApproval(id.to_string()))?;
+        self.answer(id, &pending, &ApprovalDecision::Allow, updates)
+    }
+
+    /// Send one Claude user turn of text, images and documents.
+    pub fn send_user_content(
+        &self,
+        content: &[claude::UserContent],
+        uuid: Option<&str>,
+    ) -> Result<(), SessionError> {
+        match self.shared.kind {
+            Kind::Claude => {
+                let frame =
+                    claude::user_content_frame(content, uuid).map_err(SessionError::Config)?;
+                self.shared.write_line(&frame)
+            }
+            Kind::Codex => Err(SessionError::Config(
+                "content blocks are a Claude feature".into(),
+            )),
+        }
     }
 
     /// Deny a pending request. Shorthand for [`ApprovalDecision::Deny`].
@@ -775,6 +894,7 @@ impl Session {
         id: &str,
         pending: &Pending,
         decision: &ApprovalDecision,
+        updates: &[Value],
     ) -> Result<(), SessionError> {
         let _ = &pending.tool;
         let result = match self.shared.kind {
@@ -782,7 +902,12 @@ impl Session {
                 let request_id = pending.wire_id.as_str().unwrap_or(id);
                 let frame = match decision {
                     ApprovalDecision::Allow | ApprovalDecision::AllowForSession => {
-                        claude::permission_allow_frame(request_id, &pending.input)
+                        claude::permission_allow_with_updates_frame(
+                            request_id,
+                            &pending.input,
+                            updates,
+                        )
+                        .map_err(SessionError::Config)?
                     }
                     ApprovalDecision::Deny { message, interrupt } => claude::permission_deny_frame(
                         request_id,
@@ -812,14 +937,7 @@ impl Session {
         };
         if result.is_err() {
             // The answer never left: keep the request answerable.
-            lock(&self.shared.pending).insert(
-                id.to_string(),
-                Pending {
-                    tool: pending.tool.clone(),
-                    input: pending.input.clone(),
-                    wire_id: pending.wire_id.clone(),
-                },
-            );
+            self.shared.restore_pending(id, pending);
         }
         result
     }
@@ -829,7 +947,7 @@ impl Session {
     /// own). Returns whether an interrupt was sent: Codex has nothing to interrupt before
     /// its `turn/start` response arrived or after `turn/completed`.
     pub fn cancel(&self) -> Result<bool, SessionError> {
-        let released: Vec<(String, Pending)> = lock(&self.shared.pending).drain().collect();
+        let released = self.shared.release_pending();
         // Read the turn before answering anything: the answers can make the server finish
         // the turn, and the reader would clear it under us.
         let thread = self.session_id();
@@ -1022,4 +1140,160 @@ fn codex_reader(
         shared.codex_line(&line);
     }
     shared.emit(SessionEvent::Closed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+    const ASK: &str = r#"{"type":"control_request","request_id":"req_1","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{}}}"#;
+    const CANCEL: &str = r#"{"type":"control_cancel_request","request_id":"req_1"}"#;
+    const RESULT: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#;
+
+    /// Lines fed to the session, and how often it came back for more.
+    struct Feed {
+        lines: Receiver<String>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl Read for Feed {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let Ok(line) = self.lines.recv() else {
+                return Ok(0);
+            };
+            let line = format!("{line}\n");
+            buffer[..line.len()].copy_from_slice(line.as_bytes());
+            Ok(line.len())
+        }
+    }
+
+    /// A stdin that fails; while failing it lets the CLI withdraw the request.
+    struct Sink {
+        fail: Arc<AtomicBool>,
+        cancel: Sender<String>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if !self.fail.load(Ordering::SeqCst) {
+                return Ok(bytes.len());
+            }
+            let _ = self.cancel.send(CANCEL.to_string());
+            // Read one brought the request and read two brings the withdrawal; the reader
+            // asks a third time only after it has handled it.
+            while self.reads.load(Ordering::SeqCst) < 3 {
+                std::thread::yield_now();
+            }
+            Err(std::io::Error::other("write failed"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Fake {
+        stdin: Option<Sink>,
+        stdout: Option<Feed>,
+    }
+
+    impl SessionChild for Fake {
+        fn id(&self) -> u32 {
+            1
+        }
+        fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+            self.stdin
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Write + Send>)
+        }
+        fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+            self.stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>)
+        }
+        fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+            None
+        }
+        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+            Ok(None)
+        }
+        fn wait_then_kill(&mut self, _: Duration) -> std::io::Result<SessionWait> {
+            Ok(SessionWait::Exited(ExitStatus::default()))
+        }
+    }
+
+    fn fake() -> (Session, Sender<String>, Arc<AtomicBool>) {
+        let (lines_tx, lines) = channel();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let fail = Arc::new(AtomicBool::new(false));
+        let child = Fake {
+            stdin: Some(Sink {
+                fail: fail.clone(),
+                cancel: lines_tx.clone(),
+                reads: reads.clone(),
+            }),
+            stdout: Some(Feed { lines, reads }),
+        };
+        let config = SessionConfig::new(Backend::Claude(Default::default()));
+        let session = Session::spawn_with_child(config, |_| Ok(Box::new(child))).unwrap();
+        (session, lines_tx, fail)
+    }
+
+    fn until(session: &Session, wanted: impl Fn(&AgentEvent) -> bool) {
+        loop {
+            let event = session
+                .events()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            if matches!(&event, SessionEvent::Agent(agent) if wanted(agent)) {
+                return;
+            }
+        }
+    }
+
+    fn asked(event: &AgentEvent) -> bool {
+        matches!(event, AgentEvent::ApprovalRequested { .. })
+    }
+
+    #[test]
+    fn a_withdrawn_approval_cannot_be_approved() {
+        let (session, lines, _) = fake();
+        lines.send(ASK.into()).unwrap();
+        until(&session, asked);
+        lines.send(CANCEL.into()).unwrap();
+        until(&session, |e| {
+            matches!(e, AgentEvent::ApprovalWithdrawn { .. })
+        });
+        assert!(matches!(
+            session.approve("req_1", ApprovalDecision::Allow),
+            Err(SessionError::UnknownApproval(_))
+        ));
+    }
+
+    #[test]
+    fn a_withdrawal_during_a_failed_write_stays_withdrawn() {
+        let (session, lines, fail) = fake();
+        lines.send(ASK.into()).unwrap();
+        until(&session, asked);
+        fail.store(true, Ordering::SeqCst);
+        assert!(session.approve("req_1", ApprovalDecision::Allow).is_err());
+        assert!(session.pending_approvals().is_empty());
+    }
+
+    #[test]
+    fn the_end_of_a_turn_drops_pending_approvals() {
+        let (session, lines, _) = fake();
+        lines.send(ASK.into()).unwrap();
+        until(&session, asked);
+        lines.send(RESULT.into()).unwrap();
+        until(&session, |e| matches!(e, AgentEvent::Result { .. }));
+        assert!(session.pending_approvals().is_empty());
+        assert!(matches!(
+            session.approve("req_1", ApprovalDecision::Allow),
+            Err(SessionError::UnknownApproval(_))
+        ));
+    }
 }

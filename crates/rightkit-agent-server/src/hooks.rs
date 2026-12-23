@@ -1,9 +1,8 @@
 //! Daemon-side hook runner.
 //!
-//! Subscribes to a session's engine [`HookBus`] and runs the **user-configured** hooks that the
-//! engine's own chain does not run: URL and MCP-tool hooks for every published event, and command
-//! hooks for `PostToolUse` / `PostToolUseFailure` (the engine runs every other event's command
-//! hooks itself, through `HookBus::run_event_hooks`). The default is a safe no-op.
+//! Subscribes to a session's engine [`HookBus`] and runs the **user-configured** URL and MCP-tool
+//! hooks of every published event. Command hooks are the engine's alone: it runs and waits for them
+//! through `HookBus::run_event_hooks` and `HookBus::run_post_tool_use`. The default is a safe no-op.
 //!
 //! One configuration surface (tools rule 58): the `[hooks]` key of `config.toml`, the project
 //! hook file `hooks.json` in the state folder (trusted workspaces only) and the JSON-form environment
@@ -11,14 +10,11 @@
 //! Entries look like `{"matcher":"shell","command":"audit.sh"}`, `{"type":"url","command":"https://..."}`
 //! or `{"type":"mcp","command":"mcp__server__tool"}`.
 //!
-//! A command runs through the platform shell with context in the environment:
-//! `<PREFIX>_HOOK_EVENT`, `<PREFIX>_HOOK_TOOL`, `<PREFIX>_HOOK_SESSION`,
-//! `<PREFIX>_HOOK_ROLE`, `<PREFIX>_HOOK_SUCCESS`, `<PREFIX>_HOOK_MESSAGE`, and
-//! `<PREFIX>_HOOK_IS_ERROR`. HTTP hooks receive the same lifecycle data as JSON. `PreToolUse`
-//! command hooks are evaluated by the engine before dispatch so exit code 2 can deny the call;
-//! the daemon hook sinks are fire-and-forget and never block the agent loop.
+//! A command hook runs through the platform shell, reads the event as JSON on standard input in
+//! Claude Code's field names, and has the same context as `<PREFIX>_HOOK_*` variables. A URL hook
+//! gets one POST with the lifecycle data as JSON; the daemon hook sinks are fire-and-forget and
+//! never block the agent loop.
 
-use rightkit_hooks::agent_hooks::registry::{HookAdmissionV1, HookRejectionReasonV1};
 use rightkit_hooks::agent_hooks::{
     ConfiguredHooks, HookBus, HookEvent, HookKind, HookRegistry, IdentifiedHook,
 };
@@ -40,8 +36,8 @@ pub struct HookRunnerConfig {
     /// Shared, daemon-wide revocation registry consulted by the runner per
     /// event. `None` = runner ignores revocations.
     pub revoked: Option<Arc<HookRegistry>>,
-    /// The session workspace: command hooks start there and, in safe mode,
-    /// are confined to it. `None` falls back to the daemon's cwd.
+    /// The session workspace a project hook's revocation is scoped to. `None` falls back to the
+    /// daemon's cwd.
     pub workspace_root: Option<std::path::PathBuf>,
 }
 
@@ -57,8 +53,7 @@ impl HookRunnerConfig {
         }
     }
 
-    /// Whether the runner has anything to do: a URL or MCP hook anywhere, or a command hook on
-    /// the events whose command hooks the engine does not run.
+    /// Whether the runner has anything to do: a URL or MCP hook anywhere.
     fn is_empty(&self) -> bool {
         !self.hooks.iter().any(runner_serves)
     }
@@ -72,15 +67,7 @@ impl HookRunnerConfig {
 
 /// Whether the daemon runner (not the engine chain) serves `hook`.
 fn runner_serves(hook: &IdentifiedHook) -> bool {
-    match hook.spec.kind {
-        HookKind::Url | HookKind::Mcp => true,
-        // A `PostToolUse` hook that declares `rewrite` is awaited by the engine before the result is
-        // stored (`HookBus::rewrite_post_tool_result`), so the runner must not run it a second time.
-        HookKind::Command => {
-            matches!(hook.event.as_str(), "PostToolUse" | "PostToolUseFailure")
-                && !(hook.spec.rewrite && hook.event == "PostToolUse")
-        }
-    }
+    hook.spec.kind != HookKind::Command
 }
 
 /// Names the host to the hook crate: the prefix of the variables hooks read and receive and the
@@ -121,7 +108,7 @@ pub(crate) fn configure_session_hooks(bus: &HookBus, workspace_root: &Path) {
     bus.set_url_sink(Arc::new(|url: String, body: Value| {
         post_http_hook(url, body)
     }));
-    // The engine runs command hooks of every event but `PostToolUse*` through this bus, so the
+    // The engine runs the command hooks of every event through this bus, so the
     // bus must honour `/hooks/revoke` by the same stable key the list, test and runner paths use
     // (audit 2026-11-05 round 2, finding 3). The registry is read on every chain run, so a
     // revocation made after the session started applies to its next event.
@@ -290,12 +277,10 @@ struct HttpHookPayload {
     diff: Option<String>,
 }
 
-/// `confine` is the session's sandbox requirement (`--safe-mode`). Operator
-/// configured hook commands and hook MCP servers are operator-authored, not
-/// model-authored: outside safe mode they run unconfined (a typed, recorded
-/// opt-out on the launch context), so a hook script and its log may live
-/// anywhere the operator can reach. In safe mode every hook launch is
-/// AppContainer/Seatbelt/Landlock-confined and fails closed.
+/// `confine` is the session's sandbox requirement (`--safe-mode`). Hook MCP
+/// servers are operator-authored, not model-authored: outside safe mode they
+/// run unconfined (a typed, recorded opt-out on the launch context). In safe
+/// mode every launch is AppContainer/Seatbelt/Landlock-confined and fails closed.
 pub fn spawn_hook_runner_for_workspace(bus: &HookBus, workspace_root: &Path, confine: bool) {
     // The caller has already installed the session's hooks with `configure_session_hooks`.
     let mut config = HookRunnerConfig::from_bus(bus);
@@ -306,7 +291,7 @@ pub fn spawn_hook_runner_for_workspace(bus: &HookBus, workspace_root: &Path, con
         return;
     }
     if !config.needs_mcp() {
-        spawn_hook_runner_with_config_confined(bus, config, confine);
+        spawn_hook_runner_with_config(bus, config);
         return;
     }
     let bus = bus.clone();
@@ -343,15 +328,11 @@ pub fn spawn_hook_runner_for_workspace(bus: &HookBus, workspace_root: &Path, con
             .await,
         ));
         config.revoked = Some(shared_registry());
-        spawn_hook_runner_with_config_confined(&bus, config, confine);
+        spawn_hook_runner_with_config(&bus, config);
     });
 }
 
-pub fn spawn_hook_runner_with_config_confined(
-    bus: &HookBus,
-    config: HookRunnerConfig,
-    confine: bool,
-) {
+pub fn spawn_hook_runner_with_config(bus: &HookBus, config: HookRunnerConfig) {
     if config.is_empty() {
         return;
     }
@@ -442,16 +423,7 @@ pub fn spawn_hook_runner_with_config_confined(
                         continue;
                     }
                     match hook.spec.kind {
-                        HookKind::Command => {
-                            run(
-                                &hook.spec.command,
-                                hook.spec.timeout,
-                                &payload,
-                                &workspace_root,
-                                confine,
-                            )
-                            .await;
-                        }
+                        HookKind::Command => {}
                         HookKind::Url => post_http_hook(hook.spec.command.clone(), payload.clone()),
                         HookKind::Mcp => {
                             if let Some(manager) = &config.mcp {
@@ -538,164 +510,6 @@ fn invoke_mcp_hook(
     });
 }
 
-async fn run(
-    cmd: &str,
-    timeout: Duration,
-    payload: &HttpHookPayload,
-    workspace_root: &Path,
-    confine: bool,
-) {
-    let mut env = vec![
-        (
-            rightkit_agent_config::env_name("HOOK_EVENT"),
-            payload.event.clone(),
-        ),
-        (
-            rightkit_agent_config::env_name("HOOK_TOOL"),
-            payload.tool.clone().unwrap_or_default(),
-        ),
-        (
-            rightkit_agent_config::env_name("HOOK_SESSION"),
-            payload.session_id.clone(),
-        ),
-        (
-            rightkit_agent_config::env_name("HOOK_ROLE"),
-            payload.role.clone().unwrap_or_default(),
-        ),
-        (
-            rightkit_agent_config::env_name("HOOK_SUCCESS"),
-            payload
-                .success
-                .map(|v| if v { "1" } else { "0" })
-                .unwrap_or("")
-                .into(),
-        ),
-        (
-            rightkit_agent_config::env_name("HOOK_MESSAGE"),
-            payload.message.clone().unwrap_or_default(),
-        ),
-    ];
-    if let Some(e) = payload.is_error {
-        env.push((
-            rightkit_agent_config::env_name("HOOK_IS_ERROR"),
-            if e { "1" } else { "0" }.into(),
-        ));
-    }
-    if let Some(diff) = &payload.diff {
-        env.push((rightkit_agent_config::env_name("HOOK_DIFF"), diff.clone()));
-    }
-    let spec = hook_command_spec(cmd, env, workspace_root, confine);
-    let governor =
-        match rightkit_agent_coding_tools::process_resource_authority::require_process_resource_governor() {
-            Ok(governor) => governor,
-            Err(error) => {
-                tracing::warn!(hook_event = %payload.event, error = %error, "hook launch denied: process resource authority unavailable");
-                return;
-            }
-        };
-    let launcher =
-        rightkit_agent_coding_tools::process_resource_authority::GovernedProcessLaunchAdapter::new(
-            rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter,
-            governor,
-            rightkit_agent_coding_tools::process_resource_authority::ResourceKind::ChildProcess,
-            true,
-        );
-    let Ok(mut child) =
-        rightkit_sandbox::execution::ProcessLaunchAdapter::spawn(&launcher, spec).await
-    else {
-        // A hook cannot bypass native launch policy; unavailable launch is
-        // recorded as no execution rather than falling back to raw spawn.
-        // H8: the event fired but nothing actually ran, so admission must
-        // reject it — never manufacture evidence from the attempt alone.
-        record_hook_admission(
-            &payload.event,
-            HookAdmissionV1::from_execution(false, false, Vec::new()),
-        );
-        return;
-    };
-    // Native adapters intentionally return managed pipes. Drain both before
-    // waiting so a verbose hook cannot block itself on a full pipe. Nothing reads
-    // hook output, so it is discarded as it arrives: the daemon holds one chunk,
-    // never the whole stream (audit M6).
-    let stdout = child.take_stdout().map(drain_discarding);
-    let stderr = child.take_stderr().map(drain_discarding);
-    match tokio::time::timeout(timeout, child.wait()).await {
-        Ok(Ok(code)) => {
-            tracing::debug!(hook_event = %payload.event, exit_code = code, "hook completed");
-            // H8: the child was spawned AND produced a confirmed exit code —
-            // this is genuine host execution, so the hook is admitted.
-            record_hook_admission(
-                &payload.event,
-                HookAdmissionV1::from_execution(true, false, vec![cmd.to_string()]),
-            );
-        }
-        Ok(Err(error)) => {
-            tracing::warn!(hook_event = %payload.event, error = %error, "hook wait failed");
-            // H8: spawn happened but no confirmed result came back — reject,
-            // do not admit a half-observed process as evidence.
-            record_hook_admission(
-                &payload.event,
-                HookAdmissionV1::from_execution(false, false, Vec::new()),
-            );
-        }
-        Err(_) => {
-            let _ = child.cancel().await;
-            tracing::warn!(
-                hook_event = %payload.event,
-                timeout_secs = timeout.as_secs(),
-                "hook timed out and was cancelled"
-            );
-            // H8: cancelled before a result was observed — reject.
-            record_hook_admission(
-                &payload.event,
-                HookAdmissionV1::from_execution(false, false, Vec::new()),
-            );
-        }
-    }
-    // A backgrounded grandchild (`watcher &`) can hold the pipes open long after the
-    // hook itself exited. Give the readers a short grace, then drop them, so the
-    // serial runner moves on to the next hook (audit M6).
-    finish_readers(stdout.into_iter().chain(stderr), HOOK_OUTPUT_GRACE).await;
-}
-
-/// How long the runner keeps draining a hook's pipes after the hook exited.
-const HOOK_OUTPUT_GRACE: Duration = Duration::from_secs(2);
-const HOOK_DRAIN_CHUNK_BYTES: usize = 8 * 1024;
-
-/// Read `stream` to EOF in fixed chunks and discard them. Returns the byte count.
-fn drain_discarding<R>(mut stream: R) -> tokio::task::JoinHandle<u64>
-where
-    R: tokio::io::AsyncRead + Unpin + Send + 'static,
-{
-    tokio::spawn(async move {
-        let mut chunk = vec![0u8; HOOK_DRAIN_CHUNK_BYTES];
-        let mut total = 0u64;
-        loop {
-            match tokio::io::AsyncReadExt::read(&mut stream, &mut chunk).await {
-                Ok(0) | Err(_) => return total,
-                Ok(read) => total = total.saturating_add(read as u64),
-            }
-        }
-    })
-}
-
-/// Wait at most `grace` (in total) for the pipe readers, then abort the rest, which closes the
-/// daemon's read ends.
-async fn finish_readers(
-    readers: impl IntoIterator<Item = tokio::task::JoinHandle<u64>>,
-    grace: Duration,
-) {
-    let deadline = tokio::time::Instant::now() + grace;
-    for mut reader in readers {
-        if tokio::time::timeout_at(deadline, &mut reader)
-            .await
-            .is_err()
-        {
-            reader.abort();
-        }
-    }
-}
-
 /// The scope a hook's revocation identity lives in: the session workspace, canonicalised when
 /// it exists so `/ws` and `/ws/.` name the same scope on every OS.
 pub(crate) fn workspace_scope(workspace_root: &Path) -> String {
@@ -734,98 +548,8 @@ pub(crate) fn hook_revocation_key(hook: &IdentifiedHook, scope: &str) -> String 
     format!("{HOOK_KEY_PREFIX}{}:{}:{digest}", hook.event, hook.origin)
 }
 
-/// Launch spec for a daemon command hook: the platform shell, started in the
-/// session workspace, whose root is also the sandbox root in safe mode.
-fn hook_command_spec(
-    cmd: &str,
-    env: Vec<(String, String)>,
-    workspace_root: &Path,
-    confine: bool,
-) -> rightkit_sandbox::execution::CommandLaunchSpec {
-    #[cfg(windows)]
-    let (sh, flag) = ("cmd", "/C");
-    #[cfg(not(windows))]
-    let (sh, flag) = ("sh", "-c");
-    let root = workspace_root.to_string_lossy().into_owned();
-    rightkit_sandbox::execution::CommandLaunchSpec {
-        program: sh.into(),
-        argv: vec![flag.into(), cmd.into()],
-        cwd: root.clone(),
-        context: rightkit_sandbox::execution::ProcessLaunchContext {
-            workspace_root: root,
-            sandbox_profile: Some("hook".into()),
-            sandbox_required: confine,
-            network_required: false,
-        },
-        env,
-    }
-}
-
-/// H8 admission logging: the single place `run()`'s daemon-side command
-/// hooks report their admission decision. Delegates all branching to
-/// [`HookAdmissionV1::from_execution`] (the one hook-admission authority
-/// shared with `rightkit_hooks::agent_hooks::registry`'s dry-run path) — this function
-/// only records the outcome, it never re-derives one.
-fn record_hook_admission(event: &str, admission: HookAdmissionV1) {
-    match admission {
-        HookAdmissionV1::Admitted { invoked } => {
-            tracing::debug!(hook_event = %event, invoked = ?invoked, "H8 hook admission: admitted");
-        }
-        HookAdmissionV1::Rejected { reason } => {
-            let reason_label = match reason {
-                HookRejectionReasonV1::Revoked => "revoked",
-                HookRejectionReasonV1::NoRealExecution => "no_real_execution",
-            };
-            tracing::debug!(
-                hook_event = %event,
-                reason = reason_label,
-                "H8 hook admission: rejected — hook event alone did not manufacture evidence"
-            );
-        }
-    }
-}
-
 #[cfg(test)]
-mod hook_runner_workspace_tests {
-    use super::*;
-
-    #[test]
-    fn command_hook_runs_in_session_workspace() {
-        let workspace = std::env::temp_dir().join("hook-ws");
-        let spec = hook_command_spec("pwd > marker", Vec::new(), &workspace, false);
-        let expected = workspace.to_string_lossy().into_owned();
-        assert_eq!(spec.cwd, expected);
-        assert_eq!(spec.context.workspace_root, expected);
-        assert!(!spec.context.sandbox_required);
-        assert_eq!(spec.argv.last().map(String::as_str), Some("pwd > marker"));
-    }
-
-    #[test]
-    fn safe_mode_confines_command_hook_to_session_workspace() {
-        let workspace = std::env::temp_dir().join("hook-safe-ws");
-        let spec = hook_command_spec("./scripts/post.sh", Vec::new(), &workspace, true);
-        assert!(spec.context.sandbox_required);
-        assert_eq!(spec.context.workspace_root, workspace.to_string_lossy());
-        assert_ne!(
-            Some(spec.context.workspace_root.clone()),
-            std::env::current_dir()
-                .ok()
-                .map(|cwd| cwd.to_string_lossy().into_owned())
-        );
-    }
-
-    #[test]
-    fn runner_config_for_workspace_carries_the_workspace() {
-        let config = HookRunnerConfig {
-            workspace_root: Some(std::path::PathBuf::from("ws")),
-            ..HookRunnerConfig::default()
-        };
-        assert_eq!(config.workspace_root.as_deref(), Some(Path::new("ws")));
-    }
-}
-
-#[cfg(test)]
-mod hook_audit_m4_m6_tests {
+mod hook_audit_m4_tests {
     use super::*;
     use rightkit_hooks::agent_hooks::HookSpec;
 
@@ -908,30 +632,6 @@ mod hook_audit_m4_m6_tests {
         assert_eq!(resolve_revocation_key(&key, &bus, "/ws"), Some(key.clone()));
         assert!(apply_revocation(&registry, key.clone(), Some(key.clone()), false).revoked);
         assert!(!apply_revocation(&registry, key.clone(), Some(key), true).revoked);
-    }
-
-    #[tokio::test]
-    async fn drain_discards_output_without_retaining_it() {
-        let (reader, mut writer) = tokio::io::duplex(64 * 1024);
-        let handle = drain_discarding(reader);
-        let chunk = vec![b'x'; 1024 * 1024];
-        for _ in 0..8 {
-            tokio::io::AsyncWriteExt::write_all(&mut writer, &chunk)
-                .await
-                .unwrap();
-        }
-        drop(writer);
-        assert_eq!(handle.await.unwrap(), 8 * 1024 * 1024);
-    }
-
-    #[tokio::test]
-    async fn pipe_held_by_a_background_child_does_not_block_the_runner() {
-        // The writer stays open, as a backgrounded grandchild holding stdout would.
-        let (reader, _held_open) = tokio::io::duplex(1024);
-        let handle = drain_discarding(reader);
-        let started = tokio::time::Instant::now();
-        finish_readers(Some(handle), Duration::from_millis(100)).await;
-        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }
 

@@ -10,7 +10,7 @@ macro_rules! endpoint {
     };
 }
 
-pub(super) const ENDPOINT_GROUP_12_DESKTOP: [ApiEndpoint; 62] = [
+pub(super) const ENDPOINT_GROUP_12_DESKTOP: [ApiEndpoint; 66] = [
     endpoint!("GET", "/workspace/tree", "List a workspace directory"),
     endpoint!(
         "POST",
@@ -25,15 +25,31 @@ pub(super) const ENDPOINT_GROUP_12_DESKTOP: [ApiEndpoint; 62] = [
     ),
     endpoint!(
         "POST",
+        "/workspace/entries",
+        "Create a workspace file or directory"
+    ),
+    endpoint!(
+        "POST",
+        "/workspace/entries/rename",
+        "Rename a workspace file or directory"
+    ),
+    endpoint!(
+        "POST",
+        "/workspace/trash",
+        "Move a workspace entry to the workspace trash"
+    ),
+    endpoint!(
+        "POST",
+        "/workspace/trash/restore",
+        "Restore entries from the workspace trash"
+    ),
+    endpoint!(
+        "POST",
         "/workspace/search",
         "Search workspace names or content"
     ),
     endpoint!("GET", "/workspace/artifacts", "List workspace artifacts"),
-    endpoint!(
-        "GET",
-        "/workspace/recent",
-        "List recently opened workspace files"
-    ),
+    endpoint!("GET", "/workspace/recent", "List recently opened projects"),
     endpoint!(
         "GET",
         "/workspace/watch",

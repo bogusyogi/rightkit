@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7
+
+- The marketplace file is never taken from the current directory or a relative path (rightkit#1517): new `configured_plugin_marketplace_path` returns `None` without a configured location, and `default_plugin_marketplace_path` then returns an empty path.
+- Requires `rightkit-agent-config` 0.2.0.
+
 ## 0.1.6
 
 - `plugin_manifest_json` (and with it `plugin_manifest_json_with_provenance`) adds `uiSlots`: the contributions the host may show, empty for a disabled plugin or invalid slot declarations. Requires rightkit-agent-plugins 0.1.4 for `PluginManifest::active_ui_contributions`.

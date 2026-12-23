@@ -135,5 +135,7 @@ pub fn encode_keywords(text: &str, symbols: &SymbolTable) -> Result<EncodedKeywo
 fn parse_float(field: &str, line: &str) -> Result<f32> {
     field
         .parse()
-        .map_err(|_| Error::Config(format!("keywords: bad number `{field}` in `{line}`")))
+        .ok()
+        .filter(|value: &f32| value.is_finite())
+        .ok_or_else(|| Error::Config(format!("keywords: bad number `{field}` in `{line}`")))
 }

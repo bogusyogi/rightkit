@@ -1,0 +1,49 @@
+// One sync pass on demand, and what its answer means. The order is the rule: the roster the pass verified is checked
+// first, so a revocation in it wipes before anything else is read from the answer. The app owns the wording.
+
+import type { Revocation } from "./enroll/revocation.js";
+import type { CommandMap } from "./protocol.js";
+import { syncRefusal } from "./types.js";
+
+export type SyncOutcome =
+  /** This device is revoked, by the signed roster or the core's `self_revoked`. The vault is locked. */
+  | "revoked"
+  /** The server's answer contradicts the signed roster and was discarded. */
+  | "contradicted"
+  /** The server refused this device's sign-in. The vault is locked and nothing was wiped on that word. */
+  | "sign_in_refused"
+  /** The pass finished and its roster was checked, or it carried none. */
+  | "done"
+  | "rollback"
+  /** No answer, an unfinished pass, or a roster that could not be checked. */
+  | "failed";
+
+export interface SyncPassSteps {
+  /** The `sync.pass` worker call. Its errors are passed on. */
+  pass(): Promise<CommandMap["sync.pass"]["result"]>;
+  readonly revocation: Pick<Revocation, "reconcilePass" | "serverSaysRevoked">;
+  /** Lock the session. */
+  lock(why: "revoked" | "sign_in_refused"): void;
+}
+
+export async function runSyncPass(steps: SyncPassSteps): Promise<SyncOutcome> {
+  const { status, serverRefused, roster } = await steps.pass();
+  const checked = await steps.revocation.reconcilePass(roster, () => steps.lock("revoked"));
+  if (checked === "revoked") return "revoked";
+  const refusal = syncRefusal({ status, serverRefused });
+  if (refusal === "self_revoked") {
+    steps.lock("revoked");
+    return "revoked";
+  }
+  if (refusal === "server_contradicts_roster") return "contradicted";
+  if (refusal === "auth") {
+    // A refused pass verifies no roster, so there is none to re-read and this ends "unverified".
+    await steps.revocation.serverSaysRevoked(
+      () => Promise.reject(new Error("roster unavailable")),
+      () => steps.lock("sign_in_refused"),
+    );
+    return "sign_in_refused";
+  }
+  if (status["code"] === "ok" && checked !== "unverified") return "done";
+  return status["code"] === "rollback" ? "rollback" : "failed";
+}

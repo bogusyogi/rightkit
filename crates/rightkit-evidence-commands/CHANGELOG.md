@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Requires `rightkit-evidence-application` 0.3.0.
+
 ## 0.2.1
 
 - `commands::run` change from 2a85de778. 0.2.0 on crates.io keeps the earlier files (preflight G34).

@@ -900,3 +900,58 @@ fn a_tombstone_with_an_invalid_deleted_at_is_refused_and_not_recorded() {
         invalid_deleted_at_is_refused_and_not_recorded,
     );
 }
+
+/// rightkit#2499: an agent source may spell its digest bare or with one `sha256:` prefix. The
+/// spelling is kept, and any other digest is refused.
+fn tagged_agent_source_digest_is_accepted(dir: &Path) -> Check {
+    let target = open_store(dir, "sources")?;
+    target
+        .db
+        .lock()
+        .execute_batch(
+            "CREATE TABLE cortex_agent_memory_source_v1 (
+                 memory_id TEXT, request_id TEXT, repository_id TEXT, scope_id TEXT,
+                 caller_id TEXT, raw_body BLOB, raw_sha256 TEXT, caller_input_json TEXT,
+                 recorded_at_ms INTEGER)",
+        )
+        .map_err(|error| format!("create the agent source table: {error}"))?;
+    let line = |name: &str, digest: String| -> Result<String, String> {
+        let mut line: Value = serde_json::from_str(&memory_line(name, "abc", BEFORE_DELETE))
+            .map_err(|error| error.to_string())?;
+        line["provenance"]["agent_sources"] = json!([{
+            "request_id": name, "repository_id": "repo", "scope_id": "qa",
+            "caller_id": "agent", "raw_sha256": digest, "recorded_at_ms": 1
+        }]);
+        Ok(line.to_string())
+    };
+    let tagged = format!("sha256:{SHA256_ABC}");
+    let outcomes = target.import_text(&lines(&[
+        line("tagged", tagged.clone())?,
+        line("twice", format!("sha256:{tagged}"))?,
+        line("other", format!("sha256:{SHA256_EMPTY}"))?,
+    ]))?;
+    expect_outcomes(
+        "tagged digests",
+        &outcomes,
+        &[
+            "qa/tagged inserted",
+            "qa/twice rejected agent_source_mismatch",
+            "qa/other rejected agent_source_mismatch",
+        ],
+    )?;
+    let stored: String = target
+        .db
+        .lock()
+        .query_row(
+            "SELECT group_concat(raw_sha256) FROM cortex_agent_memory_source_v1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| format!("read the agent sources: {error}"))?;
+    need_eq(stored, tagged, "stored digest spelling")
+}
+
+#[test]
+fn an_agent_source_digest_may_carry_one_sha256_prefix() {
+    run("tagged_digest", tagged_agent_source_digest_is_accepted);
+}

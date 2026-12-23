@@ -425,6 +425,44 @@ pub(crate) fn classify_generation_completeness(response: &LlmResponse) -> Genera
     GenerationCompleteness::Complete
 }
 
+/// EFF-009 for a `Malformed` reply the model can correct: every call has an id of its own and a
+/// name, and the reply was not cut or refused. Bad arguments become `{}` (history sent back to a
+/// provider must parse) and each call is returned with the error result that answers it. `None`
+/// leaves `response` untouched.
+pub(crate) fn reject_malformed_calls(
+    response: &mut LlmResponse,
+) -> Option<Vec<(rightkit_agent_engine_protocol::ToolCall, String)>> {
+    if classify_generation_completeness(response) != GenerationCompleteness::Malformed
+        || response
+            .finish_reason
+            .as_deref()
+            .is_some_and(is_safety_finish_reason)
+    {
+        return None;
+    }
+    let mut ids = std::collections::HashSet::new();
+    if response.tool_calls.iter().any(|call| {
+        call.id.trim().is_empty() || call.name.trim().is_empty() || !ids.insert(call.id.as_str())
+    }) {
+        return None;
+    }
+    let mut rejected = Vec::with_capacity(response.tool_calls.len());
+    for call in &mut response.tool_calls {
+        let reason = if tool_call_is_malformed(call) {
+            call.arguments_json = "{}".into();
+            "its arguments are not valid JSON. Send it again with one complete JSON object"
+        } else {
+            "another call in the same reply had arguments that are not valid JSON. Send it again"
+        };
+        let summary = format!(
+            "Tool call '{}' ({}) was not run: {reason}.",
+            call.id, call.name
+        );
+        rejected.push((call.clone(), summary));
+    }
+    Some(rejected)
+}
+
 /// Enforce the EFF-009 gate: only `Complete` turns may keep their tool calls.
 /// An `IncompleteGeneration`/`Malformed` turn has its tool calls cleared
 /// before this response ever reaches the approval/dispatch loop, so zero
@@ -619,5 +657,38 @@ impl EffectAdmissionTrace {
     pub fn is_canonically_ordered(&self, call_id: &str) -> bool {
         let observed = self.stages_for(call_id);
         observed.windows(2).all(|pair| pair[0] <= pair[1])
+    }
+}
+
+#[cfg(test)]
+mod reject_malformed_tests {
+    use super::*;
+    use rightkit_agent_engine_protocol::ToolCall;
+
+    fn reply(finish: &str) -> LlmResponse {
+        let call = |id: &str, arguments: &str| ToolCall {
+            id: id.into(),
+            name: "write_file".into(),
+            arguments_json: arguments.into(),
+        };
+        LlmResponse {
+            tool_calls: vec![call("a", "{\"path\":"), call("b", "{}")],
+            finish_reason: Some(finish.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn every_call_of_a_malformed_reply_gets_one_result_and_parsable_arguments() {
+        let mut response = reply("tool_calls");
+        let rejected = reject_malformed_calls(&mut response).expect("malformed reply");
+        assert_eq!(rejected.len(), 2);
+        assert!(rejected[0].1.contains("arguments are not valid JSON"));
+        assert!(response
+            .tool_calls
+            .iter()
+            .all(|call| call.arguments_json == "{}"));
+        assert!(reject_malformed_calls(&mut reply("length")).is_none());
+        assert!(reject_malformed_calls(&mut reply("content_filter")).is_none());
     }
 }

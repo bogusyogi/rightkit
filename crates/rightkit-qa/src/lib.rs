@@ -135,6 +135,8 @@ pub mod signing;
 pub mod snapshot;
 /// The Android part of the snapshot: the app's private data dir through `run-as`.
 pub(crate) mod snapshot_android;
+/// Memory soak of running processes: idle and active phases, footprint budget, growth check (rightkit#894).
+pub mod soak;
 pub mod steps;
 pub mod storage;
 pub mod suite;

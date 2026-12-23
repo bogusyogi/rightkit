@@ -547,6 +547,153 @@ impl SendDedup {
     }
 }
 
+// ---- skill installs ----------------------------------------------------------------------
+
+/// The method a paired phone calls to install a skill on this computer.
+pub const SKILL_INSTALL_METHOD: &str = "skills.install";
+/// Longest skill text a phone may offer, in bytes.
+pub const SKILL_CONTENT_MAX: usize = 128 * 1024;
+/// How long a skill install waits for the owner at the computer.
+pub const SKILL_APPROVAL_WAIT: Duration = Duration::from_secs(60);
+const SKILL_SLUG_MAX: usize = 128;
+const SKILL_DESCRIPTION_MAX: usize = 1024;
+const SKILL_TAGS_MAX: usize = 16;
+
+/// A skill a phone asks this computer to install, checked for shape and size only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkillOffer {
+    pub slug: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+    pub content: String,
+}
+
+impl SkillOffer {
+    /// `{slug, content, name?, description?, tags?}`.
+    pub fn parse(params: &Value) -> Result<Self, PhoneError> {
+        let slug = str_param(params, "slug")?;
+        if slug.len() > SKILL_SLUG_MAX
+            || slug.starts_with('.')
+            || !slug
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(PhoneError::invalid("`slug` is letters, digits, -, _ or ."));
+        }
+        let content = params
+            .get("content")
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| PhoneError::invalid("missing param `content`"))?;
+        if content.len() > SKILL_CONTENT_MAX {
+            return Err(PhoneError::new("too_large", "the skill is too large"));
+        }
+        let optional = |key: &str, max: usize| match params.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(text)) if text.len() <= max => Ok(Some(text.clone())),
+            Some(_) => Err(PhoneError::invalid(format!(
+                "`{key}` is at most {max} bytes of text"
+            ))),
+        };
+        let tags: Vec<String> = match params.get("tags") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(tags) => serde_json::from_value(tags.clone())
+                .map_err(|_| PhoneError::invalid("`tags` is a list of text"))?,
+        };
+        if tags.len() > SKILL_TAGS_MAX || tags.iter().any(|tag| tag.len() > SKILL_SLUG_MAX) {
+            return Err(PhoneError::invalid("`tags` is too long"));
+        }
+        Ok(Self {
+            slug: slug.to_string(),
+            name: optional("name", SKILL_SLUG_MAX)?,
+            description: optional("description", SKILL_DESCRIPTION_MAX)?,
+            tags,
+            content: content.to_string(),
+        })
+    }
+
+    /// Everything the owner allows: the name, description and tags reach the model too, so they
+    /// are shown above the text when the phone sent any.
+    fn preview(&self) -> String {
+        let mut head = String::new();
+        if let Some(name) = &self.name {
+            head.push_str(&format!("name: {name}\n"));
+        }
+        if let Some(description) = &self.description {
+            head.push_str(&format!("description: {description}\n"));
+        }
+        if !self.tags.is_empty() {
+            head.push_str(&format!("tags: {}\n", self.tags.join(", ")));
+        }
+        if head.is_empty() {
+            return self.content.clone();
+        }
+        format!("{head}\n{}", self.content)
+    }
+}
+
+/// The host's own install pipeline. It runs only after the owner allowed the offer, and applies
+/// the same validation as an install made at the computer.
+pub trait SkillInstaller: Send + Sync {
+    fn install(&self, from: &Caller, offer: &SkillOffer) -> Result<Value, PhoneError>;
+}
+
+/// [`SKILL_INSTALL_METHOD`]: every install is held for the owner at the computer. No policy mode
+/// or setting skips the question.
+#[derive(Default)]
+pub struct SkillInstalls {
+    dedup: SendDedup,
+}
+
+impl SkillInstalls {
+    /// Hold the offer on `asks` (the owner UI shows the whole skill text as the preview) for up
+    /// to `wait`, then install it. `params` carries `clientMsgId`, so a retry asks once.
+    pub fn install(
+        &self,
+        asks: &Asks,
+        installer: &dyn SkillInstaller,
+        caller: &Caller,
+        params: &Value,
+        wait: Duration,
+    ) -> Result<Value, PhoneError> {
+        let client = client_id(params)?;
+        let offer = SkillOffer::parse(params)?;
+        let key = (caller.device_id.clone(), client.to_string());
+        if let Some(answer) = self.dedup.begin(&key)? {
+            return Ok(answer);
+        }
+        let card = AskCard {
+            device_id: caller.device_id.clone(),
+            device_name: caller.name.clone(),
+            chat: SKILL_INSTALL_METHOD.to_string(),
+            chat_name: offer.slug.clone(),
+            preview: offer.preview(),
+            created_ms: now_ms(),
+        };
+        let done = match asks.ask(card, wait) {
+            Answer::Allowed => installer.install(caller, &offer),
+            Answer::Declined => Err(PhoneError::new(
+                "declined",
+                "the install was declined on the computer",
+            )),
+            Answer::TimedOut => Err(PhoneError::retry(
+                "approval_timeout",
+                "nobody answered on the computer",
+            )),
+            Answer::Busy => Err(PhoneError::retry(
+                "busy",
+                "too many requests are waiting on the computer",
+            )),
+        };
+        match &done {
+            Ok(value) => self.dedup.finish(&key, value.clone()),
+            Err(_) => self.dedup.forget(&key),
+        }
+        done
+    }
+}
+
 // ---- phone to computer: uploads ----------------------------------------------------------
 
 /// Where a phone's items land. Implemented by the host over its own receive handling; this module
@@ -1012,4 +1159,105 @@ fn common_parent(paths: &[String]) -> Option<String> {
             .display()
             .to_string()
     })
+}
+
+#[cfg(test)]
+mod skill_install_tests {
+    use super::*;
+
+    struct Recorder(Mutex<Vec<SkillOffer>>);
+
+    impl SkillInstaller for Recorder {
+        fn install(&self, _from: &Caller, offer: &SkillOffer) -> Result<Value, PhoneError> {
+            lock(&self.0).push(offer.clone());
+            Ok(json!({ "slug": offer.slug }))
+        }
+    }
+
+    fn phone() -> Caller {
+        Caller {
+            device_id: "device".into(),
+            pairing_id: "pairing".into(),
+            name: "Phone".into(),
+            platform: "ios".into(),
+        }
+    }
+
+    fn answered(asks: &Asks, allow: bool) {
+        for _ in 0..1000 {
+            if let Some(card) = asks.pending().first() {
+                assert_eq!(card["chatName"], "notes");
+                assert_eq!(card["preview"], "# Notes");
+                assert!(asks.answer(card["askId"].as_str().expect("id"), allow));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no card was raised");
+    }
+
+    #[test]
+    fn a_skill_installs_only_after_the_owner_allows_it() {
+        let (asks, installs) = (Asks::default(), SkillInstalls::default());
+        let installed = Recorder(Mutex::new(Vec::new()));
+        let params = json!({"clientMsgId": "install-01", "slug": "notes", "content": "# Notes"});
+        let call = || {
+            installs.install(
+                &asks,
+                &installed,
+                &phone(),
+                &params,
+                Duration::from_secs(10),
+            )
+        };
+
+        let declined = std::thread::scope(|scope| {
+            let waiting = scope.spawn(call);
+            answered(&asks, false);
+            waiting.join().expect("thread")
+        });
+        assert_eq!(declined.expect_err("declined").code, "declined");
+        assert!(lock(&installed.0).is_empty());
+
+        let allowed = std::thread::scope(|scope| {
+            let waiting = scope.spawn(call);
+            answered(&asks, true);
+            waiting.join().expect("thread")
+        });
+        assert_eq!(allowed.expect("allowed")["slug"], "notes");
+        // A retry answers from the first install without asking again.
+        assert_eq!(call().expect("retry")["deduplicated"], true);
+        assert_eq!(lock(&installed.0).len(), 1);
+    }
+
+    #[test]
+    fn the_owner_sees_the_metadata_that_is_installed() {
+        let offer = SkillOffer::parse(
+            &json!({"slug": "notes", "description": "Takes notes", "content": "# Notes"}),
+        )
+        .expect("offer");
+        assert_eq!(offer.preview(), "description: Takes notes\n\n# Notes");
+    }
+
+    #[test]
+    fn an_unanswered_or_escaping_offer_installs_nothing() {
+        let (asks, installs) = (Asks::default(), SkillInstalls::default());
+        let installed = Recorder(Mutex::new(Vec::new()));
+        let call = |slug: &str| {
+            let params = json!({"clientMsgId": "install-02", "slug": slug, "content": "# Notes"});
+            installs.install(
+                &asks,
+                &installed,
+                &phone(),
+                &params,
+                Duration::from_millis(20),
+            )
+        };
+        assert_eq!(call("../notes").expect_err("slug").code, "invalid_request");
+        assert_eq!(
+            call("notes").expect_err("unanswered").code,
+            "approval_timeout"
+        );
+        assert!(lock(&installed.0).is_empty());
+    }
 }

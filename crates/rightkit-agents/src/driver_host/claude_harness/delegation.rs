@@ -117,6 +117,10 @@ pub enum LaunchPolicyViolation {
     McpConfigMissingOrEmpty,
     SystemPolicyNotRunScoped,
     BypassPermissionsFlagPresent,
+    /// A flag that can load code or configuration into a locked launch.
+    ForbiddenLaunchFlag {
+        flag: String,
+    },
     EnvDenialWeakened {
         missing: Vec<String>,
     },
@@ -166,6 +170,11 @@ impl std::fmt::Display for LaunchPolicyViolation {
                     host_names::display_name()
                 )
             }
+            LaunchPolicyViolation::ForbiddenLaunchFlag { flag } => write!(
+                f,
+                "{flag} is refused: plugin and settings hooks would run commands outside the {} gate",
+                host_names::display_name()
+            ),
             LaunchPolicyViolation::EnvDenialWeakened { missing } => {
                 write!(
                     f,
@@ -210,12 +219,12 @@ pub fn enforce_delegation_launch_policy(spec: &CliLaunchSpec) -> Result<(), Laun
         Some(other) => {
             return Err(LaunchPolicyViolation::NativeToolSurfaceEnabled {
                 found: other.to_string(),
-            })
+            });
         }
         None => {
             return Err(LaunchPolicyViolation::NativeToolSurfaceEnabled {
                 found: "<missing --tools flag>".to_string(),
-            })
+            });
         }
     }
 
@@ -225,12 +234,12 @@ pub fn enforce_delegation_launch_policy(spec: &CliLaunchSpec) -> Result<(), Laun
         Some(other) => {
             return Err(LaunchPolicyViolation::AllowedToolsNotPinnedToCoderight {
                 found: other.to_string(),
-            })
+            });
         }
         None => {
             return Err(LaunchPolicyViolation::AllowedToolsNotPinnedToCoderight {
                 found: "<missing --allowedTools flag>".to_string(),
-            })
+            });
         }
     }
 
@@ -248,6 +257,18 @@ pub fn enforce_delegation_launch_policy(spec: &CliLaunchSpec) -> Result<(), Laun
     // Fail closed on permission bypass: the host app owns approvals.
     if has_flag(&args, "--dangerously-skip-permissions") {
         return Err(LaunchPolicyViolation::BypassPermissionsFlagPresent);
+    }
+    // Plugin hooks run any command as the user, whatever `--tools` says.
+    for flag in ["--plugin-dir", "--setting-sources"] {
+        let present = args.iter().any(|arg| {
+            arg.strip_prefix(flag)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        });
+        if present {
+            return Err(LaunchPolicyViolation::ForbiddenLaunchFlag {
+                flag: flag.to_string(),
+            });
+        }
     }
     // The env-denial set must not have been weakened.
     let denied = harness_denied_env_vars();
@@ -446,5 +467,52 @@ impl DelegationLedger {
             .lock()
             .map(|state| state.active.len())
             .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_locked_launch_refuses_plugin_and_setting_flags() {
+        let options = ClaudeLaunchOptions {
+            executable: "claude".into(),
+            cwd: ".".into(),
+            mcp_config: "{}".into(),
+            session_id: None,
+            resume_session_id: None,
+            model: None,
+        };
+        let legacy = options.launch_spec().unwrap();
+        let spec = |extra: &[&str]| {
+            let mut argv = legacy.args.clone();
+            argv.extend(extra.iter().map(|arg| arg.to_string()));
+            CliLaunchSpec {
+                provider_id: CliProviderId::new("claude"),
+                transport: crate::driver_host::cli_runtime::ids::CliTransportKind::ClaudeStreamJson,
+                executable: legacy.program.clone(),
+                argv,
+                env_keep: Vec::new(),
+                env_remove: harness_denied_env_vars().into_iter().collect(),
+                env: Vec::new(),
+                cwd: legacy.cwd.clone(),
+                mcp_server: None,
+                profile_hash: String::new(),
+                session_id: String::new(),
+            }
+        };
+        assert!(enforce_delegation_launch_policy(&spec(&[])).is_ok());
+        for extra in [
+            &["--plugin-dir", "/p"][..],
+            &["--plugin-dir=/p"],
+            &["--setting-sources", "user"],
+            &["--setting-sources="],
+        ] {
+            assert!(matches!(
+                enforce_delegation_launch_policy(&spec(extra)),
+                Err(LaunchPolicyViolation::ForbiddenLaunchFlag { .. })
+            ));
+        }
     }
 }

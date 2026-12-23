@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.8
+
+- BREAKING: the retired Unified lane is removed: `RetiredModelSettingsProvider`, `install_retired_settings_provider`, `reclaim_retired_unified`, `unified_replacement_pending`, `replacement_pending` (use `tdt_replacement_pending`) and `ActivationHost::finalize_retired_switch`. `remove_retired_model_leftovers` now covers the retired TDT revisions only.
+- `model_update_prompt::maybe_prompt_replacement_when_idle`: the prompt waits on the host's idle notification instead of polling. Additive.
+- `ane_cache_prune::prune_own_ane_temps` (macOS): removes this process's own compile staging bundles at exit. Not yet verified on a Mac.
+
 ## 0.3.7
 
 - `reclaim_after_upgrade`: frees models an upgrade no longer uses. Moved from HeardRight. (bogusyogi/heardright#349)

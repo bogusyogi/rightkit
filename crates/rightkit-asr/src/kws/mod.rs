@@ -78,7 +78,7 @@ pub use onset::{
 
 use crate::error::{Error, Result};
 use context_graph::ContextGraph;
-use decoder::{DecoderOptions, DecoderResult};
+use decoder::{DecoderOptions, DecoderResult, Detected};
 use fbank::{FbankTables, OnlineFbank};
 use math::Math;
 use model::{StateTensor, Zipformer2Transducer};
@@ -312,8 +312,8 @@ pub struct KeywordDetection {
     pub gap_violation: bool,
     /// Onset estimates; `None` unless [`KeywordSpotterConfig::onset`] is set.
     pub onset: Option<KeywordOnset>,
-    /// Shared confirm beams only: why `onset` is `None` although estimation is on (the history
-    /// the estimator needs was evicted); always `None` for an ordinary stream.
+    /// Why `onset` is `None` although estimation is on: the estimate failed (the detection
+    /// stands), or, on a shared confirm beam, the history the estimator needs was evicted.
     pub onset_unavailable: Option<&'static str>,
 }
 
@@ -345,6 +345,9 @@ pub struct DecoderTableReport {
     pub model_bytes: usize,
 }
 
+/// [`KeywordDetection::onset_unavailable`] when the estimator itself failed.
+const ONSET_ESTIMATION_FAILED: &str = "onset_estimation_failed";
+
 /// Most rows [`KeywordSpotterConfig::decoder_table`] will precompute (1.3 KB each for the
 /// 320-dim decoder); a keyword graph needing more keeps the plain decoder path.
 const DECODER_TABLE_MAX_ROWS: usize = 4096;
@@ -362,6 +365,7 @@ pub struct KwsModel {
     encoder: PathBuf,
     decoder: PathBuf,
     joiner: PathBuf,
+    features: FbankConfig,
     feature_dim: usize,
     threads: usize,
     static_batch: bool,
@@ -387,6 +391,7 @@ impl KwsModel {
             encoder: config.encoder.clone(),
             decoder: config.decoder.clone(),
             joiner: config.joiner.clone(),
+            features: config.features.clone(),
             feature_dim,
             threads: config.threads,
             static_batch: config.static_batch,
@@ -416,7 +421,7 @@ impl KwsModel {
         if config.joiner != self.joiner {
             differs.push("joiner");
         }
-        if feature_dim != self.feature_dim {
+        if feature_dim != self.feature_dim || config.features != self.features {
             differs.push("features");
         }
         if config.threads != self.threads {
@@ -495,6 +500,11 @@ impl KeywordSpotter {
     }
 
     fn build(config: &KeywordSpotterConfig, model: Option<Arc<KwsModel>>) -> Result<Self> {
+        if !config.keywords_score.is_finite() || !config.keywords_threshold.is_finite() {
+            return Err(Error::Config(
+                "keywords_score and keywords_threshold must be finite".into(),
+            ));
+        }
         if config.max_active_paths == 0 {
             return Err(Error::Config("max_active_paths must be at least 1".into()));
         }
@@ -533,6 +543,17 @@ impl KeywordSpotter {
             }
             None => KwsModel::load(config)?,
         };
+        let vocab_size = model.lock().vocab_size();
+        if let Some(id) = encoded
+            .ids
+            .iter()
+            .flatten()
+            .find(|id| usize::try_from(**id).map_or(true, |id| id >= vocab_size))
+        {
+            return Err(Error::Config(format!(
+                "keyword token id {id} is outside the model's vocabulary of {vocab_size}"
+            )));
+        }
         let mut options = DecoderOptions {
             max_active_paths: config.max_active_paths,
             num_trailing_blanks: config.num_trailing_blanks,
@@ -679,7 +700,9 @@ impl KeywordSpotter {
             return Err(Error::Model("keyword stream is not ready to decode".into()));
         }
         if self.trailing_blank_reset {
-            let blanks = stream.peek_result_for_reset().num_trailing_blanks;
+            let blanks = stream
+                .result
+                .trailing_blanks_for_reset(&mut stream.reported_last_frame);
             let trailing_seconds = ((blanks * 4) as f64 * 0.01) as f32;
             if trailing_seconds > 1.5 {
                 // Before the sessions are locked: `reset` may clear the decoder cache.
@@ -728,60 +751,86 @@ impl KeywordSpotter {
             &mut stream.result,
             stream.trace.as_mut(),
         )?;
-        if stream.result.firings != firings {
-            self.estimate_onset(&mut model, stream)?;
+        let fired = stream.result.firings - firings;
+        if fired != 0 {
+            self.estimate_onset(&mut model, stream, fired);
         }
         Ok(())
     }
 
-    /// Fill the newest firing's onset estimates, when onset estimation is on.
+    /// Fill the onset estimates of the last `fired` firings, when onset estimation is on.
     fn estimate_onset(
         &self,
         model: &mut Zipformer2Transducer,
         stream: &mut KeywordStream,
-    ) -> Result<()> {
-        let (Some(history), Some(firing)) = (stream.onset.as_ref(), stream.result.firing.as_ref())
-        else {
-            return Ok(());
+        fired: u64,
+    ) {
+        let Some(history) = stream.onset.as_ref() else {
+            return;
         };
+        for (tokens, frames, firing) in stream.result.last_fired_mut(fired) {
+            self.fill_onset(model, history, tokens, frames, firing);
+        }
+    }
+
+    /// One firing's onset estimates. A failed estimate keeps the detection and records why
+    /// the onset is missing.
+    fn fill_onset(
+        &self,
+        model: &mut Zipformer2Transducer,
+        history: &OnsetHistory,
+        tokens: &[i64],
+        frames: &[i32],
+        firing: &mut decoder::Firing,
+    ) {
         let onset = onset::estimate(
             model,
             history,
             &onset::Firing {
                 context: &firing.context,
-                tokens: &stream.result.tokens,
-                frames: &stream.result.timestamps,
+                tokens,
+                frames,
                 fired_frame: firing.frame,
             },
             self.options.joiner_batching,
             self.options.math,
-        )?;
-        if let Some(firing) = stream.result.firing.as_mut() {
-            firing.onset = Some(onset);
+        );
+        match onset {
+            Ok(onset) => firing.onset = Some(onset),
+            Err(_) => firing.onset_unavailable = Some(ONSET_ESTIMATION_FAILED),
         }
-        Ok(())
     }
 
-    /// The newest detection, reported once: later calls return an empty result until
-    /// a detection that starts after the reported one.
+    /// The oldest detection not reported yet, each reported once. One chunk can hold more
+    /// than one, so call until the result is empty; [`Self::reset`] drops what is left.
+    /// Empty for a stream of another spotter.
     pub fn result(&self, stream: &mut KeywordStream) -> KeywordResult {
-        let Some(result) = stream.take_new_result() else {
+        if self.check_owner(stream).is_err() {
+            return KeywordResult::default();
+        }
+        let Some(detected) = stream.take_new_result() else {
             return KeywordResult::default();
         };
-        self.keyword_result(result)
+        self.keyword_result(&detected)
     }
 
     /// [`Self::result`] with the detection's token probabilities, score, threshold and
     /// onset estimates. `None` when there is nothing new to report; it shares
     /// [`Self::result`]'s once-only gate, so use one or the other on a stream.
     pub fn detection(&self, stream: &mut KeywordStream) -> Option<KeywordDetection> {
-        let result = stream.take_new_result()?;
-        let firing = result.firing.clone();
-        let result = self.keyword_result(result);
+        if self.check_owner(stream).is_err() {
+            return None;
+        }
+        let detected = stream.take_new_result()?;
+        self.keyword_detection(detected)
+    }
+
+    fn keyword_detection(&self, detected: Detected) -> Option<KeywordDetection> {
+        let result = self.keyword_result(&detected);
         if result.is_empty() {
             return None;
         }
-        let firing = firing?;
+        let firing = detected.firing?;
         Some(KeywordDetection {
             result,
             token_probs: firing.token_probs,
@@ -797,7 +846,7 @@ impl KeywordSpotter {
         })
     }
 
-    fn keyword_result(&self, result: &DecoderResult) -> KeywordResult {
+    fn keyword_result(&self, result: &Detected) -> KeywordResult {
         let tokens: Vec<String> = result
             .tokens
             .iter()
@@ -823,14 +872,19 @@ impl KeywordSpotter {
         }
     }
 
-    /// Clear the beam and encoder cache (Sherpa `Reset`). Buffered features and the
-    /// reported-result memory are kept; timestamps restart from zero. With
+    /// Clear the beam and encoder cache (Sherpa `Reset`). Buffered features are kept;
+    /// timestamps restart from zero, so the reported-result memory is cleared with them. With
     /// [`KeywordSpotterConfig::decoder_cache`] the model's decoder rows are dropped too.
+    /// Detections not read yet are dropped. A stream of another spotter is left untouched.
     pub fn reset(&self, stream: &mut KeywordStream) {
+        if self.check_owner(stream).is_err() {
+            return;
+        }
         if self.options.decoder_cache {
             self.model.lock().clear_decoder_cache();
         }
         stream.result = DecoderResult::new(self.model.context_size);
+        stream.reported_last_frame = None;
         stream.states = self.model.init_states.clone();
         if let Some(history) = stream.onset.as_mut() {
             history.reset(stream.processed_frames);
@@ -866,6 +920,7 @@ impl KeywordSpotter {
             || ours.decoder != theirs.decoder
             || ours.joiner != theirs.joiner
             || ours.feature_dim != theirs.feature_dim
+            || ours.features != theirs.features
             || ours.context_size != theirs.context_size
         {
             return Err(Error::Config(
@@ -946,76 +1001,42 @@ impl KeywordSpotter {
             beam.trace.as_mut(),
         )?;
         beam.next_frame = to;
-        if beam.result.firings != firings {
-            self.estimate_beam_onset(&mut model, beam, shared)?;
+        let fired = beam.result.firings - firings;
+        if fired != 0 {
+            self.estimate_beam_onset(&mut model, beam, shared, fired);
         }
         Ok(())
     }
 
-    /// The beam's onset from the front end's confirm history, or an explicit reason it is
-    /// unavailable (never an estimate from a shorter window).
+    /// The onsets of the beam's last `fired` firings from the front end's confirm history, or
+    /// an explicit reason one is unavailable (never an estimate from a shorter window).
     fn estimate_beam_onset(
         &self,
         model: &mut Zipformer2Transducer,
         beam: &mut BeamStream,
         shared: &SharedFrontEnd,
-    ) -> Result<()> {
+        fired: u64,
+    ) {
         let Some(history) = shared.onset.as_ref() else {
-            return Ok(());
+            return;
         };
-        let Some(firing) = beam.result.firing.as_ref() else {
-            return Ok(());
-        };
-        let emitted = beam.result.timestamps.first().copied().unwrap_or(0);
-        match history.lookback_available(emitted, firing.frame) {
-            Err(reason) => {
-                if let Some(firing) = beam.result.firing.as_mut() {
-                    firing.onset_unavailable = Some(reason);
-                }
-            }
-            Ok(()) => {
-                let onset = onset::estimate(
-                    model,
-                    history,
-                    &onset::Firing {
-                        context: &firing.context,
-                        tokens: &beam.result.tokens,
-                        frames: &beam.result.timestamps,
-                        fired_frame: firing.frame,
-                    },
-                    self.options.joiner_batching,
-                    self.options.math,
-                )?;
-                if let Some(firing) = beam.result.firing.as_mut() {
-                    firing.onset = Some(onset);
-                }
+        for (tokens, frames, firing) in beam.result.last_fired_mut(fired) {
+            let emitted = frames.first().copied().unwrap_or(0);
+            match history.lookback_available(emitted, firing.frame) {
+                Err(reason) => firing.onset_unavailable = Some(reason),
+                Ok(()) => self.fill_onset(model, history, tokens, frames, firing),
             }
         }
-        Ok(())
     }
 
-    /// [`Self::detection`] for a beam: the newest detection, reported once.
+    /// [`Self::detection`] for a beam: the oldest detection not reported yet. `None` for a
+    /// beam of another spotter.
     pub fn beam_detection(&self, beam: &mut BeamStream) -> Option<KeywordDetection> {
-        let result = beam.take_new_result()?;
-        let firing = result.firing.clone();
-        let result = self.keyword_result(result);
-        if result.is_empty() {
+        if beam.spotter_id != self.id {
             return None;
         }
-        let firing = firing?;
-        Some(KeywordDetection {
-            result,
-            token_probs: firing.token_probs,
-            score: firing.score,
-            threshold: firing.threshold,
-            fired_frame: firing.frame,
-            gap_drops: firing.gap_drops,
-            gap_drops_chunk: firing.gap_drops_chunk,
-            max_gap_frames: firing.max_gap_frames,
-            gap_violation: firing.gap_violation,
-            onset: firing.onset,
-            onset_unavailable: firing.onset_unavailable,
-        })
+        let detected = beam.take_new_result()?;
+        self.keyword_detection(detected)
     }
 
     fn check_owner(&self, stream: &KeywordStream) -> Result<()> {
@@ -1093,23 +1114,8 @@ impl KeywordStream {
         self.fbank.input_finished();
     }
 
-    /// `GetKeywordResult(true)`: the current result unless it was already reported.
-    fn take_new_result(&mut self) -> Option<&DecoderResult> {
-        let first = self.result.timestamps.first().copied();
-        if let (Some(reported), Some(first)) = (self.reported_last_frame, first) {
-            if first <= reported {
-                return None;
-            }
-        }
-        self.reported_last_frame = self.result.timestamps.last().copied();
-        Some(&self.result)
-    }
-
-    /// The upstream reset check reads the result through the same once-only gate, so
-    /// an unreported detection counts as reported afterwards.
-    fn peek_result_for_reset(&mut self) -> DecoderResult {
-        self.take_new_result()
-            .cloned()
-            .unwrap_or_else(DecoderResult::empty)
+    /// `GetKeywordResult(true)`, oldest detection first.
+    fn take_new_result(&mut self) -> Option<Detected> {
+        self.result.take_unreported(&mut self.reported_last_frame)
     }
 }

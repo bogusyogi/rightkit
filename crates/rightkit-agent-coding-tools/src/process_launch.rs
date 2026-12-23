@@ -418,14 +418,33 @@ fn build_command(
 /// Spawn a command from [`build_command`]. With `set_anchor_children_to_parent` it is forked on
 /// Unix through the anchor thread, so the parent-death signal registered there fires when the host
 /// dies, not when a retiring tokio worker thread exits, and the child's group is tied to the host.
+/// Its session is tied too: a job-control shell run over pipes puts its jobs in groups of their own.
 async fn spawn_command(
     mut command: tokio::process::Command,
 ) -> std::io::Result<tokio::process::Child> {
     #[cfg(unix)]
     if crate::shell::anchor_children_to_parent() {
-        return crate::shell::parent_death::spawn_anchored(command).await;
+        let child = crate::shell::parent_death::spawn_anchored(command).await?;
+        if let Some(pid) = child.id() {
+            tie_session_or_kill(pid)?;
+        }
+        return Ok(child);
     }
     command.spawn()
+}
+
+/// Tie the session led by `pid` (see `build_command`'s `lead_session`) to this process, on top of
+/// the group tie of `spawn_anchored`. Both are kept: the session watchdog reaches every process
+/// group it has seen, the group watchdog also reaches a job whose parents all exited between two
+/// scans. A child that cannot be tied is killed and the launch fails.
+#[cfg(unix)]
+fn tie_session_or_kill(pid: u32) -> std::io::Result<()> {
+    rightkit_child_process::tie_session_to_parent(pid).inspect_err(|_| {
+        if let Some(group) = libc::pid_t::try_from(pid).ok().filter(|group| *group > 1) {
+            // SAFETY: `group` is above 1 and names the child's own group.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+    })
 }
 
 async fn spawn_unconfined(

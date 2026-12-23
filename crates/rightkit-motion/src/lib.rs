@@ -62,6 +62,7 @@ pub use frame::{png_dimensions, png_to_pam, png_to_ppm};
 #[cfg(feature = "encode")]
 pub use render::{
     capture_still, export_poster, export_still, poster_frame, render, render_with_fallback,
-    FrameError, FrameSource, RenderError, RenderJob, RenderOutcome, RenderPhase, RenderProgress,
-    FPS_RANGE, MAX_FRAMES, SIZE_RANGE,
+    render_with_fallback_overrides, render_with_overrides, EncodeOverrides, FrameError,
+    FrameSource, RenderError, RenderJob, RenderOutcome, RenderPhase, RenderProgress, FPS_RANGE,
+    MAX_FRAMES, SIZE_RANGE,
 };

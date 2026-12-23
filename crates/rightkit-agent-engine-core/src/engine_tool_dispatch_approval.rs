@@ -430,6 +430,7 @@ impl SessionEngine {
                             middleware_decisions,
                         ),
                         effects: Some(effects.clone()),
+                        details: self.external_card_details(&call.id),
                     });
                     // POL-07: the ask and its refusal are stored policy facts as well.
                     self.emit_tool_policy_event(
@@ -552,6 +553,7 @@ impl SessionEngine {
                         middleware_decisions,
                     ),
                     effects: Some(effects),
+                    details: self.external_card_details(&call.id),
                 });
                 // POL-07: the ask is a stored policy fact (no command text, no arguments).
                 self.emit_tool_policy_event(

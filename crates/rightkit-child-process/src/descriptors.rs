@@ -37,6 +37,50 @@ pub trait SanitizeDescriptors {
     /// refresh closes that window up to the instant of the call; the remaining race (a
     /// descriptor another thread opens between the listing and the fork) is not covered.
     fn refresh_sanitized(&mut self) -> &mut Self;
+
+    /// Keeps the cargo/make jobserver pair ([`jobserver_descriptors`]) open in the child, so a
+    /// child build shares the job limit. Does nothing without one. This registers another sweep
+    /// that keeps only that pair: a caller with descriptors of its own passes all of them to one
+    /// `sanitize_descriptors` call instead.
+    fn keep_jobserver(&mut self) -> &mut Self {
+        let pair = jobserver_descriptors();
+        if !pair.is_empty() {
+            self.sanitize_descriptors(&pair);
+        }
+        self
+    }
+}
+
+/// The jobserver pipe this process was handed, read from `CARGO_MAKEFLAGS`, then `MAKEFLAGS`,
+/// for a `keep` list. Empty when there is none, when it is a named pipe (`fifo:`, which needs no
+/// inherited descriptor) or when either descriptor is not open here.
+pub fn jobserver_descriptors() -> Vec<RawFd> {
+    let flags = ["CARGO_MAKEFLAGS", "MAKEFLAGS"].iter().find_map(|name| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| value.contains("--jobserver-"))
+    });
+    let Some((read, write)) = flags.as_deref().and_then(parse_jobserver) else {
+        return Vec::new();
+    };
+    // SAFETY: F_GETFD only reads the descriptor table.
+    let open = |fd: RawFd| unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0;
+    if open(read) && open(write) {
+        vec![read, write]
+    } else {
+        Vec::new()
+    }
+}
+
+/// The `R,W` pair of the last jobserver flag, which is the one make honours.
+fn parse_jobserver(flags: &str) -> Option<(RawFd, RawFd)> {
+    let value = flags.split_ascii_whitespace().rev().find_map(|flag| {
+        flag.strip_prefix("--jobserver-auth=")
+            .or_else(|| flag.strip_prefix("--jobserver-fds="))
+    })?;
+    let (read, write) = value.split_once(',')?;
+    let fd = |text: &str| text.parse::<RawFd>().ok().filter(|fd| *fd > 2);
+    Some((fd(read)?, fd(write)?))
 }
 
 impl SanitizeDescriptors for std::process::Command {
@@ -71,5 +115,21 @@ impl SanitizeDescriptors for tokio::process::Command {
     fn refresh_sanitized(&mut self) -> &mut Self {
         crate::process_unix::refresh_shared_bound();
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_jobserver;
+
+    #[test]
+    fn the_last_jobserver_pair_wins_and_named_pipes_need_none() {
+        assert_eq!(
+            parse_jobserver("-j --jobserver-fds=3,4 --jobserver-auth=5,6"),
+            Some((5, 6))
+        );
+        assert_eq!(parse_jobserver("-j8 --jobserver-auth=fifo:/tmp/js"), None);
+        assert_eq!(parse_jobserver("--jobserver-auth=-2,-2"), None);
+        assert_eq!(parse_jobserver("-j8"), None);
     }
 }

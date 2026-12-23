@@ -266,7 +266,11 @@ pub fn working_tree_summary(root: &Path) -> Value {
     };
     let mut dirty = Vec::new();
     let mut untracked = Vec::new();
+    let exclude = crate::analysis_scope::RepositoryExclude::load(root);
     for entry in entries {
+        if exclude.withholds(&entry.path) {
+            continue;
+        }
         if entry.status == "untracked" {
             untracked.push(entry.path);
         } else {
@@ -287,6 +291,7 @@ pub fn produce(root: &Path, diff_byte_cap: usize, max_overlay: usize) -> Value {
     let mut candidates = Vec::new();
     let mut omissions = Vec::new();
     let mut skipped = 0usize;
+    let exclude = crate::analysis_scope::RepositoryExclude::load(root);
     for entry in entries {
         if !is_overlay_path(&entry.path) {
             continue;
@@ -296,6 +301,10 @@ pub fn produce(root: &Path, diff_byte_cap: usize, max_overlay: usize) -> Value {
                 "layer": ADAPTER_LAYER, "reason": "dirty_outside_scope"}));
             continue;
         };
+        // An excluded file yields no text and no path, not even an omission.
+        if exclude.file_excluded(&safe) {
+            continue;
+        }
         let absolute = root.join(&safe);
         if !absolute.exists() && entry.status != "deleted" {
             omissions.push(json!({"id": format!("{ADAPTER_ID}:{safe}"),
@@ -319,11 +328,9 @@ pub fn produce(root: &Path, diff_byte_cap: usize, max_overlay: usize) -> Value {
                 let lines = diff.text.lines().count().max(1);
                 (diff.text, lines, diff.bytes)
             }
-            None if entry.status == "deleted" => (
-                format!("// dirty status: deleted\n// path: {safe}"),
-                1,
-                0,
-            ),
+            None if entry.status == "deleted" => {
+                (format!("// dirty status: deleted\n// path: {safe}"), 1, 0)
+            }
             None if matches!(entry.status, "added" | "untracked") => (
                 format!(
                     "// dirty status: {}\n// path: {safe}\n// size: {size} bytes\n// (no diff vs HEAD — file is new in the working tree)",
@@ -332,7 +339,11 @@ pub fn produce(root: &Path, diff_byte_cap: usize, max_overlay: usize) -> Value {
                 1,
                 0,
             ),
-            None => (format!("// dirty status: {}\n// path: {safe}", entry.status), 1, 0),
+            None => (
+                format!("// dirty status: {}\n// path: {safe}", entry.status),
+                1,
+                0,
+            ),
         };
         let score = score_for_status(entry.status);
         let tokens = if bytes > 0 {

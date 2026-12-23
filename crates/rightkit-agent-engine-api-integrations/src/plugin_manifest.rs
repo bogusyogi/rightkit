@@ -42,16 +42,31 @@ pub fn plugin_manifest_json(
 }
 
 /// Where the plugin marketplace file lives; rightkit-agent-server's marketplace routes read it.
+/// With no configured location the path is empty: it names no file, so nothing is read or written.
 pub fn default_plugin_marketplace_path() -> PathBuf {
-    std::env::var_os("RIGHTKIT_PLUGIN_MARKETPLACE")
-        .map(PathBuf::from)
-        .or_else(|| rightkit_agent_config::state_root().map(|root| root.join("marketplace.json")))
-        .unwrap_or_else(|| {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join(".rightkit")
-                .join("marketplace.json")
-        })
+    configured_plugin_marketplace_path().unwrap_or_default()
+}
+
+/// The configured marketplace file (`RIGHTKIT_PLUGIN_MARKETPLACE`, else under the state root), or
+/// `None`. It is never taken from the current directory: a checked-out repository must not be able
+/// to supply the catalog or the key in it.
+pub fn configured_plugin_marketplace_path() -> Option<PathBuf> {
+    marketplace_path_from(
+        std::env::var_os("RIGHTKIT_PLUGIN_MARKETPLACE"),
+        rightkit_agent_config::state_root(),
+    )
+}
+
+/// A relative value would resolve against the current directory, so it configures nothing.
+fn marketplace_path_from(
+    explicit: Option<std::ffi::OsString>,
+    state_root: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match explicit {
+        Some(path) => Some(PathBuf::from(path)),
+        None => state_root.map(|root| root.join("marketplace.json")),
+    }
+    .filter(|path| path.is_absolute())
 }
 
 /// A plugin manifest as JSON with its recorded signature status and signer (rightkit-agent-server plugin routes).
@@ -77,4 +92,27 @@ pub fn plugin_manifest_json_with_provenance(
         );
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::marketplace_path_from;
+
+    #[test]
+    fn a_marketplace_is_never_taken_from_the_current_directory() {
+        let root = std::env::temp_dir();
+        assert_eq!(marketplace_path_from(None, None), None);
+        assert_eq!(marketplace_path_from(None, Some(".rightkit".into())), None);
+        for relative in ["", "marketplace.json", ".rightkit/marketplace.json"] {
+            assert_eq!(
+                marketplace_path_from(Some(relative.into()), Some(root.clone())),
+                None,
+                "{relative}"
+            );
+        }
+        assert_eq!(
+            marketplace_path_from(None, Some(root.clone())),
+            Some(root.join("marketplace.json"))
+        );
+    }
 }

@@ -54,7 +54,9 @@ pub(crate) fn bound_interjection_text(text: &str) -> String {
     bounded
 }
 
-async fn wait_for_interrupt_signal(mut rx: tokio::sync::watch::Receiver<bool>) {
+pub(in crate::engine) async fn wait_for_interrupt_signal(
+    mut rx: tokio::sync::watch::Receiver<bool>,
+) {
     loop {
         if *rx.borrow() {
             return;
@@ -232,7 +234,18 @@ impl SessionEngine {
             self.publish_hook(rightkit_hooks::agent_hooks::HookEvent::SessionStart {
                 session_id: self.session_id.clone(),
             });
-            self.run_lifecycle_hooks("SessionStart", &[]).await;
+            let resumed = self.transcript.messages().iter().any(|message| {
+                matches!(
+                    message,
+                    rightkit_agent_engine_protocol::TranscriptMessage::User { .. }
+                )
+            });
+            let source = if resumed { "resume" } else { "startup" };
+            self.run_lifecycle_hooks(
+                "SessionStart",
+                &[("RIGHTKIT_HOOK_SOURCE", source.to_string())],
+            )
+            .await;
         }
         self.publish_hook(rightkit_hooks::agent_hooks::HookEvent::UserPromptSubmit {
             session_id: self.session_id.clone(),
@@ -245,12 +258,13 @@ impl SessionEngine {
             let hook_session_id = self.session_id.clone();
             let prompt_env: String = text.chars().take(32 * 1024).collect();
             let report = bus
-                .run_event_hooks(
+                .run_event_hooks_with_fields(
                     "UserPromptSubmit",
                     &hook_session_id,
                     None,
                     None,
                     &[("RIGHTKIT_HOOK_PROMPT", prompt_env)],
+                    &serde_json::json!({ "prompt": text }),
                 )
                 .await;
             for error in &report.errors {
@@ -342,6 +356,8 @@ impl SessionEngine {
         // A stream that fails midway (cut connection, in-stream overloaded event) is
         // re-asked a bounded number of times; reset once a provider response arrives.
         let mut stream_retries: u32 = 0;
+        // Malformed replies answered in a row (`answer_malformed_tool_calls`).
+        let mut malformed_replies: u32 = 0;
         // A reply cut off at the provider's output limit is re-asked a bounded
         // number of times in smaller pieces; the counter resets after a good reply.
         let mut output_limit_retries: u32 = 0;
@@ -423,6 +439,9 @@ impl SessionEngine {
             }
             self.provider_boundary_projection
                 .append_promoted_to_transcript(&mut self.transcript);
+            for (source, text) in std::mem::take(&mut self.pending_hook_notes) {
+                self.push_hook_context(&source, &text);
+            }
 
             self.observe_host_revision(
                 "promotion",
@@ -898,6 +917,7 @@ impl SessionEngine {
                     tracing::info!(target: "rightkit_provider", "provider request started");
                     let outcome = self
                         .collect_streaming_response(
+                            &mut malformed_replies,
                             &stream_messages,
                             &request_metadata,
                             &sid,
@@ -925,223 +945,90 @@ impl SessionEngine {
                 ],
             )
             .await;
-            let (mut response, streamed_tool_calls, streamed_results, stream_persistence) =
-                match model_request {
-                    Ok(result) => {
-                        // One completed provider round trip per LLM response,
-                        // attributed to the session (the stable task identity
-                        // available on every turn). Failed provider requests
-                        // return `Err` below and are deliberately NOT counted:
-                        // `RoundTripEvent` carries no success flag, so counting
-                        // them here would silently inflate per-task totals.
-                        rightkit_agent_telemetry::record_round_trip(
-                            rightkit_agent_telemetry::RoundTripEvent { task: sid.clone() },
-                        );
-                        result
-                    }
-                    Err(EngineError::Interrupted) => {
-                        self.emit(|seq| ProtocolEvent::RunInterrupted {
+            let (
+                mut response,
+                mut streamed_tool_calls,
+                mut streamed_results,
+                mut stream_persistence,
+            ) = match model_request {
+                Ok(result) => {
+                    // One completed provider round trip per LLM response,
+                    // attributed to the session (the stable task identity
+                    // available on every turn). Failed provider requests
+                    // return `Err` below and are deliberately NOT counted:
+                    // `RoundTripEvent` carries no success flag, so counting
+                    // them here would silently inflate per-task totals.
+                    rightkit_agent_telemetry::record_round_trip(
+                        rightkit_agent_telemetry::RoundTripEvent { task: sid.clone() },
+                    );
+                    result
+                }
+                Err(EngineError::Interrupted) => {
+                    self.emit(|seq| ProtocolEvent::RunInterrupted {
+                        session_id: sid.clone(),
+                        seq,
+                        created_at: now_iso(),
+                        reason: Some("interrupted by user during provider request".into()),
+                    });
+                    self.record_session_end(session_span_id.as_deref(), "interrupted", None);
+                    return Err(EngineError::Interrupted);
+                }
+                Err(EngineError::Llm(e)) => {
+                    if is_empty_completion_error(&e)
+                        && empty_completion_retries < MAX_EMPTY_COMPLETION_RETRIES
+                    {
+                        empty_completion_retries += 1;
+                        // Retry with the failed attempt's history: the
+                        // streamed reasoning-only assistant would end in a
+                        // thinking block, which Anthropic rejects (#453).
+                        self.transcript
+                            .pop_reasoning_only_assistant(transcript_len_before_request);
+                        if empty_completion_retries == 1 {
+                            self.transcript.push_nudge(EMPTY_REPLY_HINT);
+                        }
+                        self.emit(|seq| ProtocolEvent::ProviderRetrying {
                             session_id: sid.clone(),
                             seq,
                             created_at: now_iso(),
-                            reason: Some("interrupted by user during provider request".into()),
+                            provider: String::new(),
+                            reason: "empty response".into(),
+                            attempt: empty_completion_retries,
+                            max_attempts: MAX_EMPTY_COMPLETION_RETRIES,
+                            delay_ms: 0,
                         });
-                        self.record_session_end(session_span_id.as_deref(), "interrupted", None);
-                        return Err(EngineError::Interrupted);
+                        continue;
                     }
-                    Err(EngineError::Llm(e)) => {
-                        if is_empty_completion_error(&e)
-                            && empty_completion_retries < MAX_EMPTY_COMPLETION_RETRIES
-                        {
-                            empty_completion_retries += 1;
-                            // Retry with the failed attempt's history: the
-                            // streamed reasoning-only assistant would end in a
-                            // thinking block, which Anthropic rejects (#453).
-                            self.transcript
-                                .pop_reasoning_only_assistant(transcript_len_before_request);
-                            if empty_completion_retries == 1 {
-                                self.transcript.push_nudge(EMPTY_REPLY_HINT);
-                            }
-                            self.emit(|seq| ProtocolEvent::ProviderRetrying {
-                                session_id: sid.clone(),
-                                seq,
-                                created_at: now_iso(),
-                                provider: String::new(),
-                                reason: "empty response".into(),
-                                attempt: empty_completion_retries,
-                                max_attempts: MAX_EMPTY_COMPLETION_RETRIES,
-                                delay_ms: 0,
-                            });
-                            continue;
+                    if crate::failure::is_retryable_stream_failure(&e)
+                        // The ladder re-sends only before any content, so a status error
+                        // that follows content is not one it gave up on.
+                        && !(transport_status_retried.load(std::sync::atomic::Ordering::SeqCst)
+                            && crate::failure::is_status_failure(&e)
+                            && self.transcript.len() == transcript_len_before_request)
+                        && stream_retries < MAX_STREAM_RETRIES
+                    {
+                        // An Anthropic history may not end in a thinking block.
+                        self.transcript
+                            .pop_reasoning_only_assistant(transcript_len_before_request);
+                        // The failed attempt's partial reply and its 'never dispatched'
+                        // results stay: they are durable events and every tool_use
+                        // keeps its tool_result.
+                        if self.transcript.len() > transcript_len_before_request {
+                            self.transcript.push_nudge(STREAM_INTERRUPTED_HINT);
                         }
-                        if crate::failure::is_retryable_stream_failure(&e)
-                            && !(transport_status_retried.load(std::sync::atomic::Ordering::SeqCst)
-                                && crate::failure::is_status_failure(&e))
-                            && stream_retries < MAX_STREAM_RETRIES
-                        {
-                            // An Anthropic history may not end in a thinking block.
-                            self.transcript
-                                .pop_reasoning_only_assistant(transcript_len_before_request);
-                            // The failed attempt's partial reply and its 'never dispatched'
-                            // results stay: they are durable events and every tool_use
-                            // keeps its tool_result.
-                            if self.transcript.len() > transcript_len_before_request {
-                                self.transcript.push_nudge(STREAM_INTERRUPTED_HINT);
-                            }
-                            stream_retries += 1;
-                            let delay = crate::failure::stream_retry_delay(stream_retries);
-                            let delay_ms = delay.as_millis() as u64;
-                            let reason = crate::failure::stream_retry_reason(&e);
-                            self.emit(|seq| ProtocolEvent::ProviderRetrying {
-                                session_id: sid.clone(),
-                                seq,
-                                created_at: now_iso(),
-                                provider: String::new(),
-                                reason,
-                                attempt: stream_retries,
-                                max_attempts: MAX_STREAM_RETRIES,
-                                delay_ms,
-                            });
-                            self.record_runtime_span(
-                                MiddlewarePhase::PostLlmCall,
-                                "error",
-                                Some(&llm_turn_id),
-                                llm_span_id.as_deref(),
-                                serde_json::json!({
-                                    "iteration": iteration,
-                                    "error": e,
-                                    "kind": "stream_retry",
-                                    "attempt": stream_retries,
-                                }),
-                            );
-                            if let Some(rx) = self.interrupt_rx.clone() {
-                                tokio::select! {
-                                    () = tokio::time::sleep(delay) => {}
-                                    () = wait_for_interrupt_signal(rx) => {
-                                        self.emit(|seq| ProtocolEvent::RunInterrupted {
-                                            session_id: sid.clone(),
-                                            seq,
-                                            created_at: now_iso(),
-                                            reason: Some("interrupted by user while waiting to retry the provider request".into()),
-                                        });
-                                        self.record_session_end(session_span_id.as_deref(), "interrupted", None);
-                                        return Err(EngineError::Interrupted);
-                                    }
-                                }
-                            } else {
-                                tokio::time::sleep(delay).await;
-                            }
-                            continue;
-                        }
-                        if crate::overflow_recovery::is_reactive_context_overflow(&e) {
-                            // The call performs the transition; a refused one ends the run.
-                            if reactive_overflow_recovery.overflow_detected().is_err() {
-                                self.record_session_end(
-                                    session_span_id.as_deref(),
-                                    "failed",
-                                    Some(&e),
-                                );
-                                return Err(EngineError::Llm(e));
-                            }
-                            if reactive_overflow_recovery.retry_budget_exhausted() {
-                                reactive_overflow_recovery.exhaust();
-                                self.emit_overflow_recovery_outcome(
-                                    crate::overflow_recovery::OverflowRecoveryOutcome::Exhausted,
-                                    &e,
-                                );
-                                self.record_runtime_span(
-                                    MiddlewarePhase::PostLlmCall,
-                                    "error",
-                                    Some(&llm_turn_id),
-                                    llm_span_id.as_deref(),
-                                    serde_json::json!({
-                                        "iteration": iteration,
-                                        "error": e,
-                                        "kind": "context_overflow",
-                                        "reactiveRecovery": "exhausted",
-                                    }),
-                                );
-                                self.emit(|seq| ProtocolEvent::RunFailed {
-                                    session_id: sid.clone(),
-                                    seq,
-                                    created_at: now_iso(),
-                                    error: e.clone(),
-                                    kind: "context_overflow".into(),
-                                    hint:
-                                        "context overflow persisted after bounded reactive recovery"
-                                            .into(),
-                                });
-                                self.record_session_end(
-                                    session_span_id.as_deref(),
-                                    "failed",
-                                    Some(&e),
-                                );
-                                return Err(EngineError::Llm(e));
-                            }
-
-                            if reactive_overflow_recovery.begin_compaction().is_err() {
-                                self.record_session_end(
-                                    session_span_id.as_deref(),
-                                    "failed",
-                                    Some(&e),
-                                );
-                                return Err(EngineError::Llm(e));
-                            }
-                            match self
-                                .execute_compaction_command(crate::compactor::CompactionCommandV1 {
-                                    id: crate::compactor::next_compaction_command_id(),
-                                    // Reactive provider-overflow recovery may
-                                    // have no pending retry decision; it is a
-                                    // fresh automatic compaction in that case.
-                                    kind: crate::compactor::CompactionCommandKindV1::Overflow,
-                                    instructions: None,
-                                    response: None,
-                                })
-                                .await
-                            {
-                                Ok(_) => match reactive_overflow_recovery.compaction_complete() {
-                                    Ok(
-                                        crate::overflow_recovery::ReactiveOverflowState::Retrying {
-                                            attempt,
-                                        },
-                                    ) => {
-                                        tracing::warn!(
-                                            session_id = %sid,
-                                            iteration,
-                                            attempt,
-                                            "provider rejected context; retrying after reactive compaction"
-                                        );
-                                        self.emit(|seq| ProtocolEvent::ProviderRetrying {
-                                            session_id: sid.clone(),
-                                            seq,
-                                            created_at: now_iso(),
-                                            provider: String::new(),
-                                            reason: "context overflow, compacted".into(),
-                                            attempt: u32::from(attempt),
-                                            max_attempts: u32::from(
-                                                crate::overflow_recovery::MAX_REACTIVE_RETRIES,
-                                            ),
-                                            delay_ms: 0,
-                                        });
-                                        continue;
-                                    }
-                                    Ok(_) | Err(_) => {}
-                                },
-                                Err(error) => {
-                                    tracing::warn!(
-                                        session_id = %sid,
-                                        error = %error,
-                                        "reactive context-overflow compaction failed closed"
-                                    );
-                                    self.emit_overflow_recovery_outcome(
-                                        crate::overflow_recovery::OverflowRecoveryOutcome::CompactionFailed,
-                                        &e,
-                                    );
-                                }
-                            }
-                        }
-                        let kind = classify_failure(&e);
-                        let (kind_str, hint_str) = (kind.as_str(), kind.hint());
+                        stream_retries += 1;
+                        let delay = crate::failure::stream_retry_delay(stream_retries);
+                        let delay_ms = delay.as_millis() as u64;
+                        let reason = crate::failure::stream_retry_reason(&e);
+                        self.emit(|seq| ProtocolEvent::ProviderRetrying {
+                            session_id: sid.clone(),
+                            seq,
+                            created_at: now_iso(),
+                            provider: String::new(),
+                            reason,
+                            attempt: stream_retries,
+                            max_attempts: MAX_STREAM_RETRIES,
+                            delay_ms,
+                        });
                         self.record_runtime_span(
                             MiddlewarePhase::PostLlmCall,
                             "error",
@@ -1150,22 +1037,147 @@ impl SessionEngine {
                             serde_json::json!({
                                 "iteration": iteration,
                                 "error": e,
-                                "kind": kind_str,
+                                "kind": "stream_retry",
+                                "attempt": stream_retries,
                             }),
                         );
-                        self.emit(|seq| ProtocolEvent::RunFailed {
-                            session_id: sid.clone(),
-                            seq,
-                            created_at: now_iso(),
-                            error: e.clone(),
-                            kind: kind_str.into(),
-                            hint: hint_str.into(),
-                        });
-                        self.record_session_end(session_span_id.as_deref(), "failed", Some(&e));
-                        return Err(EngineError::Llm(e));
+                        if let Some(rx) = self.interrupt_rx.clone() {
+                            tokio::select! {
+                                () = tokio::time::sleep(delay) => {}
+                                () = wait_for_interrupt_signal(rx) => {
+                                    self.emit(|seq| ProtocolEvent::RunInterrupted {
+                                        session_id: sid.clone(),
+                                        seq,
+                                        created_at: now_iso(),
+                                        reason: Some("interrupted by user while waiting to retry the provider request".into()),
+                                    });
+                                    self.record_session_end(session_span_id.as_deref(), "interrupted", None);
+                                    return Err(EngineError::Interrupted);
+                                }
+                            }
+                        } else {
+                            tokio::time::sleep(delay).await;
+                        }
+                        continue;
                     }
-                    Err(error) => return Err(error),
-                };
+                    if crate::overflow_recovery::is_reactive_context_overflow(&e) {
+                        // The call performs the transition; a refused one ends the run.
+                        if reactive_overflow_recovery.overflow_detected().is_err() {
+                            self.record_session_end(session_span_id.as_deref(), "failed", Some(&e));
+                            return Err(EngineError::Llm(e));
+                        }
+                        if reactive_overflow_recovery.retry_budget_exhausted() {
+                            reactive_overflow_recovery.exhaust();
+                            self.emit_overflow_recovery_outcome(
+                                crate::overflow_recovery::OverflowRecoveryOutcome::Exhausted,
+                                &e,
+                            );
+                            self.record_runtime_span(
+                                MiddlewarePhase::PostLlmCall,
+                                "error",
+                                Some(&llm_turn_id),
+                                llm_span_id.as_deref(),
+                                serde_json::json!({
+                                    "iteration": iteration,
+                                    "error": e,
+                                    "kind": "context_overflow",
+                                    "reactiveRecovery": "exhausted",
+                                }),
+                            );
+                            self.emit(|seq| ProtocolEvent::RunFailed {
+                                session_id: sid.clone(),
+                                seq,
+                                created_at: now_iso(),
+                                error: e.clone(),
+                                kind: "context_overflow".into(),
+                                hint: "context overflow persisted after bounded reactive recovery"
+                                    .into(),
+                            });
+                            self.record_session_end(session_span_id.as_deref(), "failed", Some(&e));
+                            return Err(EngineError::Llm(e));
+                        }
+
+                        if reactive_overflow_recovery.begin_compaction().is_err() {
+                            self.record_session_end(session_span_id.as_deref(), "failed", Some(&e));
+                            return Err(EngineError::Llm(e));
+                        }
+                        match self
+                            .execute_compaction_command(crate::compactor::CompactionCommandV1 {
+                                id: crate::compactor::next_compaction_command_id(),
+                                // Reactive provider-overflow recovery may
+                                // have no pending retry decision; it is a
+                                // fresh automatic compaction in that case.
+                                kind: crate::compactor::CompactionCommandKindV1::Overflow,
+                                instructions: None,
+                                response: None,
+                            })
+                            .await
+                        {
+                            Ok(_) => match reactive_overflow_recovery.compaction_complete() {
+                                Ok(crate::overflow_recovery::ReactiveOverflowState::Retrying {
+                                    attempt,
+                                }) => {
+                                    tracing::warn!(
+                                        session_id = %sid,
+                                        iteration,
+                                        attempt,
+                                        "provider rejected context; retrying after reactive compaction"
+                                    );
+                                    self.emit(|seq| ProtocolEvent::ProviderRetrying {
+                                        session_id: sid.clone(),
+                                        seq,
+                                        created_at: now_iso(),
+                                        provider: String::new(),
+                                        reason: "context overflow, compacted".into(),
+                                        attempt: u32::from(attempt),
+                                        max_attempts: u32::from(
+                                            crate::overflow_recovery::MAX_REACTIVE_RETRIES,
+                                        ),
+                                        delay_ms: 0,
+                                    });
+                                    continue;
+                                }
+                                Ok(_) | Err(_) => {}
+                            },
+                            Err(error) => {
+                                tracing::warn!(
+                                    session_id = %sid,
+                                    error = %error,
+                                    "reactive context-overflow compaction failed closed"
+                                );
+                                self.emit_overflow_recovery_outcome(
+                                        crate::overflow_recovery::OverflowRecoveryOutcome::CompactionFailed,
+                                        &e,
+                                    );
+                            }
+                        }
+                    }
+                    let kind = classify_failure(&e);
+                    let (kind_str, hint_str) = (kind.as_str(), kind.hint());
+                    self.record_runtime_span(
+                        MiddlewarePhase::PostLlmCall,
+                        "error",
+                        Some(&llm_turn_id),
+                        llm_span_id.as_deref(),
+                        serde_json::json!({
+                            "iteration": iteration,
+                            "error": e,
+                            "kind": kind_str,
+                        }),
+                    );
+                    self.emit(|seq| ProtocolEvent::RunFailed {
+                        session_id: sid.clone(),
+                        seq,
+                        created_at: now_iso(),
+                        error: e.clone(),
+                        kind: kind_str.into(),
+                        hint: hint_str.into(),
+                    });
+                    self.record_session_end(session_span_id.as_deref(), "failed", Some(&e));
+                    return Err(EngineError::Llm(e));
+                }
+                Err(error) => return Err(error),
+            };
             // A provider response after reactive compaction closes that
             // recovery cycle. Later provider calls in this same user turn
             // start with a fresh bounded retry budget.
@@ -1194,6 +1206,42 @@ impl SessionEngine {
                     "contextFingerprint": request_metadata.context_fingerprint.as_deref(),
                 }),
             );
+            // A malformed reply that did not stream its calls is answered here; from then on it
+            // is handled as a turn whose calls already have results, so nothing dispatches.
+            if !streamed_tool_calls {
+                // Earlier turns' calls are settled first: the results below must carry the ids
+                // the transcript keeps. (A streamed reply did this as each call arrived.)
+                if crate::host_options::answer_malformed_tool_calls()
+                    && crate::tool_dispatch_plumbing::classify_generation_completeness(&response)
+                        == crate::tool_dispatch_plumbing::GenerationCompleteness::Malformed
+                {
+                    for dropped in crate::transcript_plumbing::drop_cross_turn_duplicate_tool_calls(
+                        &mut response.tool_calls,
+                        &self.transcript,
+                    ) {
+                        response.text.push_str("\n\n");
+                        response.text.push_str(
+                            &crate::transcript_plumbing::duplicate_tool_call_note(&dropped),
+                        );
+                    }
+                }
+                if let Some(rejected) =
+                    self.answerable_malformed_calls(&mut response, &mut malformed_replies)
+                {
+                    self.transcript.push_assistant(
+                        response.text.clone(),
+                        response.reasoning.clone(),
+                        response.tool_calls.clone(),
+                    );
+                    self.transcript
+                        .tag_last_assistant_origin(self.llm.message_origin());
+                    for (call, summary) in rejected {
+                        self.record_tool_error(&sid, &call, summary, &mut streamed_results);
+                    }
+                    streamed_tool_calls = true;
+                    stream_persistence.assistant_precommitted = true;
+                }
+            }
             if !streamed_tool_calls {
                 // EFF-009: completeness gate runs before the safety-finish
                 // strip and before any approval/dispatch consideration.
@@ -1643,8 +1691,29 @@ impl SessionEngine {
             .await
     }
 
+    /// The error results for a malformed reply under `answer_malformed_tool_calls`.
+    /// `consecutive` bounds how many replies in a row are answered; past it the completeness gate withholds the calls as without the option.
+    fn answerable_malformed_calls(
+        &mut self,
+        response: &mut crate::llm::LlmResponse,
+        consecutive: &mut u32,
+    ) -> Option<Vec<(ToolCall, String)>> {
+        let answerable = crate::host_options::answer_malformed_tool_calls()
+            && *consecutive < MAX_MALFORMED_REPLIES;
+        let Some(rejected) = answerable
+            .then(|| crate::tool_dispatch_plumbing::reject_malformed_calls(response))
+            .flatten()
+        else {
+            *consecutive = 0;
+            return None;
+        };
+        *consecutive += 1;
+        Some(rejected)
+    }
+
     async fn collect_streaming_response(
         &mut self,
+        malformed_replies: &mut u32,
         messages: &[TranscriptMessage],
         metadata: &LlmRequestMetadata,
         sid: &str,
@@ -2080,10 +2149,64 @@ impl SessionEngine {
             completed_streaming_results.push((call, result));
         }
         settle_stream_pump(pump).await;
+        // A reply the provider stopped for safety runs nothing, however its calls arrived.
+        if strip_safety_terminated_tool_calls(&mut response) {
+            deferred_calls.clear();
+            streamed_tool_calls = false;
+        }
+        // Calls carried only by a `Response` event have not had the cross-turn id check.
+        if !streamed_tool_calls
+            && crate::host_options::answer_malformed_tool_calls()
+            && crate::tool_dispatch_plumbing::classify_generation_completeness(&response)
+                == crate::tool_dispatch_plumbing::GenerationCompleteness::Malformed
+        {
+            let mut taken = std::collections::HashSet::new();
+            let mut replayed = Vec::new();
+            response.tool_calls.retain_mut(|call| {
+                let reuse = crate::transcript_plumbing::resolve_reused_tool_call_id(
+                    call,
+                    &self.transcript,
+                    assistant_id.as_deref(),
+                    &taken,
+                );
+                taken.insert(call.id.clone());
+                let replay = matches!(reuse, crate::transcript_plumbing::ReusedId::Replay);
+                if replay {
+                    replayed.push(crate::transcript_plumbing::duplicate_tool_call_note(call));
+                }
+                !replay
+            });
+            for note in replayed {
+                response.text.push_str("\n\n");
+                response.text.push_str(&note);
+            }
+        }
+        // A malformed reply the host wants answered: every call gets its error result below,
+        // and none reaches approval or execution. The turn is marked as streamed, with its
+        // assistant entry made here, so the main loop never dispatches these calls either.
+        let rejected = if response.tool_calls.is_empty() {
+            None
+        } else {
+            self.answerable_malformed_calls(&mut response, malformed_replies)
+        };
+        if rejected.is_some() {
+            deferred_calls.clear();
+            streamed_tool_calls = true;
+            self.persist_stream_checkpoint(
+                sid,
+                &response,
+                &mut assistant_id,
+                &mut stream_persistence,
+            );
+        }
         // Apply the completeness gate before finalizing the assistant
         // envelope or dispatching any deferred call. Clearing the queue
         // makes an incomplete streamed generation tool-free downstream.
-        let generation_gate = enforce_generation_completeness_gate(&mut response);
+        let generation_gate = if rejected.is_some() {
+            None
+        } else {
+            enforce_generation_completeness_gate(&mut response)
+        };
         if generation_gate.is_some() {
             deferred_calls.clear();
             streamed_tool_calls = false;
@@ -2129,6 +2252,9 @@ impl SessionEngine {
         for (call, result) in completed_streaming_results {
             self.record_streaming_concurrent_result(call, result, &mut turn_results)
                 .await;
+        }
+        for (call, summary) in rejected.into_iter().flatten() {
+            self.record_tool_error(sid, &call, summary, &mut turn_results);
         }
 
         // CR-08/EFF-009: only now — after the stream has reached a terminal
@@ -2415,6 +2541,9 @@ impl SessionEngine {
 /// Bounded re-asks after a provider completion that carried no visible text and
 /// no tool call.
 const MAX_EMPTY_COMPLETION_RETRIES: u32 = 2;
+
+/// Malformed replies in a row that are answered with error results before the calls are withheld.
+const MAX_MALFORMED_REPLIES: u32 = 2;
 
 /// Bounded turn-level re-asks after a stream that failed midway.
 const MAX_STREAM_RETRIES: u32 = 3;

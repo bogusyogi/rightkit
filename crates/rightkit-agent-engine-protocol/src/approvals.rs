@@ -187,6 +187,26 @@ impl ApprovalFact {
     }
 }
 
+/// What a vendor CLI says about its own approval request, for the card. Display text only: it is
+/// vendor data, never a grant, and `suggestions` are not installed by showing them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ApprovalCardDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Why the CLI asks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The CLI's suggested "always allow" permission updates.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<Value>,
+    pub default_to_no: bool,
+}
+
 /// The three facts an approval card shows: what the call changes, whether it leaves the sandbox
 /// and whether it can be undone. `changes` holds the paths the call names (workspace-relative
 /// when inside the workspace) and is empty when the call names none.

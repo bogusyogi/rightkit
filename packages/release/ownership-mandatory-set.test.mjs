@@ -120,3 +120,17 @@ test("an app with no published npm path to the owner is still refused", () => {
   assert.deepEqual(logs({ manifest: { dependencies: { "@rightkit/document-workspace": "0.3.1" } }, packages: { "@rightkit/document-workspace@0.3.1": {}, "@rightkit/logs@0.1.9": {} } }), ["missing"], "in the lock, not reached");
   assert.deepEqual(logs({ manifest: workspace, packages: documents("0.1.9", { resolution: "{directory: ../logs, type: directory}" }) }), ["missing"], "local copy of the owner");
 });
+
+// The header says min and registryMax are the same recorded version, so a raise of one alone is refused here (rk#2111).
+test("every registryMax in the mandatory set equals its min", () => {
+  const data = JSON.parse(fs.readFileSync(new URL("./ownership-mandatory-set.json", import.meta.url), "utf8"));
+  const entries = [];
+  const walk = (value) => {
+    if (value === null || typeof value !== "object") return;
+    if (Object.hasOwn(value, "registryMax")) entries.push(value);
+    Object.values(value).forEach(walk);
+  };
+  walk(data);
+  assert.ok(entries.length > 0);
+  assert.deepEqual(entries.filter((entry) => entry.min !== entry.registryMax), []);
+});

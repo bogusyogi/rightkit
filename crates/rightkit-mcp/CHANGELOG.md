@@ -1,8 +1,11 @@
 # Changelog
 
 ## 0.10.3
+- #1245: `McpManager::connection_states` reports `NeedsAuth` for a server whose tool listing was refused for want of sign-in (it read `Failed`). Added `tests/session_status.rs` for every state and for no command, argument or environment value in the report. A refusal cached by the 30s restart cooldown stays `NeedsAuth` (`tests/unauthorized_listing.rs`, features `agent_mcp` and `advanced-http`). Not compiled.
 
-- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+- Requires `rightkit-agent-config` 0.2.0.
+- Requires `rightkit-agent-engine-protocol` >=0.4.0, <0.6.0.
+- Requires `rightkit-llm` 0.9.0.
 
 ## 0.10.2
 

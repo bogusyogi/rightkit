@@ -1,9 +1,9 @@
 [package]
 name = "rightkit-passkeys"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 rust-version = "1.98.0"
-description = "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record."
+description = "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record. The plugin module adds the codec, ceremonies, host rules, daemon connection and Windows COM glue of a platform passkey plugin."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
@@ -22,6 +22,21 @@ base64ct = { version = "1.8", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# `plugin::daemon`: the desktop connection to the signing service.
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon" }
+
+# `plugin::win`. The `#[interface]` and `#[implement]` macros expand to paths under `windows_core`, so it is direct.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Security_Cryptography",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62.2"
+
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "pure functions over caller-supplied data: no thread, task, timer, listener, watcher, resident static or clock read (the caller passes the time); every call is driven by the caller's ceremony request."
+continuous_reason = "bounded per call: no thread, task, timer or watcher is started, and the codec and ceremonies work on caller-supplied data. listener: the pattern matches the options struct plugin::win::ServerOptions; serve() holds a COM class factory only while it blocks its caller, waits on a condvar against a monotonic clock, and revokes the factory at the idle exit. resident-static: the webauthn.dll entry-point table of plugin::win, resolved once. plugin::daemon keeps one connection only while the caller holds DaemonEngine."

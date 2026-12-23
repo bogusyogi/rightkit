@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.6
+
+- Add `app_dirs::user_dirs::host_home` (feature `app-dirs`): the home the host process was given (`HOME`, on Windows then `USERPROFILE`), falling back to `user_dirs::home`. `account_home` is unchanged. Additive. (rightkit#1849)
+
 ## 0.5.5
 - Add `quarantine::mark_downloaded` (feature `fs`): set `com.apple.quarantine` on a saved file on macOS; no-op elsewhere. Additive.
 

@@ -5,6 +5,12 @@ macro_rules! apply_patch_example {
         "Example:\n*** src/greet.py\ndef greet():\n---     return \"hi\"\n+++     return \"hello\"\nEvery file is checked before any is changed: if a context or removed line does not match, the whole patch is refused and nothing is written. Read the file and retry."
     };
 }
+/// The description `apply_patch` carries by default, shared with the capability table.
+pub(crate) const APPLY_PATCH_DESCRIPTION: &str = concat!(
+    "Apply a custom patch to files. Format: lines starting with '*** ' set the target file, '--- ' remove a line, '+++ ' add a line, and bare lines are context that must match.\n",
+    apply_patch_example!()
+);
+
 #[async_trait::async_trait]
 impl Tool for ApplyPatchTool {
     fn name(&self) -> &str {
@@ -24,10 +30,7 @@ impl Tool for ApplyPatchTool {
                 apply_patch_example!()
             );
         }
-        concat!(
-            "Apply a custom patch to files. Format: lines starting with '*** ' set the target file, '--- ' remove a line, '+++ ' add a line, and bare lines are context that must match.\n",
-            apply_patch_example!()
-        )
+        APPLY_PATCH_DESCRIPTION
     }
 
     fn input_schema(&self) -> Value {

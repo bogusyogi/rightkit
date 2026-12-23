@@ -161,10 +161,11 @@ pub use visibility::Visibility;
 
 #[cfg(target_os = "windows")]
 pub use driver::{
-    apply_capture_affinity, apply_event, capsule_rect, clipboard_visible, dismiss_clipboard,
-    dismiss_hint, ensure_installed, hint_visible, is_running, is_visible, monitor_rect,
-    overlay_frames, overlay_hwnds, reassert_on, reassert_topmost, reposition, reveal,
-    reveal_if_shown, set_visibility, show_clipboard, show_hint, shutdown, voice_level, Install,
+    apply_capture_affinity, apply_event, capsule_rect, clip_report, clipboard_visible,
+    dismiss_clipboard, dismiss_hint, ensure_installed, hint_visible, is_running, is_visible,
+    monitor_rect, overlay_frames, overlay_hwnds, reassert_on, reassert_topmost, reposition, reveal,
+    reveal_if_shown, set_visibility, show_clipboard, show_hint, shutdown, voice_level, ClipReport,
+    Install,
 };
 #[cfg(target_os = "windows")]
 pub(crate) use driver::{CmdTx, Shared, Surf};

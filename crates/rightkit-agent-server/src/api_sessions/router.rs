@@ -129,6 +129,7 @@ pub(crate) fn sessions_routes() -> Router<DaemonState> {
         .route("/sessions/{id}/runtime/taskgraph", get(get_taskgraph))
         .route("/sessions/{id}/agents", get(get_session_agents_route))
         .route("/tasks", get(get_tasks))
+        .merge(super::uploads::upload_routes(Default::default()))
         .layer(middleware::from_fn(normalize_session_error_envelope))
 }
 

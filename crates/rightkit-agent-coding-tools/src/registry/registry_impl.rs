@@ -1111,7 +1111,7 @@ fn enabled_plugin_manifests(
 /// Drift-guarded by metadata_table_matches_constructed_tools.
 /// (name, description, read_only)
 pub(crate) const BUILTIN_CAPABILITY_META: &[(&str, &str, bool)] = &[
-    ("apply_patch", "Apply a custom patch to files. Format: lines starting with '*** ' set the target file, '--- ' remove a line, '+++ ' add a line, and bare lines are context that must match.", false),
+    ("apply_patch", crate::apply_patch::APPLY_PATCH_DESCRIPTION, false),
     ("artifact_create", "Create a new first-class artifact (independent of the transcript) with an initial content version. Returns the artifact's id, which artifact_read/artifact_update/artifact_delete take.", false),
     ("artifact_delete", "Delete an artifact by id. Moves it to a workspace-local trash directory rather than removing it outright, mirroring FileService's file-delete trash convention.", false),
     ("artifact_list", "List artifacts in the current workspace, optionally filtered by session_id or kind.", true),
@@ -1159,7 +1159,7 @@ pub(crate) const BUILTIN_CAPABILITY_META: &[(&str, &str, bool)] = &[
     ("kill_shell", "Terminate a background shell started with shell(run_in_background=true).", false),
     ("list_files", "List workspace files (gitignore-aware, default 500, hard max 5000). Bare glob '*.rs' matches filename; path glob 'src/**/*.rs' matches full path. Fail: path escapes workspace root.", true),
     ("list_mcp_resources", "List the resources available from a configured MCP server. Use read_mcp_resource to fetch the content of a specific resource by URI.", true),
-    ("list_mcp_sources", "Report the state of each MCP tool source in this session: ready, no-tools, failed, or pending (still starting or not connected yet), with the tool count. It reads state the session already holds; it does not start a server, call a tool, or show a URL, header or token. Use it to tell a server that is not connected from one that has no tools. Call list_mcp_tools for the tools themselves.", true),
+    ("list_mcp_sources", "Report the state of each MCP tool source in this session: ready, no-tools, needs-auth (sign-in required), failed, or pending (still starting or not connected yet), with the tool count. It reads state the session already holds; it does not start a server, call a tool, or show a URL, header or token. Use it to tell a server that is not connected from one that has no tools. Call list_mcp_tools for the tools themselves.", true),
     ("list_mcp_tools", "List the tools available from configured MCP servers, with their qualified names and descriptions. Call mcp_call to invoke one.", true),
     ("lsp", "Semantic code navigation. Ops: status, workspace_symbols(query), goto_definition(path,line,character), references(path,line,character), hover(path,line,character), diagnostics(path). Reuses one live language server per workspace. Definition and hover can use a local fallback; workspace symbols, references and diagnostics require a real server. Line is 1-based to match read_file output.", true),
     ("mcp_call", "Invoke a tool on a configured MCP server by its qualified name (mcp__server__tool). Use list_mcp_tools first to discover names and schemas.", false),
@@ -1353,5 +1353,18 @@ pub fn default_tool_render_classes() -> Vec<(String, crate::registry::ToolRender
 impl Default for ToolRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod apply_patch_catalog_tests {
+    #[test]
+    fn the_catalog_carries_the_apply_patch_description_with_its_example() {
+        let row = super::BUILTIN_CAPABILITY_META
+            .iter()
+            .find(|(name, _, _)| *name == "apply_patch")
+            .expect("apply_patch row");
+        assert_eq!(row.1, crate::apply_patch::APPLY_PATCH_DESCRIPTION);
+        assert!(row.1.contains("Example:\n*** src/greet.py"));
     }
 }

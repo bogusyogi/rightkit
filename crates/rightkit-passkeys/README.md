@@ -1,6 +1,6 @@
 # rightkit-passkey
 
-The pure, platform-neutral core of a passkey (FIDO2 / WebAuthn) software authenticator for Right Suite apps. The Windows plugin, the Apple extension, the Android provider and the browser extension do their own prompting and OS plumbing and call this for everything that has to be byte-exact.
+The pure, platform-neutral core of a passkey (FIDO2 / WebAuthn) software authenticator for Right Suite apps. The Apple extension, the Android provider and the browser extension do their own prompting and OS plumbing and call this for everything that has to be byte-exact; the Windows plugin's COM server and prompt are in `plugin::win`.
 
 **Status: unreviewed.** No independent security review has been done. Use synthetic credentials until one has passed.
 
@@ -34,7 +34,7 @@ The core reads no clock, opens no file and holds no state. The caller passes `no
 
 ## Windows plugin codec (`plugin`)
 
-`rightkit_passkeys::plugin` holds the byte-level rules of a platform passkey plugin authenticator, so that an app keeps only its COM and OS glue. Everything here is pure: no OS call, no clock, no key, no file.
+`rightkit_passkeys::plugin` holds a platform passkey plugin authenticator. The codec and the ceremonies are pure: no OS call, no clock, no key, no file. The host rules, the daemon connection and the Windows glue are in `plugin::host`, `plugin::daemon` and `plugin::win`. The app supplies only its class id, names, framing and wording.
 
 - `plugin::cbor`: `decode` reads one CBOR value. It refuses indefinite lengths, tags, nesting deeper than 8, more than 4096 items, lengths beyond the bytes left, trailing bytes and a repeated map key (`Value::int_keyed` and `Value::text_keyed` refuse a repeat too). The writers (`uint`, `int`, `bstr`, `tstr`, `array_header`, `map_header`, `boolean`) emit shortest-form, definite heads.
 - `plugin::request`: `decode_make_credential` and `decode_get_assertion` take the CTAP2 map, with or without its one-byte command, and return typed requests. A request over 64 KiB, a malformed field, a non-boolean option or a repeated key is `Malformed`. A creation with no public-key algorithm, or `up = false` on either operation, is `Unsupported`. An allow list whose entries are all of another type or too long reports `allow_requested` with an empty `allow`, so a caller can answer "no credential" rather than "any credential".
@@ -42,14 +42,18 @@ The core reads no clock, opens no file and holds no state. The caller passes `no
 - `plugin::verify`: `key_kind` accepts only a CNG RSA public key of at least 2048 bits (with exactly the blob's length) or a CNG P-256 ECC public key, and refuses everything else. `request_digest` is SHA-256 of the bytes as delivered. `signature_in_bounds` accepts 1 to `MAX_SIGNATURE_BYTES` (1024) bytes. The RSA-PSS salt length is `PSS_SALT_BYTES` (32).
 
 - `plugin::answer`: the WebAuthn checks on an answer from the signing service. `check_authenticator_data` binds the RP ID hash (ASCII, lower-cased; a non-ASCII RP ID is refused), requires UP and UV, and requires the attested-credential flag exactly for a creation. `check_attested_credential` requires the registered AAGUID and the reported credential id. `check_requested_credential` requires the asked-for id. `check_der_signature` accepts only a SEQUENCE of 8 to 72 bytes, the P-256 `ECDSA-Sig-Value` range. Each returns `AnswerError`, and the caller releases nothing on an error.
-- `plugin::engine`: the `Engine` seam the app implements over its connection to the signing service, `EngineFailure`, and `Methods`, the four method names the app supplies. `Methods` and `ResponseFraming` are the only service and platform choices in `Deps`; nothing here names a method. `parse_status`, `parse_candidates`, `parse_created` and `parse_assertion` cross-check each answer against the request with `plugin::answer` and release nothing on a failure. `PROOF_VERIFICATION` is the only `user_proof` the package sends.
+- `plugin::engine`: the `Engine` seam over the connection to the signing service, `EngineFailure`, and `Methods`, the four method names the app supplies. `Methods` and `ResponseFraming` are the only service and platform choices in `Deps`; nothing here names a method. `parse_status`, `parse_candidates`, `parse_created` and `parse_assertion` cross-check each answer against the request with `plugin::answer` and release nothing on a failure. `PROOF_VERIFICATION` is the only `user_proof` the package sends.
 - `plugin::ceremony`: `make_credential` and `get_assertion` in the order the plugin enforces, `vault_unlocked`, and the in-flight `Registry` (a transaction id is used once, and `CancelToken` stops an operation between steps). `RequestVerifier` and `Prompter` are the seams for the OS signature check and the person's verification, which must be bound to the request. A `Refusal` maps to one HRESULT by `Refusal::hresult`, and `for_display` strips control and bidirectional characters from relying-party text before a prompt.
 
-The platform still supplies what this does not: the signature call, the user-verification prompt and its result, the plugin API binding, the registration of the authenticator and the app's connection to its signing service. An unverified key blob, an unknown shape or a signature outside these bounds must make the caller refuse, never verify anyway.
+- `plugin::host`: the portable rules of a plugin host: `Activity` (idle exit), `bounded_len` for OS buffers, `CachedKeyVerifier` (the OS key is refetched once, and a fetched key is kept only after it verified), `VerifiedPrompter` (key, prompt, cancel checks, signature check) and the registration results.
+- `plugin::daemon` (Windows, macOS, Linux): `DaemonEngine`, one verified `rightkit-daemon` connection to the sibling program the app names; only the four names in `Methods` are sent.
+- `plugin::win` (Windows): `serve` with `ServerOptions`, `register`, `unregister`, `status` and `show_notice`: the COM server, the CNG signature check, the Windows Hello prompt and the `webauthn.dll` binding.
+
+The app supplies its class id, display name, service and program names, method names, framing and wording. An unverified key blob, an unknown shape or a signature outside these bounds must make the caller refuse, never verify anyway.
 
 ## Not here
 
-The OS prompt, Windows MSIX/COM plugin glue, the Apple credential provider extension, the Android Credential Manager service, fetching app-binding files, the vault and its encryption, sync, Credential Exchange import and export, attestation formats other than `none`, algorithms other than ES256 (an offered list without -7 gets an explicit refusal), and the CTAP authenticator-side hmac-secret and largeBlob commands (the client extension outputs above are computed by this core directly).
+The Windows MSIX package, the Apple credential provider extension, the Android Credential Manager service, fetching app-binding files, the vault and its encryption, sync, Credential Exchange import and export, attestation formats other than `none`, algorithms other than ES256 (an offered list without -7 gets an explicit refusal), and the CTAP authenticator-side hmac-secret and largeBlob commands (the client extension outputs above are computed by this core directly).
 
 ## Proof
 

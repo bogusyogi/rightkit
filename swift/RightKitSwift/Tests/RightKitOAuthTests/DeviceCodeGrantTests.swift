@@ -78,7 +78,11 @@ private final class FakePresenter: DeviceCodePresenting, @unchecked Sendable {
     private let lock = NSLock()
     private var _events: [String] = []
     private let failure: OAuthError?
-    init(failure: OAuthError? = nil) { self.failure = failure }
+    private let closedByUser: Bool
+    init(failure: OAuthError? = nil, closedByUser: Bool = false) {
+        self.failure = failure
+        self.closedByUser = closedByUser
+    }
     var events: [String] { lock.withLock { _events } }
 
     func present(_ authorization: DeviceAuthorization) async throws {
@@ -87,6 +91,8 @@ private final class FakePresenter: DeviceCodePresenting, @unchecked Sendable {
     }
 
     func dismiss(_ authorization: DeviceAuthorization) async { lock.withLock { _events.append("dismiss") } }
+
+    func isClosedByUser(_ authorization: DeviceAuthorization) async -> Bool { closedByUser }
 }
 
 private let deviceCode = "DEV-SECRET-123"
@@ -235,7 +241,7 @@ private func isHTTP(_ error: OAuthError?) -> Bool {
     let client = try harness.client()
     let authorization = harness.authorization(expiresIn: 12, interval: 5)
     #expect(await oauthError { try await client.pollForToken(authorization) } == .deviceCodeExpired)
-    #expect(harness.sleeps == [5, 5, 5])
+    #expect(harness.sleeps == [5, 5, 2])
     #expect(harness.fake.requests.count == 2)
 }
 
@@ -296,6 +302,7 @@ private func isHTTP(_ error: OAuthError?) -> Bool {
     let fake = FakeTransport([success])
     let live = try DeviceCodeClient(
         config: testConfig(), http: HTTPClient(transport: fake),
+        now: { authorization.obtainedAt },
         sleep: { _ in try await Task.sleep(nanoseconds: 60_000_000_000) }
     )
     let task = Task { try await live.pollForToken(authorization) }
@@ -430,6 +437,46 @@ private func isHTTP(_ error: OAuthError?) -> Bool {
     let cancelledClient = try cancelled.client()
     #expect(await oauthError { try await cancelledClient.signIn(presenter: cancelledPresenter) } == .cancelled)
     #expect(cancelledPresenter.events == ["present", "dismiss"])
+}
+
+@Test func closingThePageCancelsUnlessAlreadyApproved() async throws {
+    let waiting = Harness([(200, authorizationBody), pending, success])
+    let presenter = FakePresenter(closedByUser: true)
+    let client = try waiting.client()
+    #expect(await oauthError { try await client.signIn(presenter: presenter) } == .cancelled)
+    #expect(presenter.events == ["present", "dismiss"])
+    #expect(waiting.fake.requests.count == 2)
+
+    let approved = Harness([(200, authorizationBody), success])
+    let credential = try await approved.client().signIn(presenter: FakePresenter(closedByUser: true))
+    #expect(credential.tokens.accessToken == "ghu_ACCESS")
+}
+
+@Test func slowDownAfterTheClosedPageGetsOneMorePoll() async throws {
+    let approved = Harness([(200, authorizationBody), slowDown, success])
+    let credential = try await approved.client().signIn(presenter: FakePresenter(closedByUser: true))
+    #expect(credential.tokens.accessToken == "ghu_ACCESS")
+
+    let refused = Harness([(200, authorizationBody), slowDown, slowDown, success])
+    let client = try refused.client()
+    #expect(await oauthError { try await client.signIn(presenter: FakePresenter(closedByUser: true)) } == .cancelled)
+    #expect(refused.fake.requests.count == 3)
+}
+
+@Test func hugeIntervalIsCappedAtExpiry() async throws {
+    let harness = Harness([
+        (200, #"{"device_code":"d","user_code":"u","verification_uri":"https://github.com/login/device","expires_in":900,"interval":9223372036854775807}"#),
+        success,
+    ])
+    #expect(try await harness.client().requestAuthorization().interval == 900)
+}
+
+@Test func unsafeVerificationURIRejected() async throws {
+    for uri in ["http://example.com/device", "example-app://device", "file:///tmp/device"] {
+        let harness = Harness([(200, #"{"device_code":"d","user_code":"u","verification_uri":"\#(uri)","expires_in":900}"#)])
+        let client = try harness.client()
+        #expect(await oauthError { try await client.requestAuthorization() } != nil, "accepted \(uri)")
+    }
 }
 
 @Test func presenterFailureStopsBeforePolling() async throws {

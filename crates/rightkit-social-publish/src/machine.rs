@@ -878,7 +878,7 @@ fn stage_a(
 
 /// Records a 429 seen by a reconcile request on the job's account, as a publish 429 is recorded by `step_once`,
 /// and a 401 as the account needing a reconnect (`MachineStore::set_reauth_required`).
-fn record_reconcile_limit(
+pub(crate) fn record_reconcile_limit(
     store: &dyn MachineStore,
     job: &PublishJob,
     d: &Drive,
@@ -2574,12 +2574,15 @@ pub fn run_should_stop(out: &PublishStepOutput) -> bool {
 }
 
 /// Whitespace-normalised caption, for matching a post by content.
-fn fingerprint(text: &str) -> String {
+pub(crate) fn fingerprint(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Post ids that other jobs for the same platform account already own.
-fn claimed_posts(store: &dyn MachineStore, job: &PublishJob) -> Result<Vec<String>, Fail> {
+pub(crate) fn claimed_posts(
+    store: &dyn MachineStore,
+    job: &PublishJob,
+) -> Result<Vec<String>, Fail> {
     let mut ids = Vec::new();
     for text in store.remote_json_on_account(&job.platform, &job.remote_account, &job.job_id)? {
         if let Ok(value) = serde_json::from_str::<Value>(&text) {
@@ -2591,7 +2594,7 @@ fn claimed_posts(store: &dyn MachineStore, job: &PublishJob) -> Result<Vec<Strin
     Ok(ids)
 }
 
-fn describe(reply: &Reply) -> String {
+pub(crate) fn describe(reply: &Reply) -> String {
     match reply {
         Reply::Ok(_) => "ok".to_string(),
         Reply::RateLimited(_) => "HTTP 429: rate limited".to_string(),

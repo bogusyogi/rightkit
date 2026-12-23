@@ -2,7 +2,7 @@
 
 ## 0.2.0 (unpublished staging)
 
-- (bogusyogi/rightkit#1046) `launchChromeForTesting` takes `windowsHide?: boolean` (default true, as before; `false` with `headless: false` shows the window on Windows) and `userDataDir?: string` (launch with the caller's profile directory instead of a temp one). A caller-owned profile is never removed: `close()` still scans it for leftover processes, reports `profileRemoval: 'not-attempted'` and `profileRemoved: true`. `closeChromeGracefully` adds `keepProfile?: boolean` for the same. Defaults unchanged; a caller passing an installed Edge or Chrome as `executablePath` is still off-label.
+- (bogusyogi/rightkit#1046) `launchChromeForTesting` takes `windowsHide?: boolean` (default true, as before; `false` with `headless: false` shows the window on Windows) and `userDataDir?: string` (launch with the caller's profile directory instead of a temp one). A caller-owned profile is never removed: `close()` still scans it for leftover processes, reports `profileRemoval: 'not-attempted'` and `profileRemoved: true`. `closeChromeGracefully` adds `keepProfile?: boolean` for the same. Defaults unchanged. The README documents the installed Edge or Chrome mode: an explicit `executablePath`, with no Chrome for Testing claim.
 
 ## 0.1.12 (unpublished staging)
 

@@ -6,7 +6,7 @@
 //! must never run a real CLI.
 
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -121,10 +121,22 @@ pub const PROBE_OUTPUT_CAP: usize = 64 * 1024;
 /// output readers are cancelled & joined after a short drain window, including when a
 /// descendant retains a pipe. This guarantee applies with every feature configuration.
 pub fn run_bounded(program: &Path, args: &[&str], timeout: Duration) -> Option<Output> {
+    run_customised(program, args, timeout, &|_| {})
+}
+
+fn run_customised(
+    program: &Path,
+    args: &[&str],
+    timeout: Duration,
+    customise: &dyn Fn(&mut Command),
+) -> Option<Output> {
     let options = rightkit_child_process::RunOptions::new(timeout)
         .stdout_cap(PROBE_OUTPUT_CAP)
         .stderr_cap(PROBE_OUTPUT_CAP);
-    let run = rightkit_child_process::run(program, args, &options).ok()?;
+    let mut command = rightkit_child_process::OwnedCommand::new(program);
+    command.command_mut().args(args);
+    customise(command.command_mut());
+    let run = rightkit_child_process::run_command(command, None, &options).ok()?;
     if run.timed_out {
         return None;
     }
@@ -154,13 +166,24 @@ pub fn claude_auth_status(stdout: &[u8]) -> Option<bool> {
 /// Probe one vendor now, bounding each run by `timeout`. Disabled hosts and missing CLIs
 /// report `installed: false`.
 pub fn probe(kind: VendorCli, timeout: Duration) -> VendorCliStatus {
+    probe_with(kind, timeout, |_| {})
+}
+
+/// [`probe`], letting the host adjust every probe's [`Command`] (environment, working directory,
+/// pre-spawn confinement) after its arguments are set. The runner sets stdio and the window
+/// mode itself.
+pub fn probe_with(
+    kind: VendorCli,
+    timeout: Duration,
+    customise: impl Fn(&mut Command),
+) -> VendorCliStatus {
     if vendor_clis_disabled() {
         return VendorCliStatus::default();
     }
     let working = find_binaries(kind.binary_name())
         .into_iter()
         .find_map(|path| {
-            let output = run_bounded(&path, &["--version"], timeout)
+            let output = run_customised(&path, &["--version"], timeout, &customise)
                 .filter(|output| output.status.success())?;
             Some((path, version_line(&output.stdout)))
         });
@@ -168,7 +191,7 @@ pub fn probe(kind: VendorCli, timeout: Duration) -> VendorCliStatus {
         return VendorCliStatus::default();
     };
     let signed_in = match kind {
-        VendorCli::Claude => run_bounded(&path, &["auth", "status"], timeout)
+        VendorCli::Claude => run_customised(&path, &["auth", "status"], timeout, &customise)
             .and_then(|output| claude_auth_status(&output.stdout)),
         VendorCli::Codex => None,
     };

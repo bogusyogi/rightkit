@@ -3,7 +3,9 @@
 //! path plus the turn-0 <workspace_memory> block. Without this tool the store only grows
 //! through record_run — the model has no way to persist a fact on purpose.
 
-use crate::backend::{normalize_scope, path_to_scope, MemoryBackend, MemoryTier};
+use crate::backend::{
+    normalize_scope, path_to_scope, MemoryBackend, MemoryTier, SaveOutcome, SavedMemory,
+};
 use rightkit_agent_coding_tools::context::ToolContext;
 use rightkit_agent_coding_tools::{Tool, ToolResult};
 use serde_json::Value;
@@ -156,7 +158,7 @@ impl Tool for MemorySaveTool {
                 let context = context.clone();
                 async move {
                     self.memory
-                        .try_put(&context, name, content, scope, MemoryTier::Semantic)
+                        .save(&context, name, content, scope, MemoryTier::Semantic)
                         .await
                 }
             });
@@ -168,8 +170,74 @@ impl Tool for MemorySaveTool {
             return ToolResult::error("memory_save cancelled");
         }
         match result {
-            Ok(id) => ToolResult::ok(format!("saved memory {id}")),
+            Ok(saved) => match outcome_message(&saved, name) {
+                Ok(message) => ToolResult::ok(message),
+                Err(message) => ToolResult::error(message),
+            },
             Err(error) => ToolResult::error(format!("memory_save failed: {error}")),
         }
+    }
+}
+
+/// `Err` when the new text was not stored.
+pub fn outcome_message(saved: &SavedMemory, name: &str) -> Result<String, String> {
+    let id = &saved.id;
+    match saved.outcome {
+        SaveOutcome::Stored => Ok(saved_message(id, name)),
+        SaveOutcome::AlreadySubmitted => Ok(format!(
+            "this exact text was already submitted as memory {id}; nothing was written, so any \
+             later change to that memory still stands"
+        )),
+        SaveOutcome::OlderKept => Err(format!(
+            "not saved: an older near-identical memory exists, {id}, and was kept unchanged; \
+             delete it first to store this text"
+        )),
+    }
+}
+
+/// A backend that places the memory answers `<scope>/<name>` or Membrane's
+/// `<scope>/agent_push_<hash>`; report that scope and tier. An id of any other shape is reported
+/// alone.
+fn saved_message(id: &str, name: &str) -> String {
+    let named = id
+        .strip_suffix(name)
+        .and_then(|rest| rest.strip_suffix('/'));
+    match named.or_else(|| id.split_once("/agent_push_").map(|(scope, _)| scope)) {
+        Some(scope) => format!("saved memory {id} (scope {scope}, tier semantic)"),
+        None => format!("saved memory {id}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{outcome_message, saved_message, SaveOutcome, SavedMemory};
+
+    #[test]
+    fn a_repeat_or_older_memory_is_reported_plainly() {
+        let saved = |outcome| SavedMemory {
+            id: "D--work/agent_push_0f3a".into(),
+            outcome,
+        };
+        assert_eq!(
+            outcome_message(&saved(SaveOutcome::Stored), "deploy").unwrap(),
+            "saved memory D--work/agent_push_0f3a (scope D--work, tier semantic)"
+        );
+        assert!(
+            outcome_message(&saved(SaveOutcome::AlreadySubmitted), "deploy")
+                .unwrap()
+                .contains("nothing was written")
+        );
+        assert!(outcome_message(&saved(SaveOutcome::OlderKept), "deploy")
+            .unwrap_err()
+            .contains("older near-identical memory exists"));
+    }
+
+    #[test]
+    fn the_saved_message_names_the_stored_scope_and_tier() {
+        assert_eq!(
+            saved_message("D--work/deploy", "deploy"),
+            "saved memory D--work/deploy (scope D--work, tier semantic)"
+        );
+        assert_eq!(saved_message("42", "deploy"), "saved memory 42");
     }
 }

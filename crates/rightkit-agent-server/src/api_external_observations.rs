@@ -43,6 +43,11 @@ async fn intake(
     // api_triggers.rs; this intake path is the corrective/observation seam
     // PL-009 layers on top of it, not a replacement for it.
     crate::api_permissions::enforce_trusted_source_authority(&headers)?;
+    // Refused before it is recorded: a saved untrusted fact stays pending and fails
+    // every later delivery.
+    if !body.observation.trusted {
+        return Err(observation_status(ObservationError::UntrustedInput));
+    }
     let session = state
         .get_session(&session_id)
         .ok_or(StatusCode::NOT_FOUND)?;
@@ -128,5 +133,31 @@ fn observation_status(error: ObservationError) -> StatusCode {
         | ObservationError::ApprovalRequired => StatusCode::FORBIDDEN,
         ObservationError::StaleController { .. } => StatusCode::CONFLICT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_untrusted_observation_is_refused_before_anything_is_recorded() {
+        let state = DaemonState::new("test-token");
+        let body = ObservationBody {
+            observation: ExternalObservationInput {
+                trusted: false,
+                ..Default::default()
+            },
+            approval_granted: true,
+        };
+        // The refusal comes before the session and storage lookups, so nothing is written.
+        let result = intake(
+            State(state),
+            Path("no-such-session".to_string()),
+            HeaderMap::new(),
+            Json(body),
+        )
+        .await;
+        assert_eq!(result.err(), Some(StatusCode::BAD_REQUEST));
     }
 }

@@ -471,6 +471,9 @@ pub enum EnginePayload {
     },
     FileTranscriptionRequest {
         path: String,
+        /// Transcribe as spoken: the text pipeline is skipped, so fillers stay in the text.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        verbatim: bool,
     },
     /// The `request_id` of the `FileTranscriptionRequest` to stop.
     FileTranscriptionCancel {

@@ -1,8 +1,14 @@
 # Changelog
 
-## 0.3.2
+## 0.4.0
 
-- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+- Requires `rightkit-llm` 0.9.0.
+- Command hooks receive the event JSON on standard input in Claude Code's field names, as well as the `<PREFIX>_HOOK_*` variables: `session_id`, `transcript_path` (always null), `cwd` and `hook_event_name` on every event; `tool_name`, `tool_input` and `tool_use_id` for a tool; `prompt`; `stop_hook_active` and `last_assistant_message` for `Stop` and `SubagentStop`; `message`, `trigger`, `source`, `agent_id` and `agent_type` where they apply. A hook declaring `"stdin": true` also gets `PreToolUse` arguments too large for the environment instead of a refusal. Additive `ProcessLaunchAdapter::accepts_stdin`/`run_with_stdin` and `HookBus::run_event_hooks_with_fields`; breaking for `HookSpec` struct literals (new `stdin` field), `run_chain` (new `fields`), `run_pre_tool_use*` (new `tool_use_id`) and `run_blocking_stop_event_for_role` (new `last_assistant_message`).
+- `HookBus::run_post_tool_use` replaces `rewrite_post_tool_result`: it runs and waits for every `PostToolUse` command hook, then `PostToolUseFailure` after a failed call. Each reads `tool_input` and `tool_response` (`{"content", "isError"}`), and an exit 2, a `"decision": "block"` or an `additionalContext` is returned as feedback for the model. Only a `"rewrite": true` hook changes the result text.
+- Fixed: a `permissionDecision` of deny is no longer hidden by a top-level `"decision": "approve"` in the same answer.
+- Fixed: the hook dry run writes a sample event to the hook's standard input and closes it, so a hook that reads its input no longer waits for its timeout. `registry::read_capped` and `finish_capped` are public.
+- Fixed: on Windows a hook command containing quotes (a quoted path with spaces) reaches `cmd /C` intact.
 
 ## 0.3.1
 

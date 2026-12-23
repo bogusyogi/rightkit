@@ -991,7 +991,13 @@ fn decode_stream_with_schema(
                 // The locked parser reports ui_invalidate as Unknown. Only
                 // already-qualified passive telemetry may cross that boundary;
                 // earlier order/session faults & all other unknowns stay fatal.
-                AgentEvent::Unknown { .. }
+                AgentEvent::Notice(_)
+                    if raw["type"] == "system"
+                        && matches!(
+                            raw["subtype"].as_str(),
+                            Some("status" | "compact_boundary")
+                        ) => {}
+                AgentEvent::Unknown { .. } | AgentEvent::Notice(_)
                     if event_allowed
                         && (raw["type"] == "rate_limit_event"
                             || (raw["type"] == "system"
@@ -999,7 +1005,7 @@ fn decode_stream_with_schema(
                                     raw["subtype"].as_str(),
                                     Some("ui_invalidate" | "thinking_tokens")
                                 ))) => {}
-                AgentEvent::Unknown { .. } => {
+                AgentEvent::Unknown { .. } | AgentEvent::Notice(_) => {
                     protocol_error = Some("native host stream contains unsupported protocol event")
                 }
                 _ => {}

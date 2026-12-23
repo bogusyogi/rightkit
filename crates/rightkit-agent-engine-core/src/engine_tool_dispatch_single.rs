@@ -66,6 +66,28 @@ impl SessionEngine {
         self.external_approval_times.remove(call_id);
     }
 
+    pub(crate) fn external_card_details(
+        &self,
+        call_id: &str,
+    ) -> Option<rightkit_agent_engine_protocol::ApprovalCardDetails> {
+        self.external_approval_details
+            .as_ref()
+            .filter(|(id, _)| id == call_id)
+            .map(|(_, details)| details.clone())
+    }
+
+    /// [`Self::authorize_external_tool_call`] with the vendor's own wording for the card.
+    pub async fn authorize_external_tool_call_with_details(
+        &mut self,
+        call: ToolCall,
+        details: Option<rightkit_agent_engine_protocol::ApprovalCardDetails>,
+    ) -> rightkit_agent_coding_tools::ToolResult {
+        self.external_approval_details = details.map(|details| (call.id.clone(), details));
+        let result = self.authorize_external_tool_call(call).await;
+        self.external_approval_details = None;
+        result
+    }
+
     /// Vendor permission callbacks ask through the ordinary policy/approval
     /// path without executing a tool. Dispatch still runs every admission
     /// check, including hooks, middleware and payload-fenced consent.
@@ -297,11 +319,15 @@ impl SessionEngine {
                 .run_pre_tool_use_report(
                     &self.session_id,
                     &crate::tool_policy::hook_tool_name(&effective_call),
+                    &effective_call.id,
                     &middleware_args,
                 )
                 .await;
             for context in &report.additional_context {
-                self.push_hook_context(&format!("PreToolUse {}", effective_call.name), context);
+                self.pending_hook_notes.push((
+                    format!("PreToolUse {}", effective_call.name),
+                    context.clone(),
+                ));
             }
             // Transform and Ask share the mutation step; Ask additionally
             // routes through the same approval flow as a policy RequireApproval
@@ -691,13 +717,20 @@ impl SessionEngine {
                 result.content = format!("{}\n\n{block}", result.content);
             }
         }
-        // A `PostToolUse` hook that declares `rewrite` is awaited before the result is stored.
-        super::rewrite_tool_result_with_hooks(&self.hook_bus, &sid, &call.name, &mut result).await;
+        let hook_report = super::run_post_tool_hooks(
+            &self.hook_bus,
+            self.interrupt_rx.clone(),
+            &sid,
+            call,
+            &mut result,
+        )
+        .await;
 
         #[cfg(feature = "host")]
         let sandbox_denial = result.sandbox_denial.clone();
         self.emit_sandbox_refusal_events(&sid, &call.id, &result);
         self.record_single_tool_result(&sid, call, pre_span_id.as_deref(), result, turn_results);
+        self.settle_post_tool_hooks(&sid, call, hook_report);
         crate::tool_dispatch_plumbing::record_production_admission_stage(
             &call.id,
             crate::tool_dispatch_plumbing::EffectAdmissionStage::Verify,

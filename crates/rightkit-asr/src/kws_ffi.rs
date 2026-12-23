@@ -274,10 +274,10 @@ pub unsafe extern "C" fn rightkit_asr_kws_stream_decode(
     }))
 }
 
-/// The newest detection as Sherpa `GetKeywordResultAsJson` reports it:
+/// One detection as Sherpa `GetKeywordResultAsJson` reports it:
 /// `{"keyword": "...", "timestamps": [0.28, ...], "tokens": [...]}` with timestamps
-/// in seconds printed to two decimals. A detection is reported once; later calls
-/// return an empty `keyword` until a newer detection. Returns null on failure;
+/// in seconds printed to two decimals. Each call returns the oldest unreported detection; call
+/// until `keyword` is empty, as one chunk can hold several. Returns null on failure;
 /// release the string with `rightkit_asr_string_free`.
 ///
 /// # Safety

@@ -1,4 +1,15 @@
 # Changelog
+
+## 0.3.0
+
+- `MembraneMemoryBackend::put`/`try_put` keep the memory's name, scope and tier (`memory push --name --scope --tier --json --stdin`, coderight#218), accept the id Membrane assigns, and refuse a tier other than semantic before storing; `memory_save` reports the stored scope and tier, a repeat, or an older memory kept instead (new `MemoryBackend::save`). A `membrane` without those flags refuses the save. Memory text is no longer passed as a push argument. New `MembraneBackend::memory_push_placed`.
+- New `MemoryBackend::recall_for_repository`: `memory search --repo`, scoped by Membrane with no client-side filter (coderight#120).
+- New `MembraneBackend::context_pull_receipted` and `receipts_mark` record a request id and confirm delivery (coderight#265).
+- `AdaptClient::status` and `adjudicate_taste` call Membrane, and new `AdaptClient::mine_session`, with the matching `MembraneBackend` methods (coderight#395).
+- New `ContextPull::sources()` returns each delivered item's id, source ref and source hash (coderight#67).
+- `ContextSource` carries each item's `trust_class` and `instruction_policy` when the pull sends `trustClass` and `instructionPolicy` in `detail.sources`, and `None` otherwise (coderight#67).
+- Requires `rightkit-agent-coding-tools` 0.3.0.
+
 ## 0.2.1
 - The process-wide `MembraneHandle::shared()` is no longer found once and kept (rightkit#1985, coderight#267). While no payload is on the machine it looks again on each call, so a Membrane installed after the process started binds without a restart.
   - New `MembraneHandle::refresh()` looks again and rebinds when the payload or its refusal changed; `MembraneHandle::epoch()` and `shared_with_epoch()` give the binding's epoch, which rises on each rebind.

@@ -66,7 +66,7 @@ impl InterruptedEffectScan {
                 continue;
             }
             let created_at = rightkit_agent_engine_protocol::now_iso();
-            let summary = "External effect settlement is interrupted/unknown after process recovery; automatic replay is forbidden until reconciled.".to_string();
+            let summary = "External effect settlement is interrupted/unknown (interrupted_unknown) after process recovery; automatic replay is forbidden until reconciled.".to_string();
             let event = ProtocolEvent::ToolResultAdded {
                 session_id: session_id.to_string(),
                 seq: next_seq,
@@ -167,6 +167,7 @@ fn builders_from_events(
                 policy_source,
                 middleware_decisions,
                 effects,
+                details: _,
             } => {
                 let builder = out
                     .entry(call.id.clone())

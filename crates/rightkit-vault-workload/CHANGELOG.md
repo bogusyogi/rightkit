@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- New `broker::flags` and `broker::read_document`: the flag reader and the bounded document reader. A document over the limit is refused as too large; it is no longer cut short first.
+- Tests for enrolling a machine and erasing it on revocation.
+
 ## 0.1.0
 
 - First release: the workload broker that lived in the RightPass app, as a package. Document formats, key derivations and the state directory are unchanged, so an enrolled machine keeps working.

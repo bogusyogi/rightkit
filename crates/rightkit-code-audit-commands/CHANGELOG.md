@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Requires `rightkit-evidence-application` 0.3.0.
+- Requires `rightkit-evidence-commands` 0.3.0.
+
 ## 0.2.0
 
 - Breaking for dependents: dependency requirements `rightkit-review` 0.4 -> 0.5. 0.1.0 was published before these requirements were raised; a semver-breaking dependency is a breaking change, so they ship as 0.2.0 instead of changing 0.1.0 in place (#1572). No source change in this crate since 0.1.0.

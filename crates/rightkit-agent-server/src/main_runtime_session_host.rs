@@ -1076,6 +1076,7 @@ impl InlineMcpProjection {
         sender
             .send(crate::api::DriverToolRequest {
                 permission_only,
+                details: None,
                 call: ToolCall {
                     id: call_id,
                     name: name.to_string(),

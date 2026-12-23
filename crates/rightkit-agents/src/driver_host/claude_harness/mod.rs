@@ -82,7 +82,7 @@ pub use delegation::{
 };
 pub use runtime::{
     interrupt_frame, project_progress_kinds, steer_frame, ClaudeRootRuntime, ControlKind,
-    ControlRejection, ControlState, HarnessProgressEvent, HarnessProgressKind,
+    ControlRejection, ControlState, HarnessProgressEvent, HarnessProgressKind, HookHandler,
 };
 pub use supervisor::{ClaudeHarnessSupervisor, HarnessSpawner, SupervisedProcessInfo};
 pub use workspace::{

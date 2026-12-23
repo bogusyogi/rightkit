@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.1.10
+## 0.2.0
 
-- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+- Breaking: removed the unused modules `coding::{artifact_rollback, info_flow, roster_proof, router_proof, skill_agent}` and their re-exports (bogusyogi/rightkit#2006).
+- Requires `rightkit-agent-coding-tools` 0.3.0.
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+- Requires `rightkit-agent-engine-tasks` 0.4.0.
+- Requires `rightkit-llm` 0.9.0.
 
 ## 0.1.9
 

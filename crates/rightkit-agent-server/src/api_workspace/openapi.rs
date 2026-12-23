@@ -222,6 +222,21 @@ pub(crate) fn workspace_openapi_components() -> Map<String, Value> {
             "additionalProperties": false
         }),
     );
+    schemas.insert(
+        "WorkspaceDeletedEntry".to_string(),
+        json!({
+            "type": "object",
+            "required": ["name", "path", "originalPath", "trashPath", "kind"],
+            "properties": {
+                "name": {"type": "string"},
+                "path": {"type": "string"},
+                "originalPath": {"type": "string"},
+                "trashPath": {"type": "string"},
+                "kind": {"type": "string", "enum": ["directory", "file"]}
+            },
+            "additionalProperties": false
+        }),
+    );
     schemas
 }
 
@@ -233,6 +248,48 @@ pub(crate) fn workspace_openapi_request_schema(method: &str, path: &str) -> Opti
         ("post", "/workspace/search") => {
             Some(json!({"$ref": "#/components/schemas/WorkspaceSearchRequest"}))
         }
+        ("post", "/workspace/entries") => Some(json!({
+            "type": "object",
+            "required": ["workspaceRoot", "name", "kind"],
+            "properties": {
+                "workspaceRoot": {"type": "string"},
+                "parentPath": {"type": ["string", "null"]},
+                "name": {"type": "string", "minLength": 1},
+                "kind": {"type": "string", "enum": ["directory", "file"]}
+            },
+            "additionalProperties": false
+        })),
+        ("post", "/workspace/entries/rename") => Some(json!({
+            "type": "object",
+            "required": ["workspaceRoot", "path", "name"],
+            "properties": {
+                "workspaceRoot": {"type": "string"},
+                "path": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+        })),
+        ("post", "/workspace/trash") => Some(json!({
+            "type": "object",
+            "required": ["workspaceRoot", "path"],
+            "properties": {
+                "workspaceRoot": {"type": "string"},
+                "path": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+        })),
+        ("post", "/workspace/trash/restore") => Some(json!({
+            "type": "object",
+            "required": ["workspaceRoot", "entries"],
+            "properties": {
+                "workspaceRoot": {"type": "string"},
+                "entries": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/WorkspaceDeletedEntry"}
+                }
+            },
+            "additionalProperties": false
+        })),
         ("post", "/workspace/tree/expand") => Some(json!({
             "type": "object",
             "required": ["workspaceRoot"],
@@ -257,6 +314,16 @@ pub(crate) fn workspace_openapi_response_schema(method: &str, path: &str) -> Opt
         ("post", "/workspace/search") => {
             Some(json!({"$ref": "#/components/schemas/WorkspaceSearchResponse"}))
         }
+        ("post", "/workspace/entries") | ("post", "/workspace/entries/rename") => {
+            Some(json!({"$ref": "#/components/schemas/WorkspaceEntry"}))
+        }
+        ("post", "/workspace/trash") => {
+            Some(json!({"$ref": "#/components/schemas/WorkspaceDeletedEntry"}))
+        }
+        ("post", "/workspace/trash/restore") => Some(json!({
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/WorkspaceEntry"}
+        })),
         ("get", "/workspace/artifacts") => {
             Some(json!({"$ref": "#/components/schemas/WorkspaceArtifactsResponse"}))
         }

@@ -75,6 +75,26 @@ fn vendor_system(queue: &VendorEventQueue, text: impl Into<String>) {
     vendor_queue_push(queue, DaemonEvent::System { text: text.into() });
 }
 
+/// The report owed when `system/init` names a credential of another kind than the chosen
+/// account's.
+fn vendor_credential_mismatch(
+    chosen: &ClaudeAccountIdentity,
+    kind: &NormalizedEventKind,
+) -> Option<String> {
+    let NormalizedEventKind::SessionStarted {
+        init: Some(init), ..
+    } = kind
+    else {
+        return None;
+    };
+    let chosen = match chosen.kind.as_deref()? {
+        "subscription" => rightkit_agent_config::accounts::AccountKind::Subscription,
+        "api_key" => rightkit_agent_config::accounts::AccountKind::ApiKey,
+        _ => return None,
+    };
+    crate::api_drivers::credential_mismatch(chosen, init.api_key_source.as_deref()?)
+}
+
 /// Project one normalized vendor event into the shared transcript event
 /// vocabulary. Returns `(assistant_settled, terminal_failure)` bookkeeping
 /// so the runner can finalize the entry and pick an exit code.
@@ -164,7 +184,23 @@ fn project_vendor_event(
                 text: "Turn interrupted".to_string(),
             });
         }
-        NormalizedEventKind::TurnFailed { message } => {
+        NormalizedEventKind::ThinkingDelta { text } => {
+            sink(DaemonEvent::ReasoningDelta {
+                token: text.clone(),
+            });
+        }
+        NormalizedEventKind::ThinkingCompleted { .. } => sink(DaemonEvent::ReasoningSettled),
+        // Headless turns raise no card to withdraw; a reply error ends in the failed turn.
+        NormalizedEventKind::ApprovalWithdrawn { .. }
+        | NormalizedEventKind::ToolArgumentsDelta { .. }
+        | NormalizedEventKind::AssistantError { .. }
+        | NormalizedEventKind::Notice { .. } => {}
+        NormalizedEventKind::TurnFailed { message, reason } => {
+            if let Some(reason) = reason {
+                sink(DaemonEvent::System {
+                    text: format!("turn failed: {}", reason.subtype),
+                });
+            }
             sink(DaemonEvent::AssistantSettled);
             sink(DaemonEvent::System {
                 text: message.clone(),
@@ -713,8 +749,36 @@ fn vendor_conversation_scope(account: Option<&ClaudeAccountLaunch>) -> String {
     }
 }
 
+/// Claude Code's stdin for one turn: `initialize` first, as every session sends it, then the
+/// prompt frame.
+fn claude_turn_stdin(initialize_id: &str, prompt_frame: &str) -> String {
+    let initialize = rightkit_agents::claude::initialize_frame(initialize_id, None);
+    format!("{initialize}\n{prompt_frame}")
+}
+
+/// The answer to this turn's `initialize`, when `line` is that answer: the payload, or the
+/// reason Claude Code refused.
+fn claude_initialize_answer(
+    line: &str,
+    initialize_id: &str,
+) -> Option<Result<serde_json::Value, String>> {
+    let value = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    if value.get("type")?.as_str()? != "control_response" {
+        return None;
+    }
+    let response = rightkit_agents::claude::parse_control_response(&value)?;
+    if response.request_id != initialize_id {
+        return None;
+    }
+    Some(match response.outcome {
+        rightkit_agents::event::ControlOutcome::Success { payload } => Ok(payload),
+        rightkit_agents::event::ControlOutcome::Error { message } => Err(message),
+    })
+}
+
 /// Spawn + read one vendor turn to completion on a blocking thread.
-/// `stdin_frame` is written once and closed (Claude's stream-json input);
+/// `stdin_frame` is written once and closed (Claude's stream-json input, after
+/// `initialize`, whose answer is kept in `conversations`);
 /// agy takes its prompt on argv so `stdin_frame` is `None`. Events are
 /// projected through `emit` as they arrive.
 fn vendor_turn_blocking(
@@ -728,6 +792,11 @@ fn vendor_turn_blocking(
 ) -> i32 {
     use std::io::{BufRead, BufReader, Write};
 
+    let initialize_id = rightkit_agents::claude::next_request_id("initialize");
+    let stdin_frame = stdin_frame.map(|frame| match kind {
+        VendorCli::ClaudeCode => claude_turn_stdin(&initialize_id, &frame),
+        VendorCli::Antigravity => frame,
+    });
     let mut command = rightkit_child_process::command_std(&spec.program);
     command
         .args(&spec.args)
@@ -831,6 +900,20 @@ fn vendor_turn_blocking(
             continue;
         }
         offset = offset.saturating_add(1);
+        if let Some(answer) = claude_initialize_answer(trimmed, &initialize_id) {
+            match answer {
+                Ok(payload) => {
+                    if let Ok(mut map) = conversations.lock() {
+                        map.insert(
+                            format!("{conversation_key}:@initialize"),
+                            payload.to_string(),
+                        );
+                    }
+                }
+                Err(message) => tracing::warn!(%message, "Claude Code refused initialize"),
+            }
+            continue;
+        }
         let parsed = match kind {
             VendorCli::ClaudeCode => parse_claude_stream_events(trimmed, offset, account.as_ref()),
             VendorCli::Antigravity => agy_harness::parse_agy_stream_line(trimmed, offset)
@@ -841,6 +924,12 @@ fn vendor_turn_blocking(
                 for event in events {
                     if matches!(event.kind, NormalizedEventKind::TurnFailed { .. }) {
                         saw_failure = true;
+                    }
+                    if let Some(detail) = account
+                        .as_ref()
+                        .and_then(|chosen| vendor_credential_mismatch(chosen, &event.kind))
+                    {
+                        emit(DaemonEvent::System { text: detail });
                     }
                     project_vendor_event(
                         &event,

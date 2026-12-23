@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "id": "anthropic/claude-fable-5-2",
+      "route": "direct_api",
+      "source": "Anthropic Models API, GET /v1/models/claude-fable-5-2, as cited in assets/model-metadata-extra.toml",
+      "checked_on": "2026-11-09",
+      "settings": {
+        "context_window": 1000000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "id": "anthropic/claude-opus-5-5",
+      "route": "direct_api",
+      "source": "Claude API reference model table (cached 2026-10-06), as cited in assets/model-metadata-extra.toml",
+      "checked_on": "2026-10-06",
+      "settings": {
+        "context_window": 1000000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "id": "anthropic/claude-sonnet-5-5",
+      "route": "direct_api",
+      "source": "Claude API reference model table (cached 2026-10-06), as cited in assets/model-metadata-extra.toml",
+      "checked_on": "2026-10-06",
+      "settings": {
+        "context_window": 1000000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "id": "anthropic/claude-haiku-5-5",
+      "route": "direct_api",
+      "source": "Claude API reference model table (cached 2026-10-06), as cited in assets/model-metadata-extra.toml",
+      "checked_on": "2026-10-06",
+      "settings": {
+        "context_window": 1000000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "id": "openai/gpt-6.1-sol",
+      "route": "direct_api",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.1-sol, as cited in assets/model-metadata.toml (published API maximum)",
+      "checked_on": "2026-10-01",
+      "settings": {
+        "context_window": 1050000,
+        "effort_levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    }
+  ]
+}

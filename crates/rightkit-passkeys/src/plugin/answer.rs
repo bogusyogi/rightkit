@@ -7,6 +7,8 @@
 //! Pure: the caller decodes the wire form (base64, JSON) and maps an [`AnswerError`] to its own refusal. A failed check
 //! releases nothing.
 
+#![forbid(unsafe_code)]
+
 use sha2::{Digest, Sha256};
 
 /// User present.

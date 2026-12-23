@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- The stdio file transcription request honours `verbatim`; add `WorkerHandle::transcribe_file_own_options`.
+
 ## 0.3.2
 
 - Chained commands in finalize (Prana SPK-2, L-01, V-03; additive). A final transcript that is a chain ("open Claude and go to the first chat", "open Chrome and go to my dashboard", "play X", "open X in Y") runs through `rightkit_voice_commands::destinations::run_chain` before the single-command classification (Pro only; not for a command the worker already auto-fired). Result is `CommandDispatched` (`chain`, step count) or `CommandFailed` with the reason and the step that stopped. A lone "play X" or "open X in Y" needs a saved name, so dictation is not taken for a command. `host::configure_chain_ui(Box<dyn ChainUi>)` (once per process) supplies target resolution, read-back, select and the one-time question for an unknown destination name; with none configured, steps that need the screen stop with a reason and an unknown name stops the chain. A name the user answers is saved in the app data folder (`destinations.json`).

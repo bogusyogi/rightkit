@@ -46,3 +46,52 @@ pub fn tie_group_to_parent(child_pid: u32) -> io::Result<()> {
         ))
     }
 }
+
+/// Ties the whole session of an already-spawned terminal leader to this process: when this process
+/// dies, every member of the session, whatever its process group, gets `SIGTERM` and, two seconds
+/// later, `SIGKILL`. Signals reach only processes proven to be in that session: a process that
+/// called `setsid`, or one all of whose recorded relatives died within one 250 ms scan, is not
+/// reached. Costs one forked watchdog, which holds no descriptor of this process and exits when
+/// the session empties.
+///
+/// `leader_pid` must be a child that leads its own session (a PTY child does) and is not yet
+/// reaped; call it right after the spawn. A live child that leads no session is refused with
+/// [`io::ErrorKind::InvalidInput`]; one that already exited succeeds. On failure the child is left
+/// running: the caller decides whether to stop it.
+///
+/// macOS and Linux only; elsewhere [`io::ErrorKind::Unsupported`].
+pub fn tie_session_to_parent(leader_pid: u32) -> io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let pid = libc::pid_t::try_from(leader_pid)
+            .ok()
+            // SAFETY: getpid has no preconditions.
+            .filter(|pid| *pid > 1 && *pid != unsafe { libc::getpid() })
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "child pid out of range"))?;
+        // SAFETY: getsid only reads the process table.
+        let session = unsafe { libc::getsid(pid) };
+        if session != pid {
+            let error = io::Error::last_os_error();
+            // macOS answers `ESRCH` for an exited leader, whose jobs may still run: arm, and the
+            // watchdog leaves at once if the session is empty.
+            if session >= 0 || error.raw_os_error() != Some(libc::ESRCH) {
+                if crate::foreign::process_is_zombie(leader_pid) {
+                    return Ok(());
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the child does not lead its own session",
+                ));
+            }
+        }
+        crate::session_tie::arm_session_watch(pid)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = leader_pid;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "tie_session_to_parent needs the macOS or Linux parent-death watchdog",
+        ))
+    }
+}

@@ -287,7 +287,7 @@ pub(crate) async fn prompt_agent_runtime(
     Path((session_id, agent_id)): Path<(String, String)>,
     headers: HeaderMap,
     Json(body): Json<DriverPromptRequest>,
-) -> Result<Json<Value>, StatusCode> {
+) -> axum::response::Result<Json<Value>> {
     enforce_trusted_source_authority(&headers)?;
     let binding_id = agent_binding_id(&state, &session_id, &agent_id).await?;
     let executor = state
@@ -297,6 +297,29 @@ pub(crate) async fn prompt_agent_runtime(
     let handle = executor
         .handle_for(&agent_id)
         .map_err(|_| StatusCode::CONFLICT)?;
+    // Attachments travel beside the text: the executor carries text only, so the bridge holds
+    // the blocks until it writes this turn.
+    let staged = if body.attachments.is_empty() {
+        None
+    } else {
+        let is_claude = match state.storage.as_ref() {
+            Some(storage) => storage
+                .lock()
+                .await
+                .get_driver_binding(&binding_id)
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                .is_some_and(|binding| binding.driver_kind == "claude"),
+            None => false,
+        };
+        let bridge = state.cli_bridge.as_ref().filter(|_| is_claude);
+        let bridge = bridge.ok_or(StatusCode::BAD_REQUEST)?;
+        let content = claude_turn_content(&body.text, &body.attachments)?;
+        Some(
+            bridge
+                .stage_content(&binding_id, &body.text, content)
+                .ok_or(StatusCode::CONFLICT)?,
+        )
+    };
     let result = executor
         .run_turn(
             &handle,
@@ -308,6 +331,11 @@ pub(crate) async fn prompt_agent_runtime(
         )
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    // A finished turn that never took its attachments must not read as sent.
+    if staged.as_ref().is_some_and(|staged| !staged.taken()) {
+        return Err(StatusCode::BAD_GATEWAY.into());
+    }
+    drop(staged);
     let current = executor
         .handle_for(&agent_id)
         .map_err(|_| StatusCode::CONFLICT)?;

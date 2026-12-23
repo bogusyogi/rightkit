@@ -173,12 +173,13 @@ fn normalize_notification(
                     .and_then(Value::as_str)
                     .unwrap_or("Codex turn failed")
                     .to_string(),
+                reason: None,
             },
             unknown => {
                 return Err(DriverHostError::UnknownRequiredEvent {
                     driver: DriverKind::Codex,
                     method: format!("turn/completed:{unknown}"),
-                })
+                });
             }
         },
         "turn/interrupted" => NormalizedEventKind::TurnInterrupted,
@@ -187,6 +188,7 @@ fn normalize_notification(
                 .and_then(Value::as_str)
                 .unwrap_or("Codex turn failed")
                 .to_string(),
+            reason: None,
         },
         // Account rate-limit windows are surfaced as the same `RateLimit` event Claude emits.
         // A payload without a usable window carries nothing to report and is dropped.
@@ -267,7 +269,7 @@ fn normalize_notification(
             return Err(DriverHostError::UnknownRequiredEvent {
                 driver: DriverKind::Codex,
                 method: unknown.into(),
-            })
+            });
         }
     };
     Ok(Some(NormalizedEvent {
@@ -342,6 +344,7 @@ fn codex_rate_limit_kind(params: &Value) -> Option<NormalizedEventKind> {
         utilization: Some(used / 100.0),
         overage_status: None,
         error_code: None,
+        details: None,
     })
 }
 
@@ -371,7 +374,7 @@ pub fn parse_codex_usage_limit_event(
         return Ok(None);
     };
     let Some(limit) = events.iter().find_map(|event| match event {
-        crate::event::AgentEvent::RateLimit(limit) => Some(limit),
+        crate::event::AgentEvent::RateLimit(limit) => Some(limit.as_ref()),
         _ => None,
     }) else {
         return Ok(None);
@@ -389,6 +392,7 @@ pub fn parse_codex_usage_limit_event(
             utilization: Some(1.0),
             overage_status: None,
             error_code: Some("usage_limit_exceeded".into()),
+            details: None,
         },
     }))
 }
@@ -428,7 +432,7 @@ fn normalize_started_item(
             return Err(DriverHostError::UnknownRequiredEvent {
                 driver: DriverKind::Codex,
                 method: format!("item/started:{unknown}"),
-            })
+            });
         }
     };
     Ok(Some(NormalizedEvent {
@@ -479,7 +483,7 @@ fn normalize_completed_item(
             return Err(DriverHostError::UnknownRequiredEvent {
                 driver: DriverKind::Codex,
                 method: format!("item/completed:{unknown}"),
-            })
+            });
         }
     };
     Ok(Some(NormalizedEvent {

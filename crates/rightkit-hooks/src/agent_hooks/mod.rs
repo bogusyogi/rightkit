@@ -7,7 +7,7 @@ pub mod registry;
 
 pub use bus::{
     HookBus, HookEvent, HookOutcome, HookRevocationFilter, HookSubscription, HookUrlSink,
-    PreToolUseOutcome, PreToolUseReport, ProcessLaunchAdapter,
+    PostToolUseCall, PostToolUseReport, PreToolUseOutcome, PreToolUseReport, ProcessLaunchAdapter,
 };
 pub use chain::{ChainReport, ConfiguredHooks, HookDecision, HookKind, HookResult, HookSpec};
 pub use registry::{dry_run_hook_with_adapter, HookDryRunReport, HookRegistry, IdentifiedHook};

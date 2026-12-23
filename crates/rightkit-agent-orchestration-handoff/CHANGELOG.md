@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- rightkit#1495: end-to-end test `tests/open_items_ledger.rs`: an empty ledger with no reason is refused, and a removed ledger row or procedure step fails `validate-handoff`.
+
 ## 0.1.3
 
 - `l1_port::open_items` change from 2a85de778. 0.1.2 on crates.io keeps the earlier files (preflight G34).

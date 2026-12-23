@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -328,6 +329,10 @@ pub struct SemanticIndexStatus {
     pub error_code: Option<String>,
     /// An install source exists, so the Install button can work.
     pub can_install: bool,
+    /// The model is on this computer, whether or not meaning search is on.
+    pub model_installed: bool,
+    /// 0..1 while the model is being installed.
+    pub installing: Option<f64>,
     pub indexed: i64,
     pub total: i64,
     pub accounts: Vec<AccountProgress>,
@@ -360,12 +365,7 @@ pub(crate) fn index_status_with(
         let (enabled, model_id) = semantic_settings(c)?;
         Ok((pro && enabled, model_id, status::all_progress(c)?))
     })?;
-    // Readiness is only looked up when the switch is on (it touches the disk).
-    let (runtime_ok, model_ok) = if enabled {
-        availability(&model_id)
-    } else {
-        (true, true)
-    };
+    let (runtime_ok, model_ok) = availability(&model_id);
     let state = status::derive_state(enabled, runtime_ok, model_ok, &job, &accounts);
     let error_code = match (&job, state) {
         (JobReport::Failed(code), SemanticState::Error) => Some(code.clone()),
@@ -375,6 +375,8 @@ pub(crate) fn index_status_with(
         state,
         error_code,
         can_install,
+        model_installed: model_ok,
+        installing: install_progress(),
         indexed: accounts.iter().map(|a| a.indexed).sum(),
         total: accounts.iter().map(|a| a.total).sum(),
         accounts,
@@ -384,8 +386,27 @@ pub(crate) fn index_status_with(
 /// Install (or resume) the model into the per-user store, publishing progress
 /// as events and returning the final availability. The index job restarts
 /// afterwards (it ended while the model was missing).
+/// Thousandths of the running install, or [`NOT_INSTALLING`].
+static INSTALLING: AtomicU64 = AtomicU64::new(NOT_INSTALLING);
+const NOT_INSTALLING: u64 = u64::MAX;
+
+fn install_progress() -> Option<f64> {
+    match INSTALLING.load(Ordering::Relaxed) {
+        NOT_INSTALLING => None,
+        thousandths => Some(thousandths as f64 / 1000.0),
+    }
+}
+
 fn install_semantic_model(ctx: &EngineCtx, _params: Value) -> Result<Value, EngineError> {
+    // A second press while one install runs joins it instead of failing as busy.
+    if INSTALLING
+        .compare_exchange(NOT_INSTALLING, 0, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return Ok(Value::Null);
+    }
     let done = install_with(ctx.events(), resource_base(ctx));
+    INSTALLING.store(NOT_INSTALLING, Ordering::Relaxed);
     super::start_semantic_index();
     finish(done)
 }
@@ -405,6 +426,9 @@ fn install_with(
         mi::download_base_url().is_some(),
         |event| {
             if let Some(p) = mi::progress_of(&event) {
+                if p.phase == "download" && p.total > 0 {
+                    INSTALLING.store((p.done * 1000 / p.total).min(1000), Ordering::Relaxed);
+                }
                 publish_progress(events, &mut last_mib, p);
             }
         },

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- New feature `client`: the vault command-line grammar (`parse`, with the scheme and words passed in) and `ask`, which runs one call through the broker client of `rightkit-password-vault` and maps each owner outcome to its status and code. Off by default.
+
 ## 0.2.0
 
 - **Breaking:** `owner::EngineError` has the field `exit_code`.

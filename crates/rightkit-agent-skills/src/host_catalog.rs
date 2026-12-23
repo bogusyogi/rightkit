@@ -1,0 +1,186 @@
+//! The host-traits [`SkillCatalog`] over this crate's manifests, discovery and triggers.
+//!
+//! A host calls [`install_skill_catalog`] once at start-up; the agent crates then ask it for skills
+//! through `rightkit-agent-host-traits`. Host names (the `metadata:` key of a `SKILL.md`) are the
+//! ones `rightkit-agent-config` holds when a file is parsed.
+
+use rightkit_agent_host_traits::{
+    SkillCatalog, SkillCatalogRoot, SkillEffects, SkillManifestSummary, TriggerContext,
+    TriggeredSkill,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+struct ManifestSkillCatalog;
+
+/// Install this crate's skill catalog as the process-wide host catalog, replacing any other.
+pub fn install_skill_catalog() {
+    rightkit_agent_host_traits::install_skill_catalog(Arc::new(ManifestSkillCatalog));
+}
+
+fn declares_frontmatter(markdown: &str) -> bool {
+    let head = markdown.trim_start_matches(['\n', '\r', ' ']);
+    head.starts_with("---") || head.starts_with("+++")
+}
+
+impl SkillCatalog for ManifestSkillCatalog {
+    fn parse_manifest(&self, markdown: &str) -> Option<SkillManifestSummary> {
+        if !declares_frontmatter(markdown) {
+            return Some(SkillManifestSummary {
+                name: String::new(),
+                description: String::new(),
+                body: markdown.to_string(),
+                tags: Vec::new(),
+                active: true,
+                lifecycle: format!("{:?}", crate::SkillLifecycle::Active),
+            });
+        }
+        let manifest = crate::SkillManifest::from_markdown(markdown).ok()?;
+        Some(SkillManifestSummary {
+            active: manifest.is_active(),
+            lifecycle: format!("{:?}", manifest.lifecycle),
+            name: manifest.name,
+            description: manifest.description,
+            body: manifest.body,
+            tags: manifest.tags,
+        })
+    }
+
+    fn triggered_skills(
+        &self,
+        skill_dirs: &[PathBuf],
+        context: &TriggerContext,
+    ) -> Vec<TriggeredSkill> {
+        let mut trigger = crate::TriggerContext::new();
+        for (key, value) in context.values() {
+            trigger.set(key.as_str(), value.as_str());
+        }
+        trigger.trigger_type = context.trigger_type.clone();
+        trigger.trigger_payload = context.trigger_payload.clone();
+        discover_triggered_skills(skill_dirs)
+            .into_iter()
+            .filter(|skill| skill_triggers(skill, &trigger))
+            .collect()
+    }
+
+    fn list_catalog(
+        &self,
+        roots: &[SkillCatalogRoot],
+        query: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let discovery_roots: Vec<(crate::manifest::SkillSourceScope, PathBuf)> = roots
+            .iter()
+            .map(|root| (scope_of(&root.scope), root.path.clone()))
+            .collect();
+        let skills = crate::manifest::discover_skill_roots(&discovery_roots);
+        let catalog = crate::registry_catalog::build_catalog(&skills);
+        let rows = crate::registry_catalog::search_catalog(&catalog, query.unwrap_or_default());
+        serde_json::to_value(rows).map_err(|error| error.to_string())
+    }
+}
+
+fn scope_of(label: &str) -> crate::manifest::SkillSourceScope {
+    use crate::manifest::SkillSourceScope;
+    match label {
+        "bundled" => SkillSourceScope::Bundled,
+        "workspace_compatibility" | "compatibility" => SkillSourceScope::WorkspaceCompatibility,
+        "workspace" | "project" => SkillSourceScope::Workspace,
+        _ => SkillSourceScope::User,
+    }
+}
+
+fn skill_triggers(skill: &TriggeredSkill, context: &crate::TriggerContext) -> bool {
+    let trigger_matched = !skill.trigger.trim().is_empty()
+        && crate::evaluate_trigger(&skill.trigger, context).unwrap_or(false);
+    let affinity_matched = context
+        .get("file_path")
+        .map(|file_path| skill_matches_path_affinity(skill, file_path))
+        .unwrap_or(false);
+    trigger_matched || affinity_matched
+}
+
+fn skill_matches_path_affinity(skill: &TriggeredSkill, file_path: &str) -> bool {
+    if skill.path_affinity.is_empty() {
+        return false;
+    }
+    let mut router = crate::PathAffinityRouter::new();
+    for pattern in &skill.path_affinity {
+        if router.add_rule(pattern, &skill.slug).is_err() {
+            return false;
+        }
+    }
+    router
+        .route(file_path)
+        .iter()
+        .any(|slug| slug == &skill.slug)
+}
+
+fn discover_triggered_skills(skill_dirs: &[PathBuf]) -> Vec<TriggeredSkill> {
+    let mut out = Vec::new();
+    for dir in skill_dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let (slug, skill_path) = if path.is_dir() {
+                let Some(slug) = path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                (slug.to_string(), path.join("SKILL.md"))
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
+                let Some(slug) = path.file_stem().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                (slug.to_string(), path)
+            } else {
+                continue;
+            };
+            if !is_valid_skill_slug(&slug) {
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&skill_path) else {
+                continue;
+            };
+            let Ok(manifest) = crate::SkillManifest::from_markdown(&raw) else {
+                continue;
+            };
+            if manifest.category == crate::SkillCategory::Behavioral {
+                continue;
+            }
+            if !manifest.is_active()
+                || manifest.disable_model_invocation
+                || (manifest.trigger.trim().is_empty() && manifest.path_affinity.is_empty())
+            {
+                continue;
+            }
+            if manifest.validate().is_err() {
+                continue;
+            }
+            out.push(TriggeredSkill {
+                slug,
+                description: manifest.description,
+                trigger: manifest.trigger,
+                path_affinity: manifest.path_affinity,
+                effects: SkillEffects {
+                    execution_mode: manifest.effects.execution_mode,
+                    allowed_tools: manifest.effects.allowed_tools,
+                    disallowed_tools: manifest.effects.disallowed_tools,
+                    prompt: manifest.effects.prompt,
+                },
+            });
+        }
+    }
+    out.sort_by(|a, b| a.slug.cmp(&b.slug));
+    out
+}
+
+fn is_valid_skill_slug(slug: &str) -> bool {
+    !slug.trim().is_empty()
+        && !slug.contains("..")
+        && !slug.contains('/')
+        && !slug.contains('\\')
+        && slug
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}

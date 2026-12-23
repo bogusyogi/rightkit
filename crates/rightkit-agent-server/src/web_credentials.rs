@@ -195,18 +195,19 @@ pub(crate) fn credential_routes() -> Router<crate::api::DaemonState> {
         .route(RENEW_ROUTE, post(renew_credential))
 }
 
+/// The table is process-wide and the tests below move the clock past expiry, which prunes it:
+/// every test that mints a credential holds this, one at a time.
+#[cfg(test)]
+pub(crate) fn serial() -> MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The table is process-wide and these tests move the clock past expiry, which prunes it:
-    /// one at a time.
-    fn serial() -> MutexGuard<'static, ()> {
-        static SERIAL: Mutex<()> = Mutex::new(());
-        SERIAL
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
 
     #[test]
     fn a_credential_is_random_prefixed_and_live_until_its_ttl() {

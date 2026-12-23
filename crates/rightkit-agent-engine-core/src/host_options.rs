@@ -279,3 +279,22 @@ host_option!(
     set_rounds_left_note,
     rounds_left_note
 );
+
+host_option!(
+    /// A finished reply with a tool call whose arguments are not valid JSON keeps its calls in the
+    /// transcript (bad arguments stored as `{}`) and answers each with an error result, without
+    /// approval, start event or execution, so the model can send them again; at most twice in a
+    /// row. `false` (the default) withholds the calls with a text note.
+    ANSWER_MALFORMED_TOOL_CALLS,
+    set_answer_malformed_tool_calls,
+    answer_malformed_tool_calls
+);
+
+host_option!(
+    /// Each compaction summary ends with the open tasks this session created in the workspace's
+    /// task store (`tasks.json`), so outstanding work never depends on what the summarizer wrote.
+    /// Another session's tasks are left out: a stored record names no session. `false` (the default) leaves the summary as the summarizer wrote it.
+    COMPACTION_PINS_OPEN_TASKS,
+    set_compaction_pins_open_tasks,
+    compaction_pins_open_tasks
+);

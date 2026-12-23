@@ -1,8 +1,14 @@
 # Changelog
 
-## 0.1.4
+## 0.2.0
 
-- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+- Requires `rightkit-agent-coding-tools` 0.3.0.
+- Requires `rightkit-agent-config` 0.2.0.
+- Requires `rightkit-agent-engine-core` 0.3.0.
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+- Requires `rightkit-agent-orchestration` 0.2.0.
+- Requires `rightkit-llm` 0.9.0.
+- Requires `rightkit-memory-client` 0.3.0.
 
 ## 0.1.3
 
@@ -47,6 +53,11 @@ Stricter for every host:
 
 ## Unreleased
 
+- Accepted steering a turn did not deliver is kept: collect it with `ffi::runtime_take_undelivered_steers` or `MobileRuntime::take_undelivered_steers` (bogusyogi/coderight#584).
+- `ffi::execution_targets` (`host_mobile_execution_targets`) lists each execution target with its label and disclosure (bogusyogi/coderight#580).
+- `ffi::runtime_steer` (`host_mobile_runtime_steer`) and `MobileRuntime::steer` give a running turn guidance without stopping it (bogusyogi/coderight#584).
+- `ffi::runtime_pending_credentials` and `ffi::runtime_resolve_credential` (and `MobileRuntime::pending_credentials` / `resolve_credential`) list and answer credential requests (bogusyogi/coderight#585).
+- Breaking: removed the rollback that reversed nothing: `ffi::branch_plan_rollback`, `ffi::branch_execute_rollback`, their `host_mobile_*` symbols, and `branching::{plan_rollback, execute_rollback, RollbackError, RollbackStep}` (bogusyogi/rightkit#1988).
 - Depends on `rightkit-agent-orchestration` with its `coding` feature and imports `diff_walkthrough`, `small_model_utility`, `teams`, `goal_loop`, `session_recap` and `watchdog` from `coding::`, where they live (it did not compile).
 
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.

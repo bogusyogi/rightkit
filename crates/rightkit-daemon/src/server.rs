@@ -942,8 +942,8 @@ fn accept_loop(s: Arc<Shared>) {
                 // by the pipe-instance cap, so only Unix refuses here.
                 let table = ConnSlot(s.live_conns.clone());
                 let live = s.live_conns.fetch_add(1, Ordering::SeqCst) + 1;
-                s.metrics.note_connections(live);
                 let slot = if !cfg!(unix) || live <= s.max_connections {
+                    s.metrics.note_connections(live);
                     // Room again: the next time the table fills is a new episode.
                     full_reported = false;
                     table

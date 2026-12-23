@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Requires `rightkit-agent-orchestration` 0.2.0.
+
 ## 0.2.0
 
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.

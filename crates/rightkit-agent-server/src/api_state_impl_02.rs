@@ -290,14 +290,10 @@ impl DaemonState {
             thinking_budget_tokens,
             disable_thinking,
         } = overrides;
-        let route = config.provider_routes.get(provider_id).or_else(|| {
-            config
-                .provider_routes
-                .values()
-                .find(|route| route.model.trim().eq_ignore_ascii_case(model.trim()))
-        })?;
-        let model_id = rightkit_llm::agent_providers::provider_model_id(provider_id, model.trim());
-        let api_key = configured_provider_api_key(provider_id, route, fallback);
+        // A route found by its model is keyed by its own id, not by the caller's.
+        let (route_id, route) = matched_provider_route(config, provider_id, model)?;
+        let model_id = rightkit_llm::agent_providers::provider_model_id(route_id, model.trim());
+        let api_key = configured_provider_api_key(route_id, route, fallback);
         Some(crate::provider_client::ProviderRoute {
             api_key,
             model_id,

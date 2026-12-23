@@ -40,6 +40,17 @@ try {
     return { transport, calls, emit: (event, payload) => { for (const fn of [...(listeners.get(event) ?? [])]) fn(payload); }, count: event => listeners.get(event)?.size ?? 0 };
   }
   await run('menu-bridge-open-path-subscription-cleanup', async () => {
+    // #746: fullscreen takes an explicit state (not a toggle) and the pickers pass their options through.
+    const native = memoryHost({ rk_shell_set_fullscreen: () => undefined, rk_shell_pick_file: () => 'fixture/document.txt', rk_shell_pick_folder: () => null });
+    const nativeShell = api.createShell(native.transport);
+    await nativeShell.window.setFullscreen(false);
+    assert.equal(await nativeShell.dialogs.pickFile({ filters: [{ name: 'Text', extensions: ['txt'] }] }), 'fixture/document.txt');
+    assert.equal(await nativeShell.dialogs.pickFolder(), undefined);
+    assert.deepEqual(native.calls, [
+      { command: 'rk_shell_set_fullscreen', args: { on: false } },
+      { command: 'rk_shell_pick_file', args: { options: { title: undefined, directory: undefined, filters: [['Text', ['txt']]] } } },
+      { command: 'rk_shell_pick_folder', args: { options: {} } },
+    ]);
     const host = memoryHost({ rk_shell_open_paths_ready: () => ['fixture/document.txt'], rk_shell_set_menu_state: () => undefined });
     const shell = api.createShell(host.transport), actions = [], opened = [];
     const offBridge = await shell.bridge().onMenuAction(value => actions.push(value));

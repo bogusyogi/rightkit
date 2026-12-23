@@ -7,6 +7,15 @@ version is `0.x`, a minor bump may carry breaking changes.
 
 - BREAKING, NOT BUILT OR RUN: remove the `sortformer` and `multitalker` features and their modules (`sortformer`, `multitalker`, `model_multitalker`; `Sortformer`, `MultitalkerASR`, `MultitalkerConfig`, `LatencyMode`, `SpeakerTranscript`, `WordTimestamp`). Adrian, 4 Dec 2026: the 492 MB Sortformer model is too big to ship unless under 100 MB, and the port was added without his approval. No crate in this repo enabled either feature.
 
+## 0.5.5
+
+- KWS: detections that share an encoder chunk are all kept and read oldest first (up to 17 pending); `result`, `detection` and `beam_detection` return one per call, so call until empty.
+- KWS: `reset`, `result`, `detection` and `beam_detection` ignore a stream or beam of another spotter.
+- KWS: an encoder input shape that disagrees with the feature config, a wrong joiner row count and a shared model used with different feature settings are refused.
+- KWS: a failed onset estimate no longer discards the detection; `onset_unavailable` is `onset_estimation_failed`.
+- KWS: `KeywordSpotter::reset` clears the reported-result memory, so an early detection after a reset is reported.
+- KWS: non-finite scores and thresholds, keyword token ids outside the model vocabulary, out-of-range model metadata sizes and a wrong decoder output shape are refused.
+
 ## 0.5.4
 
 - `OnnxAsrConfig` gains an optional `durations` table (`config.json` key `durations`, alias `tdt_durations`). `decode_greedy` maps each duration logit through it, returns `Error::Shape` when its length differs from the joint's duration logits, and keeps the identity table `[0, 1, 2, ..]` when it is absent. An empty table is refused at load as `Error::Malformed`.

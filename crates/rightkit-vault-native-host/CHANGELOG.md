@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- New feature `commands`: `browser.status`, `browser.install` and `browser.remove` as a command set for an app's engine. Only the window may change a registration, and only when the app says this copy may. Off by default.
+
 ## 0.1.5
 
 - New `run_host` with `HostProfile` and `ManifestFolder`: the whole host program, so an app's binary is a profile. stdout carries frames only; stderr never holds a request or a secret.

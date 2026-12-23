@@ -543,3 +543,25 @@ impl Compactor {
         rebuilt
     }
 }
+
+#[cfg(test)]
+mod open_task_tests {
+    use super::*;
+
+    fn task(id: &str, state: &str) -> rightkit_agent_engine_protocol::TaskNode {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "title": format!("title {id}"), "doneWhen": "",
+            "state": state, "createdAt": "", "updatedAt": "",
+        }))
+        .expect("task node")
+    }
+
+    #[test]
+    fn open_tasks_end_the_summary_once() {
+        let tasks = [task("t1", "open"), task("t2", "done")];
+        let once = with_open_tasks("summary", &tasks);
+        assert!(once.contains("t1 [Open] title t1") && !once.contains("t2"));
+        assert_eq!(with_open_tasks(&once, &tasks), once);
+        assert_eq!(with_open_tasks(&once, &[]), "summary");
+    }
+}

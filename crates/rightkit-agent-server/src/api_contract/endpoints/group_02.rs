@@ -1,6 +1,6 @@
 use super::ApiEndpoint;
 
-pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 42] = [
+pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 47] = [
     ApiEndpoint {
         method: "GET",
         path: "/sessions/{id}/goal",
@@ -210,5 +210,30 @@ pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 42] = [
         method: "DELETE",
         path: "/sessions/{id}/goal",
         summary: "Clear a persistent session goal",
+    },
+    ApiEndpoint {
+        method: "POST",
+        path: "/attachment-uploads",
+        summary: "Start a resumable attachment upload",
+    },
+    ApiEndpoint {
+        method: "GET",
+        path: "/attachment-uploads/{id}",
+        summary: "Read how much of an upload the daemon holds",
+    },
+    ApiEndpoint {
+        method: "PUT",
+        path: "/attachment-uploads/{id}",
+        summary: "Append a chunk to an upload",
+    },
+    ApiEndpoint {
+        method: "DELETE",
+        path: "/attachment-uploads/{id}",
+        summary: "Abort an upload",
+    },
+    ApiEndpoint {
+        method: "POST",
+        path: "/attachment-uploads/{id}/commit",
+        summary: "Check an upload against its digest",
     },
 ];

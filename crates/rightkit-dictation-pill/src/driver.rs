@@ -100,6 +100,18 @@ pub(crate) struct Visual {
     pub scale: f32,
 }
 
+/// What the clip card shows, as last laid out ([`clip_report`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClipReport {
+    /// The single card (the current item) rather than the recent list.
+    pub single: bool,
+    /// Rows the card holds.
+    pub rows_loaded: usize,
+    /// Physical-pixel `[x, y, width, height]` on screen of the card's close control (its first
+    /// `Action::Dismiss` region); `None` when the look declares none.
+    pub close: Option<[f64; 4]>,
+}
+
 /// What one generation publishes for the host's getters.
 #[derive(Default)]
 pub(crate) struct Published {
@@ -111,6 +123,7 @@ pub(crate) struct Published {
     /// Last frame handed to each overlay: `[x, y, width, height, scale]`, x/y physical px, size
     /// logical.
     pub frames: Mutex<[Option<[f64; 5]>; 3]>,
+    pub clip: Mutex<Option<ClipReport>>,
 }
 
 impl Published {
@@ -121,6 +134,7 @@ impl Published {
         *lock(&self.monitor) = None;
         *lock(&self.capsule) = None;
         *lock(&self.frames) = [None; 3];
+        *lock(&self.clip) = None;
     }
 }
 
@@ -838,6 +852,20 @@ pub fn overlay_frames() -> [(Option<[f64; 5]>, bool); 3] {
         }
         None => [(None, false); 3],
     }
+}
+
+/// The shown clip card's mode, row count and close control; `None` while no clip card shows. QA
+/// journeys read it to wait for the rows and to click the reported close control.
+pub fn clip_report() -> Option<ClipReport> {
+    running()
+        .filter(|controller| {
+            controller
+                .shared
+                .published
+                .clip_shown
+                .load(Ordering::Relaxed)
+        })
+        .and_then(|controller| *lock(&controller.shared.published.clip))
 }
 
 /// HWNDs of the pill, hint and clip overlays that exist (delivery excludes them when it looks
@@ -1970,6 +1998,28 @@ impl Core {
                 let card_h = frame.card.h;
                 let rect = self.aux_frame(&frame, anchor_bottom, s);
                 self.set_frame(surf, rect);
+                if surf == Surf::Clip {
+                    if let Some(state) = snapshot.clip.as_ref() {
+                        let close = frame
+                            .regions
+                            .iter()
+                            .find(|region| region.action == Action::Dismiss)
+                            .map(|region| {
+                                let bounds = region.shape.bounds();
+                                [
+                                    f64::from(rect.0) + f64::from(bounds.x) * s,
+                                    f64::from(rect.1) + f64::from(bounds.y) * s,
+                                    f64::from(bounds.w) * s,
+                                    f64::from(bounds.h) * s,
+                                ]
+                            });
+                        *lock(&self.published().clip) = Some(ClipReport {
+                            single: state.single,
+                            rows_loaded: state.items.len(),
+                            close,
+                        });
+                    }
+                }
                 self.set_regions(surf, frame.regions);
                 stack_top = anchor_bottom - f64::from(card_h) * s;
             }

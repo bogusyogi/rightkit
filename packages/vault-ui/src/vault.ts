@@ -148,3 +148,22 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
   };
 }
 export type VaultClient = ReturnType<typeof createVaultClient>;
+
+/**
+ * Changes the master password once it is typed the same way twice. Answers false, and sends nothing, when the two
+ * differ. `drop` clears the typed values however it ends.
+ */
+export async function changeConfirmedPassword(
+  change: (password: string) => Promise<unknown>,
+  password: string,
+  confirmation: string,
+  drop: () => void,
+): Promise<boolean> {
+  try {
+    if (password !== confirmation) return false;
+    await change(password);
+    return true;
+  } finally {
+    drop();
+  }
+}

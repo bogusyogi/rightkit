@@ -70,8 +70,6 @@ pub trait ActivationHost {
     /// Take the runtime lock and return the engine: `Ok(None)` when no engine supervisor exists,
     /// `Err(message)` when a dictation is in progress (the host's wording).
     fn acquire_idle_engine(&self) -> Result<Option<Box<dyn EngineGuard + '_>>, String>;
-    /// Persist the switch off the retired backend, called only after the replacement loaded.
-    fn finalize_retired_switch(&self) -> Result<(), String>;
     /// True when the model the engine would run now resolves on disk.
     fn fallback_model_present(&self) -> bool;
     /// Reclaim the app's superseded model directories (called after a successful activation).
@@ -80,6 +78,8 @@ pub trait ActivationHost {
 
 /// Activate the shared model under the host's idle guard. `Ok(true)` when it was activated or
 /// already active, `Ok(false)` when there was nothing to do (not the shared backend, or no engine).
+/// `replace_retired` is a download the user started: it activates the shared model even when the
+/// launch backend is another one.
 pub fn prepare_shared_model(
     host: &dyn ActivationHost,
     replace_retired: bool,
@@ -94,7 +94,7 @@ pub fn prepare_shared_model(
     engine.shutdown_resident();
     let engine = RefCell::new(engine);
     let started = Instant::now();
-    let mut result = shared::prepare(&|dir| {
+    let result = shared::prepare(&|dir| {
         shared::with_load_check(dir, || {
             let mut engine = engine.borrow_mut();
             let result = engine.prewarm();
@@ -103,14 +103,6 @@ pub fn prepare_shared_model(
             result
         })
     });
-    // Persist the retired backend switch only after the pinned replacement
-    // loads successfully, while the same idle guard still owns activation.
-    if matches!(&result, Ok(Some(_))) && replace_retired {
-        if let Err(error) = host.finalize_retired_switch() {
-            shared::deactivate();
-            result = Err(error);
-        }
-    }
     // A stable tag only: the success value is the model directory, a path under the profile.
     let outcome = match &result {
         Ok(Some(_)) => "activated",

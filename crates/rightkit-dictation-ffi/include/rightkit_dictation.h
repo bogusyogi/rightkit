@@ -125,7 +125,7 @@ int32_t rightkit_dictation_kws_stream_is_ready(
 int32_t rightkit_dictation_kws_stream_decode(
     RightKitKwsSpotter *RK_NULLABLE spotter,
     RightKitKwsStream *RK_NULLABLE stream);
-/* Newest detection, reported once, as JSON:
+/* Oldest detection not yet reported, as JSON; call until keyword is empty:
  * {"keyword": "...", "timestamps": [seconds, 2 decimals], "tokens": [...]}.
  * keyword is empty when there is nothing new. NULL on failure. Release with
  * rightkit_dictation_string_free. */

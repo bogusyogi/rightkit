@@ -406,3 +406,53 @@ mod owner_stamp_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod web_credential_tests {
+    use super::require_token;
+    use axum::{body::Body, http::Request, middleware, routing::get, Router};
+    use tower::ServiceExt;
+
+    /// rightkit#2109: through the real auth layer a web credential reaches the page's routes by
+    /// header only, and nothing else.
+    #[test]
+    fn a_web_credential_is_header_only_and_kept_to_its_routes() {
+        // The credential table's own tests move its clock forward, which drops live credentials.
+        let _serial = crate::web_credentials::serial();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(header_only_and_kept_to_its_routes());
+    }
+
+    async fn header_only_and_kept_to_its_routes() {
+        crate::host_options::set_web_scoped_credential(true);
+        let (token, _) = crate::web_credentials::mint().expect("mint");
+        let app = Router::new()
+            .route("/sessions/{id}/events", get(|| async {}))
+            .route("/clients", get(|| async {}))
+            .layer(middleware::from_fn_with_state(
+                "owner-token".to_string(),
+                require_token,
+            ));
+        let status = |uri: String, header: bool| {
+            let app = app.clone();
+            let mut request = Request::builder().uri(uri);
+            if header {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            async move {
+                app.oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16()
+            }
+        };
+        assert_eq!(status("/sessions/a/events".into(), true).await, 200);
+        assert_eq!(status("/clients".into(), true).await, 403);
+        let in_url = format!("/sessions/a/events?access_token={token}");
+        assert_eq!(status(in_url, false).await, 401);
+    }
+}

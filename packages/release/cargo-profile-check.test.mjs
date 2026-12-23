@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { cargoProfileRuleLines } from "./app-check.mjs";
+import { cargoProfileRuleLines, runRules } from "./app-check.mjs";
 
 const PACKAGE = (name) => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n`;
 
@@ -58,4 +58,29 @@ test("RightKit's own repository gives no line (it is judged per unit); a reposit
   assert.deepEqual(await cargoProfileRuleLines({ tracked: rightkit.tracked, snapshotDir: rightkit.dir, label: "rightkit" }), []);
   const other = snapshot(t, files("@someone/else"));
   assert.equal((await cargoProfileRuleLines({ tracked: other.tracked, snapshotDir: other.dir, label: "other" })).length, 1);
+});
+
+const profileExtra = (s) => runRules({ root: s.dir, files: s.tracked, only: ["cargo-profile-extra"] }).failures;
+
+test("the Class A rule fails an app's forbidden profile table and passes [profile.release] (rk#2305)", (t) => {
+  const bad = snapshot(t, { "right-release.config.json": "{}\n", "Cargo.toml": `${PACKAGE("app")}\n[profile.dev]\nopt-level = 1\n`, "src/lib.rs": "" });
+  const failures = profileExtra(bad);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].problem, /^Cargo\.toml: \[profile\.dev\] is not allowed/);
+  const good = snapshot(t, { "right-release.config.json": "{}\n", "Cargo.toml": `${PACKAGE("app")}\n[profile.release]\nopt-level = 3\n`, "src/lib.rs": "" });
+  assert.deepEqual(profileExtra(good), []);
+});
+
+test("the Class A rule also judges each crate of RightKit's own repository", (t) => {
+  const own = fs.readFileSync(new URL("./package.json", import.meta.url), "utf8");
+  const files = (identity) => ({ "packages/release/package.json": identity, "crates/demo/Cargo.toml": `${PACKAGE("demo")}\n[profile.dev]\nopt-level = 1\n`, "crates/demo/src/lib.rs": "" });
+  assert.deepEqual(profileExtra(snapshot(t, files(own))).map((f) => f.file), ["crates/demo/Cargo.toml"]);
+  assert.deepEqual(profileExtra(snapshot(t, files("{}\n"))), []);
+});
+
+test("the Class A rule fails the retired release-iterate table (rk#2305)", (t) => {
+  const s = snapshot(t, { "right-release.config.json": "{}\n", "Cargo.toml": `${PACKAGE("app")}\n[profile.release-iterate]\ninherits = "release"\n`, "src/lib.rs": "" });
+  const failures = profileExtra(s);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].problem, /^Cargo\.toml: \[profile\.release-iterate\] is retired/);
 });
