@@ -526,3 +526,379 @@ impl PassHooks for RequestHooks {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cloud_sync_schema::QueueRequestMode;
+    use crate::test_bridge::FakeBridge;
+    use crate::test_host::install_test_host;
+    use crate::test_zone::TestZone;
+    use rightkit_ingest_protocol::{JobInfo, Kind};
+    use rightkit_sync::FieldValue;
+
+    struct Rig {
+        bridge: Arc<FakeBridge>,
+        zone: TestZone,
+        hooks: RequestHooks,
+        extras: Extras,
+    }
+
+    fn new_rig() -> Rig {
+        install_test_host();
+        let bridge = Arc::new(FakeBridge::default());
+        let zone = TestZone::default();
+        let hooks = RequestHooks::new(
+            bridge.clone(),
+            Arc::new(zone.clone()),
+            "mac1".to_string(),
+            "Studio".to_string(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        Rig {
+            bridge,
+            zone,
+            hooks,
+            extras: Extras::new(),
+        }
+    }
+
+    fn request(
+        id: &str,
+        status: QueueRequestStatus,
+        executing: Option<&str>,
+    ) -> QueueRequestPayload {
+        QueueRequestPayload {
+            id: id.to_string(),
+            url: "https://example.com/video".into(),
+            mode: QueueRequestMode::Transcribe,
+            quality: None,
+            created_at_ms: 1,
+            requesting_device: "phone".into(),
+            status,
+            status_detail: None,
+            item_id: None,
+            executing_device: executing.map(str::to_string),
+            updated_at_ms: 1,
+        }
+    }
+
+    fn record_of(request: &QueueRequestPayload) -> RawRecord {
+        let mut record = RawRecord::new(record_type::QUEUE_REQUEST, &request.record_name());
+        request.apply_to(&mut record);
+        record
+    }
+
+    fn requests_in(records: &[RawRecord]) -> Vec<QueueRequestPayload> {
+        records
+            .iter()
+            .filter(|r| r.record_type == record_type::QUEUE_REQUEST)
+            .filter_map(QueueRequestPayload::from_record)
+            .collect()
+    }
+
+    fn job(id: &str, stage: Stage, pct: u8) -> JobInfo {
+        JobInfo {
+            id: id.to_string(),
+            input: "https://example.com/video".into(),
+            kind: Kind::Article,
+            stage,
+            pct,
+            title: None,
+            error: None,
+            error_kind: None,
+            needs_auth: None,
+            media: None,
+            attach_to: None,
+            prepared: None,
+        }
+    }
+
+    /// Deliver a queued request and return the claim the Mac wrote back.
+    fn claimed(rig: &mut Rig, id: &str) -> QueueRequestPayload {
+        let queued = request(id, QueueRequestStatus::Queued, None);
+        let out = rig
+            .hooks
+            .on_foreign_records(&[record_of(&queued)], &mut rig.extras);
+        let written = requests_in(&out);
+        assert_eq!(written.len(), 1, "the claim is one write");
+        written.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn a_queued_request_is_claimed_with_a_running_write_and_a_prompt_followup() {
+        let mut rig = new_rig();
+        let claim = claimed(&mut rig, "r1");
+        assert_eq!(claim.status, QueueRequestStatus::Running);
+        assert_eq!(claim.executing_device.as_deref(), Some("mac1"));
+        assert_eq!(claim.status_detail.as_deref(), Some("Queued on this Mac"));
+        assert_eq!(
+            claim.url, "https://example.com/video",
+            "the claim keeps the request's own fields"
+        );
+        assert!(rig.hooks.take_followup());
+        assert!(!rig.hooks.take_followup(), "the flag is taken once");
+        assert_eq!(
+            RequestHooks::load(&rig.extras).request_jobs.get("r1"),
+            Some(&"qr-r1".to_string()),
+            "the claimed job is remembered across passes"
+        );
+        assert!(
+            rig.bridge.submitted().is_empty(),
+            "the job is handed over on the next pass"
+        );
+    }
+
+    #[test]
+    fn the_next_pass_announces_the_device_and_submits_the_claimed_job_once() {
+        let mut rig = new_rig();
+        claimed(&mut rig, "r1");
+        let out = rig.hooks.outbound(&mut rig.extras);
+        let device = out
+            .iter()
+            .find(|r| r.record_type == record_type::DEVICE)
+            .expect("device record");
+        assert_eq!(device.record_name, "device-mac1");
+        assert!(rig.bridge.job("qr-r1").unwrap().is_some());
+        assert_eq!(rig.bridge.submitted().len(), 1);
+        assert_eq!(rig.bridge.submitted()[0].input, "https://example.com/video");
+
+        rig.hooks.outbound(&mut rig.extras);
+        assert_eq!(
+            rig.bridge.submitted().len(),
+            1,
+            "a replayed pass never submits twice"
+        );
+    }
+
+    #[test]
+    fn an_unsupported_quality_fails_the_request_instead_of_silently_transcribing() {
+        let mut rig = new_rig();
+        let mut queued = request("r1", QueueRequestStatus::Queued, None);
+        queued.mode = QueueRequestMode::DownloadAudio;
+        queued.quality = Some("loud".into());
+        let out = rig
+            .hooks
+            .on_foreign_records(&[record_of(&queued)], &mut rig.extras);
+        let written = requests_in(&out);
+        assert_eq!(written[0].status, QueueRequestStatus::Failed);
+        assert!(written[0]
+            .status_detail
+            .as_deref()
+            .unwrap()
+            .contains("loud"));
+        assert!(rig.bridge.submitted().is_empty());
+    }
+
+    #[test]
+    fn a_request_owned_by_another_device_is_left_alone() {
+        let mut rig = new_rig();
+        let other = request("r1", QueueRequestStatus::Running, Some("other-mac"));
+        let out = rig
+            .hooks
+            .on_foreign_records(&[record_of(&other)], &mut rig.extras);
+        assert!(out.is_empty());
+        assert!(rig.bridge.submitted().is_empty());
+        assert!(!rig.hooks.take_followup());
+    }
+
+    #[test]
+    fn records_that_are_not_queue_requests_or_do_not_decode_are_skipped() {
+        let mut rig = new_rig();
+        let device = RawRecord::new(record_type::DEVICE, "device-phone");
+        let broken = RawRecord::new(record_type::QUEUE_REQUEST, "qr-broken");
+        let out = rig
+            .hooks
+            .on_foreign_records(&[device, broken], &mut rig.extras);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_phone_cancel_cancels_the_engine_job_and_stays_cancelled() {
+        let mut rig = new_rig();
+        claimed(&mut rig, "r1");
+        rig.hooks.outbound(&mut rig.extras);
+        let cancelled = request("r1", QueueRequestStatus::Cancelled, Some("mac1"));
+        rig.hooks
+            .on_foreign_records(&[record_of(&cancelled)], &mut rig.extras);
+        assert_eq!(rig.bridge.cancelled(), vec!["qr-r1".to_string()]);
+
+        // The engine finishing the job afterwards must not resurrect it.
+        rig.bridge.set_job(job("qr-r1", Stage::Done, 100));
+        rig.bridge.add_row("qr-r1", "text");
+        let out = rig.hooks.outbound(&mut rig.extras);
+        assert!(
+            requests_in(&out).is_empty(),
+            "a cancelled request is never written again"
+        );
+    }
+
+    #[test]
+    fn progress_is_written_only_when_the_text_changes() {
+        let mut rig = new_rig();
+        claimed(&mut rig, "r1");
+        rig.hooks.outbound(&mut rig.extras);
+        rig.bridge.set_job(job("qr-r1", Stage::Transcribing, 40));
+        let first = requests_in(&rig.hooks.outbound(&mut rig.extras));
+        assert_eq!(
+            first[0].status_detail.as_deref(),
+            Some("Transcribing — 40%")
+        );
+        assert!(
+            requests_in(&rig.hooks.outbound(&mut rig.extras)).is_empty(),
+            "unchanged progress is not rewritten"
+        );
+        rig.bridge.set_job(job("qr-r1", Stage::Transcribing, 50));
+        let next = requests_in(&rig.hooks.outbound(&mut rig.extras));
+        assert_eq!(next[0].status_detail.as_deref(), Some("Transcribing — 50%"));
+    }
+
+    #[test]
+    fn a_finished_job_is_marked_done_only_once_its_transcript_is_in_the_zone() {
+        let mut rig = new_rig();
+        claimed(&mut rig, "r1");
+        rig.hooks.outbound(&mut rig.extras);
+        rig.bridge.set_job(job("qr-r1", Stage::Done, 100));
+        rig.bridge.add_row("qr-r1", "the text");
+        rig.hooks.take_followup();
+
+        let waiting = rig.hooks.outbound(&mut rig.extras);
+        assert!(
+            requests_in(&waiting).is_empty(),
+            "not done before the transcript exists"
+        );
+        assert!(
+            rig.hooks.take_followup(),
+            "a prompt follow-up pass is requested"
+        );
+
+        let mut transcript = RawRecord::new(record_type::TRANSCRIPT, "mac-qr-r1");
+        transcript.set("id", FieldValue::Text("mac-qr-r1".into()));
+        rig.zone.seed(transcript);
+        let done = requests_in(&rig.hooks.outbound(&mut rig.extras));
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].status, QueueRequestStatus::Done);
+        assert_eq!(done[0].item_id.as_deref(), Some("mac-qr-r1"));
+        assert_eq!(done[0].executing_device.as_deref(), Some("mac1"));
+    }
+
+    #[test]
+    fn a_finished_job_whose_transcript_cannot_be_read_fails_the_request() {
+        let mut rig = new_rig();
+        claimed(&mut rig, "r1");
+        rig.hooks.outbound(&mut rig.extras);
+        rig.bridge.set_job(job("qr-r1", Stage::Done, 100));
+        let out = requests_in(&rig.hooks.outbound(&mut rig.extras));
+        assert_eq!(out[0].status, QueueRequestStatus::Failed);
+        assert!(out[0]
+            .status_detail
+            .as_deref()
+            .unwrap()
+            .contains("transcript could not be read"));
+    }
+
+    #[test]
+    fn an_engine_failure_is_reported_with_its_reason() {
+        let mut rig = new_rig();
+        claimed(&mut rig, "r1");
+        rig.hooks.outbound(&mut rig.extras);
+        let mut failed = job("qr-r1", Stage::Error, 0);
+        failed.error = Some("video unavailable".into());
+        rig.bridge.set_job(failed);
+        let out = requests_in(&rig.hooks.outbound(&mut rig.extras));
+        assert_eq!(out[0].status, QueueRequestStatus::Failed);
+        assert_eq!(out[0].status_detail.as_deref(), Some("video unavailable"));
+    }
+
+    #[test]
+    fn a_job_that_left_the_queue_fails_the_request() {
+        let mut rig = new_rig();
+        claimed(&mut rig, "r1");
+        rig.hooks.outbound(&mut rig.extras);
+        // The engine's job table forgets it: a fresh engine that knows no job.
+        let fresh = Arc::new(FakeBridge::default());
+        let hooks = RequestHooks::new(
+            fresh,
+            Arc::new(rig.zone.clone()),
+            "mac1".to_string(),
+            "Studio".to_string(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let out = requests_in(&hooks.outbound(&mut rig.extras));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].status, QueueRequestStatus::Failed);
+        assert!(out[0]
+            .status_detail
+            .as_deref()
+            .unwrap()
+            .contains("vanished"));
+    }
+
+    #[test]
+    fn a_rejected_submit_fails_the_request_with_the_queues_reason() {
+        let mut rig = new_rig();
+        claimed(&mut rig, "r1");
+        rig.bridge.fail_submit_with("already queued");
+        let out = requests_in(&rig.hooks.outbound(&mut rig.extras));
+        assert_eq!(out[0].status, QueueRequestStatus::Failed);
+        assert_eq!(out[0].status_detail.as_deref(), Some("already queued"));
+        assert!(
+            requests_in(&rig.hooks.outbound(&mut rig.extras)).is_empty(),
+            "a rejected job is not retried every pass"
+        );
+    }
+
+    #[test]
+    fn after_a_relaunch_a_running_request_adopts_its_job_or_fails() {
+        // The engine ledger's extras were lost (fresh), the phone's record says
+        // this Mac was running it.
+        let mut rig = new_rig();
+        let running = request("r1", QueueRequestStatus::Running, Some("mac1"));
+        rig.bridge.set_job(job("qr-r1", Stage::Transcribing, 10));
+        let adopted = rig
+            .hooks
+            .on_foreign_records(&[record_of(&running)], &mut rig.extras);
+        assert!(
+            adopted.is_empty(),
+            "the live job is adopted without a write"
+        );
+
+        let mut lost = new_rig();
+        let out = lost
+            .hooks
+            .on_foreign_records(&[record_of(&running)], &mut lost.extras);
+        let written = requests_in(&out);
+        assert_eq!(written[0].status, QueueRequestStatus::Failed);
+        assert!(written[0]
+            .status_detail
+            .as_deref()
+            .unwrap()
+            .contains("restarted"));
+    }
+
+    #[test]
+    fn an_account_switch_drops_the_pending_followup() {
+        let mut rig = new_rig();
+        claimed(&mut rig, "r1");
+        rig.hooks.on_account_switch("A", "B");
+        assert!(!rig.hooks.take_followup());
+    }
+
+    #[test]
+    fn terminal_status_is_deferred_when_the_request_record_was_never_seen() {
+        let mut rig = new_rig();
+        // A ledger that knows a job for r1 but holds no payload for it.
+        let mut ledger = RequestLedger::default();
+        ledger.request_jobs.insert("r1".into(), "qr-r1".into());
+        ledger
+            .request_status
+            .insert("r1".into(), QueueRequestStatus::Running);
+        RequestHooks::store(&mut rig.extras, &ledger);
+        rig.bridge.set_job(job("qr-r1", Stage::Error, 0));
+        let out = rig.hooks.outbound(&mut rig.extras);
+        assert!(
+            requests_in(&out).is_empty(),
+            "never write a stub that would clobber the real url"
+        );
+    }
+}

@@ -136,7 +136,7 @@ public enum RecordingStateResolver {
 }
 
 /// The dictation snapshot in one App Group, written under the group's cross-process lock.
-public struct DictationStateStore: @unchecked Sendable {
+public struct DictationStateStore: Sendable {
     private let store: RevisionedStateStore<DictationSnapshot>
     private let writeFailed: @Sendable (Error) -> Void
 

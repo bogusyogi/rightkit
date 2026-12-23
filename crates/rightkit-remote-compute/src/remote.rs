@@ -1157,3 +1157,57 @@ pub fn driver_for(ctx: &Context, worker: &Value) -> Box<dyn RemoteDriver> {
 pub fn default_driver_name() -> &'static str {
     "none"
 }
+
+#[cfg(test)]
+mod rent_params_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn ctx() -> (Context, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-rent-params-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        (Context::new(dir.clone()), dir)
+    }
+
+    fn input(max_hr: Value) -> Value {
+        json!({"authorized": true, "offer_id": 7, "max_usd_hr": max_hr, "budget_usd": 1.0, "max_duration_min": 30})
+    }
+
+    #[test]
+    fn a_non_finite_or_non_positive_hourly_ceiling_is_refused_before_the_key_check() {
+        let (c, dir) = ctx();
+        // JSON cannot carry NaN or inf, so the closest hand-built forms are zero and negative; the
+        // finite check also covers a value read from a settings file.
+        for bad in [json!(0.0), json!(-1.0)] {
+            let e = VastDriver::rent_params(&c, &input(bad))
+                .err()
+                .expect("refused");
+            assert_eq!(e.code, "invalid_input");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod vast_lease_tests {
+    use super::*;
+
+    #[test]
+    fn the_lease_script_carries_the_deadline_and_keeps_the_user_script() {
+        let s = lease_onstart(Some("echo hi"), 30.0);
+        assert!(
+            s.contains("sleep 2400;") && s.contains("destroy instance"),
+            "{s}"
+        );
+        assert!(s.trim_end().ends_with("echo hi"), "{s}");
+        assert_eq!(lease_seconds(30.0), 30 * 60 + LEASE_MARGIN_SEC);
+        assert!(lease_onstart(None, 1.0).contains("sleep 660;"));
+    }
+}

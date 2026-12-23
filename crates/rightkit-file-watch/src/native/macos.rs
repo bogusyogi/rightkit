@@ -582,3 +582,64 @@ pub(crate) fn start(
         volume,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(flags: u32, granularity: Granularity, exists: bool) -> Vec<EventKind> {
+        events_for_flags(flags, granularity, || exists)
+            .into_iter()
+            .map(|e| e.kind)
+            .collect()
+    }
+
+    #[test]
+    fn unknown_flag_bits_are_ignored_not_decoded() {
+        let flags = EVT_ITEM_CREATED | EVT_ITEM_IS_FILE | 0x8000_0000 | 0x0800_0000;
+        assert_eq!(
+            kinds(flags, Granularity::File, true),
+            vec![EventKind::Create(CreateKind::File)]
+        );
+    }
+
+    #[test]
+    fn dropped_events_and_wrapped_ids_become_rescans() {
+        for flag in [
+            EVT_MUST_SCAN_SUBDIRS,
+            EVT_USER_DROPPED,
+            EVT_KERNEL_DROPPED,
+            EVT_IDS_WRAPPED,
+        ] {
+            let evs = events_for_flags(flag, Granularity::File, || true);
+            assert_eq!(evs.len(), 1);
+            assert!(evs[0].need_rescan());
+        }
+    }
+
+    #[test]
+    fn renames_split_by_existence_and_directory_mode_is_one_any_event() {
+        let renamed = EVT_ITEM_RENAMED | EVT_ITEM_IS_FILE | EVT_ITEM_MODIFIED;
+        assert_eq!(
+            kinds(renamed, Granularity::File, true),
+            vec![EventKind::Modify(ModifyKind::Name(RenameMode::To))]
+        );
+        assert_eq!(
+            kinds(renamed, Granularity::File, false),
+            vec![EventKind::Modify(ModifyKind::Name(RenameMode::From))]
+        );
+        // Renamed then deleted before the callback ran: a removal, not a rename half.
+        assert_eq!(
+            kinds(renamed | EVT_ITEM_REMOVED, Granularity::File, false),
+            vec![
+                EventKind::Remove(RemoveKind::File),
+                EventKind::Modify(ModifyKind::Data(DataChange::Content))
+            ]
+        );
+        assert_eq!(kinds(0, Granularity::Directory, true), vec![EventKind::Any]);
+        assert_eq!(
+            kinds(EVT_ITEM_CREATED, Granularity::Directory, true),
+            vec![EventKind::Any]
+        );
+    }
+}

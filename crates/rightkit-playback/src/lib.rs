@@ -680,3 +680,18 @@ pub mod tauri_commands {
         state.revoke_source(&source)
     }
 }
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::fingerprint_of;
+
+    #[test]
+    fn fingerprint_matches_the_prior_sha256_layout() {
+        // SHA-256 of path bytes || len (u64 LE) || mtime nanos (u128 LE) || video flag,
+        // computed independently of this crate.
+        assert_eq!(
+            fingerprint_of("/a/b.mp4", 1234, 1_700_000_000_123_456_789, true),
+            "39fa9637f8b9e7a278274cbd221931765587b7125f626096470edbc04611e5af"
+        );
+    }
+}

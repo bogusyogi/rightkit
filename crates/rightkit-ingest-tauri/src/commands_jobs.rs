@@ -306,3 +306,44 @@ pub(super) fn image_magic_matches(bytes: &[u8], ext: &str) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod add_jobs_error_tests {
+    use super::{AddJobsError, AddJobsPartial};
+
+    #[test]
+    fn whole_batch_rejection_serializes_as_plain_string() {
+        let json = serde_json::to_value(AddJobsError::from("refused")).unwrap();
+        assert_eq!(json, serde_json::json!("refused"));
+    }
+
+    #[test]
+    fn partial_success_serializes_accepted_and_first_error() {
+        let partial = AddJobsError::Partial(AddJobsPartial {
+            accepted: Vec::new(),
+            error: "[down] engine is down".into(),
+            duplicates: Vec::new(),
+        });
+        let json = serde_json::to_value(partial).unwrap();
+        assert_eq!(json["error"], "[down] engine is down");
+        assert!(json["accepted"].as_array().is_some_and(|a| a.is_empty()));
+        assert!(json.get("duplicates").is_none(), "{json}");
+    }
+
+    #[test]
+    fn duplicate_only_batch_serializes_empty_error_and_the_duplicates() {
+        use rightkit_ingest_protocol::DuplicateSubmission;
+        let partial = AddJobsError::Partial(AddJobsPartial {
+            accepted: Vec::new(),
+            error: String::new(),
+            duplicates: vec![DuplicateSubmission {
+                input: "https://example.com/a".into(),
+                existing_job_id: "job-1".into(),
+            }],
+        });
+        let json = serde_json::to_value(partial).unwrap();
+        assert_eq!(json["error"], "");
+        assert_eq!(json["duplicates"][0]["input"], "https://example.com/a");
+        assert_eq!(json["duplicates"][0]["existing_job_id"], "job-1");
+    }
+}

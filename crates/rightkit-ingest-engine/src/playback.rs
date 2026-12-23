@@ -140,3 +140,69 @@ fn ffmpeg_error(error: MediaError) -> EngineError {
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_container_beats_audio_label() {
+        let mp4 = Path::new("clip.MP4");
+        assert!(!is_audio_media(mp4, Some("save_audio"), None));
+        assert!(!is_audio_media(mp4, None, Some(r#"{"kind":"audio"}"#)));
+    }
+
+    #[test]
+    fn audio_detected_by_action_meta_or_extension() {
+        let bare = Path::new("clip.bin");
+        assert!(is_audio_media(bare, Some("download_audio"), None));
+        assert!(is_audio_media(bare, None, Some(r#"{"kind":"audio"}"#)));
+        assert!(is_audio_media(Path::new("a.OPUS"), None, None));
+        assert!(!is_audio_media(
+            bare,
+            Some("download_video"),
+            Some("not json")
+        ));
+        assert!(!is_audio_media(bare, None, None));
+    }
+
+    #[test]
+    fn bundled_ffmpeg_lives_in_runtime_folder() {
+        let path = bundled_ffmpeg_path(Path::new("res"));
+        assert_eq!(
+            path,
+            Path::new("res").join("runtime").join(ffmpeg_binary_name())
+        );
+    }
+
+    #[test]
+    fn missing_ffmpeg_maps_to_stable_runtime_error() {
+        let err = ffmpeg_error(MediaError::ArtifactNotFound);
+        assert_eq!(err.code, "playback");
+        assert!(err.message.starts_with("PLAYBACK_RUNTIME:"));
+    }
+
+    #[test]
+    fn invalid_request_id_is_rejected_before_any_lookup() {
+        let err = prepare(&Settings::default(), "res", "t", "", Path::new("cache"))
+            .expect_err("empty request id is invalid");
+        assert_eq!(err.code, "playback");
+        assert!(err.message.starts_with("PLAYBACK_REQUEST:"));
+    }
+
+    // A cancel that arrives before its request starts is remembered: the next start with that
+    // id fails as cancelled, and only that one. The registry is process-wide, so this id is
+    // used by this test alone.
+    #[test]
+    fn a_cancel_before_the_request_starts_cancels_that_start_once() {
+        use rightkit_playback::PlaybackError;
+        let id = "playback-cancel-before-start";
+        cancel(id);
+        let registry = PlaybackRegistry::shared();
+        assert!(matches!(registry.begin(id), Err(PlaybackError::Cancelled)));
+        let again = registry
+            .begin(id)
+            .expect("the early cancel was spent by the first start");
+        assert!(!again.token().is_cancelled());
+    }
+}

@@ -30,10 +30,11 @@ public final class ManagedConfigurationProvider {
             observeManagedAppConfiguration()
         }
         track(Task { @MainActor [weak self] in
+            // Notification is not Sendable: drop it before it reaches the main actor.
             let changes = NotificationCenter.default.notifications(
                 named: UserDefaults.didChangeNotification,
                 object: defaults
-            )
+            ).map { _ in () }
             for await _ in changes {
                 guard !Task.isCancelled else { return }
                 self?.reload()

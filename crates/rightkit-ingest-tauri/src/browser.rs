@@ -319,3 +319,49 @@ pub fn close_profile_browser_processes(profile_dir: &Path) {
     // Gives the ended processes time to let go of the profile files.
     std::thread::park_timeout(Duration::from_millis(500));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn netscape_cookies_keep_only_the_domain_and_map_fields() {
+        let text = "# Netscape HTTP Cookie File\n\
+#HttpOnly_.instagram.com\tTRUE\t/\tTRUE\t1893456000\tsessionid\tabc\n\
+www.instagram.com\tFALSE\t/p\tFALSE\t0\tcsrftoken\txyz\n\
+.example.com\tTRUE\t/\tFALSE\t0\tother\tno\n\
+.notinstagram.com\tTRUE\t/\tFALSE\t0\tfake\tno\n";
+        let cookies = netscape_cookies(text, "instagram.com").unwrap();
+        assert_eq!(cookies.len(), 2);
+        assert_eq!(cookies[0].name, "sessionid");
+        assert_eq!(cookies[0].domain, "instagram.com");
+        assert!(cookies[0].include_subdomains);
+        assert!(cookies[0].http_only);
+        assert!(cookies[0].secure);
+        assert_eq!(cookies[0].expires, Some(1893456000));
+        assert_eq!(cookies[1].name, "csrftoken");
+        assert_eq!(cookies[1].path, "/p");
+        assert_eq!(cookies[1].expires, None);
+    }
+
+    // The profile queries use the Windows process table, so this case runs on Windows only.
+    #[cfg(windows)]
+    #[test]
+    fn profile_queries_need_a_profile_path_and_normalize_slashes() {
+        assert!(profile_browser_queries(Path::new("")).is_empty());
+        let queries = profile_browser_queries(Path::new("C:/data/auth/instagram"));
+        assert_eq!(queries.len(), 2);
+        assert_eq!(
+            queries[0],
+            ProcessQuery::new()
+                .arg_containing("chrome.exe")
+                .arg_containing(r"C:\data\auth\instagram")
+        );
+        assert_eq!(
+            queries[1],
+            ProcessQuery::new()
+                .arg_containing("msedge.exe")
+                .arg_containing(r"C:\data\auth\instagram")
+        );
+    }
+}

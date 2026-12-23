@@ -329,3 +329,54 @@ pub fn parse(bytes: &[u8], max_bytes: usize) -> Option<State> {
         chat,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(model: &str, path: Option<&str>, protocol: Option<&str>) -> Device {
+        Device {
+            fingerprint: "f".into(),
+            alias: "DESKTOP-OFFICE".into(),
+            device_type: None,
+            device_model: Some(model.into()),
+            trust: "ask".into(),
+            path: path.map(Into::into),
+            protocol: protocol.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_state_without_chat_enabled_is_not_read() {
+        assert!(parse(br#"{"chat":{}}"#, 1024).is_none());
+        assert!(parse(br#"{"chat":{"enabled":false}}"#, 1024).is_some());
+        assert!(parse(br#"{"chat":{"enabled":false}}"#, 4).is_none());
+    }
+
+    #[test]
+    fn a_blocked_or_stateless_device_is_left_out() {
+        let state = parse(
+            br#"{"chat":{"enabled":true},"devices":[
+                {"fingerprint":"a","alias":"A","state":"ask"},
+                {"fingerprint":"b","alias":"B","state":"deny"},
+                {"fingerprint":"c","alias":"C"}]}"#,
+            1024,
+        );
+        let names: Vec<_> = state
+            .into_iter()
+            .flat_map(|s| s.devices)
+            .map(|d| d.fingerprint)
+            .collect();
+        assert_eq!(names, ["a"]);
+    }
+
+    #[test]
+    fn only_text_reaches_an_offline_computer_and_only_with_a_mailbox() {
+        let offline = device("macOS", None, Some("mesh"));
+        assert_eq!(offline.route(), Route::Offline);
+        assert!(offline.takes_paste(true, true));
+        assert!(!offline.takes_paste(true, false));
+        assert!(!offline.takes_paste(false, true));
+        assert!(device("macOS", Some("relay"), Some("mesh")).takes_paste(false, false));
+    }
+}

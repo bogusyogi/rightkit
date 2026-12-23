@@ -1675,3 +1675,109 @@ fn start_bonjour(
         }
     }
 }
+
+#[cfg(test)]
+mod write_atomic_tests {
+    use super::write_atomic;
+
+    fn dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rk-send-atomic-{tag}-{}", proto::random_hex(4)));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    use super::proto;
+
+    #[test]
+    fn replaces_existing_content_and_leaves_no_temp() {
+        let d = dir("replace");
+        let target = d.join("nearby_devices.json");
+        write_atomic(&target, b"one").unwrap();
+        write_atomic(&target, b"two").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"two");
+        let names: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["nearby_devices.json".to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn creates_missing_parents() {
+        let d = dir("parents");
+        let target = d.join("a").join("b").join("store.json");
+        write_atomic(&target, b"x").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_result_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("mode");
+        let target = d.join("store.json");
+        write_atomic(&target, b"x").unwrap();
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // Replacing a broader file narrows it: the new inode is 0600.
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic(&target, b"y").unwrap();
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_sibling_differing_only_by_extension_is_untouched() {
+        let d = dir("sibling");
+        std::fs::write(d.join("store.bak"), b"keep").unwrap();
+        write_atomic(&d.join("store.json"), b"x").unwrap();
+        assert_eq!(std::fs::read(d.join("store.bak")).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_failed_rename_removes_the_temp_and_keeps_the_target() {
+        let d = dir("fail");
+        // A directory at the target makes the rename fail on every platform.
+        let target = d.join("store.json");
+        std::fs::create_dir(&target).unwrap();
+        assert!(write_atomic(&target, b"x").is_err());
+        assert!(target.is_dir());
+        let names: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["store.json".to_string()],
+            "no stray temp: {names:?}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_at_the_target_is_replaced_not_followed() {
+        let d = dir("link");
+        let outside = d.join("outside.txt");
+        std::fs::write(&outside, b"precious").unwrap();
+        let target = d.join("store.json");
+        std::os::unix::fs::symlink(&outside, &target).unwrap();
+        write_atomic(&target, b"x").unwrap();
+        assert_eq!(std::fs::read(&outside).unwrap(), b"precious");
+        assert_eq!(std::fs::read(&target).unwrap(), b"x");
+        assert!(
+            !std::fs::symlink_metadata(&target)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
