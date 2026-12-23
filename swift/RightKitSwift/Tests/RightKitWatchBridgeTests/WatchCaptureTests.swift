@@ -10,7 +10,7 @@ final class WatchCaptureTests: XCTestCase {
     override func setUpWithError() throws {
         suite = NSTemporaryDirectory() + "watch-capture-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)
-        documents = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        documents = URL(fileURLWithPath: suite, isDirectory: true)
         try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
     }
 
