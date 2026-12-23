@@ -81,6 +81,20 @@ Kotlin JVM unit tests for the autofill, items, provider and unlock packages are 
 * The secret passes through Java byte arrays that Rust cannot zero.
 * minSdk 28 and the pinned NDK, cargo-ndk, AGP and Kotlin versions.
 
+## Password provider and Autofill (0.3.9)
+
+The app subclasses the base classes, names its subclasses in its manifest, and supplies its strings, layouts, theme,
+allowlist asset and a `provider.VaultEngine` over its own JNI exports.
+
+- Autofill: `autofill.LoginAutofillService`, `LoginAutofillAuthActivity`, `ConfirmSaveLoginActivity`.
+- Credential Manager (Android 14+), package `credentials`, built only with `-Prightkit.credentials=true`:
+  `RoutingCredentialProviderService`, `ProviderCreateActivity`, `ProviderGetActivity`, `ProviderUnlockActivity`.
+- Release gates: `android/release-gates.gradle.kts`.
+- Rust, feature `vault-jni`: `vault_jni` (argument reading, vault path, envelope answers) and `proof::user_verified`.
+
+Device checks not yet run: a get, a create and a password save through Credential Manager; a fill and a save through
+Autofill; a cancel and a not-enrolled prompt in each.
+
 ## Optional model installer (0.3.2 candidate)
 
 Enable Cargo `models` and Gradle `-Prightkit.models=true` together. Without both,

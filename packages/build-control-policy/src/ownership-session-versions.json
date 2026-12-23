@@ -983,6 +983,7 @@
     "rightkit-vault-mcp": "0.1.1",
     "rightkit-vault-native-host": "0.1.6",
     "rightkit-vault-provider": "0.1.0",
+    "rightkit-vault-provider-ffi": "0.1.0",
     "rightkit-vault-ssh": "0.2.0",
     "rightkit-vault-sync": "0.1.7",
     "rightkit-vault-wasm": "0.2.0",

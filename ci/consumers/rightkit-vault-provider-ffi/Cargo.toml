@@ -1,0 +1,10 @@
+[package]
+name = "rightkit-vault-provider-ffi-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-vault-provider-ffi = { version = "=0.1.0" }

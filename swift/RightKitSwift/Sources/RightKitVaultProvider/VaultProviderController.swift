@@ -1,6 +1,12 @@
 #if canImport(AuthenticationServices) && !os(watchOS)
 import AuthenticationServices
 import Foundation
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 // The principal class of a credential provider extension for a vault of passwords and passkeys, on iOS and macOS. It maps
 // the system's requests onto a `CredentialBackend` and maps what the backend answers, or refuses, back onto the system.
@@ -52,6 +58,47 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     private var environment: ProviderEnvironment?
     private var busy = false
+
+    // MARK: Views
+
+    private var hosted: [AnyObject] = []
+
+    /// Shows `content` as the controller's one child view, replacing what an earlier call showed. `macOSContentSize` sets
+    /// `preferredContentSize` on macOS, where the system sizes the extension's window by it; iOS ignores it.
+    public final func embed<Content: View>(_ content: Content, macOSContentSize: CGSize? = nil) {
+        for old in hosted {
+            #if canImport(UIKit)
+            if let controller = old as? UIViewController {
+                controller.willMove(toParent: nil)
+                controller.view.removeFromSuperview()
+                controller.removeFromParent()
+            }
+            #elseif canImport(AppKit)
+            if let controller = old as? NSViewController {
+                controller.view.removeFromSuperview()
+                controller.removeFromParent()
+            }
+            #endif
+        }
+        hosted.removeAll()
+        #if canImport(UIKit)
+        let host = UIHostingController(rootView: content)
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        hosted.append(host)
+        #elseif canImport(AppKit)
+        if let macOSContentSize { preferredContentSize = macOSContentSize }
+        let host = NSHostingController(rootView: content)
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.width, .height]
+        view.addSubview(host.view)
+        hosted.append(host)
+        #endif
+    }
 
     // MARK: Requests
 

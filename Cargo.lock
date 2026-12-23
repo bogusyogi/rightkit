@@ -10692,10 +10692,13 @@ dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
  "rightkit-models",
+ "rightkit-vault-provider",
  "rustls-platform-verifier",
+ "serde_json",
  "thiserror 2.0.21",
  "uniffi",
  "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -13864,6 +13867,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "zeroize",
+]
+
+[[package]]
+name = "rightkit-vault-provider-ffi"
+version = "0.1.0"
+dependencies = [
+ "rightkit-password-vault",
+ "rightkit-vault-provider",
+ "serde_json",
  "zeroize",
 ]
 
