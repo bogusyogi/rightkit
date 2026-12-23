@@ -383,11 +383,20 @@ mod oversized_payload_tests {
         let seq = storage
             .append_event("s-big", "someKind", &big)
             .expect("append");
+        // A reader gets the whole payload back; only the stored row is small.
         let rows = storage.all_events("s-big").expect("rows");
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].payload_json.len() < 4096);
-        let stub: serde_json::Value =
-            serde_json::from_str(&rows[0].payload_json).expect("valid json");
+        assert!(rows[0].payload_json == big, "the payload is restored whole");
+        let live: String = storage
+            .conn
+            .query_row(
+                "SELECT payload_json FROM events WHERE session_id=?1 AND seq=?2",
+                (&"s-big", seq),
+                |row| row.get(0),
+            )
+            .expect("live row");
+        assert!(live.len() < 4096);
+        let stub: serde_json::Value = serde_json::from_str(&live).expect("valid json");
         assert_eq!(stub["oversizedPayloadSpilled"], true);
         assert_eq!(stub["originalBytes"].as_u64().unwrap() as usize, big.len());
         let (spilled_len, reason): (i64, String) = storage
