@@ -40,7 +40,7 @@
     {
       "id": "mailright",
       "repoDir": "mailright",
-      "configPath": "right-release.config.mjs",
+      "configPath": "right-release.config.json",
       "platforms": [
         "mac",
         "win"
@@ -100,7 +100,7 @@
     {
       "id": "postright",
       "repoDir": "postright",
-      "configPath": "right-release.config.mjs",
+      "configPath": "right-release.config.json",
       "platforms": [
         "mac",
         "win"
@@ -109,7 +109,7 @@
     },
     {
       "id": "pulse",
-      "repoDir": "pulse",
+      "repoDir": "prana",
       "configPath": "right-release.config.mjs",
       "platforms": [
         "win",

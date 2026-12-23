@@ -261,7 +261,7 @@ pub(crate) use api_state::{
 };
 pub(crate) use api_state::{
     build_subagent_fork, cleanup_finished_subagent_worktree, cleanup_subagent_worktree,
-    lock_recover, missing_provider_key_message, prepare_subagent_workspace,
+    lock_recover, missing_provider_key_message, plain_worktree_refusal, prepare_subagent_workspace,
     record_engine_unavailable_reason, record_subagent_runtime_span, BudgetDecision,
     DaemonSubagentSupervisor, DriverToolRequest, RouteOverrides, RunBudgetLedger,
     RunSubagentBudget, SessionRuntimeOptions, SubagentFork, SubagentIdentity,

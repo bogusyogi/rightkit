@@ -307,3 +307,57 @@ pub fn confine_driver_command(
         ))
     }
 }
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+    use rightkit_sandbox::{LandlockMode, NetworkPolicy, SeccompMode};
+
+    #[test]
+    fn deny_network_builder_sets_flag() {
+        assert!(SandboxConfig::new().deny_network().network_denied);
+        assert!(!SandboxConfig::new().network_denied);
+    }
+
+    #[test]
+    fn strict_config_denies_network_with_the_allowlist() {
+        let policy = SandboxConfig::new()
+            .with_seccomp()
+            .seccomp_policy()
+            .unwrap();
+        assert_eq!(policy.network, NetworkPolicy::Deny);
+        assert_eq!(policy.seccomp, SeccompMode::Allowlist);
+        // Seccomp only: the filesystem half is the local Landlock backend.
+        assert_eq!(policy.landlock, LandlockMode::SkipWhenNoPaths);
+        assert!(policy.read_paths.is_empty() && policy.write_paths.is_empty());
+        assert!(policy.exec_paths.is_empty());
+    }
+
+    #[test]
+    fn network_only_config_uses_the_network_only_filter() {
+        let policy = SandboxConfig::new()
+            .deny_network()
+            .seccomp_policy()
+            .unwrap();
+        assert_eq!(policy.network, NetworkPolicy::Deny);
+        assert_eq!(policy.seccomp, SeccompMode::NetworkOnly);
+    }
+
+    #[test]
+    fn tier_parse_maps_known_and_unknown_values() {
+        assert_eq!(SandboxTier::parse("none"), SandboxTier::Disabled);
+        assert_eq!(SandboxTier::parse(" OFF "), SandboxTier::Disabled);
+        assert_eq!(SandboxTier::parse("strict"), SandboxTier::Strict);
+        assert_eq!(SandboxTier::parse("Strict"), SandboxTier::Strict);
+        assert_eq!(SandboxTier::parse("landlock-seccomp"), SandboxTier::Strict);
+        assert_eq!(SandboxTier::parse("landlock"), SandboxTier::WorkspaceWrite);
+        // Empty / unknown input fails closed to the shared strict default.
+        assert_eq!(SandboxTier::parse(""), SandboxTier::Strict);
+        assert_eq!(
+            SandboxTier::parse("workspace-write"),
+            SandboxTier::WorkspaceWrite
+        );
+        assert_eq!(SandboxTier::parse("garbage"), SandboxTier::Strict);
+        assert_eq!(SandboxTier::default(), SandboxTier::Strict);
+    }
+}

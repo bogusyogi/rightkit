@@ -129,6 +129,11 @@ pub async fn get_draft(
         client_secret.to_string(),
         refresh_token.to_string(),
     );
+    get_draft_with(&g, draft_id).await
+}
+
+/// [`get_draft`] through an authorised client.
+pub async fn get_draft_with(g: &Google, draft_id: &str) -> Result<serde_json::Value, String> {
     g.get_json(
         &format!("{DRAFTS_ENDPOINT}/{draft_id}"),
         &[("format", "full".to_string())],
@@ -151,6 +156,11 @@ pub async fn send_existing_draft(
         client_secret.to_string(),
         refresh_token.to_string(),
     );
+    send_existing_draft_with(&g, draft_id).await
+}
+
+/// [`send_existing_draft`] through an authorised client.
+pub async fn send_existing_draft_with(g: &Google, draft_id: &str) -> Result<String, String> {
     let sent: serde_json::Value = g
         .post_json(
             &format!("{DRAFTS_ENDPOINT}/send"),

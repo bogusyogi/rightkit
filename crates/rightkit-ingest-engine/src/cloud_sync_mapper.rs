@@ -421,3 +421,341 @@ impl LocalStore<TranscriptItem> for EngineLocalStore {
         Ok(outcomes)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_bridge::FakeBridge;
+    use rightkit_sync::FieldValue;
+
+    /// An auth that reports a fixed account scope.
+    struct Scoped(Option<String>);
+
+    impl AuthProvider for Scoped {
+        fn availability(&self) -> SyncResult<()> {
+            Ok(())
+        }
+
+        fn account_scope(&self) -> Option<String> {
+            self.0.clone()
+        }
+    }
+
+    struct Fixture {
+        bridge: Arc<FakeBridge>,
+        imported: Arc<ImportedIds>,
+        published: Arc<PublishedView>,
+        store: EngineLocalStore,
+        dir: tempfile::TempDir,
+    }
+
+    fn fixture_in(dir: tempfile::TempDir, bridge: Arc<FakeBridge>, scope: Option<&str>) -> Fixture {
+        let imported = Arc::new(ImportedIds::open(dir.path()));
+        let published = Arc::new(PublishedView::default());
+        let store = EngineLocalStore::new(
+            bridge.clone(),
+            imported.clone(),
+            published.clone(),
+            Arc::new(Scoped(scope.map(str::to_string))),
+            "mac-device".to_string(),
+        );
+        Fixture {
+            bridge,
+            imported,
+            published,
+            store,
+            dir,
+        }
+    }
+
+    fn fixture(scope: Option<&str>) -> Fixture {
+        fixture_in(
+            tempfile::tempdir().unwrap(),
+            Arc::new(FakeBridge::default()),
+            scope,
+        )
+    }
+
+    fn payload(id: &str) -> TranscriptPayload {
+        TranscriptPayload {
+            id: id.to_string(),
+            title: Some("Title".into()),
+            text: "body".into(),
+            markdown: None,
+            timed_json: None,
+            source: "https://example.com".into(),
+            kind: Some("article".into()),
+            duration_s: None,
+            created_at_ms: 5,
+            updated_at_ms: 6,
+            origin_device_id: "phone".into(),
+            request_id: None,
+        }
+    }
+
+    #[test]
+    fn a_mac_row_publishes_as_a_mac_item_with_its_body_and_this_devices_origin() {
+        let f = fixture(None);
+        f.bridge.add_row("r1", "hello");
+        let items = f.store.all().unwrap();
+        assert_eq!(items.len(), 1);
+        let p = &items[0].payload;
+        assert_eq!(p.id, "mac-r1");
+        assert_eq!(p.text, "hello");
+        assert_eq!(p.origin_device_id, "mac-device");
+        assert_eq!(p.created_at_ms, 1_000_000, "history stores epoch seconds");
+        assert_eq!(p.updated_at_ms, p.created_at_ms, "a row has no edit time");
+        assert_eq!(p.request_id, None);
+    }
+
+    #[test]
+    fn a_phone_queued_job_row_links_back_to_its_request() {
+        let f = fixture(None);
+        f.bridge.add_row("qr-abc", "done");
+        let items = f.store.all().unwrap();
+        assert_eq!(items[0].payload.id, "mac-qr-abc");
+        assert_eq!(items[0].payload.request_id.as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn an_imported_row_keeps_its_item_id_and_an_unknown_origin() {
+        let f = fixture(Some("A"));
+        f.imported.insert_durable("p1", Some("A".into())).unwrap();
+        f.bridge.add_row("p1", "from the phone");
+        let items = f.store.all().unwrap();
+        assert_eq!(items[0].payload.id, "p1");
+        assert_eq!(items[0].payload.origin_device_id, "unknown");
+        assert_eq!(items[0].payload.request_id, None);
+    }
+
+    #[test]
+    fn a_row_imported_under_another_account_is_not_offered_unless_that_account_holds_it() {
+        let f = fixture(Some("B"));
+        f.imported.insert_durable("p1", Some("A".into())).unwrap();
+        f.bridge.add_row("p1", "account A's row");
+        assert!(
+            f.store.all().unwrap().is_empty(),
+            "never offered to account B"
+        );
+
+        f.published.replace(["p1".to_string()]);
+        let items = f.store.all().unwrap();
+        assert_eq!(
+            items.len(),
+            1,
+            "but B's ledger already lists it as published"
+        );
+        assert_eq!(items[0].payload.id, "p1");
+    }
+
+    #[test]
+    fn a_row_imported_without_scopes_stays_a_candidate_without_scopes() {
+        let f = fixture(None);
+        f.imported.insert_durable("p1", None).unwrap();
+        f.bridge.add_row("p1", "imported without scopes");
+        assert_eq!(f.store.all().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_unreadable_body_skips_the_row_for_this_pass_only() {
+        let f = fixture(None);
+        f.bridge.add_row("r1", "hello");
+        f.bridge.add_row("r2", "world");
+        f.bridge.make_unreadable("r1");
+        let items = f.store.all().unwrap();
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| i.payload.id.as_str())
+                .collect::<Vec<_>>(),
+            ["mac-r2"]
+        );
+    }
+
+    #[test]
+    fn a_failed_history_read_fails_the_pass_instead_of_inferring_deletions() {
+        let f = fixture(None);
+        f.bridge.fail_history_with("db busy");
+        assert_eq!(
+            f.store.all().err(),
+            Some(SyncError::Transient("db busy".into()))
+        );
+    }
+
+    #[test]
+    fn a_published_row_defers_its_body_and_the_save_reads_it_only_when_the_zone_lost_it() {
+        let f = fixture(None);
+        f.bridge.add_row("r1", "from history");
+        f.published.replace(["mac-r1".to_string()]);
+        let items = f.store.all().unwrap();
+        assert_eq!(
+            items[0].payload.text, "",
+            "a published row reads no body in `all`"
+        );
+        // The zone's own record already carries the body: nothing is read.
+        let mut zone_record = RawRecord::new(record_type::TRANSCRIPT, "mac-r1");
+        zone_record.set("text", FieldValue::Text("zone body".into()));
+        TranscriptMapper.encode(&items[0], &mut zone_record);
+        assert_eq!(zone_record.text("text").as_deref(), Some("zone body"));
+        // A zone that lost the record: the body comes from the engine.
+        let mut fresh = RawRecord::new(record_type::TRANSCRIPT, "mac-r1");
+        TranscriptMapper.encode(&items[0], &mut fresh);
+        assert_eq!(fresh.text("text").as_deref(), Some("from history"));
+    }
+
+    #[test]
+    fn a_new_item_encodes_with_its_full_payload() {
+        let mut record = RawRecord::new(record_type::TRANSCRIPT, "p1");
+        TranscriptMapper.encode(&TranscriptItem::from_payload(payload("p1")), &mut record);
+        assert_eq!(record.text("text").as_deref(), Some("body"));
+        assert_eq!(record.text("title").as_deref(), Some("Title"));
+    }
+
+    #[test]
+    fn decode_round_trips_and_quarantines_a_malformed_record() {
+        let mut record = RawRecord::new(record_type::TRANSCRIPT, "p1");
+        payload("p1").apply_to(&mut record);
+        let item = TranscriptMapper.decode(&record).unwrap();
+        assert_eq!(item.payload.id, "p1");
+        assert_eq!(
+            TranscriptMapper.header(&item).origin_device.as_deref(),
+            Some("phone")
+        );
+        assert_eq!(TranscriptMapper.header(&item).updated_at_ms, 6);
+        let bad = RawRecord::new(record_type::TRANSCRIPT, "broken");
+        assert!(TranscriptMapper
+            .decode(&bad)
+            .err()
+            .unwrap()
+            .contains("broken"));
+        assert_eq!(TranscriptMapper.record_type(), "Transcript");
+        assert_eq!(
+            TranscriptMapper.tombstone_keep_fields(),
+            TOMBSTONE_KEEP_FIELDS
+        );
+    }
+
+    #[test]
+    fn a_remote_item_is_imported_after_its_id_is_recorded_durably() {
+        let f = fixture(Some("A"));
+        let outcomes = f
+            .store
+            .apply_remote(&[TranscriptItem::from_payload(payload("p1"))])
+            .unwrap();
+        assert_eq!(outcomes, vec![ApplyOutcome::Applied]);
+        let imported = f.bridge.imported();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].item_id, "p1");
+        assert_eq!(imported[0].origin_device_id.as_deref(), Some("phone"));
+        assert_eq!(f.imported.scope_of("p1"), Some(Some("A".to_string())));
+        assert!(
+            ImportedIds::open(f.dir.path()).contains("p1"),
+            "durable across a relaunch"
+        );
+    }
+
+    #[test]
+    fn a_remote_copy_of_a_mac_row_is_never_imported_again() {
+        let f = fixture(None);
+        f.bridge.add_row("r1", "mine");
+        let outcomes = f
+            .store
+            .apply_remote(&[TranscriptItem::from_payload(payload("mac-r1"))])
+            .unwrap();
+        assert_eq!(outcomes, vec![ApplyOutcome::Applied]);
+        assert!(f.bridge.imported().is_empty());
+        assert!(!f.imported.contains("mac-r1"));
+        assert_eq!(
+            f.bridge.row_ids(),
+            vec!["r1".to_string()],
+            "no duplicate row appears"
+        );
+    }
+
+    #[test]
+    fn a_failed_import_is_deferred_not_lost() {
+        let f = fixture(None);
+        f.bridge.fail_import_with("disk full");
+        let outcomes = f
+            .store
+            .apply_remote(&[TranscriptItem::from_payload(payload("p1"))])
+            .unwrap();
+        assert_eq!(outcomes, vec![ApplyOutcome::Deferred("disk full".into())]);
+    }
+
+    #[test]
+    fn an_import_that_cannot_be_recorded_is_deferred_and_not_attempted() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("not-a-dir");
+        std::fs::write(&blocker, b"x").unwrap();
+        let bridge = Arc::new(FakeBridge::default());
+        let imported = Arc::new(ImportedIds::open(&blocker));
+        let store = EngineLocalStore::new(
+            bridge.clone(),
+            imported.clone(),
+            Arc::new(PublishedView::default()),
+            Arc::new(Scoped(None)),
+            "mac-device".to_string(),
+        );
+        let outcomes = store
+            .apply_remote(&[TranscriptItem::from_payload(payload("p1"))])
+            .unwrap();
+        assert!(matches!(&outcomes[0], ApplyOutcome::Deferred(message) if message.contains("p1")));
+        assert!(
+            bridge.imported().is_empty(),
+            "no import without a durable record of it"
+        );
+        assert!(
+            !imported.contains("p1"),
+            "memory is unchanged when the write fails"
+        );
+    }
+
+    #[test]
+    fn a_tombstone_deletes_the_local_row_behind_the_item_id() {
+        let f = fixture(None);
+        f.bridge.add_row("r1", "mine");
+        f.bridge.add_row("p1", "phone row");
+        f.imported.insert_durable("p1", None).unwrap();
+        f.store.remove("mac-r1").unwrap();
+        f.store.remove("p1").unwrap();
+        f.store.remove("never-existed").unwrap();
+        assert_eq!(f.bridge.deleted(), vec!["r1".to_string(), "p1".to_string()]);
+    }
+
+    #[test]
+    fn imported_ids_persist_and_tell_no_scope_from_not_imported() {
+        let dir = tempfile::tempdir().unwrap();
+        let ids = ImportedIds::open(dir.path());
+        assert_eq!(ids.scope_of("x"), None);
+        ids.insert_durable("x", None).unwrap();
+        ids.insert_durable("y", Some("A".into())).unwrap();
+        assert_eq!(ids.scope_of("x"), Some(None));
+        let reopened = ImportedIds::open(dir.path());
+        assert_eq!(reopened.scope_of("x"), Some(None));
+        assert_eq!(reopened.scope_of("y"), Some(Some("A".to_string())));
+        assert!(!reopened.contains("z"));
+    }
+
+    #[test]
+    fn an_unreadable_imported_list_starts_empty_and_can_be_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(ITEMS_FILE_NAME), b"{broken").unwrap();
+        let ids = ImportedIds::open(dir.path());
+        assert!(!ids.contains("x"));
+        ids.insert_durable("x", None).unwrap();
+        assert!(ImportedIds::open(dir.path()).contains("x"));
+    }
+
+    #[test]
+    fn the_published_view_replaces_and_clears() {
+        let view = PublishedView::default();
+        assert!(!view.contains("a"));
+        view.replace(["a".to_string(), "b".to_string()]);
+        assert!(view.contains("a") && view.contains("b"));
+        view.replace(["c".to_string()]);
+        assert!(!view.contains("a") && view.contains("c"));
+        view.clear();
+        assert!(!view.contains("c"));
+    }
+}

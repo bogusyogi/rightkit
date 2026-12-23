@@ -1094,6 +1094,9 @@ The release config is `right-release.config.json` (M24, `release-config.mjs`): e
 
 `right-release icons ico|icns --out <file> --frame <PNG>... [--dir <folder>]` packs per-size PNG frames, hand-tuned small ones included, into an ICO (sizes 1..256, PNG-compressed entries) or an ICNS (16, 32, 64, 128, 256, 512, 1024). Frame sizes come from each PNG's IHDR; non-square, duplicate or unsupported sizes are refused. Rendering the PNG frames from a design master stays with the app's design source; the DMG background generator is `generate-dmg-background.py`.
 
+### Forbidden literal scan
+
+`@rightkit/release/forbidden-literals.mjs` fails a check when a file holds a forbidden string: `runForbiddenLiteralScan({ root, defaults, literals, envNames, failure, ok })` is the whole command, and `scanForbiddenLiterals({ targets, needles })` returns the offending paths.
 
 ## Install, packaging and publication contracts (rightkit#690 and the install group)
 

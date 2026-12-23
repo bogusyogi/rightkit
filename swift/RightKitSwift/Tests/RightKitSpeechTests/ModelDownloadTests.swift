@@ -169,7 +169,7 @@ struct ModelGrantClientTests {
         #expect(!ModelGrantClient.isValidDeviceID("has space in it 0123456789"))
         #expect(!ModelGrantClient.isValidDeviceID(String(repeating: "a", count: 129)))
 
-        let suite = "rightkit.tests.\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "rightkit.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let first = ModelGrantClient.stableDeviceID(defaults: defaults)

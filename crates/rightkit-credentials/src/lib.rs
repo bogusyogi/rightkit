@@ -73,3 +73,6 @@ pub use store::{
     create_rotation_lock_dir, keyring_store, Config, Diagnostics, GuardMode, Store, WriteIntent,
     UNIVERSAL_GUARD_ENV,
 };
+
+#[cfg(test)]
+mod test_backend;

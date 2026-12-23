@@ -271,3 +271,108 @@ pub(super) fn process_image(
     );
     write_text_outputs(Path::new(&settings.output_dir), job, None, text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(n: usize, text: &str) -> String {
+        format!("[page {n}]\n{text}")
+    }
+
+    /// The product name the Pro notes print. Installs the test host on first use.
+    fn product() -> String {
+        crate::test_host::install_test_host();
+        rightkit_ingest_protocol::host::host().product.to_string()
+    }
+
+    #[test]
+    fn text_pages_join_with_blank_lines_and_no_notes() {
+        let out = assemble_pdf_text(vec![page(1, "one"), page(2, "two")], 2, 0, 0).unwrap();
+        assert_eq!(out, "[page 1]\none\n\n[page 2]\ntwo");
+    }
+
+    #[test]
+    fn all_ocr_failed_is_an_error_not_a_note_only_transcript() {
+        let err = assemble_pdf_text(Vec::new(), 4, 0, 4).unwrap_err();
+        assert_eq!(
+            err.error,
+            "no text extracted from pdf (4 page(s), 4 OCR failure(s))"
+        );
+    }
+
+    #[test]
+    fn skipped_and_failed_pages_with_no_text_is_a_failure_with_both_counts() {
+        let err = assemble_pdf_text(Vec::new(), 5, 2, 3).unwrap_err();
+        assert_eq!(
+            err.error,
+            "no text extracted from pdf (5 page(s), 3 OCR failure(s))"
+        );
+    }
+
+    #[test]
+    fn all_pages_skipped_on_free_reports_the_pro_requirement() {
+        let product = product();
+        let err = assemble_pdf_text(Vec::new(), 3, 3, 0).unwrap_err();
+        assert_eq!(
+            err.error,
+            format!("Scanned-PDF OCR needs {product} Pro. Text-layer PDFs work on Free.")
+        );
+    }
+
+    #[test]
+    fn skipped_pages_next_to_text_add_a_pro_note() {
+        let product = product();
+        let out = assemble_pdf_text(vec![page(1, "text")], 3, 2, 0).unwrap();
+        assert!(out.ends_with(&format!(
+            "[note] 2 scanned page(s) skipped — OCR needs {product} Pro."
+        )));
+        assert!(!out.contains("OCR failed"));
+    }
+
+    #[test]
+    fn ocr_failures_next_to_text_mark_the_output_partial() {
+        let out = assemble_pdf_text(vec![page(1, "text")], 4, 0, 1).unwrap();
+        assert!(out.ends_with("[note] OCR failed on 1 of 4 page(s); output is partial."));
+        assert!(!out.contains("skipped"));
+    }
+
+    #[test]
+    fn ocr_engine_is_loaded_once_and_reused() {
+        let mut slot: Option<u32> = None;
+        let mut loads = 0;
+        let first = load_once(
+            &mut slot,
+            || {
+                loads += 1;
+                Ok::<u32, String>(7)
+            },
+            |engine| *engine + 1,
+        );
+        let second = load_once(
+            &mut slot,
+            || {
+                loads += 1;
+                Ok::<u32, String>(7)
+            },
+            |engine| *engine + 2,
+        );
+        assert_eq!(first, Ok(8));
+        assert_eq!(second, Ok(9));
+        assert_eq!(loads, 1);
+    }
+
+    #[test]
+    fn failed_ocr_load_is_not_kept_and_is_retried() {
+        let mut slot: Option<u32> = None;
+        let failed = load_once(
+            &mut slot,
+            || Err::<u32, &str>("no OCR language pack"),
+            |e| *e,
+        );
+        assert_eq!(failed, Err("no OCR language pack"));
+        assert!(slot.is_none());
+        let retried = load_once(&mut slot, || Ok::<u32, &str>(3), |e| *e);
+        assert_eq!(retried, Ok(3));
+    }
+}

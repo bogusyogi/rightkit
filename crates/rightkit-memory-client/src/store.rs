@@ -142,3 +142,69 @@ impl MemoryStore {
         self.records.is_empty()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn new_memory(id: &str, content: &str) -> NewMemory {
+        NewMemory {
+            id: id.to_string(),
+            scope: "global".to_string(),
+            content: content.to_string(),
+            digest: format!("digest-{id}"),
+            subject_key: "subject".to_string(),
+            created_at: "2026-08-29T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn write_rejects_credential_without_persisting() {
+        let mut store = MemoryStore::new();
+        let result = store.write(new_memory("m2", concat!("api_key=sk", "-abcdef1234567890")));
+        assert_eq!(
+            result.unwrap_err(),
+            WriteRejection::Screened {
+                detail: RejectReason::Credential
+            }
+        );
+        assert!(store.is_empty());
+    }
+
+    #[test]
+    fn duplicate_id_rejected_without_clobbering() {
+        let mut store = MemoryStore::new();
+        store
+            .write(new_memory("m1", "Adrian prefers pnpm for this workspace."))
+            .unwrap();
+        let second = store.write(new_memory("m1", "A completely different durable fact."));
+        assert_eq!(second.unwrap_err(), WriteRejection::DuplicateId);
+        assert_eq!(store.get("m1").unwrap().access_count, 0);
+    }
+
+    #[test]
+    fn delete_removes_even_pinned_record() {
+        let mut store = MemoryStore::new();
+        store
+            .write(new_memory("m1", "Adrian prefers pnpm for this workspace."))
+            .unwrap();
+        assert!(store.set_pinned("m1", true));
+        assert!(store.delete("m1").is_some());
+        assert!(store.get("m1").is_none());
+    }
+
+    #[test]
+    fn list_filters_by_scope() {
+        let mut store = MemoryStore::new();
+        store
+            .write(new_memory("m1", "Adrian prefers pnpm for this workspace."))
+            .unwrap();
+        let mut other = new_memory("m2", "The desktop UI lives in apps/myapp-desktop.");
+        other.scope = "project".to_string();
+        store.write(other).unwrap();
+
+        assert_eq!(store.list(Some("global")).len(), 1);
+        assert_eq!(store.list(Some("project")).len(), 1);
+        assert_eq!(store.list(None).len(), 2);
+    }
+}

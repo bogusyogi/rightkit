@@ -395,3 +395,407 @@ fn compact_catalog_index(descriptors: &[CapabilityDescriptor]) -> String {
     }
     serialize_bounded(entries, catalog_dump_cap())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::{ModelToolInterface, ToolRegistry};
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use tempfile::tempdir;
+
+    fn ctx() -> ToolContext {
+        let dir = tempdir().unwrap();
+        ToolContext::new(
+            "s1",
+            dir.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    fn descriptors_of(tools: Vec<(String, String)>) -> Vec<CapabilityDescriptor> {
+        tools
+            .into_iter()
+            .map(|(name, description)| placeholder_descriptor(name, description))
+            .collect()
+    }
+
+    fn fixture_tools() -> Vec<(String, String)> {
+        [
+            ("view_image", "Inspect an image file."),
+            ("read_file", "Read file contents."),
+            ("write_file", "Write a file."),
+            ("shell", "Execute a command."),
+            ("search", "Find a pattern in files."),
+            ("git_diff", "Show source changes."),
+            ("web_search", "Find information online."),
+            ("ask_user", "Request clarification."),
+            ("repl", "Run code interactively."),
+            ("schedule_cron", "Schedule recurring work."),
+        ]
+        .into_iter()
+        .map(|(name, description)| (name.to_string(), description.to_string()))
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn substring_query_returns_only_matching_tools() {
+        let tool = ToolSearchTool::new(fixture_tools());
+        let result = tool.execute(json!({"query": "git"}), &ctx()).await;
+        assert!(!result.is_error);
+        let tools: Value = serde_json::from_str(&result.content).unwrap();
+        let names: Vec<&str> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert_eq!(names, vec!["git_diff"]);
+    }
+
+    #[tokio::test]
+    async fn finds_tools_by_name_or_description_keyword() {
+        let tool = ToolSearchTool::new(fixture_tools());
+        for query in ["schedule_cron", "recurring"] {
+            let result = tool.execute(json!({"query": query}), &ctx()).await;
+            assert!(!result.is_error);
+            let tools: Value = serde_json::from_str(&result.content).unwrap();
+            assert_eq!(tools[0]["name"], "schedule_cron", "query {query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_query_is_typed_error() {
+        let tool = ToolSearchTool::new(fixture_tools());
+        let result = tool.execute(json!({"query": 42}), &ctx()).await;
+        assert!(result.is_error);
+        assert!(result.content.starts_with("invalid_argument:"));
+        let long = "a".repeat(MAX_QUERY_BYTES + 1);
+        let result = tool.execute(json!({"query": long}), &ctx()).await;
+        assert!(result.is_error && result.content.starts_with("invalid_argument:"));
+    }
+
+    #[tokio::test]
+    async fn fallback_no_match_returns_empty_array() {
+        let tool = ToolSearchTool::new(fixture_tools());
+        let result = tool.execute(json!({"query": "zzznomatch"}), &ctx()).await;
+        assert!(!result.is_error);
+        let tools: Value = serde_json::from_str(&result.content).unwrap();
+        assert!(tools.as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn shortlist_adapts_to_score_separation() {
+        assert_eq!(adaptive_shortlist_len(&[0.9, 0.7, 0.7]), 3);
+        assert_eq!(
+            adaptive_shortlist_len(&[0.9, 0.85, 0.84, 0.82, 0.70, 0.69, 0.68, 0.67]),
+            SHORTLIST_MIN
+        );
+        assert_eq!(
+            adaptive_shortlist_len(&[0.9, 0.88, 0.86, 0.84, 0.83, 0.82, 0.80, 0.7]),
+            SHORTLIST_DEFAULT
+        );
+        assert_eq!(
+            adaptive_shortlist_len(&[0.9, 0.89, 0.88, 0.88, 0.87, 0.87, 0.87, 0.86]),
+            8
+        );
+    }
+
+    #[tokio::test]
+    async fn substring_fallback_is_bounded_by_shortlist_max() {
+        // 30 tools whose descriptions all contain the query word: the old
+        // fallback returned every one of them into the prompt.
+        let tools: Vec<(String, String)> = (0..30)
+            .map(|i| {
+                (
+                    format!("tool_{i:02}"),
+                    "Handles widget operations.".to_string(),
+                )
+            })
+            .collect();
+        let tool = ToolSearchTool::new(tools);
+        let result = tool.execute(json!({"query": "widget"}), &ctx()).await;
+        assert!(!result.is_error);
+        let tools: Value = serde_json::from_str(&result.content).unwrap();
+        assert!(tools.as_array().unwrap().len() <= SHORTLIST_MAX);
+    }
+
+    #[tokio::test]
+    async fn substring_fallback_order_is_deterministic() {
+        let tools: Vec<(String, String)> = (0..12)
+            .map(|i| {
+                (
+                    format!("tool_{i:02}"),
+                    "Handles widget operations.".to_string(),
+                )
+            })
+            .collect();
+        let tool = ToolSearchTool::new(tools);
+        let first = tool.execute(json!({"query": "widget"}), &ctx()).await;
+        let second = tool.execute(json!({"query": "widget"}), &ctx()).await;
+        assert_eq!(first.content, second.content);
+    }
+
+    #[tokio::test]
+    async fn no_query_returns_compact_categorized_index() {
+        let tool = ToolSearchTool::with_defaults();
+        let result = tool.execute(json!({}), &ctx()).await;
+        assert!(!result.is_error);
+        let entries: Value = serde_json::from_str(&result.content).unwrap();
+        let entries = entries.as_array().unwrap();
+        assert!(entries.len() >= 13);
+        // Every entry is categorized; descriptions never appear in the index.
+        for entry in entries {
+            assert!(entry["category"].is_string());
+            assert!(entry["name"].is_string());
+            assert!(entry.get("description").is_none());
+        }
+        // git_read and git_diff share the `git` category.
+        let git_names: Vec<&str> = entries
+            .iter()
+            .filter(|entry| entry["category"] == "git")
+            .filter_map(|entry| entry["name"].as_str())
+            .collect();
+        assert_eq!(git_names, vec!["git_diff", "git_read"]);
+    }
+
+    #[test]
+    fn no_query_index_stays_under_byte_cap_with_truncation_marker() {
+        let tools: Vec<(String, String)> = (0..500)
+            .map(|i| (format!("category_{i:04}_tool_name_{i:04}"), "d".to_string()))
+            .collect();
+        let serialized = compact_catalog_index(&descriptors_of(tools));
+        // The cap is a hard ceiling on the fully serialized output
+        // (marker included), not a soft one with slack for the marker.
+        assert!(serialized.len() <= CATALOG_DUMP_MAX_BYTES);
+        let entries: Value = serde_json::from_str(&serialized).unwrap();
+        let entries = entries.as_array().unwrap();
+        let marker = entries.last().expect("truncation marker");
+        assert_eq!(marker["truncated"], true);
+        assert!(marker["omitted"].as_u64().unwrap() > 0);
+        // Marker must state original size and cap.
+        assert!(marker["original_bytes"].as_u64().unwrap() > CATALOG_DUMP_MAX_BYTES as u64);
+        assert_eq!(
+            marker["cap_bytes"].as_u64().unwrap(),
+            CATALOG_DUMP_MAX_BYTES as u64
+        );
+        assert!(serialized.is_char_boundary(serialized.len()));
+    }
+
+    // Exact ceiling: serialized length equals the cap exactly, no marker.
+    #[test]
+    fn exact_ceiling_has_no_marker_and_equals_cap() {
+        // Brute-force single entry pad to hit exactly cap: each 'a' adds one byte.
+        let mut found = None;
+        for pad in 0..5000 {
+            let e = vec![json!({"name": "x", "description": "a".repeat(pad)})];
+            let cur = serde_json::to_string(&e).unwrap();
+            if cur.len() == CATALOG_DUMP_MAX_BYTES {
+                found = Some((e, cur));
+                break;
+            }
+        }
+        let (entries, candidate) = found.expect("must find exact-ceiling payload");
+        assert_eq!(candidate.len(), CATALOG_DUMP_MAX_BYTES);
+        let out = serialize_bounded(entries, CATALOG_DUMP_MAX_BYTES);
+        assert_eq!(out.len(), CATALOG_DUMP_MAX_BYTES);
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        let arr = parsed.as_array().unwrap();
+        // No truncation marker when exactly at cap.
+        assert!(arr.iter().all(|v| v.get("truncated").is_none()));
+    }
+
+    // One byte over: original is cap+1, final is <= cap with marker.
+    #[test]
+    fn one_byte_over_truncates_with_marker_stating_original_and_cap() {
+        // Find single entry that serializes to exactly cap+1.
+        let mut found = None;
+        for pad in 0..5000 {
+            let e = vec![json!({"name": "x", "description": "a".repeat(pad)})];
+            let cur = serde_json::to_string(&e).unwrap();
+            if cur.len() == CATALOG_DUMP_MAX_BYTES + 1 {
+                found = Some(e);
+                break;
+            }
+        }
+        let entries = found.expect("must find cap+1 payload");
+        let original = serde_json::to_string(&entries).unwrap();
+        assert_eq!(original.len(), CATALOG_DUMP_MAX_BYTES + 1);
+        let out = serialize_bounded(entries, CATALOG_DUMP_MAX_BYTES);
+        assert!(out.len() <= CATALOG_DUMP_MAX_BYTES);
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        let arr = parsed.as_array().unwrap();
+        let marker = arr.last().unwrap();
+        assert_eq!(marker["truncated"], true);
+        assert_eq!(
+            marker["original_bytes"].as_u64().unwrap(),
+            (CATALOG_DUMP_MAX_BYTES + 1) as u64
+        );
+        assert_eq!(
+            marker["cap_bytes"].as_u64().unwrap(),
+            CATALOG_DUMP_MAX_BYTES as u64
+        );
+        assert!(marker["omitted"].as_u64().unwrap() >= 1);
+    }
+
+    // Multibyte UTF-8: truncation never splits a code point.
+    #[test]
+    fn multibyte_utf8_truncation_is_utf8_safe_and_within_cap() {
+        // Use 4-byte emoji (🔬) and 2-byte é to ensure byte vs char len diverge.
+        let emoji = "🔬"; // 4 bytes
+        let tools: Vec<(String, String)> = (0..200)
+            .map(|i| {
+                (
+                    format!("cat_{i:03}_tool"),
+                    format!("desc {emoji} café {emoji} {i}"),
+                )
+            })
+            .collect();
+        let out = compact_catalog_index(&descriptors_of(tools));
+        assert!(out.len() <= CATALOG_DUMP_MAX_BYTES);
+        // Valid UTF-8 and valid JSON
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert!(parsed.is_array());
+        assert!(out.is_char_boundary(out.len()));
+        // If truncated, marker still present and UTF-8 intact
+        let arr = parsed.as_array().unwrap();
+        if arr.iter().any(|v| v.get("truncated").is_some()) {
+            let marker = arr.last().unwrap();
+            assert_eq!(marker["truncated"], true);
+        }
+        // Direct serialize_bounded with emoji payloads
+        let entries: Vec<Value> = (0..30)
+            .map(|i| json!({"name": format!("tool_{i}"), "description": emoji.repeat(50)}))
+            .collect();
+        let out2 = serialize_bounded(entries, CATALOG_DUMP_MAX_BYTES);
+        assert!(out2.len() <= CATALOG_DUMP_MAX_BYTES);
+        assert!(out2.is_char_boundary(out2.len()));
+        serde_json::from_str::<Value>(&out2).expect("valid JSON after emoji truncation");
+    }
+
+    #[tokio::test]
+    async fn queried_path_respects_byte_cap() {
+        // 30 tools with large descriptions, all matching "widget".
+        let tools: Vec<(String, String)> = (0..30)
+            .map(|i| (format!("widget_tool_{i:02}"), "🔬 ".repeat(200) + "widget"))
+            .collect();
+        let tool = ToolSearchTool::new(tools);
+        let result = tool.execute(json!({"query": "widget"}), &ctx()).await;
+        assert!(!result.is_error);
+        assert!(result.content.len() <= QUERY_RESULT_MAX_BYTES);
+        // Valid JSON array
+        let parsed: Value = serde_json::from_str(&result.content).unwrap();
+        let arr = parsed.as_array().unwrap();
+        // Bounded by shortlist max or by byte cap truncation
+        assert!(arr.len() <= SHORTLIST_MAX || arr.iter().any(|v| v.get("truncated").is_some()));
+        if arr.iter().any(|v| v.get("truncated").is_some()) {
+            let marker = arr.last().unwrap();
+            assert_eq!(marker["truncated"], true);
+            assert!(marker["original_bytes"].as_u64().unwrap() > CATALOG_DUMP_MAX_BYTES as u64);
+            assert_eq!(
+                marker["cap_bytes"].as_u64().unwrap(),
+                CATALOG_DUMP_MAX_BYTES as u64
+            );
+        }
+    }
+
+    // Deterministic ordering for both paths.
+    #[tokio::test]
+    async fn deterministic_ordering_both_paths() {
+        // Queried path: same query yields identical content across calls.
+        let tools: Vec<(String, String)> = (0..15)
+            .map(|i| (format!("tool_{i:02}"), "widget ops".to_string()))
+            .collect();
+        let tool = ToolSearchTool::new(tools.clone());
+        let first = tool.execute(json!({"query": "widget"}), &ctx()).await;
+        let second = tool.execute(json!({"query": "widget"}), &ctx()).await;
+        assert_eq!(first.content, second.content);
+        // Catalog path: same tool set in shuffled input order yields same output.
+        let mut shuffled = tools.clone();
+        shuffled.reverse();
+        let out_original = compact_catalog_index(&descriptors_of(tools));
+        let out_shuffled = compact_catalog_index(&descriptors_of(shuffled));
+        assert_eq!(out_original, out_shuffled);
+        // Catalog is sorted by category then name.
+        let parsed: Value = serde_json::from_str(&out_original).unwrap();
+        let arr = parsed.as_array().unwrap();
+        let names: Vec<String> = arr
+            .iter()
+            .filter(|v| v.get("truncated").is_none())
+            .filter_map(|v| v["name"].as_str().map(|s| s.to_string()))
+            .collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted);
+    }
+
+    #[tokio::test]
+    async fn registry_built_query_result_carries_capability_descriptor() {
+        let registry =
+            ToolRegistry::build_default().with_model_interface(ModelToolInterface::FixedV1);
+        let tool = registry.get("tool_search").expect("tool_search registered");
+        let result = tool.execute(json!({"query": "read_file"}), &ctx()).await;
+        assert!(!result.is_error, "query failed: {}", result.content);
+        assert!(result.content.len() <= QUERY_RESULT_MAX_BYTES);
+        let entries: Value = serde_json::from_str(&result.content).unwrap();
+        let entry = entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == "read_file")
+            .expect("read_file in results");
+
+        let descriptor = registry.capability_descriptor("read_file").unwrap();
+        assert_eq!(entry["capability"], descriptor.id);
+        assert_eq!(entry["capability"], "tool:read_file");
+        assert_eq!(entry["schema_digest"], descriptor.schema_digest);
+        assert_eq!(entry["input_schema"], descriptor.input_schema);
+        assert_eq!(entry["read_only"], true);
+        assert_eq!(entry["availability"], "available");
+        assert!(entry["description"].is_string());
+    }
+
+    #[tokio::test]
+    async fn oversized_description_keeps_tool_discoverable() {
+        let tool = ToolSearchTool::new(vec![(
+            "run_program".into(),
+            "generated API: 🔬 ".repeat(1000),
+        )]);
+        let result = tool.execute(json!({"query": "run_program"}), &ctx()).await;
+        assert!(!result.is_error);
+        assert!(result.content.len() <= CATALOG_DUMP_MAX_BYTES);
+        let entries: Value = serde_json::from_str(&result.content).unwrap();
+        assert_eq!(entries[0]["name"], "run_program");
+        assert!(entries[0]["description"]
+            .as_str()
+            .unwrap()
+            .contains("description truncated"));
+    }
+
+    #[tokio::test]
+    async fn tool_search_default_registry_keeps_legacy_queried_shape() {
+        let registry = ToolRegistry::build_default();
+        let tool = registry.get("tool_search").expect("tool_search registered");
+        let result = tool.execute(json!({"query": "read_file"}), &ctx()).await;
+        assert!(!result.is_error, "query failed: {}", result.content);
+        assert!(result.content.len() <= CATALOG_DUMP_MAX_BYTES);
+        let entries: Value = serde_json::from_str(&result.content).unwrap();
+        for entry in entries.as_array().unwrap() {
+            if entry["name"].is_string() {
+                let mut keys: Vec<&str> = entry
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                keys.sort_unstable();
+                assert_eq!(keys, ["description", "name"]);
+            }
+        }
+        assert!(entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "read_file"));
+    }
+}

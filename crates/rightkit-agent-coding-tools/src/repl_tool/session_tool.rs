@@ -178,3 +178,109 @@ impl Tool for ReplTool {
         }
     }
 }
+
+#[cfg(test)]
+mod repl_session_tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+
+    #[tokio::test]
+    async fn repl_start_rejects_nonlocal_execution_backend_before_host_spawn() {
+        let tool = ReplTool::new();
+        let workspace = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            workspace.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+        .with_execution_backend("missing-backend");
+
+        let result = tool
+            .execute(json!({"operation": "start", "language": "python"}), &ctx)
+            .await;
+
+        assert!(result.is_error);
+        assert!(
+            result
+                .content
+                .contains("repl executionBackend 'missing-backend'"),
+            "{}",
+            result.content
+        );
+        assert!(
+            tool.sessions.lock().await.is_empty(),
+            "non-local REPL backend must not create a host process session"
+        );
+    }
+
+    #[tokio::test]
+    async fn repl_start_rejects_restricted_network_profile_before_host_spawn() {
+        let tool = ReplTool::new();
+        let workspace = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            workspace.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+        .with_execution_backend("local")
+        .with_execution_network_profile("egress-restricted");
+
+        let result = tool
+            .execute(json!({"operation": "start", "language": "python"}), &ctx)
+            .await;
+
+        assert!(result.is_error);
+        assert!(
+            result
+                .content
+                .contains("repl networkProfile 'egress-restricted'"),
+            "{}",
+            result.content
+        );
+        assert!(
+            tool.sessions.lock().await.is_empty(),
+            "restricted network REPL must not create a host process session"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_unsupported_language() {
+        let tool = ReplTool::new();
+        let workspace = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            workspace.path(),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        );
+
+        let result = tool
+            .execute(json!({"operation": "start", "language": "rust"}), &ctx)
+            .await;
+
+        assert!(result.is_error);
+    }
+
+    #[tokio::test]
+    async fn test_eval_nonexistent_session() {
+        let tool = ReplTool::new();
+        let workspace = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            workspace.path(),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        );
+
+        let result = tool
+            .execute(
+                json!({"operation": "eval", "session_id": "nonexistent", "code": "print('hi')"}),
+                &ctx,
+            )
+            .await;
+
+        assert!(result.is_error);
+    }
+}

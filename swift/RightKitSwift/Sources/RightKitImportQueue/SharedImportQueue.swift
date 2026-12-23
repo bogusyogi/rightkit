@@ -3,7 +3,7 @@ import RightKitStore
 
 /// Durable, lock-protected, file-per-item queue between a share extension (writer) and its app
 /// (reader). Items survive extension and app death until `acknowledge` removes them.
-public struct SharedImportQueue: @unchecked Sendable {
+public struct SharedImportQueue: Sendable {
     public enum QueueError: LocalizedError, Equatable {
         case lockUnavailable
         case storageUnavailable

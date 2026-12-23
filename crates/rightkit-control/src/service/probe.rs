@@ -143,3 +143,15 @@ pub fn await_first_paint<R: Runtime>(win: &WebviewWindow<R>) -> Result<(), Box<S
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SECRET_SELECTORS;
+
+    #[test]
+    fn secret_selectors_cover_credentials() {
+        for s in ["input[type=password]", "one-time-code", "data-rk-secret"] {
+            assert!(SECRET_SELECTORS.contains(s), "{s}");
+        }
+    }
+}

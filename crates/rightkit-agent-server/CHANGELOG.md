@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Security: a `workspaceRoot` on another computer that is not a registered workspace is refused by its text, before the first look that would contact that computer (workspace files, delivery, environments, MCP servers, triggers, drivers, benchmarks, chat import, specs, permission rules, caller workspace). An image a prompt names on another computer is attached only from below the workspace (bogusyogi/coderight#567).
 - **Security, breaking:** `PUT /lsp` approves a server only when its entry says `approved: true`; saving the list approves nothing. `allowDiscovered` allows language servers found on `PATH` in the workspace; without it none starts. `servers` is optional and absent leaves `lsp.json` alone; an `lsp.json` that cannot be read answers 409. `GET /lsp` has `discoveredAllowed` and `configError`, and the sources `approval-needed` and `not-allowed`.
 - **Security:** saving, creating, renaming and trashing a workspace file refuse a rooted path as text, as reading already did. A save, or a path with a leading space, could make Windows contact the server it named before the workspace check. A save by absolute path is refused now; paths are relative to `workspaceRoot`.
 - Fixed: a command hook that runs past its timeout, or whose turn is stopped, is stopped with its whole process tree again. After hooks moved to the engine's chain it kept running.
@@ -57,6 +58,7 @@
 - Requires `rightkit-llm` 0.9.0.
 - Requires `rightkit-memory-client` 0.3.0.
 - Requires `rightkit-scheduler` 0.4.0.
+- Fixed: where git's data lies outside the workspace (a subfolder of a repository, a linked worktree), a sub-agent's `cleanup` worktree is refused with the reason before git starts. A sub-agent that runs beside others and did not ask for a worktree shares the workspace when none can be made, instead of failing, and the result's `sharedWorkspace` tells the parent why. Sub-agent worktrees are made one at a time: two `git worktree add` at once could fail.
 
 ## 0.3.20
 

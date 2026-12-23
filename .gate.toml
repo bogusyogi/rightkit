@@ -109,6 +109,12 @@ cmd = "node --test packages/release/gate-admission-stored.test.mjs packages/rele
 reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
 [[check]]
+id = "ownership-approval-contracts"
+kind = "node"
+cmd = "node --test ownership-approval/adapters/package-manifest.test.mjs ownership-approval/adapters/runtime-environment.test.mjs ownership-approval/adapters/receipt.test.mjs ownership-approval/adapters/public-check-producer.test.mjs ownership-approval/adapters/windows-acl.test.mjs ownership-approval/install-trust.test.mjs ownership-approval/prepare-enrollment.test.mjs"
+reads = ["ownership-approval", "packages/release"]
+
+[[check]]
 id = "mesh-ffi-header"
 kind = "node"
 cmd = "node scripts/mesh-ffi-header.mjs"
@@ -134,7 +140,7 @@ extra_build = [
 features = "desktop-context"
 
 [workspace.rightkit-credentials]
-features = "os-auth,protected-key"
+features = "os-auth,protected-key,db-adapter"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 [workspace.rightkit-password-vault]
@@ -154,7 +160,11 @@ features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
 [workspace.rightkit-mcp]
-features = "agent_mcp,advanced-http"
+features = "agent_mcp,advanced-http,agent_mcp-host-env"
+# The keyring set replaces the loader the trust-gate tests use, so its sign-in tests run by themselves.
+# A test step compiles nothing: each extra test has its own compile step (extra_b), here and below.
+extra_b = ["cargo test -p rightkit-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib agent_mcp::oauth::"]
 
 [workspace.rightkit-agent-coding-tools]
 features = "host"
@@ -163,7 +173,7 @@ features = "host"
 features = "grants-sqlite"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_build = [
-  "cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli",
+  "cargo test -p rightkit-agent-tools --locked --release --features demo --lib --test demo_cli",
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
 
@@ -212,8 +222,33 @@ features = "files"
 [workspace.rightkit-document-workspace]
 features = "docs-backend,remote-images"
 
+[workspace.rightkit-github]
+features = "observer"
+
 [workspace.rightkit-license]
 features = "update-auth,engine-gate"
+
+[workspace.rightkit-playback]
+features = "tauri"
+
+[workspace.rightkit-review]
+features = "code,minimize,render-qa"
+[workspace.rightkit-workflow]
+features = "sequence,control_plane"
+[workspace.rightkit-logs]
+features = "tracing"
+# Only these tests: with the feature on, the service tests would announce themselves on the real network.
+[workspace.rightkit-send]
+extra_b = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib --no-run" }]
+extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib bonjour::" }]
+# The application picks the SQLite library; Windows has none of its own to link.
+[workspace.rightkit-bench]
+extra_b = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib --no-run" }]
+extra_tests = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib sqlite::" }]
+
+[workspace.rightkit-video-project]
+features = "channel-recipe"
+
 [workspace.rightkit-ocr]
 features = "page"
 
@@ -224,16 +259,34 @@ features = "provision"
 features = "motion"
 
 [workspace.rightkit-pdf]
-features = "host"
+features = "extract,forms,host,optimize,raster,redact"
 
 [workspace.rightkit-vault-engine]
 features = "assembly"
+
+[workspace.rightkit-app-settings]
+features = "sql"
+
+[workspace.rightkit-asr]
+features = "cohere,onnx-tdt"
+
+[workspace.rightkit-browser]
+features = "host-env,cookie-export,install"
+
+[workspace.rightkit-child-process]
+features = "tokio"
+
+[workspace.rightkit-crash]
+features = "diagnostics,window-errors"
+
+[workspace.rightkit-sandbox]
+features = "execution"
 
 [workspace.rightkit-daemon]
 features = "engine-cli,remote-loopback"
 
 [workspace.rightkit-fs]
-features = "fs,app-dirs"
+features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"
 
 [workspace.rightkit-audio]
 features = "playback"
@@ -245,17 +298,23 @@ features = "agent_hooks-host-env"
 features = "commands"
 
 [workspace.rightkit-job-queue]
-features = "serve,input-file"
+features = "contract,crash,doctor,ffi,input-file,serve,service,store,supervisor"
 
 [workspace.rightkit-llm]
-features = "agent_providers"
+features = "agent_providers,agent_providers-host-env,agent_router-os-keyring,cli"
 
 [workspace.rightkit-models]
 features = "rightapps"
+# Apart from the rest: with this development feature on, the tests of the release behaviour are left out.
+extra_b = ["cargo test -p rightkit-models --locked --release --features dev-worker-override,rightapps --test dev_worker_override --no-run"]
+extra_tests = ["cargo test -p rightkit-models --locked --release --features dev-worker-override,rightapps --test dev_worker_override"]
 
 # Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
 [workspace.rightkit-db]
-features = "cipher,encrypted-lifecycle,sqlcipher-libtomcrypt"
+features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
+# A build without a cipher must refuse a key.
+extra_b = ["cargo test -p rightkit-db --locked --release --features bundled --test contract --no-run"]
+extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled --test contract"]
 
 [workspace.rightkit-device]
 features = "credentials"
@@ -283,7 +342,7 @@ features = "store"
 features = "tauri,tray"
 
 [workspace.rightkit-fsindex]
-features = "supervisor"
+features = "content,supervisor"
 
 [workspace.rightkit-mesh]
 features = "circle-keys,devicelink"
@@ -298,7 +357,7 @@ features = "project-budgets"
 features = "cli-run,tool-broker"
 
 [workspace.rightkit-tauri-shell]
-features = "background-update,companion,crash,daemon-host,host-services,image-pixels,logs,quick-fill,resident-attach,update,license,menubar-helper"
+features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,qa-probes,quick-fill,resident-attach,update,update-license,workspace-tools"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
@@ -525,7 +584,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-config.tgz\"", outputs = ["rightkit-config.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-config.tgz\"", outputs = ["rightkit-config.tgz"] },
@@ -537,7 +596,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-doc-render.tgz\"", outputs = ["rightkit-doc-render.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-doc-render.tgz\"", outputs = ["rightkit-doc-render.tgz"] },
@@ -560,7 +619,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
@@ -572,7 +631,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-license.tgz\"", outputs = ["rightkit-license.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-license.tgz\"", outputs = ["rightkit-license.tgz"] },
@@ -596,7 +655,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-logs.tgz\"", outputs = ["rightkit-logs.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-logs.tgz\"", outputs = ["rightkit-logs.tgz"] },
@@ -608,7 +667,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-pdf-ui.tgz\"", outputs = ["rightkit-pdf-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-pdf-ui.tgz\"", outputs = ["rightkit-pdf-ui.tgz"] },
@@ -617,7 +676,7 @@ package = [
 [workspace.platform-ui]
 dir = "packages/platform-ui"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/release/qa-control-scan.mjs", "packages/release/background-process.mjs", "packages/release/release-switch-registry.json"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck", "pnpm run test"]
@@ -656,11 +715,18 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-theme.tgz\"", outputs = ["rightkit-theme.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-theme.tgz\"", outputs = ["rightkit-theme.tgz"] },
 ]
+
+[workspace.media-gen-ui]
+dir = "packages/media-gen-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+tests = ["node --import tsx --test \"src/tests/*.test.mjs\""]
 
 [workspace.waitlist-worker]
 dir = "packages/waitlist-worker"
@@ -668,7 +734,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-waitlist-worker.tgz\"", outputs = ["rightkit-waitlist-worker.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-waitlist-worker.tgz\"", outputs = ["rightkit-waitlist-worker.tgz"] },
@@ -684,7 +750,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/docx-editor^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-docx-editor.tgz\"", outputs = ["rightkit-docx-editor.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-docx-editor.tgz\"", outputs = ["rightkit-docx-editor.tgz"] },
@@ -721,14 +787,14 @@ package = [
 [workspace.react-shell]
 dir = "packages/react-shell"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/qa-chrome"]
 setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
   # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
   { cmd = "pnpm --filter \"@rightkit/react-shell^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "pnpm run test:e2e"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-react-shell.tgz\"", outputs = ["rightkit-react-shell.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-react-shell.tgz\"", outputs = ["rightkit-react-shell.tgz"] },
@@ -764,6 +830,22 @@ tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-library-ui.tgz\"", outputs = ["rightkit-library-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-library-ui.tgz\"", outputs = ["rightkit-library-ui.tgz"] },
+]
+
+[workspace.legal-ui]
+dir = "packages/legal-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/legal-ui^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["node --test test/*.test.mjs"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },
 ]
 
 [workspace.onboarding]
@@ -808,7 +890,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/document-workspace^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-document-workspace.tgz\"", outputs = ["rightkit-document-workspace.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-document-workspace.tgz\"", outputs = ["rightkit-document-workspace.tgz"] },
@@ -840,7 +922,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/workspace-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-workspace-ui.tgz\"", outputs = ["rightkit-workspace-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-workspace-ui.tgz\"", outputs = ["rightkit-workspace-ui.tgz"] },
@@ -856,7 +938,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/mail-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-mail-ui.tgz\"", outputs = ["rightkit-mail-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-mail-ui.tgz\"", outputs = ["rightkit-mail-ui.tgz"] },
@@ -913,3 +995,92 @@ package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
 ]
+
+[workspace.document-core]
+dir = "packages/document-core"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/document-core^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-document-core.tgz\"", outputs = ["rightkit-document-core.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-document-core.tgz\"", outputs = ["rightkit-document-core.tgz"] },
+]
+
+[workspace.html-editor]
+dir = "packages/html-editor"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/html-editor^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-html-editor.tgz\"", outputs = ["rightkit-html-editor.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-html-editor.tgz\"", outputs = ["rightkit-html-editor.tgz"] },
+]
+
+[workspace.markdown-editor]
+dir = "packages/markdown-editor"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/markdown-editor^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-markdown-editor.tgz\"", outputs = ["rightkit-markdown-editor.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-markdown-editor.tgz\"", outputs = ["rightkit-markdown-editor.tgz"] },
+]
+
+[workspace.media-ui]
+dir = "packages/media-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/media-ui^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-media-ui.tgz\"", outputs = ["rightkit-media-ui.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-media-ui.tgz\"", outputs = ["rightkit-media-ui.tgz"] },
+]
+
+[workspace.rightkit-motion]
+features = "assemble,browser-source,encode,engine-commands,server"
+
+[workspace.rightkit-http]
+features = "async,gzip,untrusted"
+
+[workspace.rightkit-oauth]
+features = "gateway-async,google,server"
+
+[workspace.rightkit-ffmpeg]
+features = "agent_media"
+
+# Their tests sit in source files behind these features.
+[workspace.rightkit-autoedit]
+features = "engine-commands"
+
+[workspace.rightkit-compose]
+features = "native,still-finish"
+
+[workspace.rightkit-search]
+features = "filename-index"
+
+[workspace.rightkit-typeset]
+features = "latex,embedded-fonts"

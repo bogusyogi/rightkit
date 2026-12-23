@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { approveRecipeTemplateDraft, assetUrl, engineCommand, errorMessage, submitGeneration, type GenerateRequest, type RecipeApproveResult } from '../lib/api.js';
+import { approveRecipeTemplateDraft, assetUrl, engineCommand, errorDetails, errorMessage, submitGeneration, type GenerateRequest, type RecipeApproveResult } from '../lib/api.js';
 import { Card, Badge, Button, Checkbox, EmptyState, Input, Notice, Select } from '@rightkit/react-shell/react';
 import { Kv, usd } from '../components/ui.js';
-import { useFalUploadConfirm } from '../components/FalUploadConfirm.js';
+import { needsFalUploadConfirmation, useFalUploadConfirm } from '../components/FalUploadConfirm.js';
 import type { ViewId } from '../lib/nav.js';
 import {
   alternatives,
@@ -15,7 +15,6 @@ import {
   mediaTypeOf,
   preflightInput,
   routeLabel,
-  runRequest,
   slotProblems,
   uploadPaths,
   usableRoutes,
@@ -169,9 +168,18 @@ function SwapScreen({ template, onBack, onNavigate }: { template: SwapTemplate; 
 
   const run = () => {
     if (!approved) return;
-    const request = runRequest(approved.generate as unknown as Record<string, unknown>, pre, consent) as unknown as GenerateRequest;
+    const request: GenerateRequest = { ...(approved.generate as unknown as GenerateRequest), request_id: crypto.randomUUID() };
     void guard(async () => {
-      await submitGeneration({ ...request, request_id: crypto.randomUUID() });
+      try {
+        await submitGeneration(request);
+      } catch (e) {
+        // The box covers exactly the files it listed; anything else the engine wants to send is refused.
+        const listed = uploadPaths(pre);
+        const asked = errorDetails(e)?.paths;
+        const agreed = consent && Array.isArray(asked) && asked.every((p) => listed.includes(p as string));
+        if (!needsFalUploadConfirmation(e) || !agreed) throw e;
+        await submitGeneration(request, e);
+      }
       setSubmitted(true);
     });
   };

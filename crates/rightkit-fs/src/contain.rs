@@ -891,3 +891,480 @@ fn open_strict(
         "a confined open is not available on this platform",
     )))
 }
+
+#[cfg(test)]
+mod contain_tests {
+    use super::*;
+    use std::fs;
+
+    fn tree() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("root/sub")).unwrap();
+        fs::write(dir.path().join("root/sub/a.txt"), b"a").unwrap();
+        fs::create_dir_all(dir.path().join("outside")).unwrap();
+        fs::write(dir.path().join("outside/secret.txt"), b"s").unwrap();
+        dir
+    }
+
+    #[test]
+    fn existing_file_resolves_inside() {
+        let t = tree();
+        let root = t.path().join("root");
+        let got = contain(&root, "sub/a.txt").unwrap();
+        assert_eq!(got, canonicalize_plain(root.join("sub/a.txt")).unwrap());
+        assert_eq!(contain(&root, "./sub/./a.txt").unwrap(), got);
+    }
+
+    #[test]
+    fn invalid_relative_forms_are_refused() {
+        let t = tree();
+        let root = t.path().join("root");
+        for rel in [
+            "",
+            ".",
+            "../outside/secret.txt",
+            "sub/../../outside",
+            "sub/..",
+            "/etc/passwd",
+            "a\0b",
+            "sub/a.txt\0",
+        ] {
+            assert!(
+                matches!(contain(&root, rel), Err(ContainError::InvalidRelative)),
+                "{rel:?}"
+            );
+            assert!(
+                matches!(
+                    contain_lenient(&root, rel),
+                    Err(ContainError::InvalidRelative)
+                ),
+                "{rel:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_absolute_rel_path_pointing_inside_the_root_is_still_refused() {
+        let t = tree();
+        let root = t.path().join("root");
+        let inside = root.join("sub/a.txt");
+        assert!(matches!(
+            contain(&root, &inside),
+            Err(ContainError::InvalidRelative)
+        ));
+    }
+
+    #[test]
+    fn missing_leaf_is_io_for_strict_and_ok_for_lenient() {
+        let t = tree();
+        let root = t.path().join("root");
+        assert!(matches!(
+            contain(&root, "sub/new.txt"),
+            Err(ContainError::Io(_))
+        ));
+        let got = contain_lenient(&root, "sub/new/deeper/new.txt").unwrap();
+        let base = canonicalize_plain(root.join("sub")).unwrap();
+        assert_eq!(got, base.join("new").join("deeper").join("new.txt"));
+        assert_eq!(
+            contain_lenient(&root, "sub/a.txt").unwrap(),
+            contain(&root, "sub/a.txt").unwrap()
+        );
+    }
+
+    #[test]
+    fn missing_root_is_io() {
+        let t = tree();
+        assert!(matches!(
+            contain(&t.path().join("nope"), "a"),
+            Err(ContainError::Io(_))
+        ));
+        assert!(matches!(
+            contain_lenient(&t.path().join("nope"), "a"),
+            Err(ContainError::Io(_))
+        ));
+    }
+
+    #[test]
+    fn file_in_the_middle_is_an_error() {
+        let t = tree();
+        let root = t.path().join("root");
+        assert!(contain_lenient(&root, "sub/a.txt/x").is_err());
+    }
+
+    #[test]
+    fn windows_name_rules_apply_only_where_windows_applies_them() {
+        let t = tree();
+        let root = t.path().join("root");
+        for rel in [
+            "CON",
+            "sub/nul.txt",
+            "sub/COM1",
+            "a:stream",
+            "trail.",
+            "sp ",
+            "a*b",
+            "q?",
+        ] {
+            let strict = contain_lenient(&root, rel);
+            if cfg!(windows) {
+                assert!(
+                    matches!(strict, Err(ContainError::InvalidRelative)),
+                    "{rel:?}: {strict:?}"
+                );
+            } else if !rel.contains('/') && !rel.contains('\\') {
+                // Legal file names elsewhere: resolved below the root.
+                assert!(strict.is_ok(), "{rel:?}: {strict:?}");
+            }
+        }
+        // The pure predicate is the same everywhere.
+        for rel in ["CON", "nul.txt", "COM1", "a:stream", "trail.", "sp ", "a*b"] {
+            assert!(crate::names::is_unsafe_windows_component(rel), "{rel:?}");
+        }
+    }
+
+    #[test]
+    fn a_not_yet_existing_name_that_windows_cannot_use_is_refused_by_is_within() {
+        let t = tree();
+        let root = t.path().join("root");
+        let device = root.join("sub").join("NUL");
+        assert_eq!(is_within(&root, &device), !cfg!(windows));
+        let stream = root.join("sub").join("a.txt:stream");
+        assert_eq!(is_within(&root, &stream), !cfg!(windows));
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use super::*;
+        use std::os::unix::fs::symlink;
+
+        #[test]
+        fn symlink_out_is_an_escape() {
+            let t = tree();
+            let root = t.path().join("root");
+            symlink(t.path().join("outside"), root.join("link")).unwrap();
+            assert!(matches!(
+                contain(&root, "link/secret.txt"),
+                Err(ContainError::Escapes)
+            ));
+            assert!(matches!(contain(&root, "link"), Err(ContainError::Escapes)));
+            // A new file below an escaping link is the classic write-through attack.
+            assert!(matches!(
+                contain_lenient(&root, "link/new.txt"),
+                Err(ContainError::Escapes)
+            ));
+        }
+
+        #[test]
+        fn symlink_within_root_is_followed() {
+            let t = tree();
+            let root = t.path().join("root");
+            symlink(root.join("sub"), root.join("alias")).unwrap();
+            let got = contain(&root, "alias/a.txt").unwrap();
+            assert_eq!(got, canonicalize_plain(root.join("sub/a.txt")).unwrap());
+        }
+
+        #[test]
+        fn dangling_symlink_is_refused_even_when_lenient() {
+            let t = tree();
+            let root = t.path().join("root");
+            // Points outside to a file that does not exist yet; creating it would write outside.
+            symlink(t.path().join("outside/not-yet.txt"), root.join("dangling")).unwrap();
+            assert!(matches!(
+                contain_lenient(&root, "dangling"),
+                Err(ContainError::Io(_))
+            ));
+            assert!(matches!(
+                contain_lenient(&root, "dangling/x"),
+                Err(ContainError::Io(_))
+            ));
+            assert!(contain(&root, "dangling").is_err());
+        }
+
+        #[test]
+        fn symlink_loop_is_refused() {
+            let t = tree();
+            let root = t.path().join("root");
+            symlink(root.join("b"), root.join("a")).unwrap();
+            symlink(root.join("a"), root.join("b")).unwrap();
+            assert!(contain_lenient(&root, "a/x").is_err());
+            assert!(contain(&root, "a").is_err());
+        }
+
+        #[test]
+        fn symlinked_root_is_resolved() {
+            let t = tree();
+            let alias = t.path().join("rootlink");
+            symlink(t.path().join("root"), &alias).unwrap();
+            let got = contain(&alias, "sub/a.txt").unwrap();
+            assert_eq!(
+                got,
+                canonicalize_plain(t.path().join("root/sub/a.txt")).unwrap()
+            );
+        }
+
+        #[test]
+        fn sibling_sharing_a_name_prefix_is_not_inside() {
+            // `root` vs `root-evil`: whole components are compared, not bytes.
+            let t = tree();
+            let root = t.path().join("root");
+            fs::create_dir(t.path().join("root-evil")).unwrap();
+            symlink(t.path().join("root-evil"), root.join("l")).unwrap();
+            assert!(matches!(
+                contain_lenient(&root, "l/x"),
+                Err(ContainError::Escapes)
+            ));
+        }
+    }
+
+    #[test]
+    fn contain_error_converts_to_io_error_kinds() {
+        let kind = |e: ContainError| io::Error::from(e).kind();
+        assert_eq!(
+            kind(ContainError::InvalidRelative),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(kind(ContainError::Escapes), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            kind(ContainError::HardLinked),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            kind(ContainError::Io(io::Error::from(io::ErrorKind::NotFound))),
+            io::ErrorKind::NotFound
+        );
+    }
+}
+
+#[cfg(test)]
+mod within_tests {
+    use super::*;
+    use std::fs;
+
+    fn root() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("store");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        (tmp, root)
+    }
+
+    #[test]
+    fn same_path_and_children_are_within() {
+        let (_t, root) = root();
+        assert!(is_within(&root, &root));
+        assert!(is_within(&root, &root.join("sub")));
+        assert!(is_within(&root, &root.join("sub").join("file.db")));
+    }
+
+    #[test]
+    fn a_missing_tail_is_resolved_through_the_existing_ancestor() {
+        let (_t, root) = root();
+        assert!(is_within(
+            &root,
+            &root.join("not").join("yet").join("made.db")
+        ));
+        assert!(!is_within(&root.join("sub"), &root.join("not").join("yet")));
+    }
+
+    #[test]
+    fn a_sibling_sharing_a_name_prefix_is_not_within() {
+        let (t, root) = root();
+        let sibling = t.path().join("store2");
+        fs::create_dir_all(&sibling).unwrap();
+        assert!(!is_within(&root, &sibling));
+        assert!(!is_within(&root, &sibling.join("x")));
+        assert!(!is_within(&root, t.path()));
+    }
+
+    #[test]
+    fn a_dot_dot_in_the_missing_part_is_refused() {
+        let (t, root) = root();
+        let escape = root.join("missing").join("..").join("..").join("elsewhere");
+        assert!(!is_within(&root, &escape));
+        assert!(!is_within(&root, &root.join("missing").join("..")));
+        let _ = t;
+    }
+
+    #[test]
+    fn a_dot_dot_through_existing_directories_is_resolved() {
+        let (t, root) = root();
+        assert!(is_within(&root, &root.join("sub").join("..").join("sub")));
+        assert!(!is_within(&root, &root.join("sub").join("..").join("..")));
+        let _ = t;
+    }
+
+    #[test]
+    fn relative_paths_and_nul_bytes_are_refused() {
+        let (_t, root) = root();
+        assert!(!is_within(Path::new("store"), &root));
+        assert!(!is_within(&root, Path::new("store/sub")));
+        assert!(!is_within(Path::new(""), Path::new("")));
+        assert!(!is_within(&root, &root.join("a\0b")));
+    }
+
+    #[cfg(any(windows, target_vendor = "apple"))]
+    #[test]
+    fn case_differences_are_ignored_on_windows_and_macos() {
+        let (_t, root) = root();
+        let upper = PathBuf::from(root.to_string_lossy().to_uppercase());
+        assert!(is_within(&upper, &root.join("sub")));
+        assert!(is_within(&root, &upper.join("Sub").join("New.db")));
+    }
+
+    #[cfg(not(any(windows, target_vendor = "apple")))]
+    #[test]
+    fn case_matters_elsewhere() {
+        let (t, root) = root();
+        let other = t.path().join("STORE");
+        assert!(!is_within(&root, &other.join("x")));
+        assert!(!is_within(&other, &root));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_out_of_the_root_is_not_within_and_into_it_is() {
+        let (t, root) = root();
+        let outside = t.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
+        assert!(!is_within(&root, &root.join("out").join("f.db")));
+        let link_in = t.path().join("alias");
+        std::os::unix::fs::symlink(&root, &link_in).unwrap();
+        assert!(is_within(&root, &link_in.join("sub").join("f.db")));
+        assert!(is_within(&link_in, &root.join("sub")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_is_refused_not_treated_as_missing() {
+        let (t, root) = root();
+        let outside = t.path().join("nowhere");
+        std::os::unix::fs::symlink(&outside, root.join("dangling")).unwrap();
+        assert!(!is_within(&root, &root.join("dangling").join("f.db")));
+        assert!(!is_within(&root, &root.join("dangling")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_and_plain_drive_paths_compare_equal() {
+        let (_t, root) = root();
+        let verbatim = fs::canonicalize(&root).unwrap();
+        assert!(verbatim.to_string_lossy().starts_with(r"\\?\"));
+        let plain = plain_path(verbatim.clone());
+        assert!(is_within(&verbatim, &plain.join("sub")));
+        assert!(is_within(&plain, &verbatim.join("sub").join("new.db")));
+    }
+}
+
+#[cfg(test)]
+mod roots_tests {
+    use super::*;
+    use std::fs;
+
+    fn two_roots() -> (tempfile::TempDir, PathBuf, PathBuf, Roots) {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        let b = t.path().join("b");
+        fs::create_dir_all(a.join("sub")).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("sub/f.txt"), b"f").unwrap();
+        fs::write(t.path().join("outside.txt"), b"o").unwrap();
+        let roots = Roots::with_roots([&a, &b]).unwrap();
+        (t, a, b, roots)
+    }
+
+    #[test]
+    fn empty_set_refuses_everything() {
+        let t = tempfile::tempdir().unwrap();
+        let roots = Roots::new();
+        assert!(roots.is_empty());
+        assert!(!roots.contains(t.path()));
+        assert!(matches!(
+            roots.resolve_confined(t.path()),
+            Err(ContainError::Escapes)
+        ));
+    }
+
+    #[test]
+    fn add_requires_an_absolute_existing_directory() {
+        let t = tempfile::tempdir().unwrap();
+        let mut roots = Roots::new();
+        assert!(matches!(
+            roots.add("relative"),
+            Err(ContainError::NotAbsolute)
+        ));
+        assert!(matches!(
+            roots.add(t.path().join("missing")),
+            Err(ContainError::Io(_))
+        ));
+        fs::write(t.path().join("file"), b"x").unwrap();
+        assert!(matches!(
+            roots.add(t.path().join("file")),
+            Err(ContainError::Io(_))
+        ));
+        roots.add(t.path()).unwrap();
+        roots.add(t.path()).unwrap();
+        assert_eq!(roots.roots().len(), 1);
+    }
+
+    #[test]
+    fn paths_under_any_root_resolve_and_others_escape() {
+        let (t, a, b, roots) = two_roots();
+        assert!(roots.contains(&a.join("sub/f.txt")));
+        assert!(roots.contains(&b.join("new/tail.txt")));
+        assert!(!roots.contains(&t.path().join("outside.txt")));
+        assert!(!roots.contains(t.path()));
+        assert_eq!(
+            roots.resolve_confined(&a.join("sub/f.txt")).unwrap(),
+            canonicalize_plain(a.join("sub/f.txt")).unwrap()
+        );
+        assert!(matches!(
+            roots.resolve_confined(&t.path().join("outside.txt")),
+            Err(ContainError::Escapes)
+        ));
+        // Strict needs the path to exist; lenient does not.
+        assert!(matches!(
+            roots.resolve_confined(&a.join("nope")),
+            Err(ContainError::Io(_))
+        ));
+        assert!(roots
+            .resolve_confined_lenient(&a.join("nope/deeper.txt"))
+            .is_ok());
+    }
+
+    #[test]
+    fn relative_and_dot_dot_paths_are_refused() {
+        let (_t, a, _b, roots) = two_roots();
+        assert!(matches!(
+            roots.resolve_confined(Path::new("sub/f.txt")),
+            Err(ContainError::NotAbsolute)
+        ));
+        let sneaky = a.join("missing").join("..").join("..").join("outside.txt");
+        assert!(roots.resolve_confined_lenient(&sneaky).is_err());
+        assert!(!roots.contains(&sneaky));
+    }
+
+    #[test]
+    fn a_name_prefix_sibling_of_a_root_is_outside() {
+        let (t, _a, _b, roots) = two_roots();
+        fs::create_dir_all(t.path().join("a2")).unwrap();
+        assert!(!roots.contains(&t.path().join("a2").join("x")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_escapes_and_a_link_within_is_followed() {
+        let (t, a, _b, roots) = two_roots();
+        std::os::unix::fs::symlink(t.path().join("outside.txt"), a.join("out")).unwrap();
+        std::os::unix::fs::symlink(a.join("sub"), a.join("in")).unwrap();
+        assert!(matches!(
+            roots.resolve_confined(&a.join("out")),
+            Err(ContainError::Escapes)
+        ));
+        assert!(roots.resolve_confined(&a.join("in/f.txt")).is_ok());
+        std::os::unix::fs::symlink(t.path().join("gone"), a.join("dangling")).unwrap();
+        assert!(roots.resolve_confined_lenient(&a.join("dangling")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod confined_tests;

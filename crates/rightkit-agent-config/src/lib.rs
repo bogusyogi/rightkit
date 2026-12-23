@@ -46,9 +46,9 @@ pub use okf::{
 pub use retired::{retired_config_keys, set_retired_config_keys, RETIRABLE_CONFIG_KEYS};
 pub use state_root::{
     app_name, ensure_host_names, env_name, env_prefix, host_slug, os_home_dir,
-    os_home_dir_required, set_app_name, set_env_prefix, set_state_dir_name, state_dir_name,
-    state_root, state_root_is_isolated, state_root_required, APP_NAME, DEFAULT_ENV_PREFIX,
-    DEFAULT_STATE_DIR_NAME,
+    os_home_dir_required, set_app_name, set_env_prefix, set_state_dir_name, set_state_parent,
+    state_dir_name, state_root, state_root_is_isolated, state_root_required, APP_NAME,
+    DEFAULT_ENV_PREFIX, DEFAULT_STATE_DIR_NAME,
 };
 pub use types::{
     budget_defaults, set_budget_defaults, AgentOverride, BooleanSetting, BudgetConfig,

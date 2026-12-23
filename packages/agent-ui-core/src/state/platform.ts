@@ -9,5 +9,7 @@ export function releasePlatform(
   source: { __RIGHTKIT_PLATFORM__?: unknown } = window as { __RIGHTKIT_PLATFORM__?: unknown },
 ): ReleasePlatform | null {
   const platform = source.__RIGHTKIT_PLATFORM__;
-  return platform === "darwin" || platform === "windows" ? platform : null;
+  // The RightKit shell says "macos"; release feeds and older hosts say "darwin".
+  if (platform === "macos" || platform === "darwin") return "darwin";
+  return platform === "windows" ? platform : null;
 }

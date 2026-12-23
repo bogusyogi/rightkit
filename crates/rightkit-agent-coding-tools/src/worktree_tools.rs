@@ -309,6 +309,127 @@ struct ManagedGitOutput {
 // paths would break the intended usage.
 
 #[cfg(test)]
+mod worktree_boundary_tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+
+    // Both tools declare GitWrite explicitly, so classification never depends
+    // on the name-inference table falling through to Unknown.
+    #[test]
+    fn worktree_tools_declare_gitwrite_capability_class() {
+        assert_eq!(
+            EnterWorktreeTool.capability_class(),
+            Some(CapabilityClass::GitWrite)
+        );
+        assert_eq!(
+            ExitWorktreeTool.capability_class(),
+            Some(CapabilityClass::GitWrite)
+        );
+    }
+
+    // GitWrite is treated as a file write, so in AutoSafe mode a worktree
+    // operation goes through the same gate as a file write (deny-glob backstop
+    // applies) instead of being invisible to policy via Unknown.
+    #[test]
+    fn autosafe_mode_gates_worktree_gitwrite_like_a_file_write() {
+        let engine = rightkit_agent_policy::PermissionEngine::new();
+        let cls = EnterWorktreeTool.capability_class().unwrap();
+        assert!(rightkit_agent_policy::is_file_write(cls));
+
+        let verdict = engine.evaluate(
+            cls,
+            PermissionMode::AutoSafe,
+            WorkspaceTrust::Trusted,
+            Some("../../outside-the-workspace"),
+            false,
+        );
+        // Worktrees outside the root are the intended use case, so this
+        // specific path is still Allow.
+        assert_eq!(
+            verdict.decision,
+            rightkit_agent_policy::PermissionDecision::Allow
+        );
+    }
+}
+
+#[cfg(test)]
+mod worktree_outside_path_tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use std::path::Path;
+
+    /// The real path of the temporary folder. Git compares its ceiling with the real path, so a
+    /// temporary folder reached through a symlink (macOS `/var`) is resolved first.
+    fn ceiling() -> std::path::PathBuf {
+        let temp = std::env::temp_dir();
+        std::fs::canonicalize(&temp).unwrap_or(temp)
+    }
+
+    /// The null device for git's config files, so no user or system config reaches a test.
+    fn null_device() -> &'static str {
+        if cfg!(windows) {
+            "NUL"
+        } else {
+            "/dev/null"
+        }
+    }
+
+    /// Runs git in a temporary repository with the author set by `-c`.
+    fn git_in(dir: &Path, args: &[&str]) {
+        let output = rightkit_child_process::command_std("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", null_device())
+            .env("GIT_CONFIG_SYSTEM", null_device())
+            .env("GIT_CEILING_DIRECTORIES", ceiling())
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    // The tool has no workspace-boundary check of its own: an absolute path outside the
+    // workspace reaches `git worktree add` unchanged, because worktrees outside the root are the
+    // intended use. Whether the call may run at all is decided by the policy layer.
+    #[tokio::test]
+    async fn an_absolute_path_outside_the_workspace_is_handed_to_git() {
+        let repo = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("escaped-worktree");
+        git_in(repo.path(), &["init", "-q"]);
+        std::fs::write(repo.path().join("a.txt"), "x").unwrap();
+        git_in(repo.path(), &["add", "a.txt"]);
+        git_in(repo.path(), &["commit", "-q", "-m", "init"]);
+
+        let ctx = ToolContext::new(
+            "s1",
+            repo.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let result = EnterWorktreeTool
+            .execute(
+                json!({"branch": "HEAD", "path": target.to_string_lossy()}),
+                &ctx,
+            )
+            .await;
+        assert!(!result.is_error, "{}", result.content);
+        assert!(target.join(".git").is_file());
+    }
+}
+
+#[cfg(test)]
 mod path_tests {
     use super::*;
 

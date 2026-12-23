@@ -243,14 +243,11 @@ pub fn run_cli(args: &[String]) -> i32 {
     if !args.dry_run {
         rightkit_media_gen::ledger::set_process_budget(budget.clone());
     }
+    let user_root = rightkit_media_gen::host::user_data_root();
     let library = LibraryTarget {
-        mode: registration_for(
-            &decided,
-            &rightkit_media_gen::host::user_data_root(),
-            qa_marked(),
-            false,
-        ),
+        mode: registration_for(&decided, &user_root, qa_marked(), false),
         caller,
+        user_root,
     };
     match execute(
         &ctx,
@@ -364,6 +361,8 @@ pub enum Registration {
 struct LibraryTarget {
     caller: rightkit_media_gen::host::Caller,
     mode: Registration,
+    /// The user's data folder, which holds the library.
+    user_root: PathBuf,
 }
 
 impl LibraryTarget {
@@ -372,6 +371,7 @@ impl LibraryTarget {
         Self {
             caller: rightkit_media_gen::host::Caller::cli(),
             mode: Registration::Skip("sidecar_run"),
+            user_root: rightkit_media_gen::host::user_data_root(),
         }
     }
 }
@@ -415,6 +415,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 /// Register one delivered image per the run's [`Registration`]. Returns the `library` entry for the
 /// row: `registered` / `tagged` (with `path`, and `asset_id` when registered), `skipped` (with
 /// `reason`) or `failed` (with `error`). A failure never undoes the project copy.
+/// `target.user_root` is the user's data folder.
 fn register_image(target: &LibraryTarget, p: &Produced, bytes: &[u8], aspect: &str) -> Value {
     let skipped = |reason: &str| json!({"status": "skipped", "reason": reason});
     let failed =
@@ -430,7 +431,7 @@ fn register_image(target: &LibraryTarget, p: &Produced, bytes: &[u8], aspect: &s
             if qa_marked() {
                 return skipped("qa_or_debug");
             }
-            let ctx = Context::production_in(rightkit_media_gen::host::user_data_root());
+            let ctx = Context::production_in(target.user_root.clone());
             let text = |key: &str| p.provenance[key].as_str().unwrap_or("").to_string();
             let (provider, model, job_id) = (text("provider"), text("model"), text("job_id"));
             let asset = library::CallerAsset {
@@ -1503,5 +1504,244 @@ fn rel(dir: &Path, path: &Path) -> String {
             .collect::<Vec<_>>()
             .join("/"),
         Err(_) => path.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod caller_tests {
+    use super::*;
+
+    fn user() -> PathBuf {
+        std::env::temp_dir().join("rightkit-caller-user-root-does-not-exist")
+    }
+
+    fn produced(src: PathBuf) -> Produced {
+        Produced {
+            src,
+            sha256: String::new(),
+            mime: "image/png".into(),
+            media: Value::Null,
+            prompt: "a cat".into(),
+            slide_copy: None,
+            provenance: json!({"provider": "local-image", "model": "m", "job_id": "j1"}),
+        }
+    }
+
+    #[test]
+    fn caller_flag_parses_and_defaults_to_none() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let with = parse_args(&args(&[
+            "run",
+            "--project",
+            "p",
+            "--input",
+            "i",
+            "--caller",
+            "PostApp",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(with.caller.as_deref(), Some("PostApp"));
+        let without = parse_args(&args(&["run", "--project", "p", "--input", "i"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(without.caller, None);
+        assert!(parse_args(&args(&[
+            "run",
+            "--project",
+            "p",
+            "--input",
+            "i",
+            "--caller"
+        ]))
+        .is_err());
+    }
+
+    #[test]
+    fn only_an_installed_unmarked_engine_registers_into_the_library() {
+        let project = DataRoot::Project(PathBuf::from("p/.rightkit"));
+        // installed (release), no QA mark
+        assert_eq!(
+            registration_for(&project, &user(), false, false),
+            Registration::IntoUserLibrary
+        );
+        assert_eq!(
+            registration_for(&DataRoot::UserLibrary, &user(), false, false),
+            Registration::TagInPlace
+        );
+        // QA-marked or debug: never, whatever the folder decision
+        for decided in [
+            project.clone(),
+            DataRoot::UserLibrary,
+            DataRoot::Explicit(PathBuf::from("x")),
+            DataRoot::Unresolved,
+        ] {
+            assert_eq!(
+                registration_for(&decided, &user(), true, false),
+                Registration::Skip("qa_marked")
+            );
+            assert_eq!(
+                registration_for(&decided, &user(), true, true),
+                Registration::Skip("qa_marked")
+            );
+            assert_eq!(
+                registration_for(&decided, &user(), false, true),
+                Registration::Skip("debug_build")
+            );
+        }
+        // an isolated caller folder stays isolated; a missing project registers nothing
+        assert_eq!(
+            registration_for(
+                &DataRoot::Explicit(PathBuf::from("isolated")),
+                &user(),
+                false,
+                false
+            ),
+            Registration::Skip("explicit_data_folder")
+        );
+        assert_eq!(
+            registration_for(&DataRoot::Unresolved, &user(), false, false),
+            Registration::Skip("no_project")
+        );
+    }
+
+    #[test]
+    fn an_explicit_folder_that_is_the_user_folder_is_tagged_in_place() {
+        let dir = std::env::temp_dir().join(format!("rightkit-caller-same-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            registration_for(&DataRoot::Explicit(dir.clone()), &dir, false, false),
+            Registration::TagInPlace
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_image_is_registered_in_the_library_of_the_given_user_folder() {
+        let dir = std::env::temp_dir().join(format!("rightkit-caller-into-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = LibraryTarget {
+            caller: rightkit_media_gen::host::parse_caller("PostApp").unwrap(),
+            mode: Registration::IntoUserLibrary,
+            user_root: dir.clone(),
+        };
+        let row = register_image(&target, &produced(PathBuf::from("none.png")), b"x", "1:1");
+        assert_eq!(row["status"], "registered", "{row}");
+        let path = PathBuf::from(row["path"].as_str().unwrap());
+        assert!(path.starts_with(dir.join("library")), "{row}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skipped_runs_report_why_and_tag_in_place_tags_the_file() {
+        let skip = LibraryTarget {
+            caller: rightkit_media_gen::host::Caller::cli(),
+            mode: Registration::Skip("qa_marked"),
+            user_root: std::env::temp_dir(),
+        };
+        let row = register_image(&skip, &produced(PathBuf::from("none.png")), b"x", "1:1");
+        assert_eq!(
+            (row["status"].as_str(), row["reason"].as_str()),
+            (Some("skipped"), Some("qa_marked"))
+        );
+
+        let dir = std::env::temp_dir().join(format!("rightkit-caller-tag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.png");
+        std::fs::write(&file, b"x").unwrap();
+        let tag = LibraryTarget {
+            caller: rightkit_media_gen::host::parse_caller("PostApp").unwrap(),
+            mode: Registration::TagInPlace,
+            user_root: dir.clone(),
+        };
+        let row = register_image(&tag, &produced(file.clone()), b"x", "1:1");
+        assert_eq!(row["status"], "tagged");
+        let body: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("a.png.caller.json")).unwrap()).unwrap();
+        assert_eq!(
+            (body["caller"].as_str(), body["label"].as_str()),
+            (Some("postapp"), Some("PostApp"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dry_run_summary_names_the_caller_and_mode() {
+        let target = LibraryTarget {
+            caller: rightkit_media_gen::host::parse_caller("CutApp").unwrap(),
+            mode: Registration::Skip("debug_build"),
+            user_root: std::env::temp_dir(),
+        };
+        let v = library_summary(&target);
+        assert_eq!(
+            (
+                v["caller"].as_str(),
+                v["mode"].as_str(),
+                v["reason"].as_str()
+            ),
+            (Some("cutapp"), Some("skip"), Some("debug_build"))
+        );
+    }
+
+    fn platforms(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn carousel_is_4_5_only_when_every_platform_is_an_instagram_feed_variant() {
+        assert_eq!(carousel_aspect(&platforms(&["instagram"])), "4:5");
+        assert_eq!(
+            carousel_aspect(&platforms(&[
+                "instagram",
+                "instagram_carousel",
+                "instagram_feed"
+            ])),
+            "4:5"
+        );
+        // A mix with any non-feed platform keeps the shared rule (square here).
+        assert_eq!(carousel_aspect(&platforms(&["instagram", "tiktok"])), "1:1");
+        assert_eq!(
+            carousel_aspect(&platforms(&["instagram", "instagram_reels"])),
+            "1:1"
+        );
+        assert_eq!(carousel_aspect(&platforms(&["youtube"])), "16:9");
+        assert_eq!(carousel_aspect(&platforms(&[])), "1:1");
+    }
+
+    #[test]
+    fn stills_keep_the_shared_aspect_even_for_instagram() {
+        assert_eq!(
+            aspect_for(Deliverable::Stills, &platforms(&["instagram"])),
+            "1:1"
+        );
+        assert_eq!(
+            aspect_for(Deliverable::Stills, &platforms(&["youtube"])),
+            "16:9"
+        );
+        assert_eq!(
+            aspect_for(Deliverable::Carousel, &platforms(&["instagram"])),
+            "4:5"
+        );
+        assert_eq!(
+            aspect_for(Deliverable::Carousel, &platforms(&["tiktok"])),
+            "9:16"
+        );
+    }
+
+    #[test]
+    fn four_by_five_is_sent_as_an_exact_1024_by_1280_frame() {
+        let p = image_params("4:5");
+        assert_eq!(
+            (p["width"].as_u64(), p["height"].as_u64()),
+            (Some(1024), Some(1280))
+        );
+        assert!(p.get("aspect").is_none());
+        assert_eq!(image_params("1:1"), json!({"aspect": "1:1"}));
+        assert_eq!(image_params("9:16"), json!({"aspect": "9:16"}));
+        // 4:5 exactly: 1280 * 4 == 1024 * 5.
+        assert_eq!(1280 * 4, 1024 * 5);
+        assert_eq!(1024 % 256, 0);
+        assert_eq!(1280 % 256, 0);
     }
 }

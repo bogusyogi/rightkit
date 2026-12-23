@@ -526,3 +526,6 @@ pub async fn list_events_with(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests;

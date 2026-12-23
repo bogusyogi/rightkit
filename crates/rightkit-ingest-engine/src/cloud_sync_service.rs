@@ -401,3 +401,346 @@ fn control_in(
     }
     service.status()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_bridge::FakeBridge;
+    use crate::test_host::install_test_host;
+    use crate::test_zone::TestZone;
+    use rightkit_sync::{AuthProvider, SyncResult};
+    use std::time::{Duration, Instant};
+
+    /// An auth whose signed-in account is switched by the test.
+    struct Account(Arc<AtomicBool>);
+
+    impl AuthProvider for Account {
+        fn availability(&self) -> SyncResult<()> {
+            Ok(())
+        }
+
+        fn account_scope(&self) -> Option<String> {
+            Some(
+                if self.0.load(Ordering::SeqCst) {
+                    "scope-B"
+                } else {
+                    "scope-A"
+                }
+                .to_string(),
+            )
+        }
+    }
+
+    /// The transport of a zone that answers every call, as iCloud would.
+    fn zone_transport(zone: &TestZone) -> Transport {
+        Transport::new(
+            Arc::new(zone.clone()),
+            Arc::new(rightkit_sync::AlwaysAvailable),
+            Arc::new(|| {}),
+        )
+    }
+
+    /// A service signed in to account A with one Mac row already published,
+    /// then switched to account B: returns once it is waiting for the answer.
+    /// The folder comes first so that a caller's bindings drop the service before the folder:
+    /// a running pass would otherwise recreate the folder after it was removed.
+    fn service_waiting_on_consent() -> (
+        tempfile::TempDir,
+        CloudSyncService,
+        TestZone,
+        Arc<FakeBridge>,
+    ) {
+        install_test_host();
+        let dir = tempfile::tempdir().unwrap();
+        enabled_settings(dir.path());
+        let zone = TestZone::default();
+        let on_b = Arc::new(AtomicBool::new(false));
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("row-1", "made under A");
+        let transport = Transport::new(
+            Arc::new(zone.clone()),
+            Arc::new(Account(on_b.clone())),
+            Arc::new(|| {}),
+        );
+        let service =
+            CloudSyncService::start_at(dir.path().to_path_buf(), bridge.clone(), transport);
+        wait_until("row 1 published under A", || {
+            zone.record("mac-row-1").is_some()
+        });
+        wait_until("a ready state", || service.state() == SyncState::Ready);
+        on_b.store(true, Ordering::SeqCst);
+        bridge.add_row("row-2", "made before the switch was noticed");
+        service.sync_now();
+        wait_until("the consent pause", || {
+            matches!(service.state(), SyncState::ConsentNeeded { .. })
+        });
+        (dir, service, zone, bridge)
+    }
+
+    fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn enabled_settings(dir: &Path) {
+        install_test_host();
+        let mut settings = SyncSettings::load(dir);
+        settings.enabled = true;
+        settings.save(dir);
+    }
+
+    #[test]
+    fn states_map_to_the_wire_status() {
+        assert_eq!(
+            SyncState::Off.to_status(false),
+            CloudSyncServiceStatus {
+                enabled: false,
+                state: CloudSyncServiceState::Off,
+                detail: None
+            }
+        );
+        assert_eq!(
+            SyncState::Syncing.to_status(true).state,
+            CloudSyncServiceState::Syncing
+        );
+        assert_eq!(
+            SyncState::Ready.to_status(true).state,
+            CloudSyncServiceState::Ready
+        );
+        let unavailable = SyncState::Unavailable("sign in".into()).to_status(true);
+        assert_eq!(unavailable.state, CloudSyncServiceState::Unavailable);
+        assert_eq!(unavailable.detail.as_deref(), Some("sign in"));
+    }
+
+    #[test]
+    fn the_consent_pause_maps_to_its_own_wire_state() {
+        let status = SyncState::ConsentNeeded {
+            to: "scope-B".into(),
+        }
+        .to_status(true);
+        assert_eq!(status.state, CloudSyncServiceState::ConsentNeeded);
+        assert!(status.enabled);
+        assert!(
+            !status.detail.unwrap_or_default().contains("scope-B"),
+            "the opaque scope is not shown"
+        );
+        assert_eq!(
+            consent_choice(CloudConsentChoice::Merge),
+            ConsentChoice::Merge
+        );
+        assert_eq!(
+            consent_choice(CloudConsentChoice::StartFresh),
+            ConsentChoice::StartFresh
+        );
+    }
+
+    #[test]
+    fn a_new_account_uploads_nothing_until_the_user_answers() {
+        let (_dir, service, zone, bridge) = service_waiting_on_consent();
+        let records_before = zone.record_count();
+        assert!(zone.record("mac-row-2").is_none());
+        service.sync_now();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            matches!(service.state(), SyncState::ConsentNeeded { .. }),
+            "still waiting"
+        );
+        assert_eq!(
+            zone.record_count(),
+            records_before,
+            "nothing was written while waiting"
+        );
+        assert!(zone.record("mac-row-2").is_none());
+        assert!(
+            bridge.row_ids().contains(&"row-2".to_string()),
+            "nothing local is touched"
+        );
+        assert_eq!(service.status().state, CloudSyncServiceState::ConsentNeeded);
+    }
+
+    #[test]
+    fn merge_publishes_the_mac_history_into_the_new_account() {
+        let (_dir, service, zone, _bridge) = service_waiting_on_consent();
+        service.grant_consent(CloudConsentChoice::Merge);
+        wait_until("row 2 published after merging", || {
+            zone.record("mac-row-2").is_some()
+        });
+        wait_until("a ready state", || service.state() == SyncState::Ready);
+    }
+
+    #[test]
+    fn start_fresh_withholds_every_row_that_exists_at_consent_time() {
+        let (_dir, service, zone, bridge) = service_waiting_on_consent();
+        service.grant_consent(CloudConsentChoice::StartFresh);
+        wait_until("a ready state", || service.state() == SyncState::Ready);
+        service.sync_now();
+        bridge.add_row("row-3", "made after consent");
+        service.sync_now();
+        wait_until("the row made after consent", || {
+            zone.record("mac-row-3").is_some()
+        });
+        assert!(
+            zone.record("mac-row-2").is_none(),
+            "a row from before consent never uploads"
+        );
+        assert!(
+            bridge.row_ids().contains(&"row-2".to_string()),
+            "and stays on this Mac"
+        );
+    }
+
+    #[test]
+    fn an_answer_with_nothing_pending_is_ignored() {
+        install_test_host();
+        let dir = tempfile::tempdir().unwrap();
+        let service = CloudSyncService::start_at(
+            dir.path().to_path_buf(),
+            Arc::new(FakeBridge::default()),
+            zone_transport(&TestZone::default()),
+        );
+        service.grant_consent(CloudConsentChoice::Merge);
+        assert_eq!(service.state(), SyncState::Off);
+        assert!(lock(&service.inner.consent_answer).is_none());
+    }
+
+    #[test]
+    fn idle_cadence_is_bounded_and_never_spins() {
+        assert!(bounded_delay(None) >= Duration::from_secs(1));
+        assert_eq!(bounded_delay(Some(0.0)), Duration::from_secs(1));
+        assert_eq!(bounded_delay(Some(f64::NAN)), bounded_delay(None));
+        assert_eq!(bounded_delay(Some(30.0)), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_fresh_service_is_off_and_starts_no_worker() {
+        install_test_host();
+        let dir = tempfile::tempdir().unwrap();
+        let zone = TestZone::default();
+        let service = CloudSyncService::start_at(
+            dir.path().to_path_buf(),
+            Arc::new(FakeBridge::default()),
+            zone_transport(&zone),
+        );
+        assert!(!service.is_enabled());
+        assert_eq!(service.state(), SyncState::Off);
+        assert!(lock(&service.inner.worker).is_none());
+        assert_eq!(zone.record_count(), 0, "a disabled sync writes nothing");
+    }
+
+    #[test]
+    fn enabling_publishes_the_mac_history_and_disabling_stops_the_worker() {
+        install_test_host();
+        let dir = tempfile::tempdir().unwrap();
+        let zone = TestZone::default();
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("row-1", "hello");
+        let service = CloudSyncService::start_at(
+            dir.path().to_path_buf(),
+            bridge.clone(),
+            zone_transport(&zone),
+        );
+        service.set_enabled(true);
+        assert!(service.is_enabled());
+        wait_until("the Mac row to be published", || {
+            zone.record("mac-row-1").is_some()
+        });
+        wait_until("a ready state", || service.state() == SyncState::Ready);
+        assert!(
+            SyncSettings::load(dir.path()).enabled,
+            "the toggle is persisted"
+        );
+
+        service.set_enabled(false);
+        assert_eq!(service.state(), SyncState::Off);
+        assert!(
+            lock(&service.inner.worker).is_none(),
+            "off joins the worker"
+        );
+
+        // Turning it back on reuses the transport, whose consent gate was
+        // closed by the stop.
+        bridge.add_row("row-2", "again");
+        service.set_enabled(true);
+        wait_until("the second row after re-enabling", || {
+            zone.record("mac-row-2").is_some()
+        });
+    }
+
+    #[test]
+    fn an_enabled_setting_starts_the_worker_at_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        enabled_settings(dir.path());
+        let zone = TestZone::default();
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("row-1", "hello");
+        let _service =
+            CloudSyncService::start_at(dir.path().to_path_buf(), bridge, zone_transport(&zone));
+        wait_until("the Mac row to be published", || {
+            zone.record("mac-row-1").is_some()
+        });
+    }
+
+    #[test]
+    fn an_unavailable_transport_reports_its_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        enabled_settings(dir.path());
+        let service = CloudSyncService::start_at(
+            dir.path().to_path_buf(),
+            Arc::new(FakeBridge::default()),
+            Transport::unavailable("iCloud sync needs a CloudKit-enabled build"),
+        );
+        wait_until("the unavailable state", || {
+            matches!(service.state(), SyncState::Unavailable(_))
+        });
+        assert_eq!(
+            service.status().detail.as_deref(),
+            Some("iCloud sync needs a CloudKit-enabled build")
+        );
+    }
+
+    #[test]
+    fn control_creates_the_service_once_and_drives_it() {
+        install_test_host();
+        let dir = tempfile::tempdir().unwrap();
+        let slot: Mutex<Option<Arc<CloudSyncService>>> = Mutex::new(None);
+        let zone = TestZone::default();
+        let bridge = Arc::new(FakeBridge::default());
+        bridge.add_row("row-1", "hello");
+        let mut built = 0;
+        let mut run = |op| {
+            control_in(&slot, dir.path(), op, || {
+                built += 1;
+                (
+                    bridge.clone() as Arc<dyn EngineBridge>,
+                    zone_transport(&zone),
+                )
+            })
+        };
+
+        let status = run(CloudSyncControlOp::Start);
+        assert_eq!(
+            status,
+            CloudSyncServiceStatus {
+                enabled: false,
+                state: CloudSyncServiceState::Off,
+                detail: None
+            }
+        );
+
+        let status = run(CloudSyncControlOp::SetEnabled { enabled: true });
+        assert!(status.enabled);
+        wait_until("the Mac row to be published", || {
+            zone.record("mac-row-1").is_some()
+        });
+        run(CloudSyncControlOp::SyncNow);
+        assert!(run(CloudSyncControlOp::Status).enabled);
+
+        let status = run(CloudSyncControlOp::SetEnabled { enabled: false });
+        assert_eq!(status.state, CloudSyncServiceState::Off);
+        assert!(!status.enabled);
+        assert_eq!(built, 1, "the bridge and transport are built once");
+    }
+}

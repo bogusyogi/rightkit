@@ -139,3 +139,71 @@ impl StructuralEvaluation {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::schema::{EvidenceTier, StructuralOperation};
+
+    fn selector(id: &str) -> StructuralSelector {
+        StructuralSelector {
+            schema_version: 1,
+            selector_id: id.into(),
+            operation: StructuralOperation::Files,
+            repository_id: None,
+            path_prefix: None,
+            symbol: None,
+            from: None,
+            to: None,
+            expected_evidence_tier: EvidenceTier::Inventory,
+            expected_generation: Some("generation-1".into()),
+        }
+    }
+
+    struct FixtureSource {
+        tier: EvidenceTier,
+    }
+
+    impl StructuralSource for FixtureSource {
+        fn query(&self, _selector: &StructuralSelector) -> Result<StructuralQueryResult> {
+            Ok(StructuralQueryResult {
+                generation: "generation-1".into(),
+                evidence_tier: self.tier,
+                matches: vec![StructuralMatch {
+                    id: "file:src/lib.rs".into(),
+                    path: Some("src/lib.rs".into()),
+                    symbol: None,
+                    evidence: "fixture".into(),
+                }],
+                complete: true,
+                gaps: Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn structural_tier_mismatch_is_incomplete() {
+        let source = FixtureSource {
+            tier: EvidenceTier::Structural,
+        };
+        let result = evaluate(&[selector("b")], &source);
+        assert!(!result.complete);
+        assert!(result
+            .gaps
+            .contains(&"structural-evidence-tier-mismatch".into()));
+    }
+
+    #[test]
+    fn absent_structural_source_is_typed_degradation() {
+        let result = evaluate_optional::<FixtureSource>(&[selector("a")], None);
+        assert!(!result.complete);
+        assert_eq!(
+            result.gaps,
+            vec!["structural-source-unavailable".to_owned()]
+        );
+        assert_eq!(
+            result.evidence[0].gaps,
+            vec!["structural-source-unavailable".to_owned()]
+        );
+    }
+}

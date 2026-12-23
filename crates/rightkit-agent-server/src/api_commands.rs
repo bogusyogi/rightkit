@@ -211,7 +211,7 @@ pub(crate) async fn execute_command_in_workspace(
 fn trusted_caller_workspace(state: &DaemonState) -> Option<String> {
     let root = CALLER_WORKSPACE.try_with(Clone::clone).ok().flatten()?;
     let path = FsPath::new(&root);
-    if !path.is_absolute() || !path.is_dir() {
+    if !path.is_absolute() || crate::api_stores::is_unknown_network_root(&root) || !path.is_dir() {
         return None;
     }
     (state.workspace_trust_for(&root) == rightkit_agent_policy::WorkspaceTrust::Trusted)

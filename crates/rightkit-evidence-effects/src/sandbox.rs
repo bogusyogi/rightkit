@@ -198,6 +198,9 @@ pub(super) fn canonical_owned_path(path: &Path) -> Result<PathBuf, SandboxGap> {
     Ok(canonical)
 }
 
+#[cfg(test)]
+mod storage_tests;
+
 #[cfg(target_os = "macos")]
 pub fn authenticate(
     executable: &str,
@@ -292,3 +295,6 @@ pub fn authenticate(
 ) -> Result<SandboxAuthentication, SandboxGap> {
     Err(SandboxGap::UnsupportedPlatform)
 }
+
+#[cfg(test)]
+mod tests;

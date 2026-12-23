@@ -559,3 +559,240 @@ pub fn enum_for_strict_validators(mut schema: serde_json::Value) -> serde_json::
     }
     schema
 }
+
+#[cfg(test)]
+mod lazy_loading_tests {
+    use super::*;
+
+    #[test]
+    fn lazy_registry_requires_an_explicit_opt_in() {
+        let default_registry = ToolRegistry::new();
+        assert!(!default_registry.lazy_loading_enabled());
+        assert!(default_registry.is_prelude_tool("web_search"));
+
+        let enabled_registry = ToolRegistry::new().with_lazy_loading(true);
+        assert!(enabled_registry.lazy_loading_enabled());
+        assert!(!enabled_registry.is_prelude_tool("web_search"));
+        assert!(enabled_registry.is_prelude_tool("read_file"));
+
+        // An explicit false restores the full-prelude behavior; a previous
+        // opt-in must never leak into a newly constructed registry.
+        let disabled_registry = ToolRegistry::new().with_lazy_loading(false);
+        assert!(!disabled_registry.lazy_loading_enabled());
+        assert!(disabled_registry.is_prelude_tool("web_search"));
+    }
+
+    /// One tool_search exchange (assistant call + result) naming `names`.
+    fn tool_search_turn(
+        call_id: &str,
+        names: &[String],
+    ) -> Vec<rightkit_agent_engine_protocol::TranscriptMessage> {
+        use rightkit_agent_engine_protocol::{ToolCall, TranscriptMessage};
+        vec![
+            TranscriptMessage::Assistant {
+                id: format!("a-{call_id}"),
+                created_at: "t".into(),
+                content: String::new(),
+                reasoning_content: None,
+                tool_calls: vec![ToolCall {
+                    id: call_id.into(),
+                    name: "tool_search".into(),
+                    arguments_json: "{}".into(),
+                }],
+                pinned: false,
+                origin: None,
+            },
+            TranscriptMessage::Tool {
+                id: format!("r-{call_id}"),
+                created_at: "t".into(),
+                tool_call_id: call_id.into(),
+                summary: serde_json::to_string(
+                    &names
+                        .iter()
+                        .map(|n| serde_json::json!({"name": n}))
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap(),
+                output: None,
+                trust: None,
+                is_error: false,
+                process_id: None,
+                pinned: false,
+            },
+        ]
+    }
+
+    #[test]
+    fn promotion_is_monotonic_across_turn_boundaries() {
+        let mut state = PromotedToolState::new();
+
+        // Turn 1: tool_search finds `alpha`.
+        let turn1 = tool_search_turn("s1", &["alpha".to_string()]);
+        let events1 = state.accumulate(&turn1);
+        assert_eq!(events1.len(), 1);
+        assert!(state.promoted_names().contains("alpha"));
+
+        // Turn 2: a second, unrelated tool_search call/result is the newest
+        // in the window, but `alpha` must remain promoted (never demoted) —
+        // this is the exact bug the `.rev().find_map(...)` predecessor had.
+        let mut turn2 = turn1.clone();
+        turn2.extend(tool_search_turn("s2", &["beta".to_string()]));
+        let events2 = state.accumulate(&turn2);
+        assert_eq!(events2.len(), 1);
+        assert!(state.promoted_names().contains("alpha"));
+        assert!(state.promoted_names().contains("beta"));
+        assert_eq!(state.promoted_count(), 2);
+
+        // Re-accumulating the same window is idempotent — no new events.
+        assert!(state.accumulate(&turn2).is_empty());
+    }
+
+    #[test]
+    fn accumulated_ceiling_stops_growth_but_never_demotes() {
+        let mut state = PromotedToolState::new();
+        // Fill to the ceiling with distinct tool names in one turn.
+        let names: Vec<String> = (0..MAX_ACCUMULATED_PROMOTED_TOOLS)
+            .map(|i| format!("tool{i}"))
+            .collect();
+        let full = tool_search_turn("s1", &names);
+        state.accumulate(&full);
+        assert_eq!(state.promoted_count(), MAX_ACCUMULATED_PROMOTED_TOOLS);
+
+        // One more tool, in a later turn, is refused by the ceiling — but
+        // every prior promotion is still present (never demoted).
+        let mut later = full.clone();
+        later.extend(tool_search_turn("s2", &["one-too-many".to_string()]));
+        let events = state.accumulate(&later);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].reason, "accumulated-ceiling-reached");
+        assert_eq!(state.promoted_count(), MAX_ACCUMULATED_PROMOTED_TOOLS);
+        assert!(!state.promoted_names().contains("one-too-many"));
+        for name in &names {
+            assert!(state.promoted_names().contains(name));
+        }
+    }
+
+    #[test]
+    fn ordering_is_canonical_and_stable_for_identical_tool_sets() {
+        let registry = ToolRegistry::build_default();
+        let promoted = PromotedToolState::new();
+        let first = tool_defs_for_messages(&registry, &promoted);
+        let second = tool_defs_for_messages(&registry, &promoted);
+        assert_eq!(
+            serde_json::to_vec(&first).unwrap(),
+            serde_json::to_vec(&second).unwrap(),
+            "identical tool sets must produce byte-identical serialization"
+        );
+        // Sorted by name: every adjacent pair is non-decreasing.
+        let names: Vec<&str> = first
+            .iter()
+            .filter_map(|def| def["function"]["name"].as_str())
+            .collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted);
+    }
+
+    #[test]
+    fn schema_byte_ceiling_is_a_typed_error_not_a_silent_overrun() {
+        struct HugeTool;
+        #[async_trait::async_trait]
+        impl Tool for HugeTool {
+            fn name(&self) -> &str {
+                "huge_tool"
+            }
+            fn description(&self) -> &str {
+                "huge"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                // A single property whose description alone blows the ceiling.
+                serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "p": {"type": "string", "description": "x".repeat(MAX_TOOL_SCHEMA_BYTES + 1024)}
+                    }
+                })
+            }
+            async fn execute(
+                &self,
+                _args: serde_json::Value,
+                _ctx: &crate::context::ToolContext,
+            ) -> crate::tool_trait::ToolResult {
+                crate::tool_trait::ToolResult::ok("ok")
+            }
+        }
+
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(HugeTool));
+        let promoted = PromotedToolState::new();
+        let result = tool_defs_for_messages_checked(&registry, &promoted);
+        assert!(result.is_err());
+        let error = result.unwrap_err();
+        assert!(error.bytes > MAX_TOOL_SCHEMA_BYTES);
+        assert_eq!(error.ceiling, MAX_TOOL_SCHEMA_BYTES);
+    }
+
+    /// CQ-11: promotion order is deterministic — independent states fed the
+    /// same history agree on each name's first-promotion rank, so which tools
+    /// ship never depends on HashSet iteration order.
+    #[test]
+    fn promotion_order_is_deterministic_across_states() {
+        let names: Vec<String> = (0..8).map(|i| format!("tool{i}")).collect();
+        let messages = tool_search_turn("s1", &names);
+
+        let mut a = PromotedToolState::new();
+        let mut b = PromotedToolState::new();
+        a.accumulate(&messages);
+        b.accumulate(&messages);
+        // Within one result names are promoted in sorted order — the scan is
+        // not HashSet-iteration order.
+        let mut sorted = names.clone();
+        sorted.sort();
+        for (rank, name) in sorted.iter().enumerate() {
+            assert_eq!(a.promotion_rank(name), Some(rank));
+            assert_eq!(b.promotion_rank(name), Some(rank));
+        }
+    }
+
+    /// CQ-11: the per-call schema cap is a recency window, not a permanent
+    /// first-come lock — promotions beyond the cap still ship (the
+    /// earliest-scoped age out), and re-scoping an aged-out tool restores it.
+    #[test]
+    fn later_promotions_enter_the_recency_window() {
+        let mut state = PromotedToolState::new();
+        let over_cap = MAX_SCOPED_DEFERRED_TOOL_SCHEMAS + 4;
+        let names: Vec<String> = (0..over_cap).map(|i| format!("tool{i:02}")).collect();
+        state.accumulate(&tool_search_turn("s1", &names));
+
+        let scoped = state.scoped_for_request();
+        assert_eq!(scoped.len(), MAX_SCOPED_DEFERRED_TOOL_SCHEMAS);
+        // Sorted append order means tool04..tool19 are the most recently
+        // scoped — the later names ship; the earliest four wait.
+        for evicted in ["tool00", "tool01", "tool02", "tool03"] {
+            assert!(
+                !scoped.contains(evicted),
+                "{evicted} should age out of the recency window"
+            );
+        }
+        assert!(scoped.contains("tool19"), "latest promotions must ship");
+
+        // A later tool_search re-scopes the starved tool — it re-enters the
+        // window (evicting tool04, now the oldest) instead of starving forever.
+        let mut messages = tool_search_turn("s1", &names);
+        messages.extend(tool_search_turn("s2", &["tool00".to_string()]));
+        state.accumulate(&messages);
+        let scoped = state.scoped_for_request();
+        assert!(
+            scoped.contains("tool00"),
+            "a re-scoped tool must re-enter the window"
+        );
+        assert!(
+            !scoped.contains("tool04"),
+            "the oldest unrescoped tool yields its slot"
+        );
+        // Re-scope is not a second promotion: no new event, ceiling untouched.
+        let events = state.accumulate(&messages);
+        assert!(events.is_empty(), "idempotent re-scan emits nothing");
+        assert_eq!(state.promoted_count(), over_cap);
+    }
+}

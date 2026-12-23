@@ -123,3 +123,39 @@ fn store_config(ctx: &EngineCtx, p: ConfigParams) -> Result<(), String> {
         db::set_setting(c, "ai_model", &p.model)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_public_https_hosts_pass() {
+        assert!(validate_provider_url("https://api.openai.com/v1").is_ok());
+        assert!(validate_provider_url("https://example.com:8443/v1").is_ok());
+        for bad in [
+            "http://api.openai.com/v1",
+            "https://",
+            "https://localhost/v1",
+            "https://127.0.0.1/v1",
+            "https://10.1.2.3/v1",
+            "https://192.168.0.9/v1",
+            "https://169.254.169.254/latest",
+            "https://172.16.0.1/v1",
+            "https://172.31.255.1/v1",
+            "https://127.1/v1",
+            "https://0x7f.0.0.1/v1",
+            "https://2130706433/v1",
+            "https://[::1]/v1",
+            "https://[::ffff:10.0.0.1]:8443/v1",
+            "https://user@127.0.0.1/v1",
+            "https://100.64.0.1/v1",
+            "https://app.localhost/v1",
+            "https://LOCALHOST:8443/v1",
+            "https://not a url",
+        ] {
+            assert!(validate_provider_url(bad).is_err(), "{bad}");
+        }
+        assert!(validate_provider_url("https://172.32.0.1/v1").is_ok());
+        assert!(validate_provider_url("https://8.8.8.8:8443/v1").is_ok());
+    }
+}

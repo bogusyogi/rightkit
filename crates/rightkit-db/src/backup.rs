@@ -538,3 +538,256 @@ fn remove_database_files_except_main(path: &Path) -> std::io::Result<()> {
     }
     first_error.map_or(Ok(()), Err)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIB: u64 = 1024 * 1024;
+
+    fn tiny_database(path: &Path, rows: u32) -> Connection {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch("CREATE TABLE marks(v INTEGER NOT NULL);")
+            .unwrap();
+        for value in 0..rows {
+            conn.execute("INSERT INTO marks(v) VALUES (?1)", [value])
+                .unwrap();
+        }
+        conn
+    }
+
+    fn count_rows(path: &Path) -> i64 {
+        Connection::open(path)
+            .unwrap()
+            .query_row("SELECT count(*) FROM marks", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn zero_wait() -> DbOptions {
+        let mut options = DbOptions::new("unused.sqlite");
+        options.busy_timeout = Duration::ZERO;
+        options
+    }
+
+    #[test]
+    fn the_budget_is_a_floor_plus_time_for_the_size_and_is_capped() {
+        assert_eq!(budget_for_bytes(0), Duration::from_secs(120));
+        assert_eq!(budget_for_bytes(4 * MIB - 1), Duration::from_secs(120));
+        assert_eq!(budget_for_bytes(4 * MIB), Duration::from_secs(121));
+        assert_eq!(budget_for_bytes(240 * MIB), Duration::from_secs(180));
+        assert_eq!(budget_for_bytes(u64::MAX), Duration::from_secs(6 * 60 * 60));
+        let mut last = Duration::ZERO;
+        for exponent in 0..64 {
+            let budget = budget_for_bytes(1u64 << exponent);
+            assert!(budget >= last, "2^{exponent} bytes shrank the budget");
+            assert!(budget <= COPY_BUDGET_CEILING);
+            last = budget;
+        }
+    }
+
+    #[test]
+    fn the_size_counts_the_database_and_its_wal_and_ignores_what_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("app.sqlite");
+        assert_eq!(sized_copy_bytes(&main), 0);
+        std::fs::write(&main, vec![0u8; 1000]).unwrap();
+        assert_eq!(sized_copy_bytes(&main), 1000);
+        std::fs::write(dir.path().join("app.sqlite-wal"), vec![0u8; 500]).unwrap();
+        assert_eq!(sized_copy_bytes(&main), 1500);
+        std::fs::write(dir.path().join("app.sqlite-shm"), vec![0u8; 9999]).unwrap();
+        assert_eq!(sized_copy_bytes(&main), 1500, "-shm is not copied");
+    }
+
+    #[test]
+    fn a_small_or_in_memory_source_gets_the_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = tiny_database(&dir.path().join("app.sqlite"), 10);
+        assert_eq!(copy_budget(&file), COPY_BUDGET_FLOOR);
+        let memory = Connection::open_in_memory().unwrap();
+        assert_eq!(copy_budget(&memory), COPY_BUDGET_FLOOR);
+    }
+
+    #[test]
+    fn a_copy_that_outlasts_the_busy_wait_completes_under_its_own_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = tiny_database(&dir.path().join("app.sqlite"), 200);
+        let options = zero_wait();
+
+        // The public function keeps its contract: busy_timeout is the whole deadline, so a zero
+        // wait cannot even start.
+        let legacy = dir.path().join("legacy.sqlite");
+        let error = online_backup_to(&options, &source, &legacy, None).unwrap_err();
+        assert!(
+            matches!(&error, DbError::Backup(m) if m.contains("operation timeout expired")),
+            "{error:?}"
+        );
+        assert!(!legacy.exists());
+
+        // The crate's own copies are bounded by the size-derived budget instead.
+        let sized = dir.path().join("sized.sqlite");
+        online_backup_sized(&options, &source, &sized, None).unwrap();
+        assert_eq!(count_rows(&sized), 200);
+    }
+
+    #[test]
+    fn a_source_that_stays_locked_fails_after_the_busy_wait_not_after_the_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.sqlite");
+        let source = tiny_database(&path, 10);
+        source.busy_timeout(Duration::ZERO).unwrap();
+        // A second connection holds the exclusive lock of a rollback-journal database.
+        let holder = Connection::open(&path).unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        let mut options = DbOptions::new(&path);
+        options.busy_timeout = Duration::from_millis(60);
+        let target = dir.path().join("backup.sqlite");
+
+        let started = Instant::now();
+        let error = online_backup_sized(&options, &source, &target, None).unwrap_err();
+        let waited = started.elapsed();
+
+        let DbError::Backup(text) = &error else {
+            panic!("expected a backup error, got {error:?}");
+        };
+        assert!(text.contains("busy timeout expired"), "{text}");
+        assert!(text.contains("busy wait 60ms"), "{text}");
+        assert!(waited >= Duration::from_millis(60), "{waited:?}");
+        assert!(
+            waited < Duration::from_secs(60),
+            "the busy wait, not the 120 s budget, ended it: {waited:?}"
+        );
+        assert!(!target.exists());
+        let staging = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(rightkit_fs::atomic::TEMP_MARKER))
+            .collect::<Vec<_>>();
+        assert!(staging.is_empty(), "staging left behind: {staging:?}");
+        holder.execute_batch("ROLLBACK;").unwrap();
+    }
+
+    #[test]
+    fn a_busy_spell_is_limited_and_progress_starts_the_wait_again() {
+        let origin = Instant::now();
+        let at = |millis: u64| origin + Duration::from_millis(millis);
+        let limit = Duration::from_millis(50);
+        let mut since = None;
+        assert_eq!(
+            busy_wait_left(&mut since, at(1_000), limit),
+            Ok(Duration::from_millis(50))
+        );
+        assert_eq!(
+            busy_wait_left(&mut since, at(1_020), limit),
+            Ok(Duration::from_millis(30))
+        );
+        assert_eq!(
+            busy_wait_left(&mut since, at(1_050), limit),
+            Err(Duration::from_millis(50))
+        );
+        // A step that made progress ends the spell (the loops set `busy_since = None`), however
+        // late into the copy the next busy step comes.
+        since = None;
+        assert_eq!(
+            busy_wait_left(&mut since, at(90_000), limit),
+            Ok(Duration::from_millis(50)),
+            "the wait counts from the start of this spell, not from the start of the copy"
+        );
+        // No wait at all gives up at the first busy step.
+        let mut since = None;
+        assert_eq!(
+            busy_wait_left(&mut since, at(5), Duration::ZERO),
+            Err(Duration::ZERO)
+        );
+        // A clock that reads earlier than the start of the spell cannot underflow.
+        let mut since = Some(at(100));
+        assert_eq!(busy_wait_left(&mut since, at(10), limit), Ok(limit));
+    }
+
+    #[test]
+    fn a_restore_into_a_destination_that_stays_locked_fails_after_the_busy_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup.sqlite");
+        drop(tiny_database(&backup, 10));
+        let live = dir.path().join("live.sqlite");
+        let mut destination = tiny_database(&live, 1);
+        destination.busy_timeout(Duration::ZERO).unwrap();
+        // Another connection holds the exclusive lock of the rollback-journal destination.
+        let holder = Connection::open(&live).unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        let mut options = DbOptions::new(&live);
+        options.busy_timeout = Duration::from_millis(60);
+
+        let started = Instant::now();
+        let error = restore_from(&options, &mut destination, &backup).unwrap_err();
+        let waited = started.elapsed();
+
+        let DbError::Backup(text) = &error else {
+            panic!("expected a backup error, got {error:?}");
+        };
+        assert!(text.contains("restore busy timeout expired"), "{text}");
+        assert!(text.contains("busy wait 60ms"), "{text}");
+        assert!(waited >= Duration::from_millis(60), "{waited:?}");
+        assert!(waited < Duration::from_secs(60), "{waited:?}");
+        holder.execute_batch("ROLLBACK;").unwrap();
+        drop(holder);
+        assert_eq!(count_rows(&live), 1, "the live database was not touched");
+        // Unlocked, the same restore completes.
+        restore_from(&options, &mut destination, &backup).unwrap();
+        assert_eq!(count_rows(&live), 10);
+    }
+
+    /// A progress callback that costs real time.
+    struct Slow(Duration);
+
+    impl BackupProgress for Slow {
+        fn step(&mut self, _remaining: i32) -> bool {
+            std::thread::sleep(self.0);
+            true
+        }
+    }
+
+    #[test]
+    fn completed_step_cannot_publish_after_callback_expires_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = tiny_database(&dir.path().join("app.sqlite"), 10);
+        let target = dir.path().join("backup.sqlite");
+        std::fs::write(&target, b"previous backup").unwrap();
+        let mut options = DbOptions::new("unused.sqlite");
+        options.busy_timeout = Duration::from_secs(2);
+        let mut slow = Slow(Duration::from_millis(2_100));
+        let error = online_backup_to(&options, &source, &target, Some(&mut slow)).unwrap_err();
+        assert!(
+            matches!(&error, DbError::Backup(m) if m.contains("operation timeout expired")),
+            "{error:?}"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous backup");
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            2,
+            "owned staging must be removed"
+        );
+    }
+
+    #[test]
+    fn the_budget_caps_a_busy_wait_that_is_longer_than_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.sqlite");
+        let source = tiny_database(&path, 10);
+        source.busy_timeout(Duration::ZERO).unwrap();
+        let holder = Connection::open(&path).unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        let target = dir.path().join("backup.sqlite");
+        std::fs::write(&target, b"previous backup").unwrap();
+        let mut options = DbOptions::new(&path);
+        options.busy_timeout = Duration::from_secs(30);
+
+        let budget = Duration::from_millis(500);
+        let error = backup_within(&options, &source, &target, budget, None).unwrap_err();
+        assert!(
+            matches!(&error, DbError::Backup(m) if m.contains("operation timeout expired")),
+            "{error:?}"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous backup");
+        holder.execute_batch("ROLLBACK;").unwrap();
+    }
+}

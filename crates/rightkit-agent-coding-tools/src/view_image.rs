@@ -337,6 +337,116 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx_in(root: &std::path::Path) -> ToolContext {
+        ToolContext::new(
+            "test-session",
+            root,
+            rightkit_agent_policy::PermissionMode::Bypass,
+            rightkit_agent_policy::WorkspaceTrust::Trusted,
+        )
+    }
+
+    /// Create a temp dir outside AppData to avoid the default read deny-glob `**/AppData/**`.
+    fn safe_tempdir() -> tempfile::TempDir {
+        // Beside the test binary: inside the managed build target, outside AppData.
+        let base = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("rightkit-agent-test-tmp");
+        std::fs::create_dir_all(&base).ok();
+        tempfile::TempDir::new_in(&base).unwrap()
+    }
+
+    #[tokio::test]
+    async fn view_image_rejects_missing_path() {
+        let ctx = ctx_in(&std::env::temp_dir());
+        let result = ViewImageTool.execute(json!({}), &ctx).await;
+        assert!(result.is_error);
+        assert!(result.content.contains("Missing required argument"));
+    }
+
+    #[tokio::test]
+    async fn view_image_rejects_nonexistent_file() {
+        let ctx = ctx_in(&std::env::temp_dir());
+        let result = ViewImageTool
+            .execute(json!({"path": "nonexistent_file_xyz.png"}), &ctx)
+            .await;
+        assert!(result.is_error);
+    }
+
+    #[tokio::test]
+    async fn view_image_rejects_non_image_extension() {
+        let tmp = safe_tempdir();
+        std::fs::write(tmp.path().join("test_view_image.txt"), "not an image").unwrap();
+        let ctx = ctx_in(tmp.path());
+        let result = ViewImageTool
+            .execute(json!({"path": "test_view_image.txt"}), &ctx)
+            .await;
+        assert!(result.is_error, "expected error, got: {}", result.content);
+        assert!(
+            result
+                .content
+                .contains("does not appear to be a supported image"),
+            "unexpected error: {}",
+            result.content
+        );
+    }
+
+    #[tokio::test]
+    async fn view_image_accepts_valid_png() {
+        let tmp = safe_tempdir();
+        // Minimal valid PNG (1x1 red pixel)
+        let png_bytes: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // signature
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR chunk len=13
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // 1x1
+            0x08, 0x02, 0x00, 0x00, 0x00, // bit depth=8, color=RGB
+            0x90, 0x77, 0x53, 0xDE, // IHDR CRC
+            0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, // IDAT chunk len=10
+            0x78, 0x9C, 0x62, 0x60, 0x60, 0x60, 0x00, 0x00, // compressed "0 0 0"
+            0x00, 0x04, 0x00, 0x01, 0x27, 0x34, 0x04, 0x2E, // IDAT CRC
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, // IEND
+            0xAE, 0x42, 0x60, 0x82, // IEND CRC
+        ];
+        std::fs::write(tmp.path().join("test_view_image.png"), png_bytes).unwrap();
+        let ctx = ctx_in(tmp.path());
+        let result = ViewImageTool
+            .execute(json!({"path": "test_view_image.png"}), &ctx)
+            .await;
+        assert!(
+            !result.is_error,
+            "expected success, got error: {}",
+            result.content
+        );
+        assert!(result.content.starts_with("[image-block]"));
+        assert!(result.content.contains("data_url: data:image/png;base64,"));
+        assert!(result.content.contains("dimensions: 1x1"));
+    }
+
+    /// ENG-19: a `.png`-named file whose bytes are not actually a PNG is
+    /// reported as unsupported for preview rather than being decoded/shown.
+    #[tokio::test]
+    async fn view_image_rejects_extension_signature_mismatch() {
+        let tmp = safe_tempdir();
+        std::fs::write(tmp.path().join("fake.png"), b"not really a png").unwrap();
+        let ctx = ctx_in(tmp.path());
+        let result = ViewImageTool
+            .execute(json!({"path": "fake.png"}), &ctx)
+            .await;
+        assert!(result.is_error, "expected error, got: {}", result.content);
+        assert!(
+            result.content.contains("unsupported for image preview"),
+            "unexpected error: {}",
+            result.content
+        );
+    }
+}
+
+#[cfg(test)]
 mod containment_tests {
     use super::*;
 

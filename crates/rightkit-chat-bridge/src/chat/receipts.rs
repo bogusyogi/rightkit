@@ -1075,8 +1075,8 @@ mod watch_tests {
                 .iter()
                 .all(|(_, item)| item.update.msg_id != "m-wake")
         );
-        // A watch for a message queued whole still reports (expired, or picked up when a Codex
-        // queue database on this computer has no such row).
+        // A watch for a message queued whole still reports: expired, since the scratch home has no
+        // Codex queue.
         assert!(
             queued
                 .iter()

@@ -26,7 +26,7 @@ import type {
   LocalModelProbeResult,
   LocalProviderRouteSuggestion,
   LspStatusView,
-  LspWorkspaceServer,
+  LspServerDraft,
   McpProbeResult,
   McpServerModeStatus,
   McpServerRow,
@@ -121,7 +121,7 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   mcpActionPending: string | null;
   mcpError: string | null;
   lspStatus: LspStatusView | null;
-  lspDraft: LspWorkspaceServer[];
+  lspDraft: LspServerDraft[];
   lspActionPending: string | null;
   lspError: string | null;
   selectedSession: SessionRow | null;
@@ -239,8 +239,10 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   onLoginMcpServer?: (server: McpServerRow) => void;
   onRefreshMcp: () => void;
   onRefreshLsp: () => void;
-  onLspDraft: (draft: LspWorkspaceServer[]) => void;
+  onLspDraft: (draft: LspServerDraft[]) => void;
   onSaveLsp: () => void;
+  onAllowLspServer: (language: string) => void;
+  onAllowDiscoveredLsp: (allow: boolean) => void;
   onRefreshSkills: () => void;
   onRefreshSkillGovernance: () => void;
   onRefreshSkillOptimizationRuns: () => void;

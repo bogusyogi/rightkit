@@ -3,32 +3,35 @@
 //! SIGKILLed daemon because Linux's parent-death signal reaches the direct child only).
 //!
 //! The test binary runs itself a second time as the supervisor (`RK_PARENT_DEATH_ROLE`). The
-//! supervisor starts `sh -c 'sleep A & sleep B'` tied to it, so the shell's children are not the
+//! supervisor starts a shell with two sleeps tied to it, so the shell's children are not the
 //! supervisor's own children, prints the shell's pid and waits. The test kills the supervisor with
 //! SIGKILL (no cleanup runs) and expects both sleeps to be gone within three seconds.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const ROLE: &str = "RK_PARENT_DEATH_ROLE";
-const TAG: &str = "RK_PARENT_DEATH_TAG";
+const PIDS: &str = "RK_PARENT_DEATH_PIDS";
 
-fn sleeps_running(tag: &str) -> Vec<u32> {
-    let output = Command::new("ps")
-        .args(["-A", "-o", "pid=,args="])
-        .output()
-        .expect("ps runs");
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let pid = fields.next()?.parse().ok()?;
-            // The command itself must be `sleep`: the shell's own line names the sleeps too.
-            let program = fields.next()?;
-            let arg = fields.next()?;
-            (program.ends_with("sleep") && arg.starts_with(&format!("300.{tag}"))).then_some(pid)
+/// Two sleeps below the shell, each recorded in the file `$0`.
+const SLEEPS: &str = "sleep 300 & echo $! >> \"$0\"; sleep 300 & echo $! >> \"$0\"; wait";
+
+/// Those of the sleeps recorded in `pids` that still run. The arguments are read again, so a number
+/// that now belongs to another program is not one of them.
+fn sleeps_running(pids: &Path) -> Vec<u32> {
+    let recorded = std::fs::read_to_string(pids).unwrap_or_default();
+    recorded
+        .split_inclusive('\n')
+        .filter_map(|line| line.strip_suffix('\n')?.parse().ok())
+        .filter(|pid: &u32| {
+            let ps = Command::new("ps")
+                .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+                .output()
+                .expect("ps runs");
+            String::from_utf8_lossy(&ps.stdout).trim() == "sleep 300"
         })
         .collect()
 }
@@ -36,9 +39,9 @@ fn sleeps_running(tag: &str) -> Vec<u32> {
 #[test]
 fn a_killed_supervisor_takes_the_childs_whole_group_with_it() {
     if std::env::var(ROLE).as_deref() == Ok("supervisor") {
-        let tag = std::env::var(TAG).expect("tag");
+        let pids = std::env::var_os(PIDS).expect("pid file");
         let mut shell = Command::new("sh");
-        shell.args(["-c", &format!("sleep 300.{tag}1 & sleep 300.{tag}2")]);
+        shell.args(["-c", SLEEPS]).arg(pids);
         let mut owned = rightkit_child_process::OwnedCommand::from_command(shell);
         owned.kill_on_parent_exit(true);
         let child = owned.spawn().expect("tied spawn");
@@ -47,7 +50,8 @@ fn a_killed_supervisor_takes_the_childs_whole_group_with_it() {
         return;
     }
 
-    let tag = format!("{}", std::process::id() % 9000 + 1000);
+    let dir = tempfile::tempdir().expect("scratch folder");
+    let pids = dir.path().join("pids");
     let mut supervisor = Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "--exact",
@@ -55,7 +59,7 @@ fn a_killed_supervisor_takes_the_childs_whole_group_with_it() {
             "--nocapture",
         ])
         .env(ROLE, "supervisor")
-        .env(TAG, &tag)
+        .env(PIDS, &pids)
         .stdout(Stdio::piped())
         .spawn()
         .expect("supervisor starts");
@@ -75,11 +79,11 @@ fn a_killed_supervisor_takes_the_childs_whole_group_with_it() {
         .expect("the supervisor reports the shell it started");
 
     let started = Instant::now();
-    while sleeps_running(&tag).len() < 2 && started.elapsed() < Duration::from_secs(10) {
+    while sleeps_running(&pids).len() < 2 && started.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(
-        sleeps_running(&tag).len(),
+        sleeps_running(&pids).len(),
         2,
         "both sleeps should be running before the kill"
     );
@@ -93,10 +97,10 @@ fn a_killed_supervisor_takes_the_childs_whole_group_with_it() {
     let _ = supervisor.wait();
 
     let killed = Instant::now();
-    while !sleeps_running(&tag).is_empty() && killed.elapsed() < Duration::from_secs(3) {
+    while !sleeps_running(&pids).is_empty() && killed.elapsed() < Duration::from_secs(3) {
         std::thread::sleep(Duration::from_millis(50));
     }
-    let survivors = sleeps_running(&tag);
+    let survivors = sleeps_running(&pids);
     for pid in &survivors {
         let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
     }

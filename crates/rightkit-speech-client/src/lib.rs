@@ -1436,3 +1436,37 @@ fn queue_progress(p: HostProgress, queue: bool) -> Progress {
         ProgressState::Other(_) => Progress::Host(p),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_host_with_no_live_host_self_hosts_and_takeover_needs_a_lower_ranked_other_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            plan_host(dir.path(), HostRole::HeardRightShell),
+            HostPlan::HostMyself
+        );
+        // No installed HeardRight on record: lower-priority roles also host themselves.
+        assert_eq!(
+            plan_host(dir.path(), HostRole::CutRight),
+            HostPlan::HostMyself
+        );
+
+        let record = ServiceRecord {
+            protocol_major: 1,
+            protocol_minor: 0,
+            role: HostRole::CutRight,
+            pid: std::process::id().wrapping_add(1),
+            endpoint: String::new(),
+            engine_version: String::new(),
+        };
+        assert!(should_request_takeover(
+            HostRole::HeardRightShell,
+            Some(&record)
+        ));
+        assert!(!should_request_takeover(HostRole::CutRight, Some(&record)));
+        assert!(!should_request_takeover(HostRole::HeardRightShell, None));
+    }
+}

@@ -298,7 +298,7 @@ public enum RightKitAXWindowAction {
 }
 
 /// One Accessibility notification, delivered on the main actor.
-public struct RightKitAXEvent: @unchecked Sendable {
+public struct RightKitAXEvent: Sendable {
     public let notification: String
     public let element: RightKitAXElement
 }

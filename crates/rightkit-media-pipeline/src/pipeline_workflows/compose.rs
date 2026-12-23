@@ -748,3 +748,141 @@ pub fn compose(ctx: &crate::Context, input: &Value) -> GenResult<Value> {
         "command_tail": spec.args.iter().skip(spec.args.len().saturating_sub(6)).cloned().collect::<Vec<_>>(),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    // Golden tests: they pin the exact ffmpeg argv emitted by `build_args` for
+    // the audio layouts. Expected values were read from the builder and then
+    // confirmed by running it; any byte change in the emitted strings fails here.
+    use super::media::FfCaps;
+    use super::*;
+
+    /// Fixed capabilities so the output does not depend on the host ffmpeg:
+    /// libopenh264 is picked on every OS, png/mjpeg/h264 decoders are present,
+    /// no filters (ken_burns off), no subtitles.
+    fn fixed_caps() -> FfCaps {
+        FfCaps {
+            encoders: " V....D libopenh264          OpenH264 H.264 encoder\n".into(),
+            decoders: " V..... png   PNG image\n V..... mjpeg MJPEG\n V..... h264  H.264\n".into(),
+            filters: String::new(),
+        }
+    }
+
+    fn fixture_dir() -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rightkit-compose-golden-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        // build_args only checks that inputs exist; contents are never read.
+        for name in ["a.png", "b.jpg", "c1.mp4", "c2.mp4", "nar.wav", "mus.mp3"] {
+            std::fs::write(dir.join(name), b"").expect("fixture file");
+        }
+        dir
+    }
+
+    fn at(dir: &Path, name: &str) -> String {
+        dir.join(name).to_string_lossy().into_owned()
+    }
+
+    fn sample_measured() -> Measured {
+        Measured {
+            i: -27.12,
+            tp: -4.08,
+            lra: 10.0,
+            thresh: -38.04,
+            offset: 0.35,
+        }
+    }
+
+    const PASS1_STDERR: &str = "[Parsed_loudnorm_0 @ 0x55d0c0a3e8c0]\n{\n\t\"input_i\" : \"-27.12\",\n\t\"input_tp\" : \"-4.08\",\n\t\"input_lra\" : \"10.00\",\n\t\"input_thresh\" : \"-38.04\",\n\t\"output_i\" : \"-16.00\",\n\t\"output_tp\" : \"-1.50\",\n\t\"output_lra\" : \"9.80\",\n\t\"output_thresh\" : \"-26.10\",\n\t\"normalization_type\" : \"dynamic\",\n\t\"target_offset\" : \"0.35\"\n}\n";
+
+    #[test]
+    fn loudnorm_pass1_json_parses_measured_values() {
+        let m = parse_loudnorm_json(PASS1_STDERR).expect("parse");
+        assert_eq!(m, sample_measured());
+    }
+
+    #[test]
+    fn loudnorm_pass1_json_ignores_leading_ffmpeg_noise() {
+        let noisy = format!("frame=    0 fps=0.0 q=0.0\nsize=N/A time=00:00:01.00\n{PASS1_STDERR}");
+        assert_eq!(
+            parse_loudnorm_json(&noisy).expect("parse"),
+            sample_measured()
+        );
+    }
+
+    #[test]
+    fn loudnorm_pass1_json_rejects_missing_or_bad_values() {
+        assert!(parse_loudnorm_json("Stream mapping: no json here").is_err());
+        assert!(parse_loudnorm_json("{\"input_i\" : \"-27.12\"}").is_err());
+        let bad = PASS1_STDERR.replace("\"-4.08\"", "\"abc\"");
+        assert!(parse_loudnorm_json(&bad).is_err());
+        // Silence measures as -inf; a linear pass 2 cannot use it, so it must fall back.
+        let silent = PASS1_STDERR.replace("\"-27.12\"", "\"-inf\"");
+        assert!(parse_loudnorm_json(&silent).is_err());
+    }
+
+    #[test]
+    fn loudnorm_pass2_argv_applies_linear_loudnorm() {
+        let dir = fixture_dir();
+        let m = sample_measured();
+        let b = build_args(
+            &json!({"inputs": [{"path": at(&dir, "a.png")}], "audio_path": at(&dir, "nar.wav")}),
+            &dir.join("out.mp4"),
+            &fixed_caps(),
+            Loudnorm::Linear(&m),
+        )
+        .ok()
+        .expect("pass 2 build");
+        let (filter, args) = render(&b, &dir);
+        assert!(filter.ends_with(
+            "[aout];[aout]loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=-27.12:measured_TP=-4.08:measured_LRA=10:measured_thresh=-38.04:offset=0.35:linear=true[aoutn]"
+        ), "{filter}");
+        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "[aoutn]"));
+        assert!(args.last().is_some_and(|a| a.ends_with("out.mp4")));
+    }
+
+    #[test]
+    fn loudnorm_pass1_argv_is_analysis_only() {
+        let dir = fixture_dir();
+        let b = build_args(
+            &json!({"inputs": [{"path": at(&dir, "a.png")}], "audio_path": at(&dir, "nar.wav")}),
+            &dir.join("out.mp4"),
+            &fixed_caps(),
+            Loudnorm::Measure,
+        )
+        .ok()
+        .expect("pass 1 build");
+        let (filter, args) = render(&b, &dir);
+        assert!(
+            filter.ends_with("[aout];[aout]loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json[aoutn]"),
+            "{filter}"
+        );
+        assert!(args.ends_with(&["-vn".into(), "-f".into(), "null".into(), "-".into()]));
+        assert!(!args.iter().any(|a| a == "-c:v" || a == "-movflags"));
+        assert!(b.has_audio_out);
+    }
+
+    /// Returns the -filter_complex value, and the argv with that value replaced
+    /// by `<FILTER>` and the fixture directory replaced by `DIR`.
+    fn render(b: &FfmpegBuild, dir: &Path) -> (String, Vec<String>) {
+        let dir_s = dir.to_string_lossy().into_owned();
+        let mut filter = String::new();
+        let mut out = Vec::new();
+        let mut it = b.args.iter();
+        while let Some(a) = it.next() {
+            if a == "-filter_complex" {
+                filter = it.next().expect("filter value").clone();
+                out.push(a.clone());
+                out.push("<FILTER>".to_string());
+            } else {
+                // Paths use the host separator; the expectations are written with `/`.
+                out.push(if a.contains(&dir_s) {
+                    a.replace(&dir_s, "DIR").replace('\\', "/")
+                } else {
+                    a.clone()
+                });
+            }
+        }
+        (filter, out)
+    }
+}

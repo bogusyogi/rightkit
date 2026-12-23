@@ -152,3 +152,150 @@ pub fn status_source<B: KeyStoreBackend>(backend: &B, provider_id: &str) -> KeyS
         Err(_) => KeySource::Unreadable,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    /// In-process keychain fake. `fail_writes` refuses every set; `fail_reads` refuses every get
+    /// even when the item is present, the shape of an ACL denial.
+    #[derive(Default)]
+    struct FakeKeychain {
+        entries: Mutex<HashMap<String, String>>,
+        fail_writes: bool,
+        fail_reads: bool,
+    }
+
+    impl FakeKeychain {
+        fn new() -> Self {
+            Self::default()
+        }
+
+        fn failing_writes() -> Self {
+            Self {
+                fail_writes: true,
+                ..Self::default()
+            }
+        }
+
+        fn unreadable_item() -> Self {
+            let backend = Self {
+                fail_reads: true,
+                ..Self::default()
+            };
+            backend
+                .entries
+                .lock()
+                .unwrap()
+                .insert("openrouter".to_string(), "sk-stored".to_string());
+            backend
+        }
+    }
+
+    impl KeyStoreBackend for FakeKeychain {
+        fn get(&self, _service: &str, key: &str) -> Result<String, KeyStoreError> {
+            if self.fail_reads {
+                return Err(KeyStoreError::Keyring("errSecAuthFailed".to_string()));
+            }
+            self.entries
+                .lock()
+                .unwrap()
+                .get(key)
+                .cloned()
+                .ok_or_else(|| KeyStoreError::NotFound {
+                    service: SERVICE.to_string(),
+                    key: key.to_string(),
+                })
+        }
+
+        fn set(&self, _service: &str, key: &str, value: &str) -> Result<(), KeyStoreError> {
+            if self.fail_writes {
+                return Err(KeyStoreError::Keyring("no secret service".to_string()));
+            }
+            self.entries
+                .lock()
+                .unwrap()
+                .insert(key.to_string(), value.to_string());
+            Ok(())
+        }
+
+        fn delete(&self, _service: &str, key: &str) -> Result<(), KeyStoreError> {
+            match self.entries.lock().unwrap().remove(key) {
+                Some(_) => Ok(()),
+                None => Err(KeyStoreError::NotFound {
+                    service: SERVICE.to_string(),
+                    key: key.to_string(),
+                }),
+            }
+        }
+    }
+
+    #[test]
+    fn read_returns_keychain_value() {
+        let backend = FakeKeychain::new();
+        backend.set(SERVICE, "openrouter", "sk-keychain").unwrap();
+        assert_eq!(
+            read_key(&backend, "openrouter").as_deref(),
+            Some("sk-keychain")
+        );
+    }
+
+    #[test]
+    fn read_missing_reports_none() {
+        let backend = FakeKeychain::new();
+        assert_eq!(read_key(&backend, "openrouter"), None);
+    }
+
+    #[test]
+    fn write_stores_in_keychain() {
+        let backend = FakeKeychain::new();
+        write_key(&backend, "openrouter", "sk-new").unwrap();
+        assert_eq!(backend.get(SERVICE, "openrouter").unwrap(), "sk-new");
+    }
+
+    #[test]
+    fn write_fails_closed_when_keychain_unavailable() {
+        let backend = FakeKeychain::failing_writes();
+        let error = write_key(&backend, "openrouter", "sk-new").unwrap_err();
+        assert!(error.contains("OS keychain"));
+        assert!(!error.contains("sk-new"));
+    }
+
+    #[test]
+    fn remove_clears_the_keychain_item_and_tolerates_absence() {
+        let backend = FakeKeychain::new();
+        backend.set(SERVICE, "openrouter", "sk-old").unwrap();
+        remove_key(&backend, "openrouter").unwrap();
+        assert!(backend.get(SERVICE, "openrouter").is_err());
+        remove_key(&backend, "openrouter").unwrap();
+    }
+
+    #[test]
+    fn a_key_the_os_refuses_is_not_reported_as_missing() {
+        // The exact failure that shipped: the item is stored, but the keychain
+        // refuses this binary because the ad-hoc-signed engine's cdhash changed
+        // on rebuild. Telling the user "missing" sends them to re-add a key they
+        // already added; they need to be told it cannot be opened.
+        let backend = FakeKeychain::unreadable_item();
+
+        let source = status_source(&backend, "openrouter");
+        assert_eq!(source, KeySource::Unreadable);
+        assert_ne!(source, KeySource::Missing);
+        assert_eq!(source.as_str(), "unreadable");
+        assert!(source.remedy().is_some(), "must tell the user what to do");
+
+        // A genuinely absent key still reports Missing — the two must not blur.
+        let empty = FakeKeychain::new();
+        assert_eq!(status_source(&empty, "openrouter"), KeySource::Missing);
+        assert!(KeySource::Missing.remedy().is_none());
+    }
+
+    #[test]
+    fn status_source_reports_keychain_when_stored() {
+        let backend = FakeKeychain::new();
+        backend.set(SERVICE, "openrouter", "sk-stored").unwrap();
+        assert_eq!(status_source(&backend, "openrouter"), KeySource::Keychain);
+    }
+}

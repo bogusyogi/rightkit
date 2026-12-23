@@ -144,9 +144,7 @@ fn capability_durations(v: &Value) -> Option<DurationRule> {
             return Some(DurationRule::Set { secs });
         }
     }
-    let min = u32::try_from(v["min_duration_s"].as_u64()?).ok()?;
-    let max = u32::try_from(v["max_duration_s"].as_u64()?).ok()?;
-    (min <= max).then_some(DurationRule::Range { min, max })
+    duration_range(v)
 }
 
 fn structured_durations(v: &Value) -> Option<DurationRule> {
@@ -154,18 +152,22 @@ fn structured_durations(v: &Value) -> Option<DurationRule> {
         let mut secs: Vec<u32> = a
             .iter()
             .filter_map(|x| x.as_u64())
-            .map(|x| x as u32)
+            .filter_map(|x| u32::try_from(x).ok())
             .collect();
         secs.sort_unstable();
         if !secs.is_empty() {
             return Some(DurationRule::Set { secs });
         }
     }
-    let (min, max) = (v["min_duration_s"].as_u64()?, v["max_duration_s"].as_u64()?);
-    Some(DurationRule::Range {
-        min: min as u32,
-        max: max as u32,
-    })
+    duration_range(v)
+}
+
+/// `min_duration_s` to `max_duration_s`; `None` when the row names no range or an empty one, which
+/// would refuse every duration.
+fn duration_range(v: &Value) -> Option<DurationRule> {
+    let min = u32::try_from(v["min_duration_s"].as_u64()?).ok()?;
+    let max = u32::try_from(v["max_duration_s"].as_u64()?).ok()?;
+    (min <= max).then_some(DurationRule::Range { min, max })
 }
 
 /// Read a duration rule from a label such as `Wan 2.2 (5 or 8 s, $0.01/s)`.

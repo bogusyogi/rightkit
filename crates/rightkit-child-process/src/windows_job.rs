@@ -400,3 +400,6 @@ impl Drop for WindowsJob {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

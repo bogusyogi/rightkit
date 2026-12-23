@@ -74,7 +74,7 @@ private final class FakeTransport: WatchMessageTransport {
     }
     #expect(WatchReceipts.confirmed(requested: ["a", "b", "c"], received: ["c", "a"]) == ["a", "c"])
     #expect(WatchReceipts.queryChunks((0..<250).map(String.init)).map(\.count) == [100, 100, 50])
-    let defaults = UserDefaults(suiteName: "rk-bridge-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: NSTemporaryDirectory() + "rk-bridge-\(UUID().uuidString)")!
     let log = BoundedStringLog(defaults: defaults, key: "k", limit: 2)
     #expect(log.insertIfNew("x") && !log.insertIfNew("x"))
     log.remember("y"); log.remember("z")
@@ -82,7 +82,7 @@ private final class FakeTransport: WatchMessageTransport {
 }
 
 @Test func concurrentInsertIfNewAdmitsEachValueExactlyOnceAndStillPrunes() {
-    let suite = "rk-bridge-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rk-bridge-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     let accepted = NSLock()
     nonisolated(unsafe) var wins: [String] = []
@@ -112,9 +112,9 @@ private func recordingKeys() -> WatchRecordingStorageKeys {
 }
 
 @Test func recordingAssignmentIsOptInAndAcknowledgesOnlyDurableReturnedIdentity() throws {
-    let suite = "rk-receive-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rk-receive-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    let root = URL(fileURLWithPath: suite)
     defer {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
@@ -183,9 +183,9 @@ private func recordingKeys() -> WatchRecordingStorageKeys {
 }
 
 @Test func recordingManifestSoftCapPreservesPendingAndEvictsOnlyOldFinishedRows() throws {
-    let suite = "rk-manifest-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rk-manifest-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    let root = URL(fileURLWithPath: suite)
     defer {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
@@ -259,9 +259,9 @@ private final class ReceiptTransport: WatchMessageTransport {
 }
 
 @Test func receiptObservationsFollowDurableIngestAndPreserveRollbackPolicy() throws {
-    let suite = "rk-receipt-events-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rk-receipt-events-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    let root = URL(fileURLWithPath: suite)
     defer {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
@@ -302,9 +302,9 @@ private final class ReceiptTransport: WatchMessageTransport {
 }
 
 @Test func activationReplayUsesNewestDurableRowsWithoutLimitingReceiptQueries() throws {
-    let suite = "rk-receipt-replay-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rk-receipt-replay-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    let root = URL(fileURLWithPath: suite)
     defer {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)

@@ -177,4 +177,23 @@ mod tests {
         assert!(latch.clear());
         assert!(latch.exhaustions().is_empty());
     }
+
+    #[test]
+    fn a_reader_sees_the_latch_its_live_supervisor_wrote_and_nothing_from_another_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("latch.json");
+        let mut latch = CrashLatch::new();
+        let now = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        latch.record_exhaustion(now);
+        latch.write(&path, Some(now + COOLDOWN_MS)).unwrap();
+        assert!(read_pause(&path).is_some_and(|p| p.latched && p.retry_in_s > 0));
+        std::fs::write(&path, r#"{"version":1}"#).unwrap();
+        assert_eq!(read_pause(&path), None);
+    }
 }
