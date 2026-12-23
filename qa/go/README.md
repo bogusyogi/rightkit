@@ -10,6 +10,8 @@ On macOS the owner's private token file check reads the file's ACL with `fgetatt
 
 Track shared QA migration in #2320. Existing journeys remain until the Go programs match their observed results on the same signed releases.
 
+`ios` and the command `cmd/rightkit-qa-ios` hold the iOS device readiness and screenshot evidence checks, the trace summary, the real-Shortcut run and the Shortcut build; the app's values come from a JSON config, and only `shortcut-e2e --device` touches a device.
+
 ## Binary and browser journeys
 
 `e2e` runs a command-line binary and its daemon inside a sandbox, drives its terminal interface, reads its SQLite database, serves model provider stubs and drives a Chromium page. A consumer calls `e2e.Configure` with one `e2e.Product` value before any journey runs: its names, environment variable names, route file, model ids and trust prompt text.
@@ -32,6 +34,26 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 `synthetic` makes the logins of import, speed and memory journeys at run time and writes them as a Chrome password export. Remove that file in a defer: it holds the made-up passwords in plain text.
 
+## Running journeys
+
+`journeys` (command `cmd/qa-journeys`) runs the Go journeys that an app lists in `journeys.toml`. It compiles nothing. An entry names its test next to its other keys:
+
+```toml
+[[journey]]
+id = "J-001"
+title = "..."
+platforms = ["macos", "windows"]
+go = { output = "qa-go/journeys-go", dir = "qa-e2e/go", test = "TestJ001" }
+```
+
+`output` is `<gate workspace>/<stored program>` without `.exe`, `dir` is the package's folder, `test` is one name or a list. `qa-journeys check` reads the file and finds each test in its folder. `qa-journeys run --commit SHA --stored FILE --out NEWDIR` takes the reply of `gate stored --commit SHA --to build`, checks each program against the gate's digest for that commit, and runs the journeys one after another without a time limit. It writes one log per test and `result.json` (`rightkit.journeys.go/1`). It sets no switch: set the app's own in the environment.
+
+Only a journey whose test passed, with no part skipped, is `passed`. A test whose every error, or whose skip, starts with `BLOCKED:` is `blocked`, unless it also panics or a second part fails: then it is `failed`, and a journey is as good as its worst test. Without `--id` every journey of the platform that is not `state = "declared"` is chosen, and one that names no Go test is `missing`. An unknown id, another commit or a changed program is refused before anything starts. `release_critical` is not read: QA informs the owner and never blocks a release (`docs/design/SUITE-QA-ARCHITECTURE.md`). Run it in a checkout of that commit: the runner reads `journeys.toml` and the start folders from disk and does not compare them with the commit; the result names the file's digest. Do not skip inside `synctest.Test`: Go reports no skip there.
+
+Give all of an app's runnable entries their `go` key in one change. The Rust `rightkit-qa` runner refuses a `journeys.toml` that has the key, and `right-release qa` with it. The result is not the receipt of the Rust `rightkit-qa` runner, and `right-release qa` does not accept it.
+
 ## Journeys that write
+
+An app's own journeys build on the session with `appdriver` (attributes, windows, waits), `liveapp`, `eventlog` (reads only what this run appended to the app's log), `capturejourney`, `desktopcapture`, `pageaudit`, `overlayqa`, `proof` and `signing`. None of them records, types into another app or writes the clipboard.
 
 A vault app's journeys that write run in a `rightctl` session; `vaultscreen` adds the steps of a vault window. Before the session opens, `disposable.ProveTester` runs the tester engine's `doctor` and refuses every answer but the tester identity with a data folder of its own, apart from the owner's; `owner.TesterBinary` refuses the installed app. `synthetic` makes the logins it imports and `canary` searches the window and the files for the secrets it typed. Type a secret with `vaultscreen.TypeSecret`, never `Session.TypeInto`: a password field reports no value, so that wait can only time out. A written secrets file and the clipboard are cleaned up in a `defer` or `t.Cleanup` that reports its own failure on the test.
