@@ -220,9 +220,6 @@ features = "observer"
 [workspace.rightkit-license]
 features = "update-auth,engine-gate"
 
-[workspace.rightkit-media-pipeline]
-features = "motion"
-
 [workspace.rightkit-playback]
 features = "tauri"
 
