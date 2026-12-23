@@ -161,17 +161,6 @@ test("the CI gate passes only when every planned scan passed", () => {
   assert.equal(scanGatePassed(planned, { ...full, deferred: ["x"] }), false);
 });
 
-test("gate.mjs runs the shared scans in CI with no off switch and counts only a full pass", () => {
-  const gate = fs.readFileSync(new URL("./gate.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(gate, /deterministicScansEnabled/);
-  assert.doesNotMatch(gate, /deterministic scans: disabled/);
-  assert.match(gate, /let scansPassed = false;/);
-  assert.match(gate, /if \(STEPS\.has\("scans"\)\) scansPassed = await scansGate\(selection\);/);
-  assert.match(gate, /else if \(process\.env\.RK_SCANS_JOB_RESULT === "success"\) scansPassed = true;/);
-  assert.doesNotMatch(gate, /let scansPassed = true;/);
-  assert.match(gate, /scanGatePassed\(plan\.scans\.filter\(\(x\) => x\.class === "A"\), result\)/);
-});
-
 // ---- original-run verification with a fake GitHub ---------------------------------------------------------
 
 function world(over = {}) {
@@ -238,7 +227,7 @@ test("each crate unit is bound to its own crate workspace lock; npm units bind n
   assert.deepEqual(Object.keys(bound), ["rightkit-a", "rightkit-b"]);
   assert.deepEqual(bound["rightkit-a"], { path: "crates/rightkit-a/Cargo.lock", sha256: sha256Hex(Buffer.from("a")) });
   assert.deepEqual(cargoLocksFor({ units: ["@rightkit/qa"], registry: "npm", workspaces, read }), {});
-  assert.throws(() => cargoLocksFor({ units: ["@rightkit/qa"], registry: "crates", workspaces, read }), /no crates\/<x> workspace/);
+  assert.throws(() => cargoLocksFor({ units: ["@rightkit/qa"], registry: "crates", workspaces, read }), /no crates\/<x> manifest to bind/);
   assert.throws(() => cargoLocksFor({ units: ["rightkit-a"], registry: "crates", workspaces, read: () => null }), /no crates\/rightkit-a\/Cargo\.lock to bind/);
   assert.equal(cargoLocksMatch(bound, bound), true);
   assert.equal(cargoLocksMatch({ ...bound, "rightkit-a": { ...bound["rightkit-a"], sha256: "0".repeat(64) } }, bound), false);

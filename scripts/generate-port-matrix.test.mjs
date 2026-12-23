@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_ROOT } from "./generate-index.mjs";
+import { APP_REPOS, DEFAULT_ROOT } from "./generate-index.mjs";
 import {
   CLASSES, DOMAINS, PORT_MATRIX_HTML, PORT_MATRIX_JSON, PORT_MATRIX_MD, PORT_MATRIX_OUTPUTS, STATES, applePinState, buildPortMatrixModel,
   checkPortMatrixConsistency, generatePortMatrix, parseAppDirArg, parsePreflightOutput, parseSwiftPackage, parseXcodegen, renderPortMatrix,
@@ -73,7 +73,8 @@ function fixture() {
       { id: "M3", name: "Engine", profile: "desktop", owners: [owner("rightkit-gamma", "cargo")] },
     ],
     pendingRows: [{ id: "M21", name: "Test mode", profile: "desktop", owners: [], pendingOwners: [owner("rightkit-delta", "cargo")] }],
-    appAmendments: { apptwo: { notApplicable: { M3: "Ratified ruling: no engine child process." } } },
+    appAmendments: { apptwo: { profile: "desktop", notApplicable: { M3: "Ratified ruling: no engine child process." } } },
+    migrationExclusions: { sellright: "release consumer", legion: "tool consumer" },
   });
 
   // appone: every pin state, an N/A ruling (declared, not ratified), exceptions in the legacy object shape.
@@ -94,7 +95,7 @@ function fixture() {
     ],
   });
   // apptwo: foundation row M1 with two owners where one is missing; M2 missing; M3 ruled and ratified; exceptions as a bare array.
-  write(path.join(workspace, "apptwo/rightkit-mandatory.json"), { notApplicable: { M3: "Ratified ruling: no engine child process." } });
+  write(path.join(workspace, "apptwo/rightkit-mandatory.json"), { app: "apptwo", notApplicable: { M3: "Ratified ruling: no engine child process." } });
   write(path.join(workspace, "apptwo/Cargo.toml"), '[package]\nname = "apptwo"\nversion = "1.0.0"\n[dependencies]\nrightkit-alpha = "=0.2.0"\n');
   write(path.join(workspace, "apptwo/.rightkit/ownership-exceptions.json"), [{ capability: "alpha-cap", reason: "x" }, { package: "@rightkit/ui", capability: "ui-cap", issue: "" }]);
   // appfour: profile apple (unratified, no rows), Apple targets, RK-ready packages.
@@ -131,6 +132,9 @@ function fixture() {
   return { base, root, workspace, triage };
 }
 
+// The command writes the matrix only when every app it reads is there (ef588662e); an empty directory is enough.
+const holdApps = (fx) => { for (const app of [...APP_REPOS, "appthree"]) mkdirSync(path.join(fx.workspace, app), { recursive: true }); };
+
 const modelOf = (fx, extra = {}) => buildPortMatrixModel({ root: fx.root, workspace: fx.workspace, now: NOW, triage: fx.triage, ...extra });
 const cellOf = (model, pkg, app) => model.packages.find((p) => p.name === pkg).cells[app];
 const appOf = (model, name) => model.apps.find((a) => a.name === name);
@@ -142,7 +146,7 @@ test("every cell state appears, with its detail", () => {
   for (const pkg of model.packages) for (const cell of Object.values(pkg.cells)) seen.add(cell.state);
   assert.deepEqual([...seen].sort(), STATES.map((s) => s.state).sort(), "exactly the ten tokens, all of them used");
 
-  assert.deepEqual(cellOf(model, "rightkit-alpha", "appone"), { state: "adopted", detail: "=0.2.0", rows: ["M1"] });
+  assert.deepEqual(cellOf(model, "rightkit-alpha", "appone"), { state: "current", detail: "=0.2.0", rows: ["M1"] });
   assert.equal(cellOf(model, "rightkit-beta", "appone").state, "range", "0.3 admits 0.3.0");
   assert.equal(cellOf(model, "rightkit-beta", "appone").detail, "0.3");
   assert.deepEqual([cellOf(model, "@rightkit/ui", "appone").state, cellOf(model, "@rightkit/ui", "appone").detail], ["stale", "0.9.0\u21921.0.0"]);
@@ -163,7 +167,7 @@ test("a foundation row with two owners is declared only when every owner is pinn
   const m1 = two.foundationRows.find((r) => r.id === "M1");
   assert.equal(m1.status, "open");
   assert.deepEqual(m1.missing, ["@rightkit/ui"]);
-  assert.deepEqual(m1.owners.map((o) => [o.name, o.state]), [["@rightkit/ui", "missing"], ["rightkit-alpha", "adopted"]]);
+  assert.deepEqual(m1.owners.map((o) => [o.name, o.state]), [["@rightkit/ui", "missing"], ["rightkit-alpha", "current"]]);
   assert.match(cellOf(model, "rightkit-alpha", "apptwo").detail, /M1 incomplete: missing @rightkit\/ui/, "the pinned co-owner says what its row still misses");
   assert.equal(appOf(model, "appone").foundationRows.find((r) => r.id === "M1").status, "declared");
   assert.deepEqual(two.progress.foundation.openRows.map((r) => [r.id, r.missing]), [["M1", ["@rightkit/ui"]], ["M2", ["rightkit-beta"]]]);
@@ -194,20 +198,21 @@ test("exceptions: expired, without issue, legacy shape, bare array, capability-o
 test("N/A rulings show the row id, ratified or only declared; a ruling with a short reason is ignored", () => {
   const model = modelOf(fixture());
   assert.deepEqual([cellOf(model, "rightkit-gamma", "apptwo").state, cellOf(model, "rightkit-gamma", "apptwo").detail], ["n/a", "M3 ratified"]);
-  assert.deepEqual([cellOf(model, "rightkit-gamma", "appone").state, cellOf(model, "rightkit-gamma", "appone").detail], ["n/a", "M3 declared"]);
-  assert.deepEqual(appOf(model, "appone").declaration.ignored, ["M2"], "the reason 'short' is under 10 characters");
+  assert.deepEqual([cellOf(model, "rightkit-gamma", "appone").state, cellOf(model, "rightkit-gamma", "appone").detail], ["missing", "M3"], "a declaration no ruling ratifies removes nothing");
+  assert.deepEqual(appOf(model, "appone").declaration.ignored, ["M2: N/A declaration needs a reason (>= 10 chars); ignored"], "the reason 'short' is under 10 characters");
   assert.equal(appOf(model, "appone").foundationRows.find((r) => r.id === "M2").status, "declared", "so M2 still applies");
   assert.deepEqual(appOf(model, "apptwo").declaration.notApplicable.map((n) => [n.row, n.ratified]), [["M3", true]]);
   const f = appOf(model, "appone").progress.foundation;
-  assert.deepEqual([f.rowsTotal, f.rowsDeclared, f.rowsRuled, f.rowsOpen], [3, 2, 1, 0]);
+  assert.deepEqual([f.rowsTotal, f.rowsDeclared, f.rowsRuled, f.rowsOpen], [3, 2, 0, 1]);
+  assert.deepEqual(appOf(model, "appone").declaration.notApplicable.map((n) => [n.row, n.ratified]), [["M3", false]]);
 });
 
 test("progress: foundation owners pinned current over required, add-ons reported apart", () => {
   const model = modelOf(fixture());
   const one = appOf(model, "appone").progress;
-  // required: @rightkit/ui, rightkit-alpha, rightkit-beta (M3 is ruled); current: alpha (adopted), beta (range); ui is stale.
-  assert.deepEqual([one.foundation.ownersRequired, one.foundation.ownersCurrent, one.foundation.ownersPinned, one.foundation.percent], [3, 2, 3, 67]);
-  assert.deepEqual(one.addons, { total: 4, adopted: 1, current: 1, stale: 0, local: 0 }, "delta, unused, web and RightKitSwift are add-ons; the ghost is a tool; delta is ahead");
+  // required: @rightkit/ui, rightkit-alpha, rightkit-beta, rightkit-gamma (M3 is not ratified); current: alpha, beta (range); ui is stale.
+  assert.deepEqual([one.foundation.ownersRequired, one.foundation.ownersCurrent, one.foundation.ownersPinned, one.foundation.percent], [4, 2, 3, 50]);
+  assert.deepEqual(one.addons, { total: 4, pinned: 1, current: 0, stale: 0, local: 0 }, "delta, unused, web and RightKitSwift are add-ons; the ghost is a tool; delta is ahead");
   const two = appOf(model, "apptwo").progress.foundation;
   assert.deepEqual([two.ownersRequired, two.ownersCurrent, two.percent, two.rowsDeclared, two.rowsRuled, two.rowsOpen], [3, 1, 33, 0, 1, 2]);
   const four = appOf(model, "appfour").progress.foundation;
@@ -233,12 +238,19 @@ test("class rule: foundation owners, add-ons, and tools (private, or consumed on
 });
 
 test("Apple targets: tag, branch, path and range pins, products linked, test-only paths left out", () => {
-  const model = modelOf(fixture());
+  const fx = fixture();
+  const stagedOnly = appOf(modelOf(fx), "appfour").appleTargets.find((t) => t.file === "ios/project.yml");
+  assert.equal(stagedOnly.state, "ahead", "a staged version is not a published one");
+  const versionsFile = path.join(fx.root, "packages/release/rightkit-versions.json");
+  const versions = JSON.parse(readFileSync(versionsFile, "utf8"));
+  versions.swift["rightkit-swift"] = { url: "https://github.com/Orthic-Labs/rightkit", version: "0.8.0" };
+  write(versionsFile, versions);
+  const model = modelOf(fx);
   const targets = appOf(model, "appfour").appleTargets;
   const byFile = Object.fromEntries(targets.map((t) => [t.file, t]));
   assert.deepEqual(Object.keys(byFile).sort(), ["ios/project.yml", "mac/Pill/Package.swift", "swift/Local/Package.swift", "tools/New/Package.swift", "tools/Old/Package.swift", "tools/Range/Package.swift"]);
   const ios = byFile["ios/project.yml"];
-  assert.deepEqual([ios.system, ios.pinKind, ios.pinVersion, ios.state, ios.products], ["xcodegen", "tag", "0.8.0", "adopted", ["RightKitLicense", "RightKitStore"]]);
+  assert.deepEqual([ios.system, ios.pinKind, ios.pinVersion, ios.state, ios.products], ["xcodegen", "tag", "0.8.0", "current", ["RightKitLicense", "RightKitStore"]]);
   const pill = byFile["mac/Pill/Package.swift"];
   assert.deepEqual([pill.system, pill.pinKind, pill.pinRef, pill.state, pill.products], ["swiftpm", "branch", "main", "local", ["RightKitAppleCredentials"]]);
   const local = byFile["swift/Local/Package.swift"];
@@ -247,9 +259,9 @@ test("Apple targets: tag, branch, path and range pins, products linked, test-onl
   assert.equal(byFile["tools/Old/Package.swift"].state, "stale");
   assert.equal(byFile["tools/Old/Package.swift"].detail, "0.7.0\u21920.8.0");
   assert.equal(byFile["tools/New/Package.swift"].state, "ahead");
-  // The RightKitSwift row: latest is the highest recorded version (the retired mirror tag is ignored), the cell takes the worst target.
+  // The RightKitSwift row: the published version, and the cell takes the worst target.
   assert.equal(cellOf(model, "RightKitSwift", "appfour").state, "stale");
-  assert.equal(model.packages.find((p) => p.name === "RightKitSwift").registry, "");
+  assert.equal(model.packages.find((p) => p.name === "RightKitSwift").registry, "0.8.0");
   assert.equal(model.packages.find((p) => p.name === "RightKitSwift").staged, "0.8.0");
   assert.deepEqual(model.packages.find((p) => p.name === "RightKitSwift").products, ["RightKitHub", "RightKitLicense"]);
 });
@@ -274,7 +286,7 @@ test("Apple parsers: XcodeGen map and flow styles, Package.swift requirements, r
   assert.equal(swift.packages[2].attrs.from, "1.0.0");
   const revision = { kind: "revision", ref: "0123456789abcdef", requirement: "revision 0123456789ab" };
   assert.deepEqual(applePinState(revision, "0.8.0"), { state: "local", detail: "revision 0123456789ab" });
-  assert.equal(applePinState({ kind: "tag", version: "0.8.0", exactPin: true }, "0.8.0").state, "adopted");
+  assert.equal(applePinState({ kind: "tag", version: "0.8.0", exactPin: true }, "0.8.0").state, "current");
   assert.equal(applePinState({ kind: "tag", version: "0.8.0", exactPin: false }, "1.2.0").state, "stale", "from 0.8.0 stops below 1.0.0");
   assert.equal(applePinState({ kind: "tag", version: "0.8.0", exactPin: true }, "").state, "ahead");
 });
@@ -326,12 +338,12 @@ test("workspace resolution: explicit, the default when it exists, else the paren
   assert.equal(resolveWorkspace(null, fx.root, fx.workspace), fx.workspace, "the default exists");
   assert.equal(resolveWorkspace(null, fx.root, path.join(fx.base, "no-such-default")), fx.base, "the default is missing: the parent of the RightKit root");
   assert.equal(resolveWorkspace(undefined, path.join(fx.base, "rightkit", "."), "/Volumes/D/claude-missing"), fx.base);
-  // Through the model: without a workspace the apps are the siblings of the root (appone is not one; the fixture keeps them in apps/).
+  // Through the model: with no workspace and no default one the apps are the siblings of the root (appone is not one; the fixture keeps them in apps/).
   const sibling = path.join(fx.base, "appone");
   write(path.join(sibling, "Cargo.toml"), '[package]\nname = "appone"\nversion = "1.0.0"\n[dependencies]\nrightkit-alpha = "=0.2.0"\n');
-  const model = buildPortMatrixModel({ root: fx.root });
+  const model = buildPortMatrixModel({ root: fx.root, workspace: resolveWorkspace(null, fx.root, path.join(fx.base, "no-such-default")) });
   assert.equal(appOf(model, "appone").present, true);
-  assert.equal(cellOf(model, "rightkit-alpha", "appone").state, "adopted");
+  assert.equal(cellOf(model, "rightkit-alpha", "appone").state, "current");
 });
 
 test("--app-dir overrides the workspace directory of one app", () => {
@@ -343,7 +355,7 @@ test("--app-dir overrides the workspace directory of one app", () => {
   write(path.join(elsewhere, "Cargo.toml"), '[package]\nname = "two"\nversion = "1.0.0"\n[dependencies]\nrightkit-beta = "=0.3.0"\nrightkit-alpha = "=0.2.0"\n');
   const model = modelOf(fx, { appDirs: { apptwo: elsewhere, extra: path.join(fx.base, "elsewhere") } });
   assert.equal(appOf(model, "apptwo").dir, elsewhere);
-  assert.equal(cellOf(model, "rightkit-beta", "apptwo").state, "adopted", "the pins come from the override directory");
+  assert.equal(cellOf(model, "rightkit-beta", "apptwo").state, "current", "the pins come from the override directory");
   assert.equal(appOf(model, "extra").group, "other app", "an override for an unlisted app adds it");
 });
 
@@ -400,7 +412,7 @@ test("the Markdown output: stamp, summary, one table per domain, Apple targets, 
   assert.ok(md.includes("node scripts/generate-index.mjs --check-adoption"), "drift-check command");
   assert.ok(md.includes("node scripts/generate-index.mjs --workspace"), "regenerate command");
   assert.ok(md.includes("node scripts/generate-index.mjs --check\n"), "local check command");
-  assert.match(md, /\| appone \| mandatory-set app \| desktop \| 67% \(2\/3 owners current\) \| 3\/3 \(1 ruled\) \|/);
+  assert.match(md, /\| appone \| mandatory-set app \| desktop \| 50% \(2\/4 owners current\) \| 2\/3 \|/);
   assert.match(md, /\| apptwo \| mandatory-set app \| desktop \| 33% \(1\/3 owners current\) \|/);
   assert.match(md, /\| appfour \| mandatory-set app \| apple \| n\/a \(no foundation rows for this app\) \|/);
   assert.match(md, /- \*\*apptwo\*\*: M1 Window host \(missing @rightkit\/ui\); M2 Database \(missing rightkit-beta\)/);
@@ -422,7 +434,7 @@ test("the HTML output is self-contained: no network, no external assets, filters
   assert.match(html, /<table id="matrix"><caption class="vh">/);
   assert.match(html, /<th scope="row" class="pkg"><code>rightkit-alpha<\/code>/);
   assert.match(html, /<th scope="col" rowspan="2" class="pkg">Package<\/th>/);
-  assert.match(html, /<div class="bar" role="img" aria-label="appone: 2 of 3 foundation owners pinned current, 67 percent"><span style="width:67%"><\/span><\/div>/);
+  assert.match(html, /<div class="bar" role="img" aria-label="appone: 2 of 4 foundation owners pinned current, 50 percent"><span style="width:50%"><\/span><\/div>/);
   assert.match(html, /<details class="rk"><summary>RK-ready &amp; to-move \(4\)<\/summary>/);
   assert.match(html, /<p id="stamp">Stamp: generated 2026-10-24T12:00:00Z from RightKit not a git repo;/);
   assert.ok(html.includes('<th scope="col" class="apple" data-app="appfour" title="ios/project.yml">'), "Apple targets are sub-columns of their app");
@@ -488,11 +500,18 @@ test("generate-index writes the matrix next to the other docs; --check and --che
   const fx = fixture();
   const args = ["--root", fx.root, "--workspace", fx.workspace, "--triage", fx.triage, "--now", NOW];
   const run = (...more) => spawnSync(process.execPath, [script, ...args, ...more], { encoding: "utf8" });
+  holdApps(fx);
+  rmSync(path.join(fx.workspace, "appthree"), { recursive: true });
+  const refused = run();
+  assert.equal(refused.status, 3, refused.stderr);
+  assert.match(refused.stderr, /MISSING appthree \(port matrix\)/);
+  assert.throws(() => readFileSync(path.join(fx.root, PORT_MATRIX_JSON)), /ENOENT/, "a refused write leaves no matrix");
+  holdApps(fx);
   const written = run();
   assert.equal(written.status, 0, written.stderr);
   for (const rel of PORT_MATRIX_OUTPUTS) assert.match(written.stdout, new RegExp(`${rel.replace(/[.]/g, "\\.")}: \\d+ lines`), rel);
   assert.match(written.stdout, /port matrix: 10 packages x 6 apps/);
-  assert.match(written.stdout, /appone\s+ 67% \(2\/3 owners current\)/);
+  assert.match(written.stdout, /appone\s+ 50% \(2\/4 owners current\)/);
   for (const rel of PORT_MATRIX_OUTPUTS) assert.ok(readFileSync(path.join(fx.root, rel), "utf8").length > 100, rel);
 
   // --check: no app repos needed; the MD and HTML must be the rendering of the JSON.
@@ -526,6 +545,7 @@ test("generate-index writes the matrix next to the other docs; --check and --che
 
 test("a written matrix keeps every output the same when the stamp is the only thing that changed", () => {
   const fx = fixture();
+  holdApps(fx);
   const run = (now) => spawnSync(process.execPath, [script, "--root", fx.root, "--workspace", fx.workspace, "--now", now], { encoding: "utf8" });
   assert.equal(run(NOW).status, 0);
   const first = Object.fromEntries(PORT_MATRIX_OUTPUTS.map((rel) => [rel, readFileSync(path.join(fx.root, rel), "utf8")]));

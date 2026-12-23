@@ -38,8 +38,15 @@ function splitFixture(t) {
 test("L40 assemble-app and create-mac-updater run from a snapshot stage while an unsplit command is refused", (t) => {
   const { rr, commit } = splitFixture(t);
   const unsupported = /RK_SOURCE_SPLIT_UNSUPPORTED: right-release (\S+) cannot run from the snapshot of ([0-9a-f]{12}) yet/;
+  // defect arm: the two upload commands are refused as host uploads, before the snapshot question is asked
+  for (const [command, why] of [["publish-update", /use ship --no-upload, then upload --release <sealed-id>/], ["github", /host uploads are retired/]]) {
+    const r = rr(command);
+    assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    assert.match(r.stderr, why, command);
+    assert.equal(r.stdout, "");
+  }
   // defect arm: checked commands that are not written for a snapshot are refused, before anything starts, by that code
-  for (const command of ["publish-update", "sign-windows", "github"]) {
+  for (const command of ["sign-windows"]) {
     const r = rr(command);
     assert.equal(r.status, 2, `${command}: ${r.stderr}`);
     const said = unsupported.exec(r.stderr);

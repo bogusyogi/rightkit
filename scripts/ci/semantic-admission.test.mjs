@@ -369,7 +369,7 @@ function namedNpmReport({ sourceData, candidate, manifest, unit, host, arch }) {
   pnpm("toolchain", ["--version"], `${pin.slice(5)}\n`);
   pnpm("install", ["install", "--ignore-scripts", "--no-frozen-lockfile", "--ignore-workspace", "--store-dir", store], "installed");
   const vectors = JSON.parse(sourceData.get(NPM_SOURCE_FILES.at(-1)));
-  const counts = { exportNames: 9, parity: 37, crashParity: vectors.vectors.filter(row => row.windowCrash).length, diagnostics: 10, crashCapture: 3, logsExample: 1 };
+  const counts = { exportNames: 14, parity: 37, crashParity: vectors.vectors.filter(row => row.windowCrash).length, diagnostics: 10, crashCapture: 3, logsExample: 1 };
   add("runtime", host === "windows" ? "C:\\node\\node.exe" : "/usr/bin/node", ["consumer.mjs"], JSON.stringify({ schema: 1, recipe: "PK11-npm-logs", passed: true, counts }));
   const consumerManifest = { ...JSON.parse(sourceData.get("ci/consumers/npm-logs/package.json")), dependencies: { [unit.name]: `file:${archive.replaceAll("\\", "/")}` } };
   const lock = `lockfileVersion: 9\nresolution: file:${archive.replaceAll("\\", "/")}\nintegrity: ${unit.integrity}\n`;

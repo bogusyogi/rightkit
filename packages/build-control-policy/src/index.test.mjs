@@ -6,16 +6,20 @@ import { join } from 'node:path';
 import { agentDoorViolation, claudeHookDecision, clineHookDecision, githubActionsOnlyViolation, managedBuildViolation, rustRightManagedHost } from './index.mjs';
 
 test('agent door blocks recognized direct builds and permits the managed entries', () => {
-  const options = { platform: 'darwin', home: '/home', hasDoor: () => true, read: () => JSON.stringify({ buildRules: { checkAdmission: { trustedGate: { path: '/pin/rightkit-gate.mjs' } } } }), realpath: (p) => p };
-  for (const command of ['vite build', 'pnpm run build', 'pnpm exec vite build', 'node --test unit.test.mjs', 'tsc', 'node scripts/build.mjs', 'node /app/rightkit-gate.mjs --to dev', 'rightkit-gate --to dev']) {
+  // The door trusts the installed sealed gate, not a path in the host config (7065ef9be). It judges the path, not the --to verb.
+  const options = { platform: 'darwin', hasDoor: () => true, gateEntry: () => '/pin/rightkit-gate.mjs', realpath: (p) => p };
+  for (const command of ['vite build', 'pnpm run build', 'pnpm exec vite build', 'tsc', 'node scripts/build.mjs', 'node /app/rightkit-gate.mjs --to dev', 'rightkit-gate --to dev']) {
     assert.ok(agentDoorViolation(command, options), command);
   }
-  for (const command of ['rightkit-host-gate --to dev', 'pnpm exec rightkit-host-gate --to dev', 'rustright cargo check', 'pnpm exec rustright cargo check', 'node /pin/rightkit-gate.mjs --to dev', 'node --check scripts/build.mjs']) {
+  for (const command of ['rightkit-host-gate --to dev', 'pnpm exec rightkit-host-gate --to dev', 'rustright cargo check', 'pnpm exec rustright cargo check', 'node /pin/rightkit-gate.mjs --to dev', 'node --check scripts/build.mjs', 'node --test unit.test.mjs']) {
     assert.equal(agentDoorViolation(command, options), null, command);
   }
   assert.equal(agentDoorViolation('vite build', { ...options, platform: 'linux' }), null);
   assert.equal(agentDoorViolation('vite build', { ...options, hasDoor: () => false }), null);
-  assert.equal(agentDoorViolation('vite build', { ...options, read: () => '{}' }), null);
+  // With no installed gate the door stays shut (7065ef9be removed the "no pin, no door" return).
+  const bare = { ...options, gateEntry: () => null };
+  assert.ok(agentDoorViolation('vite build', bare));
+  assert.equal(agentDoorViolation('node /pin/rightkit-gate.mjs --to dev', bare), 'untrusted-gate');
 });
 
 test('public agent hooks apply the door policy in a managed repository', async () => {
@@ -24,21 +28,22 @@ test('public agent hooks apply the door policy in a managed repository', async (
   try {
     const repo = join(root, 'repo');
     const home = join(root, 'home');
-    const configDir = join(home, 'Library', 'Application Support', 'RightKit', 'build-control');
     await mkdir(join(repo, '.git'), { recursive: true });
-    await mkdir(configDir, { recursive: true });
     await writeFile(join(repo, 'right-release.config.json'), '{}');
     const pin = join(root, 'rightkit-gate.mjs');
     await writeFile(pin, '');
-    await writeFile(join(configDir, 'config.json'), JSON.stringify({ buildRules: { checkAdmission: { trustedGate: { path: pin } } } }));
-    for (const command of ['pnpm run build', 'node --test unit.test.mjs', 'vite build']) {
+    for (const command of ['pnpm run build', 'vite build']) {
       const input = { platform: 'darwin', cwd: repo, environment: { HOME: home }, command };
       assert.equal(claudeHookDecision(input).hookSpecificOutput?.permissionDecision, 'deny', command);
       assert.equal(clineHookDecision(input).cancel, true, command);
     }
-    const safe = { platform: 'darwin', cwd: repo, environment: { HOME: home }, command: `node ${pin} --to dev` };
+    const safe = { platform: 'darwin', cwd: repo, environment: { HOME: home }, command: 'rightkit-host-gate --to dev' };
     assert.equal(claudeHookDecision(safe).decision, 'allow');
     assert.equal(clineHookDecision(safe).cancel, false);
+    // A gate that is neither the installed one nor a sealed candidate is refused, whatever a config file says.
+    const other = { ...safe, command: `node ${pin} --to dev` };
+    assert.match(claudeHookDecision(other).hookSpecificOutput.permissionDecisionReason, /untrusted-gate/);
+    assert.match(clineHookDecision(other).errorMessage, /untrusted-gate/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -221,7 +226,6 @@ test('github-actions-only public repositories deny every local dynamic lane', as
       'yarn package:win',
       'pnpm run release:sign:windows',
       'pnpm run release:qualify:installed',
-      'node --test smoke.test.mjs',
       'node scripts/release-smoke.mjs',
       'pnpm install',
       'pnpm exec right-release build --platform win',
@@ -244,6 +248,8 @@ test('github-actions-only policy permits static local work, exact inert install 
     for (const command of ['pnpm install --frozen-lockfile --ignore-scripts', 'pnpm install --lockfile-only --ignore-scripts', 'pnpm run lint', 'node scripts/check-format.mjs', 'git diff --check', 'rg "build" src']) {
       assert.equal(githubActionsOnlyViolation(command, { cwd: root, environment: {} }), null, command);
     }
+    // Node's own test runner compiles nothing, so it runs outside the gate everywhere (Adrian, 2026-10-23; c9e321ebb).
+    assert.equal(githubActionsOnlyViolation('node --test smoke.test.mjs', { cwd: root, environment: {} }), null);
     assert.equal(githubActionsOnlyViolation('pnpm test', { cwd: root, environment: { GITHUB_ACTIONS: 'true' } }), null);
   } finally {
     await rm(root, { recursive: true, force: true });

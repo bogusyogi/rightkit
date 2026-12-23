@@ -21,7 +21,6 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 if (process.env.GATE_LANE === "check") {
   process.env.RK_RELEASE_PACKAGE_ROOT = managedInputs(root, process.env).release;
 }
-const { discoverRepo, renderGateJson } = await import("../../packages/release/app-sync.mjs");
 const app = join(root, "e2e-app");
 const config = JSON.parse(readFileSync(join(app, "right-release.config.json")));
 
@@ -110,14 +109,6 @@ test("L93 preflight enforces real contract citations only on applicable changes"
   assert.match(check(message.replace("(#2345)", ""))[0].problem, /no issue/);
 });
 
-test("L171 app sync gives the checked-in Tauri frontend a build and an output", () => {
-  const { gateJson } = renderGateJson(discoverRepo(app));
-  const setup = gateJson.workspaces.flatMap(ws => ws.setup ?? []);
-  const build = setup.filter(step => step.cmd === "pnpm exec vite build");
-  assert.equal(build.length, 1);
-  assert.ok(build[0].reads.includes("src") && build[0].reads.includes("index.html"));
-  const { frontendDist } = JSON.parse(readFileSync(join(app, "src-tauri/tauri.conf.json"))).build;
-  assert.deepEqual(build[0].outputs.map(output => join(app, output)), [join(app, "src-tauri", frontendDist)]);
-  // The JSON input itself cannot substitute for an output directory.
+test("L171 the dist scan refuses a file where the build output directory belongs", () => {
   assert.throws(() => scanDist(join(app, "package.json")), /build first/);
 });

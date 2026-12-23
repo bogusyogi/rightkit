@@ -31,7 +31,7 @@ const hash = (bytes) => sha("sha256", bytes);
 function runtimeFixture(t, crate = CRATE) {
   // The fixture serves rightkit-logs (default) or rightkit-daemon; every crate-specific fact comes from this table.
   const daemon = crate === "rightkit-daemon", shell = crate === "rightkit-tauri-shell", version = shell ? "0.5.0" : daemon ? "0.4.0" : "0.3.4";
-  const scaleOf = (w) => (shell ? { unit: "watchdogs", count: 1 } : daemon ? (w.id === "remote" ? { unit: "submissions", count: 10000 } : { unit: "connections", count: 64 }) : { unit: "lines", count: 200000 });
+  const scaleOf = (w) => (shell ? { unit: "watchdogs", count: 1 } : daemon ? ({ unit: "connections", count: 64 }) : { unit: "lines", count: 200000 });
   const scratch = process.env.RIGHTKIT_TEST_SCRATCH ?? process.env.RUNNER_TEMP ?? os.tmpdir();
   const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(scratch, "runtime-admission-fixture-")));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
@@ -44,9 +44,10 @@ function runtimeFixture(t, crate = CRATE) {
   const budget = JSON.parse(fs.readFileSync(new URL(`../../crates/${crate}/runtime-budget.json`, import.meta.url), "utf8"));
   budget.status = { api: "status()", file: "src/lib.rs", exposes: ["residentMemoryBytes"] }; budget.measurements = [];
   if (budget.profiles) for (const profile of Object.values(budget.profiles)) profile.measurements = [];
-  const data = shell ? {
-    "crates/rightkit-tauri-shell/Cargo.lock": fs.readFileSync(new URL("../../crates/rightkit-tauri-shell/Cargo.lock", import.meta.url), "utf8"),
-    "crates/rightkit-tauri-shell/Cargo.toml": '[package]\nname = "rightkit-tauri-shell"\nversion = "0.5.0"\nedition = "2021"\n\n[workspace]\n',
+  // One workspace and one lock at the repository root (rightkit#1505).
+  const workspace = { "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n', "Cargo.lock": fs.readFileSync(new URL("../../Cargo.lock", import.meta.url), "utf8") };
+  const data = { ...workspace, ...(shell ? {
+    "crates/rightkit-tauri-shell/Cargo.toml": '[package]\nname = "rightkit-tauri-shell"\nversion = "0.5.0"\nedition = "2021"\n',
     "crates/rightkit-tauri-shell/src/lib.rs": 'pub fn status() {}\n', "crates/rightkit-tauri-shell/src/watchdog.rs": '// watchdog fixture\n',
     "crates/rightkit-tauri-shell/src/host/mod.rs": '// host fixture\n', "crates/rightkit-tauri-shell/src/host/policy.rs": '// policy fixture\n',
     "crates/rightkit-tauri-shell/src/logs_commands.rs": '// logs fixture\n',
@@ -55,23 +56,21 @@ function runtimeFixture(t, crate = CRATE) {
     "crates/rightkit-tauri-shell/benches/workloads.json": JSON.stringify(supportedPrescription(crate)),
     "crates/rightkit-tauri-shell/benches/budget_native.rs": '// native fixture\n',
   } : daemon ? {
-    "crates/rightkit-daemon/Cargo.lock": fs.readFileSync(new URL("../../crates/rightkit-daemon/Cargo.lock", import.meta.url), "utf8"),
-    "crates/rightkit-daemon/Cargo.toml": '[package]\nname = "rightkit-daemon"\nversion = "0.4.0"\nedition = "2021"\n\n[workspace]\n',
+    "crates/rightkit-daemon/Cargo.toml": '[package]\nname = "rightkit-daemon"\nversion = "0.4.0"\nedition = "2021"\n',
     "crates/rightkit-daemon/src/lib.rs": 'pub fn status() {}\n', "crates/rightkit-daemon/src/server.rs": '// server fixture\n',
-    "crates/rightkit-daemon/src/remote/http.rs": '// remote fixture\n', "crates/rightkit-daemon/src/loopback/mod.rs": '// loopback fixture\n',
+    "crates/rightkit-daemon/src/loopback/mod.rs": '// loopback fixture\n',
     "crates/rightkit-daemon/README.md": '## Runtime budget\n\nfixture\n',
     "crates/rightkit-daemon/runtime-budget.json": JSON.stringify(budget),
     "crates/rightkit-daemon/benches/workloads.json": JSON.stringify(supportedPrescription(crate)),
-    "crates/rightkit-daemon/benches/budget.rs": '// local fixture\n', "crates/rightkit-daemon/benches/remote_budget.rs": '// remote fixture\n',
+    "crates/rightkit-daemon/benches/budget.rs": '// local fixture\n',
   } : {
-    "crates/rightkit-logs/Cargo.lock": fs.readFileSync(new URL("../../crates/rightkit-logs/Cargo.lock", import.meta.url), "utf8"),
-    "crates/rightkit-logs/Cargo.toml": '[package]\nname = "rightkit-logs"\nversion = "0.3.4"\nedition = "2021"\n\n[workspace]\n',
+    "crates/rightkit-logs/Cargo.toml": '[package]\nname = "rightkit-logs"\nversion = "0.3.4"\nedition = "2021"\n',
     "crates/rightkit-logs/src/lib.rs": 'pub fn status() {}\n', "crates/rightkit-logs/src/detached.rs": 'pub struct DetachedLog;\n',
     "crates/rightkit-logs/README.md": '## Runtime budget\n\nfixture\n',
     "crates/rightkit-logs/runtime-budget.json": JSON.stringify(budget),
     "crates/rightkit-logs/benches/workloads.json": JSON.stringify(supportedPrescription(CRATE)),
     "crates/rightkit-logs/benches/budget.rs": '// tracing fixture\n', "crates/rightkit-logs/benches/budget_detached.rs": '// detached fixture\n',
-  };
+  }) };
   const readData = (name) => { assert.ok(Object.hasOwn(data, name), `missing source ${name}`); return Buffer.from(data[name]); };
   const source = { source: { sha: SOURCE }, root: path.join(temp, "candidate"), readData };
   const bindings = Object.fromEntries(Object.keys(data).filter((name) => name !== `crates/${crate}/runtime-budget.json` && name !== `crates/${crate}/README.md`).map((name) => [name, hash(readData(name))]));
@@ -271,7 +270,7 @@ test("trusted helper closure still refuses missing real source dependencies & es
   assert.throws(() => trustedRuntimeHelperPaths(), /helper import escapes trusted source/);
 });
 
-// rightkit-daemon: three workloads per host; the remote workload is held to the remote profile, not the top-level ceilings.
+// rightkit-daemon: two workloads per host, both held to the top-level ceilings.
 const DAEMON = "rightkit-daemon";
 function rewriteRaw(f, host, id, { resident, count }) {
   const row = f.envelopes[host].workloads.find((w) => w.workload === id);
@@ -284,15 +283,11 @@ function rewriteRaw(f, host, id, { resident, count }) {
   if (resident !== undefined) row.record.observed.residentMemoryBytes = resident;
   if (count !== undefined) row.record.dataScale.count = count;
 }
-test("daemon runtime supplement admits six raw records and holds remote to its pinned profile", async (t) => {
+test("daemon runtime supplement admits four raw records and holds both workloads to the top-level ceilings", async (t) => {
   const f = runtimeFixture(t, DAEMON), handle = await f.verify();
   const records = authenticatedRuntimeProof(handle, f.candidate, f.unit);
-  assert.equal(records.length, 6);
-  assert.deepEqual(records.slice(0, 3).map((r) => r.dataScale.unit), ["connections", "submissions", "connections"]);
-  // 50 MB exceeds the 23 MB top-level ceiling but is inside the 95 MiB remote profile ceiling.
-  const remote = runtimeFixture(t, DAEMON);
-  rewriteRaw(remote, "win32", "remote", { resident: 50_000_000 }); remote.refresh();
-  await remote.verify();
+  assert.equal(records.length, 4);
+  assert.deepEqual(records.slice(0, 2).map((r) => r.dataScale.unit), ["connections", "connections"]);
   const local = runtimeFixture(t, DAEMON);
   rewriteRaw(local, "win32", "local", { resident: 50_000_000 }); local.refresh();
   await assert.rejects(local.verify(), /refused|exceeds/);
@@ -300,20 +295,17 @@ test("daemon runtime supplement admits six raw records and holds remote to its p
   rewriteRaw(loopback, "darwin", "remote-loopback", { resident: 50_000_000 }); loopback.refresh();
   await assert.rejects(loopback.verify(), /refused|exceeds/);
 });
-test("daemon runtime supplement refuses loosened profile, short scale, altered identity & altered prescription", async (t) => {
+test("daemon runtime supplement refuses loosened ceilings, short scale, altered identity & altered prescription", async (t) => {
   const edit = (f, change) => { const b = JSON.parse(f.data["crates/rightkit-daemon/runtime-budget.json"]); change(b); f.data["crates/rightkit-daemon/runtime-budget.json"] = JSON.stringify(b); };
   const prescribe = (f, change) => { const p = JSON.parse(f.data["crates/rightkit-daemon/benches/workloads.json"]); change(p); f.data["crates/rightkit-daemon/benches/workloads.json"] = JSON.stringify(p); };
   for (const [mutation, expected] of [
-    [(f) => rewriteRaw(f, "win32", "remote", { resident: 100_000_000 }), /exceeds or cannot prove residentMemoryBytes/],  // above the profile ceiling
-    [(f) => rewriteRaw(f, "darwin", "remote", { count: 9999 }), /below required scale/],                                    // below the profile scale
+    [(f) => rewriteRaw(f, "win32", "remote-loopback", { resident: 100_000_000 }), /exceeds or cannot prove residentMemoryBytes/],  // above the ceiling
+    [(f) => rewriteRaw(f, "darwin", "remote-loopback", { count: 63 }), /below required scale/],
     [(f) => rewriteRaw(f, "darwin", "local", { count: 63 }), /below required scale/],                                       // below the top-level scale
-    [(f) => edit(f, (b) => { b.profiles.remote.ceilings.residentMemoryBytes = 900_000_000; }), /frozen profiles/],
-    [(f) => edit(f, (b) => { b.profiles.remote.requiredScale.minCount = 1; }), /frozen profiles/],
-    [(f) => edit(f, (b) => { b.profiles.remote.features = ["link"]; }), /frozen profiles/],
     [(f) => edit(f, (b) => { b.ceilings.residentMemoryBytes = 900_000_000; }), /frozen ceilings/],
-    [(f) => { f.envelopes.win32.workloads[1].envNames = []; }, /identity.status mismatch/],                                // env names differ from the trusted table
+    [(f) => { f.envelopes.win32.workloads[0].envNames = []; }, /identity.status mismatch/],                                // env names differ from the trusted table
     [(f) => { f.envelopes.win32.workloads[1].envNames.push("RIGHTKIT_EXTRA"); }, /identity.status mismatch/],
-    [(f) => prescribe(f, (p) => p.workloads[2].args.push("1")), /runtime supplement refused/],
+    [(f) => prescribe(f, (p) => p.workloads[1].args.push("1")), /runtime supplement refused/],
     [(f) => prescribe(f, (p) => { p.workloads[1].args = p.workloads[1].args.filter((a) => a !== "--locked"); }), /runtime supplement refused/],
     [(f) => prescribe(f, (p) => { p.workloads[0].env = ["RIGHTKIT_RUNTIME_SCRATCH_ROOT"]; }), /runtime supplement refused/],
     [(f) => f.helperMutations.set("scripts/ci/runtime-workload-env.mjs", Buffer.from("// changed environment provider")), /runtime supplement refused/],
@@ -370,7 +362,7 @@ test("tauri-shell runtime supplement refuses bad delta, scale, env & altered pre
 
 // Admission policy: one authenticated handle per crate; workloads always come from the trusted coverage table.
 test("runtime admission qualifies each trusted crate by its own handle and trusted workload ids", async (t) => {
-  const crates = { [CRATE]: ["tracing", "detached"], [DAEMON]: ["local", "remote", "remote-loopback"], [SHELL]: ["native-shell-wv2-0_38", "native-shell-wv2-0_39", "native-host-wv2-0_38", "native-host-wv2-0_39"] };
+  const crates = { [CRATE]: ["tracing", "detached"], [DAEMON]: ["local", "remote-loopback"], [SHELL]: ["native-shell-wv2-0_38", "native-shell-wv2-0_39", "native-host-wv2-0_38", "native-host-wv2-0_39"] };
   const made = {};
   for (const crate of Object.keys(crates)) { const f = runtimeFixture(t, crate); made[crate] = { f, handle: await f.verify() }; }
   for (const [crate, ids] of Object.entries(crates)) {

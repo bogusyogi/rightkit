@@ -6,8 +6,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { root } from "../gate-regressions.mjs";
+import { fileURLToPath } from "node:url";
 
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 const release = path.join(root, "packages/release");
 const cli = path.join(release, "cli/right-release.mjs");
 
@@ -68,7 +69,7 @@ test("desktop upload refuses the wrong tier and direct host publishing stays clo
     for (const tier of [[], ["--tier", "beta"]]) {
       refuse(upload, [...args, "--release", "probe", ...tier], 1, /tier is required \(patch\|update\)/);
     }
-    for (const tier of ["patch", "update"]) refuse(upload, [...args, "--tier", tier], 1, /--release is required/);
+    for (const tier of ["patch", "update"]) refuse(upload, [...args, "--tier", tier], 1, /--release <sealed-id> is required/);
   }
   for (const args of [["npm", "--publish"], ["npm", "--local"], ["cargo"]]) {
     refuse(cli, ["publish", ...args], 2, /host uploads are retired/);

@@ -21,6 +21,7 @@ import { pinFor, recordPin } from "./provision-chrome.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { assertReviewedDoc, REVIEWED_MUTATIONS } from "./reviewed-workflow-contract.mjs";
 import { prepareCandidate, authenticateAdmission } from "./reviewed-candidate.mjs";
+import { storedZip } from "./test-support/stored-zip.mjs";
 
 // A directory for tar's -C. Git for Windows puts a GNU tar on PATH that reads a backslash as an escape, so
 // "C:\\x\\y" is not found; both it and the system bsdtar accept forward slashes.
@@ -51,20 +52,6 @@ const executeUpload = async (options) => {
   return executeUploadRaw({ ...input, ...await admittedUploadFixture(input) });
 };
 
-function admissionZip(files) {
-  const rows = Object.entries(files).map(([name, bytes]) => {
-    const filename = Buffer.from(name), header = Buffer.alloc(46);
-    header.writeUInt32LE(0x02014b50); header.writeUInt16LE(3 << 8, 4);
-    header.writeUInt32LE(bytes.length, 24); header.writeUInt16LE(filename.length, 28);
-    header.writeUInt32LE((0x81a4 << 16) >>> 0, 38);
-    return Buffer.concat([header, filename]);
-  });
-  const payload = Buffer.concat(Object.values(files)), directory = Buffer.concat(rows), end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(rows.length, 8); end.writeUInt16LE(rows.length, 10);
-  end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(payload.length, 16);
-  return Buffer.concat([payload, directory, end]);
-}
-
 async function admittedUploadFixture(input) {
   const manifestBytes = fs.readFileSync(path.join(input.packDir, "manifest.json"));
   const manifest = JSON.parse(manifestBytes);
@@ -80,13 +67,13 @@ async function admittedUploadFixture(input) {
   const promotionSha = "b".repeat(40), promotionId = "88";
   const artifact = (id, name, bytes, runId, sourceSha) => ({ id, name, expired: false, digest: `sha256:${sha256(bytes)}`, workflow_run: { id: Number(runId), head_sha: sourceSha, head_branch: "main", repository_id: repo.id, head_repository_id: repo.id } });
   for (const [index, host] of ["packed", "macos", "windows"].entries()) {
-    const id = 100 + index; archives[id] = admissionZip(files[host]);
+    const id = 100 + index; archives[id] = storedZip(files[host]);
     artifacts[id] = artifact(id, host === "packed" ? "publish-packed" : `publish-receipt-verify-${host === "macos" ? "xcode-27" : "windows-2025"}`, archives[id], candidate.runId, candidate.sourceSha);
     candidate.artifacts[host] = { id: String(id), digest: artifacts[id].digest, ...(host === "packed" ? {} : { receiptSha256: sha256(Object.values(files[host])[0]) }) };
   }
   const admission = { schema: 1, kind: "semantic-admission", original: { candidateId: candidate.id, candidateSha256: sha256(JSON.stringify(candidate)), sourceSha: candidate.sourceSha, manifestSha256: candidate.manifestSha256, archives: manifest.units.map(({ name, version, file, sha256, metaFile, metaSha256 }) => ({ name, version, file, sha256, ...(metaFile ? { metaFile, metaSha256 } : {}) })) }, sourceTree: "c".repeat(40), sourceHashes: { "fixture.json": "d".repeat(64) }, verifierSha: promotionSha, runId: promotionId, runAttempt: input.env.GITHUB_RUN_ATTEMPT, qa: Object.fromEntries(["macos", "windows"].map((host, i) => [host, { id: String(300 + i), digest: `sha256:${"e".repeat(64)}`, summarySha256: "f".repeat(64), unitEvidenceSha256: "a".repeat(64) }])), units: manifest.units.map((u) => ({ name: u.name, version: u.version, archiveSha256: u.sha256, ok: true, policies: { macos: "required-positive-tests", windows: "required-positive-tests" }, failures: [], adoptionPending: [], runtime: manifest.registry === "crates" ? { status: "ok" } : null, runtimeFeatureProof: manifest.registry === "crates" ? { classification: "false", listedOwner: false, required: false, status: "not-applicable", failures: [] } : null, runtimeInputHashes: {}, evidenceSha256: "b".repeat(64) })) };
   files.admission = { "admission.json": Buffer.from(JSON.stringify(admission)) };
-  archives[400] = admissionZip(files.admission);
+  archives[400] = storedZip(files.admission);
   artifacts[400] = artifact(400, "reviewed-admission-receipt", archives[400], promotionId, promotionSha);
   const approvedFile = path.join(root, "approved.json"), supplementalFile = path.join(root, "supplements.json");
   fs.writeFileSync(approvedFile, JSON.stringify({ schema: 2, candidates: [candidate], artifacts: JSON.parse(fs.readFileSync(input.approvedFile)).artifacts }));
@@ -316,7 +303,7 @@ test("plan refuses private, publish=false, known-red, windows-only, path-only, g
   }
 });
 
-test("a unit a host would skip, or an npm package with no tests, needs an explicit allow input", async () => {
+test("a unit a host would skip needs an explicit allow input; an npm package with no tests does not", async () => {
   const workspace = new Map([crate("rightkit-maconly", "0.1.0"), crate("rightkit-plain", "0.1.0")]);
   await assert.rejects(planPublication({ registry: "crates", unitsText: "rightkit-maconly", dryRun: true, root: fixture(), workspace, fetchImpl: registry({}) }), /Windows verification would skip it; name it in allow_host_exclusion/);
   const ok = await planPublication({ registry: "crates", unitsText: "rightkit-maconly rightkit-plain", allowHostExclusionText: "rightkit-maconly", dryRun: true, root: fixture(), workspace, fetchImpl: registry({}) });
@@ -325,7 +312,9 @@ test("a unit a host would skip, or an npm package with no tests, needs an explic
   const pkg = (name, hasTest) => [name, { name, version: "0.1.0", dir: `packages/${name.split("/")[1]}`, private: false, hasTest, deps: [] }];
   const npm = new Map([pkg("@rightkit/ax", false), pkg("@rightkit/ui", true)]);
   const fetchImpl = async () => ({ status: 404, ok: false, text: async () => "" });
-  await assert.rejects(planPublication({ registry: "npm", unitsText: "@rightkit/ax @rightkit/ui", dryRun: true, root: fixture(), workspace: npm, fetchImpl }), /@rightkit\/ax: package\.json has no test script/);
+  // A package with no test script needs no allow_no_test input (8811af2d2; Adrian, 2026-11-03).
+  const unnamed = await planPublication({ registry: "npm", unitsText: "@rightkit/ax @rightkit/ui", dryRun: true, root: fixture(), workspace: npm, fetchImpl });
+  assert.deepEqual(unnamed.units.map((u) => u.name).sort(), ["@rightkit/ax", "@rightkit/ui"]);
   const allowed = await planPublication({ registry: "npm", unitsText: "@rightkit/ax @rightkit/ui", allowNoTestText: "@rightkit/ax", dryRun: true, root: fixture(), workspace: npm, fetchImpl });
   assert.deepEqual(allowed.allowNoTest, ["@rightkit/ax"]);
   await assert.rejects(planPublication({ registry: "npm", unitsText: "@rightkit/ui", allowNoTestText: "@rightkit/ui", dryRun: true, root: fixture(), workspace: npm, fetchImpl }), /has a test script/);
@@ -619,14 +608,16 @@ test("upload (real npm) builds the publish command from the sealed tarball and i
   await assert.rejects(executeUpload({ env: actionsEnv({ NODE_AUTH_TOKEN: "npm-secret-token" }), packDir: sealed.dir, receiptsDir, outDir, dryRun: false, spawn, fetchImpl: npmFetch(sealed) }), /needs id-token: write/);
 });
 
+const SEALED_SRI = `sha512-${Buffer.alloc(64, 1).toString("base64")}`;
+
 test("waitForNpmBytes tolerates late npm visibility: 404 for more than the old 40 attempts, then the matching dist", async () => {
   let calls = 0;
   const fetchImpl = async () => {
     calls += 1;
     if (calls <= 45) return { status: 404, ok: false, text: async () => "" };
-    return { status: 200, ok: true, text: async () => JSON.stringify({ dist: { shasum: "a".repeat(40), integrity: "sha512-x" } }) };
+    return { status: 200, ok: true, text: async () => JSON.stringify({ dist: { shasum: "a".repeat(40), integrity: SEALED_SRI } }) };
   };
-  await waitForNpmBytes({ name: "@rightkit/a", version: "0.1.0", sha1: "a".repeat(40), integrity: "sha512-x", fetchImpl, pause: 1 });
+  await waitForNpmBytes({ name: "@rightkit/a", version: "0.1.0", sha1: "a".repeat(40), integrity: SEALED_SRI, fetchImpl, pause: 1 });
   assert.equal(calls, 46);
 });
 
@@ -634,9 +625,9 @@ test("waitForNpmBytes: a different shasum throws at once, without waiting for la
   let calls = 0;
   const fetchImpl = async () => {
     calls += 1;
-    return { status: 200, ok: true, text: async () => JSON.stringify({ dist: { shasum: "b".repeat(40), integrity: "sha512-x" } }) };
+    return { status: 200, ok: true, text: async () => JSON.stringify({ dist: { shasum: "b".repeat(40), integrity: SEALED_SRI } }) };
   };
-  await assert.rejects(waitForNpmBytes({ name: "@rightkit/a", version: "0.1.0", sha1: "a".repeat(40), integrity: "sha512-x", fetchImpl, pause: 1 }), /serves different bytes/);
+  await assert.rejects(waitForNpmBytes({ name: "@rightkit/a", version: "0.1.0", sha1: "a".repeat(40), integrity: SEALED_SRI, fetchImpl, pause: 1 }), /serves different bytes/);
   assert.equal(calls, 1);
 });
 
@@ -670,14 +661,17 @@ test("upload refuses when the sealed bytes, the commit or the receipts do not bi
   await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { bytesVerified: false } })), /not verified/);
   await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { status: "fail" } })), /status "fail" is not a pass/);
   await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { status: "allowed-exclusion" } })), /without allow_host_exclusion/);
-  await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { status: "allowed-no-test" } })), /not named in allow_no_test/);
+  // A package with no test script needs no allow_no_test naming (8811af2d2; Adrian, 2026-11-03).
+  await run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { status: "allowed-no-test" } }));
   await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { override: { allowNoTest: ["@rightkit/a"] } })), /different allow_no_test/);
   await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { override: { allowIgnored: ["@rightkit/a"] } })), /different allow_ignored/);
   await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { override: { allowMissingAssets: ["@rightkit/a"] } })), /different allow_missing_assets/);
-  // structured results: a pass needs executed tests and nothing ignored or skipped; an allowance must be requested
-  await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { executed: 0 } })), /without a positive executed count/);
-  await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { skipped: 2 } })), /status pass without a positive executed count and zero ignored\/skipped/);
-  await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { steps: [{ command: "cargo test -p x", ok: true, executed: 40 }, { command: "cargo test -p x --features y", ok: true, executed: 0 }] } })), /required test command `cargo test -p x --features y` executed no test/, "a positive total never covers a row that ran nothing");
+  // structured results: a pass needs nothing ignored or skipped and no failed test command; an allowance must be requested.
+  // A unit that ran no test still passes (8811af2d2; Adrian, 2026-11-03).
+  await run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { executed: 0 } }));
+  await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { skipped: 2 } })), /status pass with ignored or skipped tests/);
+  await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { ignored: 2 } })), /status pass with ignored or skipped tests/);
+  await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { steps: [{ command: "cargo test -p x", ok: true, executed: 40 }, { command: "cargo test -p x --features y", ok: true, executed: 0, failed: 1 }] } })), /required test command `cargo test -p x --features y` failed/, "a positive total never covers a failed row");
   await run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { steps: [{ command: "cargo clippy -p x", ok: true }, { command: "cargo test -p x", ok: true, executed: 3 }] } })); // non-test steps carry no count
   await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { status: "allowed-skips", skipped: 2 } })), /not named in allow_missing_assets/);
   await assert.rejects(run(sealed, receipts(sealed.dir, sealed.manifest, { unitOverride: { status: "allowed-skips", ignored: 2 } })), /not named in allow_ignored/);
@@ -1801,7 +1795,7 @@ test("Linux required: a missing, partial, wrong-host or non-pass Linux receipt i
     const problems = receiptProblems(sealed, hostReceipts(sealed.dir, sealed.manifest, { rowOver: { status } }));
     assert.ok(problems.some((p) => p.startsWith("linux receipt:")), `${status}: ${JSON.stringify(problems)}`);
   }
-  assert.ok(receiptProblems(sealed, hostReceipts(sealed.dir, sealed.manifest, { rowOver: { executed: 0 } })).some((p) => /linux receipt: .*status pass without a positive executed count/.test(p)));
+  assert.ok(receiptProblems(sealed, hostReceipts(sealed.dir, sealed.manifest, { rowOver: { skipped: 1 } })).some((p) => /linux receipt: .*status pass with ignored or skipped tests/.test(p)));
   assert.ok(receiptProblems(sealed, hostReceipts(sealed.dir, sealed.manifest, { rowOver: { consumer: { verified: false } } })).some((p) => /linux receipt: .*not consumer-verified/.test(p)));
   assert.ok(receiptProblems(sealed, hostReceipts(sealed.dir, sealed.manifest, { rowOver: { sha256: "b".repeat(64) } })).some((p) => /linux receipt: .*different bytes/.test(p)));
   assert.ok(receiptProblems(sealed, hostReceipts(sealed.dir, sealed.manifest, { docOver: { commit: "c".repeat(40) } })).some((p) => /linux receipt: commit/.test(p)));

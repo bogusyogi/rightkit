@@ -1,6 +1,6 @@
-// SSOT rows L6, L83, L91, L93, L97 and L103 (batch preflight-a), driven as real processes on real files in a temporary
-// folder: the door (`rightkit-gate`), the repository preflight (`scripts/preflight.mjs`) and `right-release sync`'s
-// own command. The gate the door asks is a tripwire program (a stand-in that records every call and answers as the
+// Rows L6, L83, L91, L93, L97 and L103, driven as real processes on real files in a temporary
+// folder: the door, the repository rule runner (`scripts/preflight.mjs`) and `right-release sync`'s own command.
+// The gate the door asks is a tripwire program (a stand-in that records every call and answers as the
 // pinned gate does), so what is observed is what the door asks of it; the engine's own refusals are observed by the
 // engine's end-to-end tests. No network, no global git configuration, no compiler.
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { GATE_COMMIT } from "../../../packages/release/gate/gate-pin.mjs";
+import { GATE_COMMIT, MIN_GATE_VERSION } from "../../../packages/release/gate/gate-pin.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const doorEntry = path.join(root, "packages/release/bin/rightkit-gate.mjs");
@@ -40,7 +40,7 @@ function tripwireGate(dir) {
   const body = [
     "#!/bin/sh",
     `echo "$@" >> '${log}'`,
-    `if [ "$1" = version ]; then echo 'simple-gate 0.5.0 ${GATE_COMMIT}'; exit 0; fi`,
+    `if [ "$1" = version ]; then echo 'simple-gate ${MIN_GATE_VERSION} ${GATE_COMMIT}'; exit 0; fi`,
     `to=check; commit=${sha}; prev=`,
     'for a in "$@"; do',
     '  [ "$prev" = --to ] && to=$a',
@@ -92,7 +92,7 @@ test("L6 L103 the door refuses wrong flags and an unsupported stage before the g
   const calls = gate.calls();
   assert.equal(calls[0], "version");
   assert.equal(calls.length, 2, calls.join("\n"));
-  assert.ok(calls[1].startsWith(`ci ${app} --to check --commit ${made} --json`), calls[1]);
+  assert.ok(calls[1].startsWith(`preflight ${app} --commit ${made} --json`), calls[1]);
 });
 
 test("L91 L97 the preflight stage asks the gate for the check stage alone, and compile for build, never for packaging", t => {
@@ -108,10 +108,10 @@ test("L91 L97 the preflight stage asks the gate for the check stage alone, and c
     return gate.calls().slice(before).filter(line => !line.startsWith("version"));
   };
   const [preflightCall] = asked(["--to", "preflight"]);
-  assert.match(preflightCall, /^ci \S+ --to check( |$)/);
-  assert.doesNotMatch(preflightCall, /--to (build|package|ci)\b|package/);
+  assert.match(preflightCall, /^preflight \S+ --commit HEAD --json$/);
+  assert.doesNotMatch(preflightCall, /^(build|ci|remote) |package/);
   const [compileCall] = asked(["--to", "compile"]);
-  assert.match(compileCall, /--to build( |$)/);
+  assert.match(compileCall, /^build \S+ --commit HEAD --json/);
   assert.doesNotMatch(compileCall, /package/);
   const only = door(dir, gate, ["--to", "package", "--repo", app]);
   assert.equal(only.status, 2);
@@ -139,27 +139,23 @@ function appFixture(t) {
   return { dir, git, env: { ...env, PATH: trip + path.delimiter + env.PATH }, started: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "") };
 }
 
-test("L6 a generated gate.json that is stale or missing its standard check is refused by sync --check, and no compiler is started", t => {
+test("L6 a managed file that drifted is refused by sync --check, which writes nothing and starts no compiler", t => {
   const app = appFixture(t);
   const run = (...args) => spawnSync(process.execPath, [syncCommand, ...args, "--repo", app.dir], { cwd: app.dir, env: app.env, encoding: "utf8", timeout: 60000 });
-  const stale = run("--check");
-  assert.equal(stale.status, 1, stale.stdout + stale.stderr);
-  assert.match(stale.stdout, /\[create\] gate\.json/);
-  assert.match(stale.stdout, /status: \d+ managed drift item\(s\)/);
   const synced = run();
-  assert.equal(synced.status, 0, synced.stderr);
+  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  app.git("add", "-A");
   const clean = run("--check");
   assert.equal(clean.status, 0, clean.stdout);
   assert.match(clean.stdout, /status: clean/);
-  // Drift of the generated plan: the standard check is taken out.
-  const file = path.join(app.dir, "gate.json");
-  const plan = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.equal(plan.checks[0].standard, true);
-  plan.checks = plan.checks.filter(check => !check.standard);
-  fs.writeFileSync(file, JSON.stringify(plan, null, 2) + "\n");
+  const file = path.join(app.dir, "rust-toolchain.toml");
+  const drift = fs.readFileSync(file, "utf8").replace(/channel = "[^"]+"/, 'channel = "1.60.0"');
+  fs.writeFileSync(file, drift);
   const drifted = run("--check");
   assert.equal(drifted.status, 1, drifted.stdout);
-  assert.match(drifted.stdout, /\[update\] gate\.json/);
+  assert.match(drifted.stdout, /rust-toolchain\.toml/);
+  assert.match(drifted.stdout, /status: \d+ managed drift item\(s\)/);
+  assert.equal(fs.readFileSync(file, "utf8"), drift, "--check writes nothing");
   assert.equal(app.started(), "", "a compiler or package manager was started by the sync");
 });
 

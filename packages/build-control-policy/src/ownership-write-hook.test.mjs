@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { realpathSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -20,15 +20,23 @@ setAllowlistSources({ readTrust: () => null, shipped: null });
 const github = 'client.post("https://api.anthropic.com/v1/messages");';
 const clean = 'export function signIn() { return provider.login(); }';
 
+// SessionStart names the lookup command; the whole catalogue prints only on --catalog (61ed9d979).
+const sessionText = (dir) => [
+  `Look up RightKit ownership with node "${path.join(dir, 'ownership-session-hook-cli.mjs')}" --lookup release-tooling`,
+  `Replace release-tooling with any capability or package. Use --catalog for all ${JSON.parse(readFileSync(sessionCatalog)).capabilities.length} capabilities.`,
+  'Check availability before use. Staged versions need verification & declarations alone do not prove integration.',
+].join('\n');
+const sourceDir = path.dirname(fileURLToPath(import.meta.url));
+
 test('packaged fingerprint catalog matches canonical release catalog', () => {
   assert.deepEqual(JSON.parse(readFileSync(snapshot)), JSON.parse(readFileSync(canonical)));
   assert.deepEqual(JSON.parse(readFileSync(sessionCatalog)), JSON.parse(readFileSync(canonical)));
 });
 
-test('session start returns lookup compact index verbatim as additional context', () => {
+test('session start returns the ownership lookup command as additional context', () => {
   const result = ownershipSessionDecision();
   assert.equal(result.hookSpecificOutput.hookEventName, 'SessionStart');
-  assert.equal(result.hookSpecificOutput.additionalContext, renderSessionCatalog());
+  assert.equal(result.hookSpecificOutput.additionalContext, sessionText(sourceDir));
 });
 
 test('copied SessionStart hook runs from package assets without source-tree siblings', async () => {
@@ -42,7 +50,9 @@ test('copied SessionStart hook runs from package assets without source-tree sibl
     const imported = await import(`${pathToFileURL(path.join(copy, 'ownership-session-hook.mjs')).href}?isolated=1`);
     const result = imported.ownershipSessionDecision();
     assert.equal(result.hookSpecificOutput.hookEventName, 'SessionStart');
-    assert.equal(result.hookSpecificOutput.additionalContext, renderSessionCatalog());
+    assert.equal(result.hookSpecificOutput.additionalContext, sessionText(realpathSync(copy)));
+    assert.equal(imported.renderSessionCatalog(), renderSessionCatalog(), 'what --catalog prints, from the copy alone');
+    assert.ok(readFileSync(path.join(copy, 'ownership-session-hook-cli.mjs')));
     assert.ok(readFileSync(path.join(copy, 'ownership-session-versions.json')));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -56,7 +66,9 @@ test('generated policy asset closure includes availability helper & runs standal
     const manifest = JSON.parse(readFileSync(path.join(installed.installRoot, 'manifest.json')));
     assert.ok(manifest.files.some((entry) => entry.name === 'ownership-availability.mjs'));
     const imported = await import(pathToFileURL(path.join(installed.installRoot, 'src/ownership-session-hook.mjs')).href);
-    assert.equal(imported.ownershipSessionDecision().hookSpecificOutput.additionalContext, renderSessionCatalog());
+    assert.equal(imported.ownershipSessionDecision().hookSpecificOutput.additionalContext, sessionText(realpathSync(path.join(installed.installRoot, 'src'))));
+    assert.ok(readFileSync(path.join(installed.installRoot, 'src/ownership-session-hook-cli.mjs')), 'the command the hook names is installed');
+    assert.equal(imported.renderSessionCatalog(), renderSessionCatalog());
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -127,16 +139,15 @@ test('normalized Claude paths and shell write targets protect the trust record b
   assert.equal(ownershipWriteDecision({ tool_name: 'Write', tool_input: { file_path: 'C:/ProgramData/Orthic Labs/RightKit/ownership/trust.json', content: '{}' } }).hookSpecificOutput.permissionDecision, 'deny');
 });
 
-test('session start in a repository behind RightKit appends its drift and the adopt command', async () => {
+test('session start in a repository behind RightKit appends its drift', async () => {
   const { mkdtemp, writeFile, rm } = await import('node:fs/promises'); const { tmpdir } = await import('node:os'); const { execFileSync } = await import('node:child_process');
   const repo = await mkdtemp(path.join(tmpdir(), 'rk-session-drift-')); try {
     await writeFile(path.join(repo, 'package.json'), JSON.stringify({ dependencies: { '@rightkit/release': '0.0.1' } }));
     execFileSync('git', ['-C', repo, 'init'], { stdio: 'ignore' }); execFileSync('git', ['-C', repo, 'add', '.'], { stdio: 'ignore' });
     const context = ownershipSessionDecision({ cwd: repo }).hookSpecificOutput.additionalContext;
-    assert.ok(context.startsWith(renderSessionCatalog()));
-    assert.match(context, /@rightkit\/release 0\.0\.1 -> \d+\.\d+\.\d+/);
-    assert.match(context, /rightkit-drift\.mjs" --apply/);
-    assert.equal(ownershipSessionDecision({ cwd: tmpdir() }).hookSpecificOutput.additionalContext.includes('RightKit updates'), false);
+    assert.ok(context.startsWith(`${sessionText(sourceDir)}\n`));
+    assert.match(context, /\nReview 1 available updates from repo root with node "[^"]*rightkit-drift\.mjs"$/);
+    assert.equal(ownershipSessionDecision({ cwd: tmpdir() }).hookSpecificOutput.additionalContext.includes('available updates'), false);
   } finally { await rm(repo, { recursive: true, force: true }); }
 });
 

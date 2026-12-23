@@ -120,7 +120,8 @@ test("missing manifest, duplicate inventory & undeclared asset reader fail close
   fs.unlinkSync(path.join(input.directory, "crates", "one", "Cargo.lock"));
   assert.throws(() => loadCandidateSource(input), /ENOENT/);
   // A crate manifest without its own lock is refused: the candidate holds no lock to bind that crate to.
-  assert.throws(() => loadCandidateSource(fixture(t, { files: { "crates/two/Cargo.toml": '[package]\nname = "rightkit-two"\nversion = "0.1.0"\n\n[workspace]\n' } })), /candidate missing crates\/two\/Cargo\.lock/);
+  // Locks are read only for a crates request (2bbf1fda0).
+  assert.throws(() => loadCandidateSource({ ...fixture(t, { files: { "crates/two/Cargo.toml": '[package]\nname = "rightkit-two"\nversion = "0.1.0"\n\n[workspace]\n' } }), registry: "crates", units: ["rightkit-one"] }), /candidate missing crates\/two\/Cargo\.lock/);
 });
 
 test("blob content cannot be substituted despite matching checkout identity", (t) => {
@@ -173,7 +174,8 @@ test("reviewed candidate allowsets preserve host exclusion, ignored & asset poli
 
 test("reviewed candidate noTest waiver reaches both host obligations", (t) => {
   const input = fixture(t, { files: { "packages/one/package.json": '{"name":"@rightkit/one"}' } });
-  assert.throws(() => loadCandidateSource(input), /no test script/);
+  // No waiver is needed for a package with no test script (8811af2d2; Adrian, 2026-11-03).
+  for (const host of Object.values(loadCandidateSource(input).hosts)) assert.equal(host.unitPolicies[0].status, "allowed-no-test");
   const loaded = loadCandidateSource({ ...input, allow: { hostExclusion: [], noTest: ["@rightkit/one"], ignored: [], missingAssets: [] } });
   for (const host of Object.values(loaded.hosts)) {
     assert.deepEqual(host.selection.noTest, ["@rightkit/one"]);

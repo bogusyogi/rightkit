@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const cli = fileURLToPath(new URL("../../../packages/release/cli/right-release.mjs", import.meta.url));
 
-test("L28 L25 L196 a wider edit and CPU contention do not multiply Git requests", async t => {
+test("L28 L25 L196 a wider edit and CPU contention do not multiply Git requests", { skip: process.platform !== "linux" && "reads /proc and pins CPUs with taskset: Linux only" }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk git trace "));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const cwd = path.join(dir, "app");

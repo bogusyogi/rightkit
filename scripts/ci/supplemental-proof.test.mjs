@@ -156,7 +156,7 @@ test("producer installs frozen scanner dependencies before scanning with lifecyc
     const setup = steps.filter((step) => step.uses === "./.github/actions/rk-setup");
     assert.equal(setup.length, 1);
     assert.equal(setup[0].if, undefined);
-    assert.deepEqual(setup[0].with, { "node-version": "26.8.1", "install-dependencies": "true", "install-filter": "--filter @rightkit/release...", "ignore-install-scripts": "true", rust: "false" });
+    assert.deepEqual(setup[0].with, { "node-version": "26.15.0", "install-dependencies": "true", "install-filter": "--filter @rightkit/release...", "ignore-install-scripts": "true", rust: "false" });
     const checkoutIndex = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
     const setupIndex = steps.indexOf(setup[0]);
     const scanIndex = steps.findIndex((step) => step.run === "node scripts/ci/supplemental-proof.mjs produce");

@@ -90,33 +90,33 @@ test("sync rejects a Membrane-like release chain without root @rightkit/release"
   assert.match(missing.errors[0], /direct devDependency @rightkit\/release/);
   assert.equal(fs.existsSync(path.join(dir, ".github", "workflows")), false);
 
-  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "membrane", devDependencies: { "@rightkit/ci": "0.2.13", "@rightkit/release": "0.6.5" } }), "utf8");
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "membrane", devDependencies: { "@rightkit/ci": "0.2.13", "@rightkit/release": "0.6.102" } }), "utf8");
   const present = await syncCommand(dir, { deps: PUBLIC_DEPS });
   assert.equal(present.ok, true);
   assert.ok(fs.existsSync(path.join(dir, ".github", "workflows", "release-candidate.yml")));
 });
 
-// The check job of every CHECK_JOB_LANES lane runs `rightkit-gate check` from the repository's own @rightkit/release, which first
-// shipped it in 0.6.5: an exact pin below that renders a workflow whose first job cannot run, so sync refuses it before writing.
+// The check job of every CHECK_JOB_LANES lane runs `rightkit-gate --to preflight` from the repository's own @rightkit/release, which first
+// shipped it in 0.6.102: an exact pin below that renders a workflow whose first job cannot run, so sync refuses it before writing.
 const withRelease = (spec, field = "devDependencies") => ({ name: "widgets", [field]: { "@rightkit/release": spec } });
 
-test("sync refuses an exact @rightkit/release pin below 0.6.5 for a lane that renders the check job, and writes nothing", async () => {
-  for (const [spec, field] of [["0.6.4", "devDependencies"], ["0.2.84", "devDependencies"], ["0.5.99", "dependencies"], ["0.0.1", "devDependencies"]]) {
+test("sync refuses an exact @rightkit/release pin below 0.6.102 for a lane that renders the check job, and writes nothing", async () => {
+  for (const [spec, field] of [["0.6.101", "devDependencies"], ["0.6.5", "devDependencies"], ["0.6.4", "devDependencies"], ["0.2.84", "devDependencies"], ["0.5.99", "dependencies"], ["0.0.1", "devDependencies"]]) {
     const dir = makeTempRepo(SAMPLE_MANIFEST, { packageJson: withRelease(spec, field) });
     const result = await syncCommand(dir, { deps: PUBLIC_DEPS });
     assert.equal(result.ok, false, spec);
     assert.equal(result.stage, "dependency", spec);
     assert.equal(result.errors.length, 1);
-    assert.match(result.errors[0], new RegExp(`^lanes ci, package-smoke render the RightKit check job, which runs rightkit-gate check from the repository's @rightkit/release \\(0\\.6\\.5 is the first version that ships it\\); @rightkit/release is pinned to ${spec.replaceAll(".", "\\.")}, which has no rightkit-gate check \\(pin 0\\.6\\.5 or later\\)$`), spec);
+    assert.match(result.errors[0], new RegExp(`^lanes ci, package-smoke render the RightKit check job, which runs rightkit-gate --to preflight from the repository's @rightkit/release \\(0\\.6\\.102 is the first version that ships it\\); @rightkit/release is pinned to ${spec.replaceAll(".", "\\.")}, which has no rightkit-gate --to preflight \\(pin 0\\.6\\.102 or later\\)$`), spec);
     assert.equal(fs.existsSync(path.join(dir, ".github", "workflows")), false, `${spec}: nothing is written`);
   }
   // planSync (what install uses) refuses the same way
-  const plan = await planSync(makeTempRepo(SAMPLE_MANIFEST, { packageJson: withRelease("0.6.4") }), PUBLIC_DEPS);
+  const plan = await planSync(makeTempRepo(SAMPLE_MANIFEST, { packageJson: withRelease("0.6.101") }), PUBLIC_DEPS);
   assert.deepEqual([plan.ok, plan.stage, plan.changes], [false, "dependency", []]);
 });
 
-test("sync accepts an exact @rightkit/release pin of 0.6.5 or later, compared as numbers, without a warning", async () => {
-  for (const spec of ["0.6.5", "0.6.10", "0.10.0", "1.0.0"]) {
+test("sync accepts an exact @rightkit/release pin of 0.6.102 or later, compared as numbers, without a warning", async () => {
+  for (const spec of ["0.6.102", "0.6.1000", "0.10.0", "1.0.0"]) {
     const dir = makeTempRepo(SAMPLE_MANIFEST, { packageJson: withRelease(spec) });
     const result = await syncCommand(dir, { deps: PUBLIC_DEPS });
     assert.equal(result.ok, true, spec);
@@ -127,7 +127,7 @@ test("sync accepts an exact @rightkit/release pin of 0.6.5 or later, compared as
 
 test("sync warns, and still syncs, for a range pin, a non-registry spec or no @rightkit/release dependency", async () => {
   const cases = [
-    [withRelease("^0.6.5"), /@rightkit\/release is "\^0\.6\.5", not an exact version, so it cannot be checked to be 0\.6\.5 or later \(pin an exact version\)$/],
+    [withRelease("^0.6.102"), /@rightkit\/release is "\^0\.6\.102", not an exact version, so it cannot be checked to be 0\.6\.102 or later \(pin an exact version\)$/],
     [withRelease("~0.5.0"), /is "~0\.5\.0", not an exact version/],
     [withRelease("workspace:*"), /is "workspace:\*", not an exact version/],
     [{ name: "widgets" }, /package\.json declares no @rightkit\/release dependency, so the job has no gate to run$/],
@@ -149,7 +149,7 @@ test("sync warns, and still syncs, for a range pin, a non-registry spec or no @r
   assert.equal(dry.ok, true);
   assert.match(dry.warnings[0], /package\.json is not readable here, so the pin cannot be checked$/);
   // a single lane reads singular
-  const single = makeTempRepo({ ...SAMPLE_MANIFEST, lanes: ["ci"] }, { packageJson: withRelease("^0.6.5") });
+  const single = makeTempRepo({ ...SAMPLE_MANIFEST, lanes: ["ci"] }, { packageJson: withRelease("^0.6.102") });
   assert.match((await planSync(single, PUBLIC_DEPS)).warnings[0], /^lane ci renders the RightKit check job/);
 });
 

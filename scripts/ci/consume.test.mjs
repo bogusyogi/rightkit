@@ -26,13 +26,16 @@ test('generic npm portability never becomes PK R2a & never invokes named logs ru
 const settingsName = '@rightkit/settings-ui';
 const recipeInventory = () => JSON.parse(fs.readFileSync(new URL('../../ci/consumer-recipes.json', import.meta.url), 'utf8'));
 const settingsManifest = () => JSON.parse(fs.readFileSync(new URL('../../packages/settings-ui/package.json', import.meta.url), 'utf8'));
+// Read from the manifest and the reviewed recipe, so an additive export needs no edit here.
+const settingsExports = () => Object.keys(settingsManifest().exports);
+const settingsClosureCount = () => new Set(settingsExports().map(key => JSON.stringify(recipeInventory().npm[settingsName].importClosures[key]))).size;
 
 test('reviewed import maps cover every runtime export once & reject missing or foreign pins', () => {
   const entry = recipeInventory().npm[settingsName];
   const declared = declaredEntries(settingsManifest());
   const groups = importClosureGroups(entry, settingsName, declared);
   assert.deepEqual(groups.flatMap(group => group.subpaths).sort(), declared.subpaths.map(item => item.subpath).sort());
-  assert.equal(groups.length, 4);
+  assert.equal(groups.length, settingsClosureCount());
   const minimal = groups.find(group => group.subpaths.includes('./core'));
   assert.deepEqual(minimal.install, { react: '19.3.1' });
   assert.ok(minimal.subpaths.includes('./headless'));
@@ -48,6 +51,7 @@ test('distinct maps get isolated installs & missing peer import remains fatal', 
   const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'rk-import-closure-test-'));
   const pkg = settingsManifest();
   const installs = [];
+  const checked = [];
   try {
     const spawn = (command, args, options) => {
       if (command === 'tar') return { status: 0, stdout: Buffer.from(JSON.stringify(pkg)) };
@@ -68,19 +72,21 @@ test('distinct maps get isolated installs & missing peer import remains fatal', 
         return { status: 0 };
       }
       const plan = JSON.parse(fs.readFileSync(args.at(-1), 'utf8'));
+      checked.push(...plan.items.map(item => item.spec));
       const rows = plan.items.map(item => item.subpath === './core'
         ? { spec: item.spec, ok: false, imported: false, error: "ERR_MODULE_NOT_FOUND: Cannot find package '@rightkit/license'" }
         : { spec: item.spec, ok: true, imported: item.import && item.subpath !== './settings.css' });
       return { status: 0, stdout: 'RK_CONSUME ' + JSON.stringify(rows) + '\n' };
     };
     const result = consumeNpmPortability({ units: [{ name: settingsName, version: pkg.version, file: 'settings.tgz' }], packDir: scratchRoot, scratchRoot, spawn, npm: { command: 'fixture-npm', prefix: [], shell: false } }).get(settingsName);
-    assert.equal(installs.length, 4);
-    assert.equal(new Set(installs.map(row => row.cwd)).size, 4);
+    assert.equal(installs.length, settingsClosureCount());
+    assert.equal(new Set(installs.map(row => row.cwd)).size, settingsClosureCount());
     const minimal = installs.find(row => row.args.includes('react@19.3.1') && !row.args.some(arg => arg.startsWith('@rightkit/')));
     assert.ok(minimal);
     assert.ok(installs.every(row => row.args.includes('--legacy-peer-deps')));
     assert.ok(result.problems.some(problem => problem.includes('ERR_MODULE_NOT_FOUND') && problem.includes('@rightkit/license')));
-    assert.equal(result.report.entries, 7);
+    assert.deepEqual(checked.sort(), settingsExports().map(key => path.posix.join(settingsName, key)).sort(), 'every export is checked exactly once');
+    assert.equal(result.report.entries, settingsExports().length);
   } finally { fs.rmSync(scratchRoot, { recursive: true, force: true }); }
 });
 
@@ -147,7 +153,7 @@ test('reviewed closures import legacy-skipped JS exports & retain import and met
   const reviewed = run();
   assert.deepEqual(reviewed.result.problems, []);
   assert.ok(reviewed.plans.every(item => item.import));
-  assert.deepEqual(reviewed.result.report.imported, [name, `${name}/dialog`]);
+  assert.deepEqual(reviewed.result.report.imported, [name, `${name}/window`, `${name}/react`, `${name}/dialog`]);
   assert.deepEqual(reviewed.result.report.resolvedOnly, []);
   assert.deepEqual(reviewed.result.report.skippedImport, []);
   assert.ok(run({ failDialog: true }).result.problems.some(problem => problem.includes('dialog fixture import failed')));

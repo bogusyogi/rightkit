@@ -68,7 +68,7 @@ test("`right-git drift --all=true <root>` still scopes the scan to the given roo
 });
 
 // A sync or install warning (an @rightkit/release pin the rendered check job cannot be proved to have) is printed by the CLI, to
-// stderr, and does not change the exit code; an exact pin below 0.6.5 is an error at stage 'dependency' with exit 1. The visibility
+// stderr, and does not change the exit code; an exact pin below 0.6.102 is an error at stage 'dependency' with exit 1. The visibility
 // gate asks `gh repo view --json visibility`. A preload answers exactly that call with PUBLIC inside the CLI process and passes
 // every other launch through: the same stand-in on every platform (a `#!/bin/sh` script on PATH cannot be launched by execFile on
 // Windows, which only finds real executables).
@@ -89,14 +89,14 @@ const checkJobRepo = (packageJson, manifest = SAMPLE_MANIFEST) => {
 };
 
 test("without the visibility stand-in, and with no gh on PATH, sync fails closed at the visibility gate (the stand-in is what makes the fixture public)", () => {
-  const result = spawnSync(process.execPath, [cliPath, "sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.5" } }), "--dry-run"], { cwd: os.tmpdir(), encoding: "utf8", env: { ...process.env, PATH: path.dirname(process.execPath) } });
+  const result = spawnSync(process.execPath, [cliPath, "sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.102" } }), "--dry-run"], { cwd: os.tmpdir(), encoding: "utf8", env: { ...process.env, PATH: path.dirname(process.execPath) } });
   assert.notEqual(result.status, 0, `${result.stdout}${result.stderr}`);
   assert.match(`${result.stdout}${result.stderr}`, /visibility/i);
 });
 
 test("`right-git sync` prints the @rightkit/release warning for a range pin or no dependency, and exits 0", () => {
   for (const [packageJson, message] of [
-    [{ name: "widgets", devDependencies: { "@rightkit/release": "^0.6.5" } }, /^ {2}warn: lanes ci, package-smoke render the RightKit check job.*is "\^0\.6\.5", not an exact version/m],
+    [{ name: "widgets", devDependencies: { "@rightkit/release": "^0.6.102" } }, /^ {2}warn: lanes ci, package-smoke render the RightKit check job.*is "\^0\.6\.102", not an exact version/m],
     [{ name: "widgets" }, /^ {2}warn: lanes ci, package-smoke render the RightKit check job.*declares no @rightkit\/release dependency/m],
   ]) {
     const result = runCliWithGh(["sync", checkJobRepo(packageJson), "--dry-run"], os.tmpdir());
@@ -106,17 +106,17 @@ test("`right-git sync` prints the @rightkit/release warning for a range pin or n
   }
 });
 
-test("`right-git sync` refuses an exact @rightkit/release pin below 0.6.5 at stage 'dependency', exit 1, and `install` warns like `sync`", () => {
-  const refused = runCliWithGh(["sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.4" } })], os.tmpdir());
+test("`right-git sync` refuses an exact @rightkit/release pin below 0.6.102 at stage 'dependency', exit 1, and `install` warns like `sync`", () => {
+  const refused = runCliWithGh(["sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.101" } })], os.tmpdir());
   assert.equal(refused.status, 1, `${refused.stdout}${refused.stderr}`);
   assert.match(refused.stderr, /^right-git sync: failed at stage 'dependency'$/m);
-  assert.match(refused.stderr, /@rightkit\/release is pinned to 0\.6\.4, which has no rightkit-gate check \(pin 0\.6\.5 or later\)/);
+  assert.match(refused.stderr, /@rightkit\/release is pinned to 0\.6\.101, which has no rightkit-gate --to preflight \(pin 0\.6\.102 or later\)/);
   assert.doesNotMatch(refused.stderr, /warn:/);
   const installed = runCliWithGh(["install", checkJobRepo({ name: "widgets" }, null), "--lanes", "ci"], os.tmpdir());
   assert.equal(installed.status, 0, `${installed.stdout}${installed.stderr}`);
   assert.match(installed.stderr, /^ {2}warn: lane ci renders the RightKit check job.*declares no @rightkit\/release dependency/m);
   assert.match(installed.stdout, /^right-git install: wrote /m);
-  const clean = runCliWithGh(["sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.5" } }), "--dry-run"], os.tmpdir());
+  const clean = runCliWithGh(["sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.102" } }), "--dry-run"], os.tmpdir());
   assert.equal(clean.status, 0);
   assert.doesNotMatch(clean.stderr, /warn:/);
 });
@@ -130,11 +130,11 @@ test("the CLI puts out everything it wrote before it exits, even when stdout is 
     + "process.stdout.write = (chunk, ...rest) => { setTimeout(() => write(chunk, ...rest), 40); return true; };",
   )}`;
   const run = (args) => spawnSync(process.execPath, ["--import", slowStdout, "--import", PUBLIC_GH, cliPath, ...args], { cwd: os.tmpdir(), encoding: "utf8" });
-  const synced = run(["sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.5" } }), "--dry-run"]);
+  const synced = run(["sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.102" } }), "--dry-run"]);
   assert.equal(synced.status, 0, synced.stderr);
   assert.match(synced.stdout, /^CREATE ci\.yml$/m, "the first thing it printed");
   assert.match(synced.stdout, /^right-git sync: \d+ file\(s\) would change\.$/m, "and the last");
-  const refused = run(["sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.4" } })]);
+  const refused = run(["sync", checkJobRepo({ name: "widgets", devDependencies: { "@rightkit/release": "0.6.101" } })]);
   assert.equal(refused.status, 1, refused.stderr);
   assert.match(refused.stderr, /^right-git sync: failed at stage 'dependency'$/m);
   const unknown = run(["frobnicate"]);

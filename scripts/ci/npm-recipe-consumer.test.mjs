@@ -55,7 +55,7 @@ test('reviewed entries dispatch to the recipe runner; logs still dispatches to t
   const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'rk-recipe-dispatch-'));
   try {
     const calls = [];
-    const unit = { name: NAME, version: '0.7.0', file: 'x.tgz', sha256: 'a'.repeat(64), size: 10 };
+    const unit = { name: NAME, version: JSON.parse(read('packages/settings-ui/package.json')).version, file: 'x.tgz', sha256: 'a'.repeat(64), size: 10 };
     const logs = { name: '@rightkit/logs', version: '0.1.6', file: 'l.tgz', sha256: 'b'.repeat(64), size: 11 };
     const rows = consumeNpm({ units: [unit, logs], packDir: scratchRoot, scratchRoot, npm: { command: 'npm', prefix: [], shell: false }, spawn: command => command === 'tar' ? { status: 0, stdout: read('packages/settings-ui/package.json') } : { status: 1, stderr: 'fixture portability failure' },
       npmRecipeConsumer: options => { calls.push(['recipe', options.name]); return { ...unit, archiveSha256: unit.sha256, archiveSize: unit.size, qualification: 'R2a', verified: true }; },
@@ -200,7 +200,7 @@ test('install child env disables peer auto-install through pnpm_config_ and isol
 });
 
 test('react-shell runtime peer is an explicit exact closure pin', () => {
-  for (const name of ['@rightkit/onboarding', '@rightkit/settings-ui']) assert.equal(inventory.npm[name].closure.install['@rightkit/platform-ui'], '0.4.0');
+  for (const name of ['@rightkit/onboarding', '@rightkit/settings-ui']) assert.equal(inventory.npm[name].closure.install['@rightkit/platform-ui'], JSON.parse(read('packages/platform-ui/package.json')).version);
 });
 
 test('qa-chrome lists Linux as a required, runnable host of its own; every other unit stays macOS & Windows', () => {
@@ -285,14 +285,14 @@ test('isolated workspace overrides are deterministic exact reviewed RightKit pin
   const name = NAME; const entry = clone(inventory.npm[name]);
   delete entry.importClosures; entry.closure.declaredOnly = [];
   entry.closure.install = { react: '19.1.0', '@rightkit/logs': '0.1.6', '@rightkit/app-update': '0.4.0' };
-  const config = 'packages: []\nminimumReleaseAgeExclude:\n  - "@rightkit/*"\noverrides:\n  "@rightkit/app-update": "0.4.0"\n  "@rightkit/logs": "0.1.6"\n';
+  const config = 'packages: []\nminimumReleaseAgeExclude:\n  - "@rightkit/*"\ntrustPolicyExclude:\n  - "@rightkit/*"\noverrides:\n  "@rightkit/app-update": "0.4.0"\n  "@rightkit/logs": "0.1.6"\n';
   assert.equal(scratchWorkspace(entry, name), config);
   entry.closure.install = Object.fromEntries(Object.entries(entry.closure.install).reverse());
   assert.equal(scratchWorkspace(entry, name), config, 'inventory object insertion order does not alter config bytes');
   entry.closure.install['@rightkit/logs'] = '^0.1.6';
   assert.throws(() => scratchWorkspace(entry, name), /exact registry version/);
   entry.closure.install = { react: '19.1.0' };
-  assert.equal(scratchWorkspace(entry, name), 'packages: []\nminimumReleaseAgeExclude:\n  - "@rightkit/*"\noverrides: {}\n');
+  assert.equal(scratchWorkspace(entry, name), 'packages: []\nminimumReleaseAgeExclude:\n  - "@rightkit/*"\ntrustPolicyExclude:\n  - "@rightkit/*"\noverrides: {}\n');
 });
 
 test('workspace binding rejects age/trust policy changes even with recomputed digests', () => {
@@ -317,7 +317,7 @@ test('tauri age exception is singleton reviewed dependency bytes, never another 
   assert.equal(entry.closure.install['@tauri-apps/plugin-dialog'], '2.8.3');
   const config = scratchWorkspace(entry, name); const digest = sha('sha256', config);
   assert.equal(validateWorkspaceBinding({ file: '/scratch/pnpm-workspace.yaml', before: config, after: config, beforeSha256: digest, afterSha256: digest }, entry, name, '/scratch', path.posix), true);
-  assert.match(scratchWorkspace(entry, name), /^packages: \[\]\nminimumReleaseAgeExclude:\n  - "@rightkit\/\*"\n  - "@rightkit\/logs@0\.1\.6"\noverrides:/);
+  assert.match(scratchWorkspace(entry, name), /^packages: \[\]\nminimumReleaseAgeExclude:\n  - "@rightkit\/\*"\n  - "@rightkit\/logs@0\.1\.6"\ntrustPolicyExclude:\n  - "@rightkit\/\*"\noverrides:/);
   assert.deepEqual(closureAgeExceptions(inventory.npm[NAME], NAME), []);
   const approvals = [{ registry: 'npm', ...CLOSURE_APPROVAL, reviewer: 'reviewed', reviewRef: 'reviewed-source' }];
   assert.doesNotThrow(() => validateClosureApproval(approvals, entry, name));
@@ -365,7 +365,7 @@ test('QA age exception requires exact approved Chrome package, version, archive 
 
 test('QA workspace permits only exact selected Chrome age exception & rejects config substitution', () => {
   const name = '@rightkit/qa'; const entry = inventory.npm[name]; const scratch = '/scratch/consumer';
-  const config = 'packages: []\nminimumReleaseAgeExclude:\n  - "@rightkit/*"\n  - "@rightkit/qa-chrome@0.1.12"\noverrides:\n  "@rightkit/qa-chrome": "0.1.12"\n';
+  const config = 'packages: []\nminimumReleaseAgeExclude:\n  - "@rightkit/*"\n  - "@rightkit/qa-chrome@0.1.12"\ntrustPolicyExclude:\n  - "@rightkit/*"\noverrides:\n  "@rightkit/qa-chrome": "0.1.12"\n';
   assert.equal(scratchWorkspace(entry, name), config);
   const digest = sha('sha256', config);
   const good = { file: `${scratch}/pnpm-workspace.yaml`, before: config, after: config, beforeSha256: digest, afterSha256: digest };

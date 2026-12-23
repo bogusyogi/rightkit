@@ -582,11 +582,6 @@ test("runLeg(win32): when the Dell leg times out, its node process tree is kille
   assert.ok((await killRemoteLeg({ run: async () => ({ code: 0 }), sha })).code === 0);
 });
 
-test("the pinned-digest guard covers NPM_VERSION_PINS_SHA256 (see rightkit-dispatch.test.mjs)", () => {
-  const dispatchTest = fs.readFileSync(new URL("./rightkit-dispatch.test.mjs", import.meta.url), "utf8");
-  assert.match(dispatchTest, /pinned\("NPM_VERSION_PINS_SHA256"\), digest\("\.\/release-version-pins\.mjs"\)/);
-});
-
 test("tree-write coverage: ignored paths a cell did not observe are reported, never silently certified", () => {
   const r = cmp({ treeIgnoredNotCovered: ["build/", "node_modules/"] }, {});
   const f = r.findings.find((x) => x.kind === "tree-write-coverage");

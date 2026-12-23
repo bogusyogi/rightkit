@@ -5,13 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { CLIENT_PATH_CONST, CONTRACT_PATH, MJS_PATH, RUST_PATH, SWIFT_PATH, TEST_VECTOR_PATH, TS_PATH, minisignPublicKeyId, notAfterUnix, parseContract, renderProjections, suiteApiProblems } from "./gen-suite-api.mjs";
+import { CLIENT_PATH_CONST, CONTRACT_PATH, MJS_PATH, RUST_PATH, SWIFT_PATH, TS_PATH, minisignPublicKeyId, notAfterUnix, parseContract, renderProjections, suiteApiProblems } from "./gen-suite-api.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "gen-suite-api.mjs");
 const HOST = "api.orthiclabs.com";
 const LEGACY = "api.spoares.com";
-const PROJECTIONS = [RUST_PATH, TS_PATH, MJS_PATH, SWIFT_PATH, TEST_VECTOR_PATH];
+const PROJECTIONS = [RUST_PATH, TS_PATH, MJS_PATH, SWIFT_PATH];
+// The generator stopped writing this copy in 8811af2d2; rightkit-license's suite_api test still include_str!s it.
+const TEST_VECTOR_PATH = "crates/rightkit-license/test-vectors/right-suite-api.v1.json";
 const real = (rel) => readFileSync(path.join(ROOT, rel), "utf8");
 
 // A temporary RightKit tree holding only the contract. Tests never touch the real generated files.
@@ -59,13 +61,14 @@ test("--check fails after a one-byte edit to the contract and after a one-byte e
     assert.equal(run(root).status, 0);
     const contractPath = path.join(root, CONTRACT_PATH);
     const original = readFileSync(contractPath, "utf8");
-    const edited = original.replace('"Canonical', '"canonical');
+    const route = JSON.parse(original).clientPaths.licenseTrial;
+    const edited = original.replace(`"${route}"`, `"${route.slice(0, -1)}z"`);
     assert.equal(edited.length, original.length);
     assert.equal([...original].filter((ch, i) => ch !== edited[i]).length, 1, "exactly one byte differs");
     writeFileSync(contractPath, edited);
     const afterContractEdit = run(root, "--check");
     assert.equal(afterContractEdit.status, 1);
-    assert.match(afterContractEdit.stderr, new RegExp(TEST_VECTOR_PATH.replaceAll(".", "\\.")));
+    assert.match(afterContractEdit.stderr, new RegExp(RUST_PATH.replaceAll(".", "\\.")));
     writeFileSync(contractPath, original);
 
     const tsPath = path.join(root, TS_PATH);
@@ -193,7 +196,6 @@ test("every projection carries the licence key, the signing key id and the key l
   const files = renderProjections(real(CONTRACT_PATH));
   const base64url = Buffer.from(c.licensePublicKeyHex, "hex").toString("base64url");
   for (const [file, text] of files) {
-    if (file === TEST_VECTOR_PATH) continue;
     assert.ok(text.includes(c.updaterSigningKeyId), `${file} names the signing key id`);
     assert.ok(text.includes(c.updaterPublicKeys[0].publicKey), `${file} carries the updater key`);
     assert.ok(text.includes(file === SWIFT_PATH ? base64url : c.licensePublicKeyHex), `${file} carries the licence key`);
@@ -273,7 +275,7 @@ test("the signature vectors are one file: the contracts/ original and the crate'
 });
 
 test(".gitattributes pins the contract, every projection and the shared signature vectors to LF: a Windows checkout would break the byte comparisons", () => {
-  const pinned = [CONTRACT_PATH, ...PROJECTIONS, "contracts/updater-signature-vectors.v1.json", "crates/rightkit-license/test-vectors/updater-signature-vectors.v1.json"];
+  const pinned = [CONTRACT_PATH, ...PROJECTIONS, TEST_VECTOR_PATH,"contracts/updater-signature-vectors.v1.json", "crates/rightkit-license/test-vectors/updater-signature-vectors.v1.json"];
   const attrs = spawnSync("git", ["check-attr", "eol", "--", ...pinned], { cwd: ROOT, encoding: "utf8" });
   assert.equal(attrs.status, 0, attrs.stderr);
   assert.deepEqual(attrs.stdout.trim().split("\n").filter((line) => !line.endsWith(": eol: lf")), [], "each is `eol=lf`");

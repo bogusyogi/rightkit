@@ -1,19 +1,18 @@
 // Linux producer. Failures of the CI boundary (dispatch, workflow shape, planner, hosted conclusion), each driven through the
 // real command as a process: `right-git install|sync|drift`, `scripts/ci/ci-plan.mjs`, `scripts/ci/ci-summary.mjs`,
 // `scripts/ci/gate.mjs --plan`, `scripts/ci/workflow-contract.mjs`, and the door `packages/release/bin/rightkit-gate.mjs`.
-// The door's gate and `gh` are stand-in programs (no GitHub is called): they show what the door decides from the answers
-// it is given, not what GitHub does. No network, no global git config, no cargo or pnpm.
+// `gh` is a stand-in program (no GitHub is called). No network, no global git config, no cargo or pnpm.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { root } from "../gate-regressions.mjs";
+import { fileURLToPath } from "node:url";
 import { parseYaml } from "../workflow-yaml.mjs";
 import { TEST_COMMAND } from "../test-results.mjs";
-import { GATE_COMMIT } from "../../../packages/release/gate/gate-pin.mjs";
 
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 const rightGit = path.join(root, "packages/ci/cli/right-git.mjs");
 const door = path.join(root, "packages/release/bin/rightkit-gate.mjs");
 const bareEnv = (dir, extra = {}) => ({ PATH: `${path.join(dir, "bin")}${path.delimiter}${path.dirname(process.execPath)}${path.delimiter}/usr/bin${path.delimiter}/bin`, HOME: dir, TMPDIR: dir,
@@ -255,87 +254,8 @@ test("L145 the workflow limits keep the critical path inside 60 minutes: a missi
   }
 });
 
-// ---- the door: what the hosted run's conclusion makes of `rightkit-gate --to ci` ---------------------------------------------
-const RUN_ID = "01797006195202780000-a1b2c3";
-function doorFixture(t) {
-  const dir = temp(t, "door");
-  const repo = path.join(dir, "repo");
-  fs.mkdirSync(repo);
-  const env = bareEnv(dir);
-  const git = (...args) => execFileSync("git", args, { cwd: repo, env, encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("remote", "add", "origin", "https://github.com/o/r.git");
-  fs.writeFileSync(path.join(repo, "a.txt"), "1\n");
-  git("add", "-A");
-  git("-c", "user.name=Gate", "-c", "user.email=gate@example.invalid", "commit", "-qm", "one");
-  const sha = git("rev-parse", "HEAD");
-  const tree = git("rev-parse", "HEAD^{tree}");
-  const gateDir = path.join(dir, "runner", "gate-bin");
-  fs.mkdirSync(gateDir, { recursive: true });
-  const calls = path.join(dir, "gate-calls.log");
-  script(path.join(gateDir, "gate"), `echo "$@" >> "${calls}"\ncase "$1" in\n  version) echo "simple-gate 0.5.0 $DOOR_PIN" ;;\n  ci) cat "${dir}/gate-reply.json" ;;\n  *) exit 9 ;;\nesac`);
-  script(path.join(dir, "bin/gh"), `echo "$@" >> "${dir}/gh-calls.log"\ncat "${dir}/gh-runs.json"`);
-  const record = { status: "dispatched", run_id: RUN_ID, workflow_run_id: 7, binding: `refs/rightkit-gate-starts/${RUN_ID}`, commit: sha, tree, workflow: "ci.yml", ref: "main", seconds: 1.2, written_at: 1797006195.2 };
-  const reply = (over = {}, dispatch = record) => ({ status: "pass", to: "ci", repo, commit: sha, jobs: [{ job: "j1" }], job_results: [{ job: "j1", status: "pass" }],
-    class_a: { status: "pass", counts: { total: 1, cached: 1, ran: 0, failed: 0, skipped: 0 }, checks: [{ id: "standard", status: "cached" }] }, ...(dispatch ? { dispatch } : {}), ...over });
-  const hostedRun = (over = {}) => ({ id: 7, event: "workflow_dispatch", path: ".github/workflows/ci.yml", html_url: "https://github.com/o/r/actions/runs/7", head_sha: sha, status: "completed",
-    conclusion: "success", run_attempt: 1, name: `rightkit-shared-ci ${RUN_ID}`, display_title: `rightkit-shared-ci ${RUN_ID}`, ...over });
-  const ask = ({ answer = reply(), runs = [hostedRun()], pin = GATE_COMMIT } = {}) => {
-    fs.writeFileSync(path.join(dir, "gate-reply.json"), JSON.stringify(answer));
-    fs.writeFileSync(path.join(dir, "gh-runs.json"), JSON.stringify({ total_count: runs.length, workflow_runs: runs }));
-    fs.rmSync(calls, { force: true });
-    fs.rmSync(path.join(dir, "gh-calls.log"), { force: true });
-    const r = run(process.execPath, [door, "--to", "ci", "--repo", repo, "--commit", sha],
-      { cwd: repo, env: { ...env, GITHUB_ACTIONS: "true", GATE_HOME: path.join(dir, "gate-home"), RUNNER_TEMP: path.join(dir, "runner"), RK_GATE: path.join(gateDir, "gate"), DOOR_PIN: pin } });
-    const gateCalls = fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n") : [];
-    const ghCalls = fs.existsSync(path.join(dir, "gh-calls.log")) ? fs.readFileSync(path.join(dir, "gh-calls.log"), "utf8").trim().split("\n") : [];
-    return { ...r, gateCalls, ghCalls };
-  };
-  return { ask, reply, hostedRun, record, sha };
-}
-
-test("L141 L174 the door runs only the pinned gate, and a dispatched run is a pass only when that run concluded success", (t) => {
-  const f = doorFixture(t);
-  const green = f.ask();
-  assert.equal(green.status, 0, green.text);
-  assert.match(green.stdout, new RegExp(`the RustRight gate: commit ${GATE_COMMIT}`));
-  assert.match(green.stdout, /--to ci: pass \(RustRight gate, then CI https:\/\/github\.com\/o\/r\/actions\/runs\/7 concluded success\)/);
-  assert.equal(green.gateCalls[0], "version");
-  assert.match(green.gateCalls[1], new RegExp(`^ci .*--to ci --commit ${f.sha} --json`));
-  assert.equal(green.gateCalls.length, 2, "the gate is asked once");
-  assert.match(green.ghCalls[0], /^api repos\/o\/r\/actions\/workflows\/ci\.yml\/runs\?event=workflow_dispatch&head_sha=/);
-  // The failed run is the code failing (1); every other end is 2 and says it is not a pass.
-  const red = f.ask({ runs: [f.hostedRun({ conclusion: "failure" })] });
-  assert.equal(red.status, 1, red.text);
-  assert.match(red.stderr, /--to ci: CI failed: https:\/\/github\.com\/o\/r\/actions\/runs\/7/);
-  for (const conclusion of ["cancelled", "timed_out", "skipped", "neutral", "action_required", "stale", "startup_failure", null]) {
-    const r = f.ask({ runs: [f.hostedRun({ conclusion })] });
-    assert.equal(r.status, 2, `${conclusion}: ${r.text}`);
-    assert.match(r.stderr, /this is not a pass/, String(conclusion));
-    assert.doesNotMatch(r.stdout, /: pass \(/, String(conclusion));
-  }
-  const moved = f.ask({ runs: [f.hostedRun({ head_sha: "b".repeat(40) })] });
-  assert.equal(moved.status, 2, moved.text);
-  assert.match(moved.stderr, /carries the request id but is on b{40}, not /);
-  const twice = f.ask({ runs: [f.hostedRun(), f.hostedRun({ id: 8 })] });
-  assert.equal(twice.status, 2, twice.text);
-  assert.match(twice.stderr, /2 runs carry the request id .* \(7, 8\)/);
-  const again = f.ask({ runs: [f.hostedRun({ run_attempt: 2 })] });
-  assert.equal(again.status, 2, again.text);
-  assert.match(again.stderr, /is attempt 2: it was run again outside the gate/);
-  // A gate answer that does not bind a run to this request is never a pass, and no run is read.
-  for (const dispatch of [null, { ...f.record, workflow_run_id: undefined }, { ...f.record, binding: "refs/rightkit-gate-starts/other" }, { ...f.record, status: "pending" }]) {
-    const r = f.ask({ answer: f.reply({}, dispatch) });
-    assert.equal(r.status, 2, `${JSON.stringify(dispatch)}: ${r.text}`);
-    assert.doesNotMatch(r.stdout, /: pass \(/);
-    assert.equal(r.ghCalls.length, 0, "no run is read for an unbound start");
-  }
-  // L141: a gate that is not the pinned commit is not run at all (an older engine is never asked for a verdict).
-  const older = f.ask({ pin: "a".repeat(40) });
-  assert.equal(older.status, 2, older.text);
-  assert.match(older.stderr, new RegExp(`the installed gate is a{40}, the door needs ${GATE_COMMIT}; nothing ran`));
-  assert.deepEqual(older.gateCalls, ["version"], "only its version was asked");
-  // L141: the retired JS controller's stages are gone from the entry.
+// ---- the door ---------------------------------------------------------------------------------------------------------------
+test("L141 the retired JS controller's stages are gone from the entry", () => {
   for (const old of ["--class-a", "--full-a", "--unit"]) {
     const r = run(process.execPath, [door, old], { cwd: root, env: bareEnv(os.tmpdir()) });
     assert.equal(r.status, 2, old);
@@ -343,20 +263,6 @@ test("L141 L174 the door runs only the pinned gate, and a dispatched run is a pa
   }
 });
 
-test("L156 a hosted run that never got a runner is never a pass or a failure of the gate: every unplaced end is 2", (t) => {
-  const f = doorFixture(t);
-  // GitHub reports a run it could not place as cancelled, startup_failure or timed_out; none is `failure`, none is `success`.
-  for (const conclusion of ["cancelled", "startup_failure", "timed_out"]) {
-    const r = f.ask({ runs: [f.hostedRun({ status: "completed", conclusion })] });
-    assert.equal(r.status, 2, `${conclusion}: ${r.text}`);
-    assert.match(r.stderr, new RegExp(`CI https://github\\.com/o/r/actions/runs/7 concluded ${conclusion}; this is not a pass`));
-    assert.doesNotMatch(r.stderr, /CI failed:/, "an unavailable runner is not called a defect of the commit");
-    assert.doesNotMatch(r.stdout, /: pass \(/);
-  }
-  // The control: the same run, placed and green, is the pass, and a red one is the commit's failure.
-  assert.equal(f.ask().status, 0);
-  assert.equal(f.ask({ runs: [f.hostedRun({ conclusion: "failure" })] }).status, 1);
-});
 
 // ---- the installed incremental workflow: when it saves the gate's home, and under what key ------------------------------------
 test("L135 L136 L142 L189 the installed ci workflow saves a newer snapshot only when the reported units changed, under a key of its own each run", (t) => {

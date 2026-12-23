@@ -24,32 +24,43 @@ test("PK identity binds executable source, every file, exact dependency & select
   const { root, dir } = fixture(t); const recipe = cargoRecipe({ root, unit });
   assert.equal(recipe.evidence.id, "ci/consumers/rightkit-logs/src/main.rs");
   assert.equal(recipe.evidence.pkId, "PK11");
-  assert.deepEqual(recipe.evidence.dependency, { name: unit.name, version: `=${unit.version}`, defaultFeatures: false, features: [] });
+  assert.deepEqual(recipe.evidence.dependency, { name: unit.name, version: `=${unit.version}`, defaultFeatures: false, features: ["token-hash"] });
   assert.equal(Object.keys(recipe.evidence.files).length, 2);
   fs.appendFileSync(path.join(dir, "src/main.rs"), "// changed API prescription\n"); assert.throws(() => cargoRecipe({ root, unit }), /differs from reviewed PK11 inventory/);
 });
 
-test("PK08 keeps bare defaults while locked Tauri 2.11 shell rows select legacy bindings", () => {
+test("PK08 keeps bare 0.39 defaults while locked Tauri 2.11 consumer rows select legacy bindings", () => {
   const recipe = cargoRecipe({ root: committedRoot, unit: { name: "rightkit-tauri-shell", version: committedVersion("rightkit-tauri-shell") } });
-  assert.deepEqual(recipe.evidence.dependency, { name: "rightkit-tauri-shell", version: `=${committedVersion("rightkit-tauri-shell")}`, defaultFeatures: true, features: [] });
+  assert.deepEqual(recipe.evidence.dependency, { name: "rightkit-tauri-shell", version: `=${committedVersion("rightkit-tauri-shell")}`, defaultFeatures: true, features: ["background-update", "menubar-helper", "logs"] });
   const shell = fs.readFileSync(path.join(committedRoot, "crates/rightkit-tauri-shell/Cargo.toml"), "utf8");
-  assert.match(shell, /^default = \["wv2-0_39"\]$/m);
+  assert.match(shell, /^default = \["wv2-0_39", "viewer"\]$/m);
   const config = JSON.parse(fs.readFileSync(path.join(committedRoot, "ci/gate.config.json"), "utf8"));
   const rows = config.rust["rightkit-tauri-shell"];
+  // The one workspace lock resolves Tauri 2.12, so root rows build 0.39 only (#1562); 0.38 builds from its own locked consumer (#1678).
+  const features = args => args[args.indexOf("--features") + 1].split(",");
   for (const args of [...rows.featureSets, ...rows.checkFeatureSets]) {
     assert.equal(args[0], "--no-default-features");
     assert.equal(args[1], "--features");
-    assert.ok(args[2].split(",").includes("wv2-0_38"));
-    assert.ok(!args[2].split(",").includes("wv2-0_39"));
+    assert.ok(features(args).includes("wv2-0_39"));
+    assert.ok(!features(args).includes("wv2-0_38"));
+  }
+  assert.ok(rows.unlintedFeatures["wv2-0_38"]);
+  const legacy = rows.consumerRows.filter(row => row.manifestPath === "ci/consumers/wv2-0_38/Cargo.toml");
+  assert.ok(legacy.length > 0);
+  for (const row of legacy) {
+    assert.equal(row.locked, true);
+    assert.ok(row.args.includes("--no-default-features"));
+    assert.ok(features(row.args).includes("wv2-0_38"));
+    assert.ok(!features(row.args).includes("wv2-0_39"));
   }
 });
 
 test("reviewed inventory admits only existing locked PK examples", () => {
   const inventory = JSON.parse(fs.readFileSync(path.join(committedRoot, "ci/consumer-recipes.json"), "utf8"));
   // The reviewed base set must stay; new crates add their own reviewed entries.
-  for (const name of ["rightkit-agent-tools", "rightkit-agents", "rightkit-align", "rightkit-android", "rightkit-app-settings", "rightkit-asr", "rightkit-audio", "rightkit-automation", "rightkit-browser", "rightkit-cache", "rightkit-channel-memory", "rightkit-child-process", "rightkit-compose", "rightkit-contracts", "rightkit-crash", "rightkit-credentials", "rightkit-crypto", "rightkit-daemon", "rightkit-db", "rightkit-device", "rightkit-docs", "rightkit-embed", "rightkit-ffmpeg", "rightkit-file-watch", "rightkit-fs", "rightkit-fsindex", "rightkit-google-identity", "rightkit-hooks", "rightkit-hotkeys", "rightkit-http", "rightkit-identity", "rightkit-job-queue", "rightkit-license", "rightkit-llm", "rightkit-logs", "rightkit-mcp", "rightkit-models", "rightkit-motion", "rightkit-oauth", "rightkit-ocr", "rightkit-onnx", "rightkit-overlay", "rightkit-overlay-win", "rightkit-ownership", "rightkit-pdf", "rightkit-platform-rules", "rightkit-playback", "rightkit-qa", "rightkit-qa-driver", "rightkit-record", "rightkit-review", "rightkit-sandbox", "rightkit-search", "rightkit-send", "rightkit-sidecar", "rightkit-speech-client", "rightkit-spend", "rightkit-sync", "rightkit-sync-keys", "rightkit-tauri-shell", "rightkit-time", "rightkit-transcript", "rightkit-tts", "rightkit-tts-qwen", "rightkit-tts-qwen-sys", "rightkit-typeset", "rightkit-vad", "rightkit-vault", "rightkit-workflow"]) assert.ok(Object.hasOwn(inventory.cargo, name), name);
+  for (const name of ["rightkit-agent-tools", "rightkit-agents", "rightkit-align", "rightkit-android", "rightkit-app-settings", "rightkit-asr", "rightkit-audio", "rightkit-automation", "rightkit-browser", "rightkit-cache", "rightkit-channel-memory", "rightkit-child-process", "rightkit-compose", "rightkit-contracts", "rightkit-crash", "rightkit-credentials", "rightkit-crypto", "rightkit-daemon", "rightkit-db", "rightkit-device", "rightkit-docs", "rightkit-embed", "rightkit-ffmpeg", "rightkit-file-watch", "rightkit-fs", "rightkit-fsindex", "rightkit-google-identity", "rightkit-hooks", "rightkit-hotkeys", "rightkit-http", "rightkit-identity", "rightkit-job-queue", "rightkit-license", "rightkit-llm", "rightkit-logs", "rightkit-mcp", "rightkit-models", "rightkit-motion", "rightkit-oauth", "rightkit-ocr", "rightkit-onnx", "rightkit-overlay", "rightkit-overlay-win", "rightkit-ownership", "rightkit-pdf", "rightkit-platform-rules", "rightkit-playback", "rightkit-qa", "rightkit-record", "rightkit-review", "rightkit-sandbox", "rightkit-search", "rightkit-send", "rightkit-sidecar", "rightkit-speech-client", "rightkit-spend", "rightkit-sync", "rightkit-sync-keys", "rightkit-tauri-shell", "rightkit-time", "rightkit-transcript", "rightkit-tts", "rightkit-tts-qwen", "rightkit-tts-qwen-sys", "rightkit-typeset", "rightkit-vad", "rightkit-vault", "rightkit-workflow"]) assert.ok(Object.hasOwn(inventory.cargo, name), name);
   for (const [name, entry] of Object.entries(inventory.cargo)) assert.match(entry.pkId, /^PK\d{2,3}$/, name);
-  for (const [name, pkId] of [["rightkit-fs", "PK01"], ["rightkit-logs", "PK11"], ["rightkit-speech-client", "PK15"], ["rightkit-onnx", "PK18"], ["rightkit-asr", "PK18"], ["rightkit-qa-driver", "PK14"], ["rightkit-android", "PK09"], ["rightkit-google-identity", "PK10"], ["rightkit-vault", "PK13"], ["rightkit-docs", "PK16"], ["rightkit-record", "PK17"], ["rightkit-align", "PK21"], ["rightkit-sync-keys", "PK22"]]) {
+  for (const [name, pkId] of [["rightkit-fs", "PK01"], ["rightkit-logs", "PK11"], ["rightkit-speech-client", "PK15"], ["rightkit-onnx", "PK18"], ["rightkit-asr", "PK18"], ["rightkit-android", "PK09"], ["rightkit-google-identity", "PK260"], ["rightkit-vault", "PK13"], ["rightkit-docs", "PK16"], ["rightkit-record", "PK17"], ["rightkit-align", "PK21"], ["rightkit-sync-keys", "PK256"]]) {
     const { evidence } = cargoRecipe({ root: committedRoot, unit: { name, version: committedVersion(name) } });
     assert.equal(evidence.pkId, pkId); assert.deepEqual(evidence.files, inventory.cargo[name].files);
   }
@@ -146,7 +157,7 @@ test("committed credentials & browser inventory declare their reviewed runs", ()
   assert.equal(cred.evidence.files["prepare_signed_helper.py"], "5416b80b5b81ef50528033bbc9b91131a73c421a66764b3390331dd80fa0cd6c");
   assert.deepEqual(Object.keys(cred.evidence.files).sort(), ["Cargo.toml", "README.md", "prepare_signed_helper.py", "qualification-helper/Info.plist", "qualification-helper/README.md", "qualification-helper/entitlements.plist", "qualification-helper/main.swift", "src/main.rs"]);
   const browser = cargoRecipe({ root: committedRoot, unit: { name: "rightkit-browser", version: committedVersion("rightkit-browser") } });
-  assert.deepEqual(Object.keys(browser.runs[0].env).sort(), ["RK_R2_CFT_ROOT", "RK_R2_CFT_SHA256", "RK_R2_HEADLESS_SHELL_SHA256", "RK_R2_SCRATCH"]);
+  assert.deepEqual(Object.keys(browser.runs[0].env).sort(), ["RK_BROWSER_CI_MOCK_KEYCHAIN", "RK_R2_CFT_ROOT", "RK_R2_CFT_SHA256", "RK_R2_HEADLESS_SHELL_SHA256", "RK_R2_SCRATCH"]);
 });
 test("shared run executor builds Cargo args, records each status and stops at the first failure", () => {
   const plan = [{ id: "a", args: ["core"], features: [], status: "pending", values: {} }, { id: "b", args: [], features: ["f1", "f2"], status: "not-applicable", values: {} }, { id: "c", args: ["x"], features: ["f1"], status: "pending", values: { K: "v" } }, { id: "d", args: [], features: [], status: "pending", values: {} }];

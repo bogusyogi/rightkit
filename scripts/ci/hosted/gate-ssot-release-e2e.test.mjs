@@ -7,9 +7,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { root } from "../gate-regressions.mjs";
-import { GATE_COMMIT } from "../../../packages/release/gate/gate-pin.mjs";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+import { GATE_COMMIT, MIN_GATE_VERSION } from "../../../packages/release/gate/gate-pin.mjs";
 import { archiveTool } from "../registry-consumer.mjs";
+import { desktopPublisher } from "../../../packages/release/desktop-publication.mjs";
 
 const release = path.join(root, "packages/release");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
@@ -48,7 +51,7 @@ function repoWith(dir, files) {
   return { repo, commit: git("rev-parse", "HEAD") };
 }
 
-test("L9 L35 L205 the door asks the installed gate for its commit first and refuses any gate that is not the pinned one", (t) => {
+test("L9 L35 L205 the door asks the installed gate for its version first and refuses one that is too old or does not say", (t) => {
   const dir = scratch(t);
   const { repo, commit } = repoWith(dir, { "a.txt": "a" });
   const reply = { status: "pass", to: "check", commit, class_a: { status: "pass", counts: { total: 1, cached: 0, ran: 1, failed: 0, skipped: 0 }, checks: [{ id: "standard", status: "pass" }] } };
@@ -58,14 +61,14 @@ test("L9 L35 L205 the door asks the installed gate for its commit first and refu
     const r = run([path.join(release, "bin/rightkit-gate.mjs"), "--to", "preflight", "--repo", repo, "--commit", commit], repo, hostedEnv(dir, s.gate));
     return { r, calls: s.calls() };
   };
-  const good = door(`simple-gate 0.5.0 ${GATE_COMMIT}`);
+  const good = door(`simple-gate ${MIN_GATE_VERSION} ${GATE_COMMIT}`);
   assert.equal(good.r.status, 0, good.r.stdout + good.r.stderr);
   assert.equal(good.calls[0][0], "version");
-  assert.equal(good.calls[1][0], "ci", "the pinned gate was then asked for the preflight");
+  assert.equal(good.calls[1][0], "preflight", "the gate was then asked for the preflight");
   assert.ok(good.r.stdout.includes(`commit ${GATE_COMMIT}`));
   for (const [why, line, re] of [
-    ["the Mac's older gate", `simple-gate 0.5.0 ${"a".repeat(40)}`, new RegExp(`the installed gate is a{40}, the door needs ${GATE_COMMIT}; nothing ran`)],
-    ["a build with uncommitted changes", `simple-gate 0.5.0 ${GATE_COMMIT} with changes not committed`, /the installed gate is ".*with changes not committed", the door needs/],
+    ["a gate older than the minimum", `simple-gate 0.5.0 ${"a".repeat(40)}`, /the installed gate is 0\.5\.0, the door needs [0-9.]+ or later/],
+    ["a build with uncommitted changes", `simple-gate ${MIN_GATE_VERSION} ${GATE_COMMIT} with changes not committed`, /the installed gate is ".*with changes not committed", the door needs/],
     ["a gate that does not say", "", /the installed gate is "", the door needs/],
   ]) {
     const bad = door(line);
@@ -96,7 +99,7 @@ function scene(t, { extraNeighbours = false } = {}) {
 }
 const admit = (s, reply, extra = []) => {
   fs.rmSync(path.join(s.dir, "calls.log"), { force: true });
-  const g = standIn(s.dir, { versionLine: `simple-gate 0.5.0 ${GATE_COMMIT}`, plan: { reply } });
+  const g = standIn(s.dir, { versionLine: `simple-gate ${MIN_GATE_VERSION} ${GATE_COMMIT}`, plan: { reply } });
   const record = path.join(s.dir, "record.json");
   const r = run([path.join(release, "gate-release-admission.mjs"), "--archive", s.archive, "--commit", s.commit, "--repo", s.repo, "--workspace", "root", "--version", "0.6.100", "--record", record, ...extra], s.repo, hostedEnv(s.dir, g.gate));
   return { r, record, calls: g.calls() };
@@ -165,30 +168,6 @@ test("L208 L10 L169 the uploader refuses the gate package without the real admis
   assert.match(ok.stderr, /expected exactly one verify receipt from windows, found 0/);
 });
 
-test("L205 the repository preflight refuses a launcher pin that differs from the generator and workflow pins", (t) => {
-  const dir = scratch(t);
-  const files = ["scripts/preflight.mjs", "docs/GATE-PREFLIGHT.md", "packages/release/gate/gate-pin.mjs", "packages/ci/manifest.mjs", ...fs.readdirSync(path.join(root, ".github/workflows")).map((n) => ".github/workflows/" + n)];
-  const body = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(root, f), "utf8")]));
-  const preflight = (pinFile) => {
-    const d = fs.mkdtempSync(path.join(dir, "r-"));
-    const sub = { ...body };
-    if (pinFile) sub["packages/release/gate/gate-pin.mjs"] = pinFile;
-    fs.mkdirSync(path.join(d, "repo"));
-    const env = baseEnv(dir);
-    const git = (...a) => execFileSync("git", a, { cwd: path.join(d, "repo"), env, encoding: "utf8" });
-    git("init", "-q");
-    for (const [f, text] of Object.entries(sub)) { fs.mkdirSync(path.dirname(path.join(d, "repo", f)), { recursive: true }); fs.writeFileSync(path.join(d, "repo", f), text); }
-    git("add", "-A");
-    git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "x");
-    return run([path.join(root, "scripts/preflight.mjs"), "--repo", path.join(d, "repo"), "--commit", "HEAD", "--only", "gate-ci-contract"], root, env);
-  };
-  const good = preflight();
-  assert.equal(good.status, 0, good.stdout + good.stderr);
-  const moved = preflight(body["packages/release/gate/gate-pin.mjs"].replace(GATE_COMMIT, "a".repeat(40)));
-  assert.equal(moved.status, 1, moved.stdout + moved.stderr);
-  assert.match(moved.stdout + moved.stderr, /app generator and launcher pins differ/);
-});
-
 // A copy of the checked-in sample app as a git repository, for the right-release commands.
 function appCopy(t, edit) {
   const dir = scratch(t);
@@ -207,24 +186,17 @@ function appCopy(t, edit) {
 const rr = (a, args, extra = {}) => spawnSync(process.execPath, [path.join(release, "cli/right-release.mjs"), ...args], { cwd: a.app, env: { ...a.env, ...extra }, encoding: "utf8", timeout: 60000, input: "" });
 const editConfig = (fn) => (file) => { const c = JSON.parse(fs.readFileSync(file, "utf8")); fn(c); fs.writeFileSync(file, JSON.stringify(c, null, 2)); };
 
-test("L46 publish-update refuses an unsupported or missing distribution provider and describes a supported route without sending", (t) => {
-  const publish = (provider, repository) => {
-    const a = appCopy(t, editConfig((c) => { if (provider === undefined) delete c.distribution.provider; else c.distribution.provider = provider; if (repository) c.distribution.repository = repository; }));
-    return spawnSync(process.execPath, [path.join(release, "publish-update.mjs"), "--dry-run", "--tier", "patch", "--platform", "mac"], { cwd: a.app, env: a.env, encoding: "utf8", timeout: 60000, input: "" });
-  };
-  const good = publish("r2-rightapps");
-  assert.equal(good.status, 0, good.stderr);
-  assert.match(good.stdout, /\[dry-run\] UPLOAD public\/rke2e\/installers\/mac\/current\/RkE2E\.app\.tar\.gz/);
-  assert.match(good.stdout, /\[dry-run\] POST /, "the request is described, not sent");
+test("L46 an unsupported or missing distribution provider is refused, and publish-update without a sealed release describes and sends nothing", (t) => {
+  assert.equal(desktopPublisher({ distribution: { provider: "r2-rightapps" } }), "publish-update");
   for (const provider of ["ftp", undefined]) {
-    const bad = publish(provider);
-    assert.equal(bad.status, 1, String(provider));
-    assert.match(bad.stderr, /publish-update: release config distribution\.provider must be r2-rightapps or github-releases/);
-    assert.doesNotMatch(bad.stdout, /\[dry-run\]/, "nothing was described for an unsupported provider");
+    assert.throws(() => desktopPublisher({ distribution: { provider } }), /release config distribution\.provider must be r2-rightapps or github-releases/, String(provider));
   }
-  const noRepo = publish("github-releases");
-  assert.equal(noRepo.status, 1);
-  assert.doesNotMatch(noRepo.stdout, /\[dry-run\]/);
+  // Publication takes a selected desktop seal only (59d9402fe).
+  const a = appCopy(t);
+  const r = spawnSync(process.execPath, [path.join(release, "publish-update.mjs"), "--dry-run", "--tier", "patch", "--platform", "mac"], { cwd: a.app, env: a.env, encoding: "utf8", timeout: 60000, input: "" });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /--release <sealed-id> is required/);
+  assert.doesNotMatch(r.stdout, /\[dry-run\]/);
 });
 
 test("L47 a build-only app with no installed QA outcome is flagged by the QA audit; one with a recorded passing outcome is not", (t) => {
@@ -251,8 +223,13 @@ test("L47 a build-only app with no installed QA outcome is flagged by the QA aud
 
 test("L45 right-release qa refuses a product that declares no journeys and maps the journey floor id to nothing", (t) => {
   const gateLane = (a) => ({ GATE_COMMIT: a.head, GATE_LANE: "package", GATE_HOME: path.join(a.dir, "gh") });
-  const qa = (a) => rr(a, ["qa", "--stage", "installed", "--platform", "mac", "--release", "rel"], gateLane(a));
+  const args = ["--stage", "installed", "--platform", "mac", "--release", "rel"];
+  // The CLI refuses installed QA at entry without the gate's stored outputs (b582d3371); the floor is the command's own rule.
+  const qa = (a) => spawnSync(process.execPath, [path.join(release, "release-qa-command.mjs"), ...args], { cwd: a.app, env: { ...a.env, ...gateLane(a) }, encoding: "utf8", timeout: 60000, input: "" });
   const declared = appCopy(t);
+  const atEntry = rr(declared, ["qa", ...args], gateLane(declared));
+  assert.equal(atEntry.status, 2, atEntry.stderr);
+  assert.match(atEntry.stderr, /right-release qa: refused at entry: .*the gate holds no passing class A/);
   const good = qa(declared);
   assert.equal(good.status, 1);
   assert.match(good.stderr, /sealed manifest missing/, "with journeys declared the config is accepted and the next step is the sealed release");

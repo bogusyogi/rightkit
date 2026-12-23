@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { sha, executeUpload, checkLocalReceipts, loadSealed, localScanShapeProblems, LOCAL_SCAN_SCHEMA, CRATES_PUBLISH_URL, buildCratePublishBody } from "./upload.mjs";
 import { validateCandidate, selectCandidate, checkLocalProvenance, localAssetName, localTag, prepareCandidate, authenticateAdmission, assertAuthenticatedContext, identifyCandidate, checkCiRun, ciPolicy, ciProofFor, ciRequiredUnits, ciProofOf, localAllow, localLinuxPolicy } from "./reviewed-candidate.mjs";
+import { storedZip } from "./test-support/stored-zip.mjs";
 
 const SOURCE = "a".repeat(40); const PROMOTION = "b".repeat(40); const TREE = "c".repeat(40);
 const ID = "local-a-010-aaaaaa";
@@ -17,18 +18,6 @@ function receiptFor(host, unit, manifestSha256, overrides = {}) {
   const evidence = { schema: 1, kind: "cargo", name: unit.name, version: unit.version, commit: SOURCE, artifactSha256: unit.sha256, hostPolicy: host === "macos" ? "darwin-only" : "win32-only", hostPolicyReason: "fixture", runs: [{ host: { os: OS[host], arch: "arm64" }, commit: SOURCE, features: ["default"], artifactSha256: unit.sha256, command: "cargo test -p rightkit-a", operator: "agent (local-build grant)", timestamp: "2026-10-22T00:00:00Z", passed: 2, failed: 0, skipped: 0, ignored: 0, steps: [] }] };
   return { schema: 1, kind: "local-verify", host, hostOs: OS[host], arch: "arm64", registry: "crates", candidateId: ID, commit: SOURCE, tree: TREE, manifestSha256, broker: { name: "rustright", client: "C:/.rustright/runtime/rustright.exe", sha256: hex("9") }, qualifiedAt: "2026-10-22T00:00:00Z", allowHostExclusion: [], allowNoTest: [], allowIgnored: [], allowMissingAssets: [], scans: scanRecord(["rightkit-a"]), units: [{ name: unit.name, version: unit.version, file: unit.file, sha256: unit.sha256, bytesVerified: true, archiveScan: archiveScan(unit), status: "pass", executed: 2, ignored: 0, skipped: 0, steps: [], evidence }], ...overrides };
 }
-// Same central-directory fixture the Actions tests use: consumed only through the mocked unzip, authenticated by digest.
-function proofArchive(files) {
-  const rows = Object.entries(files).map(([name, bytes]) => {
-    const nameBytes = Buffer.from(name), header = Buffer.alloc(46);
-    header.writeUInt32LE(0x02014b50, 0); header.writeUInt16LE(3 << 8, 4); header.writeUInt32LE(bytes.length, 24); header.writeUInt16LE(nameBytes.length, 28); header.writeUInt32LE((0x81a4 << 16) >>> 0, 38);
-    return Buffer.concat([header, nameBytes]);
-  });
-  const payload = Buffer.concat(Object.values(files)), directory = Buffer.concat(rows), end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(rows.length, 8); end.writeUInt16LE(rows.length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(payload.length, 16);
-  return Buffer.concat([payload, directory, end]);
-}
-
 function fixture(t, mutate = () => {}) {
   const scratch = process.env.RIGHTKIT_TEST_SCRATCH ?? process.env.RUNNER_TEMP ?? os.tmpdir();
   const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(scratch, "rk-local-")));
@@ -52,7 +41,7 @@ function fixture(t, mutate = () => {}) {
   const approvedFile = path.join(temp, "approved-artifacts.json"); fs.writeFileSync(approvedFile, JSON.stringify(approval));
   const supplementalFile = path.join(temp, "supplemental-proofs.json"); fs.writeFileSync(supplementalFile, JSON.stringify({ schema: 1, supplements: [] }));
   const admission = () => ({ schema: 1, kind: "local-admission", original: { candidateId: ID, candidateSha256: sha("sha256", JSON.stringify(state.candidate)), sourceSha: SOURCE, manifestSha256, archives: [{ name: unit.name, version: unit.version, file: unit.file, sha256: unit.sha256, metaFile: unit.metaFile, metaSha256: unit.metaSha256 }] }, sourceTree: TREE, sourceHashes: { "Cargo.toml": hex("d") }, verifierSha: PROMOTION, runId: "88", runAttempt: "1", receipts: { macos: state.candidate.assets.macos.sha256, windows: state.candidate.assets.windows.sha256 }, units: [{ name: unit.name, version: unit.version, archiveSha256: unit.sha256, ok: true, failures: [], policies: { macos: "required-positive-tests", windows: "required-positive-tests" }, runtimeFeatureProof: { classification: "false", listedOwner: false, required: false, status: "not-applicable", failures: [] }, evidenceSha256: hex("b") }], ...(state.candidate.ci ? { ciProof: { runId: String(state.candidate.ci.runId), runAttempt: 1, conclusion: "success", checkedAt: "2026-10-22T12:00:00Z", requiredUnits: [], failedJobs: [] } } : {}) });
-  let admissionBytes = Buffer.from(JSON.stringify(state.adm.override ?? admission())); let admissionArchive = proofArchive({ "admission.json": admissionBytes });
+  let admissionBytes = Buffer.from(JSON.stringify(state.adm.override ?? admission())); let admissionArchive = storedZip({ "admission.json": admissionBytes });
   const artifact = { id: 400, name: "reviewed-admission-receipt", expired: false, digest: `sha256:${sha("sha256", admissionArchive)}`, workflow_run: { id: 88, head_sha: PROMOTION, head_branch: "main", repository_id: 99, head_repository_id: 99 } };
   const promotionRun = { id: 88, run_attempt: 1, repository: { id: 99, full_name: "bogusyogi/rightkit" }, head_repository: { id: 99, full_name: "bogusyogi/rightkit" }, workflow_id: 7, path: ".github/workflows/publish-reviewed.yml", event: "workflow_dispatch", head_branch: "main", head_sha: PROMOTION, status: "in_progress" };
   const promotionJobs = { total_count: 1, jobs: [{ name: "seal-check", status: "completed", conclusion: "success", run_id: 88, run_attempt: 1, head_sha: PROMOTION }] };
@@ -88,7 +77,6 @@ function fixture(t, mutate = () => {}) {
   };
   const spawn = (command, args) => {
     assert.equal(command, "unzip", "only the pinned ZIP is read; nothing the candidate ships executes");
-    if (path.basename(args[1]) === "admission.zip") return { status: 0, stdout: admissionBytes };
     assert.equal(path.basename(args[1]), "packed.zip");
     return { status: 0, stdout: args[0] === "-Z1" ? Object.keys(state.entries).join("\n") : state.entries[args[2]] };
   };
@@ -96,7 +84,7 @@ function fixture(t, mutate = () => {}) {
   const prepareOriginal = () => prepareCandidate({ env, candidateId: ID, approvedFile, supplementalFile, fetchImpl, spawn, linuxFile: state.linuxFile });
   const prepare = async () => { const prepared = await prepareOriginal(); await authenticateAdmission({ prepared, env, fetchImpl, spawn }); return prepared; };
   const upload = (prepared, dryRun) => executeUpload({ env: { ...env, PUBLISH_REGISTRY: "crates", PUBLISH_UNITS: "rightkit-a", ...(dryRun ? {} : { CARGO_REGISTRY_TOKEN: "registry-fixture" }) }, packDir: prepared.packDir, receiptsDir: prepared.receiptsDir, candidateContext: prepared.context, approvedFile, outDir: path.join(temp, `out-${dryRun}`), dryRun, fetchImpl, spawn, pause: 0, log: () => {} });
-  const reseal = () => { admissionBytes = Buffer.from(JSON.stringify(state.adm.override ?? admission())); admissionArchive = proofArchive({ "admission.json": admissionBytes }); artifact.digest = `sha256:${sha("sha256", admissionArchive)}`; env.PUBLISH_ADMISSION_DIGEST = artifact.digest; };
+  const reseal = () => { admissionBytes = Buffer.from(JSON.stringify(state.adm.override ?? admission())); admissionArchive = storedZip({ "admission.json": admissionBytes }); artifact.digest = `sha256:${sha("sha256", admissionArchive)}`; env.PUBLISH_ADMISSION_DIGEST = artifact.digest; };
   return { ...state, temp, approvedFile, env, requests, puts, prepare, prepareOriginal, upload, crate, metadata, admission, reseal, fetchImpl, spawn, setAdmission: (doc) => { state.adm.override = doc; reseal(); } };
 }
 
@@ -196,13 +184,15 @@ test("local receipts: every deviation from the pinned bytes, commit, hosts, scan
     "scans deferred": (d) => { d.windows.scans.deferred = ["clippy"]; }, "scans not passed": (d) => { d.macos.scans.passed = false; }, "scan row failed": (d) => { d.macos.scans.scans[0].status = "fail"; }, "scan wrong commit": (d) => { d.macos.scans.sourceCommit = PROMOTION; },
     "scan class A only": (d) => { d.macos.scans.classes = ["A"]; }, "scan scope": (d) => { d.macos.scans.scope.units = ["rightkit-b"]; }, "scan extra key": (d) => { d.macos.scans.extra = 1; },
     "bytes not verified": (d) => { d.macos.units[0].bytesVerified = false; }, "archive scan failed": (d) => { d.macos.units[0].archiveScan.status = "fail"; }, "status": (d) => { d.macos.units[0].status = "fail"; }, "no test status": (d) => { d.macos.units[0].status = "allowed-no-test"; },
-    "pass with ignored": (d) => { d.macos.units[0].ignored = 1; d.macos.units[0].evidence.runs[0].ignored = 1; }, "executed zero": (d) => { d.macos.units[0].executed = 0; d.macos.units[0].evidence.runs[0].passed = 0; },
+    "pass with ignored": (d) => { d.macos.units[0].ignored = 1; d.macos.units[0].evidence.runs[0].ignored = 1; },
     "evidence host": (d) => { d.macos.units[0].evidence.runs[0].host.os = "win32"; }, "evidence policy": (d) => { d.macos.units[0].evidence.hostPolicy = "win32-only"; }, "evidence failed": (d) => { d.macos.units[0].evidence.runs[0].failed = 1; },
     "evidence missing": (d) => { delete d.macos.units[0].evidence; }, "evidence batch": (d) => { d.macos.units[0].evidence.runs[0].batch = {}; }, "evidence counts": (d) => { d.macos.units[0].evidence.runs[0].passed = 5; },
     "allowset widened": (d) => { d.macos.allowIgnored = ["rightkit-a"]; }, "unit missing": (d) => { d.macos.units = []; }, "unit extra": (d) => { d.macos.units.push({ ...d.macos.units[0], name: "rightkit-b" }); },
     "wrong kind": (d) => { d.macos.kind = "verify"; }, "qualifiedAt": (d) => { d.macos.qualifiedAt = "never"; }, "schema": (d) => { d.macos.schema = 2; }, "exclusion without allowset": (d) => { d.windows.units[0] = { name: unit.name, version: unit.version, file: unit.file, sha256: null, status: "allowed-exclusion", executed: 0, ignored: 0, skipped: 0 }; },
   };
   for (const [name, mutate] of Object.entries(refused)) assert.ok(check(mutate).length > 0, name);
+  // A unit that ran no test, with nothing failed, skipped or ignored, still passes (8811af2d2; Adrian, 2026-11-03).
+  assert.deepEqual(check((d) => { d.macos.units[0].executed = 0; d.macos.units[0].evidence.runs[0].passed = 0; }), [], "executed zero");
   // A host that excludes the unit vouches for no bytes, but only when the candidate allowed the exclusion on both receipts.
   const excluded = (d) => { d.windows.units[0] = { name: unit.name, version: unit.version, file: unit.file, sha256: null, status: "allowed-exclusion", executed: 0, ignored: 0, skipped: 0 }; d.windows.allowHostExclusion = ["rightkit-a"]; d.macos.allowHostExclusion = ["rightkit-a"]; };
   assert.deepEqual(check(excluded, { allow: { hostExclusion: ["rightkit-a"] } }), []);

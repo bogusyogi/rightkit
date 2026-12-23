@@ -8,10 +8,9 @@ import test from "node:test";
 import zlib from "node:zlib";
 import { GATES_REQUIRED_FROM, ROUTE_REQUIRED_FROM, ROUTE_STAGES, contentStatus, detectRoute, parseRoute, routeRequired, routeStagesFor, runRouteProbe, scratchRoot, admissionCodeOf, detectGates, extractTarball, gatesRequired, normalize, parseDoctor, pool, prepareLive, prepareSide, readTarball, runDoctor, runLeg as runLegOn, treeDigest } from "./rk-release-canary-leg.mjs";
 
-// The workspace scratch volume (/Volumes/D, D:) exists only on Adrian's hosts. A hosted runner has none (macOS: mkdir /Volumes/D/scratch is EACCES), so there the
-// throwaway index of contentStatus goes to the OS temp dir, as scratchRoot already does for any host without the rule; RIGHTKIT_SCRATCH_ROOT still wins when set.
-if (!process.env.RIGHTKIT_SCRATCH_ROOT && !fs.existsSync(path.dirname(scratchRoot({}, process.platform)))) process.env.RIGHTKIT_SCRATCH_ROOT = os.tmpdir();
-
+// The tests never write into the workspace scratch volume (/Volumes/D, D:): the throwaway index of contentStatus goes to the OS temp dir.
+// RIGHTKIT_SCRATCH_ROOT still wins when set.
+if (!process.env.RIGHTKIT_SCRATCH_ROOT) process.env.RIGHTKIT_SCRATCH_ROOT = os.tmpdir();
 const tmp = (t, prefix = "rk-leg-") => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const sha256 = (b) => crypto.createHash("sha256").update(b).digest("hex");
 const git = (cwd, ...args) => { const r = spawnSync("git", args, { cwd, encoding: "utf8" }); assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
@@ -583,11 +582,12 @@ test("treeDigest: every tracked file's raw bytes are hashed (defence in depth fo
 });
 
 // ---------- the route probes (rightkit#1297) ----------
-test("routeRequired: candidates from 0.6.14 on must answer --route; the stage list drops qualify for ios", () => {
+test("routeRequired: candidates from 0.6.14 on must answer --route; every platform routes compile and package only", () => {
   assert.equal(ROUTE_REQUIRED_FROM, "0.6.14");
   for (const [v, want] of [["0.6.13", false], ["0.6.14", true], ["0.7.0", true], ["junk", false]]) assert.equal(routeRequired(v), want, v);
-  assert.deepEqual(ROUTE_STAGES, ["dev", "test", "compile", "package", "qualify"]);
-  assert.deepEqual(routeStagesFor("ios"), ["dev", "test", "compile", "package"]);
+  // The gate ends at package, so there is no dev, test or qualify stage to route (2eee8e4d3).
+  assert.deepEqual(ROUTE_STAGES, ["compile", "package"]);
+  assert.deepEqual(routeStagesFor("ios"), ["compile", "package"]);
   assert.deepEqual(routeStagesFor("mac"), ROUTE_STAGES);
 });
 
@@ -613,7 +613,7 @@ test("detectRoute and runRouteProbe: a gate that does not list --route is never 
   assert.doesNotMatch(fs.readFileSync(log, "utf8"), /--to dev/, "the old gate was only asked --help");
 });
 
-test("runLeg: every cell probes dev, test, compile, package and qualify on a candidate that answers --route; the baseline without it records no routes", async (t) => {
+test("runLeg: every cell probes compile and package on a candidate that answers --route; the baseline without it records no routes", async (t) => {
   const log = path.join(tmp(t), "gate.log");
   process.env.FAKE_GATE_LOG = log; t.after(() => { delete process.env.FAKE_GATE_LOG; });
   const { manifest, bundle } = manifestFor(t, { clean: "pass" });
@@ -627,22 +627,22 @@ test("runLeg: every cell probes dev, test, compile, package and qualify on a can
   assert.equal(receipt.sides.candidate.supportsRoute, true);
   assert.equal(receipt.sides.baseline.supportsRoute, false);
   const argv = fs.readFileSync(log, "utf8").trim().split("\n").filter((l) => !l.includes("--help"));
-  assert.equal(argv.length, 5);
+  assert.equal(argv.length, 2);
   assert.ok(argv.every((l) => l.includes("--route") && /--platform \w+$/.test(l)), argv.join("|"));
   assert.equal(c.treeChanged, false);
 });
 
 test("runLeg: a probe that refuses, crashes or prints junk is recorded per stage", async (t) => {
-  const refusal = { code: "RK_SNAPSHOT_CARRIER_NOT_WIRED", stage: "dev", message: "m" };
+  const refusal = { code: "RK_SNAPSHOT_CARRIER_NOT_WIRED", stage: "compile", message: "m" };
   const { manifest, bundle } = manifestFor(t, { refuses: "pass", crashes: "pass" }, { files: {} });
   // per-app files: add route.json to the first repo and a crash mode to the second, inside the committed checkouts' sub/ directory
   const ws = manifest.hosts[LEG_HOST].workspaceRoot;
-  fs.writeFileSync(path.join(ws, "repo-refuses", "sub", "route.json"), JSON.stringify({ dev: { refusal, route: "snapshot" } }));
+  fs.writeFileSync(path.join(ws, "repo-refuses", "sub", "route.json"), JSON.stringify({ compile: { refusal, route: "snapshot" } }));
   fs.writeFileSync(path.join(ws, "repo-crashes", "sub", "route-mode.txt"), "crash\n");
   const receipt = await runLeg(manifest, { manifestDir: bundle });
   const r = cellOf(receipt, "refuses", "candidate");
-  assert.equal(r.routes.find((x) => x.stage === "dev").route.refusal.code, "RK_SNAPSHOT_CARRIER_NOT_WIRED");
-  assert.equal(r.routes.find((x) => x.stage === "test").route.refusal, null);
+  assert.equal(r.routes.find((x) => x.stage === "compile").route.refusal.code, "RK_SNAPSHOT_CARRIER_NOT_WIRED");
+  assert.equal(r.routes.find((x) => x.stage === "package").route.refusal, null);
   const k = cellOf(receipt, "crashes", "candidate");
   assert.ok(k.routes.every((x) => x.status === "crash" && /exit 139/.test(x.detail)));
 });
