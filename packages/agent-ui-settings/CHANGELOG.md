@@ -2,6 +2,7 @@
 
 ## 0.1.2
 
+- New entry points `components/settings/keyboard/useShortcutRecording` and `useShortcutSettings`: the recorder and shortcut list state, for apps that render their own markup.
 - Added: `hooks/useClaudeAccounts`, `hooks/useBrowserConsent`, `hooks/useLaunchAtLogin`, `hooks/useDevicesPanel` and `hooks/roleModels`. They hold the settings logic; the host keeps its markup and wording.
 - Added: export `components/settings/tabs/execution/types`.
 - Added: pure settings rules as their own modules (`keyboard/shortcutOverrides`, `keyboard/shortcutRecording`, `marketplace/mcpDiscover`, `marketplace/skillInstall`, `tabs/execution/drafts`, `tabs/models/smokeCandidate`), used by the package panes too.
