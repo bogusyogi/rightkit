@@ -287,9 +287,8 @@ fn now_ms() -> u64 {
 }
 
 fn pick_engine(found: &Processes, recorded_pid: Option<u32>) -> Option<Identity> {
-    if let Some(pid) = recorded_pid
-        && let Some(engine) = found.engines.iter().find(|e| e.pid == pid)
-    {
+    let recorded = recorded_pid.and_then(|pid| found.engines.iter().find(|e| e.pid == pid));
+    if let Some(engine) = recorded {
         return Some(*engine);
     }
     match found.engines.as_slice() {
