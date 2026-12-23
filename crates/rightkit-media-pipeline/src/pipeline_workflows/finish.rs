@@ -226,7 +226,29 @@ fn audio_clip(id: &str, src: &Source, start_s: f64, gain_db: f64) -> Value {
 /// `music_gain_db`, `sfx` [{path, at_s, gain_db?}], `preset` (default youtube), `fps` (default
 /// 30), `project_dir`, `out_name`, `timeout_s`, `engine_path` (explicit engine; a missing file
 /// reports `not_installed`).
-pub fn finish(_ctx: &crate::Context, input: &Value) -> GenResult<Value> {
+pub fn finish(ctx: &crate::Context, input: &Value) -> GenResult<Value> {
+    for key in [
+        "video_path",
+        "voice_path",
+        "music_path",
+        "project_dir",
+        "out_name",
+        "engine_path",
+    ] {
+        crate::local(key, &s(input, key))?;
+    }
+    for shot in input["shots"].as_array().into_iter().flatten() {
+        crate::local("shots", shot.as_str().unwrap_or_default())?;
+    }
+    for cue in input["sfx"].as_array().into_iter().flatten() {
+        crate::local("sfx.path", &s(cue, "path"))?;
+    }
+    run_finish(ctx, input)
+}
+
+/// The command without the caller check: the native step builds its own paths under the data
+/// folder, from a run `step_begin` has already checked.
+fn run_finish(_ctx: &crate::Context, input: &Value) -> GenResult<Value> {
     let mut shots: Vec<String> = input
         .get("shots")
         .and_then(Value::as_array)
@@ -465,7 +487,7 @@ pub fn step_asset(ctx: &crate::Context, run: &Value, step: &Value, dir: &Path) -
         }));
     }
     let out_name = format!("{}-{}", run_id, s(step, "id"));
-    let result = finish(
+    let result = run_finish(
         ctx,
         &json!({
             "shots": shots, "voice_path": voice, "music_path": s(inputs, "music_path"),

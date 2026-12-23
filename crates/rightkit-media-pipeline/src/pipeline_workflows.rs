@@ -47,7 +47,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use crate::production::slugify;
-use crate::{Context, GenError, GenResult};
+use crate::{local, Context, GenError, GenResult};
 
 mod asr;
 mod compose;
@@ -108,6 +108,7 @@ const SFX_DEFAULT_DURATION_S: f64 = 4.0;
 const SFX_DEFAULT_GAIN_DB: f64 = -6.0;
 
 pub fn handle(ctx: &Context, name: &str, input: &Value) -> GenResult<Value> {
+    check_command(name, input)?;
     match name {
         "studio.pipelines.templates" => Ok(json!({ "templates": templates() })),
         "studio.pipelines.plan" => plan(ctx, input),
@@ -195,6 +196,78 @@ pub(crate) fn stamp() -> String {
             .collect::<String>(),
         short_id()
     )
+}
+
+/// The paths a command names, judged before the disk is asked. Only what the caller sent: the
+/// engine's own calls (under the data folder) do not pass through here. `run_id` is joined into
+/// the runs folder, so it is a path too. (`cutright_finish` checks its own fields.)
+fn check_command(name: &str, input: &Value) -> GenResult<()> {
+    local("run_id", &field(input, "run_id"))?;
+    let (keys, list, item): (&[&str], &str, &str) = match name {
+        "studio.pipelines.probe" => (&["path"], "", ""),
+        "studio.pipelines.compose" => (
+            &[
+                "audio_path",
+                "music_path",
+                "subtitles_path",
+                "out_dir",
+                "out_path",
+            ],
+            "inputs",
+            "path",
+        ),
+        "studio.pipelines.transcribe" => (&["audio_path", "model", "out_dir"], "", ""),
+        "studio.pipelines.dubbing_plan" => (&["out_dir"], "segments", "audio_path"),
+        _ => return Ok(()),
+    };
+    for key in keys {
+        local(key, &field(input, key))?;
+    }
+    for entry in input[list].as_array().into_iter().flatten() {
+        local(&format!("{list}.{item}"), &field(entry, item))?;
+    }
+    Ok(())
+}
+
+/// The path-valued run inputs under `run["inputs"]`, refused as a whole.
+fn check_inputs(run: &Value) -> GenResult<()> {
+    for key in [
+        "source_media",
+        "audio_path",
+        "music_path",
+        "subtitles_path",
+        "whisper_model",
+        "cutright_engine",
+    ] {
+        local(&format!("inputs.{key}"), &clean(run["inputs"].get(key)))?;
+    }
+    for key in ["asset_paths", "image_paths"] {
+        for path in input_paths(run, key) {
+            local(&format!("inputs.{key}"), &path)?;
+        }
+    }
+    for cue in run["inputs"]["sfx"].as_array().into_iter().flatten() {
+        local("inputs.sfx.path", &field(cue, "path"))?;
+    }
+    Ok(())
+}
+
+/// Everything in a run record that a step may hand to the disk: its inputs, its step ids (they name
+/// artifact files) and its asset paths. Checked when the run is created and again when a step
+/// begins, because a stored run may predate the check. A file under the data folder was written by
+/// the engine (the folder itself may be a redirected profile on a share).
+fn check_run(ctx: &Context, run: &Value) -> GenResult<()> {
+    check_inputs(run)?;
+    for step in run["steps"].as_array().into_iter().flatten() {
+        local("steps.id", &tstr(step, "id"))?;
+        for asset in step["assets"].as_array().into_iter().flatten() {
+            let path = tstr(asset, "path");
+            if !Path::new(&path).starts_with(&ctx.data_dir) {
+                local("assets.path", &path)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn probe_cmd(input: &Value) -> GenResult<Value> {
@@ -1851,6 +1924,7 @@ fn run_create(ctx: &Context, input: &Value) -> GenResult<Value> {
         "updated_at": rightkit_media_gen::store::now(),
     });
     refresh(&mut run);
+    check_run(ctx, &run)?;
     save_run(ctx, &run)?;
     Ok(run)
 }
@@ -2631,6 +2705,7 @@ fn step_begin(ctx: &Context, input: &Value) -> GenResult<Value> {
 /// claims a native step and returns it to be run outside the lock.
 fn begin_claim(ctx: &Context, input: &Value) -> GenResult<Begin> {
     let mut run = load_run(ctx, input)?;
+    check_run(ctx, &run)?;
     if run["status"] == "cancelled" {
         return Err(invalid("run is cancelled"));
     }
@@ -2846,6 +2921,7 @@ fn step_settle(ctx: &Context, input: &Value) -> GenResult<Value> {
                     };
                     let mut clean_assets = Vec::new();
                     for a in assets {
+                        local("assets.path", &tstr(&a, "path"))?;
                         let kind = clean(a.get("kind").or_else(|| a.get("media")));
                         if !want.is_empty() && !kind.is_empty() && kind != want {
                             return Err(invalid(format!(
@@ -2918,6 +2994,7 @@ fn accrue_spend(run: &mut Value) {
 fn step_retry(ctx: &Context, input: &Value) -> GenResult<Value> {
     mutate_run(ctx, input, |run, cancels| {
         let step_id = req_id(input, "step_id")?;
+        check_inputs(input)?;
         {
             let s = run_step_mut(run, &step_id)
                 .ok_or_else(|| invalid(format!("no step: {step_id}")))?;

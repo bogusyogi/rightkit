@@ -82,6 +82,13 @@ pub(crate) fn env_os(suffix: &str) -> Option<std::ffi::OsString> {
         .or_else(|| std::env::var_os(format!("RIGHTKIT_{suffix}")))
 }
 
+/// Refuses a network or device path a caller named, by its text, naming the key it came in.
+pub(crate) fn local(key: &str, raw: &str) -> GenResult<()> {
+    rightkit_media_gen::caller_path::caller_path(raw.trim())
+        .map(drop)
+        .map_err(|e| GenError::new(e.code, format!("{key}: {}", e.message)))
+}
+
 /// Every command this crate handles.
 pub fn commands() -> Vec<&'static str> {
     let mut all = Vec::new();
