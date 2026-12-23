@@ -6,6 +6,10 @@
 
 - An automatic upgrade first runs `winget download` for the installed version into a store the host names, and runs only when that installer is there, hashed, and of a kind Undo can run silently (msi, or an exe with a silent switch). New `apps_windows::rollback` (records, `restore`, `with_undo`). `updates::auto_update` takes the store and returns the upgrades that ran; `previous_package_verified` is gone.
 
+## 0.2.6
+
+- New module `apps_windows::pinned_update`: downloads a release's installer and checks size, SHA-256, the host's publisher check on a write-denying handle and the signed version resource before it may run. Moved from Pulse's `windows/src/update.rs`. Adds the `windows` crate (`Win32_Storage_FileSystem`). Not compiled.
+
 ## 0.2.5
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

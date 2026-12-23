@@ -11,6 +11,9 @@
 
 - `drive_health::sample_disk` passes the pinned `drivedb.h` with `-B`, as `smartctl` already does. Both find it beside the tool or, for a tool in a macOS bundle's `Contents/Helpers`, in that bundle's `Contents/Resources`. Source only: not compiled or run here.
 
+## 0.3.5
+- New module `windows_sensors` (Windows): `Sampler` over processor times, memory, fixed and removable drives with the USB bus check, hardware adapters, the PDH GPU 3D share, the GPU temperature helper and the ACPI thermal zone, with `Machine`, `Fan`, `Temp` and `cpu_fraction`. The application supplies switches, helper process, thread prefix and log through `Host`. Moved from Pulse's `windows/src/sensors.rs`. Adds the `Win32_System_SystemInformation` feature. Not compiled.
+
 ## 0.3.4
 
 - `snapshot::load`/`save` (drive-health history and alerts) now delegate to `rightkit-app-settings` 0.4.6 `read_rebuildable_snapshot`/`replace_rebuildable_snapshot`, so the ten-minute refresh no longer materialises and clones the whole history as a JSON value tree (a `hub-drive-health` private-memory spike). The file keeps its `{"version","data"}` bytes and the same versioning, quarantine and owner-only rules; a save writes compact JSON.
