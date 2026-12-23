@@ -213,6 +213,8 @@ function islandEditRoom(island: PdfTextIsland, graph: PdfPageGraph): PdfRect {
 const SIGNATURE_WIDTH_PT = 170;
 const NO_FORM_FIELDS: PdfFormField[] = [];
 const FORM_NOT_SAVED = "Save or discard the form values first.";
+const FORM_AND_EDITS =
+  "The form has unsaved values and the pages have unsaved changes. Undo the page changes, save the form, then make them again.";
 
 function redactCssBox(area: RedactArea, viewport: PageViewport): CssBox {
   const box = pdfRectToViewport(area.rect, viewport);
@@ -914,6 +916,12 @@ export function PdfViewer({
   useEffect(() => {
     if (!formDirty) setWriteError((message) => (message === FORM_NOT_SAVED ? null : message));
   }, [formDirty]);
+  // Values are typed while a page tool is still on: turn it off, as nothing may be marked now.
+  useEffect(() => {
+    if (!formDirty) return;
+    if (pdfEditor.mode !== "none") pdfEditor.setMode("none");
+    if (editSession.session.mode === "edit") setTextEditActive(false);
+  }, [formDirty, pdfEditor, editSession.session.mode, setTextEditActive]);
   const closeSidePanel = useCallback(() => {
     if (formDirty) return setWriteError(FORM_NOT_SAVED);
     setSidePanel(null);
@@ -1034,9 +1042,11 @@ export function PdfViewer({
     });
   };
 
-  formSavePlanRef.current = !formDirty || pendingEdits
+  // A save writes the form or the edits and then loads the file anew, so it never runs with both.
+  formSavePlanRef.current = !formDirty
     ? null
     : async () => {
+        if (pendingEdits) throw new Error(FORM_AND_EDITS);
         // Locked until the saved file is loaded: that starts the form clean, so nothing may be typed.
         setSaveLocked(true);
         let staged: Awaited<ReturnType<typeof prepareFormFillSave>>;
