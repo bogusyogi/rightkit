@@ -34,13 +34,31 @@ import Testing
 
     entitlement.isPro = false
     #expect(UserTextRulesController(store: store, isPro: { false }).rules.vocabulary.count == count)
+    let saved = store.load().vocabulary
     controller.addSnippet(trigger: "sig", replacement: "Regards")
-    #expect(store.load().vocabulary.count == count)
     controller.addVocabularyTerm("extra")
-    #expect(store.load().vocabulary.count == count)
+    #expect(store.load().vocabulary == saved)
+    #expect(store.load().snippets.count == 1)
     #expect(controller.importVocabularyCSV("another") == .proRequired(needed: 1, currentCap: UserTextRules.freeVocabularyCap))
-    controller.removeVocabularyTerm("extra")
+    controller.removeVocabularyTerm("term0")
     #expect(store.load().vocabulary.count == count - 1)
+}
+
+@MainActor @Test func aFullListRefusesANewRuleAndKeepsTheOldOnes() {
+    let suite = NSTemporaryDirectory() + "rightkit.text-rules.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let controller = UserTextRulesController(store: UserTextRulesStore(defaults: defaults), isPro: { false })
+    for index in 0..<UserTextRules.freeVocabularyCap { controller.addVocabularyTerm("term\(index)") }
+    for index in 0..<UserTextRules.freeSnippetCap { controller.addSnippet(trigger: "t\(index)", replacement: "r") }
+    #expect(controller.isVocabularyFull && controller.isSnippetListFull)
+    let before = controller.rules
+    controller.addVocabularyTerm("extra")
+    controller.addSnippet(trigger: "extra", replacement: "r")
+    #expect(controller.rules == before)
+    controller.removeVocabularyTerm("term0")
+    controller.addVocabularyTerm("extra")
+    #expect(controller.rules.vocabulary.first == "extra")
 }
 
 @Test func replacementTextIsInsertedAsWritten() {

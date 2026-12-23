@@ -28,13 +28,6 @@ public struct UserTextRules: Codable, Equatable, Sendable {
 
     public static let empty = UserTextRules()
 
-    public var normalized: UserTextRules {
-        UserTextRules(
-            vocabulary: Self.normalizedVocabulary(vocabulary, cap: Self.freeVocabularyCap),
-            snippets: Self.normalizedSnippets(snippets)
-        )
-    }
-
     public func normalized(isPro: Bool) -> UserTextRules {
         UserTextRules(
             vocabulary: Self.normalizedVocabulary(vocabulary, cap: isPro ? Self.proVocabularyCap : Self.freeVocabularyCap),
@@ -131,18 +124,9 @@ public struct UserTextRulesStore: @unchecked Sendable {
         return rules.normalized(isPro: true)
     }
 
+    /// The free cap is ``UserTextRulesController``'s to apply, when something is added.
     public func save(_ rules: UserTextRules) {
-        if let data = try? JSONEncoder().encode(rules.normalized) {
-            defaults?.set(data, forKey: key)
-        }
-    }
-
-    public func save(_ rules: UserTextRules, isPro: Bool) {
-        write(rules.normalized(isPro: isPro))
-    }
-
-    func write(_ rules: UserTextRules) {
-        if let data = try? JSONEncoder().encode(rules) {
+        if let data = try? JSONEncoder().encode(rules.normalized(isPro: true)) {
             defaults?.set(data, forKey: key)
         }
     }

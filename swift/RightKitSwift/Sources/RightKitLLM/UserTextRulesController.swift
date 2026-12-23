@@ -21,7 +21,15 @@ public final class UserTextRulesController: ObservableObject {
 
     public var canImportUnlimitedVocabulary: Bool { isPro() }
 
+    /// A full list takes no more words. A list saved under a larger cap stays as it is.
+    public var isVocabularyFull: Bool { rules.vocabulary.count >= vocabularyCap }
+
+    public var isSnippetListFull: Bool {
+        rules.snippets.count >= (isPro() ? UserTextRules.proSnippetCap : UserTextRules.freeSnippetCap)
+    }
+
     public func addVocabularyTerm(_ term: String) {
+        guard !isVocabularyFull else { return }
         var next = rules
         next.vocabulary.insert(term, at: 0)
         save(next)
@@ -73,6 +81,7 @@ public final class UserTextRulesController: ObservableObject {
     }
 
     public func addSnippet(trigger: String, replacement: String) {
+        guard !isSnippetListFull else { return }
         var next = rules
         next.snippets.insert(TextSnippetRule(trigger: trigger, replacement: replacement), at: 0)
         save(next)
@@ -84,15 +93,8 @@ public final class UserTextRulesController: ObservableObject {
         save(next)
     }
 
-    /// Without the entitlement the list cannot grow past the free cap, but a longer saved list keeps
-    /// its length: the entitlement may be unknown for a moment, or gone.
     private func save(_ next: UserTextRules) {
-        let kept = UserTextRules(
-            vocabulary: UserTextRules.normalizedVocabulary(
-                next.vocabulary, cap: max(vocabularyCap, rules.vocabulary.count)),
-            snippets: next.normalized(isPro: isPro()).snippets
-        )
-        rules = kept
-        store.write(kept)
+        rules = next.normalized(isPro: true)
+        store.save(rules)
     }
 }
