@@ -63,6 +63,8 @@ daemon-host = ["rightkit-daemon/app-client", "dep:rightkit-logs", "dep:rightkit-
 daemon-stream = ["rightkit-daemon/app-client"]
 # `resident_attach`: attach to a resident engine, relay its events and fall back to in-process work.
 resident-attach = ["rightkit-fs/lock", "dep:rightkit-wait"]
+# `companion_tie`, `owned_view`, `liveness` and `darwin_notices`: a window that lives beside a companion program.
+companion = ["dep:rightkit-wait", "dep:rightkit-env", "dep:rightkit-sys"]
 # `workspace_tools`: git branch list and switch, and file and symbol mention search commands.
 workspace-tools = []
 # `cli_accounts`: commands over the driver host's vendor CLI account profiles and sign-in.
@@ -78,6 +80,7 @@ image-pixels = ["dep:image"]
 tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
 rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
+rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
 rightkit-job-queue = { version = "0.6.0", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"], optional = true }
 rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", default-features = false, optional = true }
@@ -118,6 +121,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", optional = true }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSString", "NSURL", "NSValue", "NSGeometry", "NSObject", "NSBundle", "NSDictionary", "NSError", "NSNotification", "NSDistributedNotificationCenter"] }
 block2 = "0.6"

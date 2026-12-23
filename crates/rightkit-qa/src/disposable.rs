@@ -77,7 +77,11 @@ pub fn prove(
         timeout: Some(proof.timeout),
         ..Default::default()
     };
-    let args: Vec<String> = proof.doctor_args.iter().map(|arg| (*arg).to_owned()).collect();
+    let args: Vec<String> = proof
+        .doctor_args
+        .iter()
+        .map(|arg| (*arg).to_owned())
+        .collect();
     let reply = engine
         .cli(&args, &opts, tracker)
         .map_err(|error| format!("run the engine's doctor: {error}"))?;

@@ -274,9 +274,9 @@ pub fn sleep_for(span: Duration, stop: &AtomicBool) {
 /// thread could not be started.
 pub fn spawn_pass_thread(
     stop: &'static AtomicBool,
-    resume: fn(),
-    round: fn(),
-    on_panic: fn(),
+    resume: impl FnOnce() + Send + 'static,
+    round: impl Fn() + Send + 'static,
+    on_panic: impl Fn() + Send + 'static,
 ) -> bool {
     stop.store(false, Ordering::Relaxed);
     std::thread::Builder::new()
@@ -285,7 +285,7 @@ pub fn spawn_pass_thread(
             resume();
             sleep_for(Duration::from_secs(START_DELAY_SECS), stop);
             while !stop.load(Ordering::Relaxed) {
-                if std::panic::catch_unwind(round).is_err() {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(&round)).is_err() {
                     on_panic();
                 }
                 sleep_for(Duration::from_secs(PASS_SECS), stop);

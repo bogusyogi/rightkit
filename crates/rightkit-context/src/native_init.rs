@@ -23,14 +23,115 @@ pub struct InitOptions {
     pub dry_run: bool,
 }
 
+/// What the host decides about its registry.
+#[derive(Clone, Copy)]
+pub struct InitRules {
+    /// The installed binding recorded with an enrollment.
+    pub installed_binding: fn() -> Result<Value, String>,
+    /// Refuse a write that would leave the registry one the host's reader denies.
+    pub refuse_orphaning_write: bool,
+}
+
+impl Default for InitRules {
+    fn default() -> Self {
+        Self {
+            installed_binding: rightkit_context_runtime::service::installed_binding_projection,
+            refuse_orphaning_write: true,
+        }
+    }
+}
+
 pub fn init(options: &InitOptions) -> Result<Value, String> {
+    init_with(options, InitRules::default())
+}
+
+pub fn init_with(options: &InitOptions, rules: InitRules) -> Result<Value, String> {
     let path = rightkit_context_runtime::authorization::default_registry_path()
         .ok_or_else(|| "registry path is unresolvable".to_string())?;
     if options.rebind_from.is_some() {
-        rebind_at(options, &path)
+        rebind_at(options, &path, rules)
     } else {
-        init_at(options, &path, None)
+        init_at(options, &path, None, rules)
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct UnenrollOptions {
+    pub target: String,
+    pub dry_run: bool,
+}
+
+pub fn unenroll(options: &UnenrollOptions) -> Result<Value, String> {
+    let path = rightkit_context_runtime::authorization::default_registry_path()
+        .ok_or_else(|| "registry path is unresolvable".to_string())?;
+    unenroll_at(options, &path)
+}
+
+fn unenroll_at(options: &UnenrollOptions, path: &Path) -> Result<Value, String> {
+    let _lock = (!options.dry_run)
+        .then(|| registry_lock(path))
+        .transpose()?;
+    let mut registry = match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .map_err(|e| format!("registry is malformed: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err("registry is missing".into());
+        }
+        Err(e) => return Err(format!("read registry {}: {e}", path.display())),
+    };
+    normalize_registry(&mut registry)?;
+    let bindings = registry
+        .get_mut("bindings")
+        .and_then(Value::as_object_mut)
+        .ok_or("registry bindings must be an object")?;
+    let wanted = registry_key(Path::new(&options.target));
+    let wanted_canonical = fs::canonicalize(&options.target)
+        .ok()
+        .map(|resolved| registry_key(&resolved));
+    let matches = bindings
+        .iter()
+        .filter(|(candidate, binding)| {
+            let candidate_key = registry_key(Path::new(candidate.as_str()));
+            let named = |field: &str| binding.get(field).and_then(Value::as_str);
+            candidate_key == wanted
+                || wanted_canonical.as_ref() == Some(&candidate_key)
+                || named("repository_id") == Some(options.target.as_str())
+                || named("scope_id") == Some(options.target.as_str())
+        })
+        .map(|(candidate, _)| candidate.clone())
+        .collect::<Vec<_>>();
+    let key = match matches.as_slice() {
+        [only] => only.clone(),
+        [] => {
+            return Err(format!(
+                "no registry binding matches {}; give the enrolled root or its repository id",
+                options.target
+            ));
+        }
+        several => {
+            return Err(format!(
+                "{} matches {} registry bindings ({}); give the exact root",
+                options.target,
+                several.len(),
+                several.join(", ")
+            ));
+        }
+    };
+    let removed = bindings.remove(&key).ok_or("unenroll target disappeared")?;
+    let receipt = json!({
+        "action": "unenroll",
+        "root": key,
+        "root_exists": Path::new(&key).exists(),
+        "repository_id": removed.get("repository_id"),
+        "scope_id": removed.get("scope_id"),
+        "registry": path,
+        "graph_state": "left in place",
+        "dry_run": options.dry_run,
+    });
+    if !options.dry_run {
+        write_atomic(path, &registry)?;
+    }
+    Ok(receipt)
 }
 
 fn registry_key(path: &Path) -> String {
@@ -53,7 +154,7 @@ fn registry_key(path: &Path) -> String {
     }
 }
 
-fn rebind_at(options: &InitOptions, path: &Path) -> Result<Value, String> {
+fn rebind_at(options: &InitOptions, path: &Path, rules: InitRules) -> Result<Value, String> {
     let old_requested = options
         .rebind_from
         .as_ref()
@@ -149,7 +250,9 @@ fn rebind_at(options: &InitOptions, path: &Path) -> Result<Value, String> {
     }
     bindings.insert(new_root.to_string_lossy().into_owned(), binding);
     let receipt = json!({"action":"rebind","source_root":source_key,"root":new_root,"registry":path,"dry_run":options.dry_run});
-    refuse_orphaning_write(path, &registry)?;
+    if rules.refuse_orphaning_write {
+        refuse_orphaning_write(path, &registry)?;
+    }
     if !options.dry_run {
         write_atomic(path, &registry)?;
     }
@@ -160,6 +263,7 @@ fn init_at(
     options: &InitOptions,
     path: &Path,
     injected_binding: Option<Value>,
+    rules: InitRules,
 ) -> Result<Value, String> {
     let root = fs::canonicalize(&options.root).map_err(|e| {
         format!(
@@ -172,6 +276,13 @@ fn init_at(
     }
     if options.repository_id.trim().is_empty() || options.scope_id.trim().is_empty() {
         return Err("repository & scope are required".into());
+    }
+    let scope = options.scope_id.as_str();
+    if scope.trim() != scope || scope.chars().any(char::is_control) {
+        return Err("scope contains padding or control characters".into());
+    }
+    if scope.chars().any(char::is_whitespace) {
+        rightkit_context_runtime::scope::validate_write_scope(scope)?;
     }
     let descriptor = if let Some(id) = &options.virtual_id {
         if id.trim().is_empty() {
@@ -201,7 +312,7 @@ fn init_at(
         if !options.dry_run {
             let binding = match injected_binding.clone() {
                 Some(binding) => binding,
-                None => rightkit_context_runtime::service::installed_binding_projection()?,
+                None => (rules.installed_binding)()?,
             };
             value.insert("installation_binding".into(), binding);
         }
@@ -267,7 +378,9 @@ fn init_at(
     if let Some(binding) = receipt_installation_binding {
         receipt["installation_binding"] = binding.clone();
     }
-    refuse_orphaning_write(path, &registry)?;
+    if rules.refuse_orphaning_write {
+        refuse_orphaning_write(path, &registry)?;
+    }
     if !options.dry_run {
         write_atomic(path, &registry)?;
     }

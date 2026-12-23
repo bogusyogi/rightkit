@@ -27,6 +27,58 @@
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js"
     },
+    "./rows": {
+      "types": "./dist/rows.d.ts",
+      "import": "./dist/rows.js"
+    },
+    "./permissions": {
+      "types": "./dist/permissions.d.ts",
+      "import": "./dist/permissions.js"
+    },
+    "./account-logins": {
+      "types": "./dist/account-logins.d.ts",
+      "import": "./dist/account-logins.js"
+    },
+    "./order-rows": {
+      "types": "./dist/order-rows.d.ts",
+      "import": "./dist/order-rows.js"
+    },
+    "./window-shortcuts": {
+      "types": "./dist/window-shortcuts.d.ts",
+      "import": "./dist/window-shortcuts.js"
+    },
+    "./service-rows": {
+      "types": "./dist/service-rows.d.ts",
+      "import": "./dist/service-rows.js"
+    },
+    "./service-updates": {
+      "types": "./dist/service-updates.d.ts",
+      "import": "./dist/service-updates.js"
+    },
+    "./pin-rows": {
+      "types": "./dist/pin-rows.d.ts",
+      "import": "./dist/pin-rows.js"
+    },
+    "./path-lists": {
+      "types": "./dist/path-lists.d.ts",
+      "import": "./dist/path-lists.js"
+    },
+    "./nearby-share": {
+      "types": "./dist/nearby-share.d.ts",
+      "import": "./dist/nearby-share.js"
+    },
+    "./launcher-lists": {
+      "types": "./dist/launcher-lists.d.ts",
+      "import": "./dist/launcher-lists.js"
+    },
+    "./secure-box": {
+      "types": "./dist/secure-box.d.ts",
+      "import": "./dist/secure-box.js"
+    },
+    "./owner-pin": {
+      "types": "./dist/owner-pin.d.ts",
+      "import": "./dist/owner-pin.js"
+    },
     "./remote-approvals": {
       "types": "./dist/remote-approvals.d.ts",
       "import": "./dist/remote-approvals.js"

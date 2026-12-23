@@ -1,6 +1,6 @@
 //! Windows launcher services for Start menu and Store apps, open windows, snippet expansion, type-ahead and launcher chat.
 //! Install the application's services through `host` and its translation and logging through
-//! rightkit-launcher. The application composes and styles its launcher.
+//! rightkit-launcher. [`panel`] draws the launcher; the application supplies its colours, metrics, texts, result list and actions.
 
 /// Per-program global shortcuts.
 #[cfg(windows)]
@@ -14,6 +14,9 @@ pub mod chat;
 
 #[cfg(windows)]
 pub mod host;
+/// The launcher panel.
+#[cfg(windows)]
+pub mod panel;
 
 #[cfg(windows)]
 pub mod snippets;

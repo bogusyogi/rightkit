@@ -841,7 +841,7 @@
     "rightkit-connector-gen": "0.1.0",
     "rightkit-content-plan": "0.2.2",
     "rightkit-content-proof": "0.1.1",
-    "rightkit-context": "0.2.2",
+    "rightkit-context": "0.3.0",
     "rightkit-context-client": "0.2.0",
     "rightkit-context-core": "0.2.0",
     "rightkit-context-federation": "0.2.4",
@@ -1779,7 +1779,8 @@
     ],
     "rightkit-context": [
       "0.2.0",
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "rightkit-context-federation": [
       "0.2.1",

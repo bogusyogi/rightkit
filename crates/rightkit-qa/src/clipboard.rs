@@ -22,7 +22,10 @@ pub fn write(value: &str) -> Result<(), String> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn write(_value: &str) -> Result<(), String> {
-    Err("BLOCKED: the clipboard is wired for macOS only; this journey cannot cover this system".to_owned())
+    Err(
+        "BLOCKED: the clipboard is wired for macOS only; this journey cannot cover this system"
+            .to_owned(),
+    )
 }
 
 /// Writes `probe` and reads it back. `probe` holds no secret and is not empty.

@@ -18,6 +18,19 @@ path = "src/lib.rs"
 default = []
 mesh-sync = ["dep:rightkit-mesh"]
 drive-sync = ["mesh-sync", "dep:rightkit-sync", "dep:rightkit-time"]
+# `broker`: the per-run tool service of an agent run, its MCP server process and the stop of what the run started.
+tool-broker = [
+    "dep:rightkit-child-process",
+    "dep:rightkit-daemon",
+    "dep:rightkit-env",
+    "dep:rightkit-mcp",
+    "dep:rightkit-sys",
+    "dep:rightkit-logs",
+]
+# `agent_cli`: one bounded run of the person's command-line agent, with its launch presets and scratch folder.
+cli-run = ["dep:rightkit-llm"]
+# `replay`: the journal as the device link's replay store.
+link-replay = ["dep:rightkit-device-link-core"]
 
 [dependencies]
 rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
@@ -35,5 +48,17 @@ rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true 
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 # Message ids (`owner_thread.rs`).
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
+# The tool broker (`broker.rs`, feature `tool-broker`).
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", optional = true }
+rightkit-daemon = { version = "0.9.11", path = "../rightkit-daemon", default-features = false, optional = true }
+rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
+rightkit-mcp = { version = "0.10.4", path = "../rightkit-mcp", default-features = false, optional = true }
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", optional = true }
+# The owner-only audit of a run's tool calls (`receipts.rs`, feature `tool-broker`).
+rightkit-logs = { version = "0.4.8", path = "../rightkit-logs", default-features = false, optional = true }
+# The command-line provider a run goes through (`agent_cli.rs`, feature `cli-run`).
+rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", default-features = false, features = ["cli"], optional = true }
+# The replay store trait (`replay.rs`, feature `link-replay`).
+rightkit-device-link-core = { version = "0.1.6", path = "../rightkit-device-link-core", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.154"

@@ -14,6 +14,7 @@ pub mod host;
 pub mod input;
 pub mod json;
 pub mod notes;
+pub mod picks;
 pub mod rank;
 pub mod rates;
 pub mod usage;

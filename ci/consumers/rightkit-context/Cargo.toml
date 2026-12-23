@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-context = { version = "=0.2.2" }
-rightkit-context-runtime = { version = "=0.1.11" }
+rightkit-context = { version = "=0.3.0" }
+rightkit-context-runtime = { version = "=0.1.12" }
 serde_json = { version = "1" }
 

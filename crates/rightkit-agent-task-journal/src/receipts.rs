@@ -1,9 +1,29 @@
 //! Reading a run's tool-call audit: JSON lines with `task`, `seq`, `phase` (`begin`, `end`),
 //! `tool`, `effect` and `code`. `files` are given oldest first.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+
+/// The audit at `path` and the file it rotated into, oldest first.
+pub fn audit_files(path: &Path) -> [PathBuf; 2] {
+    let mut rotated = path.file_name().unwrap_or_default().to_os_string();
+    rotated.push(".1");
+    [path.with_file_name(rotated), path.to_path_buf()]
+}
+
+/// Appends one owner-only audit line, stamped with its format version and the time, rotating
+/// past `max_bytes`.
+#[cfg(feature = "tool-broker")]
+pub fn append_audit(path: PathBuf, max_bytes: u64, record: &Value) -> std::io::Result<()> {
+    let store = rightkit_logs::JsonlStore::new(path, max_bytes).with_owner_only(true);
+    let mut record = record.clone();
+    if let Value::Object(map) = &mut record {
+        map.insert("v".into(), json!(1));
+        map.insert("at_ms".into(), json!(crate::now_ms()));
+    }
+    store.append_value(&record)
+}
 
 /// Whether the audit proves that no call of `task_id` changed anything: every call begun as an
 /// effect ended with one of `no_effect_codes` or as not an effect. A file that exists and cannot be

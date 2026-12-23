@@ -27,6 +27,8 @@ mod key;
 mod manager;
 mod provider;
 mod revoke;
+#[cfg(feature = "runtime")]
+pub mod runtime;
 mod session;
 mod util;
 

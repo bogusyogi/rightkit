@@ -3,11 +3,15 @@
 //! `cli` defines the command line (C4), `dispatch` runs it, `modes` holds what each command
 //! does (resident first, then in process), and `serve` is the resident the host app supervises.
 //! `activation` keeps the activation lock, and `native_init`
-//! the repository enrollment behind `init`. Real work is delegated to `membrane_runtime`.
+//! the repository enrollment behind `init`. Real work is delegated to `rightkit_context_runtime`.
 
 pub mod activation;
+pub mod blueprint_args;
 pub mod cli;
+pub mod commit_check;
 pub mod dispatch;
+pub mod hook_files;
+pub mod ledger_commands;
 pub mod modes;
 pub mod native_init;
 pub mod serve;
@@ -37,6 +41,7 @@ pub const SCHEMA_MEMORY_LIST: &str = "membrane.memory.list.v1";
 pub const SCHEMA_MEMORY_SEARCH: &str = "membrane.memory.search.v1";
 pub const SCHEMA_MEMORY_DELETE: &str = "membrane.memory.delete.v1";
 pub const SCHEMA_MEMORY_PUSH: &str = "membrane.memory.push.v1";
+pub const SCHEMA_PUSH_COMPRESS: &str = "membrane.push.compress.v1";
 pub const SCHEMA_MEMORY_GET: &str = "membrane.memory.get.v1";
 pub const SCHEMA_MEMORY_SCOPES: &str = "membrane.memory.scopes.v1";
 pub const SCHEMA_MEMORY_INFO: &str = "membrane.memory.info.v1";
