@@ -315,38 +315,22 @@ pub fn inspect_proposals(store: &MemoryStore, scope: &str, limit: usize) -> Resu
     )
 }
 
-/// Locate the workspace/state root the daemon wrote sidecars under. The
-/// event DB path is authoritative; `WORKSPACE_ROOT` is the documented
-/// fallback for stores whose path sits outside the conventional
-/// `<workspace>/tools/...` layout. An in-memory store has no root — the
-/// learner lane then reports typed unobserved rather than guessing.
+/// Locate the workspace/state root the daemon wrote sidecars under, from the
+/// event DB path. A store outside the conventional `<workspace>/tools/...`
+/// layout, or in memory, has no root — the learner lane then reports typed
+/// unobserved rather than guessing.
 pub(crate) fn learner_workspace_root(store: &MemoryStore) -> Option<PathBuf> {
-    store
-        .db()
-        .event_db_path()
-        .and_then(|path| {
-            path.ancestors()
-                .find(|ancestor| ancestor.file_name().is_some_and(|name| name == "tools"))
-                .and_then(Path::parent)
-                .map(Path::to_path_buf)
-        })
-        .or_else(|| {
-            crate::qa_env::workspace_root()
-                .map(PathBuf::from)
-                .filter(|value| !value.as_os_str().is_empty())
-        })
+    store.db().event_db_path().and_then(|path| {
+        path.ancestors()
+            .find(|ancestor| ancestor.file_name().is_some_and(|name| name == "tools"))
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+    })
 }
 
 pub(crate) fn learner_proposals_path(store: &MemoryStore) -> Option<PathBuf> {
     let root = learner_workspace_root(store)?;
-    Some(
-        std::env::var_os(crate::background_review::BACKGROUND_REVIEW_PROPOSALS_PATH_ENV)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                root.join(crate::background_review::DEFAULT_PROPOSALS_RELATIVE_PATH)
-            }),
-    )
+    Some(root.join(crate::background_review::DEFAULT_PROPOSALS_RELATIVE_PATH))
 }
 
 /// Bounded tail read of a JSONL sidecar. Oversized/unreadable files are
@@ -383,10 +367,7 @@ fn learner_lane(store: &MemoryStore, provider_configured: bool) -> Value {
             "reason":"workspace_root_unavailable_for_daemon_sidecars",
             "provider_endpoint_configured":provider_configured});
     };
-    let observations_path = std::env::var_os(crate::background_review::OBSERVATIONS_PATH_ENV)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join(crate::background_review::DEFAULT_OBSERVATIONS_RELATIVE_PATH));
+    let observations_path = root.join(crate::background_review::DEFAULT_OBSERVATIONS_RELATIVE_PATH);
     let proposals_path = learner_proposals_path(store)
         .unwrap_or_else(|| root.join(crate::background_review::DEFAULT_PROPOSALS_RELATIVE_PATH));
     let snapshot_path = crate::background_review_input::input_path(&root);
@@ -568,9 +549,7 @@ pub fn status(store: &MemoryStore, scope: &str, session: Option<&str>) -> Result
         page.events.first().map(|e| json!({
         "receipt_id":e.event_id,"recorded_at_ms":if e.recorded_at_ms == 0 {None}else{Some(e.recorded_at_ms)},"content_sha256":e.content_hash}))
     };
-    let env_configured =
-        std::env::var(crate::background_review::BACKGROUND_SEMANTIC_PROVIDER_ENDPOINT_ENV)
-            .is_ok_and(|v| !v.trim().is_empty());
+    let env_configured = false;
     let queue = review_queue(store, &scope);
     let queue_available = queue["available"].as_bool().unwrap_or(false);
     let pending_count = if queue_available {

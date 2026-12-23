@@ -133,6 +133,36 @@ public actor CloudSyncEngine<Adapter: CloudSyncAdapter>: CloudSyncRunning {
 
     public func retryDelayRemaining() -> TimeInterval? { retryGate.remaining(now: config.clock()) }
 
+    /// Retries a state load that failed. Until it succeeds nothing is synced or saved, so the
+    /// empty stand-in state never overwrites the stored one.
+    public func reloadStateIfNeeded() throws {
+        guard stateLoadError != nil else { return }
+        do {
+            state = try stateStore.load()
+            stateLoadError = nil
+        } catch {
+            stateLoadError = error
+            throw error
+        }
+    }
+
+    /// Binds the state to the signed-in account before the app reads `snapshot` to decide
+    /// what to delete. False when sync is off or the account is unavailable; `sync` reports why.
+    public func bindAccountIfReady() async throws -> Bool {
+        guard isEnabled, case .ready = await status() else { return false }
+        try reloadStateIfNeeded()
+        _ = try await bindAccount()
+        return true
+    }
+
+    /// The next pass fetches the whole zone again, for an app that lost its local copy.
+    /// Tombstones and record versions are kept.
+    public func resetChangeToken() throws {
+        try reloadStateIfNeeded()
+        state.changeToken = nil
+        try persist()
+    }
+
     // MARK: - App-side writes share the retry gate
 
     /// An app-side CloudKit call failed: back off with the engine. Honours the error's server
@@ -211,6 +241,7 @@ public actor CloudSyncEngine<Adapter: CloudSyncAdapter>: CloudSyncRunning {
     /// Record a local delete. The tombstone blocks re-upload and is written to the server on the
     /// next pass. The app removes its own local copy.
     public func markDeleted(_ itemID: String) throws {
+        try reloadStateIfNeeded()
         let now = config.clock()
         state.tombstones[itemID] = state.tombstones[itemID] ?? now
         state.pendingDeletions.insert(itemID)
@@ -246,10 +277,7 @@ public actor CloudSyncEngine<Adapter: CloudSyncAdapter>: CloudSyncRunning {
         let account = await status()
         guard case .ready = account else { return SyncResult(status: account) }
         do {
-            if let stateLoadError {
-                self.stateLoadError = nil
-                throw stateLoadError
-            }
+            try reloadStateIfNeeded()
             try fence(gen)
             if try await bindAccount() { return await sync() }
             try fence(gen)

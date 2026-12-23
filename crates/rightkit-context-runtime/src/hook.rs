@@ -131,11 +131,11 @@ impl Wire {
     }
 }
 
-/// What one hook run produced: its receipt, and the JSON for the host's stdout when there is any.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HookOutcome {
     pub receipt: HookReceipt,
     pub output: Option<Value>,
+    pub context_identities: Option<Vec<Value>>,
 }
 
 /// The events whose schema takes `additionalContext`.
@@ -186,16 +186,23 @@ fn receipt(
     }
 }
 
-/// Run one hook event. Never fails: every error is a receipt state.
 pub fn run(wire: Wire, event: &str, mut payload: Value) -> HookOutcome {
     let started = Instant::now();
     let session = string_field(&payload, &["thread_id", "session_id", "sessionId"]);
     if let Some(session) = &session {
-        let _ = write_hook_heartbeat(&crate::cli::state_root(), session, event);
+        if let Err(error) = write_hook_heartbeat(&crate::cli::state_root(), session, event) {
+            crate::lifecycle_log::emit(json!({
+                "event": "hook_heartbeat_unwritten",
+                "stage": "failed",
+                "session": session,
+                "error": error.to_string(),
+            }));
+        }
     }
     let done = |state, reason: &str, output| HookOutcome {
         receipt: receipt(wire, event, state, reason, 0),
         output,
+        context_identities: None,
     };
     if !emits_context(event) {
         return done(HookReceiptState::Empty, "event_not_applicable", None);
@@ -225,10 +232,9 @@ pub fn run(wire: Wire, event: &str, mut payload: Value) -> HookOutcome {
                 Some(context) => {
                     let id = new_receipt_id();
                     let marker = receipt_marker(&id);
-                    // The marker is the context's last line and counts against the cap.
                     let room = ADDITIONAL_CONTEXT_CAP_CHARS - marker.chars().count() - 1;
                     let context = format!("{}\n{marker}", cap_context(context, room));
-                    let _ = write_context_receipt(
+                    if let Err(error) = write_context_receipt(
                         &crate::cli::state_root(),
                         &ContextReceipt::emitted(
                             &id,
@@ -236,7 +242,14 @@ pub fn run(wire: Wire, event: &str, mut payload: Value) -> HookOutcome {
                             wire.as_str(),
                             event,
                         ),
-                    );
+                    ) {
+                        crate::lifecycle_log::emit(json!({
+                            "event": "hook_context_receipt_unwritten",
+                            "stage": "failed",
+                            "receipt_id": id,
+                            "error": error.to_string(),
+                        }));
+                    }
                     let mut receipt = receipt(
                         wire,
                         event,
@@ -245,9 +258,17 @@ pub fn run(wire: Wire, event: &str, mut payload: Value) -> HookOutcome {
                         context.chars().count(),
                     );
                     receipt.id = id;
+                    let identities = outcome
+                        .identities
+                        .iter()
+                        .zip(outcome.identity_texts.iter())
+                        .filter(|(_, text)| context.contains(text.as_str()))
+                        .map(|(identity, _)| identity.clone())
+                        .collect();
                     HookOutcome {
                         receipt,
                         output: host_output(wire, event, &context),
+                        context_identities: Some(identities),
                     }
                 }
                 None => done(HookReceiptState::Empty, outcome.reason, None),
@@ -259,9 +280,6 @@ pub fn run(wire: Wire, event: &str, mut payload: Value) -> HookOutcome {
     }
 }
 
-/// Resident op `hook`: `{wire, event, payload}` answers `{state, reason, chars, output}`, where
-/// `output` is the host's reply or null. A malformed request is itself a refused receipt: a hook
-/// never fails.
 pub fn run_hook_payload(args: Value) -> Value {
     let wire = args
         .get("wire")
@@ -281,13 +299,17 @@ pub fn run_hook_payload(args: Value) -> Value {
     };
     let payload = args.get("payload").cloned().unwrap_or_else(|| json!({}));
     let outcome = run(wire, event, payload);
-    json!({
+    let mut answer = json!({
         "state": outcome.receipt.state.as_str(),
         "reason": outcome.receipt.reason,
         "chars": outcome.receipt.chars,
         "id": outcome.receipt.id,
         "output": outcome.output,
-    })
+    });
+    if let Some(identities) = outcome.context_identities {
+        answer["contextIdentities"] = Value::Array(identities);
+    }
+    answer
 }
 
 /// The context text in a pull answer: `Some(Some(text))` when it carries context,
@@ -302,25 +324,50 @@ pub fn context_text(data: &Value) -> Option<Option<String>> {
     data.get("packet").map(|packet| text(packet_text(packet)))
 }
 
-/// The `{context, reason, detail}` answer of one recall: what the resident returns and what
-/// every delivery mode of `membrane context pull` projects from.
 fn pull_answer(outcome: &RecallOutcome) -> Value {
-    json!({
+    let mut answer = json!({
         "context": outcome.context,
         "reason": outcome.reason,
         "detail": outcome.detail,
-    })
+    });
+    if outcome.context.is_some() {
+        answer["contextIdentities"] = Value::Array(outcome.identities.clone());
+    }
+    answer
 }
 
-/// The exact bytes the consumer of an explicit pull receives for `answer` under `spec`.
-///
-/// This is the one projection: selection counts it, the resident answer is verified against it
-/// and `membrane context pull` prints exactly it (nothing else serializes a pull answer).
-/// - Text: the context and one newline, or nothing when the answer carries no context.
-/// - Json: one compact `membrane.context.pull.v1` document and a newline: the answer's fields,
-///   `context` (null when there is none) and, with a receipt id, `receipt`
-///   `{id, session, state}` (`emitted` when there is context, else `empty`); a `schema` the
-///   answer already carried moves to `payload_schema` when it differs.
+fn block_texts(packet: &Value) -> Vec<String> {
+    packet
+        .get("blocks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block.get("text").and_then(Value::as_str).map(str::to_owned))
+        .collect()
+}
+
+fn context_identities(packet: &Value) -> Vec<Value> {
+    packet
+        .get("blocks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|block| {
+            block.get("text").and_then(Value::as_str)?;
+            let kind = block.get("sourceKind").and_then(Value::as_str);
+            let scope = match kind {
+                Some("memory") => block.get("sourceRef").cloned().unwrap_or(Value::Null),
+                _ => Value::Null,
+            };
+            Some(json!({
+                "id": block.get("id").cloned().unwrap_or(Value::Null),
+                "kind": kind,
+                "scope": scope,
+            }))
+        })
+        .collect()
+}
+
 pub fn project_pull_answer(answer: &Value, spec: &PullProjectionSpec) -> Result<String, String> {
     let context = context_text(answer).flatten();
     match spec.delivery {
@@ -336,6 +383,44 @@ pub fn project_pull_answer(answer: &Value, spec: &PullProjectionSpec) -> Result<
                 Value::Object(fields) => fields.clone(),
                 _ => serde_json::Map::new(),
             };
+            if let Some(Value::Object(detail)) = fields.get_mut("detail") {
+                detail.retain(|key, value| {
+                    !value.is_null()
+                        || !matches!(
+                            key.as_str(),
+                            "packetId" | "freshness" | "sufficiency" | "insufficientConfidence"
+                        )
+                });
+                if let Some(Value::Array(omissions)) = detail.get_mut("omissions") {
+                    for item in omissions.iter_mut().filter_map(Value::as_object_mut) {
+                        item.retain(|key, value| key != "layer" || !value.is_null());
+                    }
+                }
+            }
+            let identities = fields.remove("contextIdentities");
+            if context.is_some() {
+                match identities {
+                    Some(identities @ Value::Array(_)) => {
+                        fields.insert("contextIdentities".into(), identities);
+                    }
+                    _ => match answer.get("packet") {
+                        Some(packet) if answer.get("context").is_none() => {
+                            fields.insert(
+                                "contextIdentities".into(),
+                                Value::Array(context_identities(packet)),
+                            );
+                        }
+                        _ => {
+                            return Err(concat!(
+                                "request_time_selection_refused:projection_stale:the answer carries no contextIdentities for the delivered context; restart ",
+                                env!("RIGHTKIT_CONTEXT_HOST_TITLE"),
+                                " so the resident matches this command"
+                            )
+                            .to_owned());
+                        }
+                    },
+                }
+            }
             fields.insert("context".into(), context.map_or(Value::Null, Value::String));
             if let Some(receipt) = receipt {
                 fields.insert("receipt".into(), receipt);
@@ -369,31 +454,68 @@ pub fn pull_receipt_projection(id: &str, emitted: bool) -> Value {
     json!({"id": id, "session": PULL_RECEIPT_SESSION, "state": state.as_str()})
 }
 
-/// The projection of one candidate response during selection: the answer a planner response
-/// would produce with `packet` as its representation and `delivered` as its accounting, every
-/// other value frozen from `base` (the response so far). Reads exactly what
-/// `outcome_from_response` reads.
+fn selection_omissions(base: &serde_json::Map<String, Value>, packet: &Value) -> Vec<Value> {
+    let delivered: std::collections::BTreeSet<&str> = packet
+        .get("blocks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block.get("id").and_then(Value::as_str))
+        .collect();
+    let mut named = std::collections::BTreeSet::new();
+    let mut entries = Vec::new();
+    for receipt in base
+        .get("receipts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = receipt.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if delivered.contains(id) || !named.insert(id.to_owned()) {
+            continue;
+        }
+        let reason = if receipt.get("decision").and_then(Value::as_str) == Some("admitted") {
+            "response_budget"
+        } else {
+            receipt
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("not_selected")
+        };
+        let mut entry = json!({
+            "id": id,
+            "reason": reason,
+            "stage": "selection",
+            "contentSha256": receipt.get("contentSha256"),
+        });
+        if let Some(fetch) = id
+            .strip_prefix("memory:")
+            .and_then(|rest| rest.split_once(':'))
+            .map(|(_, fetch)| fetch)
+        {
+            entry["fetchId"] = json!(fetch);
+        }
+        entries.push(entry);
+    }
+    entries
+}
+
+pub(crate) fn left_out(base: &serde_json::Map<String, Value>, packet: &Value) -> Value {
+    merged_omissions(
+        packet,
+        &json!({"selectionOmissions": selection_omissions(base, packet)}),
+    )
+}
+
 pub(crate) fn project_pull_view(
     base: &serde_json::Map<String, Value>,
     packet: &Value,
     delivered: &Value,
     spec: &PullProjectionSpec,
 ) -> Result<String, String> {
-    let mut view = serde_json::Map::new();
-    for key in [
-        "correctiveRetrieval",
-        "insufficientConfidence",
-        "freshness",
-        "budgetPolicy",
-        "cortexRecall",
-    ] {
-        if let Some(value) = base.get(key) {
-            view.insert(key.to_owned(), value.clone());
-        }
-    }
-    view.insert("packet".to_owned(), packet.clone());
-    view.insert("deliveredResponse".to_owned(), delivered.clone());
-    let outcome = outcome_from_response(&Value::Object(view));
+    let outcome = projected_pull_outcome(base, packet, delivered);
     project_pull_answer(&pull_answer(&outcome), spec)
 }
 
@@ -483,10 +605,34 @@ fn budget_insufficient_refusal(mode: &str, tokens: u64, budget: u64) -> String {
     )
 }
 
-/// Resident op `pull`: `{cwd?, prompt?, budget?, client?, session?, delivery?, receiptId?}`
-/// answers `{context, reason, detail}`; `context` is null when nothing matched. `delivery`
-/// (`text` or `json`, anything else is `json`) and `receiptId` name the response the consumer
-/// receives, which the declared `budget` bounds whole.
+fn projected_pull_outcome(
+    base: &serde_json::Map<String, Value>,
+    packet: &Value,
+    delivered: &Value,
+) -> RecallOutcome {
+    let mut view = serde_json::Map::new();
+    for key in [
+        "correctiveRetrieval",
+        "insufficientConfidence",
+        "freshness",
+        "budgetPolicy",
+        "cortexRecall",
+        "omissionsUnnamed",
+        "recovery",
+    ] {
+        if let Some(value) = base.get(key) {
+            view.insert(key.to_owned(), value.clone());
+        }
+    }
+    view.insert(
+        "selectionOmissions".to_owned(),
+        Value::Array(selection_omissions(base, packet)),
+    );
+    view.insert("packet".to_owned(), packet.clone());
+    view.insert("deliveredResponse".to_owned(), delivered.clone());
+    outcome_from_response(&Value::Object(view))
+}
+
 pub fn pull_value(args: &Value) -> Result<Value, String> {
     let root = args
         .get("cwd")
@@ -523,28 +669,27 @@ pub fn pull_value(args: &Value) -> Result<Value, String> {
         startup: false,
         projection: Some(spec.clone()),
     };
-    // One authorization decision per explicit pull (one-shot and resident alike), made from a
-    // single registry read before the store is looked at and before any candidate is selected: a
-    // malformed, unreadable, mismatched, cross-root or revoked state refuses here, even with no
-    // memory store; a bound root reads its binding's full descriptor; a root the healthy
-    // registry does not hold (`None`) keeps the scope derived from its working directory.
     let authorized_scope = crate::pull::federation_sources::authorized_read_scope(&request.root)?;
-    // A fresh install has no memory store until the first write: that is an empty answer, not an
-    // error (the in-process path opens read-only and must not create it). Its projection in the
-    // requested mode is held to the declared budget through the same check as every other answer.
-    if !crate::cli::cortex_db_path().exists() {
-        let answer = json!({
-            "context": "",
-            "reason": "empty",
-            "detail": "no memory store yet",
-        });
-        verify_pull_projection(&answer, &spec, budget)?;
-        return Ok(answer);
+    if !crate::cli::cortex_db_path()
+        .try_exists()
+        .map_err(|error| format!("check memory store: {error}"))?
+    {
+        crate::paths::install_blueprint_state_root();
+        if !rightkit_repo_graph::graph_dir::graph_db_path(&request.root)
+            .try_exists()
+            .map_err(|error| format!("check Blueprint store: {error}"))?
+        {
+            let answer = json!({
+                "context": "",
+                "reason": "empty",
+                "detail": "no memory store yet",
+            });
+            verify_pull_projection(&answer, &spec, budget)?;
+            return Ok(answer);
+        }
     }
     match recall(request, PULL_DEADLINE_MS, authorized_scope) {
         Ok(outcome) => {
-            // The selection approved a response; prove the answer is that response before it
-            // leaves this process.
             let answer = pull_answer(&outcome);
             verify_pull_projection(&answer, &spec, budget)?;
             Ok(answer)
@@ -584,6 +729,8 @@ struct RecallRequest {
 
 struct RecallOutcome {
     context: Option<String>,
+    identities: Vec<Value>,
+    identity_texts: Vec<String>,
     reason: &'static str,
     detail: Value,
 }
@@ -627,7 +774,7 @@ fn recall_request(
         }
         _ => None,
     };
-    let max_tokens = env::var("RIGHTKIT_CONTEXT_HOOK_RECALL_MAX_TOKENS")
+    let max_tokens = crate::paths::host_env("HOOK_RECALL_MAX_TOKENS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| *value > 0)
@@ -661,9 +808,6 @@ fn recall_request(
     })
 }
 
-/// Federate once in this process under the configured cap, within `budget_ms`.
-/// `authorized_scope` is the binding descriptor an explicit pull was authorized for; a hook
-/// passes `None` and reads the scope derived from its working directory.
 fn recall(
     request: RecallRequest,
     budget_ms: u64,
@@ -673,15 +817,18 @@ fn recall(
         &request.task,
         &request.root,
         request.max_tokens,
-        &request.client,
-        &request.session,
-        budget_ms,
-        request.ceiling,
+        crate::pull::federation::HookCaller {
+            client: &request.client,
+            session: &request.session,
+        },
+        crate::pull::federation::HookBudget {
+            deadline_ms: budget_ms,
+            ceiling: request.ceiling,
+        },
         authorized_scope,
         request.projection.clone(),
     )
     .map_err(|error| {
-        // An authorization denial keeps its gate code and detail whole: it is the caller's answer.
         if error.starts_with(crate::authorization::PULL_REFUSAL_PREFIX) {
             return RecallFailure::Refused(error.chars().take(1_000).collect());
         }
@@ -694,7 +841,17 @@ fn recall(
             RecallFailure::Failed(error)
         }
     })?;
-    let outcome = outcome_from_response(&response);
+    let outcome = match (
+        request.projection.as_ref(),
+        response.as_object(),
+        response.get("packet"),
+        response.get("deliveredResponse"),
+    ) {
+        (Some(_), Some(base), Some(packet), Some(delivered)) => {
+            projected_pull_outcome(base, packet, delivered)
+        }
+        _ => outcome_from_response(&response),
+    };
     Ok(if request.startup {
         startup_outcome(&request.root, outcome, &response)
     } else {
@@ -720,6 +877,33 @@ fn packet_text(packet: &Value) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+fn merged_omissions(packet: &Value, response: &Value) -> Value {
+    let mut omissions: Vec<Value> = packet
+        .get("omissions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let known: std::collections::BTreeSet<String> = omissions
+        .iter()
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    omissions.extend(
+        response
+            .get("selectionOmissions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !known.contains(id))
+            })
+            .cloned(),
+    );
+    Value::Array(omissions)
+}
+
 fn outcome_from_response(response: &Value) -> RecallOutcome {
     let packet = response.get("packet").unwrap_or(&Value::Null);
     let context = packet_text(packet).filter(|text| !text.trim().is_empty());
@@ -737,21 +921,67 @@ fn outcome_from_response(response: &Value) -> RecallOutcome {
     } else {
         "membrane_retrieval_insufficient"
     };
+    let identities = if context.is_some() {
+        context_identities(packet)
+    } else {
+        Vec::new()
+    };
+    let identity_texts = if context.is_some() {
+        block_texts(packet)
+    } else {
+        Vec::new()
+    };
+    let unnamed = response.get("omissionsUnnamed");
+    let omissions = match unnamed {
+        Some(_) => Value::Array(Vec::new()),
+        None => merged_omissions(packet, response),
+    };
+    let mut recoverable = false;
+    let sources = packet
+        .get("blocks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|block| {
+            let mut source = json!({
+                "id": block.get("id"),
+                "sourceRef": block.get("sourceRef"),
+                "sourceHash": block.get("sourceHash"),
+            });
+            if let Some(handle) = block
+                .get("resolver")
+                .and_then(Value::as_str)
+                .filter(|resolver| resolver.starts_with("mr://anchor/"))
+            {
+                source["recoveryHandle"] = json!(handle);
+                recoverable = true;
+            }
+            source
+        })
+        .collect::<Vec<_>>();
+    let mut detail = json!({
+        "packetId": packet.get("id"),
+        "freshness": packet.get("freshness").or_else(|| response.get("freshness")),
+        "sufficiency": sufficiency,
+        "omissions": omissions,
+        "insufficientConfidence": response.get("insufficientConfidence"),
+        "budgetPolicy": response.get("budgetPolicy"),
+        "deliveredResponse": response.get("deliveredResponse"),
+        "cortexRecall": response.get("cortexRecall"),
+        "sources": sources,
+    });
+    if let Some(unnamed) = unnamed {
+        detail["omissionsUnnamed"] = unnamed.clone();
+    }
+    if let Some(recovery) = response.get("recovery").filter(|_| recoverable) {
+        detail["recovery"] = recovery.clone();
+    }
     RecallOutcome {
         context,
+        identities,
+        identity_texts,
         reason,
-        detail: json!({
-            "packetId": packet.get("id"),
-            "freshness": packet.get("freshness").or_else(|| response.get("freshness")),
-            "sufficiency": sufficiency,
-            "omissions": packet.get("omissions"),
-            "insufficientConfidence": response.get("insufficientConfidence"),
-            "budgetPolicy": response.get("budgetPolicy"),
-            "deliveredResponse": response.get("deliveredResponse"),
-            "cortexRecall": response.get("cortexRecall"),
-            "sources": packet.get("blocks").and_then(Value::as_array).into_iter().flatten()
-                .map(|block| json!({"id":block.get("id"),"sourceRef":block.get("sourceRef"),"sourceHash":block.get("sourceHash"),"trustClass":block.get("trustClass"),"instructionPolicy":block.get("instructionPolicy")})).collect::<Vec<_>>(),
-        }),
+        detail,
     }
 }
 

@@ -87,7 +87,7 @@ struct IngestSyncAdapter: CloudSyncAdapter {
     /// overwritten or re-uploaded. Tombstones still win in the engine.
     func resolve(local: SyncEntry, remote: SyncEntry) -> SyncResolution { .keepBoth }
 
-    func loadLocal() async throws -> [SyncEntry] { await bridge.localTranscripts() }
+    func loadLocal() async throws -> [SyncEntry] { try await bridge.localTranscripts() }
 
     func apply(upserts: [SyncEntry], deletedIDs: Set<String>) async throws {
         try await bridge.apply(upserts: upserts.map(\.syncItem), deletedIDs: deletedIDs)
@@ -99,6 +99,25 @@ struct IngestSyncAdapter: CloudSyncAdapter {
     func accountDidSwitch(from previous: String, to current: String) async throws {
         await bridge.accountSwitched()
     }
+}
+
+struct IngestSyncLibraryNotLoaded: Error {}
+
+/// What one main-actor read of the library, ledger and recorded deletions says about missing items.
+struct IngestSyncLocalDeletions: Sendable {
+    struct Item: Sendable {
+        var id: String
+        var artifact: UUID
+    }
+
+    /// Published, missing and deleted by the user.
+    var toTombstone: [Item] = []
+    /// Deleted by the user and already tombstoned; only the record is left to clear.
+    var stored: [Item] = []
+    /// Published and missing with no recorded deletion.
+    var lost: Set<String> = []
+    /// True when `lost` holds an id the zone has not been fetched again for.
+    var hasNewLoss = false
 }
 
 /// Main-actor access to the host library and job queue, and the Mac-routing ledger.
@@ -115,10 +134,15 @@ final class IngestSyncBridge {
     }
 
     var ledger: IngestSyncLedger { ledgerStore.ledger }
+    var isLibraryLoaded: Bool {
+        ledgerStore.reloadIfNeeded()
+        return host.isSyncLibraryLoaded && ledgerStore.isLoaded
+    }
 
     // MARK: Local -> engine
 
-    func localTranscripts() -> [SyncEntry] {
+    func localTranscripts() throws -> [SyncEntry] {
+        guard isLibraryLoaded else { throw IngestSyncLibraryNotLoaded() }
         var entries: [SyncEntry] = []
         var next = ledgerStore.ledger
         for artifact in host.syncLibraryItems {
@@ -144,27 +168,58 @@ final class IngestSyncBridge {
         return entries
     }
 
-    /// Items whose artifact the user deleted. `toTombstone` are known on the
-    /// server and need a tombstone; `neverPublished` only need their mapping dropped.
-    func localDeletions(state: CloudSyncState) -> (toTombstone: [String], neverPublished: [String]) {
-        var toTombstone: [String] = []
-        var never: [String] = []
-        for (id, item) in ledgerStore.ledger.items where !host.hasSyncLibraryItem(item.artifact) {
-            if state.tombstones[id] != nil { never.append(id); continue }
-            let onServer = state.remoteVersions[id] != nil || !(state.aliases[id] ?? []).isEmpty
-            if onServer { toTombstone.append(id) } else { never.append(id) }
-        }
-        return (toTombstone.sorted(), never.sorted())
+    /// The library item an id stands for. An unmapped id is a library item's own.
+    private func artifactID(for id: String, in ledger: IngestSyncLedger) -> UUID? {
+        ledger.items[id]?.artifact ?? UUID(uuidString: id)
     }
 
-    func forget(items ids: [String]) {
-        guard !ids.isEmpty else { return }
-        ledgerStore.mutate { for id in ids { $0.items[id] = nil } }
+    /// Only a recorded deletion is a deletion. Nil when the library is not loaded.
+    func localDeletions(state: CloudSyncState) -> IngestSyncLocalDeletions? {
+        guard isLibraryLoaded else { return nil }
+        let ledger = ledgerStore.ledger
+        let recorded = host.syncRecordedDeletions
+        var found = IngestSyncLocalDeletions()
+        for id in state.tombstones.keys {
+            guard let artifact = artifactID(for: id, in: ledger), recorded.contains(artifact),
+                  !host.hasSyncLibraryItem(artifact) else { continue }
+            found.stored.append(.init(id: id, artifact: artifact))
+        }
+        let published = Set(state.remoteVersions.keys)
+            .union(ledger.items.keys.filter { !(state.aliases[$0] ?? []).isEmpty })
+            .subtracting(state.tombstones.keys)
+        for id in published.sorted() {
+            let artifact = artifactID(for: id, in: ledger)
+            if let artifact, host.hasSyncLibraryItem(artifact) { continue }
+            if let artifact, recorded.contains(artifact) {
+                found.toTombstone.append(.init(id: id, artifact: artifact))
+            } else {
+                found.lost.insert(id)
+            }
+        }
+        found.hasNewLoss = !found.lost.isSubset(of: ledger.refetched ?? [])
+        return found
+    }
+
+    /// The tombstones are stored: drop the mappings, then the records. A record that stays
+    /// is found again in `stored`.
+    func finishDeletions(_ items: [IngestSyncLocalDeletions.Item]) {
+        guard !items.isEmpty else { return }
+        do { try host.clearSyncRecordedDeletions(Set(items.map(\.artifact))) } catch { return }
+        ledgerStore.mutate { for item in items { $0.items[item.id] = nil } }
+    }
+
+    /// Drops the dead mappings and remembers which ids the zone was fetched again for.
+    func noteLost(_ ids: Set<String>) {
+        ledgerStore.mutate {
+            for id in ids { $0.items[id] = nil }
+            $0.refetched = ids.isEmpty ? nil : ids
+        }
     }
 
     // MARK: Engine -> local
 
     func apply(upserts: [SyncItem], deletedIDs: Set<String>) throws {
+        guard isLibraryLoaded else { throw IngestSyncLibraryNotLoaded() }
         var ledger = ledgerStore.ledger
         defer { ledgerStore.replace(ledger) }
         for item in upserts {
@@ -182,13 +237,18 @@ final class IngestSyncBridge {
             case .transcript(let transcript):
                 // Replay-safe: an already-mapped, still-present item is the same item.
                 if let existing = ledger.items[transcript.id], host.hasSyncLibraryItem(existing.artifact) { continue }
+                // Deleted here but not tombstoned yet: the next pass does that.
+                if let deleted = artifactID(for: transcript.id, in: ledger),
+                   host.syncRecordedDeletions.contains(deleted) { continue }
                 let saved = try host.saveSynced(transcript)
                 ledger.items[transcript.id] = .init(artifact: saved, version: transcript.updatedAt)
             }
         }
         for id in deletedIDs {
             if let item = ledger.items[id], host.hasSyncLibraryItem(item.artifact) {
-                host.deleteSyncLibraryItem(item.artifact)
+                try host.deleteSyncLibraryItem(item.artifact)
+                // Another device's deletion, already tombstoned: not one to send.
+                try host.clearSyncRecordedDeletions([item.artifact])
             }
             ledger.items[id] = nil
         }
@@ -196,6 +256,7 @@ final class IngestSyncBridge {
 
     /// A request finished on the Mac and its transcript is saved here.
     func reconcileMacCompletions(tombstones: Set<String>) {
+        guard isLibraryLoaded else { return }
         var ledger = ledgerStore.ledger
         for (requestID, item) in ledger.requestItem {
             if tombstones.contains(item) {
@@ -217,6 +278,7 @@ final class IngestSyncBridge {
             $0.requestItem = [:]
             $0.requestStatus = [:]
             $0.hasSynced = false
+            $0.refetched = nil
         }
     }
 }

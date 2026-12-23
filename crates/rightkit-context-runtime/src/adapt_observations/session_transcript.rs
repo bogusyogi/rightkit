@@ -248,25 +248,22 @@ pub(crate) fn stream_host(rows: &[(u64, Value)]) -> String {
 }
 
 /// Structural row binding: every normalized row must belong to the declared
-/// session, carry its own `sourceSeq`/`eventId`, and name its host (the app
-/// whose agent server exported it) in its type (`<host>_event_v1`), its `host`
-/// and its provenance source, plus the durable source in provenance. A row
-/// that disagrees with its envelope is malformed, not merely mismatched.
-/// Returns the row's host.
+/// session, carry its own `sourceSeq`/`eventId`, and name one of the accepted
+/// hosts (the app whose agent server exported it) in its type
+/// (`<host>_event_v1`), its `host` and its provenance source, plus the durable
+/// source in provenance. A row that disagrees with its envelope is malformed,
+/// not merely mismatched. An empty list accepts no row. Returns the row's host.
 fn validate_row(
     session_id: &str,
     event: &SessionTranscriptEventV1,
+    accepted_hosts: &[&str],
 ) -> Result<String, SessionTranscriptError> {
     let invalid = |detail: &str| SessionTranscriptError::Invalid(detail.to_string());
-    let payload = &event.payload;
-    let host = payload
-        .get("host")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let Some(row_type) = host_event_type(host) else {
-        return Err(invalid("row host must be a plain lowercase app name"));
-    };
-    if event.event_type != row_type {
+    let row_types: Vec<String> = accepted_hosts
+        .iter()
+        .filter_map(|host| host_event_type(host))
+        .collect();
+    if !row_types.contains(&event.event_type) {
         return Err(invalid("unsupported transcript row contract"));
     }
     if event.event_id != format!("evt-v1:{session_id}:{}", event.source_seq) {
@@ -274,7 +271,28 @@ fn validate_row(
             "event identity does not bind session and source sequence",
         ));
     }
-    if payload.get("type").and_then(Value::as_str) != Some(row_type.as_str()) {
+    let payload = &event.payload;
+    let row_type = payload
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !row_types.iter().any(|accepted| accepted == row_type) {
+        return Err(invalid(&format!(
+            "row type must be {}",
+            row_types.join(" or ")
+        )));
+    }
+    let host = payload
+        .get("host")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !accepted_hosts.contains(&host) {
+        return Err(invalid(&format!(
+            "row host must be {}",
+            accepted_hosts.join(" or ")
+        )));
+    }
+    if row_type != event.event_type || host_event_type(host).as_deref() != Some(row_type) {
         return Err(invalid(
             "row type must be <host>_event_v1 for the row's host",
         ));
@@ -293,7 +311,7 @@ fn validate_row(
         return Err(invalid("row provenance is required"));
     };
     if provenance.get("source").and_then(Value::as_str) != Some(host) {
-        return Err(invalid("row provenance source must be the row's host"));
+        return Err(invalid(&format!("row provenance source must be {host}")));
     }
     if provenance.get("producer").and_then(Value::as_str).is_none() {
         return Err(invalid("row provenance producer is required"));
@@ -321,10 +339,12 @@ fn prior_recorded_ms(
     .map_err(store_error)
 }
 
-/// Append one bounded batch into the session's absorbed stream.
+/// Append one bounded batch into the session's absorbed stream. Only rows naming
+/// one of `accepted_hosts` are admitted.
 pub fn append(
     store: &MemoryStore,
     request: SessionTranscriptAppendV1,
+    accepted_hosts: &[&str],
 ) -> Result<SessionTranscriptAppendReceiptV1, SessionTranscriptError> {
     request
         .validate()
@@ -338,7 +358,7 @@ pub fn append(
     }
     let mut hosts = Vec::with_capacity(request.events.len());
     for event in &request.events {
-        hosts.push(validate_row(&request.session_id, event)?);
+        hosts.push(validate_row(&request.session_id, event, accepted_hosts)?);
     }
     let cursor = db.cursor(&request.session_id).map_err(store_error)?;
     // One stream, one host: every row names the host of the stream's first committed row (or,

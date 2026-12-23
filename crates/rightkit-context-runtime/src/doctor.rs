@@ -112,18 +112,21 @@ pub fn run_with_policy(
 
 /// The `model: ...` line status and doctor print.
 pub fn model_status_line() -> String {
-    crate::store::MODEL_READINESS.line()
+    crate::resident_model::status().readiness.line()
 }
 
 /// Temporary or by-design states (#433) are informational: retrieval is lexical and
 /// graph-only until the model is ready. A fault state is a warning that names its cause. The
 /// line itself is the sample.
 fn check_model() -> DoctorCheckV0 {
-    let readiness = crate::store::MODEL_READINESS;
+    let readiness = crate::resident_model::status().readiness;
     let severity = if readiness.is_temporary()
-        || readiness == crate::store::ModelReadiness::NotShipped
-        || readiness == crate::store::ModelReadiness::Ready
-    {
+        || matches!(
+            readiness,
+            crate::store::ModelReadiness::NotShipped
+                | crate::store::ModelReadiness::Off
+                | crate::store::ModelReadiness::Ready
+        ) {
         "info"
     } else {
         "warn"
@@ -132,7 +135,7 @@ fn check_model() -> DoctorCheckV0 {
         code: "MRD-MODEL",
         severity,
         count: 1,
-        sample_ids: vec![model_status_line()],
+        sample_ids: vec![readiness.line()],
         repair: readiness.reason(),
     }
 }

@@ -95,7 +95,7 @@ impl PromptTelemetryWorker {
         self.running.close();
         self.thread
             .take()
-            .expect("prompt telemetry worker handle present")
+            .ok_or_else(|| "cortex prompt telemetry worker handle missing".to_string())?
             .join()
             .map_err(|_| "cortex prompt telemetry drain panicked".to_string())
     }
@@ -105,7 +105,9 @@ impl Drop for PromptTelemetryWorker {
     fn drop(&mut self) {
         self.running.close();
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            if thread.join().is_err() {
+                stderr_line!("membrane prompt telemetry worker panicked");
+            }
         }
     }
 }
@@ -215,21 +217,15 @@ fn analysis_response(directory: &std::path::Path) -> (u16, String) {
 fn configured_analysis_directory() -> std::path::PathBuf {
     crate::qa_env::daily_analysis_dir()
         .map(std::path::PathBuf::from)
-        .or_else(|| {
-            crate::qa_env::workspace_root()
-                .map(std::path::PathBuf::from)
-                .map(|root| root.join("tools/.cache/metrics/daily-analysis"))
-        })
-        .unwrap_or_else(|| std::path::PathBuf::from("tools/.cache/metrics/daily-analysis"))
+        .unwrap_or_else(|| configured_workspace_root().join("tools/.cache/metrics/daily-analysis"))
 }
 
 fn configured_workspace_root() -> std::path::PathBuf {
     crate::qa_env::repo_root()
         .or_else(crate::qa_env::workspace_root)
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-        })
+        .or_else(crate::paths::resident_workspace)
+        .unwrap_or_else(crate::paths::state_root)
 }
 
 fn anchor_retrieve_response(body: &str) -> (u16, String) {
@@ -668,8 +664,23 @@ fn record_external_or_500(
         })
 }
 
+static RESIDENT_CATALOG_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn observation_catalog() -> Option<crate::catalog::ContextCatalog> {
+    let path = match RESIDENT_CATALOG_PATH.get() {
+        Some(path) => path.clone(),
+        None => crate::catalog::default_catalog_path().ok()?,
+    };
+    crate::catalog::ContextCatalog::open(path).ok()
+}
+
 fn route(store: &MemoryStore, method: &str, url: &str, body: &str) -> (u16, String) {
-    route_with_context_ingest_lease(store, None, None, method, url, body, None)
+    let catalog = if route_path(url) == crate::adapt_service::OBSERVATION_PATH {
+        observation_catalog()
+    } else {
+        None
+    };
+    route_with_context_ingest_lease(store, catalog.as_ref(), None, method, url, body, None)
 }
 
 /// Closed SDK operation selection delegates to the same canonical handlers as HTTP.
@@ -782,27 +793,12 @@ fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Observation windows currently being served. A window that completes while
-/// another is still in flight is honestly reported as foreground-active, which
-/// makes the background scheduler defer instead of competing with the turn.
 static OBSERVATION_WINDOWS_IN_FLIGHT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// CTX-023/CTX-024 producer trigger.
-///
-/// A completed Adapt observation window is the runtime's real turn boundary:
-/// it is the point at which new session events have just been appended to
-/// Cortex's append-only stream. Publishing here (rather than on a timer) means
-/// the background-review input is written from recorded state, inside the
-/// tray-owned serve process, and never when the Hub is not serving.
-///
-/// Publication never changes the host's response: a producer refusal is a
-/// stderr diagnostic, not an HTTP failure.
-/// The observation route for a caller with no catalog: the resident's `adapt_observation` op and
-/// the in-process `membrane adapt observe` / `transcript append`. Same answer and publication as
-/// `POST /v1/adapt/observations`.
 pub(crate) fn observation_body_response(store: &MemoryStore, body: &str) -> (u16, String) {
-    observation_response_and_publish(store, None, body)
+    let catalog = observation_catalog();
+    observation_response_and_publish(store, catalog.as_ref(), body)
 }
 
 fn observation_response_and_publish(
@@ -1523,74 +1519,50 @@ fn route_with_context_ingest_lease(
             Ok(v) => v,
             Err(resp) => return resp,
         };
-        let content = v
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        if content.is_empty() {
+        let content = v.get("content").and_then(Value::as_str).unwrap_or("");
+        if content.trim().is_empty() {
             return (400, "{\"error\":\"content required\"}".into());
         }
         if content.chars().count() > MAX_CONTENT_CHARS {
             return (413, "{\"error\":\"content too large\"}".into());
         }
-        let keywords = v
-            .get("keywords")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        // `name`, `scope` and `tier` place the memory (`membrane memory push --name/--scope/
-        // --tier`). A body without any of them is the original `remember`, unchanged.
-        if ["name", "scope", "tier"]
-            .iter()
-            .any(|key| v.get(*key).is_some())
+        if let Err(error) =
+            crate::memory_provenance::from_request(v.get("ownerKey").and_then(Value::as_str))
         {
-            let text = |key: &str| v.get(key).and_then(Value::as_str);
-            let scope = match text("scope") {
-                Some(scope) => match crate::cli::canonical_write_scope(scope) {
-                    Ok(scope) => Some(scope),
-                    Err(error) => return (400, serde_json::json!({ "error": error }).to_string()),
-                },
-                None => None,
-            };
-            let tier = match text("tier") {
-                Some(tier) => match crate::cli::memory_tier_from_name(&tier.to_lowercase()) {
-                    Some(tier) => Some(tier),
-                    None => {
-                        return (
-                            400,
-                            serde_json::json!({ "error": format!("unknown tier `{tier}`") })
-                                .to_string(),
-                        );
-                    }
-                },
-                None => None,
-            };
-            let name = text("name").map(str::trim);
-            if let Some(name) = name {
-                if let Err(error) = crate::cli::validate_memory_name(name) {
-                    return (400, serde_json::json!({ "error": error }).to_string());
-                }
-            }
-            return match store.remember_with(content, keywords, name, scope.as_deref(), tier) {
-                Ok(entry) => (
-                    200,
-                    serde_json::to_string(&entry).unwrap_or_else(|_| "{}".into()),
-                ),
-                Err(error) => remember_failure(error),
-            };
+            return (
+                403,
+                serde_json::json!({"code": "owner_key_invalid", "error": error}).to_string(),
+            );
         }
-        return match store.remember_with(content, keywords, None, None, None) {
-            Ok(entry) => (
-                200,
-                serde_json::to_string(&entry).unwrap_or_else(|_| "{}".into()),
-            ),
+        let text = |key: &str| v.get(key).and_then(Value::as_str);
+        let private = match crate::authorization::session_named_caller() {
+            Ok(named) => named.is_some() || text("memoryCaller").is_some(),
+            Err(denial) => {
+                return (
+                    403,
+                    serde_json::json!({"error": denial.to_string()}).to_string(),
+                );
+            }
+        };
+        let invalid = text("scope")
+            .map(|scope| crate::cli::write_scope_for(private, scope).map(drop))
+            .transpose()
+            .err()
+            .or_else(|| {
+                text("tier").and_then(|tier| {
+                    crate::cli::memory_tier_from_name(&tier.to_lowercase())
+                        .is_none()
+                        .then(|| format!("unknown tier `{tier}`"))
+                })
+            })
+            .or_else(|| {
+                text("name").and_then(|name| crate::cli::validate_memory_name(name.trim()).err())
+            });
+        if let Some(error) = invalid {
+            return (400, serde_json::json!({ "error": error }).to_string());
+        }
+        return match crate::cli::push_memory_into(store, &v) {
+            Ok(answer) => (200, answer.to_string()),
             Err(error) => remember_failure(error),
         };
     }
@@ -1816,12 +1788,18 @@ fn route_with_context_ingest_lease(
             return response;
         }
         return if response_version == 2 {
+            let Some(completeness) = completeness else {
+                return (
+                    500,
+                    serde_json::json!({ "error": "V2 list is missing completeness" }).to_string(),
+                );
+            };
             (
                 200,
                 serde_json::json!({
                     "schemaVersion": 2,
                     "items": rows,
-                    "completeness": completeness.expect("V2 list always has completeness"),
+                    "completeness": completeness,
                 })
                 .to_string(),
             )
@@ -1915,7 +1893,6 @@ fn route_with_context_ingest_lease(
     if method == "GET" && path == "/health" {
         return (200, store.health_json().to_string());
     }
-    let request_parse_started = std::time::Instant::now();
     let v = if method == "POST" {
         match json_body(body) {
             Ok(v) => v,
@@ -1936,7 +1913,6 @@ fn route_with_context_ingest_lease(
         let (status, body) = crate::scratchpad::close_response(session);
         return (status, body.to_string());
     }
-    let request_parse_ms = request_parse_started.elapsed().as_secs_f64() * 1000.0;
     if method == "POST" && path == "/recall" {
         let query = v.get("query").and_then(|x| x.as_str()).unwrap_or("").trim();
         if query.is_empty() {
@@ -2707,62 +2683,6 @@ fn route_with_context_ingest_lease(
             ),
             Err(error) => (400, serde_json::json!({ "error": error }).to_string()),
         }
-    } else if method == "POST" && path == "/memory-candidates" {
-        // Warm federation memory-candidate generation IN-PROCESS (the resident serve's embedder is
-        // already loaded). The federation gateway's memory provider POSTs here instead of spawning
-        // a cold `cortex memory-candidates` CLI, which reloads ONNX/fastembed (~3.6s) on every
-        // prompt and blew the on-mode hook timeout. Same payload as the CLI verb.
-        let task = v.get("task").and_then(|x| x.as_str()).unwrap_or("").trim();
-        if task.is_empty() {
-            return (400, "{\"error\":\"missing task\"}".to_string());
-        }
-        let descriptor = match v.get("scopeDescriptor") {
-            Some(value) => {
-                match serde_json::from_value::<crate::scope::ScopeDescriptorV1>(value.clone()) {
-                    Ok(descriptor) => descriptor,
-                    Err(error) => return (
-                        400,
-                        serde_json::json!({"error": format!("invalid scopeDescriptor: {error}")})
-                            .to_string(),
-                    ),
-                }
-            }
-            None => crate::scope::ScopeDescriptorV1::filesystem(
-                v.get("scope")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("D--Claude")
-                    .trim(),
-            ),
-        };
-        let max = v
-            .get("max_candidates")
-            .and_then(|x| x.as_u64())
-            .unwrap_or(64) as usize;
-        // F11: no `repoRoot` travels on this hot path (the federation gateway's `cortex.py`
-        // provider never sends one — verified against `providers/cortex.py`), and this route's
-        // whole reason to exist is the sub-350ms warm-serve budget the cold CLI blew (see the
-        // comment above) — spending a real `git status` + graph-db read on every call to compute
-        // a genuine freshness verdict would reintroduce that latency. Passing `None` here is the
-        // honest choice per F11's contract: the candidate set's own freshness is unverifiable at
-        // this call site, so `stale` reports that honestly instead of the old hardcoded `false`.
-        let mut payload = match crate::pull::federation::memory_candidates_payload_for_descriptor(
-            store,
-            task,
-            &descriptor,
-            max,
-            None,
-        ) {
-            Ok(payload) => payload,
-            Err(error) => return (400, serde_json::json!({"error": error}).to_string()),
-        };
-        if let Some(stages) = payload
-            .get_mut("_membrane")
-            .and_then(|value| value.get_mut("stageElapsedMs"))
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            stages.insert("request_parse".to_string(), request_parse_ms.into());
-        }
-        (200, payload.to_string())
     } else if method == "POST" && path == "/verify-memory" {
         // Delivery provenance seal, client-agnostic: does `id` resolve to a real memory row whose
         // current content sha256 equals `sha`? Fail-closed. Both the Claude and Codex delivery
@@ -2854,20 +2774,26 @@ impl ResidentFile {
         let started = now_unix_ms();
         write_resident_json(&path, endpoint, generation, started)
             .map_err(|error| format!("write {}: {error}", path.display()))?;
-        let _ = RESIDENT_JSON.set(path.clone());
+        RESIDENT_JSON.set(path.clone()).unwrap_or_default();
         let stop = crate::wake::Wake::new();
         let thread_stop = stop.clone();
         let endpoint = endpoint.to_owned();
         let thread = std::thread::Builder::new()
             .name("membrane-resident-json".into())
             .spawn(move || {
-                // Blocks for the refresh period; Drop closes the wake so stop is immediate.
                 while !thread_stop.is_closed() {
                     thread_stop.wait(RESIDENT_REFRESH);
                     if thread_stop.is_closed() {
                         break;
                     }
-                    let _ = write_resident_json(&path, &endpoint, generation, started);
+                    if let Err(error) = write_resident_json(&path, &endpoint, generation, started) {
+                        crate::lifecycle_log::emit(json!({
+                            "event": "resident_json_refresh_failed",
+                            "stage": "failed",
+                            "path": path,
+                            "error": error.to_string(),
+                        }));
+                    }
                 }
             })
             .map_err(|error| format!("start resident.json refresh: {error}"))?;
@@ -2882,7 +2808,9 @@ impl Drop for ResidentFile {
     fn drop(&mut self) {
         self.stop.close();
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            if thread.join().is_err() {
+                stderr_line!("membrane resident.json refresh thread panicked");
+            }
         }
         remove_resident_json();
     }
@@ -2898,16 +2826,17 @@ static EXIT_WATCHDOG_STARTED: AtomicBool = AtomicBool::new(false);
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 fn begin_shutdown(lifecycle: &crate::service::LifecycleControl, reason: &str) {
-    // The watchdog starts first: whatever the drain request does (it can take a lock a busy store
-    // open holds), the forced exit is already counting.
     if !EXIT_WATCHDOG_STARTED.swap(true, Ordering::AcqRel) {
-        let _ = std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("membrane-exit-watchdog".into())
             .spawn(|| {
-                std::thread::sleep(FORCED_EXIT_AFTER);
+                rightkit_wait::named("forced exit grace").settle(FORCED_EXIT_AFTER);
                 remove_resident_json();
                 std::process::exit(0);
-            });
+            })
+        {
+            stderr_line!("membrane exit watchdog did not start: {error}");
+        }
     }
     lifecycle.request_drain(Some(reason));
 }
@@ -2925,9 +2854,6 @@ fn log_parent_end() {
 
 fn start_watchers(lifecycle: crate::service::LifecycleControl) -> Result<(), String> {
     sys::install_stop_handlers();
-    // The launcher gives this process a stdin pipe and holds it for the child's life
-    // (`rightkit_daemon::private::watch_stdin_eof`, rightkit-daemon 0.4.0): the pipe closing
-    // means the parent exited or let go, and the resident drains.
     let for_parent = lifecycle.clone();
     rightkit_daemon::private::watch_stdin_eof(move || {
         log_parent_end();
@@ -2935,15 +2861,12 @@ fn start_watchers(lifecycle: crate::service::LifecycleControl) -> Result<(), Str
     });
     std::thread::Builder::new()
         .name("membrane-stop-signal".into())
-        .spawn(move || {
-            loop {
-                if STOP_REQUESTED.load(Ordering::Acquire) {
-                    begin_shutdown(&lifecycle, "stop_signal");
-                    return;
-                }
-                // Blocks until the signal handler wakes it (self-pipe on Unix, a wake on Windows).
-                sys::wait_stop();
+        .spawn(move || loop {
+            if STOP_REQUESTED.load(Ordering::Acquire) {
+                begin_shutdown(&lifecycle, "stop_signal");
+                return;
             }
+            sys::wait_stop();
         })
         .map_err(|error| format!("start stop-signal watch: {error}"))?;
     Ok(())
@@ -2952,60 +2875,15 @@ fn start_watchers(lifecycle: crate::service::LifecycleControl) -> Result<(), Str
 #[cfg(unix)]
 mod sys {
     use super::STOP_REQUESTED;
-    use std::os::raw::c_int;
-    use std::sync::atomic::{AtomicI32, Ordering};
 
-    const SIGINT: c_int = 2;
-    const SIGTERM: c_int = 15;
-
-    /// Self-pipe ends (-1 until installed). The handler may only call async-signal-safe
-    /// functions, so it writes one byte instead of touching a lock or condvar.
-    static STOP_PIPE_READ: AtomicI32 = AtomicI32::new(-1);
-    static STOP_PIPE_WRITE: AtomicI32 = AtomicI32::new(-1);
-
-    unsafe extern "C" {
-        fn signal(signum: c_int, handler: usize) -> usize;
-        fn pipe(fds: *mut c_int) -> c_int;
-        fn read(fd: c_int, buf: *mut std::ffi::c_void, count: usize) -> isize;
-        fn write(fd: c_int, buf: *const std::ffi::c_void, count: usize) -> isize;
-    }
-
-    extern "C" fn on_stop(_signal: c_int) {
-        STOP_REQUESTED.store(true, Ordering::SeqCst);
-        let fd = STOP_PIPE_WRITE.load(Ordering::SeqCst);
-        if fd >= 0 {
-            let byte = 1u8;
-            unsafe {
-                write(fd, std::ptr::addr_of!(byte).cast(), 1);
-            }
-        }
-    }
-
-    /// Blocks until a stop signal arrives (or a read is interrupted); the caller re-checks
-    /// `STOP_REQUESTED`. Without a pipe it falls back to a 1 s sleep.
     pub(super) fn wait_stop() {
-        let fd = STOP_PIPE_READ.load(Ordering::SeqCst);
-        if fd < 0 {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            return;
-        }
-        let mut byte = 0u8;
-        unsafe {
-            read(fd, std::ptr::addr_of_mut!(byte).cast(), 1);
+        if !rightkit_sys::stop_signal::wait() {
+            rightkit_wait::named("stop signal pipe").settle(std::time::Duration::from_secs(1));
         }
     }
 
     pub(super) fn install_stop_handlers() {
-        let mut fds = [-1 as c_int; 2];
-        if unsafe { pipe(fds.as_mut_ptr()) } == 0 {
-            STOP_PIPE_READ.store(fds[0], Ordering::SeqCst);
-            STOP_PIPE_WRITE.store(fds[1], Ordering::SeqCst);
-        }
-        let handler = on_stop as extern "C" fn(c_int) as usize;
-        unsafe {
-            signal(SIGTERM, handler);
-            signal(SIGINT, handler);
-        }
+        rightkit_sys::stop_signal::install(&STOP_REQUESTED);
     }
 }
 
@@ -3014,14 +2892,11 @@ mod sys {
     use super::STOP_REQUESTED;
     use std::sync::atomic::Ordering;
 
-    /// Signalled by the console control handler so the stop-signal thread wakes at once.
     fn stop_wake() -> &'static crate::wake::Wake {
         static WAKE: std::sync::OnceLock<crate::wake::Wake> = std::sync::OnceLock::new();
         WAKE.get_or_init(crate::wake::Wake::new)
     }
 
-    /// Blocks until a stop is requested or the backstop passes; the caller re-checks
-    /// `STOP_REQUESTED`.
     pub(super) fn wait_stop() {
         stop_wake().wait(crate::wake::BACKSTOP);
     }
@@ -3032,37 +2907,26 @@ mod sys {
     const CTRL_LOGOFF_EVENT: u32 = 5;
     const CTRL_SHUTDOWN_EVENT: u32 = 6;
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SetConsoleCtrlHandler(
-            handler: Option<unsafe extern "system" fn(u32) -> i32>,
-            add: i32,
-        ) -> i32;
-    }
-
-    unsafe extern "system" fn on_ctrl(kind: u32) -> i32 {
+    fn on_ctrl(kind: u32) -> bool {
         match kind {
             CTRL_C_EVENT | CTRL_BREAK_EVENT => {
                 STOP_REQUESTED.store(true, Ordering::SeqCst);
                 stop_wake().notify();
-                1
+                true
             }
             CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT => {
                 STOP_REQUESTED.store(true, Ordering::SeqCst);
                 stop_wake().notify();
-                // Windows ends the process when this returns; hold it open so the
-                // drain (and the watchdog's cleanup) run first.
-                std::thread::sleep(std::time::Duration::from_secs(2));
-                1
+                rightkit_wait::named("console close drain")
+                    .settle(std::time::Duration::from_secs(2));
+                true
             }
-            _ => 0,
+            _ => false,
         }
     }
 
     pub(super) fn install_stop_handlers() {
-        unsafe {
-            SetConsoleCtrlHandler(Some(on_ctrl), 1);
-        }
+        rightkit_sys::console::install_ctrl_handler(on_ctrl).unwrap_or_default();
     }
 }
 
@@ -3138,6 +3002,7 @@ pub(crate) fn run(engine: &crate::service::ResidentEngine) -> Result<(), String>
     let configured_event_db =
         crate::runtime_receipt::validate_telemetry_event_binding(crate::qa_env::event_db())
             .map_err(|error| error.to_string())?;
+    RESIDENT_CATALOG_PATH.get_or_init(|| catalog_path.clone());
     emit_startup_stage("serve_configuration", stage_started);
     let cortex_started = Instant::now();
     let store = MemoryStore::try_open(MemDb::open(db_path).map_err(|e| e.to_string())?)?;
@@ -3278,12 +3143,8 @@ pub(crate) fn run(engine: &crate::service::ResidentEngine) -> Result<(), String>
     let lifecycle = engine.lifecycle();
     stderr_line!("membrane background memory review: on demand only (not scheduled)");
     let stage_started = Instant::now();
-    let endpoint = Arc::new(crate::service::start_endpoint(
-        crate::service::EndpointContext {
-            state_root: engine.state_root.clone(),
-            store,
-        },
-    )?);
+    crate::resident_model::start(lifecycle.new_wake())?;
+    let endpoint = Arc::new(crate::service::start_endpoint(&engine.state_root)?);
     let _resident_file = ResidentFile::publish(&endpoint.endpoint(), claim.startup_generation)?;
     emit_startup_stage("endpoint", stage_started);
 
@@ -3292,14 +3153,17 @@ pub(crate) fn run(engine: &crate::service::ResidentEngine) -> Result<(), String>
     // the endpoint, which releases the wait below; the 30 s timeout is only a backstop.
     let drain_wake = lifecycle.new_wake();
     let drain_endpoint = Arc::clone(&endpoint);
-    let _ = std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name("membrane-endpoint-drain".into())
         .spawn(move || {
             while !drain_wake.is_closed() {
                 drain_wake.wait(crate::wake::BACKSTOP);
             }
             drain_endpoint.shutdown();
-        });
+        })
+    {
+        stderr_line!("membrane endpoint drain thread did not start: {error}");
+    }
     while !lifecycle.shutdown_requested() && !endpoint.wait_released(crate::wake::BACKSTOP) {}
     lifecycle.request_drain(Some("endpoint_stopped"));
     endpoint.shutdown();

@@ -2,6 +2,10 @@
 
 ## 0.3.0
 
+- Every program that opens the graph folder moves to `rightkit-repo-graph` 0.5.0 in the same release; each stored graph is rebuilt once.
+- `blueprint` gains `check` and `hook` (module `blueprint_hook`); `status` carries the hook measures and sensors; a write refused because the resident holds the store is sent to the resident.
+- `memory push`, `search` and `delete` carry the named caller and its scope; `push --owner-key-file` stores as the owner; `delete --purge` removes the copies made from a memory. **Breaking:** `PushArgs` and `DeleteArgs` have new fields.
+- New for a host command line: `memory_purge`, `memory_review`, `operator_only`, `adapt_preferences`, `adapt_mine` and their argument types; `modes::HostText` with `install_host` carries the host's wording, version and enrollment rules.
 - Breaking: `cli::Command` has a `Ledger` variant (`ledger register|search|outline|read`, module `ledger_commands`; the host passes the enrolled roots).
 - `blueprint` gains `commit-check` (module `commit_check`) and `unenroll`, splits and checks `--max-bytes=` and `--deadline-ms=`, drops `--json`, waits as long as the query's own limit, repeats a `build` or `refresh` while it saves progress, says what to do about `deadline_exceeded` and `blueprint_oversized`, and leaves `federate`'s own `--repo` alone. The word handling is module `blueprint_args`.
 - Breaking: `push compress` and `context resolve` are commands; `modes::context_resolve_with` takes the state root and the enrolled bindings.
@@ -10,6 +14,10 @@
 - `history search` takes `--kind`; `modes::history_with_off_hint` takes the host's own hint.
 - `init` refuses a scope with padding or control characters and validates one with spaces. `native_init::unenroll` removes a binding. `native_init::init_with` takes `InitRules`.
 - `receipts_mark_at`, `receipts_confirm_at` and `receipts_list_at` take the state root. `hook_files` and the helpers of `modes` a host command line shares are public.
+
+## 0.2.3
+
+- `memory push` reads the admission answer of `rightkit-context-runtime` 0.1.12: the write is accepted when it reports the requested scope, `outside` provenance and a `requestId`, and no longer expects the id `<scope>/<name>`. `--json` adds `provenance`, `requestId`, `sourceRecordId` and `status`.
 
 ## 0.2.2
 

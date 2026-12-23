@@ -501,7 +501,7 @@ pub fn execute_with_catalog(
             )
         }
         AdaptObservationRequestV1::SessionTranscript { append } => {
-            session_transcript::append(store, append)
+            session_transcript::append(store, append, &crate::paths::transcript_hosts())
                 .map(|receipt| json!({"sessionTranscript": receipt}))
                 .map_err(|error| error.detail())
         }
@@ -553,12 +553,12 @@ pub fn transcript_response(store: &MemoryStore, body: &str) -> Option<(u16, Stri
         Err(_) => return None,
     };
     match request {
-        AdaptObservationRequestV1::SessionTranscript { append } => {
-            Some(match session_transcript::append(store, append) {
+        AdaptObservationRequestV1::SessionTranscript { append } => Some(
+            match session_transcript::append(store, append, &crate::paths::transcript_hosts()) {
                 Ok(receipt) => (200, json!({"sessionTranscript": receipt}).to_string()),
                 Err(error) => (error.status(), error.body()),
-            })
-        }
+            },
+        ),
         AdaptObservationRequestV1::SessionTranscriptForget { session_id } => {
             Some(match session_transcript::forget(store, &session_id) {
                 Ok(body) => (200, body.to_string()),

@@ -39,6 +39,34 @@ pub const ENV_PREFIX: &str = match option_env!("RIGHTKIT_CONTEXT_ENV_PREFIX") {
     None => "RIGHTKIT_CONTEXT",
 };
 
+/// Crate or binary name of the host recorded as the writer of a stored vector
+/// (`RIGHTKIT_CONTEXT_HOST_COMPONENT`).
+pub const HOST_COMPONENT: &str = match option_env!("RIGHTKIT_CONTEXT_HOST_COMPONENT") {
+    Some(name) => name,
+    None => env!("CARGO_PKG_NAME"),
+};
+
+/// What a user types before a subcommand named in a hint, with its trailing space
+/// (`RIGHTKIT_CONTEXT_HOST_COMMAND`).
+pub const HOST_COMMAND: &str = match option_env!("RIGHTKIT_CONTEXT_HOST_COMMAND") {
+    Some(command) => command,
+    None => "",
+};
+
+/// The host's build version, recorded in build information, stored provenance, the resident
+/// endpoint and a compile-control qualification (`RIGHTKIT_CONTEXT_HOST_BUILD`).
+pub const HOST_BUILD: &str = match option_env!("RIGHTKIT_CONTEXT_HOST_BUILD") {
+    Some(build) => build,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// Result shown for the check tiers the resident sensors do not run
+/// (`RIGHTKIT_CONTEXT_ROUTED_CHECK_LABEL`).
+pub const ROUTED_CHECK_LABEL: &str = match option_env!("RIGHTKIT_CONTEXT_ROUTED_CHECK_LABEL") {
+    Some(label) => label,
+    None => "routed to the project checker",
+};
+
 /// The host app's name as it appears in text shown to the user (`RIGHTKIT_CONTEXT_HOST_NAME`).
 pub const HOST_NAME: &str = env!("RIGHTKIT_CONTEXT_HOST_TITLE");
 
@@ -54,6 +82,21 @@ pub const MODEL_STORE_APP: &str = match option_env!("RIGHTKIT_CONTEXT_MODEL_STOR
     Some(name) => name,
     None => "rightkit-context",
 };
+
+/// Apps whose session-transcript rows this build accepts, comma separated
+/// (`RIGHTKIT_CONTEXT_TRANSCRIPT_HOSTS`). Unset, no transcript row is accepted.
+pub const TRANSCRIPT_HOSTS: &str = match option_env!("RIGHTKIT_CONTEXT_TRANSCRIPT_HOSTS") {
+    Some(hosts) => hosts,
+    None => "",
+};
+
+pub fn transcript_hosts() -> Vec<&'static str> {
+    TRANSCRIPT_HOSTS
+        .split(',')
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+        .collect()
+}
 
 pub fn host_env_name(suffix: &str) -> String {
     format!("{ENV_PREFIX}_{suffix}")
@@ -139,6 +182,10 @@ pub fn state_root() -> PathBuf {
     .map(|dirs| dirs.local)
     .unwrap_or_else(|| PathBuf::from(PRODUCT_DIR_NAME))
     .join("state")
+}
+
+pub fn install_blueprint_state_root() {
+    rightkit_repo_graph::graph_dir::set_state_root(state_root());
 }
 
 /// `state/resident.json`: `{pid, endpoint, generation, started, ts}`.

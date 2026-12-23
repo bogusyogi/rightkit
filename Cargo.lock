@@ -11351,6 +11351,7 @@ dependencies = [
  "rightkit-db",
  "rightkit-fs",
  "rightkit-memory-core",
+ "rightkit-repo-graph",
  "serde_json",
  "tempfile",
 ]
@@ -11432,6 +11433,7 @@ dependencies = [
  "rightkit-context-federation",
  "rightkit-context-protocol",
  "rightkit-context-provider-sdk",
+ "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-daemon",
  "rightkit-db",
@@ -11449,6 +11451,7 @@ dependencies = [
  "rightkit-sandbox",
  "rightkit-search",
  "rightkit-sync",
+ "rightkit-sys",
  "rightkit-time",
  "rightkit-wait",
  "ruzstd",

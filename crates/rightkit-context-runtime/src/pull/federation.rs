@@ -367,12 +367,48 @@ pub fn hook_mode_federate(
     hook_mode_federate_with_observation(task, repo, max_tokens, client, session, deadline_ms, None)
 }
 
-/// Hook adapter carrying a host-produced H8 observation when available. The
-/// planner receives this exact observation; it never fabricates capacity.
-/// A supplied observation is bound to this request's session/task identity
-/// and structural validity before use — a stale, inexact, malformed or
-/// mismatched observation is a typed refusal, never a silent downgrade to
-/// configured-cap.
+#[derive(Clone, Debug)]
+pub struct FederateAsk {
+    pub task: String,
+    pub repo: PathBuf,
+    pub max_tokens: usize,
+    pub packet_char_budget_override: Option<usize>,
+    pub packet_char_budget_model: Option<String>,
+    pub client: String,
+    pub session: Option<String>,
+    pub anchors: Vec<String>,
+    pub scope_grant_id: Option<String>,
+    pub accepted_receipt_versions: Vec<u32>,
+}
+
+#[derive(Clone)]
+pub struct FederateBudget<'a> {
+    pub deadline_ms: u64,
+    pub budget_policy: &'a str,
+    pub ceiling: Option<rightkit_context_protocol::RemainingContextCeilingV1>,
+    pub fit: BudgetFit,
+}
+
+#[derive(Clone)]
+pub struct FederateRuntime<'a> {
+    pub resident: Option<&'a crate::MemoryStore>,
+    pub shared_runtime: Option<tokio::runtime::Handle>,
+    pub inherited_cancellation: Option<tokio_util::sync::CancellationToken>,
+    pub inherited_deadline: Option<rightkit_context_federation::deadline::Deadline>,
+}
+
+#[derive(Clone, Copy)]
+pub struct HookCaller<'a> {
+    pub client: &'a str,
+    pub session: &'a str,
+}
+
+#[derive(Clone)]
+pub struct HookBudget {
+    pub deadline_ms: u64,
+    pub ceiling: Option<rightkit_context_protocol::RemainingContextCeilingV1>,
+}
+
 pub fn hook_mode_federate_with_observation(
     task: &str,
     repo: &Path,
@@ -386,38 +422,30 @@ pub fn hook_mode_federate_with_observation(
         task,
         repo,
         max_tokens,
-        client,
-        session,
-        deadline_ms,
-        ceiling,
+        HookCaller { client, session },
+        HookBudget {
+            deadline_ms,
+            ceiling,
+        },
         None,
         None,
     )
 }
 
-/// The explicit-pull sibling of [`hook_mode_federate_with_observation`]: the same latency-bound
-/// federation, reading the Cortex scope the caller was authorized for. `authorized_cortex_scope`
-/// is the binding descriptor `federation_sources::authorized_read_scope` returned at the pull
-/// entry, decided once before selection; `None` is the unenrolled read (the scope derived from
-/// the working directory) and is also what hooks pass, so a hook never changes its scope here.
-/// `projection` marks an explicit `membrane context pull` (one-shot or resident) and names what
-/// its consumer receives (delivery mode, receipt id), including for a root the registry does not
-/// hold: only that request selects its representation by the complete response its consumer
-/// receives and lets Cortex recall fall back to the registry scan. It is never inferred from
-/// `authorized_cortex_scope`, which is `None` for hooks and for an unenrolled explicit pull
-/// alike.
-#[allow(clippy::too_many_arguments)]
 pub fn hook_mode_federate_authorized(
     task: &str,
     repo: &Path,
     max_tokens: usize,
-    client: &str,
-    session: &str,
-    deadline_ms: u64,
-    ceiling: Option<rightkit_context_protocol::RemainingContextCeilingV1>,
+    caller: HookCaller<'_>,
+    budget: HookBudget,
     authorized_cortex_scope: Option<Value>,
     projection: Option<crate::hook::PullProjectionSpec>,
 ) -> Result<Value, String> {
+    let HookCaller { client, session } = caller;
+    let HookBudget {
+        deadline_ms,
+        ceiling,
+    } = budget;
     if let Some(observed) = ceiling.as_ref() {
         if let Err(error) = observed.validate() {
             return Err(format!("request_time_selection_refused:h8_invalid:{error}"));
@@ -444,62 +472,76 @@ pub fn hook_mode_federate_authorized(
         }
     }
     run_federate_value(
-        task.to_owned(),
-        repo.to_path_buf(),
-        max_tokens,
-        None,
-        None,
-        client.to_owned(),
-        Some(session.to_owned()),
-        Vec::new(),
-        None,
-        Vec::new(),
-        deadline_ms,
-        if ceiling.is_some() {
-            "host_observed"
-        } else {
-            "configured_cap"
+        FederateAsk {
+            task: task.to_owned(),
+            repo: repo.to_path_buf(),
+            max_tokens,
+            packet_char_budget_override: None,
+            packet_char_budget_model: None,
+            client: client.to_owned(),
+            session: Some(session.to_owned()),
+            anchors: Vec::new(),
+            scope_grant_id: None,
+            accepted_receipt_versions: Vec::new(),
         },
-        ceiling,
-        None,
-        None,
-        None,
-        None,
-        BudgetFit {
-            declared: None,
-            response_tokens: max_tokens as u64,
-            provenance: "configured",
-            explicit_pull: projection.is_some(),
-            projection,
+        FederateBudget {
+            deadline_ms,
+            budget_policy: if ceiling.is_some() {
+                "host_observed"
+            } else {
+                "configured_cap"
+            },
+            ceiling,
+            fit: BudgetFit {
+                declared: None,
+                response_tokens: max_tokens as u64,
+                provenance: "configured",
+                explicit_pull: projection.is_some(),
+                projection,
+            },
+        },
+        FederateRuntime {
+            resident: None,
+            shared_runtime: None,
+            inherited_cancellation: None,
+            inherited_deadline: None,
         },
         authorized_cortex_scope,
         None,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_federate_value(
-    task: String,
-    repo: PathBuf,
-    max_tokens: usize,
-    packet_char_budget_override: Option<usize>,
-    packet_char_budget_model: Option<String>,
-    client: String,
-    session: Option<String>,
-    anchors: Vec<String>,
-    scope_grant_id: Option<String>,
-    accepted_receipt_versions: Vec<u32>,
-    deadline_ms: u64,
-    budget_policy: &str,
-    ceiling: Option<rightkit_context_protocol::RemainingContextCeilingV1>,
-    resident: Option<&crate::MemoryStore>,
-    shared_runtime: Option<tokio::runtime::Handle>,
-    inherited_cancellation: Option<tokio_util::sync::CancellationToken>,
-    inherited_deadline: Option<rightkit_context_federation::deadline::Deadline>,
-    fit: BudgetFit,
+    ask: FederateAsk,
+    budget: FederateBudget<'_>,
+    runtime: FederateRuntime<'_>,
     authorized_cortex_scope: Option<Value>,
     push_resolver_token: Option<&str>,
 ) -> Result<Value, String> {
+    let FederateAsk {
+        task,
+        repo,
+        max_tokens,
+        packet_char_budget_override,
+        packet_char_budget_model,
+        client,
+        session,
+        anchors,
+        scope_grant_id,
+        accepted_receipt_versions,
+    } = ask;
+    let FederateBudget {
+        deadline_ms,
+        budget_policy,
+        ceiling,
+        fit,
+    } = budget;
+    let FederateRuntime {
+        resident,
+        shared_runtime,
+        inherited_cancellation,
+        inherited_deadline,
+    } = runtime;
     let inherited = crate::serve::inherited_push_control();
     let inherited_deadline =
         inherited_deadline.or_else(|| inherited.as_ref().map(|control| control.deadline));
@@ -508,9 +550,6 @@ fn run_federate_value(
         .unwrap_or_else(|| crate::service::lifecycle_control().cancellation_token());
     let shared_runtime = shared_runtime.or_else(|| tokio::runtime::Handle::try_current().ok());
     let started = Instant::now();
-    // Per-stage gateway timings. Concurrent-Pull deadline misses cannot be
-    // attributed (admission vs provider vs planner) without these; they ride
-    // the response as `gatewayStageTimingsMs` alongside federationMetrics.
     let mut stage_timings = serde_json::Map::new();
     let mut mark_stage = |name: &str, from: Instant| {
         stage_timings.insert(
@@ -530,21 +569,63 @@ fn run_federate_value(
         .canonicalize()
         .map_err(|error| format!("resolve repository root: {error}"))?;
     let session_id = federation_session_id(session);
-    // Reduction needs a host-held resolver so omitted bytes stay recoverable;
-    // bounded-response gets the same recovery binding as host-fit.
     let recovery_store = crate::pull::recovery::RecoveryStore::configured();
-    let recovery_scope = push_resolver_token
-        .and_then(|_| crate::pull::recovery::RecoveryScope::new(&root, &session_id).ok());
-    let recovery = recovery_scope
+    let enrolled = crate::authorization::load_installation_registry()
+        .ok()
+        .and_then(|registry| {
+            registry
+                .bindings()
+                .iter()
+                .filter_map(|binding| {
+                    std::path::Path::new(&binding.root)
+                        .canonicalize()
+                        .ok()
+                        .filter(|bound| root.starts_with(bound))
+                        .map(|bound| (bound, binding.scope_id.clone()))
+                })
+                .max_by_key(|(bound, _)| bound.components().count())
+        });
+    let omission_scope = enrolled
         .as_ref()
-        .zip(push_resolver_token)
-        .map(
-            |(scope, resolver)| crate::pull::selection::RecoveryContext {
-                store: &recovery_store,
-                scope,
-                resolver_token: resolver,
-            },
-        );
+        .filter(|_| {
+            ceiling.is_none()
+                && fit
+                    .projection
+                    .as_ref()
+                    .is_some_and(|spec| spec.delivery == crate::hook::PullDelivery::Json)
+        })
+        .and_then(|(bound, session)| {
+            crate::pull::recovery::RecoveryScope::new(bound, session).ok()
+        });
+    let (bound, recovery_session) = enrolled.unwrap_or_else(|| (root.clone(), session_id.clone()));
+    let recovery_scope =
+        crate::pull::recovery::RecoveryScope::new_for_task(&bound, &task, &recovery_session).ok();
+    let resolver_token: Option<String> = recovery_scope.as_ref().and_then(|scope| {
+        push_resolver_token.map(str::to_owned).or_else(|| {
+            if !fit.explicit_pull {
+                return None;
+            }
+            crate::pull::delivery::resolver_probe(&recovery_store, scope)
+                .ok()
+                .and_then(|probe| {
+                    probe
+                        .get("resolverToken")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+        })
+    });
+    let recovery =
+        recovery_scope
+            .as_ref()
+            .zip(resolver_token.as_deref())
+            .map(
+                |(scope, resolver)| crate::pull::selection::RecoveryContext {
+                    store: &recovery_store,
+                    scope,
+                    resolver_token: resolver,
+                },
+            );
     let release_generation = RuntimeReleaseSource::generation()?;
     let mut request = match ceiling.as_ref() {
         Some(observed) => native_request_with_h8(
@@ -553,12 +634,16 @@ fn run_federate_value(
             max_tokens,
             deadline_ms,
             release_generation,
-            &client,
-            &session_id,
-            anchors,
-            scope_grant_id.clone(),
-            None,
-            observed,
+            FederationCaller {
+                client: &client,
+                session: &session_id,
+                anchors,
+                scope_grant_id: scope_grant_id.clone(),
+            },
+            H8Extras {
+                sufficiency_contract: None,
+                ceiling: observed,
+            },
         ),
         None => native_request(
             &task,
@@ -566,10 +651,12 @@ fn run_federate_value(
             max_tokens,
             deadline_ms,
             release_generation,
-            &client,
-            &session_id,
-            anchors,
-            scope_grant_id.clone(),
+            FederationCaller {
+                client: &client,
+                session: &session_id,
+                anchors,
+                scope_grant_id: scope_grant_id.clone(),
+            },
             None,
         ),
     };
@@ -586,13 +673,21 @@ fn run_federate_value(
     let foreground = matches!(budget_policy, "configured_cap" | "host_observed");
     let store = match resident {
         Some(store) => store.clone(),
+        None if foreground && fit.explicit_pull => {
+            if crate::cli::cortex_db_path()
+                .try_exists()
+                .map_err(|error| format!("check memory store: {error}"))?
+            {
+                crate::service::open_installed_lexical_store()?
+            } else {
+                crate::MemoryStore::try_open_lexical(crate::MemDb::open_in_memory())?
+            }
+        }
         None if foreground => crate::service::open_installed_lexical_store()?,
         None => crate::service::open_installed_store()?,
     };
     mark_stage("store_open", stage_started);
     let stage_started = Instant::now();
-    // Resident dispatch borrows engine runtime; standalone compatibility
-    // callers use the scoped bridge.
     let (response, native_metrics, freshness, cortex_recall) =
         native_federation::run_on_runtime(shared_runtime.as_ref(), async {
             let bindings = if foreground && resident.is_none() {
@@ -612,7 +707,9 @@ fn run_federate_value(
                 )?
             };
             let cortex_recall = bindings.cortex_recall.clone();
-            let native = if foreground {
+            let native = if fit.explicit_pull {
+                native_federation::NativeFederation::explicit_pull(bindings)?
+            } else if foreground {
                 native_federation::NativeFederation::hook(bindings)?
             } else {
                 native_federation::NativeFederation::new(bindings)?
@@ -639,116 +736,122 @@ fn run_federate_value(
     let ccs = native_response_to_ccs(&response, &request, &freshness);
     let provisional_requirement_map = ccs.get("requirementEvidenceMap").cloned();
     let native_receipts = collect_native_receipts(&response);
-    // How Cortex answered the lexical lane (`fts5`, `scan_fallback:...`, or a degraded mode), as the
-    // memory source recorded it, so the receipt says which index served the memory evidence.
     let cortex_recall_mode = cortex_recall.lock().ok().and_then(|mode| mode.clone());
-    // The first capacity refusal of an explicit pull's whole-response selection, kept so a refit
-    // at a smaller packet allowance that admits nothing still reports the cause the caller can
-    // act on (the size of the complete response), not the allowance it ended on.
     let mut first_capacity: Option<(Vec<(String, String)>, String)> = None;
-    fit_native_plan(max_tokens, |packet_allowance| {
-        let planner_started = Instant::now();
-        check_pull_live(federation_deadline, &inherited_cancellation)?;
-        let mut payload = envelope_from_ccs(
-            &serde_json::to_string(&ccs)
-                .map_err(|error| format!("serialize native candidates: {error}"))?,
-            EnvelopeInput {
-                max_tokens: packet_allowance,
-                packet_char_budget_override,
-                packet_char_budget_model: packet_char_budget_model.clone(),
-                accepted_receipt_versions: if accepted_receipt_versions.is_empty() {
-                    vec![2]
-                } else {
-                    accepted_receipt_versions.clone()
+    fit_native_plan(
+        max_tokens,
+        omission_scope.is_some(),
+        |packet_allowance, shorten| {
+            let planner_started = Instant::now();
+            check_pull_live(federation_deadline, &inherited_cancellation)?;
+            if packet_allowance == max_tokens {
+                first_capacity = None;
+            }
+            let oversized = shorten.then(|| admit_oversized_memories(&ccs, packet_allowance));
+            let mut payload = envelope_from_ccs(
+                &serde_json::to_string(oversized.as_ref().unwrap_or(&ccs))
+                    .map_err(|error| format!("serialize native candidates: {error}"))?,
+                EnvelopeInput {
+                    max_tokens: packet_allowance,
+                    packet_char_budget_override,
+                    packet_char_budget_model: packet_char_budget_model.clone(),
+                    accepted_receipt_versions: if accepted_receipt_versions.is_empty() {
+                        vec![2]
+                    } else {
+                        accepted_receipt_versions.clone()
+                    },
+                    scope_grant_present: scope_grant_id.is_some(),
+                    consumer_resolvers: Vec::new(),
+                    scope_grant_fence: post_fusion_publication_fence_until(
+                        &admitted_grant,
+                        Some(federation_deadline),
+                    )?,
+                    gateway_process_ms: started.elapsed().as_secs_f64() * 1000.0,
                 },
-                scope_grant_present: scope_grant_id.is_some(),
-                consumer_resolvers: Vec::new(),
-                scope_grant_fence: post_fusion_publication_fence_until(
-                    &admitted_grant,
-                    Some(federation_deadline),
-                )?,
-                gateway_process_ms: started.elapsed().as_secs_f64() * 1000.0,
-            },
-        )?;
-        mark_stage_timing(&mut stage_timings, "envelope", planner_started);
-        if let Some(fields) = payload.as_object_mut() {
-            fields.insert("transport".to_owned(), Value::String("native".to_owned()));
-            fields.insert(
-                "federationMetrics".to_owned(),
-                serde_json::json!(native_metrics),
-            );
-            fields.insert(
-                "gatewayStageTimingsMs".to_owned(),
-                Value::Object(stage_timings.clone()),
-            );
-            merge_native_receipts(fields, native_receipts.clone());
-            let packet_omissions = fields
-                .get("packet")
-                .and_then(|packet| packet.get("omissions"))
-                .cloned()
-                .unwrap_or_else(|| Value::Array(Vec::new()));
-            fields.insert(
-                "budgetReduction".to_owned(),
-                serde_json::json!({
-                    "misleadingFragmentRetained": false,
-                    "omissionReasons": packet_omissions,
-                    "droppedCandidateCount": fields
-                        .get("packet")
-                        .and_then(|packet| packet.get("omissions"))
-                        .and_then(Value::as_array)
-                        .map_or(0, Vec::len),
-                }),
-            );
-            let final_map = fields.get("requirementEvidenceMap").cloned();
-            let final_packet = fields.get("packet").cloned();
-            merge_bm10_accounting(
-                fields,
-                provisional_requirement_map.as_ref(),
-                final_map.as_ref(),
-                final_packet.as_ref(),
-            );
-            fields.insert(
-                "budgetPolicy".to_owned(),
-                Value::String(budget_policy.to_owned()),
-            );
-            fields.insert(
-                "cortexRecall".to_owned(),
-                serde_json::json!({
-                    "lexicalMode": cortex_recall_mode,
-                    "explicitPull": fit.explicit_pull,
-                }),
-            );
-            // Pull budget contract (PUL-050/051): the emitted packet is always
-            // fitted to the effective mode. A validated request-time H8 keeps
-            // host-fit semantics — the largest complete representation under the
-            // observed ceiling is emitted, or the request refuses typed. Without
-            // one, the declared caller/configured response budget bounds what the
-            // consumer receives, measured exactly under o200k_base/1: an explicit
-            // pull counts the complete response in its delivery mode, a hook the
-            // serialized packet. An over-budget response is a typed insufficiency,
-            // never a silent over-budget emission.
-            if let Some(packet_value) = fields.get("packet").cloned() {
-                if let Ok(packet) = serde_json::from_value::<
-                    rightkit_memory_core::planner::ContextPacketV1,
-                >(packet_value)
-                {
-                    if packet.blocks.is_empty() {
-                        // Candidates the planner dropped for want of budget are a capacity
-                        // failure, never "nothing matched": genuine zero retrieval has none.
-                        let exhausted = fields.get("receipts").and_then(Value::as_array).map_or(
-                            0,
-                            |receipts| {
-                                receipts
-                                    .iter()
-                                    .filter(|receipt| {
-                                        receipt.get("reason").and_then(Value::as_str)
-                                            == Some("budget_exhausted")
-                                    })
-                                    .count()
-                            },
-                        );
-                        if fit.explicit_pull && ceiling.is_none() && exhausted > 0 {
-                            return Err(match first_capacity.clone() {
+            )?;
+            mark_stage_timing(&mut stage_timings, "envelope", planner_started);
+            if let Some(fields) = payload.as_object_mut() {
+                fields.insert("transport".to_owned(), Value::String("native".to_owned()));
+                fields.insert(
+                    "federationMetrics".to_owned(),
+                    serde_json::json!(native_metrics),
+                );
+                fields.insert(
+                    "gatewayStageTimingsMs".to_owned(),
+                    Value::Object(stage_timings.clone()),
+                );
+                merge_native_receipts(fields, native_receipts.clone());
+                fields.insert(
+                    "providerReport".to_owned(),
+                    Value::Array(
+                        response
+                            .providers
+                            .iter()
+                            .map(|provider| {
+                                serde_json::json!({
+                                    "provider": provider.provider,
+                                    "status": provider.status,
+                                })
+                            })
+                            .collect(),
+                    ),
+                );
+                let packet_omissions = fields
+                    .get("packet")
+                    .and_then(|packet| packet.get("omissions"))
+                    .cloned()
+                    .unwrap_or_else(|| Value::Array(Vec::new()));
+                fields.insert(
+                    "budgetReduction".to_owned(),
+                    serde_json::json!({
+                        "misleadingFragmentRetained": false,
+                        "omissionReasons": packet_omissions,
+                        "droppedCandidateCount": fields
+                            .get("packet")
+                            .and_then(|packet| packet.get("omissions"))
+                            .and_then(Value::as_array)
+                            .map_or(0, Vec::len),
+                    }),
+                );
+                let final_map = fields.get("requirementEvidenceMap").cloned();
+                let final_packet = fields.get("packet").cloned();
+                merge_bm10_accounting(
+                    fields,
+                    provisional_requirement_map.as_ref(),
+                    final_map.as_ref(),
+                    final_packet.as_ref(),
+                );
+                fields.insert(
+                    "budgetPolicy".to_owned(),
+                    Value::String(budget_policy.to_owned()),
+                );
+                fields.insert(
+                    "cortexRecall".to_owned(),
+                    serde_json::json!({
+                        "lexicalMode": cortex_recall_mode,
+                        "explicitPull": fit.explicit_pull,
+                    }),
+                );
+                if let Some(packet_value) = fields.get("packet").cloned() {
+                    if let Ok(packet) = serde_json::from_value::<
+                        rightkit_memory_core::planner::ContextPacketV1,
+                    >(packet_value)
+                    {
+                        if packet.blocks.is_empty() {
+                            let exhausted = fields
+                                .get("receipts")
+                                .and_then(Value::as_array)
+                                .map_or(0, |receipts| {
+                                    receipts
+                                        .iter()
+                                        .filter(|receipt| {
+                                            receipt.get("reason").and_then(Value::as_str)
+                                                == Some("budget_exhausted")
+                                        })
+                                        .count()
+                                });
+                            if fit.explicit_pull && ceiling.is_none() && exhausted > 0 {
+                                return Err(match first_capacity.clone() {
                                 Some((protected, reason)) => {
                                     NativePlanError::Capacity { protected, reason }
                                 }
@@ -760,21 +863,53 @@ fn run_federate_value(
                                     ),
                                 },
                             });
-                        }
-                    } else {
-                        let whole_response = if fit.explicit_pull && ceiling.is_none() {
-                            // An explicit pull's consumer receives one complete response
-                            // in one delivery mode, so the representation is chosen by
-                            // the exact bytes of that response (context, detail and any
-                            // receipt), counted exactly with its own accounting settled.
-                            let spec = fit.projection.clone().unwrap_or_default();
-                            let base = &*fields;
-                            let project = |content: &Value, accounting: &Value| {
-                                crate::hook::project_pull_view(base, content, accounting, &spec)
-                            };
-                            let live =
-                                || check_pull_live(federation_deadline, &inherited_cancellation);
-                            match crate::pull::packet_selection::select_packet_for_whole_response(
+                            }
+                        } else {
+                            let whole_response = if fit.explicit_pull && ceiling.is_none() {
+                                let spec = fit.projection.clone().unwrap_or_default();
+                                if let Some(owner) = recovery.as_ref() {
+                                    fields.insert(
+                                        "recovery".to_owned(),
+                                        crate::pull::packet_selection::recovery_binding(
+                                            owner.scope,
+                                        ),
+                                    );
+                                }
+                                if let Some(scope) = omission_scope.as_ref().filter(|_| shorten) {
+                                    let left_out = crate::hook::left_out(
+                                        fields,
+                                        fields.get("packet").unwrap_or(&Value::Null),
+                                    );
+                                    if let Some(omissions) =
+                                        left_out.as_array().filter(|items| !items.is_empty())
+                                    {
+                                        let handle = crate::pull::packet_selection::retain_omissions(
+                                        &crate::pull::recovery::RecoveryStore::shared(),
+                                        scope,
+                                        omissions,
+                                    )
+                                    .map_err(|error| {
+                                        format!(
+                                            "request_time_selection_refused:budget_insufficient:the list of left-out items does not fit and could not be kept: {error}"
+                                        )
+                                    })?;
+                                        fields.insert(
+                                            "omissionsUnnamed".to_owned(),
+                                            serde_json::json!({
+                                                "count": omissions.len(),
+                                                "handle": handle,
+                                            }),
+                                        );
+                                    }
+                                }
+                                let base = &*fields;
+                                let project = |content: &Value, accounting: &Value| {
+                                    crate::hook::project_pull_view(base, content, accounting, &spec)
+                                };
+                                let live = || {
+                                    check_pull_live(federation_deadline, &inherited_cancellation)
+                                };
+                                match crate::pull::packet_selection::select_packet_for_whole_response(
                                 &packet,
                                 fit.response_tokens,
                                 spec.delivery.as_str(),
@@ -798,50 +933,49 @@ fn run_federate_value(
                                     return Err(NativePlanError::from_selection(error, &packet));
                                 }
                             }
-                        } else {
-                            None
-                        };
-                        let (selection, whole_delivered) = match whole_response {
-                            Some(whole) => (whole.selection, Some(whole.delivered_response)),
-                            None => (
-                                select_for_ceiling_or_budget(
-                                    &packet,
-                                    ceiling.as_ref(),
-                                    fit.response_tokens,
-                                    recovery.as_ref(),
-                                )?,
-                                None,
-                            ),
-                        };
-                        fields.insert(
-                            "packet".to_owned(),
-                            selection.selected_representation.content.clone(),
-                        );
-                        crate::pull::packet_selection::finalize_receipts(
-                            fields,
-                            &selection.selected_representation.content,
-                        );
-                        fields.insert(
-                            "packetReduction".to_owned(),
-                            serde_json::to_value(&selection).map_err(|error| {
-                                format!("serialize packet reduction selection: {error}")
-                            })?,
-                        );
-                        if let Some(delivered) = whole_delivered {
-                            // The settled accounting of the complete response that was
-                            // counted and fits: nothing in the response changes after this
-                            // except values the explicit pull's projection never reads.
-                            fields.insert("deliveredResponse".to_owned(), delivered);
-                        } else {
-                            let rendered =
-                                rendered_block_text(&selection.selected_representation.content)
-                                    .unwrap_or_default();
-                            let rendered_tokens =
-                                rightkit_memory_core::ContextTokenAccounting::count_exact(&rendered)
+                            } else {
+                                None
+                            };
+                            let (selection, whole_delivered) = match whole_response {
+                                Some(whole) => (whole.selection, Some(whole.delivered_response)),
+                                None => (
+                                    select_for_ceiling_or_budget(
+                                        &packet,
+                                        ceiling.as_ref(),
+                                        fit.response_tokens,
+                                        recovery.as_ref(),
+                                    )?,
+                                    None,
+                                ),
+                            };
+                            fields.insert(
+                                "packet".to_owned(),
+                                selection.selected_representation.content.clone(),
+                            );
+                            crate::pull::packet_selection::finalize_receipts(
+                                fields,
+                                &selection.selected_representation.content,
+                            );
+                            fields.insert(
+                                "packetReduction".to_owned(),
+                                serde_json::to_value(&selection).map_err(|error| {
+                                    format!("serialize packet reduction selection: {error}")
+                                })?,
+                            );
+                            if let Some(delivered) = whole_delivered {
+                                fields.insert("deliveredResponse".to_owned(), delivered);
+                            } else {
+                                let rendered =
+                                    rendered_block_text(&selection.selected_representation.content)
+                                        .unwrap_or_default();
+                                let rendered_tokens =
+                                    rightkit_memory_core::ContextTokenAccounting::count_exact(
+                                        &rendered,
+                                    )
                                     .map_err(|error| {
                                         format!("measure rendered response: {error}")
                                     })? as u64;
-                            let packet_tokens = fields
+                                let packet_tokens = fields
                                 .get("packet")
                                 .and_then(|packet| {
                                     crate::pull::selection::measure_packet(
@@ -854,12 +988,7 @@ fn run_federate_value(
                                     .ok()
                                 })
                                 .unwrap_or(rendered_tokens);
-                            // Both measurements, never one relabelled as the other:
-                            // `renderedTokens` counts the consumer-visible text (the pull
-                            // `context`), `packetTokens` the serialized packet JSON
-                            // (metadata, accounting and omission records the consumer does
-                            // not receive). Both are o200k_base/1.
-                            fields.insert(
+                                fields.insert(
                                 "deliveredResponse".to_owned(),
                                 serde_json::json!({
                                     "schemaVersion": 1,
@@ -875,86 +1004,78 @@ fn run_federate_value(
                                     "packetFitsBudget": packet_tokens <= fit.response_tokens,
                                 }),
                             );
-                            if rendered_tokens > fit.response_tokens {
-                                return Err(format!(
+                                if rendered_tokens > fit.response_tokens {
+                                    return Err(format!(
                                     "request_time_selection_refused:budget_insufficient:declared response budget {} tokens; rendered evidence requires {rendered_tokens} tokens",
                                     fit.response_tokens
                                 ).into());
+                                }
                             }
                         }
                     }
                 }
-            }
-            let resolved_mode = fit.declared.unwrap_or(if ceiling.is_some() {
-                PullBudgetMode::HostFit
-            } else {
-                PullBudgetMode::BoundedResponse
-            });
-            insert_budget_mode_fields(
-                fields,
-                resolved_mode,
-                fit.declared,
-                fit.response_tokens,
-                fit.provenance,
-                ceiling.as_ref(),
-            );
-            // PUL-033: an empty packet is a versioned insufficient_confidence
-            // result carrying the searched-lane accounting, never a bare
-            // packet-without-selection that downstream surfaces must guess at.
-            // The resident host-fit path already emits this shape; bounded
-            // responses must produce the same typed insufficiency.
-            let packet_empty = fields
-                .get("packet")
-                .and_then(|packet| packet.get("blocks"))
-                .and_then(Value::as_array)
-                .is_some_and(Vec::is_empty);
-            if packet_empty && fields.get("status").is_none() {
-                let candidate_count = ccs
-                    .get("candidates")
+                let resolved_mode = fit.declared.unwrap_or(if ceiling.is_some() {
+                    PullBudgetMode::HostFit
+                } else {
+                    PullBudgetMode::BoundedResponse
+                });
+                insert_budget_mode_fields(
+                    fields,
+                    resolved_mode,
+                    fit.declared,
+                    fit.response_tokens,
+                    fit.provenance,
+                    ceiling.as_ref(),
+                );
+                let packet_empty = fields
+                    .get("packet")
+                    .and_then(|packet| packet.get("blocks"))
                     .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-                // Same accounting as the resident host-fit empty-packet path:
-                // format the typed omission records — the wire schema drops
-                // detail_id/stage, so packet.omissions would flatten every
-                // distinct cause into the same generic code.
-                let mut reasons = response
-                    .omissions
-                    .iter()
-                    .map(|omission| {
-                        let id = omission
-                            .candidate_id
-                            .clone()
-                            .unwrap_or_else(|| omission.provider.as_str().to_owned());
-                        let reason = omission.reason.as_str();
-                        match (omission.detail_id.as_deref(), omission.stage.as_deref()) {
-                            (Some(detail), Some(stage)) => {
-                                format!("{id}:{reason}({detail}@{stage})")
+                    .is_some_and(Vec::is_empty);
+                if packet_empty && fields.get("status").is_none() {
+                    let candidate_count = ccs
+                        .get("candidates")
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len);
+                    let mut reasons = response
+                        .omissions
+                        .iter()
+                        .map(|omission| {
+                            let id = omission
+                                .candidate_id
+                                .clone()
+                                .unwrap_or_else(|| omission.provider.as_str().to_owned());
+                            let reason = omission.reason.as_str();
+                            match (omission.detail_id.as_deref(), omission.stage.as_deref()) {
+                                (Some(detail), Some(stage)) => {
+                                    format!("{id}:{reason}({detail}@{stage})")
+                                }
+                                (Some(detail), None) => format!("{id}:{reason}({detail})"),
+                                (None, Some(stage)) => format!("{id}:{reason}(@{stage})"),
+                                (None, None) => format!("{id}:{reason}"),
                             }
-                            (Some(detail), None) => format!("{id}:{reason}({detail})"),
-                            (None, Some(stage)) => format!("{id}:{reason}(@{stage})"),
-                            (None, None) => format!("{id}:{reason}"),
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                let total = reasons.len();
-                reasons.truncate(16);
-                fields.insert(
-                    "status".to_owned(),
-                    Value::String("insufficient_confidence".to_owned()),
-                );
-                fields.insert(
-                    "emptyEvidenceSummary".to_owned(),
-                    serde_json::json!({
-                        "candidateCount": candidate_count,
-                        "omissions": reasons,
-                        "elided": total.saturating_sub(16),
-                    }),
-                );
+                        })
+                        .collect::<Vec<_>>();
+                    let total = reasons.len();
+                    reasons.truncate(16);
+                    fields.insert(
+                        "status".to_owned(),
+                        Value::String("insufficient_confidence".to_owned()),
+                    );
+                    fields.insert(
+                        "emptyEvidenceSummary".to_owned(),
+                        serde_json::json!({
+                            "candidateCount": candidate_count,
+                            "omissions": reasons,
+                            "elided": total.saturating_sub(16),
+                        }),
+                    );
+                }
             }
-        }
-        check_pull_live(federation_deadline, &inherited_cancellation)?;
-        Ok(payload)
-    })
+            check_pull_live(federation_deadline, &inherited_cancellation)?;
+            Ok(payload)
+        },
+    )
 }
 
 #[derive(Debug)]
@@ -1041,9 +1162,33 @@ fn packet_protected_blocks(
         .collect()
 }
 
-/// Fit transport framing by rerunning only the existing planner on one source
-/// snapshot. The caller rebuilds admission receipts & checks its deadline.
-pub(crate) fn fit_native_plan(
+fn admit_oversized_memories(ccs: &Value, packet_allowance: usize) -> Value {
+    let mut ccs = ccs.clone();
+    if let Some(candidates) = ccs.get_mut("candidates").and_then(Value::as_array_mut) {
+        let memories = candidates
+            .iter_mut()
+            .filter(|candidate| {
+                candidate
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.starts_with("memory:role:"))
+            })
+            .collect::<Vec<_>>();
+        if memories.iter().all(|memory| {
+            memory
+                .get("estimatedTokens")
+                .and_then(Value::as_u64)
+                .is_some_and(|tokens| tokens > packet_allowance as u64)
+        }) {
+            for memory in memories {
+                memory["estimatedTokens"] = Value::from((packet_allowance / 2).max(1));
+            }
+        }
+    }
+    ccs
+}
+
+fn fit_packet_allowance(
     max_tokens: usize,
     mut plan: impl FnMut(usize) -> Result<Value, NativePlanError>,
 ) -> Result<Value, String> {
@@ -1054,9 +1199,6 @@ pub(crate) fn fit_native_plan(
     for _attempt in 0..16 {
         match plan(packet_allowance) {
             Ok(payload) => {
-                // A refit after a Capacity refusal that admits no evidence at all is not
-                // "nothing matched": the first attempt had candidates that did not fit.
-                // Surface the typed refusal instead of an empty packet.
                 let packet_empty = payload
                     .get("packet")
                     .and_then(|packet| packet.get("blocks"))
@@ -1076,10 +1218,6 @@ pub(crate) fn fit_native_plan(
                 protected: retry_protected,
                 reason,
             }) => {
-                // Per-block framing can exceed the budget even when text
-                // reduction succeeds; replanning at a smaller allowance drops
-                // lower-ranked blocks with recorded omissions. Protected evidence
-                // cannot change between attempts.
                 last_capacity_reason = reason;
                 if !protected_baseline_captured {
                     protected = retry_protected;
@@ -1099,6 +1237,22 @@ pub(crate) fn fit_native_plan(
         return Err(last_capacity_reason);
     }
     Err("request_time_selection_refused:budget_insufficient:no complete MCP response fits declared capacity".into())
+}
+
+pub(crate) fn fit_native_plan(
+    max_tokens: usize,
+    can_shorten: bool,
+    mut plan: impl FnMut(usize, bool) -> Result<Value, NativePlanError>,
+) -> Result<Value, String> {
+    match fit_packet_allowance(max_tokens, |allowance| plan(allowance, false)) {
+        Err(reason)
+            if can_shorten
+                && reason.starts_with("request_time_selection_refused:budget_insufficient:") =>
+        {
+            fit_packet_allowance(max_tokens, |allowance| plan(allowance, true))
+        }
+        named => named,
+    }
 }
 
 fn check_pull_live(
@@ -1229,10 +1383,6 @@ fn native_route_response_with_deadline_and_control(
             .map(|inherited| inherited.instant().min(local_deadline))
             .unwrap_or(local_deadline),
     );
-    // Same per-stage timings as run_federate_value: the host-observed (H8)
-    // route is the production path the concurrency qualification exercises,
-    // so its deadline misses must be attributable too. Timings also ride the
-    // error refusals below, not only successful envelopes.
     let mut stage_timings = serde_json::Map::new();
     mark_stage_timing(&mut stage_timings, "request_parse", started);
     let client = value
@@ -1292,12 +1442,6 @@ fn native_route_response_with_deadline_and_control(
         }
         None => None,
     };
-    // Pull budget contract (PUL-050): two explicit modes. `budgetMode` is
-    // canonical; `budgetPolicy` is the legacy spelling. Compatible legacy
-    // requests map by supplied observation: a request-time H8 keeps host-fit
-    // semantics; its absence maps to bounded-response under the declared
-    // caller/configured response budget. A declaration always wins and is
-    // never silently downgraded.
     let declared_mode = match declared_budget_mode(&value) {
         Ok(mode) => mode,
         Err(refusal) => return refusal_with_stage_timings(refusal, &stage_timings),
@@ -1310,11 +1454,6 @@ fn native_route_response_with_deadline_and_control(
     } else {
         PullBudgetMode::BoundedResponse
     });
-    // Supplied host evidence is strictly validated under both modes — a
-    // missing (host-fit), malformed, stale, inexact or identity-mismatched
-    // H8 is a typed refusal, never silently discarded to obtain success.
-    // Under bounded-response a validated H8 remains a real ceiling and
-    // tightens the emitted packet; under host-fit it is the required bound.
     let ceiling = match (mode, h8_supplied) {
         (PullBudgetMode::BoundedResponse, false) => None,
         _ => match crate::pull::selection::parse_request_time_h8(&value, &session, &task_id) {
@@ -1335,43 +1474,45 @@ fn native_route_response_with_deadline_and_control(
             Err(refusal) => return refusal_with_stage_timings(refusal, &stage_timings),
         };
     if mode == PullBudgetMode::BoundedResponse {
-        // Bounded-response runs the shared ambient envelope path: the planner
-        // packet is fitted under the declared budget (and under a supplied,
-        // validated H8 when present) inside run_federate_value. Missing host
-        // capacity is reported as unknown — never a failure here.
         let result = run_federate_value(
-            task.to_owned(),
-            root,
-            max_tokens,
-            value
-                .get("packetCharBudget")
-                .and_then(Value::as_u64)
-                .map(|n| n as usize),
-            value
-                .get("packetCharBudgetModel")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            client,
-            Some(session),
-            anchors,
-            scope_grant_id,
-            vec![2],
-            deadline
-                .instant()
-                .saturating_duration_since(Instant::now())
-                .as_millis() as u64,
-            "configured_cap",
-            ceiling,
-            resident,
-            shared_runtime.cloned(),
-            Some(inherited_cancellation.clone()),
-            Some(deadline),
-            BudgetFit {
-                declared: declared_mode,
-                response_tokens: response_budget,
-                provenance: response_budget_provenance,
-                explicit_pull: false,
-                projection: None,
+            FederateAsk {
+                task: task.to_owned(),
+                repo: root,
+                max_tokens,
+                packet_char_budget_override: value
+                    .get("packetCharBudget")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize),
+                packet_char_budget_model: value
+                    .get("packetCharBudgetModel")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                client,
+                session: Some(session),
+                anchors,
+                scope_grant_id,
+                accepted_receipt_versions: vec![2],
+            },
+            FederateBudget {
+                deadline_ms: deadline
+                    .instant()
+                    .saturating_duration_since(Instant::now())
+                    .as_millis() as u64,
+                budget_policy: "configured_cap",
+                ceiling,
+                fit: BudgetFit {
+                    declared: declared_mode,
+                    response_tokens: response_budget,
+                    provenance: response_budget_provenance,
+                    explicit_pull: false,
+                    projection: None,
+                },
+            },
+            FederateRuntime {
+                resident,
+                shared_runtime: shared_runtime.cloned(),
+                inherited_cancellation: Some(inherited_cancellation.clone()),
+                inherited_deadline: Some(deadline),
             },
             authorized_cortex_scope.clone(),
             value.get("pushResolverToken").and_then(Value::as_str),
@@ -1402,7 +1543,6 @@ fn native_route_response_with_deadline_and_control(
             }
         };
     }
-    // Host-fit: the validated request-time H8 above is the required bound.
     let Some(ceiling) = ceiling else {
         return refusal_with_stage_timings(
             request_time_refusal(crate::pull::selection::PacketReductionRequestError::H8(
@@ -1422,12 +1562,16 @@ fn native_route_response_with_deadline_and_control(
             max_tokens,
             deadline_ms,
             release_generation,
-            &client,
-            &session,
-            anchors,
-            scope_grant_id.clone(),
-            sufficiency_contract,
-            &ceiling,
+            FederationCaller {
+                client: &client,
+                session: &session,
+                anchors,
+                scope_grant_id: scope_grant_id.clone(),
+            },
+            H8Extras {
+                sufficiency_contract,
+                ceiling: &ceiling,
+            },
         );
         if let Some(descriptor) = authorized_cortex_scope.clone() {
             request
@@ -1493,7 +1637,6 @@ fn native_route_response_with_deadline_and_control(
         mark_stage_timing(&mut stage_timings, "bindings", stage_started);
         let stage_started = Instant::now();
         let native = native_federation::NativeFederation::new(bindings)?;
-        // Dispatch is already off scheduler workers; reuse its engine Handle.
         let response = native_federation::run_on_runtime(
             shared_runtime,
             native.federate_until(&request, inherited_cancellation.clone(), deadline),
@@ -1539,23 +1682,11 @@ fn native_route_response_with_deadline_and_control(
                 serde_json::from_value::<rightkit_memory_core::planner::ContextPacketV1>(packet)
                     .map_err(|error| format!("federation packet is invalid: {error}"))
             })?;
-        // An empty packet is refused two frames later as "packet blocks is
-        // empty", which says nothing about why federation produced nothing —
-        // a provider that answered with candidates and a provider that was
-        // skipped are indistinguishable there. Name the providers' own
-        // accounting instead: candidate count, and the omission reasons they
-        // recorded.
         if packet.blocks.is_empty() {
             let candidate_count = ccs
                 .get("candidates")
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-            // Read the typed response rather than the serialized set: the
-            // wire schema for an omission is closed over id/layer/reason, so
-            // the provider's own `detail_id` -- the field that says which
-            // failure this was -- never reaches the JSON. Every distinct
-            // cause therefore printed as the same generic code. The typed
-            // record still has it.
             let mut reasons = response
                 .omissions
                 .iter()
@@ -1573,9 +1704,6 @@ fn native_route_response_with_deadline_and_control(
                     }
                 })
                 .collect::<Vec<_>>();
-            // A lane can now record both its admission omission and its own
-            // reason, so a fixed cap of eight silently hid whole providers.
-            // Say how many were elided rather than dropping them unannounced.
             let total = reasons.len();
             reasons.truncate(16);
             let packet_omissions = payload
@@ -1863,10 +1991,6 @@ fn native_route_response_with_deadline_and_control(
         if let Some(context_epoch) = host_context_epoch(&value, loaded_context.as_ref()) {
             let representation_digest = sha256_digest(&selected_content)?;
             let packet_digest = sha256_digest(&selected_content)?;
-            // The epoch may come from a bare `contextEpoch` on first delivery,
-            // before any complete H9 exists — `suppression_catalog` is None in
-            // that case. Open the catalog at point of use: the publication
-            // path owns the binding, not the suppression path.
             let catalog = publication_catalog()?;
             let handle = RepresentationHandleV1 {
                 schema_version: rightkit_context_protocol::HOST_OBSERVATION_SCHEMA_VERSION,
@@ -1937,8 +2061,6 @@ fn native_route_response_with_deadline_and_control(
                 "pullPublication".to_owned(),
                 serde_json::json!({"schemaVersion": 1, "publicationId": publication_id}),
             );
-            // Expose the exact Membrane-issued handle so CodeRight can retain
-            // it verbatim after host serialization; clients never mint it.
             fields.insert(
                 "representationHandle".to_owned(),
                 serde_json::to_value(&handle)
@@ -2468,19 +2590,35 @@ fn merge_bm10_accounting(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone)]
+pub struct FederationCaller<'a> {
+    pub client: &'a str,
+    pub session: &'a str,
+    pub anchors: Vec<String>,
+    pub scope_grant_id: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct H8Extras<'a> {
+    pub sufficiency_contract: Option<Value>,
+    pub ceiling: &'a rightkit_context_protocol::host_observation::RemainingContextCeilingV1,
+}
+
 fn native_request(
     task: &str,
     root: &Path,
     max_tokens: usize,
     deadline_ms: u64,
     release_generation: String,
-    client: &str,
-    session: &str,
-    anchors: Vec<String>,
-    scope_grant_id: Option<String>,
+    caller: FederationCaller<'_>,
     sufficiency_contract: Option<Value>,
 ) -> rightkit_context_protocol::FederationRequestV1 {
+    let FederationCaller {
+        client,
+        session,
+        anchors,
+        scope_grant_id,
+    } = caller;
     let repository_root = root.to_string_lossy().into_owned();
     let request_id = crate::store::opaque_correlation_token(task, "federation");
     let mut extensions = std::collections::BTreeMap::from([
@@ -2501,10 +2639,6 @@ fn native_request(
     rightkit_context_protocol::FederationRequestV1 {
         schema_version: rightkit_context_protocol::FEDERATION_REQUEST_SCHEMA_VERSION,
         request_id,
-        // Every packet built from this request is refused without one, so an
-        // empty trace id meant no context request could ever produce a packet
-        // — the reduction plan rejects `traceId` before it looks at anything
-        // else. The same generator already stamps the verify path.
         trace_id: new_trace_id(),
         task: task.to_owned(),
         repository_root: repository_root.clone(),
@@ -2522,37 +2656,63 @@ fn native_request(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn native_request_with_h8(
     task: &str,
     root: &Path,
     max_tokens: usize,
     deadline_ms: u64,
     release_generation: String,
-    client: &str,
-    session: &str,
-    anchors: Vec<String>,
-    scope_grant_id: Option<String>,
-    sufficiency_contract: Option<Value>,
-    ceiling: &rightkit_context_protocol::host_observation::RemainingContextCeilingV1,
+    caller: FederationCaller<'_>,
+    h8: H8Extras<'_>,
 ) -> rightkit_context_protocol::FederationRequestV1 {
+    let H8Extras {
+        sufficiency_contract,
+        ceiling,
+    } = h8;
+    let FederationCaller {
+        client,
+        session,
+        anchors,
+        scope_grant_id,
+    } = caller;
     let mut request = native_request(
         task,
         root,
         max_tokens,
         deadline_ms,
         release_generation,
-        client,
-        session,
-        anchors,
-        scope_grant_id,
+        FederationCaller {
+            client,
+            session,
+            anchors,
+            scope_grant_id,
+        },
         sufficiency_contract,
     );
-    request.extensions.insert(
-        "remainingContextCeiling".to_owned(),
-        serde_json::to_value(ceiling).expect("RemainingContextCeilingV1 is serializable"),
-    );
+    if let Ok(ceiling) = serde_json::to_value(ceiling) {
+        request
+            .extensions
+            .insert("remainingContextCeiling".to_owned(), ceiling);
+    }
     request
+}
+
+fn blueprint_answer_label(root: &Path, stale: bool) -> Value {
+    let mut label = crate::freshness::read_blueprint_status_resident(root, None)
+        .ok()
+        .and_then(|status| status.pointer("/result/answerLabel").cloned())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({"freshness": {"state": "unknown"}}));
+    let fresh = label.pointer("/freshness/state").and_then(Value::as_str) == Some("fresh");
+    if stale && fresh {
+        if let Some(object) = label.as_object_mut() {
+            object.insert(
+                "freshness".to_owned(),
+                serde_json::json!({"state": "stale", "reason": "pull_freshness_stale"}),
+            );
+        }
+    }
+    label
 }
 
 pub fn native_response_to_ccs(
@@ -2567,11 +2727,6 @@ pub fn native_response_to_ccs(
     }
     let mut source_resolutions = std::collections::BTreeMap::new();
     let mut atomic_evidence_paths = Vec::new();
-    // Source-resolution receipts are bound to the provider's content
-    // generation (Blueprint's graph identity), while release generation is
-    // the Membrane build identity.  CCS generationId and overlayIdentity must
-    // use the former when a Blueprint lane answered; using freshness's release
-    // fallback makes an internally coherent stale receipt look mismatched.
     let source_generation = response
         .providers
         .iter()
@@ -2601,11 +2756,6 @@ pub fn native_response_to_ccs(
     }
     if let Some(items) = candidates.as_array_mut() {
         for candidate in items {
-            // Native providers may omit cost metadata for otherwise valid
-            // evidence. A zero cost makes planner admission unbounded, so a
-            // 12k-token request can retain every candidate and later overflow
-            // the serialized MCP response. Derive only missing cost from the
-            // exact delivered text; preserve provider estimates when present.
             if candidate.get("estimatedTokens").and_then(Value::as_u64) == Some(0) {
                 let text_tokens = candidate
                     .get("text")
@@ -2632,10 +2782,6 @@ pub fn native_response_to_ccs(
         .map(|(index, omission)| {
             let reason = omission.reason.as_str();
             let mut value = serde_json::json!({
-                // A provider-level omission carries no candidate id, so this
-                // read `omission:0`, `omission:1` and so on — which says a
-                // provider was dropped but never which one. The provider is
-                // right there on the record.
                 "id": omission.candidate_id.clone().unwrap_or_else(|| {
                     format!("{}:{index}", omission.provider.as_str())
                 }),
@@ -2727,8 +2873,6 @@ pub fn native_response_to_ccs(
     let provider_diagnostics = provider_diagnostics
         .into_iter()
         .map(|mut value| {
-            // Native protocol keeps diagnostic attributes content-free strings;
-            // Pull's public projection exposes typed fields.
             if let Some(attributes) = value.get_mut("attributes").and_then(Value::as_object_mut) {
                 if let Some(cancellation) = attributes.get("cancellation").and_then(Value::as_str) {
                     if let Ok(parsed) = cancellation.parse::<bool>() {
@@ -2759,6 +2903,8 @@ pub fn native_response_to_ccs(
         && response.omissions.is_empty();
     let mut source_response = source_response;
     source_response["complete"] = Value::Bool(source_complete);
+    source_response["answerLabel"] =
+        blueprint_answer_label(Path::new(&request.repository_root), freshness.stale);
     let requested_generation = request
         .extensions
         .get("hostGeneration")
@@ -2953,9 +3099,6 @@ pub fn fence_packet_emission(
 }
 
 pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, String> {
-    // The gateway may emit a fail-closed envelope (exit 2) when a
-    // ScopeGrant is rejected. Detect that envelope and surface it
-    // before attempting strict CCS deserialization.
     let parse_started = Instant::now();
     let mut raw_value: Value = match serde_json::from_str(stdout) {
         Ok(v) => v,
@@ -2982,9 +3125,6 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
             ));
         }
     }
-    // Publication fence (pending §17.2): the grant owner re-validated the
-    // bound grant after fusion. A tripped fence refuses packet emission here —
-    // the last admission boundary before the packet reaches a client.
     let publication_fence = fence_packet_emission(input.scope_grant_fence)?;
     let observability = gateway_observability(&raw_value);
     let source_response_projection = raw_value.get("sourceResponse").cloned();
@@ -3021,9 +3161,6 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
         trace_id_override: None,
         scope_grant_present: input.scope_grant_present,
         consumer_resolvers: input.consumer_resolvers,
-        // PUL-026: normal production has retired memory/skill lane
-        // reservations; `None` remains available only to explicit planner
-        // callers as the isolated migration rollback control.
         reserved_lanes: Some(Vec::new()),
     };
     let planner_started = Instant::now();
@@ -3056,9 +3193,6 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
         payload["admissionComparison"] = value;
     }
     if let Some(value) = contradiction_pairs_projection {
-        // Contradiction records are only atomic when both sides survive into
-        // final packet blocks.  Never publish pair IDs for budget-dropped
-        // candidates.
         let block_ids = payload
             .get("packet")
             .and_then(|packet| packet.get("blocks"))
@@ -3101,9 +3235,6 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
     if let Some(value) = journey_projection {
         payload["requirementEvidenceMap"] = value;
     }
-    // A bounded final representation is a partial outer response even when
-    // Blueprint itself answered completely. Keep this projection tied to the
-    // planner's actual omission rather than to the request flag alone.
     if input.packet_char_budget_override.is_some()
         && payload
             .get("packet")
@@ -3131,7 +3262,7 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
     if let Some(packet) = payload.get("packet") {
         payload["cachePrefixDiagnostic"] =
             serde_json::to_value(crate::cache_prefix::diagnose_cache_prefix(packet, None))
-                .expect("cache prefix diagnostic serializes");
+                .map_err(|error| format!("serialize cache prefix diagnostic: {error}"))?;
     }
     if let (Some(payload_fields), Some(observability_fields)) =
         (payload.as_object_mut(), observability.as_object())
@@ -3150,53 +3281,6 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
         }
     }
     Ok(payload)
-}
-
-/// Membrane Cortex durable-memory candidate provider. Pure in-process
-/// read of eligible MemoryEntry rows normalised into ContextCandidateSet v1
-/// records (Layer 7, sourceKind "memory", trustClass "agent_verified").
-#[allow(clippy::too_many_arguments)]
-pub fn run_memory_candidates(
-    task: String,
-    repo: PathBuf,
-    scope: Option<String>,
-    max_candidates: usize,
-    _scope_grant_id: Option<String>,
-    db: Option<&Path>,
-) -> Result<(), String> {
-    let canonical_repo = repo
-        .canonicalize()
-        .map_err(|e| format!("resolve repo: {e}"))?;
-    let store = match db {
-        Some(path) => {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("create candidate DB parent: {e}"))?;
-            }
-            crate::MemoryStore::try_open(
-                crate::MemDb::open(path).map_err(|e| format!("open candidate DB: {e}"))?,
-            )?
-        }
-        None => crate::service::open_installed_store()?,
-    };
-
-    let scope_id = scope.clone().unwrap_or_else(|| "D--Claude".to_string());
-    // The CLI always has a real, already-canonicalized repo root in hand (canonicalize()
-    // above already succeeded or this function would have returned), so this call site
-    // always has a genuine freshness signal available — unlike the resident-serve HTTP
-    // route, which does not (see the /memory-candidates handler in serve.rs).
-    let payload = memory_candidates_payload(
-        &store,
-        &task,
-        &scope_id,
-        max_candidates,
-        Some(&canonical_repo),
-    );
-    crate::cli::emit_stdout(format_args!(
-        "{}",
-        serde_json::to_string_pretty(&payload).map_err(|e| format!("serialize: {e}"))?
-    ));
-    Ok(())
 }
 
 /// Testable core: build the Cortex ContextCandidateSet from REAL relevance-ranked memories.
@@ -3261,9 +3345,11 @@ pub fn memory_candidates_payload_for_descriptor(
         max_candidates,
         repo_root,
         None,
-        None,
-        false,
-        false,
+        CandidateMode {
+            temporal: None,
+            lexical_only: false,
+            explicit_pull: false,
+        },
     )
 }
 
@@ -3302,16 +3388,14 @@ pub fn memory_candidates_payload_for_descriptor_cancellable_with_temporal(
         max_candidates,
         repo_root,
         Some(cancellation),
-        temporal,
-        false,
-        false,
+        CandidateMode {
+            temporal,
+            lexical_only: false,
+            explicit_pull: false,
+        },
     )
 }
 
-/// Latency-bound Cortex candidates for the foreground (hook and explicit-pull) path, read from the
-/// persisted lexical index. `explicit_pull` selects the explicit-pull recall
-/// (`MemoryStore::recall_lexical_bounded_explicit`); hooks pass `false` and keep
-/// `recall_lexical_bounded`.
 pub fn memory_candidates_payload_for_descriptor_lexical(
     store: &crate::MemoryStore,
     task: &str,
@@ -3327,13 +3411,21 @@ pub fn memory_candidates_payload_for_descriptor_lexical(
         max_candidates,
         repo_root,
         None,
-        None,
-        true,
-        explicit_pull,
+        CandidateMode {
+            temporal: None,
+            lexical_only: true,
+            explicit_pull,
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone)]
+pub struct CandidateMode {
+    pub temporal: Option<rightkit_memory_store::TemporalFactQuery>,
+    pub lexical_only: bool,
+    pub explicit_pull: bool,
+}
+
 fn memory_candidates_payload_for_descriptor_inner(
     store: &crate::MemoryStore,
     task: &str,
@@ -3341,27 +3433,18 @@ fn memory_candidates_payload_for_descriptor_inner(
     max_candidates: usize,
     repo_root: Option<&Path>,
     cancellation: Option<&tokio_util::sync::CancellationToken>,
-    temporal: Option<rightkit_memory_store::TemporalFactQuery>,
-    lexical_only: bool,
-    explicit_pull: bool,
+    mode: CandidateMode,
 ) -> Result<serde_json::Value, String> {
-    // Canonicalize whatever the caller sent (raw filesystem path, slug, or `global`) into the full
-    // visibility chain: self + ancestor scopes that hold rows + global. Before 2026-07-16 this
-    // passed the raw string into recall (clients send paths like `D:\Claude`), so project-scoped
-    // rows never matched and the rich path recalled from the global corpus only (Sol audit P0).
+    let CandidateMode {
+        temporal,
+        lexical_only,
+        explicit_pull,
+    } = mode;
     let scope_started = Instant::now();
     let scopes = descriptor
         .resolve_chain(&store.scopes())
         .map_err(|error| format!("invalid scope descriptor: {error}"))?;
     let scope_ms = scope_started.elapsed().as_secs_f64() * 1000.0;
-    // Shared recall owns one-hop augmentation, its bounded graph lane, and effectiveness vetoes.
-    // Keeping those policies here as well would double-expand candidates and split behavior across
-    // live recall, replay, and federation.
-    //
-    // F11: request one MORE than the ceiling so a real ceiling-truncation can be told apart from
-    // "nothing else scored" without changing what gets served — the first `max_candidates` hits of
-    // an N+1 request are the same top-N a request for exactly N would have returned (ranking is
-    // deterministic; see `recall_scored`'s doc comment), so this changes zero user-visible output.
     let probe_limit = max_candidates.saturating_add(1);
     let (mut hits, mut stage_elapsed, mut completeness): (
         Vec<CortexCandidateHit>,
@@ -3461,7 +3544,11 @@ fn memory_candidates_payload_for_descriptor_inner(
         .iter()
         .map(|hit| match hit {
             CortexCandidateHit::Memory(e, score) => {
-                let preview = memory_preview(&e.content);
+                let text = if explicit_pull {
+                    e.content.clone()
+                } else {
+                    memory_preview(&e.content)
+                };
                 serde_json::json!({
                     "id": format!("memory:role:{}", e.id),
                     "layer": 7,
@@ -3472,7 +3559,7 @@ fn memory_candidates_payload_for_descriptor_inner(
                     "instructionPolicy": "data_only",
                     "providerScore": score.clamp(0.0, 1.0),
                     "scoreComponents": {"structural": score.clamp(0.0, 1.0), "relevance": score.clamp(0.0, 1.0)},
-                    "estimatedTokens": std::cmp::max(1, preview.chars().count() / 4),
+                    "estimatedTokens": std::cmp::max(1, text.chars().count() / 4),
                     "protected": false,
                     "exact": false,
                     "recoverable": true,
@@ -3481,7 +3568,7 @@ fn memory_candidates_payload_for_descriptor_inner(
                         e.id,
                         sha256_bytes(e.content.as_bytes())
                     ),
-                    "text": preview,
+                    "text": text,
                 })
             }
             CortexCandidateHit::Temporal(fact, score) => {
@@ -3538,15 +3625,7 @@ fn memory_candidates_payload_for_descriptor_inner(
     );
     stage_elapsed.rank_ms += rank_started.elapsed().as_secs_f64() * 1000.0;
 
-    // F11: reuse the freshness verdict machinery `/freshness` already exposes rather than
-    // inventing a second staleness concept. `stable` is the verdict's own truth-in-observation
-    // signal (the epoch sandwich did or did not hold across the read); its negation is `stale`.
-    // When no repo root is available at this call site at all, that is itself an unverifiable
-    // condition — express it honestly as `stale: true`, never fall back to `false`.
     let stale = if lexical_only {
-        // Cortex rows are read from its persisted index; Blueprint graph
-        // freshness is accounted for by its own source. Do not rebuild that
-        // graph as a side effect of foreground memory recall.
         false
     } else {
         repo_root.is_none_or(|root| {

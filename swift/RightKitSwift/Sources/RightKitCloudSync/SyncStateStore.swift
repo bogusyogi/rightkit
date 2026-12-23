@@ -149,7 +149,7 @@ public struct FileSyncStateStore: CloudSyncStateStoring {
             let quarantine = fileURL.deletingLastPathComponent()
                 .appendingPathComponent(fileURL.lastPathComponent + ".corrupt")
             try? FileManager.default.removeItem(at: quarantine)
-            try? FileManager.default.moveItem(at: fileURL, to: quarantine)
+            try FileManager.default.moveItem(at: fileURL, to: quarantine)
             return CloudSyncState()
         }
     }

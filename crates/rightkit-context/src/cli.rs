@@ -182,8 +182,9 @@ pub struct PushArgs {
     /// Read the text from standard input.
     #[arg(long)]
     pub stdin: bool,
-    /// Name the memory: its id becomes `<scope>/<name>`, so pushing the same name in the same
-    /// scope again replaces it. Without a name the id is generated.
+    /// Name the memory. A repeat of the same name with the same body is one
+    /// memory; a repeat with a different body creates a new memory and does
+    /// not replace the old one.
     #[arg(long)]
     pub name: Option<String>,
     /// The scope to store it under: a repository path, a scope slug, or `global` (the default).
@@ -196,6 +197,11 @@ pub struct PushArgs {
     /// the text.
     #[arg(long = "keyword")]
     pub keywords: Vec<String>,
+    /// A file holding the installation's owner key (`membrane memory provenance-key` prints its
+    /// path). With the key the memory is stored as the owner's (`provenance` `owner`); without it
+    /// the memory is `outside`, and a key that is not this installation's is refused.
+    #[arg(long = "owner-key-file")]
+    pub owner_key_file: Option<PathBuf>,
     /// Print one JSON document (`membrane.memory.push.v1`) with the new id.
     #[arg(long)]
     pub json: bool,
@@ -507,6 +513,16 @@ pub struct DeleteArgs {
     /// The Cortex store (default: the store under the state root).
     #[arg(long)]
     pub db: Option<PathBuf>,
+    #[arg(
+        long,
+        conflicts_with = "erase",
+        help = "Also remove every copy made from it, its search index entries and its source text, and refuse the same text later"
+    )]
+    pub purge: bool,
+    #[arg(long, hide = true)]
+    pub erase: bool,
+    #[arg(long, hide = true, requires = "erase")]
+    pub source: Option<String>,
     /// Print one JSON document (`membrane.memory.delete.v1`).
     #[arg(long)]
     pub json: bool,
@@ -642,4 +658,42 @@ where
     T: Into<OsString> + Clone,
 {
     Cli::try_parse_from(args)
+}
+
+#[derive(Debug, Args)]
+pub struct PurgeArgs {
+    /// The Cortex store (default: the store under the state root).
+    #[arg(long)]
+    pub db: Option<PathBuf>,
+    /// Type exactly `purge my memory` to erase; without it nothing is removed.
+    #[arg(long)]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AdaptMineArgs {
+    /// The transcript files to mine, Claude Code or Codex JSONL.
+    #[arg(required = true)]
+    pub files: Vec<PathBuf>,
+    /// The harness the files belong to; without it each file's own format decides.
+    #[arg(long, value_enum)]
+    pub host: Option<MineHostArg>,
+    /// The scope the findings are for.
+    #[arg(long, default_value = "workspace")]
+    pub scope: String,
+    /// How many times a pattern must recur to be reported.
+    #[arg(long, default_value_t = 2)]
+    pub min_recurrence: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MineHostArg {
+    Claude,
+    Codex,
+}
+
+#[derive(Debug, Args)]
+pub struct RawArgs {
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub words: Vec<String>,
 }

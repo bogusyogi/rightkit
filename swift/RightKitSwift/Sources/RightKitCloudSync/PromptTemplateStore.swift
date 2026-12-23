@@ -41,6 +41,10 @@ public final class PromptTemplateStore {
 
     public private(set) var tombstones: [UUID: Date]
 
+    /// False when the stored templates or tombstones could not be decoded. Nothing is then
+    /// changed, saved or synced.
+    public let isLoaded: Bool
+
     @ObservationIgnored public var onLocalChange: (@MainActor () -> Void)?
 
     private let defaultsKey: String
@@ -59,20 +63,30 @@ public final class PromptTemplateStore {
         self.tombstonesKey = tombstonesKey
         self.userDefaults = userDefaults
         self.now = now
-        if let data = userDefaults.data(forKey: defaultsKey),
-           let decoded = try? JSONDecoder().decode([PromptTemplate].self, from: data) {
-            self.templates = decoded
-        } else {
-            self.templates = seedTemplates
+        var loaded = true
+        var templates = seedTemplates
+        var tombstones: [UUID: Date] = [:]
+        if let stored = userDefaults.object(forKey: defaultsKey) {
+            if let data = stored as? Data,
+               let decoded = try? JSONDecoder().decode([PromptTemplate].self, from: data) {
+                templates = decoded
+            } else {
+                loaded = false
+            }
         }
-        if let data = userDefaults.data(forKey: tombstonesKey),
-           let decoded = try? JSONDecoder().decode([String: Date].self, from: data) {
-            self.tombstones = Dictionary(uniqueKeysWithValues: decoded.compactMap { key, date in
-                UUID(uuidString: key).map { ($0, date) }
-            })
-        } else {
-            self.tombstones = [:]
+        if let stored = userDefaults.object(forKey: tombstonesKey) {
+            if let data = stored as? Data,
+               let decoded = try? JSONDecoder().decode([String: Date].self, from: data) {
+                tombstones = Dictionary(uniqueKeysWithValues: decoded.compactMap { key, date in
+                    UUID(uuidString: key).map { ($0, date) }
+                })
+            } else {
+                loaded = false
+            }
         }
+        self.isLoaded = loaded
+        self.templates = loaded ? templates : []
+        self.tombstones = loaded ? tombstones : [:]
     }
 
     public func matching(_ query: String) -> [PromptTemplate] {
@@ -94,7 +108,7 @@ public final class PromptTemplateStore {
     @discardableResult
     public func add(command: String, title: String, body: String) -> PromptTemplate? {
         let normalized = PromptTemplate.normalizeCommand(command)
-        guard !normalized.isEmpty, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard isLoaded, !normalized.isEmpty, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !templates.contains(where: { $0.command == normalized })
         else {
             return nil
@@ -107,6 +121,7 @@ public final class PromptTemplateStore {
     }
 
     public func remove(_ id: PromptTemplate.ID) {
+        guard isLoaded else { return }
         templates.removeAll { $0.id == id }
         tombstones[id] = now()
         persist()
@@ -114,7 +129,7 @@ public final class PromptTemplateStore {
     }
 
     public func update(_ template: PromptTemplate) {
-        guard let index = templates.firstIndex(where: { $0.id == template.id }) else { return }
+        guard isLoaded, let index = templates.firstIndex(where: { $0.id == template.id }) else { return }
         var stamped = template
         stamped.updatedAt = max(now(), templates[index].updatedAt.addingTimeInterval(0.001))
         templates[index] = stamped
@@ -123,6 +138,7 @@ public final class PromptTemplateStore {
     }
 
     func applyRemote(upserts: [PromptTemplate], deletedIDs: Set<UUID>) {
+        guard isLoaded else { return }
         for id in deletedIDs {
             templates.removeAll { $0.id == id }
             tombstones[id] = tombstones[id] ?? now()

@@ -432,6 +432,14 @@ fn known_catalog_candidates() -> Vec<PathBuf> {
             candidates.push(path.join(".claude/membrane/catalog.db"));
         }
     }
+    let profiles = crate::authorization::PROFILES_DIR;
+    let home = rightkit_fs::profile_home::profile_aware_home(profiles);
+    for directory in rightkit_fs::profile_home::claude_config_dirs(&home, profiles) {
+        let candidate = directory.join("membrane").join("catalog.db");
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
     candidates
 }
 

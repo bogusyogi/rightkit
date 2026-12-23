@@ -24,6 +24,8 @@ struct IngestSyncLedger: Codable, Equatable {
     var macs: [String: Date] = [:]
     /// True once at least one successful pass finished.
     var hasSynced = false
+    /// Lost item ids the zone was already fetched again for. Optional: older ledgers lack it.
+    var refetched: Set<String>?
 
     var hasRegisteredMac: Bool { !macs.isEmpty }
 
@@ -34,17 +36,31 @@ struct IngestSyncLedger: Codable, Equatable {
 
 final class IngestSyncLedgerStore {
     private let url: URL
-    private(set) var ledger: IngestSyncLedger
+    private(set) var ledger = IngestSyncLedger()
+    /// False while the file exists and cannot be read; nothing is written over it then.
+    private(set) var isLoaded = false
 
     init(directory: URL, fileName: String) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         url = directory.appendingPathComponent(fileName)
-        if let data = try? Data(contentsOf: url),
-           let decoded = try? JSONDecoder.syncStable.decode(IngestSyncLedger.self, from: data) {
+        reloadIfNeeded()
+    }
+
+    /// A damaged file is kept beside the ledger under another name and the ledger starts fresh.
+    func reloadIfNeeded() {
+        guard !isLoaded else { return }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            isLoaded = true
+            return
+        }
+        guard let data = try? Data(contentsOf: url) else { return }
+        if let decoded = try? JSONDecoder.syncStable.decode(IngestSyncLedger.self, from: data) {
             ledger = decoded
         } else {
-            ledger = IngestSyncLedger()
+            let aside = url.appendingPathExtension("damaged-\(UUID().uuidString)")
+            guard (try? FileManager.default.moveItem(at: url, to: aside)) != nil else { return }
         }
+        isLoaded = true
     }
 
     func mutate(_ change: (inout IngestSyncLedger) -> Void) {
@@ -61,6 +77,7 @@ final class IngestSyncLedgerStore {
     }
 
     private func save() {
+        guard isLoaded else { return }
         if let data = try? JSONEncoder.syncStable.encode(ledger) {
             try? data.write(to: url, options: .atomic)
         }

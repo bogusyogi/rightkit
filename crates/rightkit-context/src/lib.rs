@@ -7,6 +7,7 @@
 
 pub mod activation;
 pub mod blueprint_args;
+pub mod blueprint_hook;
 pub mod cli;
 pub mod commit_check;
 pub mod dispatch;
