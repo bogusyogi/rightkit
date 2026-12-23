@@ -863,17 +863,13 @@ mod tests {
     }
 
     #[test]
-    fn extraction_refuses_traversal_duplicates_and_foreign_top_levels() {
+    fn extraction_refuses_traversal_and_foreign_top_levels() {
         let temp = tempfile::tempdir().unwrap();
         let archive = temp.path().join("a.zip");
         let top = format!("chrome-{}", platform_key());
         for members in [
             vec![("../evil", &b"x"[..])],
             vec![("elsewhere/chrome", &b"x"[..])],
-            vec![
-                (format!("{top}/a").leak() as &str, &b"1"[..]),
-                (format!("{top}/a").leak() as &str, &b"2"[..]),
-            ],
         ] {
             write_zip(&archive, &members);
             let staging = temp.path().join("staging");

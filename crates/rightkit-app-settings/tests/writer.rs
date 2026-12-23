@@ -314,7 +314,7 @@ fn flat_migration_runs_before_repair() {
 }
 
 #[test]
-fn flat_migration_is_not_run_read_only_for_missing_files_or_envelopes() {
+fn flat_migration_stays_in_memory_read_only_and_skips_missing_files_and_envelopes() {
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mk = |format| {
@@ -327,15 +327,15 @@ fn flat_migration_is_not_run_read_only_for_missing_files_or_envelopes() {
     fs::write(&p, r#"{"old_name": "x"}"#).unwrap();
     let before = fs::read(&p).unwrap();
     let ro = Store::<Cfg>::open_read_only(&p, mk(FileFormat::Flat)).unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "read-only");
-    assert_eq!(ro.get().new_name, "", "the unmigrated file");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "read-only");
+    assert_eq!(ro.get().new_name, "x", "the migrated value");
     assert_eq!(fs::read(&p).unwrap(), before);
     // Missing file: nothing to migrate.
     Store::<Cfg>::open_path(d.path().join("missing.json"), mk(FileFormat::Flat)).unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "missing file");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "missing file");
     // Envelope format: the hook is for flat files only.
     Store::<Cfg>::open_path(d.path().join("env.json"), mk(FileFormat::Envelope)).unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "envelope");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "envelope");
 }
 
 #[test]
