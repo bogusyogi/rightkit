@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- `useBootProbation` takes `onReinstallRequired`: an update that never started properly was only written to the log, so nobody was told to reinstall. The app shows the notice.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New subpath `components/commandPaletteItems`; new `isWaitingOnApproval`, `formatTurnCost`, `shownTokenCount`, `ringGeometry`, `quietProcessMs`, `projectBrandFor` and `toolListStatus`.
 - New `withSessionTitle`, `pendingDeleteTarget` and `closeShellWindowQuietly`.

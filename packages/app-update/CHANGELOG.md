@@ -2,6 +2,7 @@
 
 ## 0.4.12 (unpublished)
 
+- `createBootProbation` follows the native owner exactly, and both run one set of vectors: `begin` refuses an empty or unprintable version, and a failure carries `lastStage`. `createNativeBootProbation` passes `lastStage` on too; it was dropped.
 - `createNativeAutoUpdateClient` takes `canInstall`, `shouldAutoInstall` and `deferReason`, as `createAutoUpdateClient` does, so an app whose updates install by themselves can move to the native host and keep that setting. Without them a check never installs. `installAvailable` looks up an update found more than 50 minutes ago again, since the host forgets it after an hour, and a second call joins the first.
 - `busyWhenStateIn`, `desktopUpdatePlatform` and `updateSessionLog`. Moved from a host app; additive.
 - `updateStatusText`: one line for an update status, with every word from the app. Additive.
