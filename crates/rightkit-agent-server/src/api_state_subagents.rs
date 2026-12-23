@@ -1325,6 +1325,10 @@ pub(crate) fn plain_worktree_refusal(
     )
 }
 
+/// Two `git worktree add` in one repository at the same moment can fail: one reads the record the
+/// other has only half written ("failed to read .git/worktrees/<name>/commondir").
+static WORKTREE_ADD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub(crate) async fn prepare_subagent_workspace(
     parent_workspace: &str,
     role: &str,
@@ -1363,6 +1367,7 @@ pub(crate) async fn prepare_subagent_workspace(
     if let Some(reason) = refusal {
         return Err(format!("failed to create sub-agent worktree: {reason}"));
     }
+    let _one_at_a_time = WORKTREE_ADD.lock().await;
     if interchangeable {
         let process_adapter =
             crate::main_runtime::governed_child_process_launcher().map_err(|error| {

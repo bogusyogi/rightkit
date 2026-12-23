@@ -58,7 +58,7 @@
 - Requires `rightkit-llm` 0.9.0.
 - Requires `rightkit-memory-client` 0.3.0.
 - Requires `rightkit-scheduler` 0.4.0.
-- Fixed: where git's data lies outside the workspace (a subfolder of a repository, a linked worktree), a sub-agent's `cleanup` worktree is refused with the reason before git starts. A sub-agent that runs beside others and did not ask for a worktree shares the workspace when none can be made, instead of failing, and the result's `sharedWorkspace` tells the parent why.
+- Fixed: where git's data lies outside the workspace (a subfolder of a repository, a linked worktree), a sub-agent's `cleanup` worktree is refused with the reason before git starts. A sub-agent that runs beside others and did not ask for a worktree shares the workspace when none can be made, instead of failing, and the result's `sharedWorkspace` tells the parent why. Sub-agent worktrees are made one at a time: two `git worktree add` at once could fail.
 
 ## 0.3.20
 
