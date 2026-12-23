@@ -1530,18 +1530,33 @@ pub(crate) mod tests {
         std::fs::write(fixture.0.join(".audit/state/audited.jsonl"), b"broken\n").unwrap();
         assert!(read_last_completed(&fixture.0).is_err());
     }
+    /// The permissions of a file that was never read-only: on Windows, setting them on a frozen file or
+    /// folder clears its read-only flag.
+    #[cfg(not(unix))]
+    fn never_read_only() -> std::io::Result<std::fs::Permissions> {
+        static READ: std::sync::OnceLock<std::fs::Permissions> = std::sync::OnceLock::new();
+        if let Some(read) = READ.get() {
+            return Ok(read.clone());
+        }
+        let path = std::env::temp_dir().join(format!(
+            "never-read-only-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let read = std::fs::File::create(&path)?.metadata()?.permissions();
+        std::fs::remove_file(&path)?;
+        Ok(READ.get_or_init(|| read).clone())
+    }
     /// Lets a test change or remove a frozen file. Unix: for the owner only.
     fn make_writable(path: &Path) -> std::io::Result<()> {
-        let mut permissions = std::fs::metadata(path)?.permissions();
         #[cfg(unix)]
-        {
+        let permissions = {
             use std::os::unix::fs::PermissionsExt;
-            permissions.set_mode(permissions.mode() | 0o200);
-        }
+            let mode = std::fs::metadata(path)?.permissions().mode();
+            std::fs::Permissions::from_mode(mode | 0o200)
+        };
         #[cfg(not(unix))]
-        {
-            permissions.set_readonly(false);
-        }
+        let permissions = never_read_only()?;
         std::fs::set_permissions(path, permissions)
     }
     pub(crate) fn writable(path: &Path) {
