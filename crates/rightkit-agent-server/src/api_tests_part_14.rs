@@ -1,6 +1,6 @@
 #[tokio::test]
 async fn subagent_spawn_records_runtime_middleware_spans() {
-    use rightkit_agent_tools::coding_tools::SubagentSpawner;
+    use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-runtime-middleware");
     let state = DaemonState::new("");
@@ -24,7 +24,7 @@ async fn subagent_spawn_records_runtime_middleware_spans() {
             "auditor",
             "inspect the runtime middleware boundary",
             "parent",
-            rightkit_agent_tools::coding_tools::SubagentSpawnOptions::default(),
+            rightkit_agent_coding_tools::SubagentSpawnOptions::default(),
         )
         .await;
 
@@ -64,7 +64,7 @@ async fn subagent_spawn_records_runtime_middleware_spans() {
 
 #[tokio::test]
 async fn subagent_worktree_cleanup_runs_when_child_cannot_start() {
-    use rightkit_agent_tools::coding_tools::SubagentSpawner;
+    use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-worktree-cleanup");
     let repo = root.join("repo");
@@ -78,9 +78,9 @@ async fn subagent_worktree_cleanup_runs_when_child_cannot_start() {
             "coder",
             "make an isolated change",
             "parent",
-            rightkit_agent_tools::coding_tools::SubagentSpawnOptions {
+            rightkit_agent_coding_tools::SubagentSpawnOptions {
                 worktree: Some(
-                    rightkit_agent_tools::coding_tools::SubagentWorktreeOptions {
+                    rightkit_agent_coding_tools::SubagentWorktreeOptions {
                         branch: Some("codex/subagent-cleanup".into()),
                         path: Some(worktree.to_string_lossy().into_owned()),
                         cleanup: true,
@@ -103,7 +103,7 @@ async fn subagent_worktree_cleanup_runs_when_child_cannot_start() {
 
 #[tokio::test]
 async fn subagent_spawn_publishes_subagent_stop_hook_on_child_failure() {
-    use rightkit_agent_tools::coding_tools::SubagentSpawner;
+    use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-stop-hook");
     let repo = root.join("repo");
@@ -129,7 +129,7 @@ async fn subagent_spawn_publishes_subagent_stop_hook_on_child_failure() {
         "coder",
         "complete a task that will fail because the provider is unreachable",
         "parent",
-        rightkit_agent_tools::coding_tools::SubagentSpawnOptions {
+        rightkit_agent_coding_tools::SubagentSpawnOptions {
             worktree: None,
             max_iterations: Some(1),
             ..Default::default()
@@ -200,13 +200,13 @@ async fn slash_diff_reports_real_git_status_and_patch() {
 
 #[tokio::test]
 async fn slash_review_returns_auditor_code_review_action() {
-    let review = rightkit_agent_host_traits::skill_host::commands::CommandRegistry::new()
+    let review = rightkit_agent_skills::CommandRegistry::new()
         .execute("review", &["focus on test coverage".to_string()])
         .expect("review command handler");
 
     assert!(review.success);
     assert!(review.output.contains("read-only auditor review"));
-    let rightkit_agent_host_traits::skill_host::CommandAction::ConductGoal(action) = review.action
+    let rightkit_agent_skills::CommandAction::ConductGoal(action) = review.action
     else {
         panic!("review must produce a conductor goal");
     };
@@ -219,17 +219,20 @@ async fn slash_review_returns_auditor_code_review_action() {
 
 #[tokio::test]
 async fn slash_status_reports_real_daemon_state() {
-    let state = state_with_session("s1").with_runtime_info(61234, "/tmp/coderight-test.db");
+    let state = state_with_session("s1").with_runtime_info(61234, "/tmp/state-test.db");
     let app = build_router(state);
 
     let status = execute_slash_command(app, "/status").await;
 
     assert_eq!(status["success"], true);
     let output = status["output"].as_str().unwrap();
-    assert!(output.contains("**RightKit status**"), "{output}");
+    assert!(
+        output.contains(&format!("**{} status**", rightkit_agent_config::app_name())),
+        "{output}"
+    );
     assert!(output.contains("Port: 61234"), "{output}");
     assert!(
-        output.contains("Database: /tmp/coderight-test.db"),
+        output.contains("Database: /tmp/state-test.db"),
         "{output}"
     );
     assert!(output.contains("Live sessions: 1"), "{output}");
@@ -283,7 +286,13 @@ async fn slash_caps_reports_real_tool_capabilities() {
 
     assert_eq!(caps["success"], true);
     let output = caps["output"].as_str().unwrap();
-    assert!(output.contains("RightKit capabilities"), "{output}");
+    assert!(
+        output.contains(&format!(
+            "{} capabilities",
+            rightkit_agent_config::app_name()
+        )),
+        "{output}"
+    );
     assert!(output.contains("### files"), "{output}");
     assert!(output.contains("`read_file`"), "{output}");
     assert!(output.contains("`shell`"), "{output}");
@@ -298,7 +307,10 @@ async fn slash_doctor_reports_runtime_diagnostics() {
 
     assert_eq!(doctor["success"], true);
     let output = doctor["output"].as_str().unwrap();
-    assert!(output.contains("RightKit doctor"), "{output}");
+    assert!(
+        output.contains(&format!("{} doctor", rightkit_agent_config::app_name())),
+        "{output}"
+    );
     assert!(output.contains("Verdict:"), "{output}");
     assert!(output.contains("Provider key"), "{output}");
     assert!(

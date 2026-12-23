@@ -577,3 +577,294 @@ pub(crate) fn record_subagent_transcript_artifact(
     };
     push_session_artifact(&parent, artifact);
 }
+
+#[cfg(test)]
+mod evt003_tests {
+    use super::*;
+
+    fn durable_event(seq: i64) -> ProtocolEvent {
+        ProtocolEvent::UserMessageSubmitted {
+            session_id: "evt003".into(),
+            seq,
+            created_at: now_iso(),
+            text: "persist me".into(),
+            nonce: None,
+            trust: None,
+            attachments: Vec::new(),
+        }
+    }
+
+    fn projection_event(seq: i64) -> ProtocolEvent {
+        ProtocolEvent::AssistantDelta {
+            session_id: "evt003".into(),
+            seq,
+            created_at: now_iso(),
+            text: "delta".into(),
+            is_reasoning: false,
+        }
+    }
+
+    fn start_persister() -> (
+        SharedStorage,
+        Arc<Conduit>,
+        rightkit_agent_engine_storage::EventPersistenceState,
+    ) {
+        let store =
+            SharedStorage::new(rightkit_agent_engine_storage::Storage::open_in_memory().unwrap());
+        let conduit = Arc::new(Conduit::new(16));
+        let state = rightkit_agent_engine_storage::EventPersistenceState::new();
+        spawn_event_persister(
+            "evt003".into(),
+            conduit.clone(),
+            store.clone(),
+            Arc::new(Mutex::new(HashSet::new())),
+            state.clone(),
+            Vec::new(),
+        );
+        (store, conduit, state)
+    }
+
+    /// Publish durable events 2..=514 with seq 1 never arriving, so the
+    /// persister's reorder buffer overflows and it must latch.
+    fn overflow_reorder_bound(conduit: &Conduit) {
+        for seq in 2..=(rightkit_agent_engine_core::conduit::MAX_HISTORY_EVENTS as i64 + 2) {
+            conduit.publish(durable_event(seq));
+        }
+    }
+
+    async fn wait_for_latch(conduit: &Conduit) -> String {
+        for _ in 0..200 {
+            if let Some(reason) = conduit.persistence_failure() {
+                return reason;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("persister never latched");
+    }
+
+    #[tokio::test]
+    async fn persister_latches_on_reorder_bound() {
+        let (_store, conduit, state) = start_persister();
+        overflow_reorder_bound(&conduit);
+        let reason = wait_for_latch(&conduit).await;
+        assert!(
+            reason.contains("reorder bound"),
+            "unexpected reason: {reason}"
+        );
+        assert!(state
+            .snapshot()
+            .last_error
+            .is_some_and(|error| error.contains("reorder bound")));
+        let refused = conduit.try_publish(durable_event(1)).expect_err("latched");
+        assert!(refused.reason.contains("reorder bound"));
+    }
+
+    #[tokio::test]
+    async fn persister_latches_on_invalid_envelope() {
+        let (store, conduit, state) = start_persister();
+        // Blank session id cannot form a durable envelope.
+        conduit.publish(ProtocolEvent::UserMessageSubmitted {
+            session_id: String::new(),
+            seq: 1,
+            created_at: now_iso(),
+            text: "bad".into(),
+            nonce: None,
+            trust: None,
+            attachments: Vec::new(),
+        });
+        let reason = wait_for_latch(&conduit).await;
+        assert!(
+            reason.contains("invalid durable event envelope"),
+            "unexpected reason: {reason}"
+        );
+        assert!(state
+            .snapshot()
+            .last_error
+            .is_some_and(|error| error.contains("invalid durable event envelope")));
+        assert!(store
+            .lock()
+            .await
+            .events_after("evt003", 0)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn persister_latch_cancels_in_flight_tool_with_typed_outcome() {
+        let (_store, conduit, _state) = start_persister();
+        let (interrupt_tx, mut interrupt_rx) = tokio::sync::watch::channel(false);
+        let mut live = conduit.subscribe();
+        let watcher = spawn_latch_cancel(&conduit, "evt003".into(), interrupt_tx);
+
+        // A tool already running: it only ends when interrupted.
+        let tool = tokio::spawn(async move {
+            tokio::select! {
+                _ = interrupt_rx.wait_for(|interrupted| *interrupted) => "cancelled",
+                () = tokio::time::sleep(std::time::Duration::from_secs(30)) => "completed",
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(
+            !tool.is_finished(),
+            "tool must be in flight before the latch"
+        );
+
+        overflow_reorder_bound(&conduit);
+        let reason = wait_for_latch(&conduit).await;
+
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(2), watcher)
+            .await
+            .expect("watcher should fire on latch")
+            .unwrap();
+        assert_eq!(outcome, LatchCancelOutcome::InFlightCancelled { reason });
+        let tool_result = tokio::time::timeout(std::time::Duration::from_secs(2), tool)
+            .await
+            .expect("in-flight tool should be cancelled")
+            .unwrap();
+        assert_eq!(tool_result, "cancelled");
+        let live_event = tokio::time::timeout(std::time::Duration::from_secs(2), live.recv())
+            .await
+            .expect("latch should emit a live event");
+        let rightkit_agent_engine_core::conduit::ConduitReceive::Event(event) = live_event else {
+            panic!("expected live persistenceFailed event");
+        };
+        match event {
+            rightkit_agent_engine_protocol::ProtocolEvent::PersistenceFailed {
+                reason: live_reason,
+                ..
+            } => {
+                assert!(!live_reason.is_empty());
+            }
+            other => panic!("expected PersistenceFailed, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn latch_watcher_ends_quietly_when_session_drops_without_latch() {
+        let conduit = Arc::new(Conduit::new(4));
+        let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+        let watcher = spawn_latch_cancel(&conduit, "s".into(), interrupt_tx);
+        drop(conduit);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(2), watcher)
+            .await
+            .expect("watcher should end")
+            .unwrap();
+        assert_eq!(outcome, LatchCancelOutcome::SessionEnded);
+        assert!(!*interrupt_rx.borrow());
+    }
+
+    #[tokio::test]
+    async fn durable_fact_is_in_sqlite_before_live_visibility() {
+        let (store, conduit, state) = start_persister();
+        let mut live = conduit.subscribe();
+        conduit.publish(durable_event(1));
+
+        let received = tokio::time::timeout(std::time::Duration::from_secs(1), live.recv())
+            .await
+            .expect("durable fact should become visible after commit");
+        let rightkit_agent_engine_core::conduit::ConduitReceive::Event(event) = received else {
+            panic!("expected durable event");
+        };
+        assert_eq!(event.meta().seq, 1);
+
+        let rows = store.lock().await.events_after("evt003", 0).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].seq, 1);
+        let snapshot = state.snapshot();
+        assert!(snapshot.last_persisted_seq >= 1);
+        assert!(snapshot.last_published_seq >= 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_publication_preserves_cancel_facts_in_reserved_sequence_order() {
+        let (store, conduit, state) = start_persister();
+        let mut live = conduit.subscribe();
+        // Force the real producer race: a watcher publishes its later
+        // reservation before the engine publishes the preceding durable fact.
+        let first = conduit.next_seq();
+        let second = conduit.next_seq();
+        conduit.publish(durable_event(second));
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert!(store
+            .lock()
+            .await
+            .events_after("evt003", 0)
+            .unwrap()
+            .is_empty());
+        assert!(state.snapshot().last_error.is_none());
+        conduit.publish(durable_event(first));
+        await_event_persistence(state.clone(), second)
+            .await
+            .unwrap();
+        let rows = store.lock().await.events_after("evt003", 0).unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.seq).collect::<Vec<_>>(),
+            vec![first, second]
+        );
+        for expected in [first, second] {
+            let received = tokio::time::timeout(std::time::Duration::from_secs(1), live.recv())
+                .await
+                .unwrap();
+            let rightkit_agent_engine_core::conduit::ConduitReceive::Event(event) = received else {
+                panic!("expected committed durable fact")
+            };
+            assert_eq!(event.meta().seq, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_durable_append_never_becomes_live() {
+        let (store, conduit, state) = start_persister();
+        let mut live = conduit.subscribe();
+        store
+            .lock()
+            .await
+            .conn()
+            .execute("DROP TABLE events", [])
+            .expect("drop events table for fault injection");
+
+        conduit.publish(durable_event(1));
+        let persisted = await_event_persistence(state.clone(), 1)
+            .await
+            .expect_err("durable append must fail");
+        assert!(!persisted.is_empty());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), live.recv())
+                .await
+                .is_err()
+        );
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.last_persisted_seq, 0);
+        assert_eq!(snapshot.last_published_seq, 0);
+        assert!(snapshot.last_error.is_some());
+    }
+
+    #[tokio::test]
+    async fn live_projection_stays_immediate_while_shared_seq_persists_in_order() {
+        let (store, conduit, state) = start_persister();
+        let mut live = conduit.subscribe();
+        conduit.publish(projection_event(1));
+        let projected = tokio::time::timeout(std::time::Duration::from_millis(100), live.recv())
+            .await
+            .expect("projection must remain live");
+        assert!(matches!(
+            projected,
+            rightkit_agent_engine_core::conduit::ConduitReceive::Event(_)
+        ));
+
+        // Projection events remain live-only and do not consume durable
+        // sequence numbers. First durable fact therefore occupies sequence 1.
+        conduit.publish(durable_event(1));
+        await_event_persistence(state, 1)
+            .await
+            .expect("durable fact should persist and publish");
+        let committed = live
+            .try_recv()
+            .expect("committed durable fact should be live");
+        let event = committed;
+        assert_eq!(event.meta().seq, 1);
+
+        let rows = store.lock().await.events_after("evt003", 0).unwrap();
+        assert_eq!(rows.iter().map(|row| row.seq).collect::<Vec<_>>(), vec![1]);
+    }
+}

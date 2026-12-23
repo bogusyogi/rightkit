@@ -151,3 +151,78 @@ fn path_equal_or_within(root: &Path, candidate: &Path) -> bool {
     let root_with_sep = format!("{root_norm}/");
     candidate_norm.starts_with(&root_with_sep)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tempdir() -> tempfile::TempDir {
+        tempfile::tempdir().expect("create tempdir")
+    }
+
+    #[test]
+    fn binds_and_resolves_existing_root() {
+        let root = tempdir();
+        let binding = ProjectBinding::bind(root.path().display().to_string());
+        assert!(binding.canonical_root().is_some());
+        assert_eq!(binding.raw_root(), root.path().display().to_string());
+    }
+
+    #[test]
+    fn binds_nonexistent_root_without_error_but_cannot_resolve_it() {
+        let binding = ProjectBinding::bind("Z:/definitely/does/not/exist/fixture-xyz");
+        assert!(binding.canonical_root().is_none());
+    }
+
+    #[test]
+    fn evaluate_reports_inside_for_the_root_itself() {
+        let root = tempdir();
+        let binding = ProjectBinding::bind(root.path().display().to_string());
+        assert_eq!(
+            binding.evaluate(root.path().display().to_string()),
+            NavigationOutcome::Inside
+        );
+    }
+
+    #[test]
+    fn evaluate_reports_inside_for_a_child_directory() {
+        let root = tempdir();
+        let child = root.path().join("nested").join("deeper");
+        std::fs::create_dir_all(&child).expect("create nested dir");
+        let binding = ProjectBinding::bind(root.path().display().to_string());
+        assert_eq!(
+            binding.evaluate(child.display().to_string()),
+            NavigationOutcome::Inside
+        );
+    }
+
+    #[test]
+    fn evaluate_reports_outside_for_a_sibling_directory() {
+        let root = tempdir();
+        let sibling = tempdir();
+        let binding = ProjectBinding::bind(root.path().display().to_string());
+        assert_eq!(
+            binding.evaluate(sibling.path().display().to_string()),
+            NavigationOutcome::Outside
+        );
+    }
+
+    #[test]
+    fn evaluate_reports_unresolvable_for_empty_or_missing_candidate() {
+        let root = tempdir();
+        let binding = ProjectBinding::bind(root.path().display().to_string());
+        assert_eq!(binding.evaluate(""), NavigationOutcome::Unresolvable);
+        assert_eq!(
+            binding.evaluate("Z:/does/not/exist/fixture-xyz"),
+            NavigationOutcome::Unresolvable
+        );
+    }
+
+    #[test]
+    fn unresolvable_and_outside_both_fail_closed_on_trust() {
+        assert!(!NavigationOutcome::Outside.is_trusted());
+        assert!(!NavigationOutcome::Unresolvable.is_trusted());
+        assert!(NavigationOutcome::Inside.is_trusted());
+    }
+
+}

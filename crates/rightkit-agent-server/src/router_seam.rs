@@ -682,3 +682,115 @@ fn runtime_task_signals_from_slices(
         task_class,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_workspace_config() -> rightkit_agent_config::HostConfig {
+        rightkit_agent_config::HostConfig::default()
+    }
+
+    /// S:F6: a root spawn (no `parent_session_id`) has no registered
+    /// `DaemonState.sessions` entry to key a `runtime_task_signals` lookup on
+    /// — its own id is inserted only after the spawn constructor returns.
+    /// The fix routes such callers through `runtime_task_signals_from_parts`
+    /// against the spawn's own already-seeded `tasks`/`transcript`/
+    /// `lineage_budget` locals instead. This proves that path yields
+    /// non-zero signals when real session context (a failed task, tool-call
+    /// history, a partially spent budget) is present — the exact case the
+    /// old always-miss state lookup silently zeroed out.
+    #[test]
+    fn root_spawn_with_session_context_yields_nonzero_signals() {
+        let now = "2026-01-01T00:00:00Z".to_string();
+        let failed_task = rightkit_agent_engine_protocol::TaskNode {
+            id: "t1".into(),
+            title: "rotate the auth secret".into(),
+            deps: Vec::new(),
+            done_when: "secret rotated".into(),
+            done_when_predicates: Vec::new(),
+            state: rightkit_agent_engine_protocol::TaskState::Failed,
+            category: "security".into(),
+            estimated_duration: String::new(),
+            assigned_role: "coder".into(),
+            escalation_path: String::new(),
+            open_questions: Vec::new(),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let transcript = vec![
+            rightkit_agent_engine_protocol::TranscriptMessage::Assistant {
+                id: "a1".into(),
+                created_at: now.clone(),
+                content: String::new(),
+                reasoning_content: None,
+                tool_calls: vec![rightkit_agent_engine_protocol::ToolCall {
+                    id: "tc1".into(),
+                    name: "edit_file".into(),
+                    arguments_json: "{}".into(),
+                }],
+                pinned: false,
+                origin: None,
+            },
+            rightkit_agent_engine_protocol::TranscriptMessage::Tool {
+                id: "t-1".into(),
+                created_at: now.clone(),
+                tool_call_id: "tc1".into(),
+                summary: "edit failed: stale anchor".into(),
+                output: None,
+                trust: None,
+                is_error: true,
+                pinned: false,
+                process_id: None,
+            },
+        ];
+        // A budget that has been partially spent, so remaining is neither
+        // zero nor the unset/default sentinel.
+        let lineage_budget = rightkit_agent_engine_core::LineageBudget::from_usd(Some(10.0), 4.0);
+
+        let signals = runtime_task_signals_from_parts(
+            std::slice::from_ref(&failed_task),
+            &transcript,
+            &lineage_budget,
+            "coder",
+        );
+
+        assert!(
+            signals.failure_streak > 0,
+            "a failed task for this role must surface a non-zero failure streak"
+        );
+        assert!(
+            signals.tool_call_density > 0,
+            "recent tool calls in the transcript must surface non-zero density"
+        );
+        assert!(
+            signals.current_context_tokens > 0,
+            "non-empty transcript must surface non-zero context tokens"
+        );
+        assert_eq!(
+            signals.budget_remaining_usd,
+            Some(6.0),
+            "a partially spent lineage budget must surface its real remaining amount"
+        );
+    }
+
+    #[test]
+    fn cache_scope_includes_task_class_so_unrelated_work_is_not_frozen() {
+        assert_ne!(cache_scope("coder", "edit"), cache_scope("coder", "verify"));
+        assert_eq!(cache_scope("coder", "edit"), "coder|edit");
+    }
+
+    #[test]
+    fn bypass_when_capability_router_flag_is_off() {
+        // Capability routing is opt-in: a default configuration bypasses it.
+        let cfg = empty_workspace_config();
+        assert!(!cfg.orchestration.routing.capability_router());
+    }
+
+    #[test]
+    fn cache_scope_unclassified_fallback_is_stable() {
+        assert_eq!(cache_scope("coder", ""), "coder|unclassified");
+        assert_eq!(cache_scope("coder", "edit"), "coder|edit");
+    }
+
+}

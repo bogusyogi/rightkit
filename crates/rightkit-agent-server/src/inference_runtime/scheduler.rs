@@ -316,3 +316,138 @@ fn decrement(map: &Mutex<BTreeMap<String, usize>>, key: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc;
+
+    async fn wait_for_queued(scheduler: &InferenceScheduler, expected: usize) {
+        while scheduler.snapshot().await.queued_agents < expected {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn acquire_lane(
+        scheduler: &InferenceScheduler,
+        lane: InferenceLane,
+        connection: &str,
+    ) -> Result<SchedulerPermit, &'static str> {
+        let job = scheduler.new_job();
+        scheduler
+            .acquire_lane_job(&job, lane, connection, None)
+            .await
+    }
+
+    #[tokio::test]
+    async fn defaults_to_four_active_streams() {
+        let snapshot = InferenceScheduler::default().snapshot().await;
+        assert_eq!(snapshot.active_limit, 4);
+    }
+
+    #[tokio::test]
+    async fn interactive_lane_keeps_one_slot_reserved_from_background_fanout() {
+        // Limit 2: one shared slot and one slot reserved for interactive work.
+        let scheduler = InferenceScheduler::new(2);
+        let first = acquire_lane(&scheduler, InferenceLane::Interactive, "direct-a")
+            .await
+            .unwrap();
+        let blocked = tokio::spawn({
+            let scheduler = scheduler.clone();
+            async move { acquire_lane(&scheduler, InferenceLane::Background, "bg").await }
+        });
+        wait_for_queued(&scheduler, 1).await;
+        let interactive = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            acquire_lane(&scheduler, InferenceLane::Interactive, "operator"),
+        )
+        .await
+        .expect("interactive reserve must remain immediately available")
+        .unwrap();
+        drop(interactive);
+        drop(first);
+        drop(blocked.await.unwrap().unwrap());
+    }
+
+    #[tokio::test]
+    async fn per_connection_limit_prevents_one_provider_from_taking_every_slot() {
+        let scheduler = InferenceScheduler::new(4);
+        let first = scheduler
+            .acquire_lane_job(&scheduler.new_job(), InferenceLane::Interactive, "provider-a", None)
+            .await
+            .unwrap();
+        let second = scheduler
+            .acquire_lane_job(&scheduler.new_job(), InferenceLane::Interactive, "provider-a", None)
+            .await
+            .unwrap();
+        let third = tokio::spawn({
+            let scheduler = scheduler.clone();
+            async move {
+                scheduler
+                    .acquire_lane_job(&scheduler.new_job(), InferenceLane::Interactive, "provider-a", None)
+                    .await
+            }
+        });
+        wait_for_queued(&scheduler, 1).await;
+        let other = scheduler
+            .acquire_lane_job(&scheduler.new_job(), InferenceLane::Interactive, "provider-b", None)
+            .await
+            .unwrap();
+        drop(first);
+        drop(third.await.unwrap().unwrap());
+        drop(second);
+        drop(other);
+    }
+
+    #[tokio::test]
+    async fn background_pool_is_capped_without_blocking_interactive_work() {
+        let scheduler = InferenceScheduler::new(4);
+        let background = acquire_lane(&scheduler, InferenceLane::Background, "background-a")
+            .await
+            .unwrap();
+        let second_background = tokio::spawn({
+            let scheduler = scheduler.clone();
+            async move {
+                acquire_lane(&scheduler, InferenceLane::Background, "background-b").await
+            }
+        });
+        wait_for_queued(&scheduler, 1).await;
+        let interactive = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            acquire_lane(&scheduler, InferenceLane::Interactive, "operator"),
+        )
+        .await
+        .expect("interactive work must retain shared admission")
+        .unwrap();
+        drop(background);
+        drop(second_background.await.unwrap().unwrap());
+        drop(interactive);
+    }
+
+    #[tokio::test]
+    async fn overflow_acquires_in_fifo_order() {
+        let scheduler = InferenceScheduler::new(1);
+        let first = scheduler.acquire("direct-a", None).await.unwrap();
+        let (order_sender, mut order_receiver) = mpsc::channel(3);
+        let mut tasks = Vec::new();
+        for number in 1..=3 {
+            let task_scheduler = scheduler.clone();
+            let sender = order_sender.clone();
+            tasks.push(tokio::spawn(async move {
+                let permit = task_scheduler.acquire("direct-a", None).await.unwrap();
+                sender.send(number).await.unwrap();
+                drop(permit);
+            }));
+            wait_for_queued(&scheduler, number).await;
+        }
+        drop(order_sender);
+        drop(first);
+        assert_eq!(order_receiver.recv().await, Some(1));
+        assert_eq!(order_receiver.recv().await, Some(2));
+        assert_eq!(order_receiver.recv().await, Some(3));
+        for task in tasks {
+            task.await.unwrap();
+        }
+    }
+
+}

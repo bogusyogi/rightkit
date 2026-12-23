@@ -226,3 +226,7 @@ mod auxiliary_discovery_tests {
         assert_eq!(in_state_root, Path::new("/home/u/.coderight/other.db.daemon.port"));
     }
 }
+
+#[cfg(test)]
+#[path = "main_runtime_server_client_presence_tests.rs"]
+mod main_runtime_server_client_presence_tests;

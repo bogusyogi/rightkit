@@ -13,7 +13,7 @@ async fn live_session_row_reports_distinct_updated_at() {
 #[tokio::test]
 async fn blueprint_only_session_does_not_qualify_for_recents() {
     let state = DaemonState::new("");
-    let live = state.create_session("blueprint-only", None, "D:\\tmp", "coderight", None);
+    let live = state.create_session("blueprint-only", None, "D:\\tmp", "demo-project", None);
     lock_recover(&live.transcript, "session.transcript").push(TranscriptMessage::Assistant {
         id: "blueprint-init-1".to_string(),
         created_at: "t".to_string(),
@@ -21,6 +21,7 @@ async fn blueprint_only_session_does_not_qualify_for_recents() {
         reasoning_content: None,
         tool_calls: vec![],
         pinned: false,
+        origin: None,
     });
 
     assert_eq!(session_row(&live)["hasHistory"], false);
@@ -143,12 +144,43 @@ async fn live_session_row_matches_fixture_contract() {
         workspace.path()
     );
     // The fixture pins a portable placeholder for the machine-specific root.
-    row["workspaceRoot"] = serde_json::json!("D:/work/.coderight/worktrees/session-fixture");
+    row["workspaceRoot"] = serde_json::json!("D:/work/session-fixture");
     row["createdAt"] = serde_json::json!("2026-06-24T01:02:03Z");
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../data/engine__bins__coderight__tests__fixtures__cli-json__session-row.v1.json"
-    ))
-    .expect("parse session row fixture");
+    let fixture = serde_json::json!({
+        "id": "session-fixture",
+        "title": "Fixture Session",
+        "model": "",
+        "inferenceSelection": null,
+        "workspaceRoot": "D:/work/session-fixture",
+        "createdAt": "2026-06-24T01:02:03Z",
+        "updatedAt": "2026-06-24T01:02:04Z",
+        "hasHistory": false,
+        "turnActive": false,
+        "status": "idle",
+        "providerId": null,
+        "role": "reviewer",
+        "parentSessionId": "parent-1",
+        "forkedFromSessionId": "parent-1",
+        "allowedTools": ["read_file"],
+        "disallowedTools": ["shell"],
+        "toolset": "review",
+        "activeSkills": ["reviewer"],
+        "executionBackend": "local",
+        "executionWorkspaceId": "workspace-1",
+        "executionNetworkProfile": "locked",
+        "mcpChannel": "cli",
+        "specId": "spec-1",
+        "workspaceTrust": "untrusted",
+        "driverKind": "native",
+        "effort": "high",
+        "thinkingBudgetTokens": 1024,
+        "disableThinking": true,
+        "safeMode": true,
+        "permissionMode": "ask",
+        "tags": [],
+        "costUsd": null,
+        "costBilled": false,
+    });
 
     assert_eq!(row, fixture);
 }
@@ -318,33 +350,33 @@ async fn bound_spec_blocks_session_done_until_completion_gate_passes() {
 
 #[test]
 fn should_auto_title_covers_bootstrap_and_default_titles() {
-    assert!(should_auto_title(""));
-    assert!(should_auto_title("  New Session  "));
-    assert!(should_auto_title("Default session"));
-    assert!(should_auto_title("default session"));
-    assert!(!should_auto_title("Fix Rust guardrails"));
+    assert!(api_session_config::should_auto_title(""));
+    assert!(api_session_config::should_auto_title("  New Session  "));
+    assert!(api_session_config::should_auto_title("Default session"));
+    assert!(api_session_config::should_auto_title("default session"));
+    assert!(!api_session_config::should_auto_title("Fix Rust guardrails"));
     assert!(should_auto_title_for_workspace(
-        "coderight",
-        "/Users/example/coderight/"
+        "demo-project",
+        "/Users/example/demo-project/"
     ));
     assert!(should_auto_title_for_workspace(
-        "RightKit",
-        r"C:\\work\\coderight"
+        "Demo-Project",
+        r"C:\\work\\demo-project"
     ));
     assert!(!should_auto_title_for_workspace(
         "Fix Rust guardrails",
-        "/Users/example/coderight"
+        "/Users/example/demo-project"
     ));
 }
 
 #[test]
 fn generated_session_title_is_sanitized() {
     assert_eq!(
-        sanitize_generated_session_title("\"Title: Fix Rust Guardrails.\"").as_deref(),
+        api_session_config::sanitize_generated_session_title("\"Title: Fix Rust Guardrails.\"").as_deref(),
         Some("Fix Rust Guardrails")
     );
-    assert_eq!(sanitize_generated_session_title("New session"), None);
-    assert_eq!(sanitize_generated_session_title("ok"), None);
+    assert_eq!(api_session_config::sanitize_generated_session_title("New session"), None);
+    assert_eq!(api_session_config::sanitize_generated_session_title("ok"), None);
 }
 
 #[test]
@@ -365,6 +397,7 @@ fn session_title_prompt_scrubs_system_reminders() {
             reasoning_content: None,
             tool_calls: Vec::new(),
             pinned: false,
+            origin: None,
         },
     ];
 
@@ -392,9 +425,12 @@ async fn session_handoff_returns_attach_payload() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["kind"], "coderight.session_handoff.v1");
+    assert_eq!(
+        v["kind"],
+        crate::host_identity::schema("session_handoff.v1")
+    );
     assert_eq!(v["session"]["id"], "s1");
-    assert_eq!(v["session"]["status"], "running");
+    assert_eq!(v["session"]["status"], "idle");
     assert_eq!(v["daemon"]["baseUrl"], "http://127.0.0.1:61234");
     assert_eq!(v["daemon"]["tokenHeader"], "Authorization");
     assert_eq!(v["daemon"]["tokenScheme"], "Bearer");

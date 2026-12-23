@@ -537,3 +537,309 @@ impl Default for LicenseGate {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+    use ed25519_dalek::{Signer, SigningKey};
+    use rightkit_credentials::handoff::{ErrorCode, Snapshot};
+    use rightkit_credentials::Secret;
+    use rightkit_license::{
+        SystemClock, CLOCK_INITIALIZED, SNAPSHOT_CLOCK, SNAPSHOT_DEVICE, SNAPSHOT_TOKEN,
+    };
+
+    const DEVICE: &str = "dev-1";
+
+    fn signing_key() -> SigningKey {
+        SigningKey::from_bytes(&[7_u8; 32])
+    }
+
+    fn pubkey() -> [u8; 32] {
+        signing_key().verifying_key().to_bytes()
+    }
+
+    fn sign_with(key: &SigningKey, payload: &str) -> String {
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let signature = key.sign(payload.as_bytes());
+        format!(
+            "{}.{}",
+            engine.encode(payload.as_bytes()),
+            engine.encode(signature.to_bytes())
+        )
+    }
+
+    fn token(app: &str, tier: &str, device: &str, exp: i64) -> String {
+        sign_with(
+            &signing_key(),
+            &format!(
+                r#"{{"v":2,"id":"lic_1","app":"{app}","tier":"{tier}","features":["Routing","schedules"],"device_id":"{device}","iat":1000,"exp":{exp}}}"#
+            ),
+        )
+    }
+
+    const FAR_FUTURE: i64 = 9_999_999_999;
+
+    /// The owner's snapshot: the token and the device it names, or "no licence".
+    fn snapshot(token: Option<&str>, device: &str) -> Snapshot {
+        let mut snapshot = Snapshot::new();
+        match token {
+            Some(token) => {
+                snapshot
+                    .insert_present(SNAPSHOT_TOKEN, Secret::from_string(token))
+                    .unwrap();
+                snapshot
+                    .insert_present(SNAPSHOT_DEVICE, Secret::from_string(device))
+                    .unwrap();
+                snapshot
+                    .insert_present(SNAPSHOT_CLOCK, Secret::from_string(CLOCK_INITIALIZED))
+                    .unwrap();
+            }
+            None => {
+                snapshot.insert_absent(SNAPSHOT_TOKEN).unwrap();
+                snapshot.insert_absent(SNAPSHOT_DEVICE).unwrap();
+                snapshot.insert_absent(SNAPSHOT_CLOCK).unwrap();
+            }
+        }
+        snapshot
+    }
+
+    fn frame(id: u64, snapshot: Snapshot) -> Vec<u8> {
+        let mut wire = Vec::new();
+        write_message(&mut wire, &Message::reply_snapshot(id, snapshot)).unwrap();
+        wire
+    }
+
+    fn gate_with(pubkey: [u8; 32], app: &str, ttl: (Duration, Duration)) -> LicenseGate {
+        let cell = EngineSnapshotCell::new();
+        let config = EngineEntitlementsConfig::from_snapshot(pubkey, app, &cell);
+        LicenseGate::with_config(cell, config, SystemClock, ttl)
+    }
+
+    fn gate_with_key(app: &str) -> LicenseGate {
+        gate_with(pubkey(), app, (Duration::ZERO, Duration::ZERO))
+    }
+
+    /// What an authenticated delivery does to the cell the gate verifies.
+    fn deliver(gate: &LicenseGate, token: Option<&str>, device: &str) {
+        gate.cell
+            .apply(snapshot(token, device))
+            .expect("snapshot accepted");
+    }
+
+    #[test]
+    fn a_verified_pro_snapshot_grants_its_features_lower_cased() {
+        let gate = gate_with_key("testapp");
+        deliver(
+            &gate,
+            Some(&token("testapp", "pro", DEVICE, FAR_FUTURE)),
+            DEVICE,
+        );
+        assert!(gate.has_feature("routing"));
+        assert!(gate.has_feature(" Schedules "));
+        assert!(!gate.has_feature("evolution"));
+    }
+
+    #[test]
+    fn a_lease_bound_to_the_device_hash_grants_too() {
+        // The owner names the device the token was issued for: the raw id for a typed key, its
+        // hash for a lease. The daemon derives neither.
+        let gate = gate_with_key("testapp");
+        let hash = "hash-of-the-device";
+        deliver(
+            &gate,
+            Some(&token("testapp", "pro", hash, FAR_FUTURE)),
+            hash,
+        );
+        assert!(gate.has_feature("schedules"));
+    }
+
+    #[test]
+    fn before_any_delivery_the_gate_is_not_pro() {
+        let gate = gate_with_key("testapp");
+        assert!(gate.features().is_empty());
+    }
+
+    #[test]
+    fn no_licence_in_the_snapshot_is_free() {
+        let gate = gate_with_key("testapp");
+        deliver(
+            &gate,
+            Some(&token("testapp", "pro", DEVICE, FAR_FUTURE)),
+            DEVICE,
+        );
+        assert!(gate.has_feature("routing"));
+        deliver(&gate, None, DEVICE);
+        assert!(gate.features().is_empty());
+    }
+
+    #[test]
+    fn a_token_for_another_device_app_tier_key_or_time_grants_nothing() {
+        let gate = gate_with_key("testapp");
+        deliver(
+            &gate,
+            Some(&token("testapp", "pro", "another-device", FAR_FUTURE)),
+            DEVICE,
+        );
+        assert!(gate.features().is_empty(), "device");
+
+        deliver(
+            &gate,
+            Some(&token("otherapp", "pro", DEVICE, FAR_FUTURE)),
+            DEVICE,
+        );
+        assert!(gate.features().is_empty(), "app");
+
+        deliver(
+            &gate,
+            Some(&token("testapp", "plus", DEVICE, FAR_FUTURE)),
+            DEVICE,
+        );
+        assert!(gate.features().is_empty(), "tier");
+
+        deliver(
+            &gate,
+            Some(&token("testapp", "pro", DEVICE, 2_000)),
+            DEVICE,
+        );
+        assert!(gate.features().is_empty(), "expired");
+
+        let other_key = gate_with([9_u8; 32], "testapp", (Duration::ZERO, Duration::ZERO));
+        deliver(
+            &other_key,
+            Some(&token("testapp", "pro", DEVICE, FAR_FUTURE)),
+            DEVICE,
+        );
+        assert!(other_key.features().is_empty(), "signed by another key");
+
+        deliver(
+            &gate,
+            Some(&token("testapp", "pro", DEVICE, FAR_FUTURE)),
+            DEVICE,
+        );
+        assert!(!gate.features().is_empty(), "control: the right key");
+    }
+
+    #[test]
+    fn a_forged_token_grants_nothing() {
+        let gate = gate_with_key("testapp");
+        deliver(&gate, Some("forged.token"), DEVICE);
+        assert!(gate.features().is_empty());
+    }
+
+    #[test]
+    fn an_owner_read_failure_or_a_snapshot_without_a_device_fails_closed() {
+        let gate = gate_with_key("testapp");
+        let good = token("testapp", "pro", DEVICE, FAR_FUTURE);
+        deliver(&gate, Some(&good), DEVICE);
+        assert!(gate.has_feature("routing"));
+
+        let mut failed = Snapshot::new();
+        failed
+            .insert_failed(SNAPSHOT_TOKEN, ErrorCode::StoreError)
+            .unwrap();
+        gate.cell.apply(failed).expect("snapshot accepted");
+        assert!(gate.features().is_empty(), "owner could not read");
+
+        deliver(&gate, Some(&good), DEVICE);
+        assert!(gate.has_feature("routing"));
+        let mut no_device = Snapshot::new();
+        no_device
+            .insert_present(SNAPSHOT_TOKEN, Secret::from_string(good))
+            .unwrap();
+        gate.cell.apply(no_device).expect("snapshot accepted");
+        assert!(gate.features().is_empty(), "no device binding");
+    }
+
+    #[test]
+    fn a_granting_verdict_is_served_for_its_ttl_but_never_across_a_delivery() {
+        let gate = gate_with(
+            pubkey(),
+            "testapp",
+            (Duration::from_secs(3600), Duration::from_secs(3600)),
+        );
+        assert!(gate.features().is_empty());
+        deliver(
+            &gate,
+            Some(&token("testapp", "pro", DEVICE, FAR_FUTURE)),
+            DEVICE,
+        );
+        assert!(
+            gate.has_feature("routing"),
+            "a delivery voids the cached refusal"
+        );
+        deliver(&gate, None, DEVICE);
+        assert!(
+            gate.features().is_empty(),
+            "a delivery voids the cached grant"
+        );
+    }
+
+    #[test]
+    fn the_locator_is_the_licence_dir_alone_and_carries_no_secret() {
+        let all = |name: &str| (name == ENV_LICENSE_DIR).then(|| "/data/license".to_string());
+        let locators = LicenseLocators::from_lookup(all).expect("complete");
+        assert_eq!(locators.license_dir, Some(PathBuf::from("/data/license")));
+
+        // The legacy handoff names are not locators and are never read.
+        let legacy_only = |name: &str| match name {
+            "RIGHTKIT_SIGNED_LICENSE_TOKEN" | "RIGHTKIT_LICENSE_DEVICE_ID" => {
+                Some("secret".to_string())
+            }
+            _ => None,
+        };
+        assert_eq!(LicenseLocators::from_lookup(legacy_only), None);
+        let blank = |_: &str| Some("  ".to_string());
+        assert_eq!(LicenseLocators::from_lookup(blank), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_delivery_is_acknowledged_with_its_id_and_a_bad_frame_changes_nothing() {
+        let gate = gate_with_key("testapp");
+        let good = token("testapp", "pro", DEVICE, FAR_FUTURE);
+        // A socket pair's peer is this process, so the real owner check runs.
+        let (stream, _peer_end) = std::os::unix::net::UnixStream::pair().unwrap();
+        let cx = rightkit_daemon::contract::new_context(
+            1,
+            rightkit_daemon::contract::Caller::local_app(
+                "owner",
+                rightkit_daemon::verify_peer_is_current_user(&stream).expect("peer identity"),
+            ),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let owner = rightkit_daemon::HostExpectation::executable(
+            std::env::current_exe().expect("test executable"),
+        );
+        let deliver = |wire: &[u8]| gate.deliver_from_owner(&cx, &owner, wire);
+        let ack = deliver(&frame(41, snapshot(Some(&good), DEVICE)))
+            .expect("delivery");
+        rightkit_credentials::handoff::expect_ack(
+            rightkit_credentials::handoff::read_message(&mut ack.as_slice(), &Limits::default())
+                .expect("ack frame"),
+            41,
+        )
+        .expect("ack for the delivery id");
+
+        assert_eq!(deliver(b"not a frame"), Err(DeliveryError::Malformed));
+        let mut trailing = frame(42, snapshot(None, DEVICE));
+        trailing.push(0);
+        assert_eq!(deliver(&trailing), Err(DeliveryError::Malformed));
+        let request = {
+            let mut wire = Vec::new();
+            write_message(
+                &mut wire,
+                &Message::request(5, rightkit_credentials::handoff::Mode::Snapshot, &["x"])
+                    .unwrap(),
+            )
+            .unwrap();
+            wire
+        };
+        assert_eq!(deliver(&request), Err(DeliveryError::Malformed));
+        assert!(
+            gate.has_feature("routing"),
+            "the held snapshot is untouched"
+        );
+    }
+}

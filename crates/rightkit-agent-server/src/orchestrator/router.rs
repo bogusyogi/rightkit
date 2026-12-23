@@ -96,3 +96,49 @@ fn builtin_role_pack_source(role: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod router_tests {
+    use super::*;
+
+    /// S:F8 acceptance shape (resolution layer): `coder.v1.toml` resolves
+    /// against the REAL live catalog (`live_role_pack_catalog()`, i.e.
+    /// `rightkit_llm::agent_providers::model_metadata::table()`), and its `primary`
+    /// field ("xiaomi/mimo-v2.5-pro") is the model that must drive the
+    /// spawn. See `daemon_state.rs::live_spawn_uses_role_packs_primary_model_for_a_builtin_role`
+    /// for the same assertion made through the live spawn path itself.
+    #[test]
+    fn coder_role_pack_resolves_against_the_real_live_catalog() {
+        let catalog = live_role_pack_catalog();
+        let resolved = resolve_builtin_role_pack_for_spawn("coder", &catalog)
+            .expect("coder pack must resolve against the real live catalog")
+            .expect("coder has a built-in role pack");
+        assert_eq!(resolved.primary.id, "xiaomi/mimo-v2.5-pro");
+        assert_eq!(resolved.pack.role, "coder");
+    }
+
+    /// S:F8: "invalid pack fails visibly before execution." An empty catalog
+    /// makes every model reference in the built-in "coder" pack unresolvable
+    /// — the resolver must return a typed error, not a silent fallback.
+    #[test]
+    fn invalid_role_pack_fails_visibly_instead_of_falling_back_silently() {
+        let empty_catalog: Vec<RolePackCatalogEntry> = vec![];
+        let error = resolve_builtin_role_pack_for_spawn("coder", &empty_catalog)
+            .expect_err("expected a resolution error against an empty catalog");
+        assert_eq!(
+            error,
+            SpawnRolePackError::UnknownModel("xiaomi/mimo-v2.5-pro".to_string())
+        );
+    }
+
+    /// A role with no built-in pack must leave the caller's legacy
+    /// model-resolution path completely untouched — `Ok(None)`, not an error.
+    #[test]
+    fn role_without_a_builtin_pack_resolves_to_none() {
+        let catalog = live_role_pack_catalog();
+        assert_eq!(
+            resolve_builtin_role_pack_for_spawn("researcher", &catalog).unwrap(),
+            None
+        );
+    }
+}

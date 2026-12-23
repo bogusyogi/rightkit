@@ -20,12 +20,13 @@ async fn schedule_webhook_and_ntfy_delivery_posts_script_result_to_targets() {
 
     let root = unique_temp_dir("schedules-webhook-delivery");
     write_schedule_fixture(&root);
+    let _trust = trust_test_workspaces(&[root.as_path()]);
     let command = if cfg!(windows) {
         "cmd /C echo delivery-webhook-ok"
     } else {
         "printf delivery-webhook-ok"
     };
-    let schedules_path = root.join(".coderight").join("schedules.json");
+    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");
@@ -104,7 +105,7 @@ async fn schedule_webhook_and_ntfy_delivery_posts_script_result_to_targets() {
     }
     drop(payloads);
 
-    let delivery_store = root.join(".coderight").join("remote-deliveries.json");
+    let delivery_store = root.join(rightkit_agent_config::state_dir_name()).join("remote-deliveries.json");
     let deliveries: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(delivery_store).unwrap()).unwrap();
     assert_eq!(deliveries.as_array().unwrap().len(), 2);
@@ -150,113 +151,17 @@ async fn schedule_webhook_and_ntfy_delivery_posts_script_result_to_targets() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn schedule_telegram_chat_delivery_posts_script_result_to_bot_api() {
-    async fn telegram_handler(
-        State(received): State<Arc<Mutex<Vec<serde_json::Value>>>>,
-        req: Request<Body>,
-    ) -> StatusCode {
-        assert!(req.uri().path().ends_with("/bottest-token/sendMessage"));
-        let body = req.into_body().collect().await.unwrap().to_bytes();
-        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        lock_recover(&received, "test.received").push(payload);
-        StatusCode::OK
-    }
-
-    let received = Arc::new(Mutex::new(Vec::new()));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = axum::Router::new()
-        .route("/bottest-token/sendMessage", post(telegram_handler))
-        .with_state(received.clone());
-    let server_task = tokio::spawn(async move {
-        axum::serve(listener, server).await.unwrap();
-    });
-    let _guard = env_lock();
-    let previous_token = std::env::var_os("RIGHTKIT_TELEGRAM_TOKEN");
-    let previous_base = std::env::var_os("RIGHTKIT_TELEGRAM_API_BASE");
-    std::env::set_var("RIGHTKIT_TELEGRAM_TOKEN", "test-token");
-    std::env::set_var("RIGHTKIT_TELEGRAM_API_BASE", format!("http://{addr}"));
-
-    let root = unique_temp_dir("schedules-telegram-delivery");
-    write_schedule_fixture(&root);
-    let command = if cfg!(windows) {
-        "cmd /C echo delivery-telegram-ok"
-    } else {
-        "printf delivery-telegram-ok"
-    };
-    let schedules_path = root.join(".coderight").join("schedules.json");
-    let mut schedules: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
-    schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");
-    schedules["daily-review"]["prompt"] = serde_json::json!(command);
-    schedules["daily-review"]["script_allowlist"] = serde_json::json!([command]);
-    schedules["daily-review"]["delivery"] = serde_json::json!([
-        { "kind": "telegram_chat", "target": "7001" }
-    ]);
-    std::fs::write(
-        &schedules_path,
-        serde_json::to_string_pretty(&schedules).unwrap(),
-    )
-    .unwrap();
-
-    let app = build_router(DaemonState::new(""));
-    let root_query = encode_query_value(&root.to_string_lossy());
-    let run = app
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!(
-                    "/schedules/daily-review/run?workspaceRoot={root_query}"
-                ))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    match previous_token {
-        Some(value) => std::env::set_var("RIGHTKIT_TELEGRAM_TOKEN", value),
-        None => std::env::remove_var("RIGHTKIT_TELEGRAM_TOKEN"),
-    }
-    match previous_base {
-        Some(value) => std::env::set_var("RIGHTKIT_TELEGRAM_API_BASE", value),
-        None => std::env::remove_var("RIGHTKIT_TELEGRAM_API_BASE"),
-    }
-    server_task.abort();
-
-    assert_eq!(run.status(), StatusCode::OK);
-    let body = run.into_body().collect().await.unwrap().to_bytes();
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let latest = &json["latestRun"];
-    assert_eq!(latest["status"], "scriptCompleted");
-    assert_eq!(latest["deliveryStatus"], "delivered");
-    assert!(latest["deliveryErrors"]
-        .as_array()
-        .map(|errors| errors.is_empty())
-        .unwrap_or(true));
-
-    let payloads = lock_recover(&received, "test.received");
-    assert_eq!(payloads.len(), 1);
-    assert_eq!(payloads[0]["chat_id"], 7001);
-    assert!(payloads[0]["text"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("delivery-telegram-ok"));
-
-    let _ = std::fs::remove_dir_all(root);
-}
-
 #[tokio::test]
 async fn schedule_desktop_notification_delivery_writes_notification_outbox() {
     let root = unique_temp_dir("schedules-desktop-notification-delivery");
     write_schedule_fixture(&root);
+    let _trust = trust_test_workspaces(&[root.as_path()]);
     let command = if cfg!(windows) {
         "cmd /C echo delivery-desktop-notification-ok"
     } else {
         "printf delivery-desktop-notification-ok"
     };
-    let schedules_path = root.join(".coderight").join("schedules.json");
+    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");

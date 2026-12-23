@@ -4,7 +4,7 @@ async fn skill_proposal_store_quarantines_benchmarks_and_gates_activation() {
     let skills_dir = root.join("skills");
     std::fs::create_dir_all(&skills_dir).unwrap();
 
-    let app = build_router(DaemonState::new("").with_skills_dir(skills_dir.clone()));
+    let app = build_router(state_with_skill_dir(skills_dir.clone()));
     let created = app
             .clone()
             .oneshot(
@@ -18,7 +18,7 @@ async fn skill_proposal_store_quarantines_benchmarks_and_gates_activation() {
                           "slug":"reviewer",
                           "title":"Reviewer skill",
                           "summary":"Review code carefully.",
-                          "content":"---\nname: reviewer\ndescription: Review code carefully.\nlifecycle: proposed\nenabled: false\nmetadata:\n  coderight:\n    category: tool\n    gate_mode: hard\n    benchmark_ids: [review-fixture]\n---\n\n# Reviewer\n\nInspect diffs before approval.",
+                          "content":"---\nname: reviewer\ndescription: Review code carefully.\nlifecycle: proposed\nenabled: false\nmetadata:\n  rightkit:\n    category: tool\n    gate_mode: hard\n    benchmark_ids: [review-fixture]\n---\n\n# Reviewer\n\nInspect diffs before approval.",
                           "sourceSessionId":"s1",
                           "sourceTaskId":"task1"
                         }"##,
@@ -202,9 +202,10 @@ async fn skill_runtime_context_injects_behavioral_skills_by_priority() {
     )
     .unwrap();
 
-    let context = crate::api_skills::skill_runtime_context(
+    let context = crate::api_skills::skill_runtime_context_with_behavioral(
         std::slice::from_ref(&skills_dir),
         &root.to_string_lossy(),
+        None,
         None,
     )
     .expect("expected skill context");
@@ -221,7 +222,7 @@ async fn skill_runtime_context_injects_behavioral_skills_by_priority() {
     assert!(context.contains("- tool-skill: Tool-invoked skill."));
     assert!(!context.contains("- first: First behavioral pack."));
 
-    let app = build_router(DaemonState::new("").with_skills_dir(skills_dir.clone()));
+    let app = build_router(state_with_skill_dir(skills_dir.clone()));
     let resp = app
         .oneshot(
             Request::builder()
@@ -309,7 +310,7 @@ fn skill_runtime_context_loads_explicitly_activated_tool_skill_body() {
 fn compose_session_system_prompt_always_injects_coding_defaults() {
     // Every session — even with no instructions/skills/role — gets the
     // always-on minimalism + brevity posture (the inbuilt ponytail+brief hook).
-    let prompt = compose_session_system_prompt(None, None, None, None, None, None, None, None)
+    let prompt = compose_session_system_prompt(SessionPromptParts::default())
         .expect("coding defaults make the prompt non-empty even when all inputs are empty");
     assert!(prompt.contains("<coding_defaults>"));
     assert!(prompt.contains("MINIMALISM"));

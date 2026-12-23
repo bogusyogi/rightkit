@@ -308,3 +308,140 @@ pub fn open_verification_url(url: &str) -> Result<(), String> {
         .map(|_| ())
         .map_err(|error| format!("could not open browser: {error}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_credentials::{Backend, Interaction, Namespace, Result, Secret};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct InMemory(Mutex<HashMap<String, Secret>>);
+
+    impl Backend for InMemory {
+        fn name(&self) -> &'static str {
+            "in-memory"
+        }
+        fn get(&self, _: &Namespace, account: &str, _: Interaction) -> Result<Option<Secret>> {
+            Ok(self.0.lock().unwrap().get(account).cloned())
+        }
+        fn exists(&self, _: &Namespace, account: &str, _: Interaction) -> Result<bool> {
+            Ok(self.0.lock().unwrap().contains_key(account))
+        }
+        fn set(&self, _: &Namespace, account: &str, secret: &Secret, _: Interaction) -> Result<()> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(account.to_string(), secret.clone());
+            Ok(())
+        }
+        fn add_if_absent(
+            &self,
+            _: &Namespace,
+            account: &str,
+            secret: &Secret,
+            _: Interaction,
+        ) -> Result<bool> {
+            let mut items = self.0.lock().unwrap();
+            if items.contains_key(account) {
+                return Ok(false);
+            }
+            items.insert(account.to_string(), secret.clone());
+            Ok(true)
+        }
+        fn delete(&self, _: &Namespace, account: &str, _: Interaction) -> Result<bool> {
+            Ok(self.0.lock().unwrap().remove(account).is_some())
+        }
+    }
+
+    fn fake_store(service: &str) -> rightkit_credentials::Store {
+        let namespace = Namespace::new(service).unwrap();
+        rightkit_credentials::Store::open(
+            rightkit_credentials::Config::new(namespace).backend(Arc::new(InMemory::default())),
+        )
+    }
+
+    fn resolve(
+        host: &rightkit_credentials::Store,
+        gh: &rightkit_credentials::Store,
+        env: &[(&str, &str)],
+        system: Option<&str>,
+    ) -> Option<String> {
+        let env_map: Vec<(String, String)> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let env_fn = move |name: &str| {
+            env_map
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
+        let system = system.map(str::to_owned);
+        let system_fn = move || system.clone();
+        resolve_from(&TokenSources {
+            host: Some(host),
+            gh: Some(gh),
+            gh_accounts: vec!["octocat".to_owned()],
+            env: &env_fn,
+            system: &system_fn,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn os_store_beats_env_and_system() {
+        let (app, gh) = (fake_store("app"), fake_store(GH_SERVICE));
+        app.set_str(ACCOUNT, "app-token").unwrap();
+        gh.set_str("octocat", "gh-token").unwrap();
+        assert_eq!(
+            resolve(&app, &gh, &[("GH_TOKEN", "env")], Some("sys")).as_deref(),
+            Some("app-token")
+        );
+    }
+
+    #[test]
+    fn gh_service_entry_is_read_when_the_host_has_none() {
+        let (app, gh) = (fake_store("app"), fake_store(GH_SERVICE));
+        gh.set_str("octocat", "gh-token").unwrap();
+        assert_eq!(
+            resolve(&app, &gh, &[("GH_TOKEN", "env")], None).as_deref(),
+            Some("gh-token")
+        );
+    }
+
+    #[test]
+    fn env_is_used_after_stores_in_gh_order() {
+        let (app, gh) = (fake_store("app"), fake_store(GH_SERVICE));
+        assert_eq!(
+            resolve(
+                &app,
+                &gh,
+                &[("GITHUB_TOKEN", "b"), ("GH_TOKEN", "a")],
+                Some("sys")
+            )
+            .as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            resolve(&app, &gh, &[("GH_TOKEN", "  "), ("GITHUB_TOKEN", "b")], None).as_deref(),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn falls_back_to_system_login_then_none() {
+        let (app, gh) = (fake_store("app"), fake_store(GH_SERVICE));
+        assert_eq!(resolve(&app, &gh, &[], Some("sys")).as_deref(), Some("sys"));
+        assert_eq!(resolve(&app, &gh, &[], None), None);
+    }
+
+    #[test]
+    fn parses_gh_login_without_reading_tokens() {
+        let yml =
+            "github.com:\n    oauth_token: SECRET\n    user: octocat\n    git_protocol: https\n";
+        assert_eq!(parse_gh_login(yml).as_deref(), Some("octocat"));
+        assert_eq!(parse_gh_login("example.com:\n    user: x\n"), None);
+    }
+}

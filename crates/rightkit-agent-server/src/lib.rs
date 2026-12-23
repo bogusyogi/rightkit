@@ -178,6 +178,8 @@ mod rehydrate;
 mod remote_ssh;
 mod rollout_store;
 mod router_seam;
+#[cfg(test)]
+mod router_seam_tests;
 mod rpc_mode;
 mod run_origin_storage;
 mod scheduler;
@@ -189,6 +191,8 @@ mod skill_loop;
 mod startup;
 mod store_write;
 mod telegram_task;
+#[cfg(test)]
+mod test_support;
 mod trajectory;
 mod tui_host;
 mod tui_image_input;

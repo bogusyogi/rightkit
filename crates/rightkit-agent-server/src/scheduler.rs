@@ -21,3 +21,6 @@ pub(crate) use lifecycle::{
 };
 pub use model::{DeliveryTarget, ScheduleEntry, ScheduleSpec, MIN_INTERVAL_SECONDS};
 pub use time::{current_epoch_minute, next_due_epoch_minute_in_time_zone, normalize_time_zone};
+
+#[cfg(test)]
+mod tests;

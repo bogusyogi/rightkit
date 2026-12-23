@@ -153,3 +153,9 @@ fn prepare_output_schema(
     };
     Ok((steered, Some(compiled)))
 }
+
+#[cfg(test)]
+mod output_schema_unit_tests {
+    use super::*;
+    include!("main_runtime_run_output_schema_tests.rs");
+}

@@ -294,3 +294,42 @@ fn ensure_unique(values: &[String], field: &'static str) -> Result<(), PacketRed
         Err(PacketReductionPlanError::DuplicateValue(field))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan() -> PacketReductionPlanV1 {
+        let representation = |id: &str, tokens| PacketReductionRepresentationV1 {
+            id: id.into(),
+            tokens,
+            parent_ref: "packet://task-1".into(),
+            protected: vec!["task".into()],
+            evidence_refs: vec!["evidence://1".into()],
+            resolver_paths: vec!["resolver://1".into()],
+            minimum_viable_tokens: 16,
+            coverage_note: "complete protected coverage".into(),
+            content: serde_json::json!({"id": id}),
+        };
+        PacketReductionPlanV1 {
+            schema_version: 1,
+            estimator_basis: EstimatorBasisV1 {
+                id: "provider_reported_context_tokens".into(),
+                version: "1".into(),
+            },
+            representations: vec![representation("full", 64), representation("floor", 16)],
+            protected: vec!["task".into()],
+            minimum_viable_tokens: 16,
+        }
+    }
+
+    #[test]
+    fn plan_requires_protected_items_in_every_representation() {
+        let mut invalid = plan();
+        invalid.representations[1].protected.clear();
+        assert!(matches!(
+            invalid.validate(),
+            Err(PacketReductionPlanError::ProtectedItemMissing { .. })
+        ));
+    }
+}

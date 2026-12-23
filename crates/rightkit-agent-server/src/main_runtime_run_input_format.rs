@@ -227,3 +227,10 @@ mod approval_response_tests {
         assert_eq!(back, event);
     }
 }
+
+#[cfg(test)]
+mod input_format_unit_tests {
+    use super::*;
+    use std::io::Cursor;
+    include!("main_runtime_run_input_format_tests.rs");
+}

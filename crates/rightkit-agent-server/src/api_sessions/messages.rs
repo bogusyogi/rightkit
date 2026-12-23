@@ -1511,3 +1511,82 @@ mod auto_create_session_id_tests {
         assert!(may_auto_create_session("s-0193a1b2"));
     }
 }
+
+#[cfg(test)]
+mod machine_contract_tests {
+    use super::*;
+
+    fn message(text: &str, nonce: &str) -> PostMessage {
+        PostMessage {
+            text: text.into(),
+            nonce: Some(nonce.into()),
+            attachments: None,
+            references: Vec::new(),
+            workspace_root: Some("/workspace".into()),
+            client_id: None,
+            upload_ids: Vec::new(),
+            sandbox_grant_prompts: None,
+        }
+    }
+
+    #[test]
+    fn digest_binds_body_but_not_idempotency_key() {
+        let first = message("hello", "key-a");
+        let retry = message("hello", "key-b");
+        let conflict = message("different", "key-a");
+        assert_eq!(
+            machine_message_digest(&first),
+            machine_message_digest(&retry)
+        );
+        assert_ne!(
+            machine_message_digest(&first),
+            machine_message_digest(&conflict)
+        );
+    }
+
+    #[test]
+    fn machine_error_has_one_stable_versioned_shape() {
+        let (status, Json(value)) = machine_error(
+            StatusCode::CONFLICT,
+            "idempotency_key_conflict",
+            "different digest",
+            "corr-1",
+            false,
+            "none",
+        );
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(value["schemaVersion"], crate::host_identity::schema("error.v1"));
+        assert_eq!(value["correlationId"], "corr-1");
+        assert_eq!(value["retryable"], false);
+        assert_eq!(value["effectState"], "none");
+        assert!(value.get("remediation").is_some());
+    }
+
+    #[test]
+    fn digest_is_stable_across_empty_attachments_and_references() {
+        let base = PostMessage {
+            text: "hello".into(),
+            nonce: Some("k".into()),
+            attachments: None,
+            references: Vec::new(),
+            workspace_root: None,
+            client_id: None,
+            upload_ids: Vec::new(),
+            sandbox_grant_prompts: None,
+        };
+        let with_empty = PostMessage {
+            text: "hello".into(),
+            nonce: Some("other".into()),
+            attachments: Some(Vec::new()),
+            references: Vec::new(),
+            workspace_root: None,
+            client_id: None,
+            upload_ids: Vec::new(),
+            sandbox_grant_prompts: None,
+        };
+        assert_eq!(
+            machine_message_digest(&base),
+            machine_message_digest(&with_empty)
+        );
+    }
+}

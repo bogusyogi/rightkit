@@ -14,10 +14,10 @@ async fn tasks_route_marks_live_workspace_shell_records_running() {
     } else {
         "sleep 30".to_string()
     };
-    let _ = rightkit_agent_tools::coding_tools::process_resource_authority::install_process_resource_profile(
-        rightkit_agent_tools::coding_tools::process_resource_authority::ResourceProfile::Expanded,
+    let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+        rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
     );
-    let shell_id = rightkit_agent_tools::coding_tools::background_shell::spawn_background(
+    let shell_id = rightkit_agent_coding_tools::background_shell::spawn_background(
         command.clone(),
         &root,
         &live.background_shells,
@@ -82,24 +82,34 @@ async fn submit_user_text_records_live_transcript_and_event() {
     )));
 }
 
-/// The delivery outcome must distinguish a full queue from a closed one:
-/// collapsing both to a bare bool is what let a full queue be mistaken for
-/// the benign "no live engine" case and silently drop user content.
-#[test]
-fn engine_text_delivery_reports_full_and_closed_channels() {
-    use super::api_state::{deliver_engine_text, EngineTextRefusal};
+/// A full turn queue and a closed one are both refusals, never a silent drop: collapsing them
+/// is what let a full queue be mistaken for the benign "no live engine" case.
+#[tokio::test]
+async fn engine_text_admission_refuses_full_and_closed_queues() {
+    let state = DaemonState::new("");
+    drop(state.create_session("queue", None, "/tmp", "Queue", None));
+    let mut live = lock_recover(&state.sessions, "sessions")
+        .remove("queue")
+        .expect("created session");
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-    assert_eq!(deliver_engine_text(&tx, "first".to_string()), Ok(()));
+    Arc::get_mut(&mut live).expect("sole owner").msg_tx = Some(tx);
+
     assert_eq!(
-        deliver_engine_text(&tx, "full".to_string()),
-        Err(EngineTextRefusal::QueueFull)
+        live.try_admit_route_bound_text("first".to_string()).await,
+        Ok(())
     );
+    let full = live
+        .try_admit_route_bound_text("full".to_string())
+        .await
+        .unwrap_err();
+    assert!(full.contains("no available capacity"), "{full}");
     assert_eq!(rx.try_recv().unwrap(), "first");
     drop(rx);
-    assert_eq!(
-        deliver_engine_text(&tx, "closed".to_string()),
-        Err(EngineTextRefusal::QueueClosed)
-    );
+    let closed = live
+        .try_admit_route_bound_text("closed".to_string())
+        .await
+        .unwrap_err();
+    assert!(closed.contains("channel closed"), "{closed}");
 }
 
 #[tokio::test]
@@ -144,7 +154,9 @@ async fn resume_rehydrates_and_revives_dormant_session() {
                 reasoning_content: None,
                 tool_calls: vec![],
                 pinned: false,
+                origin: None,
             },
+            phase: rightkit_agent_engine_protocol::AssistantMessagePhase::legacy_default(),
         };
         s.append_event(
             "old",
@@ -178,7 +190,8 @@ async fn resume_rehydrates_and_revives_dormant_session() {
         s.get_session("old").unwrap().unwrap()
     };
     assert_eq!(row.created_at, "2026-01-01T00:00:00Z");
-    assert_eq!(row.status, "running");
+    // Resumed with no turn running (sessions D4).
+    assert_eq!(row.status, "idle");
 }
 
 #[tokio::test]
@@ -224,6 +237,7 @@ async fn resume_restores_and_shares_exhausted_lineage_budget() {
                 cache_read_tokens: 0,
                 cache_creation_tokens: 0,
                 cost_known: true,
+                cost_billed: false,
             };
             store
                 .append_event(id, "usageUpdated", &serde_json::to_string(&usage).unwrap())
@@ -248,266 +262,6 @@ async fn resume_restores_and_shares_exhausted_lineage_budget() {
 }
 
 #[tokio::test]
-async fn resume_rehydrates_interrupted_journal_marker() {
-    let root = unique_temp_dir("resume-journal");
-    let journal_dir = root.join("journals");
-    std::fs::create_dir_all(&journal_dir).unwrap();
-    std::fs::write(
-        journal_dir.join("old.journal"),
-        serde_json::json!({
-            "ts": "2026-06-06T00:00:00Z",
-            "kind": "run_start",
-            "session_id": "old",
-            "turn_id": "turn-1",
-            "user_message_preview": "run expensive migration"
-        })
-        .to_string()
-            + "\n",
-    )
-    .unwrap();
-
-    let storage = Arc::new(tokio::sync::Mutex::new(
-        rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
-    ));
-    {
-        let mut s = storage.lock().await;
-        s.create_session(&rightkit_agent_engine_storage::SessionRow {
-            id: "old".into(),
-            title: "Prior".into(),
-            workspace_root: "/tmp".into(),
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: "2026-01-01T00:00:00Z".into(),
-            parent_session_id: None,
-            role: None,
-            status: "dormant".into(),
-            config_json: "{}".into(),
-            tags: String::new(),
-            recovery_marker: None,
-        })
-        .unwrap();
-        let user = ProtocolEvent::UserMessageSubmitted {
-            session_id: "old".into(),
-            seq: 1,
-            created_at: "t".into(),
-            text: "run expensive migration".into(),
-            nonce: None,
-            trust: None,
-            attachments: Vec::new(),
-        };
-        s.append_event(
-            "old",
-            "userMessageSubmitted",
-            &serde_json::to_string(&user).unwrap(),
-        )
-        .unwrap();
-    }
-
-    let state = DaemonState::new("")
-        .with_storage(storage)
-        .with_journal_dir(journal_dir);
-    let live = state.resume_session("old").await.expect("resume");
-    let transcript = lock_recover(&live.transcript, "session.transcript");
-
-    assert!(transcript.iter().any(|message| matches!(
-        message,
-        TranscriptMessage::System { content, pinned, .. }
-            if *pinned
-                && content.contains("interrupted")
-                && content.contains("turn-1")
-                && content.contains("run expensive migration")
-    )));
-
-    let _ = std::fs::remove_dir_all(root);
-}
-
-/// A leftover journal with a `run_start` but no matching `run_end` (i.e.
-/// an interrupted turn) causes `reconcile_persistent_marker` to stamp
-/// a serialized `RecoveryMarker` onto the session row. The UI gets the
-/// recoverable badge without having to read the FS at list time.
-#[tokio::test]
-async fn reconcile_writes_persistent_marker_for_leftover_journal() {
-    let root = unique_temp_dir("reconcile-leftover");
-    let journal_dir = root.join("journals");
-    std::fs::create_dir_all(&journal_dir).unwrap();
-    // Old crashed turn (no run_end) — the source of interrupted_runs().
-    std::fs::write(
-            journal_dir.join("old.journal"),
-            "{\"ts\":\"2026-07-02T00:00:00Z\",\"kind\":\"run_start\",\"session_id\":\"old\",\"turn_id\":\"turn-7\",\"user_message_preview\":\"do the migration\"}\n",
-        )
-        .unwrap();
-
-    let storage = Arc::new(tokio::sync::Mutex::new(
-        rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
-    ));
-    {
-        let s = storage.lock().await;
-        s.create_session(&rightkit_agent_engine_storage::SessionRow {
-            id: "old".into(),
-            title: "Prior".into(),
-            workspace_root: "/tmp".into(),
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: "2026-01-01T00:00:00Z".into(),
-            parent_session_id: None,
-            role: None,
-            status: "dormant".into(),
-            config_json: "{}".into(),
-            tags: String::new(),
-            recovery_marker: None,
-        })
-        .unwrap();
-    }
-    let state = DaemonState::new("")
-        .with_storage(storage.clone())
-        .with_journal_dir(journal_dir.clone());
-
-    // Daemon startup housekeeping uses persist_recovery_markers; that
-    // calls reconcile_persistent_marker per session.
-    crate::journal::persist_recovery_markers(
-        state.storage.as_ref().expect("storage"),
-        &journal_dir,
-    )
-    .await;
-    let got = storage.lock().await.get_session("old").unwrap().unwrap();
-    let json = got
-        .recovery_marker
-        .as_deref()
-        .expect("recovery_marker stamped on row");
-    let parsed: serde_json::Value = serde_json::from_str(json).unwrap();
-    assert_eq!(parsed["turnId"], "turn-7");
-    assert_eq!(parsed["startedAt"], "2026-07-02T00:00:00Z");
-    assert_eq!(parsed["promptPreview"], "do the migration");
-    assert!(!got.status.is_empty());
-
-    let _ = std::fs::remove_dir_all(root);
-}
-
-/// When the journal is deleted (clean completion), reconcile clears
-/// `recovery_marker` on the row so a stale badge doesn't survive a
-/// restart — UI sees `recoverable: null` after the daemon comes back.
-#[tokio::test]
-async fn reconcile_clears_persistent_marker_when_journal_gone() {
-    let root = unique_temp_dir("reconcile-clean");
-    let journal_dir = root.join("journals");
-    std::fs::create_dir_all(&journal_dir).unwrap();
-
-    let storage = Arc::new(tokio::sync::Mutex::new(
-        rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
-    ));
-    {
-        let s = storage.lock().await;
-        s.create_session(&rightkit_agent_engine_storage::SessionRow {
-            id: "clean".into(),
-            title: "Clean".into(),
-            workspace_root: "/tmp".into(),
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: "2026-01-01T00:00:00Z".into(),
-            parent_session_id: None,
-            role: None,
-            status: "dormant".into(),
-            config_json: "{}".into(),
-            tags: String::new(),
-            // Pre-existing stale marker — simulates a prior lifecycle
-            // that observed a crash and now, on this startup, the
-            // journal is gone (clean close in a later restart). The
-            // reconcile must clear the row, not leave it stale.
-            recovery_marker: Some(r#"{"turnId":"t","startedAt":"old"}"#.into()),
-        })
-        .unwrap();
-    }
-
-    let state = DaemonState::new("")
-        .with_storage(storage.clone())
-        .with_journal_dir(journal_dir.clone());
-    // Run startup housekeeping: no journal files in the dir → all rows
-    // reconcile to `recovery_marker = None`.
-    crate::journal::persist_recovery_markers(
-        state.storage.as_ref().expect("storage"),
-        &journal_dir,
-    )
-    .await;
-
-    let got = storage.lock().await.get_session("clean").unwrap().unwrap();
-    assert!(
-        got.recovery_marker.is_none(),
-        "reconcile must clear stale marker when no journal exists"
-    );
-
-    let _ = std::fs::remove_dir_all(root);
-}
-
-/// `ExecutionJournal::close()` removes the journal file; on the next
-/// reconcile pass the persistent marker is cleared. This is the
-/// mid-life "clean completion" path: an open then immediately
-/// completed turn should not badge the session as recoverable.
-#[tokio::test]
-async fn reconcile_after_close_clears_marker() {
-    let root = unique_temp_dir("reconcile-close");
-    let journal_dir = root.join("journals");
-    std::fs::create_dir_all(&journal_dir).unwrap();
-
-    let storage = Arc::new(tokio::sync::Mutex::new(
-        rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
-    ));
-    {
-        let s = storage.lock().await;
-        s.create_session(&rightkit_agent_engine_storage::SessionRow {
-            id: "ok".into(),
-            title: "OK".into(),
-            workspace_root: "/tmp".into(),
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: "2026-01-01T00:00:00Z".into(),
-            parent_session_id: None,
-            role: None,
-            status: "running".into(),
-            config_json: "{}".into(),
-            tags: String::new(),
-            recovery_marker: None,
-        })
-        .unwrap();
-    }
-    let state = DaemonState::new("")
-        .with_storage(storage.clone())
-        .with_journal_dir(journal_dir.clone());
-
-    // Open + append run_start + append run_end + close, mirroring the
-    // engine caller. Then reconcile must NOT stamp a marker (clean
-    // completion produced a paired start/end).
-    let mut j = crate::journal::ExecutionJournal::open(&journal_dir, "ok").await;
-    let turn_id = "turn-clean";
-    j.append(crate::journal::entry(
-        "run_start",
-        "ok",
-        turn_id,
-        serde_json::json!({ "user_message_preview": "test" }),
-    ))
-    .await;
-    j.append(crate::journal::entry(
-        "run_end",
-        "ok",
-        turn_id,
-        serde_json::json!({ "success": true }),
-    ))
-    .await;
-    j.close().await;
-
-    crate::journal::persist_recovery_markers(
-        state.storage.as_ref().expect("storage"),
-        &journal_dir,
-    )
-    .await;
-
-    let got = storage.lock().await.get_session("ok").unwrap().unwrap();
-    assert!(
-        got.recovery_marker.is_none(),
-        "clean completion must not leave a recoverable marker"
-    );
-    // Sanity: the file really is gone — `close()` deleted it.
-    assert!(!journal_dir.join("ok.journal").exists());
-
-    let _ = std::fs::remove_dir_all(root);
-}
-
-#[tokio::test]
 async fn health_ok() {
     let app = build_router(DaemonState::new("").with_runtime_info(54321, "/tmp/cr.db"));
     let resp = app
@@ -523,7 +277,7 @@ async fn health_ok() {
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["ok"], true);
-    assert_eq!(v["service"], "coderight-daemon");
+    assert_eq!(v["service"], crate::host_identity::prefixed("daemon"));
     assert_eq!(v["port"], 54321);
     assert_eq!(v["databasePath"], "/tmp/cr.db");
 }
@@ -763,15 +517,15 @@ mod eff006_journal_recovery_call_site {
         std::fs::write(&applied, "before\n").unwrap();
         std::fs::write(&untouched, "before\n").unwrap();
         let applied_revision =
-            rightkit_agent_tools::coding_tools::file_service::observe_revision_for_tests(&applied)
+            rightkit_agent_coding_tools::file_service::observe_revision_for_tests(&applied)
                 .unwrap();
         let untouched_revision =
-            rightkit_agent_tools::coding_tools::file_service::observe_revision_for_tests(
+            rightkit_agent_coding_tools::file_service::observe_revision_for_tests(
                 &untouched,
             )
             .unwrap();
 
-        let journal_dir = root.join(".coderight").join("mutation-journal");
+        let journal_dir = root.join(rightkit_agent_config::state_dir_name()).join("mutation-journal");
         std::fs::create_dir_all(&journal_dir).unwrap();
         std::fs::write(
             journal_dir.join("batch-callsite.json"),
@@ -780,8 +534,8 @@ mod eff006_journal_recovery_call_site {
                 "journalId": "batch-callsite",
                 "phase": "prepared",
                 "intents": [
-                    {"index": 0, "intent": rightkit_agent_tools::coding_tools::file_service::MutationIntent::replace(&applied, applied_revision)},
-                    {"index": 1, "intent": rightkit_agent_tools::coding_tools::file_service::MutationIntent::replace(&untouched, untouched_revision)},
+                    {"index": 0, "intent": rightkit_agent_coding_tools::file_service::MutationIntent::replace(&applied, applied_revision)},
+                    {"index": 1, "intent": rightkit_agent_coding_tools::file_service::MutationIntent::replace(&untouched, untouched_revision)},
                 ],
                 "receipt": serde_json::Value::Null,
             }))

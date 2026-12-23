@@ -134,3 +134,223 @@ include!("doctor_dimensions.rs");
 include!("doctor_runtime.rs");
 // Holds the `hooks_probe_tests` test module, so it must stay the last include.
 include!("doctor_dimension_probes.rs");
+
+#[cfg(test)]
+#[path = "doctor_dimensions_tests.rs"]
+mod doctor_dimensions_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all_pass_facts() -> Facts {
+        Facts {
+            provider: ProviderReadiness::OpenRouterFallback { key: true },
+            state_dir_writable: true,
+            evolution_db_ok: true,
+            can_bind_local: true,
+            workspace_writable: true,
+            git_available: true,
+            skills_dir_present: true,
+            mcp_server_count: Some(1),
+            sandbox_tier_env: None,
+            sandbox_tier_source: None,
+            sandbox_unavailable_reason: None,
+            sandbox_backend: Some("Landlock/seccomp"),
+            abac_policies: Vec::new(),
+            ignored_config_layers: Vec::new(),
+            unknown_config_keys: Vec::new(),
+            provider_reach: None,
+        }
+    }
+
+    #[test]
+    fn all_pass_is_ready_exit_0() {
+        let r = evaluate(&all_pass_facts());
+        assert_eq!(r.verdict, Status::Pass);
+        assert_eq!(r.exit_code(), 0);
+        assert!(r.render_text("RightKit").contains("READY"));
+    }
+
+    #[test]
+    fn missing_key_blocks_with_fix() {
+        let f = Facts {
+            provider: ProviderReadiness::OpenRouterFallback { key: false },
+            ..all_pass_facts()
+        };
+        let r = evaluate(&f);
+        assert_eq!(r.verdict, Status::Block);
+        assert_eq!(r.exit_code(), 2);
+        let key = r.checks.iter().find(|c| c.id == "provider_key").unwrap();
+        assert_eq!(key.status, Status::Block);
+        assert!(key.fix.contains("OPENROUTER_API_KEY"));
+        assert!(key.fix.contains("OS keychain"));
+        assert!(!key.fix.contains("PLAINTEXT"));
+        assert!(!key.fix.contains("/openrouter.key"));
+        assert!(!key.fix.contains("GROQ_API_KEY"));
+    }
+
+    fn provider_check(id: &str, auth: RouteAuth) -> Check {
+        let f = Facts {
+            provider: ProviderReadiness::Route {
+                id: id.to_string(),
+                auth,
+            },
+            ..all_pass_facts()
+        };
+        evaluate(&f)
+            .checks
+            .into_iter()
+            .find(|c| c.id == "provider_key")
+            .unwrap()
+    }
+
+    #[test]
+    fn key_free_route_passes_without_openrouter() {
+        for auth in [
+            RouteAuth::NotRequired,
+            RouteAuth::Key,
+            RouteAuth::ChatGptSignIn,
+        ] {
+            let c = provider_check("local", auth);
+            assert_eq!(c.status, Status::Pass, "{auth:?}");
+            assert!(c.detail.contains("local route"), "{}", c.detail);
+            assert!(!c.detail.contains("OpenRouter"), "{}", c.detail);
+        }
+    }
+
+    #[test]
+    fn route_missing_required_key_blocks_naming_route() {
+        let c = provider_check("nvidia", RouteAuth::MissingKey);
+        assert_eq!(c.status, Status::Block);
+        assert!(c.detail.contains("nvidia route"), "{}", c.detail);
+        assert!(
+            c.fix.contains("provider-routes.nvidia.api-key-env"),
+            "{}",
+            c.fix
+        );
+        assert!(
+            c.fix.contains(&crate::host_identity::command("onboard")),
+            "{}",
+            c.fix
+        );
+        assert!(!c.fix.contains("OPENROUTER_API_KEY"), "{}", c.fix);
+    }
+
+    #[test]
+    fn route_without_base_url_blocks() {
+        let c = provider_check("nvidia", RouteAuth::MissingBaseUrl);
+        assert_eq!(c.status, Status::Block);
+        assert!(
+            c.fix.contains("provider-routes.nvidia.base-url"),
+            "{}",
+            c.fix
+        );
+    }
+
+    #[test]
+    fn default_route_auth_follows_engine_route_resolution() {
+        let mut cfg = rightkit_agent_config::HostConfig::default();
+        cfg.model.default_model = "qwen2.5-coder:7b".to_string();
+        let route = rightkit_agent_config::ProviderRouteConfig {
+            display_name: "Local".to_string(),
+            base_url: "http://127.0.0.1:11434/v1".to_string(),
+            model: "qwen2.5-coder:7b".to_string(),
+            api_key_required: false,
+            api_key_env: None,
+            approved_private: false,
+            ..Default::default()
+        };
+        cfg.provider_routes
+            .insert("doctor-test-local".to_string(), route.clone());
+        assert_eq!(
+            crate::main_runtime::default_route_auth(&cfg),
+            Some(("doctor-test-local".to_string(), RouteAuth::NotRequired))
+        );
+
+        cfg.provider_routes.insert(
+            "doctor-test-local".to_string(),
+            rightkit_agent_config::ProviderRouteConfig {
+                base_url: String::new(),
+                ..route
+            },
+        );
+        assert_eq!(
+            crate::main_runtime::default_route_auth(&cfg),
+            Some(("doctor-test-local".to_string(), RouteAuth::MissingBaseUrl))
+        );
+
+        cfg.model.default_model = "unrouted-model".to_string();
+        assert_eq!(crate::main_runtime::default_route_auth(&cfg), None);
+    }
+
+    #[test]
+    fn db_problem_only_warns() {
+        let f = Facts {
+            evolution_db_ok: false,
+            ..all_pass_facts()
+        };
+        let r = evaluate(&f);
+        assert_eq!(r.verdict, Status::Warn);
+        assert_eq!(r.exit_code(), 1);
+    }
+
+    #[test]
+    fn json_is_valid_and_carries_verdict() {
+        let r = evaluate(&all_pass_facts());
+        let json = serde_json::to_string_pretty(&r).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["verdict"], "pass");
+        assert!(v["checks"].as_array().unwrap().len() >= 4);
+    }
+
+    #[test]
+    fn cli_json_adds_schema_version_without_changing_report_json() {
+        let r = evaluate(&all_pass_facts());
+        let report_json: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string_pretty(&r).unwrap()).unwrap();
+        assert!(report_json.get("schema_version").is_none());
+
+        let cli_value: serde_json::Value =
+            serde_json::from_str(&super::cli_json(&r, false)).unwrap();
+        assert_eq!(cli_value["schema_version"], crate::host_identity::schema("cli.doctor.v1"));
+        assert_eq!(cli_value["verdict"], "pass");
+    }
+
+    #[test]
+    fn no_git_warns() {
+        let f = Facts {
+            git_available: false,
+            ..all_pass_facts()
+        };
+        let r = evaluate(&f);
+        assert_eq!(r.verdict, Status::Warn);
+        let c = r.checks.iter().find(|c| c.id == "git").unwrap();
+        assert_eq!(c.status, Status::Warn);
+    }
+
+    #[test]
+    fn diagnostics_report_core_sandbox_posture() {
+        let r = evaluate(&all_pass_facts());
+        let c = r.checks.iter().find(|c| c.id == "core_sandbox").unwrap();
+        assert_eq!(c.label, "Core tool sandbox");
+        assert!(c.detail.contains("Landlock/seccomp"));
+    }
+
+    #[test]
+    fn no_mcp_config_warns() {
+        let f = Facts {
+            mcp_server_count: None,
+            ..all_pass_facts()
+        };
+        assert_eq!(
+            evaluate(&f)
+                .checks
+                .iter()
+                .find(|c| c.id == "mcp_config")
+                .unwrap()
+                .status,
+            Status::Warn
+        );
+    }
+}

@@ -2,7 +2,7 @@
 async fn skills_install_rejects_path_traversal_slug() {
     let root = unique_temp_dir("skills-install-traversal");
     let skills_dir = root.join("skills");
-    let app = build_router(DaemonState::new("").with_skills_dir(skills_dir.clone()));
+    let app = build_router(state_with_skill_dir(skills_dir.clone()));
 
     let resp = app
         .oneshot(
@@ -36,9 +36,10 @@ fn skill_runtime_context_lists_enabled_skills_without_eager_body_load() {
         )
         .unwrap();
 
-    let context = crate::api_skills::skill_runtime_context(
+    let context = crate::api_skills::skill_runtime_context_with_behavioral(
         std::slice::from_ref(&skills_dir),
         &root.to_string_lossy(),
+        None,
         None,
     )
     .expect("expected skill context");
@@ -69,9 +70,10 @@ async fn skill_runtime_context_omits_model_invocation_disabled_skills() {
     )
     .unwrap();
 
-    let context = crate::api_skills::skill_runtime_context(
+    let context = crate::api_skills::skill_runtime_context_with_behavioral(
         std::slice::from_ref(&skills_dir),
         &root.to_string_lossy(),
+        None,
         None,
     )
     .expect("expected skill context");
@@ -79,7 +81,7 @@ async fn skill_runtime_context_omits_model_invocation_disabled_skills() {
     assert!(context.contains("reviewer"));
     assert!(!context.contains("deploy"));
 
-    let app = build_router(DaemonState::new("").with_skills_dir(skills_dir.clone()));
+    let app = build_router(state_with_skill_dir(skills_dir.clone()));
     let resp = app
         .oneshot(
             Request::builder()
@@ -119,9 +121,10 @@ fn skill_runtime_context_autoloads_session_start_skill_body() {
         )
         .unwrap();
 
-    let context = crate::api_skills::skill_runtime_context(
+    let context = crate::api_skills::skill_runtime_context_with_behavioral(
         std::slice::from_ref(&skills_dir),
         &root.to_string_lossy(),
+        None,
         None,
     )
     .expect("expected skill context");
@@ -141,7 +144,10 @@ async fn quarantined_skill_stays_visible_but_never_autoloads_or_leaks_env_metada
     std::fs::create_dir_all(&skills_dir).unwrap();
     std::fs::write(
             skills_dir.join("quarantined.md"),
-            "---\nname: quarantined\ndescription: Proposed skill under review.\nlifecycle: quarantined\nrequired_environment_variables: [SECRET_SKILL_TOKEN]\nmetadata:\n  coderight:\n    category: behavioral\n    gate_mode: mixed\n    benchmark_ids: [behavior-fixture]\n---\n\n# Quarantined\n\nDo not expose until approved.",
+            format!(
+                "---\nname: quarantined\ndescription: Proposed skill under review.\nlifecycle: quarantined\nrequired_environment_variables: [SECRET_SKILL_TOKEN]\nmetadata:\n  {slug}:\n    category: behavioral\n    gate_mode: mixed\n    benchmark_ids: [behavior-fixture]\n---\n\n# Quarantined\n\nDo not expose until approved.",
+                slug = rightkit_agent_config::host_slug()
+            ),
         )
         .unwrap();
     std::fs::write(
@@ -150,9 +156,10 @@ async fn quarantined_skill_stays_visible_but_never_autoloads_or_leaks_env_metada
         )
         .unwrap();
 
-    let context = crate::api_skills::skill_runtime_context(
+    let context = crate::api_skills::skill_runtime_context_with_behavioral(
         std::slice::from_ref(&skills_dir),
         &root.to_string_lossy(),
+        None,
         None,
     )
     .expect("expected active skill context");
@@ -162,7 +169,7 @@ async fn quarantined_skill_stays_visible_but_never_autoloads_or_leaks_env_metada
     assert!(!context.contains("Do not expose until approved."));
     assert!(!context.contains("SECRET_SKILL_TOKEN"));
 
-    let app = build_router(DaemonState::new("").with_skills_dir(skills_dir.clone()));
+    let app = build_router(state_with_skill_dir(skills_dir.clone()));
     let resp = app
         .oneshot(
             Request::builder()
@@ -188,7 +195,7 @@ async fn quarantined_skill_stays_visible_but_never_autoloads_or_leaks_env_metada
         serde_json::json!(["SECRET_SKILL_TOKEN"])
     );
     assert_eq!(
-        quarantined["metadata"]["coderight"]["benchmarkIds"],
+        quarantined["metadata"][rightkit_agent_config::host_slug()]["benchmarkIds"],
         serde_json::json!(["behavior-fixture"])
     );
 
@@ -206,7 +213,7 @@ async fn skill_activation_requires_benchmark_or_operator_override_and_writes_aud
         )
         .unwrap();
 
-    let app = build_router(DaemonState::new("").with_skills_dir(skills_dir.clone()));
+    let app = build_router(state_with_skill_dir(skills_dir.clone()));
     let blocked = app
         .clone()
         .oneshot(
@@ -241,7 +248,10 @@ async fn skill_activation_requires_benchmark_or_operator_override_and_writes_aud
     assert_eq!(v["skill"]["enabled"], true);
     assert_eq!(v["skill"]["active"], true);
 
-    let audit_path = skills_dir.join(".coderight-skill-audit-log.json");
+    let audit_path = skills_dir.join(format!(
+        "{}-skill-audit-log.json",
+        rightkit_agent_config::state_dir_name()
+    ));
     let audit: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(audit_path).unwrap()).unwrap();
     assert_eq!(audit[0]["slug"], "candidate");

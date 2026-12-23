@@ -667,3 +667,216 @@ mod hook_bus_revocation_tests {
         assert_eq!(bus.specs_for("PreToolUse").unwrap().len(), 1);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{extract::State, routing::post};
+    use rightkit_hooks::agent_hooks::HookSpec;
+    use rightkit_mcp::agent_mcp::{
+        McpError, McpManager, McpResourceContent, McpResourceDef, McpToolDef, McpToolResult,
+        McpTransport,
+    };
+    use serde_json::Value;
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    fn configured(event: &str, kind: HookKind, target: &str) -> IdentifiedHook {
+        let mut spec = HookSpec::new(target);
+        spec.kind = kind;
+        IdentifiedHook {
+            id: format!("{event}#0"),
+            event: event.to_string(),
+            origin: "config",
+            spec,
+        }
+    }
+
+    fn bus_with(hooks: Value) -> HookBus {
+        let bus = HookBus::new(1);
+        bus.set_configured_hooks(ConfiguredHooks::new(None, Some(hooks)));
+        bus
+    }
+
+    #[tokio::test]
+    async fn http_hook_receives_pre_tool_use_payload() {
+        let (tx, mut rx) = mpsc::channel::<Value>(1);
+        let app = Router::new()
+            .route(
+                "/hook",
+                post(
+                    |State(tx): State<mpsc::Sender<Value>>, Json(body): Json<Value>| async move {
+                        let _ = tx.send(body).await;
+                    },
+                ),
+            )
+            .with_state(tx);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let bus = HookBus::new(16);
+        spawn_hook_runner_with_config(
+            &bus,
+            HookRunnerConfig {
+                hooks: vec![configured("PreToolUse", HookKind::Url, &url)],
+                ..Default::default()
+            },
+        );
+
+        bus.publish(HookEvent::PreToolUse {
+            session_id: "session-1".into(),
+            tool: "read_file".into(),
+        });
+
+        let body = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(body["event"], "PreToolUse");
+        assert_eq!(body["sessionId"], "session-1");
+        assert_eq!(body["tool"], "read_file");
+        assert_eq!(body["isError"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn http_hook_receives_subagent_stop_payload() {
+        let (tx, mut rx) = mpsc::channel::<Value>(1);
+        let app = Router::new()
+            .route(
+                "/hook",
+                post(
+                    |State(tx): State<mpsc::Sender<Value>>, Json(body): Json<Value>| async move {
+                        let _ = tx.send(body).await;
+                    },
+                ),
+            )
+            .with_state(tx);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let bus = HookBus::new(16);
+        spawn_hook_runner_with_config(
+            &bus,
+            HookRunnerConfig {
+                hooks: vec![configured("SubagentStop", HookKind::Url, &url)],
+                ..Default::default()
+            },
+        );
+
+        bus.publish(HookEvent::SubagentStop {
+            session_id: "child-1".into(),
+            role: "coder".into(),
+            success: false,
+        });
+
+        let body = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(body["event"], "SubagentStop");
+        assert_eq!(body["sessionId"], "child-1");
+        assert_eq!(body["role"], "coder");
+        assert_eq!(body["success"], false);
+        assert_eq!(body["tool"], Value::Null);
+    }
+
+    struct RecordingMcpTransport {
+        tx: mpsc::Sender<Value>,
+    }
+
+    #[async_trait::async_trait]
+    impl McpTransport for RecordingMcpTransport {
+        async fn list_tools(&self) -> Result<Vec<McpToolDef>, McpError> {
+            Ok(vec![McpToolDef {
+                name: "record".into(),
+                description: "record hook payload".into(),
+                annotations: rightkit_mcp::agent_mcp::McpToolAnnotations::default(),
+                input_schema: serde_json::json!({"type": "object"}),
+            }])
+        }
+
+        async fn call_tool(
+            &self,
+            _name: &str,
+            args: Value,
+            _session_id: Option<&str>,
+        ) -> Result<McpToolResult, McpError> {
+            let _ = self.tx.send(args).await;
+            Ok(McpToolResult {
+                content: "ok".into(),
+                is_error: false,
+            })
+        }
+
+        async fn list_resources(&self) -> Result<Vec<McpResourceDef>, McpError> {
+            Ok(vec![])
+        }
+
+        async fn read_resource(&self, _uri: &str) -> Result<McpResourceContent, McpError> {
+            Err(McpError::ResourceNotFound("unused".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_hook_receives_pre_tool_use_payload() {
+        let (tx, mut rx) = mpsc::channel::<Value>(1);
+        let mut manager = McpManager::new();
+        manager.register("hooks", Arc::new(RecordingMcpTransport { tx }));
+
+        let bus = HookBus::new(16);
+        spawn_hook_runner_with_config(
+            &bus,
+            HookRunnerConfig {
+                hooks: vec![configured("PreToolUse", HookKind::Mcp, "mcp__hooks__record")],
+                mcp: Some(Arc::new(manager)),
+                ..Default::default()
+            },
+        );
+
+        bus.publish(HookEvent::PreToolUse {
+            session_id: "session-1".into(),
+            tool: "read_file".into(),
+        });
+
+        let body = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(body["event"], "PreToolUse");
+        assert_eq!(body["sessionId"], "session-1");
+        assert_eq!(body["tool"], "read_file");
+        assert_eq!(body["isError"], Value::Null);
+    }
+
+    #[test]
+    fn a_bus_without_hooks_reports_an_empty_status() {
+        let status = hook_status_from_bus(&bus_with(json!({})));
+        assert!(!status.configured);
+        assert_eq!(status.total_configured, 0);
+        assert!(status.hooks.is_empty());
+    }
+
+    #[test]
+    fn hook_status_redacts_values() {
+        let status = hook_status_from_bus(&bus_with(json!({
+            "PreToolUse": [{"command": "secret-command --token abc"}],
+            "Notification": [{"type": "url", "command": "https://secret.invalid/hook"}],
+            "SubagentStop": [{"type": "mcp", "command": "mcp__secret__record"}],
+        })));
+        assert!(status.configured);
+        assert_eq!(status.total_configured, 3);
+        assert_eq!(status.command_configured, 1);
+        assert_eq!(status.url_configured, 1);
+        assert_eq!(status.mcp_configured, 1);
+        let json = serde_json::to_string(&status).unwrap();
+        assert!(!json.contains("secret-command"));
+        assert!(!json.contains("secret.invalid"));
+        assert!(!json.contains("mcp__secret__record"));
+    }
+}

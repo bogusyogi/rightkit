@@ -1,20 +1,11 @@
 #[tokio::test]
+#[ignore = "writes to the OS credential store; run by hand on a disposable account"]
 async fn provider_key_routes_save_and_report_status() {
-    let root = unique_temp_dir("provider-key-routes");
     let _guard = env_lock();
-    let old_home = std::env::var("HOME").ok();
-    let old_userprofile = std::env::var("USERPROFILE").ok();
-    let previous_coderight_home = std::env::var("RIGHTKIT_SUITE_ROOT").ok();
-    let old_openrouter = std::env::var("OPENROUTER_API_KEY").ok();
-    // Sibling home and suite root: on macOS the real data folder derives from HOME.
-    let (home, suite) = (root.join("home"), root.join("suite"));
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::create_dir_all(&suite).unwrap();
-    std::env::set_var("HOME", &home);
-    std::env::set_var("USERPROFILE", &home);
-    rightkit_app_settings::agent_config::test_isolation::set_process_suite_root(&suite);
-    std::env::remove_var("OPENROUTER_API_KEY");
-
+    // Never overwrite a key somebody already stored.
+    if rightkit_llm::agent_providers::KeyStore::get_api_key("openrouter").is_ok() {
+        return;
+    }
     let app = build_router(DaemonState::new(""));
     let save = app
         .clone()
@@ -45,33 +36,16 @@ async fn provider_key_routes_save_and_report_status() {
             )
             .await
             .unwrap();
-        assert_eq!(status.status(), StatusCode::OK);
+        let code = status.status();
         let body = status.into_body().collect().await.unwrap().to_bytes();
+        let _ = rightkit_llm::agent_providers::KeyStore::delete_api_key("openrouter");
+        assert_eq!(code, StatusCode::OK);
         let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(status["configured"], true);
         assert_eq!(status["source"], "keychain");
-        let _ = rightkit_llm::agent_providers::KeyStore::delete_api_key("openrouter");
     } else {
         assert_eq!(save.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
-
-    match old_home {
-        Some(value) => std::env::set_var("HOME", value),
-        None => std::env::remove_var("HOME"),
-    }
-    match old_userprofile {
-        Some(value) => std::env::set_var("USERPROFILE", value),
-        None => std::env::remove_var("USERPROFILE"),
-    }
-    match previous_coderight_home {
-        Some(value) => std::env::set_var("RIGHTKIT_SUITE_ROOT", value),
-        None => std::env::remove_var("RIGHTKIT_SUITE_ROOT"),
-    }
-    match old_openrouter {
-        Some(value) => std::env::set_var("OPENROUTER_API_KEY", value),
-        None => std::env::remove_var("OPENROUTER_API_KEY"),
-    }
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[tokio::test]
@@ -190,7 +164,7 @@ async fn patch_session_model_accepts_agent_alias_for_live_route() {
         fallback_models: Vec::new(),
     });
     let workspace_config =
-        rightkit_app_settings::agent_config::ConfigLoader::new().load_files_for_workspace(&root);
+        rightkit_agent_config::ConfigLoader::new().load_files_for_workspace(&root);
     let expected = state
         .provider_route_for_model(
             &workspace_config,
@@ -381,25 +355,12 @@ async fn patch_session_structured_selection_refuses_active_inference_without_mut
 #[tokio::test]
 async fn free_role_session_ignores_split_workspace_agent_override() {
     let root = unique_temp_dir("workspace-agent-override");
-    // Session model resolution merges the USER's global config
-    // (`<state root>/config.toml`) under the workspace one, so a
-    // developer whose real config sets `[orchestration] boss-model` resolves
-    // that alias instead of the engine default and this test fails on their
-    // machine only. Point RIGHTKIT_SUITE_ROOT at an empty dir for the duration.
-    let _guard = env_lock();
-    let home = unique_temp_dir("workspace-agent-override-home");
-    std::fs::create_dir_all(&home).unwrap();
-    let prior_home = std::env::var_os("RIGHTKIT_SUITE_ROOT");
-    rightkit_app_settings::agent_config::test_isolation::set_process_suite_root(&home);
-    let restore_home = || match &prior_home {
-        Some(value) => std::env::set_var("RIGHTKIT_SUITE_ROOT", value),
-        None => std::env::remove_var("RIGHTKIT_SUITE_ROOT"),
-    };
-
-    let coderight_dir = root.join(".coderight");
-    std::fs::create_dir_all(&coderight_dir).unwrap();
+    // Trusted, so the workspace config layer is read at all.
+    let _trust = trust_test_workspaces(&[root.as_path()]);
+    let state_dir = root.join(rightkit_agent_config::state_dir_name());
+    std::fs::create_dir_all(&state_dir).unwrap();
     std::fs::write(
-        coderight_dir.join("config.toml"),
+        state_dir.join("config.toml"),
         r#"
 [orchestration]
 boss-model = "openrouter/default-model"
@@ -425,11 +386,6 @@ provider-id = "openrouter"
         "Workspace role",
         None,
     );
-    // Restore before asserting so a failure cannot leak RIGHTKIT_SUITE_ROOT into
-    // the rest of the suite.
-    restore_home();
-    let _ = std::fs::remove_dir_all(&home);
-
     // Without the split entitlement the workspace's per-role override must
     // not leak into the session; single-role-model mode collapses every
     // role onto the one engine model.
@@ -455,13 +411,14 @@ async fn provider_route_for_model_uses_workspace_agent_override_for_alias() {
         base_url: "http://127.0.0.1:9".into(),
         fallback_models: Vec::new(),
     });
-    let mut workspace_config = rightkit_app_settings::agent_config::HostConfig::default();
+    let mut workspace_config = rightkit_agent_config::HostConfig::default();
     workspace_config.orchestration.boss_model = "conductor".into();
     workspace_config.orchestration.agents.insert(
         "conductor".into(),
-        rightkit_app_settings::agent_config::AgentOverride {
+        rightkit_agent_config::AgentOverride {
             model_id: "minimax/minimax-m3".into(),
             provider_id: "openrouter".into(),
+            ..Default::default()
         },
     );
     let fallback = state.engine_cfg.as_ref().expect("engine config");
@@ -480,7 +437,7 @@ async fn provider_route_for_minimax_slug_uses_native_subscription_endpoint() {
         base_url: "https://openrouter.ai/api/v1".into(),
         fallback_models: Vec::new(),
     });
-    let workspace_config = rightkit_app_settings::agent_config::ConfigLoader::new()
+    let workspace_config = rightkit_agent_config::ConfigLoader::new()
         .load_files_for_workspace(FsPath::new("/tmp"));
 
     let route = state.provider_route_for_model(
@@ -574,7 +531,7 @@ fn test_driver_binding(
         status: "leased".to_string(),
         last_event_key: None,
         last_event_cursor: None,
-        coderight_agent_id: None,
+        host_agent_id: None,
         parent_agent_id: String::new(),
         provider_id: Some(driver_kind.to_string()),
         transport_kind: None,

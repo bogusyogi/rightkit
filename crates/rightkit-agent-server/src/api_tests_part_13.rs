@@ -1,3 +1,4 @@
+#[cfg(feature = "benchmarks")]
 #[tokio::test]
 async fn benchmark_proof_route_reports_aggregate_numbers() {
     let store = rightkit_agent_engine_storage::Storage::open_in_memory().unwrap();
@@ -68,6 +69,7 @@ async fn benchmark_proof_route_reports_aggregate_numbers() {
             && role_model["successRate"] == 0.75));
 }
 
+#[cfg(feature = "benchmarks")]
 #[tokio::test(flavor = "multi_thread")]
 async fn slash_terminal_bench_run_records_history() {
     let storage = Arc::new(tokio::sync::Mutex::new(
@@ -80,7 +82,13 @@ async fn slash_terminal_bench_run_records_history() {
     let run = execute_slash_command(app.clone(), "/terminal-bench run tb-001 coder s1").await;
     assert_eq!(run["success"], true);
     let output = run["output"].as_str().unwrap();
-    assert!(output.contains("RightKit task pack tb-001"), "{output}");
+    assert!(
+        output.contains(&format!(
+            "{} task pack tb-001",
+            rightkit_agent_config::app_name()
+        )),
+        "{output}"
+    );
     assert!(output.contains("Recorded in `/benchmarks`"), "{output}");
 
     let benchmarks = execute_slash_command(app, "/benchmarks").await;
@@ -163,7 +171,7 @@ async fn session_fork_route_creates_child_with_parent_lineage() {
 
 #[tokio::test]
 async fn subagent_spawn_can_use_isolated_git_worktree_workspace() {
-    use rightkit_agent_tools::coding_tools::SubagentSpawner;
+    use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-worktree");
     let repo = root.join("repo");
@@ -177,9 +185,9 @@ async fn subagent_spawn_can_use_isolated_git_worktree_workspace() {
             "coder",
             "make an isolated change",
             "parent",
-            rightkit_agent_tools::coding_tools::SubagentSpawnOptions {
+            rightkit_agent_coding_tools::SubagentSpawnOptions {
                 worktree: Some(
-                    rightkit_agent_tools::coding_tools::SubagentWorktreeOptions {
+                    rightkit_agent_coding_tools::SubagentWorktreeOptions {
                         branch: Some("codex/subagent-isolation".into()),
                         path: Some(worktree.to_string_lossy().into_owned()),
                         cleanup: false,
@@ -208,7 +216,7 @@ async fn subagent_spawn_can_use_isolated_git_worktree_workspace() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn subagent_spawn_inherits_parent_execution_backend() {
-    use rightkit_agent_tools::coding_tools::SubagentSpawner;
+    use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-backend");
     let storage = Arc::new(tokio::sync::Mutex::new(
@@ -233,7 +241,7 @@ async fn subagent_spawn_inherits_parent_execution_backend() {
             "coder",
             "try a child task",
             "parent",
-            rightkit_agent_tools::coding_tools::SubagentSpawnOptions::default(),
+            rightkit_agent_coding_tools::SubagentSpawnOptions::default(),
         )
         .await;
 
@@ -257,7 +265,7 @@ async fn subagent_spawn_inherits_parent_execution_backend() {
 
 #[tokio::test]
 async fn subagent_fork_does_not_seed_parent_transcript() {
-    use rightkit_agent_tools::coding_tools::SubagentSpawner;
+    use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-cache-safe-fork");
     let state = DaemonState::new("");
@@ -276,7 +284,7 @@ async fn subagent_fork_does_not_seed_parent_transcript() {
             "coder",
             "child task should start from fork metadata only",
             "parent",
-            rightkit_agent_tools::coding_tools::SubagentSpawnOptions::default(),
+            rightkit_agent_coding_tools::SubagentSpawnOptions::default(),
         )
         .await;
 
@@ -301,7 +309,7 @@ async fn subagent_fork_does_not_seed_parent_transcript() {
 
 #[tokio::test]
 async fn subagent_spawn_records_parent_sidechain_transcript_artifact() {
-    use rightkit_agent_tools::coding_tools::SubagentSpawner;
+    use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-sidechain-artifact");
     let state = DaemonState::new("");
@@ -312,7 +320,7 @@ async fn subagent_spawn_records_parent_sidechain_transcript_artifact() {
             "auditor",
             "inspect without merging transcript into parent",
             "parent",
-            rightkit_agent_tools::coding_tools::SubagentSpawnOptions::default(),
+            rightkit_agent_coding_tools::SubagentSpawnOptions::default(),
         )
         .await;
 

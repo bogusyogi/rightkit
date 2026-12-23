@@ -229,3 +229,85 @@ pub async fn walk_active_bindings_at_startup(
         .collect();
     walk_active_bindings_for_resume(&snapshots, &live_generations.snapshot(), live_epoch)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_engine_storage::Storage;
+
+    fn sample_row(id: &str, status: &str) -> DriverBindingRow {
+        DriverBindingRow {
+            id: id.to_string(),
+            driver_kind: "claude".into(),
+            session_id: "session-1".into(),
+            vendor_session_id: None,
+            vendor_thread_id: None,
+            vendor_turn_id: None,
+            binary_version: "1".into(),
+            schema_hash: "h".into(),
+            status: status.into(),
+            last_event_key: None,
+            last_event_cursor: None,
+            host_agent_id: Some("agent-1".into()),
+            parent_agent_id: "".into(),
+            provider_id: Some("claude".into()),
+            transport_kind: Some("claude_stream_json".into()),
+            account_profile_id: Some("claude/default".into()),
+            auth_mode: Some("native_cli_account".into()),
+            account_fingerprint: None,
+            model_id: Some("claude-sonnet".into()),
+            executable_path: Some("/usr/bin/cli".into()),
+            executable_sha256: None,
+            protocol_version: Some("acp/1".into()),
+            profile_hash: None,
+            policy_hash: None,
+            tool_schema_hash: None,
+            harness_attestation_id: None,
+            isolation_mode: None,
+            resume_strategy: None,
+            context_epoch: 0,
+            process_generation: 0,
+            created_at: "2026-08-07T00:00:00Z".into(),
+            updated_at: "2026-08-07T00:00:00Z".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn walk_active_bindings_at_startup_resumes_current_bindings() {
+        let store = Storage::open_in_memory().unwrap();
+        let mut row = sample_row("binding-1", "running");
+        // The test row intentionally omits an `executable_sha256`
+        // digest so the digest-mismatch check refuses the resume.
+        // That path is itself a typed recovery error and exercises
+        // the same walker the daemon calls at startup.
+        store.upsert_driver_binding(&row).unwrap();
+        // A second binding in a terminal status should be skipped by
+        // the active-binding walker. It needs its own session: the schema
+        // declares UNIQUE(driver_kind, session_id), so reusing session-1
+        // here made the insert fail the constraint rather than test the
+        // walker.
+        row.id = "binding-2".into();
+        row.session_id = "session-2".into();
+        row.status = "completed".into();
+        row.process_generation = 4;
+        store.upsert_driver_binding(&row).unwrap();
+
+        let shared = SharedStorage::new(store);
+        let table = LiveGenerationTable::new();
+        table.set("binding-1", 0);
+        let epoch = LiveContextEpoch::initial();
+        let outcomes = walk_active_bindings_at_startup(&shared, &table, &epoch).await;
+        assert_eq!(outcomes.len(), 1);
+        // The walker refuses binding-1 with an ExecutableDigestMismatch
+        // because the row has no recorded SHA-256 — that is exactly
+        // what the typed recovery path is supposed to surface.
+        match &outcomes[0].decision {
+            ResumeDecision::Refuse(RecoveryError::ExecutableDigestMismatch {
+                binding_id, ..
+            }) => {
+                assert_eq!(binding_id, "binding-1");
+            }
+            other => panic!("expected ExecutableDigestMismatch, got {other:?}"),
+        }
+    }
+}

@@ -31,6 +31,7 @@ async fn slash_export_returns_real_live_transcript_markdown_and_json() {
                 arguments_json: serde_json::json!({"command": "cargo test"}).to_string(),
             }],
             pinned: false,
+            origin: None,
         });
         transcript.push(TranscriptMessage::Tool {
             id: "t1".to_string(),
@@ -129,6 +130,7 @@ async fn slash_summary_returns_deterministic_transcript_summary() {
             reasoning_content: None,
             tool_calls: vec![],
             pinned: false,
+            origin: None,
         });
     }
     let app = build_router(state);
@@ -191,7 +193,10 @@ async fn slash_handoff_returns_session_attach_payload() {
     let output = handoff["output"].as_str().unwrap();
     assert!(output.contains("**Session handoff:** s1"), "{output}");
     assert!(
-        output.contains(r#""kind": "coderight.session_handoff.v1""#),
+        output.contains(&format!(
+            r#""kind": "{}""#,
+            crate::host_identity::schema("session_handoff.v1")
+        )),
         "{output}"
     );
     assert!(
@@ -243,7 +248,10 @@ async fn slash_handoff_aliases_return_session_attach_payload() {
             "{alias}: {output}"
         );
         assert!(
-            output.contains(r#""kind": "coderight.session_handoff.v1""#),
+            output.contains(&format!(
+                r#""kind": "{}""#,
+                crate::host_identity::schema("session_handoff.v1")
+            )),
             "{alias}: {output}"
         );
     }

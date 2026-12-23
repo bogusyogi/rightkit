@@ -409,3 +409,86 @@ impl ObservationStore {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl ObservationStore {
+        fn len(&self) -> usize {
+            self.db
+                .lock()
+                .query_row("SELECT count(*) FROM observations", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map(|n| n as usize)
+                .unwrap_or(0)
+        }
+    }
+
+    fn ev(role: &str, bucket: u8, gds: f64) -> AgentExecutionEvent {
+        AgentExecutionEvent {
+            role: role.into(),
+            model: "m".into(),
+            bucket,
+            gds,
+            input_tokens: 1000,
+            mop_fired: false,
+            completed_without_escalation: gds >= 0.7,
+            quality: gds,
+            created_at: "t".into(),
+        }
+    }
+
+    #[test]
+    fn bucketing_thresholds() {
+        assert_eq!(bucket_of_ms(1_000), 0);
+        assert_eq!(bucket_of_ms(300_000), 1);
+        assert_eq!(bucket_of_ms(1_000_000), 2);
+        assert_eq!(bucket_of_ms(3_600_000), 3);
+    }
+
+    #[test]
+    fn taste_per_role_ranks_best_first() {
+        let s = ObservationStore::new();
+        s.record(ev("good", 0, 0.95));
+        s.record(ev("good", 2, 0.9));
+        s.record(ev("weak", 0, 0.3));
+        s.record(ev("weak", 2, 0.3));
+        let taste = s.taste_json();
+        assert_eq!(taste.len(), 2);
+        assert_eq!(taste[0]["role"], "good", "best overall first");
+        assert!(taste[0]["overall"].as_f64().unwrap() > taste[1]["overall"].as_f64().unwrap());
+    }
+
+    /// Negative control: a `Complete` observation carrying no observed value
+    /// must fail validation. A synthesized or defaulted value can never pass
+    /// as observed evidence — this is the fault this suite must catch.
+    #[test]
+    fn complete_coverage_without_value_fails_validation() {
+        let synthesized: HostObservedValueV1<String> = HostObservedValueV1 {
+            coverage: HostObservationCoverageV1::Complete,
+            value: None,
+            unavailable: None,
+        };
+        assert_eq!(
+            synthesized.validate(),
+            Err("complete observation requires value and no unavailable state")
+        );
+    }
+
+    #[test]
+    fn persists_across_instances() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("observations.db");
+        {
+            let db = EvolutionDb::open(&path).unwrap();
+            let s = ObservationStore::open(db);
+            s.record(ev("coder", 1, 0.8));
+        }
+        let db = EvolutionDb::open(&path).unwrap();
+        let s2 = ObservationStore::open(db);
+        assert_eq!(s2.len(), 1);
+        assert_eq!(s2.taste_json()[0]["role"], "coder");
+    }
+}

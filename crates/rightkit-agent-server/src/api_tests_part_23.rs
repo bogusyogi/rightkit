@@ -2,12 +2,13 @@
 async fn schedule_session_message_delivery_posts_script_result_to_target_session() {
     let root = unique_temp_dir("schedules-session-message-delivery");
     write_schedule_fixture(&root);
+    let _trust = trust_test_workspaces(&[root.as_path()]);
     let command = if cfg!(windows) {
         "cmd /C echo delivery-session-message-ok"
     } else {
         "printf delivery-session-message-ok"
     };
-    let schedules_path = root.join(".coderight").join("schedules.json");
+    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");
@@ -22,7 +23,9 @@ async fn schedule_session_message_delivery_posts_script_result_to_target_session
     )
     .unwrap();
 
-    let state = DaemonState::new("").with_message_store_path(root.join("messages.json"));
+    let mut state = DaemonState::new("");
+    state.message_store_path = root.join("messages.json");
+    state.message_history = Arc::new(Mutex::new(Vec::new()));
     state.create_session(
         "s-target",
         None,
@@ -196,7 +199,7 @@ async fn create_and_patch_schedule_routes_persist_rich_metadata() {
     assert_eq!(patched["schedule"]["paused"], false);
     assert_eq!(patched["schedule"]["skills"][1], "qa");
 
-    let schedules_path = root.join(".coderight").join("schedules.json");
+    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
     let persisted: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(schedules_path).unwrap()).unwrap();
     assert_eq!(persisted["morning-audit"]["cron_expr"], "30 10 * * 1");

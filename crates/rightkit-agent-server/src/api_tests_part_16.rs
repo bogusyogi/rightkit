@@ -1,3 +1,10 @@
+/// A daemon whose only skill root is `dir`.
+fn state_with_skill_dir(dir: std::path::PathBuf) -> DaemonState {
+    let mut state = DaemonState::new("");
+    state.skill_dirs = vec![dir];
+    state
+}
+
 #[tokio::test]
 async fn slash_commands_report_real_permissions_and_skills() {
     let root = unique_temp_dir("slash-permissions-skills");
@@ -81,7 +88,7 @@ async fn slash_commands_report_real_permissions_and_skills() {
         "{active_permissions_output}"
     );
 
-    let skills_app = build_router(DaemonState::new("").with_skills_dir(skills_dir.clone()));
+    let skills_app = build_router(state_with_skill_dir(skills_dir.clone()));
     let skills = execute_slash_command(skills_app, "/skills").await;
     assert_eq!(skills["success"], true);
     let skills_output = skills["output"].as_str().unwrap();
@@ -102,7 +109,7 @@ async fn skills_routes_list_read_and_install_managed_skills() {
             "---\nname: reviewer\ndescription: Review code changes for correctness.\nexecutionMode: review\nallowedTools: [\"read_file\", \"git_diff\"]\ndisallowedTools: [\"write_file\"]\neffectPrompt: Inspect first.\n---\n\n# Reviewer\n\nReview the diff.",
         )
         .unwrap();
-    let state = DaemonState::new("").with_skills_dir(skills_dir.clone());
+    let state = state_with_skill_dir(skills_dir.clone());
     state.create_session("s1", None, &root.to_string_lossy(), "Skill benchmark", None);
     let app = build_router(state);
 
@@ -212,7 +219,7 @@ async fn skills_routes_update_toggle_and_delete_managed_skill() {
             "+++\nname = \"reviewer\"\ndescription = \"Review code.\"\nenabled = true\ntags = []\n+++\n\n# Reviewer\n\nReview the diff.",
         )
         .unwrap();
-    let app = build_router(DaemonState::new("").with_skills_dir(skills_dir.clone()));
+    let app = build_router(state_with_skill_dir(skills_dir.clone()));
 
     let resp = app
             .clone()
@@ -326,7 +333,7 @@ async fn lsp_routes_save_and_report_workspace_config() {
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let expected_config_path = root
-        .join(".coderight")
+        .join(rightkit_agent_config::state_dir_name())
         .join("lsp.json")
         .to_string_lossy()
         .replace('\\', "/")

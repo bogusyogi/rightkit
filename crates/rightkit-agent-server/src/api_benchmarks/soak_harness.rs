@@ -134,3 +134,70 @@ impl SoakHarness {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_telemetry::{HostGauges, ResourceMeasurement};
+
+    #[test]
+    fn default_configuration_covers_s0_through_s500_once() {
+        let config = SoakConfig::new("run-1").unwrap();
+        assert_eq!(config.scenarios, MeasurementScenario::ALL);
+        assert_eq!(config.max_observations, MAX_SOAK_OBSERVATIONS);
+    }
+
+    #[test]
+    fn configuration_rejects_duplicate_scenarios() {
+        let result = SoakConfig::with_scenarios(
+            "run-1",
+            vec![MeasurementScenario::S1, MeasurementScenario::S1],
+        );
+        assert_eq!(
+            result,
+            Err(SoakError::DuplicateScenario(MeasurementScenario::S1))
+        );
+    }
+
+    fn idle_observation() -> MeasurementObservation {
+        MeasurementObservation {
+            scenario: MeasurementScenario::S0,
+            started_at_unix_ms: 10,
+            finished_at_unix_ms: 20,
+            resource: ResourceMeasurement {
+                latency_samples: Vec::new(),
+                round_trips: Vec::new(),
+                dropped_rows: 0,
+                wakeups_total: 0,
+                wakeups_per_second: None,
+            },
+            host: HostGauges::default(),
+            cancelled_workers: None,
+            completed_workers: None,
+            ownership_violations: None,
+        }
+    }
+
+    #[test]
+    fn report_retains_receipts_and_observed_count_without_numbers() {
+        let config = SoakConfig::with_scenarios("run-1", vec![MeasurementScenario::S0]).unwrap();
+        let mut harness = SoakHarness::new(config);
+        harness.record(idle_observation()).unwrap();
+        let report = harness.finish();
+        assert_eq!(report.receipts.len(), 1);
+        assert_eq!(report.observed_receipts, 0);
+        assert_eq!(report.status, MachineStatus::Healthy);
+    }
+
+    #[test]
+    fn recording_a_scenario_twice_is_rejected() {
+        let config = SoakConfig::with_scenarios("run-1", vec![MeasurementScenario::S0]).unwrap();
+        let mut harness = SoakHarness::new(config);
+        let observation = idle_observation();
+        harness.record(observation.clone()).unwrap();
+        assert_eq!(
+            harness.record(observation),
+            Err(SoakError::DuplicateScenario(MeasurementScenario::S0))
+        );
+    }
+}

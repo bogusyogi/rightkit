@@ -293,3 +293,39 @@ async fn perform(
         Err(error) => session.notice(transcript, error),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point(text: &str, nth: usize) -> RewindPoint {
+        RewindPoint {
+            text: text.to_string(),
+            nth_from_end: nth,
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn excerpt_takes_first_nonblank_line_and_truncates() {
+        assert_eq!(excerpt("\n\n  hello world \nsecond", 90), "hello world");
+        assert_eq!(excerpt("", 10), "");
+        let cut = excerpt("abcdefghij", 5);
+        assert_eq!(cut.chars().count(), 5);
+        assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn message_picker_lists_every_prompt_and_starts_on_the_newest() {
+        let points = vec![point("first", 1), point("second", 0)];
+        let picker = messages_picker(&points);
+        assert_eq!(picker.items().len(), 2);
+        assert_eq!(picker.selected(), Some(1));
+    }
+
+    #[test]
+    fn action_picker_offers_both_conversation_and_files_choices() {
+        let picker = action_picker(&point("fix the bug", 0));
+        assert_eq!(picker.items().len(), 3);
+    }
+}

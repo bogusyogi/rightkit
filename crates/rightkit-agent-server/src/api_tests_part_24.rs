@@ -141,7 +141,7 @@ async fn schedule_admin_audit_records_redacted_mutations() {
     assert!(!rendered.contains("new sensitive prompt"));
     assert!(!rendered.contains("example.invalid/private-hook"));
 
-    let audit_path = root.join(".coderight").join("schedule-admin-audit.json");
+    let audit_path = root.join(rightkit_agent_config::state_dir_name()).join("schedule-admin-audit.json");
     let persisted: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(audit_path).unwrap()).unwrap();
     assert_eq!(persisted["history"].as_array().unwrap().len(), 6);
@@ -212,7 +212,7 @@ async fn delete_schedule_route_removes_workspace_schedule() {
     assert_eq!(v["deleted"], true);
     assert_eq!(v["id"], "daily-review");
 
-    let schedules_path = root.join(".coderight").join("schedules.json");
+    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
     let persisted: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(schedules_path).unwrap()).unwrap();
     assert_eq!(persisted.as_object().unwrap().len(), 0);
@@ -248,7 +248,7 @@ async fn update_schedule_timezone_route_persists_workspace_schedule_timezone() {
     assert_eq!(v["schedule"]["id"], "daily-review");
     assert_eq!(v["schedule"]["timeZone"], "America/New_York");
 
-    let schedules_path = root.join(".coderight").join("schedules.json");
+    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
     let persisted: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(schedules_path).unwrap()).unwrap();
     assert_eq!(persisted["daily-review"]["time_zone"], "America/New_York");
@@ -339,11 +339,11 @@ async fn tasks_route_lists_workspace_task_records_with_output_metadata() {
         v[0]["taskStorePath"]
             .as_str()
             .unwrap()
-            .ends_with(".coderight\\tasks.json")
-            || v[0]["taskStorePath"]
-                .as_str()
-                .unwrap()
-                .ends_with(".coderight/tasks.json")
+            .replace('\\', "/")
+            .ends_with(&format!(
+                "{}/tasks.json",
+                rightkit_agent_config::state_dir_name()
+            ))
     );
 
     let _ = std::fs::remove_dir_all(root);

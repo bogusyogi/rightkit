@@ -614,3 +614,373 @@ mod bounded_line_tests {
         assert_eq!(read_bounded_line(&mut input, &mut line).unwrap(), 0);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    async fn run_reader_with_inline<R: BufRead, W: std::io::Write>(
+        reader: R,
+        writer: &mut W,
+        options: McpServerOptions,
+        inline: Option<crate::main_runtime::InlineMcpProjection>,
+    ) -> i32 {
+        run_reader_with_gateway_and_inline(reader, writer, options, None, inline).await
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("mcp-{name}-{nanos}"));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    /// Hand-built `DaemonState` for stdio-protocol tests, mirroring the
+    /// precedent in `main_runtime_cancel_tests.rs` (`InlineHost { state }`
+    /// constructed directly from a test-local `DaemonState`). This avoids
+    /// depending on a live Membrane installation for tests that only
+    /// exercise MCP request/response plumbing, not memory-backend behavior.
+    fn test_daemon_state(name: &str) -> crate::api::DaemonState {
+        let root = temp_dir(name);
+        let storage = crate::api::SharedStorage::new(
+            rightkit_agent_engine_storage::Storage::open(root.join("mcp-test.db")).unwrap(),
+        );
+        crate::api::DaemonState::new("test-token").with_storage(storage)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn vendor_approval_round_trip_allow_deny_and_payload_fence() {
+        use axum::{
+            extract::{Path, State},
+            http::HeaderMap,
+            response::Json,
+        };
+        use rightkit_agent_policy::PermissionMode;
+        async fn resolve(
+            state: &crate::api::DaemonState,
+            live: &std::sync::Arc<crate::api::LiveSession>,
+            approved: bool,
+        ) {
+            let call_id = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let id = live
+                        .pending_approvals
+                        .lock()
+                        .unwrap()
+                        .keys()
+                        .next()
+                        .cloned();
+                    if let Some(id) = id {
+                        break id;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("normal approval event must arrive");
+            let body =
+                serde_json::from_value(json!({"toolCallId":call_id,"approved":approved})).unwrap();
+            let _ = crate::api_sessions::approvals::resolve_tool_approval(
+                State(state.clone()),
+                Path(live.id.clone()),
+                HeaderMap::new(),
+                None,
+                Json(body),
+            )
+            .await
+            .unwrap();
+        }
+        let dir = temp_dir("vendor-approval");
+        let state = test_daemon_state("vendor-approval-state");
+        let inline =
+            crate::main_runtime::InlineMcpProjection::build_vendor_with_state(state.clone(), &dir)
+                .await
+                .unwrap();
+        let live = state.list_sessions().into_iter().next().unwrap();
+        crate::api_permissions::apply_live_permission_mode(&state, &live, PermissionMode::Ask)
+            .unwrap();
+        let mut server = McpStdioServer::for_vendor(inline)
+            .await
+            .unwrap();
+        server
+            .handle_request(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}))
+            .await;
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::AcceptEdits,
+            PermissionMode::AutoSafe,
+            PermissionMode::Bypass,
+        ] {
+            crate::api_permissions::apply_live_permission_mode(&state, &live, mode).unwrap();
+            let listed = server
+                .handle_request(json!({"jsonrpc":"2.0","id":7,"method":"tools/list","params":{}}))
+                .await
+                .unwrap();
+            let tools = listed["result"]["tools"].as_array().unwrap();
+            assert!(tools.iter().any(|tool| tool["name"] == "write_file"));
+            assert!(tools.iter().any(|tool| tool["name"] == "permission_prompt"));
+        }
+        crate::api_permissions::apply_live_permission_mode(&state, &live, PermissionMode::Ask)
+            .unwrap();
+
+        for approved in [true, false] {
+            let args = json!({"path":dir.join(if approved {"allowed.txt"} else {"denied.txt"}),"content":"fixture"});
+            let request = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+                "name":"permission_prompt","arguments":{"tool_name":format!("mcp__{}__write_file", crate::host_identity::app()),"input":args}
+            }});
+            let (response, _) = tokio::join!(
+                server.handle_request(request),
+                resolve(&state, &live, approved)
+            );
+            let response = response.unwrap();
+            let decision: Value =
+                serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(
+                decision["behavior"],
+                if approved { "allow" } else { "deny" }
+            );
+            assert!(
+                !dir.join(if approved {
+                    "allowed.txt"
+                } else {
+                    "denied.txt"
+                })
+                .exists(),
+                "callback must not execute"
+            );
+            if approved {
+                assert_eq!(decision["updatedInput"], args);
+                let duplicate = server.handle_request(json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{
+                    "name":"permission_prompt","arguments":{"tool_name":format!("mcp__{}__write_file", crate::host_identity::app()),"input":args}
+                }})).await.unwrap();
+                assert!(duplicate.to_string().contains("already awaiting execution"));
+                let changed = json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{
+                    "name":"write_file","arguments":{"path":dir.join("changed.txt"),"content":"different"}
+                }});
+                let (changed, _) = tokio::join!(
+                    server.handle_request(changed),
+                    resolve(&state, &live, false)
+                );
+                assert_eq!(changed.unwrap()["result"]["isError"], true);
+                assert!(!dir.join("changed.txt").exists());
+                let result = tokio::time::timeout(std::time::Duration::from_secs(10), server.handle_request(json!({
+                    "jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write_file","arguments":args}
+                }))).await.expect("approved payload must execute without another prompt").unwrap();
+                assert_eq!(result["result"]["isError"], false, "{result}");
+                assert_eq!(
+                    std::fs::read_to_string(dir.join("allowed.txt")).unwrap(),
+                    "fixture"
+                );
+                let replay = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                    "name":"write_file","arguments":args
+                }});
+                let (replay, _) =
+                    tokio::join!(server.handle_request(replay), resolve(&state, &live, false));
+                assert_eq!(replay.unwrap()["result"]["isError"], true);
+            }
+        }
+        let denied = server.handle_request(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+            "name":"permission_prompt","arguments":{"tool_name":"Bash","input":{"command":"whoami"}}
+        }})).await.unwrap();
+        assert!(denied.to_string().contains("tools are permitted"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn stdio_server_lists_read_only_tools_by_default() {
+        let dir = temp_dir("mcp-list");
+        let input = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+"#;
+        let mut output = Vec::new();
+
+        let options = McpServerOptions {
+            workspace: Some(dir.clone()),
+            allow_mutate: false,
+            session_id: None,
+        };
+        let state = test_daemon_state("mcp-list-state");
+        let inline = crate::main_runtime::InlineMcpProjection::build_with_state(
+            state,
+            &dir,
+            options.allow_mutate,
+        )
+        .await
+        .unwrap();
+
+        let code = run_reader_with_inline(&input[..], &mut output, options, Some(inline)).await;
+
+        assert_eq!(
+            code,
+            0,
+            "stdio output: {}",
+            String::from_utf8_lossy(&output)
+        );
+        let lines = String::from_utf8(output).unwrap();
+        assert!(!lines.contains("\"method\""));
+        assert!(lines.contains("\"name\":\"read_file\""));
+        assert!(!lines.contains("\"name\":\"write_file\""));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn stdio_server_calls_read_only_tool() {
+        let dir = temp_dir("mcp-call");
+        std::fs::write(dir.join("note.txt"), "hello").unwrap();
+        let input = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"note.txt"}}}
+"#;
+        let mut output = Vec::new();
+
+        let options = McpServerOptions {
+            workspace: Some(dir.clone()),
+            allow_mutate: false,
+            session_id: None,
+        };
+        let state = test_daemon_state("mcp-call-state");
+        let inline = crate::main_runtime::InlineMcpProjection::build_with_state(
+            state,
+            &dir,
+            options.allow_mutate,
+        )
+        .await
+        .unwrap();
+
+        let code = run_reader_with_inline(&input[..], &mut output, options, Some(inline)).await;
+
+        assert_eq!(
+            code,
+            0,
+            "stdio output: {}",
+            String::from_utf8_lossy(&output)
+        );
+        let response: Value =
+            serde_json::from_str(String::from_utf8(output).unwrap().lines().nth(1).unwrap())
+                .unwrap();
+        assert_eq!(
+            response["result"]["isError"], false,
+            "stdio call response: {response}"
+        );
+        assert!(response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("hello"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(all(test, feature = "qualification"))]
+mod eff001_mcp_ingress_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    async fn run_reader_with_inline<R: BufRead, W: std::io::Write>(
+        reader: R,
+        writer: &mut W,
+        options: McpServerOptions,
+        inline: Option<crate::main_runtime::InlineMcpProjection>,
+    ) -> i32 {
+        run_reader_with_gateway_and_inline(reader, writer, options, None, inline).await
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock must be after Unix epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("eff001-mcp-{label}-{nanos}"));
+        std::fs::create_dir_all(&path).expect("MCP fixture directory must be creatable");
+        path
+    }
+
+    #[tokio::test]
+    async fn tools_call_traverses_governed_mcp_ingress() {
+        rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        )
+        .expect("qualification fixture must install process authority");
+
+        let workspace = temp_dir("workspace");
+        let storage_root = temp_dir("state");
+        std::fs::write(workspace.join("eff001-marker.txt"), "mcp ingress")
+            .expect("MCP fixture file must be written");
+        let storage = crate::api::SharedStorage::new(
+            rightkit_agent_engine_storage::Storage::open(&storage_root.join("state.db"))
+                .expect("isolated MCP SQLite state must open"),
+        );
+        let state = crate::api::DaemonState::new("test-token").with_storage(storage);
+        let options = McpServerOptions {
+            workspace: Some(workspace.clone()),
+            allow_mutate: false,
+            session_id: None,
+        };
+        let inline = crate::main_runtime::InlineMcpProjection::build_with_state(
+            state.clone(),
+            &workspace,
+            options.allow_mutate,
+        )
+        .await
+        .expect("MCP qualification projection must build");
+        let call_id = format!("eff001-mcp-{}", rightkit_agent_engine_protocol::uuid_v7());
+        let sessions = state.list_sessions();
+        assert_eq!(
+            sessions.len(),
+            1,
+            "fixture must create exactly one MCP session"
+        );
+        let trace_call_id = format!("mcp:{}:{call_id}", sessions[0].id);
+        let input = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{}}}}\n{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{{}}}}\n{{\"jsonrpc\":\"2.0\",\"id\":\"{call_id}\",\"method\":\"tools/call\",\"params\":{{\"name\":\"read_file\",\"arguments\":{{\"path\":\"eff001-marker.txt\"}}}}}}\n"
+        );
+        let mut output = Vec::new();
+
+        let code = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            run_reader_with_inline(input.as_bytes(), &mut output, options, Some(inline)),
+        )
+        .await
+        .expect("MCP ingress fixture must settle within 10 seconds");
+
+        assert_eq!(
+            code,
+            0,
+            "stdio output: {}",
+            String::from_utf8_lossy(&output)
+        );
+        let response: Value = serde_json::from_str(
+            String::from_utf8(output)
+                .expect("MCP output must be UTF-8")
+                .lines()
+                .nth(2)
+                .expect("tools/call must produce a response"),
+        )
+        .expect("tools/call response must be JSON");
+        assert_eq!(response["id"].as_str(), Some(call_id.as_str()));
+        assert_eq!(
+            response["result"]["isError"], false,
+            "MCP call response: {response}"
+        );
+        assert!(response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("read_file result must contain text")
+            .contains("mcp ingress"));
+
+        let trace = rightkit_agent_engine_core::qualification_trace::snapshot();
+        let stages = trace.stages_for(&trace_call_id);
+        assert_eq!(
+            stages,
+            rightkit_agent_engine_core::qualification_trace::EffectAdmissionStage::canonical_order(
+            )
+        );
+        assert!(trace.is_canonically_ordered(&trace_call_id));
+        assert!(trace.reached_execute(&trace_call_id));
+
+        let _ = std::fs::remove_dir_all(workspace);
+        let _ = std::fs::remove_dir_all(storage_root);
+    }
+}

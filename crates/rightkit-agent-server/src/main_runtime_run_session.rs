@@ -1128,6 +1128,57 @@ mod hosted_run_session {
     }
 
     #[cfg(test)]
+    mod vendor_option_validation_tests {
+        use super::*;
+        use crate::main_runtime::run_session_unit_tests::output_mode_args;
+        use rightkit_agents::driver_host::vendor_cli::VendorCli;
+
+        #[test]
+        fn claude_code_accepts_forwarded_run_flags() {
+            let mut args = output_mode_args();
+            args.max_turns = Some(3);
+            args.max_budget_usd = Some(1.0);
+            args.system_prompt = Some("x".into());
+            args.append_system_prompt_file = Some("a.txt".into());
+            args.mcp_config = Some("m.json".into());
+            args.add_dir = vec!["d".into()];
+            assert_eq!(
+                validate_vendor_cli_options(&args, VendorCli::ClaudeCode),
+                Ok(())
+            );
+        }
+
+        #[test]
+        fn antigravity_rejects_flags_it_lacks_but_accepts_add_dir() {
+            let mut args = output_mode_args();
+            args.add_dir = vec!["d".into()];
+            assert_eq!(
+                validate_vendor_cli_options(&args, VendorCli::Antigravity),
+                Ok(())
+            );
+            args.max_turns = Some(3);
+            args.mcp_config = Some("m.json".into());
+            let error = validate_vendor_cli_options(&args, VendorCli::Antigravity).unwrap_err();
+            assert!(
+                error.contains("--max-turns") && error.contains("--mcp-config"),
+                "{error}"
+            );
+            assert!(!error.contains("--add-dir"), "{error}");
+        }
+
+        #[test]
+        fn both_vendors_still_reject_tool_filters() {
+            let mut args = output_mode_args();
+            args.tools = vec!["read".into()];
+            for kind in [VendorCli::ClaudeCode, VendorCli::Antigravity] {
+                assert!(validate_vendor_cli_options(&args, kind)
+                    .unwrap_err()
+                    .contains("--tools"));
+            }
+        }
+    }
+
+    #[cfg(test)]
     mod reconnect_backoff_tests {
         #[test]
         fn each_reconnect_waits_twice_as_long_as_the_one_before() {
@@ -1227,4 +1278,52 @@ async fn run_session_controlled(mut args: RunArgs, control: Arc<RunCancellation>
     rightkit_hooks::agent_hooks::wait_session_ends(std::time::Duration::from_secs(3)).await;
     rightkit_hooks::agent_hooks::wait_pending(std::time::Duration::from_secs(10)).await;
     code
+}
+
+#[cfg(test)]
+pub(crate) mod run_session_unit_tests {
+    use super::*;
+
+    pub(super) fn output_mode_args() -> RunArgs {
+        RunArgs {
+            prompt: "hello".into(),
+            print: false,
+            output_format: OutputFormat::Text,
+            json_event: false,
+            model: None,
+            provider: Some("openrouter".into()),
+            effort: None,
+            workspace: None,
+            permission_mode: None,
+            stream_json: false,
+            exit_on_error: false,
+            max_turns: None,
+            allowed_tools: Vec::new(),
+            disallowed_tools: Vec::new(),
+            toolset: None,
+            own_toolset: None,
+            trust_workspace: false,
+            max_budget_usd: None,
+            bare: false,
+            safe_mode: false,
+            system_prompt: None,
+            system_prompt_file: None,
+            append_system_prompt: None,
+            append_system_prompt_file: None,
+            mcp_config: None,
+            session_id: None,
+            add_dir: Vec::new(),
+            input_format: InputFormat::Text,
+            output_schema: None,
+            image: Vec::new(),
+            ephemeral: false,
+            output_last_message: None,
+            color: crate::cli::CliColor::Auto,
+            tools: Vec::new(),
+            exclude_tools: Vec::new(),
+            no_mcp: false,
+            unattended: false,
+            approval_callback: false,
+        }
+    }
 }

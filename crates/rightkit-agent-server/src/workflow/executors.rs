@@ -405,3 +405,167 @@ pub trait A2aExecutionPort: Send + Sync {
 mod a2a_environment;
 #[cfg(feature = "workflow-a2a-env")]
 pub use a2a_environment::try_build_daemon_a2a_adapter;
+
+#[cfg(all(test, feature = "workflow-a2a-env"))]
+mod tests {
+    use super::*;
+    use rightkit_workflow::control_plane::context::{ContextBudget, ContextBuilder};
+    use rightkit_workflow::control_plane::domain::{
+        BackoffStrategy, CapabilitySet, EdgeSpec, RetryPolicy,
+    };
+    use rightkit_workflow::control_plane::domain::{NodeId, RunId};
+    use rightkit_workflow::control_plane::ids::Prefix;
+    use std::sync::atomic::AtomicUsize;
+
+    fn run_id(s: &str) -> RunId {
+        RunId::new(Prefix::WorkflowRun, s)
+    }
+
+    fn node_id(s: &str) -> NodeId {
+        NodeId::new(Prefix::NodeRun, s)
+    }
+
+    fn spec(kind: NodeKind) -> NodeSpec {
+        NodeSpec {
+            id: format!("n_test_{kind:?}"),
+            kind,
+            label: None,
+            capabilities: CapabilitySet::empty(),
+            edges: Vec::<EdgeSpec>::new(),
+            retry: RetryPolicy {
+                max_attempts: 1,
+                backoff: BackoffStrategy::Fixed { delay_ms: 100 },
+                retryable: Vec::new(),
+            },
+            config: Default::default(),
+        }
+    }
+
+    fn bounded_manifest() -> ContextManifest {
+        ContextBuilder::new("v1")
+            .with_provenance(run_id("r1"), node_id("n1"), 0)
+            .with_capabilities(CapabilitySet::from_iter([Capability::new("model.call")]))
+            .with_budget(ContextBudget {
+                deadline_unix_ms: Some(
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .expect("clock")
+                        .as_millis() as i64
+                        + 5_000,
+                ),
+                max_tokens: Some(100),
+                max_cost_usd_micros: Some(10),
+                ..ContextBudget::unbounded()
+            })
+            .build()
+            .expect("build bounded manifest")
+    }
+
+    fn a2a_descriptor() -> A2aExecutorDescriptor {
+        A2aExecutorDescriptor {
+            executor_id: "exec-1".into(),
+            identity_did: "did:example:exec-1".into(),
+            capabilities: CapabilitySet::from_iter([Capability::new("model.call")]),
+            max_budget_tokens: 1000,
+            max_wall_clock_ms: 5000,
+            workspace_root: "/workspace".into(),
+            cancellation_token_kind: "cooperative".into(),
+            result_schema_version: 1,
+            trust_root_pubkey_hash: "deadbeef".into(),
+        }
+    }
+
+    struct AcceptA2aIdentity;
+
+    impl A2aIdentityVerifier for AcceptA2aIdentity {
+        fn verify(&self, _: &A2aExecutorDescriptor, _: &A2aIdentityProof) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct StubA2aTransport {
+        output: NodeOutput,
+        cancellations: Arc<AtomicUsize>,
+    }
+
+    impl A2aExecutionPort for StubA2aTransport {
+        fn local_workspace_root(&self) -> &str {
+            "/workspace"
+        }
+
+        fn identity_proof(&self) -> A2aIdentityProof {
+            A2aIdentityProof {
+                key_id: "key-1".into(),
+                algorithm: "ed25519".into(),
+                signed_payload_hash: "sha256:abc".into(),
+                signature: vec![1],
+            }
+        }
+
+        fn execute(
+            &self,
+            _: &NodeSpec,
+            _: &ContextManifest,
+            _: &A2aAttempt,
+        ) -> Result<NodeOutput, AdapterError> {
+            Ok(self.output.clone())
+        }
+
+        fn cancel(&self, _: &A2aAttempt) -> Result<(), AdapterError> {
+            self.cancellations.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    fn live_adapter(output: NodeOutput) -> (A2aAdapter, Arc<AtomicUsize>) {
+        let cancellations = Arc::new(AtomicUsize::new(0));
+        let transport = Arc::new(StubA2aTransport {
+            output,
+            cancellations: Arc::clone(&cancellations),
+        });
+        let adapter =
+            A2aAdapter::with_transport(a2a_descriptor(), Arc::new(AcceptA2aIdentity), transport)
+                .expect("live adapter");
+        (adapter, cancellations)
+    }
+
+    #[test]
+    fn a2a_adapter_admits_only_bounded_verified_work() {
+        let (adapter, _) = live_adapter(NodeOutput::Success {
+            output_json: serde_json::json!({"result": "ok"}),
+            artifacts: Vec::new(),
+            cost_usd_micros: 1,
+            tokens_used: 7,
+        });
+        adapter
+            .validate_workflow_admission(&spec(NodeKind::Agent), &bounded_manifest(), "/workspace")
+            .expect("bounded verified admission");
+        let attempt = A2aAttempt::from_manifest(&bounded_manifest());
+        assert!(matches!(
+            adapter.execute_attempt(&spec(NodeKind::Agent), &bounded_manifest(), &attempt),
+            Ok(NodeOutput::Success { .. })
+        ));
+    }
+
+    #[test]
+    fn a2a_adapter_rejects_usage_over_manifest_budget_and_cancels_by_attempt() {
+        let (adapter, cancellations) = live_adapter(NodeOutput::Success {
+            output_json: serde_json::json!({"result": "ok"}),
+            artifacts: Vec::new(),
+            cost_usd_micros: 1,
+            tokens_used: 101,
+        });
+        let manifest = bounded_manifest();
+        let attempt = A2aAttempt::from_manifest(&manifest);
+        assert!(matches!(
+            adapter.execute_attempt(&spec(NodeKind::Agent), &manifest, &attempt),
+            Ok(NodeOutput::Failure {
+                class: FailureClass::BudgetExceeded,
+                ..
+            })
+        ));
+        adapter.cancel(&attempt).expect("transport cancellation");
+        assert!(attempt.is_cancelled());
+        assert_eq!(cancellations.load(Ordering::SeqCst), 1);
+    }
+}

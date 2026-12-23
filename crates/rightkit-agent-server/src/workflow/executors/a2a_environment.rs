@@ -345,3 +345,211 @@ pub fn try_build_daemon_a2a_adapter(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_workflow::control_plane::context::{ContextBudget, ContextBuilder};
+    use rightkit_workflow::control_plane::domain::{
+        BackoffStrategy, Capability, CapabilitySet, EdgeSpec, NodeId, NodeKind, RetryPolicy, RunId,
+    };
+    use rightkit_workflow::control_plane::ids::Prefix;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn run_id(s: &str) -> RunId {
+        RunId::new(Prefix::WorkflowRun, s)
+    }
+
+    fn node_id(s: &str) -> NodeId {
+        NodeId::new(Prefix::NodeRun, s)
+    }
+
+    fn spec(kind: NodeKind) -> NodeSpec {
+        NodeSpec {
+            id: format!("n_test_{kind:?}"),
+            kind,
+            label: None,
+            capabilities: CapabilitySet::empty(),
+            edges: Vec::<EdgeSpec>::new(),
+            retry: RetryPolicy {
+                max_attempts: 1,
+                backoff: BackoffStrategy::Fixed { delay_ms: 100 },
+                retryable: Vec::new(),
+            },
+            config: Default::default(),
+        }
+    }
+
+    fn bounded_manifest() -> ContextManifest {
+        ContextBuilder::new("v1")
+            .with_provenance(run_id("r1"), node_id("n1"), 0)
+            .with_capabilities(CapabilitySet::from_iter([Capability::new("model.call")]))
+            .with_budget(ContextBudget {
+                deadline_unix_ms: Some(
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .expect("clock")
+                        .as_millis() as i64
+                        + 5_000,
+                ),
+                max_tokens: Some(100),
+                max_cost_usd_micros: Some(10),
+                ..ContextBudget::unbounded()
+            })
+            .build()
+            .expect("build bounded manifest")
+    }
+
+    fn a2a_descriptor() -> A2aExecutorDescriptor {
+        A2aExecutorDescriptor {
+            executor_id: "exec-1".into(),
+            identity_did: "did:example:exec-1".into(),
+            capabilities: CapabilitySet::from_iter([Capability::new("model.call")]),
+            max_budget_tokens: 1000,
+            max_wall_clock_ms: 5000,
+            workspace_root: "/workspace".into(),
+            cancellation_token_kind: "cooperative".into(),
+            result_schema_version: 1,
+            trust_root_pubkey_hash: "deadbeef".into(),
+        }
+    }
+
+    /// The production constructor requires HTTPS; the loopback test server
+    /// speaks plain HTTP.
+    fn new_for_test(
+        base_url: &str,
+        workspace_root: &str,
+    ) -> Result<TrustedRemoteTransport, String> {
+        TrustedRemoteTransport::new_with_transport_security(base_url, workspace_root, false)
+    }
+
+    #[test]
+    fn daemon_a2a_verifier_rejects_untrusted_key() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let trusted = SigningKey::from_bytes(&[7u8; 32]);
+        let attacker = SigningKey::from_bytes(&[9u8; 32]);
+        let verifier = Ed25519TrustRootVerifier::new(&rightkit_crypto::hex_encode(
+            &trusted.verifying_key().to_bytes(),
+        ))
+        .expect("trusted verifier");
+        let message = b"a2a-challenge";
+        let proof = A2aIdentityProof {
+            key_id: "attacker".into(),
+            algorithm: "ed25519".into(),
+            signed_payload_hash: std::str::from_utf8(message).unwrap().into(),
+            signature: attacker.sign(message).to_bytes().to_vec(),
+        };
+        let mut descriptor = a2a_descriptor();
+        descriptor.trust_root_pubkey_hash = rightkit_fs::digest::sha256_bytes(
+            AsRef::<[u8]>::as_ref(&trusted.verifying_key().to_bytes()),
+        );
+        assert!(
+            verifier.verify(&descriptor, &proof).is_err(),
+            "verifier must reject a proof signed by an untrusted key"
+        );
+    }
+
+    #[test]
+    fn daemon_a2a_verifier_rejects_wrong_trust_root_hash() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let trusted = SigningKey::from_bytes(&[7u8; 32]);
+        let verifier = Ed25519TrustRootVerifier::new(&rightkit_crypto::hex_encode(
+            &trusted.verifying_key().to_bytes(),
+        ))
+        .expect("trusted verifier");
+        let message = b"a2a-challenge";
+        let proof = A2aIdentityProof {
+            key_id: "remote".into(),
+            algorithm: "ed25519".into(),
+            signed_payload_hash: std::str::from_utf8(message).unwrap().into(),
+            signature: trusted.sign(message).to_bytes().to_vec(),
+        };
+        let mut descriptor = a2a_descriptor();
+        // Declare a trust root that does NOT match the configured key.
+        descriptor.trust_root_pubkey_hash = rightkit_fs::digest::sha256_bytes(&[0u8; 32]);
+        assert!(
+            verifier.verify(&descriptor, &proof).is_err(),
+            "verifier must reject a descriptor advertising a mismatched trust root"
+        );
+    }
+
+    #[test]
+    fn daemon_a2a_transport_performs_real_handshake_and_execution() {
+        use ed25519_dalek::{Signer, SigningKey};
+        use tiny_http::{Response, Server};
+
+        // The remote executor's signing keypair (its cryptographic identity).
+        let signing = SigningKey::from_bytes(&[7u8; 32]);
+        let verifying = signing.verifying_key();
+        let pubkey_hex = rightkit_crypto::hex_encode(&verifying.to_bytes());
+
+        let server = Server::http("127.0.0.1:0").expect("bind test A2A server");
+        let base = format!("http://{}", server.server_addr());
+        let challenge = b"a2a-handshake-challenge";
+        let proof = serde_json::json!({
+            "key_id": "remote-exec-1",
+            "algorithm": "ed25519",
+            "signed_payload_hash": std::str::from_utf8(challenge).unwrap(),
+            "signature": signing.sign(challenge).to_bytes().to_vec(),
+        });
+        let proof_body = serde_json::to_string(&proof).expect("proof body");
+        let success = serde_json::json!({
+            "status": "success",
+            "value": {
+                "output_json": {"result": "ok"},
+                "artifacts": [],
+                "cost_usd_micros": 1,
+                "tokens_used": 7
+            }
+        });
+        let success_body = serde_json::to_string(&success).expect("success body");
+        let handle = std::thread::spawn(move || {
+            for _ in 0..2 {
+                if let Ok(request) = server.recv() {
+                    let body = match request.url() {
+                        "/a2a/v1/identity" => proof_body.clone(),
+                        "/a2a/v1/execute" => success_body.clone(),
+                        _ => "null".to_string(),
+                    };
+                    let _ = request.respond(Response::from_string(body));
+                }
+            }
+        });
+
+        // The verifier is built from the matching trust-root key.
+        let verifier = Ed25519TrustRootVerifier::new(&pubkey_hex).expect("verifier");
+        let mut descriptor = a2a_descriptor();
+        descriptor.trust_root_pubkey_hash =
+            rightkit_fs::digest::sha256_bytes(AsRef::<[u8]>::as_ref(&verifying.to_bytes()));
+        // Construction performs the real trust handshake against the running
+        // server and caches the remote's identity proof.
+        let transport = new_for_test(&base, &descriptor.workspace_root)
+            .expect("handshake transport");
+        let adapter =
+            A2aAdapter::with_transport(descriptor, Arc::new(verifier), Arc::new(transport))
+                .expect("live adapter");
+
+        // The daemon-supplied transport must present the handshake proof and
+        // the fail-closed verifier must accept it for bounded admission.
+        adapter
+            .validate_workflow_admission(&spec(NodeKind::Agent), &bounded_manifest(), "/workspace")
+            .expect("bounded verified admission");
+        let attempt = A2aAttempt::from_manifest(&bounded_manifest());
+        let output = adapter
+            .execute_attempt(&spec(NodeKind::Agent), &bounded_manifest(), &attempt)
+            .expect("remote execution");
+        assert!(
+            matches!(output, NodeOutput::Success { .. }),
+            "real remote transport must return the executed result"
+        );
+        handle.join().expect("A2A test server thread");
+    }
+
+    #[test]
+    fn daemon_a2a_transport_rejects_insecure_http_before_handshake() {
+        match TrustedRemoteTransport::new("http://127.0.0.1:1", "/workspace", "did:test") {
+            Err(error) => assert!(error.contains("must use HTTPS")),
+            Ok(_) => panic!("production transport must require HTTPS"),
+        }
+    }
+}

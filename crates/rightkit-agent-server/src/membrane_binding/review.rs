@@ -912,3 +912,55 @@ impl From<ReviewValidationError> for BackgroundSemanticReviewValidationError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cursor() -> ForegroundMemoryCursorV1 {
+        ForegroundMemoryCursorV1 {
+            session_id: "session-1".into(),
+            last_seq: 8,
+            cursor_digest: ForegroundMemoryCursorV1::digest_for("session-1", 8),
+        }
+    }
+
+    #[test]
+    fn review_request_is_bound_to_live_provider_authority_and_cursor() {
+        let request = BackgroundSemanticReviewRequestV1 {
+            schema_version: BackgroundSemanticReviewRequestV1::SCHEMA_VERSION,
+            job_id: "job-1".into(),
+            request_id: "review-1".into(),
+            job_kind: BackgroundReviewJobKindV1::CortexSemanticDream,
+            session_id: "session-1".into(),
+            task_id: Some("task-1".into()),
+            turn_id: "turn-1".into(),
+            cursor: cursor(),
+            events: Vec::new(),
+            foreground_memory_state: ForegroundMemoryStateV1::AvailableNoEmission,
+            budgets: BackgroundSemanticReviewBudgetV1 {
+                per_turn_input_tokens: 512,
+                aggregate_input_tokens: 1_024,
+            },
+            deadline_at_unix_ms: 200,
+            restricted_capabilities: RestrictedCapabilitiesV1::default(),
+            provider_authority: LiveProviderAuthorityV1 {
+                provider_id: "configured-provider".into(),
+                model_profile: "semantic_context_fast".into(),
+                authority_revision: "route-rev-1".into(),
+            },
+        };
+        assert!(request.validate().is_ok());
+        let mut mismatched = request.clone();
+        mismatched.session_id = "other-session".into();
+        assert!(matches!(
+            mismatched.validate(),
+            Err(BackgroundSemanticReviewValidationError::IdentityMismatch(
+                "cursor.session_id"
+            ))
+        ));
+        let mut unrouted = request;
+        unrouted.provider_authority.provider_id = " ".into();
+        assert!(unrouted.validate().is_err());
+    }
+}

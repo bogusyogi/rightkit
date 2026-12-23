@@ -457,3 +457,34 @@ fn hook_exit_outcome(
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// H8 negative control: no real host execution (launch denied, spawn
+    /// failure, timeout) is never admitted, whatever event fired.
+    #[test]
+    fn admission_rejects_hook_with_denied_launch() {
+        let admission = HookAdmissionV1::from_execution(false, false, Vec::new());
+        assert_eq!(
+            admission,
+            HookAdmissionV1::Rejected {
+                reason: HookRejectionReasonV1::NoRealExecution
+            }
+        );
+        assert!(!admission.is_admitted());
+    }
+
+    #[test]
+    fn admission_admits_confirmed_hook_execution() {
+        let admission = HookAdmissionV1::from_execution(true, false, vec!["echo ran".to_string()]);
+        assert_eq!(
+            admission,
+            HookAdmissionV1::Admitted {
+                invoked: vec!["echo ran".to_string()]
+            }
+        );
+        assert!(admission.is_admitted());
+    }
+}

@@ -2579,3 +2579,21 @@ mod stored_row_permission_mode_tests {
         assert_eq!(response["session"]["driverKind"], "claude");
     }
 }
+
+#[cfg(test)]
+mod safe_mode_toolset_tests {
+    use super::effective_session_toolset;
+
+    #[test]
+    fn safe_mode_forces_read_only_toolset() {
+        assert_eq!(effective_session_toolset(true, None), Some("read-only"));
+        assert_eq!(
+            effective_session_toolset(true, Some("desktop-full")),
+            Some("read-only")
+        );
+        assert_eq!(
+            effective_session_toolset(false, Some("dev-safe")),
+            Some("dev-safe")
+        );
+    }
+}

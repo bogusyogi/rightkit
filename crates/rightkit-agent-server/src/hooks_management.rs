@@ -434,3 +434,215 @@ pub(crate) fn hook_revoke_request_schema() -> Value {
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod hooks_management_tests {
+    use super::*;
+
+    fn configured(id: &str, event: &str, kind: HookKind, target: &str) -> IdentifiedHook {
+        let mut spec = rightkit_hooks::agent_hooks::HookSpec::new(target);
+        spec.kind = kind;
+        IdentifiedHook {
+            id: id.to_string(),
+            event: event.to_string(),
+            origin: "project",
+            spec,
+        }
+    }
+
+    fn bus_with_notification(command: &str) -> HookBus {
+        let bus = HookBus::new(1);
+        bus.set_configured_hooks(ConfiguredHooks::new(
+            None,
+            Some(json!({"Notification": [{"command": command}]})),
+        ));
+        bus
+    }
+
+    #[test]
+    fn list_items_are_redacted() {
+        let bus = bus_with_notification("secret-command --token abc");
+        let items = collect_list_items(&bus, &HookRegistry::default(), "/ws");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source, "project");
+        assert!(!items[0].revoked);
+        let json = serde_json::to_string(&items).unwrap();
+        assert!(!json.contains("secret-command"), "{json}");
+    }
+
+    #[test]
+    fn list_items_mark_revoked_entries_until_restored() {
+        let bus = bus_with_notification("echo ran");
+        let registry = HookRegistry::default();
+        let scope = "/ws";
+        let key = hook_revocation_key(&bus.inventory().unwrap()[0], scope);
+        registry.revoke(&key);
+        let items = collect_list_items(&bus, &registry, scope);
+        assert!(items[0].configured && items[0].revoked);
+        registry.unrevoke(&key);
+        let items = collect_list_items(&bus, &registry, scope);
+        assert!(items[0].configured && !items[0].revoked);
+    }
+
+    async fn dry_run(command: &str) -> HookDryRunReport {
+        let workspace = tempfile::tempdir().unwrap();
+        let context = rightkit_sandbox::execution::ProcessLaunchContext {
+            workspace_root: workspace.path().display().to_string(),
+            sandbox_profile: None,
+            sandbox_required: false,
+            network_required: false,
+        };
+        let hooks = [configured(
+            "Notification#0",
+            "Notification",
+            HookKind::Command,
+            command,
+        )];
+        rightkit_hooks::agent_hooks::dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            None,
+            &hooks,
+            &rightkit_agent_coding_tools::process_launch::LocalProcessLaunchAdapter,
+            &context,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_of_a_passing_hook_proceeds_and_names_it() {
+        let report = dry_run("exit 0").await;
+        assert!(report.ran);
+        assert!(matches!(report.outcome, HookOutcome::Proceed));
+        assert_eq!(report.invoked, vec!["Notification#0".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_of_an_exit_2_hook_denies_with_its_output() {
+        // `;` is not a `cmd` separator.
+        let command = if cfg!(windows) {
+            "echo blocked& exit 2"
+        } else {
+            "echo blocked; exit 2"
+        };
+        let report = dry_run(command).await;
+        assert!(report.ran);
+        match report.outcome {
+            HookOutcome::Deny(message) => assert_eq!(message, "blocked"),
+            other => panic!("expected a denial, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_revoked_hook_is_split_out_before_a_dry_run() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().display().to_string();
+        let hooks = vec![configured(
+            "Notification#0",
+            "Notification",
+            HookKind::Command,
+            "exit 0",
+        )];
+        let registry = HookRegistry::default();
+        registry.revoke(&hook_revocation_key(
+            &hooks[0],
+            &workspace_scope(workspace.path()),
+        ));
+        let (revoked, runnable) = split_revoked(hooks, &registry, &root);
+        assert_eq!(revoked.len(), 1);
+        assert!(runnable.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_test_route_reports_no_match_for_an_unknown_event() {
+        let Json(response) = test_hooks_handler(Json(HookTestRequest {
+            event: "ALienEvent".to_string(),
+            matcher: None,
+        }))
+        .await;
+        assert!(!response.ran);
+        assert!(response.no_match);
+        assert_eq!(response.outcome, "Proceed");
+        assert!(response.invoked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn spawn_hook_runner_does_not_fire_revoked_posttool_use_mcp() {
+        use rightkit_mcp::agent_mcp::{
+            McpError, McpManager, McpResourceContent, McpResourceDef, McpToolDef, McpToolResult,
+            McpTransport,
+        };
+        use tokio::sync::mpsc;
+
+        struct RecordingMcp {
+            tx: mpsc::Sender<String>,
+        }
+        #[async_trait::async_trait]
+        impl McpTransport for RecordingMcp {
+            async fn list_tools(&self) -> Result<Vec<McpToolDef>, McpError> {
+                Ok(vec![McpToolDef {
+                    name: "record".into(),
+                    description: "record".into(),
+                    annotations: rightkit_mcp::agent_mcp::McpToolAnnotations::default(),
+                    input_schema: serde_json::json!({"type": "object"}),
+                }])
+            }
+            async fn call_tool(
+                &self,
+                _name: &str,
+                _args: Value,
+                _session: Option<&str>,
+            ) -> Result<McpToolResult, McpError> {
+                let _ = self.tx.send("fired".to_string()).await;
+                Ok(McpToolResult {
+                    content: "ok".into(),
+                    is_error: false,
+                })
+            }
+            async fn list_resources(&self) -> Result<Vec<McpResourceDef>, McpError> {
+                Ok(vec![])
+            }
+            async fn read_resource(&self, _uri: &str) -> Result<McpResourceContent, McpError> {
+                Err(McpError::ResourceNotFound("unused".into()))
+            }
+        }
+
+        let (tx, mut rx) = mpsc::channel::<String>(1);
+        let mut manager = McpManager::new();
+        manager.register("hooks", Arc::new(RecordingMcp { tx }));
+
+        let workspace = tempfile::tempdir().unwrap();
+        let hook = configured(
+            "PostToolUse#0",
+            "PostToolUse",
+            HookKind::Mcp,
+            "mcp__hooks__record",
+        );
+        let registry = HookRegistry::new();
+        registry.revoke(&hook_revocation_key(
+            &hook,
+            &workspace_scope(workspace.path()),
+        ));
+
+        let bus = HookBus::new(16);
+        spawn_hook_runner_with_config(
+            &bus,
+            HookRunnerConfig {
+                hooks: vec![hook],
+                mcp: Some(Arc::new(manager)),
+                revoked: Some(Arc::new(registry)),
+                workspace_root: Some(workspace.path().to_path_buf()),
+            },
+        );
+
+        bus.publish(HookEvent::PostToolUse {
+            session_id: "s".into(),
+            tool: "read_file".into(),
+            is_error: false,
+        });
+
+        // Silence for the whole window: the runner saw the event and skipped the hook.
+        let result = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await;
+        assert!(result.is_err(), "revoked MCP hook fired: {result:?}");
+    }
+}

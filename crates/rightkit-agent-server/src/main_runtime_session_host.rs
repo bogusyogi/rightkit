@@ -2407,3 +2407,307 @@ fn inline_resync_event(
         high_water_mark,
     }
 }
+
+#[cfg(all(test, windows))]
+mod mcp_launch_policy_tests {
+    #[tokio::test]
+    async fn normal_mcp_launch_honors_host_context_and_resource_admission() {
+        use rightkit_agent_engine_runtime_resources::ServiceScope;
+        use rightkit_agent_coding_tools::process_resource_authority::{
+            install_process_resource_profile, ResourceKind, ResourceProfile,
+        };
+        use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchContext};
+        let governor = install_process_resource_profile(ResourceProfile::Expanded).unwrap();
+        let root = std::env::temp_dir().to_string_lossy().into_owned();
+        let scope = ServiceScope::Workspace(root.clone());
+        let prior = governor.usage(ResourceKind::Mcp, &scope);
+        let launcher = super::governed_mcp_process_launcher().unwrap();
+        let mut child = launcher
+            .spawn(CommandLaunchSpec {
+                program: "cmd.exe".into(),
+                argv: vec!["/d".into(), "/c".into(), "exit 0".into()],
+                cwd: root.clone(),
+                context: ProcessLaunchContext {
+                    workspace_root: root,
+                    sandbox_profile: None,
+                    sandbox_required: false,
+                    network_required: false,
+                },
+                env: vec![],
+            })
+            .await
+            .expect("normal MCP host policy must permit launch");
+        assert_eq!(governor.usage(ResourceKind::Mcp, &scope), prior + 1);
+        assert!(!child.sandbox_proof().unwrap().enforced);
+        assert_eq!(child.wait().await.unwrap(), 0);
+        drop(child);
+        assert_eq!(governor.usage(ResourceKind::Mcp, &scope), prior);
+    }
+}
+
+#[cfg(test)]
+mod session_execution_host_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn ordinary_run_defaults_to_inline_host() {
+        assert_eq!(parse_run_host_mode(None).unwrap(), RunHostMode::Inline);
+        assert_eq!(parse_run_host_mode(Some("")).unwrap(), RunHostMode::Inline);
+        assert_eq!(
+            parse_run_host_mode(Some("inline")).unwrap(),
+            RunHostMode::Inline
+        );
+        assert_eq!(
+            parse_run_host_mode(Some("local")).unwrap(),
+            RunHostMode::Inline
+        );
+    }
+
+    #[test]
+    fn service_host_requires_explicit_selection() {
+        assert_eq!(
+            parse_run_host_mode(Some("service")).unwrap(),
+            RunHostMode::Service
+        );
+        assert_eq!(
+            parse_run_host_mode(Some("daemon")).unwrap(),
+            RunHostMode::Service
+        );
+        assert!(parse_run_host_mode(Some("auto")).is_err());
+    }
+
+    #[test]
+    fn capability_routing_is_inline_only_for_ordinary_local_execution() {
+        let cases = [
+            (
+                HostCapabilityRequirement::OrdinaryLocal,
+                RunHostMode::Inline,
+            ),
+            (
+                HostCapabilityRequirement::ExplicitService,
+                RunHostMode::Service,
+            ),
+        ];
+        for (requirement, expected) in cases {
+            assert_eq!(
+                requirement.host_mode(),
+                expected,
+                "host routing drifted for {requirement:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_and_service_share_identical_session_create_payload() {
+        let args = super::run_session_unit_tests::output_mode_args();
+        let payload = daemon_session_create_body(&args, "s1", "/work");
+        assert_eq!(payload["id"], "s1");
+        assert_eq!(payload["workspaceRoot"], "/work");
+        assert_eq!(payload["permissionMode"], "ask");
+        assert_eq!(payload["mcpChannel"], "cli");
+    }
+
+    #[test]
+    fn parsed_cli_commands_use_production_route_classifier() {
+        use clap::Parser;
+
+        let cases = [
+            (&["app", "run", "hello"][..], CliHostRoute::InlineHost),
+            (
+                &["app", "recipe", "run", "recipe.json"][..],
+                CliHostRoute::InlineHost,
+            ),
+            (
+                &["app", "spec", "clarify", "spec-1"][..],
+                CliHostRoute::ServiceProjection,
+            ),
+            (
+                &["app", "mcp-server", "--session-id", "s1"][..],
+                CliHostRoute::ServiceProjection,
+            ),
+            (&["app", "mcp-server"][..], CliHostRoute::InlineHost),
+            (
+                &["app", "schedule", "list"][..],
+                CliHostRoute::ServiceProjection,
+            ),
+        ];
+        for (argv, expected) in cases {
+            let cli = crate::cli::Cli::try_parse_from(argv).expect("real CLI parse");
+            let actual = classify_cli_host_route(&cli.command);
+            assert_eq!(actual, expected, "route drift for {argv:?}");
+        }
+    }
+
+    #[test]
+    fn explicit_service_selection_applies_to_every_inline_session_entrypoint() {
+        use clap::Parser;
+
+        for argv in [
+            &["app", "run", "hello"][..],
+            &["app", "recipe", "run", "recipe.json"][..],
+        ] {
+            let cli = crate::cli::Cli::try_parse_from(argv).expect("real CLI parse");
+            assert_eq!(
+                classify_cli_host_route_with_service_selection(&cli.command, true),
+                CliHostRoute::ServiceHost,
+                "explicit ServiceHost selection was ignored for {argv:?}"
+            );
+            assert_eq!(
+                classify_cli_host_route_with_service_selection(&cli.command, false),
+                CliHostRoute::InlineHost,
+                "ordinary local session unexpectedly selected ServiceHost for {argv:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod inline_history_command_tests {
+    use super::*;
+
+    fn durable_storage(
+        session_id: &str,
+        payloads: &[String],
+    ) -> rightkit_agent_engine_storage::Storage {
+        let mut storage = rightkit_agent_engine_storage::Storage::open_in_memory().unwrap();
+        storage
+            .create_session(&rightkit_agent_engine_storage::SessionRow {
+                id: session_id.to_string(),
+                title: "t".into(),
+                workspace_root: "/ws".into(),
+                created_at: "t".into(),
+                updated_at: "t".into(),
+                parent_session_id: None,
+                role: None,
+                status: "idle".into(),
+                config_json: "{}".into(),
+                tags: String::new(),
+                recovery_marker: None,
+            })
+            .unwrap();
+        for payload in payloads {
+            storage
+                .append_event(session_id, "userMessageSubmitted", payload)
+                .unwrap();
+        }
+        storage
+    }
+
+    fn inline_host(storage: rightkit_agent_engine_storage::Storage) -> SessionExecutionHost {
+        SessionExecutionHost::Inline(Box::new(InlineHost {
+            state: api::DaemonState::new("").with_storage(api::SharedStorage::new(storage)),
+        }))
+    }
+
+    fn user_event(session_id: &str, seq: i64) -> String {
+        format!(
+            r#"{{"$kind":"userMessageSubmitted","sessionId":"{session_id}","seq":{seq},"createdAt":"t","text":"m{seq}"}}"#
+        )
+    }
+
+    fn seqs(page: &serde_json::Value) -> Vec<i64> {
+        page.as_array()
+            .expect("history page is a JSON array")
+            .iter()
+            .filter_map(|event| event["seq"].as_i64())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn inline_history_pages_backward_exclusive_bounded_and_ascending() {
+        let payloads: Vec<String> = (1..=6).map(|seq| user_event("hist", seq)).collect();
+        let host = inline_host(durable_storage("hist", &payloads));
+
+        // Exclusive cursor + finite limit + ascending order within the page.
+        let page = host.fetch_history("hist", 5, 2).await.expect("page");
+        assert_eq!(seqs(&page), vec![3, 4]);
+        let earlier = host.fetch_history("hist", 3, 2).await.expect("page");
+        assert_eq!(seqs(&earlier), vec![1, 2]);
+        // An exhausted page is an empty array, not an error.
+        let exhausted = host.fetch_history("hist", 1, 10).await.expect("exhausted");
+        assert!(seqs(&exhausted).is_empty());
+    }
+
+    #[tokio::test]
+    async fn inline_history_missing_session_is_an_explicit_error() {
+        let host = inline_host(durable_storage("hist", &[user_event("hist", 1)]));
+        let error = host
+            .fetch_history("ghost", 10, 5)
+            .await
+            .expect_err("missing session must not page as empty");
+        assert!(
+            error.contains("session_not_found"),
+            "missing-session error must stay distinguishable from an exhausted page: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn inline_empty_durable_session_is_exhausted_not_missing() {
+        let host = inline_host(durable_storage("empty", &[]));
+        let page = host
+            .fetch_history("empty", 10, 5)
+            .await
+            .expect("empty session page");
+        assert!(page.as_array().unwrap().is_empty());
+        assert!(host.events_after("empty", 0).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn inline_history_corrupt_payload_surfaces_continuity_error() {
+        let host = inline_host(durable_storage("hist", &["not valid json".to_string()]));
+        let error = host
+            .fetch_history("hist", 10, 5)
+            .await
+            .expect_err("corrupt durable row must not decode as an empty page");
+        assert!(
+            error.contains("history_catch_up_failed"),
+            "corrupt history must surface the catch-up continuity error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn inline_commands_use_the_shared_dispatch_flow() {
+        let host = inline_host(rightkit_agent_engine_storage::Storage::open_in_memory().unwrap());
+
+        let not_a_command = host.execute_command("hello", None).await.unwrap();
+        assert_eq!(not_a_command["success"], serde_json::json!(false));
+        assert!(not_a_command["output"]
+            .as_str()
+            .unwrap()
+            .contains("must start with /"));
+
+        let unknown = host
+            .execute_command("/definitely-not-a-command", None)
+            .await
+            .unwrap();
+        assert_eq!(unknown["success"], serde_json::json!(false));
+        assert!(unknown["output"]
+            .as_str()
+            .unwrap()
+            .contains("Unknown command"));
+    }
+}
+
+#[cfg(test)]
+mod inline_mcp_fixtures {
+    use super::InlineMcpProjection;
+
+    /// Projections over a test-local `DaemonState` instead of the shared inline host.
+    impl InlineMcpProjection {
+        pub(crate) async fn build_with_state(
+            state: crate::api::DaemonState,
+            workspace: &std::path::Path,
+            allow_mutate: bool,
+        ) -> Result<Self, String> {
+            Self::build_with_state_impl(state, workspace, allow_mutate).await
+        }
+
+        pub(crate) async fn build_vendor_with_state(
+            state: crate::api::DaemonState,
+            workspace: &std::path::Path,
+        ) -> Result<Self, String> {
+            Self::build_with_state_and_mode(state, workspace, true, "ask").await
+        }
+    }
+}

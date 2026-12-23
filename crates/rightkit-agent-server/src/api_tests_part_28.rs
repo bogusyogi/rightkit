@@ -121,13 +121,7 @@ async fn slash_model_rejects_subagent_sessions() {
 #[tokio::test]
 async fn memory_routes_add_and_search_entries() {
     let memory = crate::test_support::FakeMemoryBackend::new();
-    let provenance =
-        rightkit_memory::memory_provenance::MemoryProvenanceStore::from_backend(memory.clone());
-    let app = build_router(
-        DaemonState::new("")
-            .with_memory_backend(memory)
-            .with_memory_provenance(provenance),
-    );
+    let app = build_router(DaemonState::new("").with_memory_backend(memory));
     let create = app
             .clone()
             .oneshot(
@@ -137,7 +131,7 @@ async fn memory_routes_add_and_search_entries() {
                     .header("content-type", "application/json")
                     .body(Body::from(
                         r#"{
-                            "content": "When touching the scheduler, run cargo test -p coderight scheduler.",
+                            "content": "When touching the scheduler, run cargo test -p demo scheduler.",
                             "keywords": ["scheduler", "cargo"]
                         }"#,
                     ))
@@ -171,7 +165,7 @@ async fn memory_routes_add_and_search_entries() {
 #[tokio::test]
 async fn telegram_status_redacts_token_and_reports_bindings() {
     let binding_path = std::env::temp_dir().join(format!(
-        "coderight-telegram-bindings-{}.json",
+        "server-telegram-bindings-{}.json",
         std::process::id()
     ));
     std::fs::write(
@@ -179,7 +173,7 @@ async fn telegram_status_redacts_token_and_reports_bindings() {
         r#"{"chats":{"12345":"default","67890":"review"}}"#,
     )
     .unwrap();
-    let mut cfg = rightkit_app_settings::agent_config::RemoteConfig::default();
+    let mut cfg = rightkit_agent_config::RemoteConfig::default();
     cfg.telegram_token = Some("secret-token".to_string());
     cfg.telegram_allowed_users = vec![12345, 67890];
     let mut state = DaemonState::new("").with_telegram_remote_config(cfg);
@@ -192,12 +186,12 @@ async fn telegram_status_redacts_token_and_reports_bindings() {
         runtime.update_offset = 42;
         runtime.active_chat_count = 2;
         runtime.chat_cursors = vec![
-            crate::telegram_task::TelegramChatCursorStatus {
+            rightkit_bot_messaging::telegram_poll::TelegramChatCursorStatus {
                 chat_label: "chat-1".to_string(),
                 session_id: "default".to_string(),
                 last_pushed_seq: 10,
             },
-            crate::telegram_task::TelegramChatCursorStatus {
+            rightkit_bot_messaging::telegram_poll::TelegramChatCursorStatus {
                 chat_label: "chat-2".to_string(),
                 session_id: "review".to_string(),
                 last_pushed_seq: 20,
@@ -267,7 +261,7 @@ async fn telegram_test_blocks_when_remote_is_not_configured() {
 #[tokio::test]
 async fn telegram_test_passes_when_configured_and_poll_succeeded_without_secret_echo() {
     let binding_path = std::env::temp_dir().join(format!(
-        "coderight-telegram-test-bindings-{}.json",
+        "server-telegram-test-bindings-{}.json",
         std::process::id()
     ));
     std::fs::write(
@@ -275,7 +269,7 @@ async fn telegram_test_passes_when_configured_and_poll_succeeded_without_secret_
         r#"{"chats":{"12345":"default","67890":"session-2"}}"#,
     )
     .unwrap();
-    let mut cfg = rightkit_app_settings::agent_config::RemoteConfig::default();
+    let mut cfg = rightkit_agent_config::RemoteConfig::default();
     cfg.telegram_token = Some("secret-token".to_string());
     cfg.telegram_allowed_users = vec![12345];
     let storage = Arc::new(tokio::sync::Mutex::new(

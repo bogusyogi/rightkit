@@ -317,3 +317,6 @@ pub(crate) fn append_event_via_storage_authority(
             .map_err(|error| error.to_string())
     }
 }
+
+#[cfg(test)]
+include!("api_tests.rs");
