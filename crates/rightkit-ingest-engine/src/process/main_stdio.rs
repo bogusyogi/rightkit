@@ -12,8 +12,10 @@ use rightkit_sidecar::{
 /// with the same limit (`ENGINE_FRAME_LIMIT`).
 const MAX_FRAME_BYTES: usize = ENGINE_FRAME_LIMIT;
 
-/// How long the engine waits for its tools to die once its parent is gone.
-const PARENT_GONE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long the engine waits for its tools to leave before it kills them. Shorter than the shell's
+/// own wait at quit (1.5 s, `SHUTDOWN_GRACE` in `rightkit-ingest-tauri`): after that the shell ends
+/// this process, and a tool that ignored the stop would be left running.
+const PARENT_GONE_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The parent (the shell) is gone or quitting: end the tools this engine started, so they
 /// do not outlive the app. Jobs they belonged to stay recoverable
