@@ -149,10 +149,18 @@ fn orphan_pem_ends(bytes: &[u8], part: Range<usize>, found: &mut Vec<Range<usize
         let rest = &bytes[after..part.end];
         let line = position(rest, b"\n").unwrap_or(rest.len());
         let end = after + position(&rest[..line], b"-----").map_or(line, |close| close + 5);
-        found.push(start..end);
+        // `-----END OF REPORT-----` under a word is no key: the marker names a key, or what stands
+        // above it is as long as key lines are.
+        let label = &bytes[after..end];
+        if position(label, b"KEY").is_some() || marker - start >= KEY_LINES_MIN {
+            found.push(start..end);
+        }
         from = end;
     }
 }
+
+/// Fewest characters of key lines above an END marker that does not name a key.
+const KEY_LINES_MIN: usize = 32;
 
 fn position(bytes: &[u8], wanted: &[u8]) -> Option<usize> {
     bytes.windows(wanted.len()).position(|part| part == wanted)

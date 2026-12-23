@@ -129,13 +129,13 @@ pub fn info(settings: &Settings, path: &str, args: &Value, _gateway: bool) -> Re
             .take(start - from + TAIL_WINDOW)
             .read_to_end(&mut bytes)
             .map_err(|e| Refusal::new("read_failed", format!("could not read: {}", e.kind())))?;
-        if bytes.contains(&0) {
+        let mut first = ((start - from) as usize).min(bytes.len());
+        if bytes[first..].contains(&0) {
             return Err(Refusal::new(
                 "unsupported_format",
                 "tail reads text files; this one holds binary data",
             ));
         }
-        let mut first = ((start - from) as usize).min(bytes.len());
         // A window that starts inside the file starts inside a line: drop that partial line.
         let mut more_before = start > 0;
         if start > 0
