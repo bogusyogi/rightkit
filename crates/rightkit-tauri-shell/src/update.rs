@@ -1601,10 +1601,17 @@ pub fn right_suite_licensed_host(
         .map(|config| config.with_requirement(requirement))
         .map_err(|error| format!("update authorization is not configured: {error}"))?;
     let authority = LicenseAuthority::new(rightkit_license::UpdateAuthProvider::new(client, auth));
-    let policy = UpdateHostPolicy::right_suite(app_key)
-        .map_err(|error| format!("update host policy is invalid: {error:?}"))?;
-    UpdateHost::new(UpdatePolicy::new(policy), authority, transport)
+    let policy = right_suite_update_policy(app_key)?;
+    UpdateHost::new(policy, authority, transport)
         .map_err(|error| format!("update host is invalid: {error:?}"))
+}
+
+/// The licensed host's policy: the suite hosts and the contract's release-status URL
+/// ([`UpdatePolicy::right_suite`]). Without the URL `release_status` answers `unsupported`.
+#[cfg(feature = "update-license")]
+fn right_suite_update_policy(app_key: &str) -> Result<UpdatePolicy, String> {
+    UpdatePolicy::right_suite(app_key)
+        .map_err(|error| format!("update host policy is invalid: {error:?}"))
 }
 
 #[cfg(feature = "update-license")]
@@ -2896,6 +2903,20 @@ mod suite_tests {
         );
     }
 
+    #[test]
+    fn the_licensed_host_policy_reads_the_release_status_from_the_contract() {
+        let (host, seen) = host(right_suite_update_policy("viewright").unwrap());
+        host.release_status().unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(
+            seen[0].starts_with(
+                "https://api.orthiclabs.com/v1/apps/viewright/releases/status.json?platform="
+            ),
+            "{}",
+            seen[0]
+        );
+    }
     #[test]
     fn release_status_without_a_url_or_with_a_disallowed_host_is_unsupported_and_never_read() {
         let unsupported =

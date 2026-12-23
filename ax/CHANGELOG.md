@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- Fix: `ownership-review prepare` finds the catalog at `packages/release/rightkit-ownership.json` when the repository is rightkit itself, or under `rightkit/` in the workspace, and its cap is 480 KiB (was 96 KiB, below the 343 KB catalog). Before, no packet could be built for the rightkit repository.
+
 `right-ax` is now a Go program. The npm package `@rightkit/ax` stops at 0.3.2 and its source is removed from RightKit; there is no JavaScript import surface any more.
 
 Breaking:

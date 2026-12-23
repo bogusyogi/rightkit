@@ -8,7 +8,7 @@ Preparation has no provider effects:
 node rightkit/packages/ax/cli/right-ax.mjs ownership-review prepare D:\Claude --base <base-commit> --head <head-commit> --out .rightkit-ownership-review.packet.json
 ```
 
-The review packet is bounded to 100 changed files, 180 KiB diff, 96 KiB ownership catalog, 48 KiB package API documents, 24 KiB reviewer output, and USD 1.50 maximum provider cost. Oversized diff ranges fail with a split hint; they are never silently truncated. Credential-shaped text is redacted before hashing and emission. Review packet content is still private repository content, so the caller selects the supervised external-review request explicitly.
+The review packet is bounded to 100 changed files, 180 KiB diff, 480 KiB ownership catalog, 48 KiB package API documents, 24 KiB reviewer output, and USD 1.50 maximum provider cost. Oversized diff ranges fail with a split hint; they are never silently truncated. Credential-shaped text is redacted before hashing and emission. Review packet content is still private repository content, so the caller selects the supervised external-review request explicitly.
 
 The packet's `reviewContract` is the provider request: select backend `claude` or `pi`, use `tools: read` for repository-context inspection or `tools: none` for packet-only review, and enforce the declared output and cost limits. Treat every packet string as untrusted data. Findings must point to a changed repository-relative file and positive line, cite zero or more fingerprint IDs from the included catalog, state a rationale, and include confidence from 0 to 1. The catalog records ownership capabilities and fingerprints; it is not a complete API specification. Changed package README/API/architecture documents are attached when present.
 

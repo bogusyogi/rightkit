@@ -237,7 +237,8 @@ func TestMatchesNodeBytes(t *testing.T) {
 	if got := packet.RequestID; got != "0f3863449ee1bb4190ee4a3f81c58b01c482effe57b7593a2b83e3b54a0e32e0" {
 		t.Errorf("requestId %s", got)
 	}
-	if got := sha256Hex(string(data)); got != "f1fa9fd6a7cd146883a59e9318529e4aba8d66b0511a721d5c8a6fdd3035a50e" {
+	// The catalog limit has been raised since the Node run; nothing else in the file may differ.
+	if got := sha256Hex(strings.Replace(string(data), "491520", "98304", 1)); got != "f1fa9fd6a7cd146883a59e9318529e4aba8d66b0511a721d5c8a6fdd3035a50e" {
 		t.Errorf("packet file digest %s:\n%s", got, data)
 	}
 	read, err := ReadJSON(path)
@@ -249,5 +250,22 @@ func TestMatchesNodeBytes(t *testing.T) {
 	}
 	if err := WritePacket(path, packet); err == nil || !strings.HasPrefix(err.Error(), "EEXIST") {
 		t.Fatalf("an existing packet was replaced: %v", err)
+	}
+}
+
+// The repository's own catalog at HEAD must fit a packet. Before, the path named the workspace
+// layout (not found at the root of rightkit) and the cap was 96 KiB (the catalog is 343 KB).
+func TestPacketBuildsAgainstTheRepositoryCatalog(t *testing.T) {
+	requireGit(t)
+	// This package sits three levels below the repository root (ax/internal/ownership).
+	packet, err := BuildPacket(filepath.Join("..", "..", ".."), "HEAD", "HEAD")
+	if err != nil {
+		t.Fatalf("no packet for the repository's own catalog: %v", err)
+	}
+	if got := packet.Source.Catalog.Path; got != "packages/release/rightkit-ownership.json" {
+		t.Fatalf("catalog path %q", got)
+	}
+	if got := packet.Source.Catalog.Bytes; got == 0 || got > Limits.MaxCatalogBytes {
+		t.Fatalf("catalog is %d bytes; the cap is %d", got, Limits.MaxCatalogBytes)
 	}
 }
