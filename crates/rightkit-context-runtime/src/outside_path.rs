@@ -89,23 +89,31 @@ pub(crate) fn accepted(raw: &str) -> bool {
 
 /// The texts inside one query word that a verb may open as a path: the word, what follows each `=`
 /// or `,` (`--path=..`, `--repo <id>=<root>`, `--paths a,b`), and what is attached to a short flag
-/// (`-f..`).
+/// or a cluster of them (`-f..`, `-if..`).
 fn word_paths(word: &str) -> impl Iterator<Item = &str> {
     let attached = word
         .strip_prefix('-')
         .filter(|rest| !rest.starts_with('-'))
-        .and_then(|rest| rest.get(1..));
+        .and_then(|rest| rest.find(['/', '\\']).map(|at| &rest[at..]));
     let after = word
         .match_indices(['=', ','])
         .map(move |(at, _)| &word[at + 1..]);
     std::iter::once(word).chain(attached).chain(after)
 }
 
-/// Two slashes with nothing or a space after them name no server: a `// TODO` search, not a path.
+/// Comment slashes (`//`, `///`, `//!`) with nothing or a space after them name no server: a
+/// `// TODO` search, not a path.
 fn is_comment_marker(text: &str) -> bool {
     let mut chars = text.trim().chars();
     let slash = |c: Option<char>| matches!(c, Some('/' | '\\'));
-    slash(chars.next()) && slash(chars.next()) && chars.next().is_none_or(char::is_whitespace)
+    slash(chars.next())
+        && slash(chars.next())
+        && chars
+            .as_str()
+            .trim_start_matches(['/', '!'])
+            .chars()
+            .next()
+            .is_none_or(char::is_whitespace)
 }
 
 /// Whether every path a query's words can name may be looked at. A verb's words are checked before
@@ -149,6 +157,8 @@ mod tests {
             &["grant_check", "--paths", r"src,\\name.invalid\share"],
             &["grep", "x", r"\\name.invalid\share"],
             &["grep", r"-f\\name.invalid\share\p", "x"],
+            &["grep", r"-if\\name.invalid\share\p", "x"],
+            &["grep", "///name.invalid/share"],
             &["read", " //name.invalid/share/a"],
         ] {
             assert!(!accepted_words(&words(line)), "{line:?}");
@@ -160,6 +170,8 @@ mod tests {
         for line in [
             &["grep", "// TODO", "src"][..],
             &["grep", "//"],
+            &["grep", "/// Returns", "src"],
+            &["grep", "//!"],
             &["search", "how is a/b read // see"],
             &["doctor", "--repo-root", r"C:\code\repo"],
             &["read", "src/a.rs:1-9"],
