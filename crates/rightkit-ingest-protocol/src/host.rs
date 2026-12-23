@@ -1,7 +1,7 @@
 //! The names an installed app owns. The crates of the ingestion engine name no product: the app
 //! supplies one [`IngestHostConfig`] and every process installs it first.
 //!
-//! These values are an installed app's data. Changing one looks like a lost library, key, licence
+//! Except for [`IngestText`], these values are an installed app's data. Changing one looks like a lost library, key, licence
 //! or sync zone.
 
 use std::sync::OnceLock;
@@ -35,6 +35,71 @@ pub struct LicenceNames {
     pub entitlements_arg: &'static str,
 }
 
+/// The sentences the user reads, in the app's words. A `{name}` in a field's description is a mark the
+/// app puts where the value goes.
+#[derive(Debug, Clone, Copy)]
+pub struct IngestText {
+    /// A phone's request on this computer, by the job's stage.
+    pub stage_queued: &'static str,
+    pub stage_detecting: &'static str,
+    pub stage_downloading: &'static str,
+    pub stage_fetched: &'static str,
+    pub stage_transcribing: &'static str,
+    pub stage_writing: &'static str,
+    pub stage_done: &'static str,
+    pub stage_failed: &'static str,
+    pub stage_cancelled: &'static str,
+    /// Sync waits because another iCloud account is signed in.
+    pub sync_account_changed: &'static str,
+    pub sign_in_needs_pro: &'static str,
+    pub cookie_import_needs_pro: &'static str,
+    pub transcribe_saved_needs_pro: &'static str,
+    pub timed_formats_need_pro: &'static str,
+    /// The file a download replaces is open in another program.
+    pub existing_file_in_use: &'static str,
+    /// No speech service runs on this computer.
+    pub speech_unavailable: &'static str,
+    /// The speech service failed; `{error}` is its error.
+    pub speech_failed: &'static str,
+    /// No browser that can hold a sign-in was found.
+    pub no_sign_in_browser: &'static str,
+    /// A second submit of an active link; `{input}` is the link.
+    pub already_queued: &'static str,
+    pub update_needs_pro: &'static str,
+    /// An install without a check before it.
+    pub update_not_checked: &'static str,
+    /// An install of an update that a later check replaced.
+    pub update_check_stale: &'static str,
+}
+
+impl IngestText {
+    /// Every sentence is its own field name: for tests and checks, which have no app.
+    pub const FIELD_NAMES: Self = Self {
+        stage_queued: "stage_queued",
+        stage_detecting: "stage_detecting",
+        stage_downloading: "stage_downloading",
+        stage_fetched: "stage_fetched",
+        stage_transcribing: "stage_transcribing",
+        stage_writing: "stage_writing",
+        stage_done: "stage_done",
+        stage_failed: "stage_failed",
+        stage_cancelled: "stage_cancelled",
+        sync_account_changed: "sync_account_changed",
+        sign_in_needs_pro: "sign_in_needs_pro",
+        cookie_import_needs_pro: "cookie_import_needs_pro",
+        transcribe_saved_needs_pro: "transcribe_saved_needs_pro",
+        timed_formats_need_pro: "timed_formats_need_pro",
+        existing_file_in_use: "existing_file_in_use",
+        speech_unavailable: "speech_unavailable",
+        speech_failed: "speech_failed: {error}",
+        no_sign_in_browser: "no_sign_in_browser",
+        already_queued: "already_queued: {input}",
+        update_needs_pro: "update_needs_pro",
+        update_not_checked: "update_not_checked",
+        update_check_stale: "update_check_stale",
+    };
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct IngestHostConfig {
     /// The name shown to the user in messages.
@@ -58,6 +123,7 @@ pub struct IngestHostConfig {
     pub tls_client_env: &'static str,
     pub licence: LicenceNames,
     pub cloud: CloudNames,
+    pub text: IngestText,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

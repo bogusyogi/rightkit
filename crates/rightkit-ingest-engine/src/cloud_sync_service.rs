@@ -53,7 +53,12 @@ impl SyncState {
             }
             SyncState::ConsentNeeded { .. } => (
                 CloudSyncServiceState::ConsentNeeded,
-                Some("The signed-in iCloud account changed".to_string()),
+                Some(
+                    rightkit_ingest_protocol::host::host()
+                        .text
+                        .sync_account_changed
+                        .to_string(),
+                ),
             ),
         };
         CloudSyncServiceStatus {
@@ -517,6 +522,7 @@ mod tests {
 
     #[test]
     fn the_consent_pause_maps_to_its_own_wire_state() {
+        install_test_host();
         let status = SyncState::ConsentNeeded {
             to: "scope-B".into(),
         }

@@ -2,7 +2,7 @@
 //! "no one is supposed to use models directly anyways, only hr owns speech and every connects
 //! through hr"). This crate runs no speech model and installs none: the words come from the
 //! machine's shared speech service through `rightkit-speech-client`, and with no service
-//! available the call fails with [`HEARDRIGHT_REQUIRED`]. There is no in-process engine and no
+//! available the call fails with the host's `speech_unavailable`. There is no in-process engine and no
 //! silent fallback.
 //!
 //! The service is asked for verbatim words (the app's transcript policy; a filler-stripped
@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
+use rightkit_ingest_protocol::host::host;
 use rightkit_speech_client::{
     default_suite_root, preflight_file, read_live_record, transcribe_via_service_with, CancelToken,
     ClientError, FileTranscriptResult, HostRole, Progress, QueueReason, StageInput, TimedWord,
@@ -23,9 +24,6 @@ use rightkit_speech_client::{
 use rightkit_transcript::{group_words, to_srt, to_timing_json, to_vtt, GroupRules, Newline};
 
 const TARGET: &str = "orthic_speech";
-
-/// The text a job fails with when HeardRight is not available.
-pub const HEARDRIGHT_REQUIRED: &str = "HeardRight required: speech runs only in HeardRight and no speech service is running. Install and start HeardRight, then retry.";
 
 /// Progress percentages: waiting for the service, then the decode range.
 const PCT_WAITING: u8 = 60;
@@ -78,7 +76,8 @@ pub fn transcribe(
     match default_suite_root() {
         Ok(root) => transcribe_at(&root, wav, cancel, progress),
         Err(e) => Err(format!(
-            "{HEARDRIGHT_REQUIRED} The shared suite folder is not available ({e})."
+            "{} The shared suite folder is not available ({e}).",
+            host().text.speech_unavailable
         )),
     }
 }
@@ -161,8 +160,10 @@ pub fn transcribe_at(
         }
         Err(ClientError::Cancelled) => Err("cancelled".into()),
         Err(_) if cancel.load(Ordering::SeqCst) => Err("cancelled".into()),
-        Err(ClientError::NoService | ClientError::NoLiveHost) => Err(HEARDRIGHT_REQUIRED.into()),
-        Err(e) => Err(format!("HeardRight speech service: {e}")),
+        Err(ClientError::NoService | ClientError::NoLiveHost) => {
+            Err(host().text.speech_unavailable.into())
+        }
+        Err(e) => Err(host().text.speech_failed.replace("{error}", &e.to_string())),
     }
 }
 

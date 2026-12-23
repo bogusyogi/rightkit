@@ -631,7 +631,7 @@ mod tests {
         let claim = claimed(&mut rig, "r1");
         assert_eq!(claim.status, QueueRequestStatus::Running);
         assert_eq!(claim.executing_device.as_deref(), Some("mac1"));
-        assert_eq!(claim.status_detail.as_deref(), Some("Queued on this Mac"));
+        assert_eq!(claim.status_detail.as_deref(), Some("stage_queued"));
         assert_eq!(
             claim.url, "https://example.com/video",
             "the claim keeps the request's own fields"
@@ -742,7 +742,7 @@ mod tests {
         let first = requests_in(&rig.hooks.outbound(&mut rig.extras));
         assert_eq!(
             first[0].status_detail.as_deref(),
-            Some("Transcribing — 40%")
+            Some("stage_transcribing — 40%")
         );
         assert!(
             requests_in(&rig.hooks.outbound(&mut rig.extras)).is_empty(),
@@ -750,7 +750,10 @@ mod tests {
         );
         rig.bridge.set_job(job("qr-r1", Stage::Transcribing, 50));
         let next = requests_in(&rig.hooks.outbound(&mut rig.extras));
-        assert_eq!(next[0].status_detail.as_deref(), Some("Transcribing — 50%"));
+        assert_eq!(
+            next[0].status_detail.as_deref(),
+            Some("stage_transcribing — 50%")
+        );
     }
 
     #[test]

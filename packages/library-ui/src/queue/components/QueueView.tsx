@@ -1,6 +1,6 @@
 import type { JobInfo, MediaSpec } from "../contract.js";
 import { useWorkbenchSelection } from "../controllers/useWorkbenchSelection.js";
-import { PasteBar } from "./PasteBar.js";
+import { PasteBar, type PasteBarHelpLabels } from "./PasteBar.js";
 import { QueueBoard } from "./QueueBoard.js";
 import { WorkbenchPreview } from "./WorkbenchPreview.js";
 
@@ -21,6 +21,7 @@ type QueueViewProps = {
   onRetryAllFailed: () => void;
   onRetryAfterSignin: (job: JobInfo, options?: { skipExport?: boolean }) => void;
   onError: (message: string) => void;
+  pasteLabels: PasteBarHelpLabels;
 };
 
 export function QueueView({
@@ -37,12 +38,13 @@ export function QueueView({
   onRetryAllFailed,
   onRetryAfterSignin,
   onError,
+  pasteLabels,
 }: QueueViewProps) {
   const { selectedId, selectedJob, selectJob, closePreview } = useWorkbenchSelection(jobs);
 
   return (
     <main className="grid min-h-0 flex-1 grid-rows-[auto_auto_minmax(0,1fr)] gap-3 p-4">
-      <PasteBar onAdd={onAdd} onPickFiles={onPickFiles} submitBlocked={submitBlocked} />
+      <PasteBar onAdd={onAdd} onPickFiles={onPickFiles} submitBlocked={submitBlocked} labels={pasteLabels} />
 
       <QueueBoard
         jobs={jobs}
