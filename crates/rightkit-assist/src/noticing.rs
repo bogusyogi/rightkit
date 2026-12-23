@@ -39,7 +39,8 @@ pub fn run_pass<H: PollHost, S: AssistStore>(
     let mail = poll::poll_pass(host, store, &mut pass, now);
     mailed(&mail);
     match mail {
-        Ok(_) => pass.poll.last_ok_at = now,
+        Ok(counts) if !counts.incomplete => pass.poll.last_ok_at = now,
+        Ok(_) => {}
         Err(code) => {
             if code == sign_in {
                 poll::pause_for_sign_in(&mut pass, now);
@@ -190,4 +191,35 @@ pub fn spawn(
             }
         })
         .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::poll::tests::{dir, state, FakeMail};
+    use crate::state::MemoryAssistStore;
+
+    #[test]
+    fn an_incomplete_pass_does_not_move_the_last_good_time() {
+        let held_back = FakeMail {
+            stale: false,
+            listed: 1,
+            reconcile_error: None,
+            fetch_error: "google_unavailable",
+        };
+        let from_baseline = FakeMail {
+            stale: true,
+            listed: 0,
+            reconcile_error: Some(poll::RECONCILE_UNSUPPORTED),
+            fetch_error: "google_unavailable",
+        };
+        for (name, host) in [("held", held_back), ("baseline", from_baseline)] {
+            let dir = dir(name);
+            assert!(poll::poll_save(&dir, &state()).is_ok());
+            let store = MemoryAssistStore::default();
+            let end = run_pass(&host, &store, &dir, 2000, "google_sign_in_again", |_| {});
+            assert!(end.is_ok());
+            assert!(matches!(poll::poll_read(&dir), Ok(poll) if poll.last_ok_at == 1000));
+        }
+    }
 }
