@@ -98,9 +98,11 @@ pub(super) fn process_pdf(
         extract_pdf_document_text(doc, sink, &job.id, entitlements, cancel_token)
     })
     .map_err(|bind_err| {
-        ExtractionError::other(format!(
-            "pdf extract failed: PDFium unavailable: {bind_err}"
-        ))
+        ExtractionError::other(
+            text()
+                .pdfium_missing
+                .replace("{error}", &bind_err.to_string()),
+        )
     })??;
 
     // Cancel check immediately before Writing/persistence: a job cancelled

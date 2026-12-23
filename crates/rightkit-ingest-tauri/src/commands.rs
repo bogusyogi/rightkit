@@ -389,6 +389,7 @@ pub async fn doctor(queue: tauri::State<'_, Queue>) -> Result<DoctorReport, Stri
 }
 
 fn doctor_report(queue: &Queue) -> DoctorReport {
+    let text = &rightkit_ingest_protocol::host::host().text.engine;
     queue.doctor().unwrap_or_else(|e| DoctorReport {
         app_version: rightkit_ingest_protocol::host::host()
             .app_version
@@ -402,7 +403,7 @@ fn doctor_report(queue: &Queue) -> DoctorReport {
         ytdlp: false,
         ffmpeg: false,
         cookies_present: false,
-        notes: vec![format!("doctor task failed: {e}")],
+        notes: vec![text.doctor_failed.replace("{error}", &e.to_string())],
         asr_engine: "heardright".to_string(),
         active_asr_backend: None,
         asr_timings_supported: false,
@@ -410,7 +411,7 @@ fn doctor_report(queue: &Queue) -> DoctorReport {
         article_backends: vec![],
         ocr_available: false,
         supported_modalities: vec![],
-        routing_note: Some(format!("doctor unavailable: {e}")),
+        routing_note: Some(text.doctor_unavailable.replace("{error}", &e.to_string())),
     })
 }
 

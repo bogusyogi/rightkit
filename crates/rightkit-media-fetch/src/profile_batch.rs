@@ -565,6 +565,8 @@ mod tests {
             *self.asked.borrow_mut() = Some((kind, want));
             match &self.err {
                 Some(ListErr::NeedsAuth(p)) => Err(ListErr::NeedsAuth(p.clone())),
+                Some(ListErr::NotAProfile) => Err(ListErr::NotAProfile),
+                Some(ListErr::Unavailable) => Err(ListErr::Unavailable),
                 Some(ListErr::Other(m)) => Err(ListErr::Other(m.clone())),
                 None => Ok(self.links.iter().map(|s| s.to_string()).collect()),
             }

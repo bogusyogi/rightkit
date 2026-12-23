@@ -89,6 +89,7 @@ fn profile_inputs_expand_to_capped_post_links_and_others_pass_through() {
 
 #[test]
 fn a_missing_or_relative_value_is_invalid() {
+    install_host();
     assert_eq!(
         workspace_flag(&argv(&["--workspace"])),
         WorkspaceFlag::Invalid

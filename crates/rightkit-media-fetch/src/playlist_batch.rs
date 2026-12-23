@@ -275,6 +275,7 @@ mod tests {
             self.asked.set(limit);
             *self.asked_url.borrow_mut() = listing_url.to_string();
             match &self.fail {
+                Some(PlaylistErr::NotAPlaylist) => Err(PlaylistErr::NotAPlaylist),
                 Some(PlaylistErr::Cancelled) => Err(PlaylistErr::Cancelled),
                 Some(PlaylistErr::Failed(m)) => Err(PlaylistErr::Failed(m.clone())),
                 None => Ok(self.links.clone()),

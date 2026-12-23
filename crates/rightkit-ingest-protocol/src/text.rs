@@ -40,6 +40,9 @@ sentences! {
         already_running,
         /// A save failed and the engine did not take the earlier settings back.
         settings_not_restored ["error", "rollback"],
+        /// The Doctor page without a report.
+        doctor_failed ["error"],
+        doctor_unavailable ["error"],
     }
 
     /// The iCloud sync state.
@@ -80,6 +83,7 @@ sentences! {
         /// The heading above one page's text.
         page_heading ["page"],
         scanned_pages_need_pro,
+        pdfium_missing ["error"],
         no_pdf_text ["pages", "failures"],
         /// The notes below a partial text.
         pages_skipped ["pages"],
