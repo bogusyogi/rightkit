@@ -12872,7 +12872,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-gen"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "image",
  "rightkit-app-settings",

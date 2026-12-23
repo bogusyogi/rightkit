@@ -239,6 +239,7 @@ fn read_cache(path: &Path) -> Value {
 /// or any request is made, whether or not the image is cached.
 pub fn upload_file(ctx: &Context, path: &Path) -> GenResult<String> {
     let key = fal_key(ctx)?;
+    crate::caller_path::caller_path(&path.to_string_lossy())?;
     if !path.is_file() || !is_image(path) {
         return Err(err(
             "invalid_input",
@@ -278,7 +279,7 @@ pub fn upload_file(ctx: &Context, path: &Path) -> GenResult<String> {
 // ---------------------------------------------------------------------------
 
 /// A local reference: `file://` URL or an absolute path (POSIX, drive letter, or a Windows
-/// UNC or verbatim path such as `\\?\D:\x.png`).
+/// UNC or verbatim path such as `\\?\D:\x.png`). [`upload_file`] refuses a UNC one unread.
 /// `http://` and `https://` values are never local.
 pub fn local_path(u: &str) -> Option<PathBuf> {
     if u.starts_with("http://") || u.starts_with("https://") {
