@@ -4,7 +4,7 @@
 
 - Added `useTranscriptSearch`, `matchingMessageIds`, `stepMatch`, `matchCommands`, `filesToAttachments`, `imageFilesFromClipboard`, `visibleDiffLines` and `gutterNumber`.
 - Added `offlineShell.js`, a service worker script that caches the shell the host names, the static files its fallback page names, and never a daemon call.
-- `send` rejects when the daemon refuses the message, and takes the message off the list again.
+- `send` rejects when the daemon refuses or does not answer, and takes the message off the list again; a repeat after a lost answer keeps its nonce.
 - Breaking: `components/UsagePanel` is gone; the host draws it. `contexts/usage` holds `UsageState`, `EMPTY_USAGE` and `totalTokens`.
 - Breaking: removed `commandActionKind` and `CommandResult` from `components/inputBarHelpers`; use `runCommand` from `@rightkit/agent-ui-core/lib/daemon`.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.

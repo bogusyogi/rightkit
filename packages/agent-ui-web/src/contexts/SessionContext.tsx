@@ -88,7 +88,10 @@ export interface SessionContextValue {
   models: string[]
   setModel: (model: string) => Promise<void>
   createSession: (request: CreateSessionRequest) => Promise<void>
-  /** Rejects when the message did not reach the session, which then no longer shows it. */
+  /**
+   * Rejects when the daemon did not confirm the message, which the list then no longer shows. Sending
+   * it again after a lost answer reuses its nonce, so the daemon takes it once.
+   */
   send: (text: string, attachments?: Attachment[]) => Promise<void>
   appendAssistant: (text: string, role?: Role) => void
   resolve: (toolCallId: string, approved: boolean) => Promise<void>
@@ -120,7 +123,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [model, setModelState] = useState('')
   const [models, setModels] = useState<string[]>([])
   const seq = useRef(0)
-  const pendingNonces = useRef<Set<string>>(new Set())
+  const pendingNonces = useRef(new Map<string, { confirmed: boolean }>())
+  const unanswered = useRef<{ session: string; content: string; nonce: string } | null>(null)
 
   const applyEvents = useCallback((evs: ProtocolEvent[]) => {
     for (const ev of evs) {
@@ -167,7 +171,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         const display = messageFromProtocolEvent(ev)
         if (display) setMsgs(p => [...p, { id: `i${ev.seq}`, ...display }])
       } else if (ev.$kind === 'userMessageSubmitted') {
-        if (ev.nonce && pendingNonces.current.has(ev.nonce)) {
+        const pending = ev.nonce ? pendingNonces.current.get(ev.nonce) : undefined
+        if (ev.nonce && ev.nonce === unanswered.current?.nonce) unanswered.current = null
+        if (ev.nonce && pending) {
+          pending.confirmed = true
           pendingNonces.current.delete(ev.nonce)
         } else {
           setMsgs(p => [...p, { id: `u${ev.seq}`, role: 'user', text: ev.text }])
@@ -287,19 +294,27 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const send = useCallback(async (text: string, attachments?: Attachment[]) => {
     if (!hasOutgoingPayload(text, attachments?.length ?? 0) || busy || turnRunning) return
     setBusy(true)
-    const nonce = crypto.randomUUID()
-    pendingNonces.current.add(nonce)
+    const content = JSON.stringify([text, attachments ?? []])
+    const earlier = unanswered.current
+    const nonce = earlier?.session === session && earlier.content === content ? earlier.nonce : crypto.randomUUID()
+    unanswered.current = null
+    const pending = { confirmed: false }
+    pendingNonces.current.set(nonce, pending)
     setMsgs(p => [...p, { id: `u${Date.now()}`, role: 'user', text, nonce, attachments }])
+    let answered = false
     try {
       const res = await daemonFetch(`${base}/sessions/${session}/messages`, {
         method: 'POST',
         headers: daemonHeaders(token),
         body: JSON.stringify(buildSessionMessageBody(text, nonce, attachments, workspaceRoot)),
       })
+      answered = true
       if (!res.ok) throw new Error(`the daemon answered ${res.status}`)
     } catch (error) {
       // The feed may have confirmed the message before its answer was lost; then it was sent.
-      if (!pendingNonces.current.delete(nonce)) return
+      if (pending.confirmed) return
+      if (!answered) unanswered.current = { session, content, nonce }
+      pendingNonces.current.delete(nonce)
       setMsgs(p => p.filter(m => m.nonce !== nonce))
       throw error
     } finally {
