@@ -22,10 +22,10 @@ rightkit-fs = { version = "0.5.5", features = ["fs", "lock", "json", "digest"], 
 rightkit-db = { version = "0.5.12", path = "../rightkit-db" }
 rightkit-job-queue = { version = "0.6.4", default-features = false, features = ["store"], path = "../rightkit-job-queue" }
 rightkit-library = { version = "0.3.1", path = "../rightkit-library" }
-rightkit-ffmpeg = { version = "0.3.5", path = "../rightkit-ffmpeg" }
-rightkit-playback = { version = "0.3.2", path = "../rightkit-playback" }
+rightkit-ffmpeg = { version = "0.3.6", path = "../rightkit-ffmpeg" }
+rightkit-playback = { version = "0.3.3", path = "../rightkit-playback" }
 rightkit-onnx = { version = "0.3.2", default-features = false, path = "../rightkit-onnx" }
-rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process" }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-browser = { version = "0.3.16", path = "../rightkit-browser" }
 rightkit-transcript = { version = "0.4.2", path = "../rightkit-transcript" }
 rightkit-speech-client = { version = "0.5.3", path = "../rightkit-speech-client" }

@@ -2640,14 +2640,14 @@
     "rightkit-playback": {
       "pkId": "PK18",
       "id": "ci/consumers/rightkit-playback/src/main.rs",
-      "dependency": "rightkit-playback = { version = \"=0.3.2\", features = [\"tauri\"] }",
+      "dependency": "rightkit-playback = { version = \"=0.3.3\", features = [\"tauri\"] }",
       "extraDependencies": [
         "tauri = { version = \"2\", default-features = false, features = [\"test\"] }"
       ],
       "gateEvidence": "no ffmpeg run; temp files only; set_asset_scope runs against a tauri::test mock app on both hosts. Existing ci/asset-gated.json entry for rightkit-playback covers remux_e2e, which this recipe does not use",
       "consumes": "cutright src-tauri/src/lib.rs:89-90 (allowed_roots + set_authoriser), :214 (authorised_media_source_id command, exercised via PlaybackState method); set_asset_scope is the supported live tauri scope hook (crate tests/asset_scope.rs, exercised here through tauri::test); CutRight pin is still =0.2.2 at src-tauri/Cargo.toml:43",
       "files": {
-        "Cargo.toml": "c78f5eddfea4e439caba9fa8f6fcf08f8c45ba862509c9fb700318b6aba6824e",
+        "Cargo.toml": "d6f21dc240cd15221b0df259c0f5f700762b7e26c822c0ae159e73533aae686d",
         "README.md": "89882aaf797120f3d96f0e952647ac065477071f7ef5f75fef938749ff6912c1",
         "src/main.rs": "ce01069b25201872c1cf7e6849902d4110eb9a00adb42e4341a18956773fdc05"
       },

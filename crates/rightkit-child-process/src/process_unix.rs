@@ -374,7 +374,8 @@ fn read_ack(fd: libc::c_int) -> bool {
     }
 }
 
-/// The descriptors this process has open, for the watchdog to close.
+/// The descriptors this process has open, for the watchdog to close, and every free number
+/// between and just above them: another thread may open one of those before the fork.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn open_descriptors() -> Vec<RawFd> {
     let listed: Option<Vec<RawFd>> = std::fs::read_dir("/dev/fd").ok().map(|entries| {
@@ -383,11 +384,32 @@ fn open_descriptors() -> Vec<RawFd> {
             .filter_map(|entry| entry.file_name().to_str()?.parse::<RawFd>().ok())
             .collect()
     });
-    listed.unwrap_or_else(|| {
+    let Some(mut open) = listed else {
         // SAFETY: getdtablesize has no preconditions.
         let limit = unsafe { libc::getdtablesize() }.clamp(3, 65_536);
-        (3..limit).collect()
-    })
+        return (3..limit).collect();
+    };
+    // A new descriptor gets the lowest free number.
+    let top = open.iter().copied().max().unwrap_or(2).min(65_536) + 256;
+    open.retain(|&fd| fd >= top);
+    open.extend(3..top);
+    open
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod open_descriptors_tests {
+    use std::os::fd::AsRawFd;
+
+    #[test]
+    fn a_descriptor_opened_after_the_list_is_closed_too() {
+        let listed = super::open_descriptors();
+        let later: Vec<_> = (0..16)
+            .map(|_| std::fs::File::open("/dev/null").expect("open"))
+            .collect();
+        for file in &later {
+            assert!(listed.contains(&file.as_raw_fd()));
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

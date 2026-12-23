@@ -81,7 +81,8 @@ pub(crate) const FETCH_CHILD_PRIORITY: ProcessPriority = ProcessPriority::Effici
 pub(crate) const FETCH_STDOUT_CAP: usize = 16 * 1024 * 1024;
 
 /// The yt-dlp command from the configured `ytdlp_cmd` (executable plus leading arguments),
-/// owned and at fetch priority, ready for `rightkit_child_process::run_streaming`.
+/// owned, at fetch priority and gone with this process however it ends, ready for
+/// `rightkit_child_process::run_streaming`.
 pub(crate) fn fetch_command(ytdlp_cmd: &[String]) -> Result<OwnedCommand, String> {
     let (exe, leading) = ytdlp_cmd
         .split_first()
@@ -89,6 +90,7 @@ pub(crate) fn fetch_command(ytdlp_cmd: &[String]) -> Result<OwnedCommand, String
     let mut command = OwnedCommand::new(exe);
     command.command_mut().args(leading);
     command.process_priority(FETCH_CHILD_PRIORITY);
+    command.kill_on_parent_exit(true);
     Ok(command)
 }
 
@@ -193,5 +195,72 @@ mod tests {
         )
         .expect("a cancelled child is a normal return");
         assert!(output.cancelled);
+    }
+
+    /// The process that fetches is killed, so it cleans nothing up: its tool goes with it. This test
+    /// binary runs itself again as that process.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_is_killed_or_quits_takes_its_fetch_tool_with_it() {
+        use std::time::{Duration, Instant};
+        const PID_FILE: &str = "RIGHTKIT_MEDIA_FETCH_KILLED_PID_FILE";
+        if let Ok(pid_file) = std::env::var(PID_FILE) {
+            let tool = [
+                "/bin/sh",
+                "-c",
+                "echo $$ > \"$0\"; exec sleep 60",
+                &pid_file,
+            ];
+            let quit = std::path::PathBuf::from(format!("{pid_file}.quit"));
+            std::thread::spawn(move || loop {
+                if quit.exists() {
+                    std::process::exit(0);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            });
+            let command = fetch_command(&tool.map(String::from)).expect("command");
+            let options = StreamOptions::new();
+            let _ = run_streaming(command, &options, &|| false, &mut |_| {}, &mut |_| {});
+            return;
+        }
+        for quits in [false, true] {
+            let dir = tempfile::tempdir().expect("scratch folder");
+            let pid_file = dir.path().join("tool.pid");
+            let program = std::env::current_exe().expect("this program");
+            let mut process = std::process::Command::new(program)
+                .args([
+                    "--exact",
+                    "process::tests::a_process_that_is_killed_or_quits_takes_its_fetch_tool_with_it",
+                ])
+                .env(PID_FILE, &pid_file)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("start the fetching process");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let tool = loop {
+                let said = std::fs::read_to_string(&pid_file).unwrap_or_default();
+                if let Ok(pid) = said.trim().parse::<std::num::NonZeroU32>() {
+                    break pid;
+                }
+                assert!(Instant::now() < deadline, "the tool did not start");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            // The tool leads its own group; the tie is armed a few milliseconds after the start.
+            let running = || rightkit_child_process::process_group_exists(tool).expect("group");
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(running(), "the tool ended by itself");
+            if quits {
+                std::fs::write(format!("{}.quit", pid_file.display()), "").expect("ask it to quit");
+            } else {
+                process.kill().expect("kill the fetching process");
+            }
+            process.wait().expect("reap it");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while running() {
+                assert!(Instant::now() < deadline, "the tool outlived its process");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
     }
 }

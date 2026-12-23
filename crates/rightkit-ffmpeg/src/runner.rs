@@ -509,6 +509,7 @@ where
         return Err(RunError::Cancelled);
     }
     let mut command = owned_command(ffmpeg.ffmpeg_path(), opts.current_dir.as_deref())?;
+    command.kill_on_parent_exit(true);
     command.process_priority(opts.priority);
     command
         .command_mut()
@@ -768,6 +769,7 @@ fn run_capture_inner(
         return Err(RunError::Cancelled);
     }
     let mut command = owned_command(ffmpeg.ffmpeg_path(), current_dir)?;
+    command.kill_on_parent_exit(true);
     command.process_priority(priority);
     command
         .command_mut()
@@ -975,6 +977,8 @@ pub fn spawn_streaming_with_priority(
             "stdin piping requires FfmpegCommand::stdin_piped(true)",
         )));
     }
+    // Not `kill_on_parent_exit`, unlike the runs above: on Linux that tie ends the child with the
+    // thread that started it, and a caller may keep this child longer than its thread.
     let mut command = owned_command(ffmpeg.ffmpeg_path(), current_dir)?;
     command.process_priority(priority);
     command
