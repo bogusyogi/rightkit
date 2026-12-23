@@ -211,6 +211,7 @@ function islandEditRoom(island: PdfTextIsland, graph: PdfPageGraph): PdfRect {
 /** Screen box of a black-out area on this page, in CSS pixels relative to the page slot. */
 /** About 6 cm, the width of a signature on paper. */
 const SIGNATURE_WIDTH_PT = 170;
+const NO_FORM_FIELDS: PdfFormField[] = [];
 const FORM_NOT_SAVED = "Save or discard the form values first.";
 
 function redactCssBox(area: RedactArea, viewport: PageViewport): CssBox {
@@ -381,8 +382,14 @@ export function PdfViewer({
   const [writeError, setWriteError] = useState<string | null>(null);
   const [viewerProblem, setViewerProblem] = useState<string | null>(null);
   const [notesRevision, setNotesRevision] = useState(0);
-  const [formFields, setFormFields] = useState<PdfFormField[]>([]);
-  const formDrafts = usePdfFormDrafts(formFields);
+  // The fields belong to the loaded document they were read from. They stay when Edit is left or they
+  // are read again: they hold up the typed values that are not saved yet.
+  const [formListing, setFormListing] = useState<{ source: unknown; fields: PdfFormField[] }>({
+    source: null,
+    fields: NO_FORM_FIELDS,
+  });
+  const formFields = formListing.source === pdfDoc ? formListing.fields : NO_FORM_FIELDS;
+  const formDrafts = usePdfFormDrafts(formFields, pdfDoc);
   const formDirty = formDrafts.changed.length > 0;
   // Save (Cmd+S, or on closing the tab) while form values are waiting: saves the form.
   const formSavePlanRef = useRef<(() => Promise<PdfSavePlan>) | null>(null);
@@ -933,11 +940,10 @@ export function PdfViewer({
   // Fillable fields decide whether "Fill form" is offered. An unreadable file offers nothing.
   useEffect(() => {
     let live = true;
-    setFormFields([]);
     if (readOnly || !pdfDoc) return;
     listPdfFormFields(documentPath).then((fields) => labelFormFields(fields, pdfDoc)).then(
       (fields) => {
-        if (live) setFormFields(fields);
+        if (live) setFormListing({ source: pdfDoc, fields });
       },
       () => {
         logError("pdf:forms-list");
@@ -2045,7 +2051,7 @@ export function PdfViewer({
           onPresent={() => setPresenting(true)}
           onMarkSelection={readOnly ? undefined : unlessFormWaits(markSelection)}
           onOpenSignature={readOnly ? undefined : unlessFormWaits(() => setSignatureOpen(true))}
-          hasFormFields={formFields.length > 0}
+          hasFormFields={!readOnly && formFields.length > 0}
           textEditActive={editSession.session.mode === "edit"}
           onToggleTextEdit={
             readOnly ? undefined : () => setTextEditActive(editSession.session.mode !== "edit")
@@ -2109,6 +2115,7 @@ export function PdfViewer({
                   key={documentPath}
                   fields={formFields}
                   drafts={formDrafts}
+                  readOnly={readOnly}
                   busy={writeBusy}
                   error={writeError}
                   onSave={() => void saveForm()}
@@ -2249,7 +2256,7 @@ export function PdfViewer({
                   )
                 }
                 scale={viewport.scale}
-                disabled={writeBusy}
+                disabled={writeBusy || readOnly}
               />,
               slot,
             );
