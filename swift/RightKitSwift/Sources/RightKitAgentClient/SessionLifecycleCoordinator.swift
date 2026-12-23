@@ -3,6 +3,8 @@ import Foundation
 import UIKit
 
 /// Loads history, follows the event stream with retry backoff, and lingers briefly in the background.
+public typealias SessionLifecycleStateHandler = @MainActor (SessionLifecycleSnapshot) -> Void
+
 @MainActor
 public final class SessionLifecycleCoordinator<Event: SessionLifecycleEvent> {
     public let sessionID: String

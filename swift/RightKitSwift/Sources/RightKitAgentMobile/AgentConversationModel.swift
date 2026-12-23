@@ -60,6 +60,7 @@ public final class AgentConversationModel {
     public var messages: [TranscriptMessage] { feed.messages }
     public var toolNames: [String] { engine.toolNames }
     public private(set) var currentSessionId: String?
+    public private(set) var pinnedMessageIds: Set<String> = []
     public var queuedCount: Int { queue.count }
     public var sessionRecap: String? { recap.text }
     public var sessionBriefing: LocalSessionBriefing? { recap.briefing }
@@ -550,4 +551,38 @@ extension AgentConversationModel {
     }
 
     private func append(role: MessageRole, text: String) { feed.append(role: role, text: text) }
+}
+
+extension AgentConversationModel {
+    /// Pins are kept in the runtime's storage directory, which the host locates.
+    public func setMessagePinned(messageId: String, pinned: Bool, storageDirectory: String?) async throws {
+        guard let sessionId = currentSessionId, let storageDirectory else {
+            throw LocalRuntimeBridgeError.call(host.labels.noSessionToPin)
+        }
+        if pinned {
+            try await host.runtimeBridge.pinMessage(
+                storageDir: storageDirectory,
+                sessionId: sessionId,
+                messageId: messageId,
+                pinnedAt: ISO8601DateFormatter().string(from: Date())
+            )
+            pinnedMessageIds.insert(messageId)
+        } else {
+            _ = try await host.runtimeBridge.unpinMessage(
+                storageDir: storageDirectory, sessionId: sessionId, messageId: messageId
+            )
+            pinnedMessageIds.remove(messageId)
+        }
+    }
+
+    public func reloadPinnedMessages(storageDirectory: String?) async {
+        guard let sessionId = currentSessionId, let storageDirectory else {
+            pinnedMessageIds = []
+            return
+        }
+        let entries = (try? await host.runtimeBridge.listPinnedContext(
+            storageDir: storageDirectory, sessionId: sessionId
+        )) ?? []
+        pinnedMessageIds = Set(entries.compactMap { ($0 as? [String: Any])?["message_id"] as? String })
+    }
 }

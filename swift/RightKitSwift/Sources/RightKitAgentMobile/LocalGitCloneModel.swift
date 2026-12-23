@@ -25,7 +25,7 @@ public final class LocalGitCloneModel {
 
     public func clone(
         remoteURL: String,
-        token: () async throws -> String,
+        token: @MainActor () async throws -> String,
         destination: () throws -> URL,
         discard: () -> Void
     ) async -> Bool {

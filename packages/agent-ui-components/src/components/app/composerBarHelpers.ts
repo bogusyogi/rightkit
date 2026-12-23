@@ -1,4 +1,7 @@
 import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
+import { workspaceMenuLabel } from "@rightkit/agent-ui-core/lib/utils";
+import type { CommandInfo } from "@rightkit/agent-ui-core/lib/daemon";
+import type { PopoverItem } from "./composerIsland/MentionPopover.js";
 import type { RunTarget } from "../../hooks/useShellUiState.js";
 import type { WorkspaceMention } from "@rightkit/agent-ui-core/lib/daemon";
 
@@ -143,3 +146,33 @@ export function detectComposerMention(value: string): ComposerMentionTrigger | n
 }
 
 export type ComposerMention = WorkspaceMention;
+
+export function filterWorkspaces(workspaces: string[], search: string): string[] {
+  const query = search.trim().toLowerCase();
+  if (!query) return workspaces;
+  return workspaces.filter((path) => `${workspaceMenuLabel(path)} ${path}`.toLowerCase().includes(query));
+}
+
+/** "code-review" becomes "Code review". */
+export function commandTitle(command: CommandInfo): string {
+  const name = command.name.replace(/-/g, " ");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+export function skillSourceLabel(skill: SkillItem): string {
+  const scope = skill.source?.trim() || skill.category;
+  return scope.charAt(0).toUpperCase() + scope.slice(1);
+}
+
+export function pickPopoverItem(
+  item: PopoverItem,
+  handlers: {
+    onPickCommand: (command: Extract<PopoverItem, { kind: "command" }>["command"]) => void;
+    onPickMention: (mention: Extract<PopoverItem, { kind: "mention" }>["mention"]) => void;
+    onPickSkill: (skill: Extract<PopoverItem, { kind: "skill" }>["skill"]) => void;
+  },
+) {
+  if (item.kind === "command") handlers.onPickCommand(item.command);
+  else if (item.kind === "mention") handlers.onPickMention(item.mention);
+  else handlers.onPickSkill(item.skill);
+}

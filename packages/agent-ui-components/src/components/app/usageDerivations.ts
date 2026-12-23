@@ -20,13 +20,14 @@ export function contextUsage(input: ContextUsageInput) {
     cacheTokens: Math.max(0, input.cacheReadTokens + input.cacheCreationTokens),
   };
   const percent = Math.round(usage.contextPercent * 100);
+  const totalTokens = usage.contextTokens + usage.promptTokens + usage.completionTokens + usage.cacheTokens;
   const hasUsage =
     usage.contextTokens > 0 ||
     usage.promptTokens > 0 ||
     usage.completionTokens > 0 ||
     usage.cacheTokens > 0 ||
     input.costUsd > 0;
-  return { usage, percent, hasUsage };
+  return { usage, percent, totalTokens, hasUsage };
 }
 
 /** The capped account's name and the accounts a rejected turn can continue on. */

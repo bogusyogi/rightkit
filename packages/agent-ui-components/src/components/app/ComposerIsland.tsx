@@ -19,7 +19,7 @@ import {
   type InferenceSelection,
 } from "@rightkit/agent-ui-core/lib/types/inference";
 import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
-import { permissionLabel, workspaceMenuLabel } from "@rightkit/agent-ui-core/lib/utils";
+import { permissionLabel } from "@rightkit/agent-ui-core/lib/utils";
 import {
   useComposerStore,
   type ComposerMode,
@@ -36,7 +36,9 @@ import ComposerCompletionMenu from "../composer/ComposerCompletionMenu.js";
 import { MentionPopover } from "./composerIsland/MentionPopover.js";
 import TemplatePicker from "../composer/TemplatePicker.js";
 import VoiceConversation from "../voice/VoiceConversation.js";
-import { ACCEPTED_MEDIA_TYPES } from "../../lib/composer/attachmentFiles.js";
+import { ACCEPTED_MEDIA_TYPES, getMediaPreviewKind, routeComposerPaste } from "../../lib/composer/attachmentFiles.js";
+import { filterWorkspaces } from "./composerBarHelpers.js";
+import { contextUsage } from "./usageDerivations.js";
 import { useElapsedSeconds } from "../../hooks/composer/useElapsedSeconds.js";
 import { useComposerMenus } from "../../hooks/composer/useComposerMenus.js";
 import { useComposerPicking } from "../../hooks/composer/useComposerPicking.js";
@@ -138,12 +140,7 @@ function CatalogModelGroup({
   );
 }
 
-export function getMediaPreviewKind(mime: string): "image" | "audio" | "video" | "file" {
-  if (mime.startsWith("image/")) return "image";
-  if (mime.startsWith("audio/")) return "audio";
-  if (mime.startsWith("video/")) return "video";
-  return "file";
-}
+export { getMediaPreviewKind };
 
 export interface ComposerIslandProps {
   composerRef?: React.RefObject<HTMLTextAreaElement | ComposerEditorHandle | null>;
@@ -479,22 +476,19 @@ export default function ComposerIsland(props: ComposerIslandProps) {
     onCreateGoal,
   });
 
-  const shownWorkspaces = useMemo(() => {
-    const trimmed = workspaceSearch.trim();
-    if (!trimmed) return workspaces;
-    return workspaces.filter((path) =>
-      `${workspaceMenuLabel(path)} ${path}`.toLowerCase().includes(trimmed.toLowerCase()),
-    );
-  }, [workspaceSearch, workspaces]);
+  const shownWorkspaces = useMemo(() => filterWorkspaces(workspaces, workspaceSearch), [workspaceSearch, workspaces]);
 
   const elapsedSeconds = useElapsedSeconds(isWorking);
 
-  const tokensTotal =
-    usageContextTokens +
-    usagePromptTokens +
-    usageCompletionTokens +
-    cacheReadTokens +
-    usageCacheCreationTokens;
+  const { totalTokens: tokensTotal } = contextUsage({
+    contextPercent,
+    contextTokens: usageContextTokens,
+    promptTokens: usagePromptTokens,
+    completionTokens: usageCompletionTokens,
+    cacheReadTokens,
+    cacheCreationTokens: usageCacheCreationTokens,
+    costUsd,
+  });
   const hasUsage = tokensTotal > 0 || costUsd > 0;
   const isQueuing = sendAction === "queue";
   const sendLabel = { stop: "Stop", queue: "Queue", goal: "Start goal", send: "Send" }[sendAction];
@@ -664,11 +658,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
             className="block min-h-[40px] w-full resize-none bg-transparent px-2 pb-1.5 pr-12 pt-2 font-body text-[14px] leading-[20px] text-text outline-none placeholder:text-text-3 disabled:opacity-40"
             onPaste={(event) => {
               if (disabled) return;
-              if (Array.from(event.clipboardData.items).some((item) => item.kind === "file" && item.type.startsWith("image/"))) {
-                attachmentStaging.handlePaste(event);
-              } else {
-                onPasteImages(event);
-              }
+              routeComposerPaste(event, attachmentStaging.handlePaste, onPasteImages);
             }}
             onKeyDown={(event) => {
               handleKeyDown(event);

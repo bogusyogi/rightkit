@@ -43,7 +43,7 @@ public final class LocalGitBranchModel {
         await perform { try await git.deleteBranch(branch, force: force, workspace: root) }
     }
 
-    public func fetch(token: () async throws -> String) async {
+    public func fetch(token: @MainActor () async throws -> String) async {
         isBusy = true
         error = nil
         fetchCancelled = false
@@ -71,7 +71,7 @@ public final class LocalGitBranchModel {
         try? await git.cancel(operationId: operationId)
     }
 
-    private func perform(_ action: () async throws -> Void) async {
+    private func perform(_ action: @MainActor () async throws -> Void) async {
         isBusy = true
         error = nil
         defer { isBusy = false }
