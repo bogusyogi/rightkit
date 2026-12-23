@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- RightKitAgentClient, moved from a host app: `SessionLifecycleCoordinator` (iOS), generic over `SessionLifecycleEvent`, with `SessionLifecycleTransport`, status, snapshot, timing, failure rules and `SessionLifecycleLabels`. Additive.
 - RightKitUI (iOS), moved from a host app: `TextCheckingService`, `TextCheckingIssue` (with `applying(_:to:)`) and `ImageDownsampler`. Additive.
 - RightKitDiagnostics, moved from a host app: `DebugLogBuffer`, `DebugLogLevel`, `DebugLogEntry`, `StoredInstallIdentity` and `FeedbackClient` with its outcome and rejection. The host supplies keys, store, endpoint and wording. Additive.
 - RightKitSpeech (iOS), moved from a host app: `ContinuedProcessingSession` with its labels, and `BackgroundProcessingScheduler`. The host supplies identifiers, wording and the sync handler. Additive.
