@@ -88,8 +88,8 @@ pub mod os_settings;
 #[cfg(feature = "overlay")]
 pub mod overlay_host;
 pub mod patch_keys;
-pub mod pdf_host;
 #[cfg(feature = "pdf-host")]
+pub mod pdf_host;
 pub mod pending_route;
 #[cfg(all(windows, feature = "dialog"))]
 mod pick_shortcut;
