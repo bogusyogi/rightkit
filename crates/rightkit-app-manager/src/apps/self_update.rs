@@ -306,7 +306,7 @@ impl SelfUpdater {
                 return;
             }
         };
-        let mut command = OwnedCommand::new(exe);
+        let command = OwnedCommand::new(exe);
         if let Err(error) = command.spawn_uncontained_detached() {
             self.host
                 .log("update_restart", &[("reason", &error.to_string())]);

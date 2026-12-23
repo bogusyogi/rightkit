@@ -187,12 +187,10 @@ mod mac {
                             "/usr/bin/plutil",
                             ["-extract", "CFBundleIdentifier", "raw", "-o", "-", &plist],
                             &rightkit_child_process::RunOptions::new(Duration::from_secs(10)),
-                        ) {
-                            if o.status.success() && !o.timed_out {
-                                ids.push(
-                                    String::from_utf8_lossy(&o.stdout.bytes).trim().to_string(),
-                                );
-                            }
+                        ) && o.status.success()
+                            && !o.timed_out
+                        {
+                            ids.push(String::from_utf8_lossy(&o.stdout.bytes).trim().to_string());
                         }
                     } else if path.is_dir()
                         && dir.parent().is_some_and(|p| {
