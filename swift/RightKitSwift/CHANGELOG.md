@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- RightKitTTS: `PlaybackController.stitched(pipeline:session:)` plays a whole request as one crossfaded buffer and takes the audio session only once audio exists. Additive.
 - RightKitStore, moved from a host app: `WorkspaceBookmark`, `WorkspaceBookmarkStore` and `WorkspaceSessionDraft`. The host supplies the storage root, defaults keys and default title. Additive.
 - RightKitAgentClient, moved from a host app: `SessionLifecycleCoordinator` (iOS), generic over `SessionLifecycleEvent`, with `SessionLifecycleTransport`, status, snapshot, timing, failure rules and `SessionLifecycleLabels`. Additive.
 - RightKitUI (iOS), moved from a host app: `TextCheckingService`, `TextCheckingIssue` (with `applying(_:to:)`) and `ImageDownsampler`. Additive.
