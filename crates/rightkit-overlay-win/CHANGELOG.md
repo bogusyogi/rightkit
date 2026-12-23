@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.9
+- New module `takeover_layout` (portable): `Px`, the four shades around a lit hole and the card's place beside it. Moved from Pulse's `windows/src/spot_takeover.rs`. Not compiled.
+
 ## 0.1.8
 
 - `arrange`, `layer_cache`, `splash_progress`, `SplashHandle::spawn_change`. Moved from HeardRight. (bogusyogi/heardright#349)

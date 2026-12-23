@@ -14,6 +14,7 @@ pub mod input;
 pub mod msaa;
 pub(crate) mod region;
 pub mod shown_chat;
+pub mod spot_target;
 mod sys;
 pub mod text_select;
 pub mod uia;
