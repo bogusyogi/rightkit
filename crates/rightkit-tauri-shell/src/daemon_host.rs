@@ -518,10 +518,7 @@ impl DaemonHost {
                 match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
                     Ok(signal) => signal,
                     Err(error) => {
-                        self.log_event(
-                            &handle,
-                            &format!("SIGTERM handler not installed: {error}"),
-                        );
+                        self.log_event(&handle, &format!("SIGTERM handler not installed: {error}"));
                         return;
                     }
                 };
