@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7 (unpublished)
+- `./queue`: `allowedVideoQuality`, `isSignedIn`, `sourceRowLine`, `canRetryJob`, `retryJob`, `transcriptViewState`, `userFacingError`, `hasUrlScheme`, and `linkCount` from `usePasteBarController`: rules a host's own screens repeated. Additive.
 - `./delivery`: the delivery row rules without the screens, `plainAppName`, date ranges, day groups, export text and `useDeliveryHistory` for a host that draws its own history. Moved from an app. Additive.
 
 - `./queue`: `useHistoryLibrary`, history paging and filter helpers, `buildDesktopSourceGroups`. Additive.

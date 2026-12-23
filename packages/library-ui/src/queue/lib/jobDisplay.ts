@@ -70,8 +70,13 @@ function withProgress(label: string, pct: number): string {
   return pct > 0 ? `${label} ${pct}%` : label;
 }
 
+/** Engine error text with the downloader implementation left unnamed. */
+export function userFacingError(text: string): string {
+  return text.replace(/\byt-dlp\b/gi, "media downloader");
+}
+
 function userFacingMessage(message: string): string {
-  const cleaned = message.replace(/\byt-dlp\b/gi, "media downloader").trim();
+  const cleaned = userFacingError(message).trim();
   if (/^download\s+\d/i.test(cleaned)) {
     return `Downloading ${cleaned.slice("download ".length)}`;
   }

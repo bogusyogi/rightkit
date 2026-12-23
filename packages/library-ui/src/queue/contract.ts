@@ -234,6 +234,11 @@ export interface AuthStatus {
   last_error?: string | null;
 }
 
+/** Signed in when either a browser profile or exported cookies exist; false before the status is known. */
+export function isSignedIn(status?: AuthStatus): boolean {
+  return Boolean(status && (status.profile_present || status.exported_cookies_present));
+}
+
 /** iCloud phone → Mac queue sync status (Settings → General). */
 export interface CloudSyncStatus {
   enabled: boolean;
