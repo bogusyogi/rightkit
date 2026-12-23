@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `vaultscreen`: create, save, lock and import in a vault app's window in a `rightctl` session, type a secret without waiting on its value, reach controls by Tab and check that they are named.
 - Add to `owner`: `QaConfig.RealDataDir` and `ReadRealDataFile` (the app's data folder as `[snapshot]` names it).
 - Add to `owner`: `QaConfig.ReadDataState` and `DataState.Changed`, which show that the folders `[snapshot]` covers did not change.
 - Add to `owner`: `InstalledBinary` and `TesterBinary` (refuses the installed app as a tester build; Windows and macOS).
