@@ -310,29 +310,6 @@ pub fn row_entrance(ops: Vec<DrawOp>, rect: VRect, progress: f32, rise: f32) -> 
     }
 }
 
-#[cfg(test)]
-mod clip_mapping_tests {
-    use super::*;
-
-    #[test]
-    fn hover_invites_until_a_result_shows() {
-        assert_eq!(chip_amounts(1.0, 0.0, 0.0), [1.0, 0.0, 0.0]);
-        assert_eq!(chip_amounts(1.0, 1.0, 0.0), [0.0, 1.0, 0.0]);
-        assert_eq!(chip_amounts(1.0, 0.0, 0.5), [0.5, 0.0, 0.5]);
-    }
-
-    #[test]
-    fn a_row_rises_into_place_and_then_is_left_alone() {
-        let rect = VRect::new(0.0, 0.0, 10.0, 10.0);
-        let ops = vec![DrawOp::Clip(rect)];
-        assert_eq!(row_entrance(ops.clone(), rect, 1.0, 6.0), ops);
-        assert_eq!(
-            row_entrance(ops, rect, 0.5, 6.0),
-            [DrawOp::Clip(VRect::new(0.0, 3.0, 10.0, 10.0))]
-        );
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // The trait
 // ---------------------------------------------------------------------------------------------
@@ -369,4 +346,27 @@ pub trait Painters: Send + Sync {
     fn hint(&self, view: &HintView<'_>) -> AuxFrame;
     /// Lay out and draw the clip card (single or recent, per `view.state.single`).
     fn clip(&self, view: &ClipView<'_>) -> AuxFrame;
+}
+
+#[cfg(test)]
+mod clip_mapping_tests {
+    use super::*;
+
+    #[test]
+    fn hover_invites_until_a_result_shows() {
+        assert_eq!(chip_amounts(1.0, 0.0, 0.0), [1.0, 0.0, 0.0]);
+        assert_eq!(chip_amounts(1.0, 1.0, 0.0), [0.0, 1.0, 0.0]);
+        assert_eq!(chip_amounts(1.0, 0.0, 0.5), [0.5, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn a_row_rises_into_place_and_then_is_left_alone() {
+        let rect = VRect::new(0.0, 0.0, 10.0, 10.0);
+        let ops = vec![DrawOp::Clip(rect)];
+        assert_eq!(row_entrance(ops.clone(), rect, 1.0, 6.0), ops);
+        assert_eq!(
+            row_entrance(ops, rect, 0.5, 6.0),
+            [DrawOp::Clip(VRect::new(0.0, 3.0, 10.0, 10.0))]
+        );
+    }
 }
