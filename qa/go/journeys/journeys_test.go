@@ -45,6 +45,46 @@ func TestMadeUpFailThenBlocked(t *testing.T) {
 	}
 }
 
+func TestMadeUpBlockedPart(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Run("part", func(t *testing.T) { t.Fatal("BLOCKED: made up") })
+	}
+}
+
+func TestMadeUpSaysBlocked(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Fatal("the window shows: Sync blocked: no network")
+	}
+}
+
+func TestMadeUpBlockedThenPanic(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Cleanup(func() { panic("the clean-up failed") })
+		t.Fatal("BLOCKED: made up")
+	}
+}
+
+func TestMadeUpBlockedThenExit(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Cleanup(func() { os.Exit(3) })
+		t.Fatal("BLOCKED: made up")
+	}
+}
+
+func TestMadeUpSilentFailBesideBlocked(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Run("silent", func(t *testing.T) { t.Log("the app is wrong"); t.FailNow() })
+		t.Run("blocked", func(t *testing.T) { t.Fatal("BLOCKED: made up") })
+	}
+}
+
+func TestMadeUpLogThenSkip(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Log("blocked: no")
+		t.Skip("no microphone")
+	}
+}
+
 func TestMadeUpBlockedSkip(t *testing.T) {
 	if os.Getenv(madeUp) != "" {
 		t.Skip("blocked: made up")
@@ -152,7 +192,8 @@ func (f fixture) result(t *testing.T) Result {
 
 func TestOnlyAPassIsAPass(t *testing.T) {
 	t.Setenv(madeUp, "1")
-	want := map[string]string{"TestMadeUpPass": Passed, "TestMadeUpFail": Failed, "TestMadeUpBlocked": Blocked, "TestMadeUpFailThenBlocked": Failed, "TestMadeUpBlockedSkip": Blocked, "TestMadeUpSkip": Skipped, "TestMadeUpSkippedPart": Skipped,
+	want := map[string]string{"TestMadeUpPass": Passed, "TestMadeUpFail": Failed, "TestMadeUpBlocked": Blocked, "TestMadeUpFailThenBlocked": Failed, "TestMadeUpBlockedSkip": Blocked, "TestMadeUpBlockedPart": Blocked, "TestMadeUpSaysBlocked": Failed,
+		"TestMadeUpBlockedThenPanic": Failed, "TestMadeUpBlockedThenExit": Failed, "TestMadeUpSilentFailBesideBlocked": Failed, "TestMadeUpLogThenSkip": Skipped, "TestMadeUpSkip": Skipped, "TestMadeUpSkippedPart": Skipped,
 		"TestMadeUpCrash": Failed, "TestMadeUpQuietExit": Failed}
 	for test, status := range want {
 		t.Run(test, func(t *testing.T) {

@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,7 +26,7 @@ const Schema = "rightkit.journeys.go/1"
 // The states of a journey and of a test. Only Passed is a pass. A journey has the first state of this list that one of its tests has.
 const (
 	Failed  = "failed"
-	Blocked = "blocked" // every error (or the skip) says "BLOCKED:": the test could not check the app
+	Blocked = "blocked" // the test's errors, or its skip, start with "BLOCKED:": it could not check the app
 	Missing = "missing" // nothing ran: the entry names no Go test, or the program did not report on it
 	Skipped = "skipped" // the test, or a part of it, skipped itself
 	Passed  = "passed"
@@ -241,24 +242,43 @@ var (
 	errorText = regexp.MustCompile(`(?s)\x0f *\S+\.go:\d+: (.*?)\x0e`)
 	// plainText is a message that is no error, as t.Skip writes it.
 	plainText = regexp.MustCompile(`(?m)^ +\S+\.go:\d+: (.*)$`)
-	saysSo    = regexp.MustCompile(`(?i)\bblocked:`)
+	saysSo    = regexp.MustCompile(`(?i)^blocked:`)
 )
 
-// blockedText is the message of a test that could not check the app: every error says so, or there is no error and a skip says so.
-func blockedText(log []byte, failed bool) string {
-	form := plainText
-	if failed {
-		form = errorText
+// blockedText is the message of a test that could not check the app, or "". It is strict, since a failure of the app or of the clean-up
+// must not hide behind a block: the program ended as a failed test does, without a panic; only one part failed; and every error starts
+// with "BLOCKED:". A skipped test is blocked when its last message starts so.
+func blockedText(log []byte, failed []string, runErr error) string {
+	if len(failed) == 0 {
+		said := plainText.FindAllSubmatch(log, -1)
+		if runErr != nil || len(said) == 0 || !saysSo.Match(said[len(said)-1][1]) {
+			return ""
+		}
+		return strings.TrimSpace(string(said[len(said)-1][1]))
 	}
-	first := ""
-	for _, m := range form.FindAllSubmatch(log, -1) {
-		if says := saysSo.Match(m[1]); says && first == "" {
-			first = strings.TrimSpace(string(m[1]))
-		} else if !says && failed {
+	var exit *exec.ExitError
+	if !errors.As(runErr, &exit) || exit.ExitCode() != 1 || bytes.Contains(log, []byte("panic: ")) {
+		return ""
+	}
+	// One failed part and the tests around it: each name is the start of the next.
+	names := slices.Clone(failed)
+	slices.SortFunc(names, func(a, b string) int { return len(a) - len(b) })
+	for i := 1; i < len(names); i++ {
+		if !strings.HasPrefix(names[i], names[i-1]+"/") {
 			return ""
 		}
 	}
-	return first
+	said := errorText.FindAllSubmatch(log, -1)
+	for _, m := range said {
+		// A begin mark inside a message: two tests wrote at once.
+		if !saysSo.Match(m[1]) || bytes.IndexByte(m[1], 0x0f) >= 0 {
+			return ""
+		}
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(string(said[0][1]))
 }
 
 var report = regexp.MustCompile(`\x16 *--- (PASS|FAIL|SKIP): (\S+) \(`)
@@ -284,8 +304,8 @@ func judge(log []byte, test string, runErr error) (status, reason string) {
 			}
 		}
 	}
-	if len(failed)+len(skipped) > 0 && (runErr == nil || len(failed) > 0) {
-		if said := blockedText(log, len(failed) > 0); said != "" {
+	if len(failed)+len(skipped) > 0 {
+		if said := blockedText(log, failed, runErr); said != "" {
 			return Blocked, said
 		}
 	}
