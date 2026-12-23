@@ -90,8 +90,13 @@ fn b64(bytes: &[u8]) -> String {
 
 /// A signed term token.
 pub fn term_token(app: &str, device: &str, iat: i64, exp: i64) -> String {
+    term_token_of(LICENSE_ID, app, device, iat, exp)
+}
+
+/// As [`term_token`], for the licence `id`.
+pub fn term_token_of(id: &str, app: &str, device: &str, iat: i64, exp: i64) -> String {
     let payload = json!({
-        "v": 2, "id": LICENSE_ID, "app": app, "tier": "pro", "features": [],
+        "v": 2, "id": id, "app": app, "tier": "pro", "features": [],
         "device_id": device, "iat": iat, "exp": exp, "license_kind": "term",
         "entitlement_stage": "time_bound", "license_issued_at": iat,
     })
@@ -339,11 +344,11 @@ impl Service {
 
     /// A signed lease envelope of `generation`, carrying a token bound to the device hash.
     fn lease(&self, generation: u64) -> Value {
-        self.lease_named("lease-1", generation)
+        self.lease_of(LICENSE_ID, "lease-1", generation)
     }
 
-    /// As [`Self::lease`], for the lease `lease_id`.
-    pub fn lease_named(&self, lease_id: &str, generation: u64) -> Value {
+    /// As [`Self::lease`], for the lease `lease_id` of the licence `license_id`.
+    pub fn lease_of(&self, license_id: &str, lease_id: &str, generation: u64) -> Value {
         let at = now();
         let hash = if self.wrong_hash.load(SeqCst) {
             "another-device-hash"
@@ -366,11 +371,17 @@ impl Service {
         } else {
             signing_key()
         };
+        let entitlement = if license_id == LICENSE_ID {
+            self.token_for(DEVICE_HASH)
+        } else {
+            let iat = self.next_iat.fetch_add(1, SeqCst);
+            term_token_of(license_id, APP, DEVICE_HASH, iat, now() + 86_400)
+        };
         json!({
             "leaseId": envelope.lease_id,
             "deviceIdHash": envelope.device_id_hash,
             "pool": envelope.pool,
-            "entitlement": self.token_for(DEVICE_HASH),
+            "entitlement": entitlement,
             "issuedAt": envelope.issued_at,
             "expiresAt": envelope.expires_at,
             "graceSeconds": envelope.grace_seconds,

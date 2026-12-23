@@ -116,6 +116,7 @@ impl Lifecycle {
 }
 
 /// The first second a device lease no longer covers: its own expiry plus its grace.
+#[cfg(feature = "client")]
 pub(crate) fn lease_end(expires_at: i64, grace_seconds: i64) -> i64 {
     expires_at.saturating_add(grace_seconds.max(0))
 }

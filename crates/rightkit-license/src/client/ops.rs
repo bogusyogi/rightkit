@@ -1349,12 +1349,6 @@ impl Core {
         if envelope.device_id_hash != hash {
             return Err(LicenseError::Verify);
         }
-        if let Some(held) = prior.and_then(|p| p.lease.as_ref()) {
-            // Generations order the answers for one lease; another lease starts its own count.
-            if lease.lease_id == held.lease_id && lease.generation < held.generation {
-                return Err(LicenseError::Verify);
-            }
-        }
         let prior_token = prior.and_then(|p| p.signed_token());
         let adopted = self.adopt(
             hash,
@@ -1363,6 +1357,20 @@ impl Core {
             prior.is_some_and(|p| p.clock_initialized),
             wall,
         )?;
+        // Generations order the answers for one licence on this device; the server gives every
+        // renewal a new lease id, and another licence starts its own count. A held licence with no
+        // recorded id counts as the same one.
+        let another_licence = match &adopted {
+            Adopted::Replace { entitlement, .. } => prior
+                .and_then(|p| p.license_id.as_deref())
+                .is_some_and(|held| held != entitlement.id),
+            Adopted::Keep => false,
+        };
+        if let Some(held) = prior.and_then(|p| p.lease.as_ref()) {
+            if !another_licence && lease.generation < held.generation {
+                return Err(LicenseError::Verify);
+            }
+        }
         let mut record = prior
             .cloned()
             .filter(|p| p.status == RecordStatus::Active)

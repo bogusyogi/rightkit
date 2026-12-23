@@ -3,7 +3,7 @@
 ## 0.3.7
 - Fix: every engine verifier now stops granting when the device lease (expiry plus grace) has ended, as the status view already did. `NativeSignedCredential` has a new public field, `lease_end`; code that builds the struct must set it. A snapshot the owner builds carries the value under `licence.lease-end`, which older engines ignore; a lapsed lease is sent as no licence.
 - Fix: the status view checks the token against this machine, not against the device id stored in the record.
-- Fix: activating another key over a held lease is no longer refused because the new lease's generation is lower.
+- Fix: activating another licence over a held lease is no longer refused because the new lease's generation is lower. For the same licence an older generation is still refused, whatever its lease id.
 - Fix: a check that was in flight when the cache was invalidated no longer writes its old answer back (engine verifier and subject entitlement).
 - The client creates its licence directory owner-only and tightens an existing one.
 - Additive, not compiled: `LicenseView::grants_tier`.
