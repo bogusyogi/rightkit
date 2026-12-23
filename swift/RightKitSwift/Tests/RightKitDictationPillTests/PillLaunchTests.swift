@@ -146,6 +146,8 @@ final class PillLaunchTests: XCTestCase {
     func testStaleInitialHoverCannotExpandUntilPointerMovesAfterHandoff() {
         let runtime = PillTestFixture.runtime()
         let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
         defer { controller.shutdown() }
 
         // The ledger is driven directly: preparing through the model would order a window front.
@@ -165,6 +167,8 @@ final class PillLaunchTests: XCTestCase {
     func testDuplicateSplashPreparationIsANoop() {
         let runtime = PillTestFixture.runtime()
         let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
         defer { controller.shutdown() }
 
         XCTAssertTrue(controller.launchHandoff.prepare())

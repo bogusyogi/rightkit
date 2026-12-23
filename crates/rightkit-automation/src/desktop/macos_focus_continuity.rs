@@ -1191,3 +1191,6 @@ pub fn validate_focus_continuity_settled(
     )
     .is_valid()
 }
+
+#[cfg(test)]
+mod app_restored_tests;

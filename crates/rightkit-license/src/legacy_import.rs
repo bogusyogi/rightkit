@@ -141,3 +141,87 @@ impl LegacyImport {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    const COOLDOWN: Duration = Duration::from_secs(10);
+
+    fn failed_at(start: Instant) -> LegacyImportRetry {
+        let retry = LegacyImportRetry::new(COOLDOWN);
+        retry.mark_failed(start);
+        retry
+    }
+
+    #[test]
+    fn nothing_runs_when_the_launch_import_succeeded() {
+        let retry = LegacyImportRetry::new(COOLDOWN);
+        let calls = Cell::new(0);
+        let outcome = retry.retry_if_due(Instant::now(), || {
+            calls.set(calls.get() + 1);
+            Ok(())
+        });
+        assert!(outcome.is_none());
+        assert_eq!(calls.get(), 0);
+    }
+
+    #[test]
+    fn a_failed_import_waits_out_the_cooldown_then_retries_and_clears() {
+        let start = Instant::now();
+        let retry = failed_at(start);
+        let calls = Cell::new(0);
+        let import = || {
+            calls.set(calls.get() + 1);
+            Ok(())
+        };
+        assert!(retry
+            .retry_if_due(start + Duration::from_secs(1), import)
+            .is_none());
+        assert!(retry.is_pending());
+        assert_eq!(calls.get(), 0);
+
+        assert_eq!(retry.retry_if_due(start + COOLDOWN, import), Some(Ok(())));
+        assert_eq!(calls.get(), 1);
+        assert!(!retry.is_pending());
+        assert!(retry
+            .retry_if_due(start + COOLDOWN * 3, || panic!(
+                "a cleared import must not run"
+            ))
+            .is_none());
+    }
+
+    #[test]
+    fn a_failing_retry_stays_pending_and_backs_off_again() {
+        let start = Instant::now();
+        let retry = failed_at(start);
+        let outcome = retry.retry_if_due(start + COOLDOWN, || Err("store unavailable".to_string()));
+        assert_eq!(outcome, Some(Err("store unavailable".to_string())));
+        assert!(retry.is_pending());
+        assert!(retry
+            .retry_if_due(start + COOLDOWN + Duration::from_secs(1), || panic!(
+                "inside cooldown"
+            ))
+            .is_none());
+        let again = retry.retry_if_due(start + COOLDOWN * 2, || Ok(()));
+        assert_eq!(again, Some(Ok(())));
+        assert!(!retry.is_pending());
+    }
+
+    #[test]
+    fn a_failure_that_never_clears_stops_after_the_cap() {
+        let start = Instant::now();
+        let retry = failed_at(start);
+        let mut now = start;
+        for _ in 0..DEFAULT_MAX_RETRIES {
+            now += COOLDOWN;
+            assert!(retry
+                .retry_if_due(now, || Err("damaged".to_string()))
+                .is_some());
+        }
+        now += COOLDOWN;
+        assert!(retry.retry_if_due(now, || panic!("past the cap")).is_none());
+        assert!(retry.is_pending());
+    }
+}

@@ -123,6 +123,7 @@ let package = Package(
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue", "RightKitStore"]),
         // Setup flow of an onboarding screen: step restore, microphone check, model actions.
         .target(name: "RightKitOnboarding", dependencies: ["RightKitAudio", "RightKitSpeech", "RightKitStore"]),
+        .testTarget(name: "RightKitOnboardingTests", dependencies: ["RightKitOnboarding", "RightKitSpeech"]),
         .target(name: "RightKitLiveActivity"),
         .testTarget(name: "RightKitLiveActivityTests", dependencies: ["RightKitLiveActivity"]),
         .target(name: "RightKitWatchBridge"),
@@ -152,6 +153,7 @@ let package = Package(
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"]),
         .target(name: "RightKitOverlay"),
         .target(name: "RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),
+        .testTarget(name: "RightKitActionChannelTests", dependencies: ["RightKitActionChannel"]),
         .target(name: "RightKitMenuBarHelper", dependencies: ["RightKitActionChannel"]),
         // C callback table and host-named export macro for a pill hosted from another language.
         .target(name: "RightKitPillCABI"),
@@ -160,6 +162,7 @@ let package = Package(
         .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"]),
         .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"]),
         .target(name: "RightKitDictationLifecycle"),
+        .testTarget(name: "RightKitDictationLifecycleTests", dependencies: ["RightKitDictationLifecycle"]),
         .target(name: "RightKitUIKitHost", dependencies: ["RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio"]),
         .testTarget(name: "RightKitDictationCaptureTests", dependencies: ["RightKitDictationCapture", "RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"]),

@@ -62,3 +62,6 @@ pub use suite::passwd_home_dir;
 pub use suite::{
     make_private_dir, Suite, SuiteError, ENV_SUITE_ROOT, SHARED_DIR_NAME, SUITE_DIR_NAME,
 };
+
+#[cfg(test)]
+mod app_restored_tests;

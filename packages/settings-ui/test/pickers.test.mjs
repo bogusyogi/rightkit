@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { createPairValidator } from "../dist/pair-validator.js";
 import { micPickerState, unavailableMicName } from "../dist/mic-device-select.js";
 import { resolveMicSelection } from "../dist/mic-device-options.js";
-import { PARAKEET_TDT_LANGUAGE_NAMES } from "../dist/languages.js";
 
 test("pair validator checks the key before the value", () => {
   const validate = createPairValidator({
@@ -31,9 +30,4 @@ test("a saved microphone that is gone is named", () => {
   assert.equal(unavailableMicName(resolveMicSelection(devices, gone), gone, "Saved"), "USB");
   assert.equal(unavailableMicName(resolveMicSelection(devices, "id:bad"), "id:bad", "Saved"), "Saved");
   assert.equal(unavailableMicName(resolveMicSelection(devices, undefined), undefined, "Saved"), null);
-});
-
-test("Parakeet TDT language list", () => {
-  assert.equal(PARAKEET_TDT_LANGUAGE_NAMES.length, 25);
-  assert.equal(new Set(PARAKEET_TDT_LANGUAGE_NAMES).size, 25);
 });

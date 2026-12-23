@@ -327,3 +327,7 @@ mod boundary_trim_tests {
         .is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "trigger_cut_switch_tests.rs"]
+mod switch_tests;

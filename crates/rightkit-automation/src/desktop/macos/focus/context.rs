@@ -685,3 +685,6 @@ pub(in crate::desktop::macos) fn ax_element_seen_or_insert(
         false
     }
 }
+
+#[cfg(test)]
+mod app_restored_tests;

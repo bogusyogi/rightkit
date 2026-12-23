@@ -614,3 +614,6 @@ impl Drop for AccessibilityObservationLease {
         // uncertain, so leave it enabled instead of risking disabling AT.
     }
 }
+
+#[cfg(test)]
+mod app_restored_tests;

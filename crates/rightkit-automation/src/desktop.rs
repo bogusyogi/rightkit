@@ -160,3 +160,6 @@ pub fn verify_last_paste_undoable(
 
 #[cfg(target_os = "macos")]
 pub mod paste_event_probe;
+
+#[cfg(test)]
+mod app_restored_tests;

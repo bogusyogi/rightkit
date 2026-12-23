@@ -445,3 +445,6 @@ pub fn get_clipboard() -> Option<String> {
     let ty = unsafe { NSPasteboardTypeString };
     pb.stringForType(ty).map(|s| s.to_string())
 }
+
+#[cfg(test)]
+mod app_restored_tests;

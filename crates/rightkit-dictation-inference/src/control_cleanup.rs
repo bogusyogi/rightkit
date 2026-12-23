@@ -946,3 +946,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "control_cleanup_switch_tests.rs"]
+mod switch_tests;

@@ -301,3 +301,6 @@ pub fn window_metadata() -> Option<WindowList> {
         }
     }
 }
+
+#[cfg(test)]
+mod app_restored_tests;

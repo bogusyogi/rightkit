@@ -561,3 +561,6 @@ pub(in crate::desktop::macos) fn focus_pin_running_identity_matches(pin: &FocusP
     running_process_instance(pin.pid) == Some(pin.process_instance)
         && same_running_application(pin.pid, &pin.bundle_identifier, &pin.bundle_path)
 }
+
+#[cfg(test)]
+mod app_restored_tests;

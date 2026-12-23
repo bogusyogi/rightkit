@@ -3715,3 +3715,7 @@ mod cascade_tests;
 #[cfg(test)]
 #[path = "kws_rust_tests.rs"]
 mod rust_tests;
+
+#[cfg(test)]
+#[path = "kws_cut_tests.rs"]
+mod cut_tests;

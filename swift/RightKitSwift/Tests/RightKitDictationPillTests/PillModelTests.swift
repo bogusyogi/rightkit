@@ -49,10 +49,11 @@ final class PillModelTests: XCTestCase {
 
         let runtime = PillTestFixture.runtime()
         let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
         XCTAssertEqual(
             controller.capsuleSize(for: .processing, hovered: false, clipboardVisible: false),
             NSSize(width: 72, height: 32))
-        withExtendedLifetime(runtime) {}
     }
 
     func testIdleTransitionImmediatelyRemovesProcessingWaveform() {
@@ -108,6 +109,8 @@ final class PillModelTests: XCTestCase {
     func testSingleClipboardPreframesExpandedPillFromProcessingPresentation() {
         let runtime = PillTestFixture.runtime()
         let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
         defer { controller.shutdown() }
         controller.model.mode = .processing
         controller.model.presentationCapsuleSize = runtime.configuration.geometry.processingSize
@@ -276,6 +279,8 @@ final class PillModelTests: XCTestCase {
     func testPanelContentSizePreservesCollapsedCapsuleAndCapsAuxiliaryContent() {
         let runtime = PillTestFixture.runtime()
         let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
         defer { controller.shutdown() }
 
         XCTAssertEqual(controller.fittedContentSize(CGSize(width: 40, height: 8)), NSSize(width: 64, height: 10))
@@ -286,6 +291,8 @@ final class PillModelTests: XCTestCase {
     func testCapsuleGeometryComesFromModelStateNotAnimatedPreferences() {
         let runtime = PillTestFixture.runtime()
         let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
         defer { controller.shutdown() }
         controller.model.mode = .recording
 
@@ -298,6 +305,8 @@ final class PillModelTests: XCTestCase {
     func testInstalledPanelKeepsCollapsedFrame() {
         let runtime = PillTestFixture.runtime()
         let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
         controller.install()
         defer { controller.shutdown() }
 
@@ -312,6 +321,8 @@ final class PillModelTests: XCTestCase {
     func testHintNeverCollapsesOrFreezesTheCapsuleOfALiveMode() {
         let runtime = PillTestFixture.runtime()
         let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
         defer { controller.shutdown() }
         let model = controller.model
         model.mode = .recording
@@ -330,6 +341,8 @@ final class PillModelTests: XCTestCase {
     func testHintCompactsIdleHoverButPreservesRecordingHoverControls() {
         let runtime = PillTestFixture.runtime()
         let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
         defer { controller.shutdown() }
         let model = controller.model
 
