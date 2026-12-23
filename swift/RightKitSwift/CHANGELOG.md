@@ -29,6 +29,7 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - New product `RightKitTextExpansion` (macOS): `RightKitTextExpander`. The host supplies the keywords, the text for each, its event marker and its bundle prefix. Additive.
 - New product `RightKitPrivilegedTrash` (macOS): `RightKitTrashPolicy` and `RightKitTrashMover` for a root move-to-Trash helper. The host keeps its XPC listener, caller requirement and wording. Additive.
 - New product `RightKitFinderMenu` (macOS): `RightKitFinderMenuActions` for a Finder Sync extension. Additive.
+- RightKitSystem (macOS): `RightKitRegionCapture.interactive(to:)`. Additive.
 
 ## 0.12.0 - 2026-12-22
 
