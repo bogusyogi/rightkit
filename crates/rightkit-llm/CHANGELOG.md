@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.0
+- `OpenAiCompatClient::complete_with_tools_metadata` (and the calls built on it) fails with `ProviderError::Sse` on a stream chunk it cannot read, as the streaming call does; it used to skip the chunk and return the turn with that output missing. The only payloads either call skips are `[DONE]` and an empty `data:` line (the streaming call used to fail on the empty line). A failure the provider reports inside the stream as an object with a top-level `error` (OpenRouter, Ollama) now fails the turn with `ProviderError::Provider` in both calls; it used to be read as an empty chunk and dropped. Not compiled.
 - **Breaking:** `agent_providers::replay`: the ten files in `fixtures/replay-corpus` say what they are, hand-written scripts, and have no age. Gone: `check_freshness`, `freshness_warning`, `CORPUS_MAX_AGE_DAYS`, `CORPUS_MAX_AGE_SECS`, `CorpusError::Stale` and `CorpusError::UnparseableTimestamp`; `CorpusHeader::recorded_at` is an `Option` that only the recorder sets. The loaders refused the scripts from 8 November on and fell back to the same text in code.
 - #2309: added `model_profile` (bundled, sourced model profiles and `resolve`, which layers safe defaults, family, profile, measured and explicit values under provider and app limits). Additive. Not compiled.
 

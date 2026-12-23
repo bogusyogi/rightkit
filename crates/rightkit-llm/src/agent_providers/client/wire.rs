@@ -64,6 +64,21 @@ pub(crate) struct StreamOptions {
 pub(crate) struct Chunk {
     pub(crate) choices: Option<Vec<ChunkChoice>>,
     pub(crate) usage: Option<UsageSummary>,
+    pub(crate) error: Option<serde_json::Value>,
+}
+impl Chunk {
+    /// The provider's own failure, sent as a `data:` object inside a stream that began with 200:
+    /// `{"error": {"message": ..}}` (OpenRouter documents it; Ollama's OpenAI layer writes it
+    /// before `[DONE]`). It has no choices, so unless it is looked for it reads as an empty chunk.
+    pub(crate) fn failure(&self) -> Option<String> {
+        let error = self.error.as_ref()?;
+        Some(
+            match error.get("message").and_then(serde_json::Value::as_str) {
+                Some(message) => message.to_owned(),
+                None => error.to_string(),
+            },
+        )
+    }
 }
 
 #[derive(Deserialize)]
