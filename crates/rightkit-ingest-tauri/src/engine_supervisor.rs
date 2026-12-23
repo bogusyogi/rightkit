@@ -6,9 +6,10 @@
 //! that kills a wedged engine, `frame_too_large` instead of a child kill, and
 //! lifecycle events. This file is the app's facade over it:
 //!
-//! - typed calls: `call` / `call_long` take an `EngineRequest` and decode the
-//!   reply; engine and supervisor failures arrive as the app's `EngineError`
-//!   codes (`down`, `not_ready`, `timeout`, `engine_restarting`, ...);
+//! - typed calls: `call` takes an `EngineRequest`, waits as long as that request
+//!   may take (`runs_long`) and decodes the reply; engine and supervisor failures
+//!   arrive as the app's `EngineError` codes (`down`, `not_ready`, `timeout`,
+//!   `engine_restarting`, ...);
 //! - the four snapshots (`Init`, `SetSettings`, `ReplaceEntitlements`,
 //!   `ReplaceAuthState`) are registered with `set_snapshot`, so the supervisor
 //!   replays the newest of each, `Init` first, as the handshake of every new
@@ -58,7 +59,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_millis(1500);
 /// generous, not tight.
 const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// `call_long` gives up when neither its response nor a progress event of its
+/// A `runs_long` call gives up when neither its response nor a progress event of its
 /// own request (a model-store progress or error event, tagged with the request
 /// id by the engine) has arrived for this long. A backstop only: the model
 /// download client already bounds connect (30s), response headers (60s) and each
@@ -206,30 +207,16 @@ impl EngineSupervisor {
     /// (`DEFAULT_RPC_TIMEOUT`, 120s). A timed-out call treats
     /// the engine as wedged: its process tree is killed and the restart policy
     /// takes over, as for an unexpected crash.
+    ///
+    /// A request that `runs_long` has no overall deadline: it fails with `timeout`
+    /// after `LONG_CALL_INACTIVITY` without a response or a progress event of its
+    /// own. The ready wait still applies and an engine that exits mid-call answers
+    /// the call.
     pub fn call<T: serde::de::DeserializeOwned>(
         &self,
-        method: EngineRequest,
-    ) -> Result<T, EngineError> {
-        self.invoke(method, None)
-    }
-
-    /// As `call`, but with no overall deadline: the call fails with `timeout`
-    /// after `LONG_CALL_INACTIVITY` without a response or a progress event of its
-    /// own. For requests that legitimately run for minutes (model downloads,
-    /// full-hash verification) and answer from their own engine thread. The ready
-    /// wait still applies and an engine that exits mid-call answers the call.
-    pub fn call_long<T: serde::de::DeserializeOwned>(
-        &self,
-        method: EngineRequest,
-    ) -> Result<T, EngineError> {
-        self.invoke(method, Some(ProgressDeadline::new(LONG_CALL_INACTIVITY)))
-    }
-
-    fn invoke<T: serde::de::DeserializeOwned>(
-        &self,
         request: EngineRequest,
-        progress: Option<ProgressDeadline>,
     ) -> Result<T, EngineError> {
+        let progress = runs_long(&request).then(|| ProgressDeadline::new(LONG_CALL_INACTIVITY));
         let (method, params) = request
             .to_call()
             .map_err(|e| EngineError::new("encode", format!("encode request: {e}")))?;
@@ -390,13 +377,47 @@ fn rpc_timeout() -> Duration {
     DEFAULT_RPC_TIMEOUT
 }
 
+/// Requests that legitimately run for minutes and answer from their own engine
+/// thread. The two listings are bounded by the engine itself (yt-dlp 120s; the
+/// signed-in browser 180s to start and 60s to list) and queue jobs when they
+/// end: at the RPC timeout the user would see a failure and the engine would be
+/// killed, with those jobs queued all the same.
+fn runs_long(request: &EngineRequest) -> bool {
+    matches!(
+        request,
+        EngineRequest::SubmitPlaylist { .. }
+            | EngineRequest::SubmitProfileImages { .. }
+            | EngineRequest::PreparePlayback { .. }
+            | EngineRequest::ModelStoreEnsure { .. }
+            | EngineRequest::ModelStoreStatus { deep: true }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn a_listing_that_queues_jobs_is_not_cut_off_at_the_rpc_timeout() {
+        let url = "https://www.youtube.com/playlist?list=PL1".to_string();
+        assert!(runs_long(&EngineRequest::SubmitPlaylist {
+            url: url.clone(),
+            limit: None,
+            media: None,
+        }));
+        assert!(runs_long(&EngineRequest::SubmitProfileImages {
+            url,
+            limit: None
+        }));
+        assert!(runs_long(&EngineRequest::ModelStoreStatus { deep: true }));
+        // A quick request keeps the bound that finds a wedged engine.
+        assert!(!runs_long(&EngineRequest::ModelStoreStatus { deep: false }));
+        assert!(!runs_long(&EngineRequest::Health));
+    }
+
+    #[test]
     fn long_call_inactivity_is_the_old_ten_minutes() {
-        // `call_long` hands `ProgressDeadline::new(LONG_CALL_INACTIVITY)` to
+        // A long call hands `ProgressDeadline::new(LONG_CALL_INACTIVITY)` to
         // RightKit: it fails after that much silence from its own request.
         assert_eq!(
             ProgressDeadline::new(LONG_CALL_INACTIVITY).idle,

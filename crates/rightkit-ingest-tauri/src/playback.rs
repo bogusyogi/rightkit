@@ -34,7 +34,7 @@ pub async fn prepare_media_playback(
     let cache_root = playback_cache_root(&app)?;
     let supervisor = queue.supervisor();
     let reply = tauri::async_runtime::spawn_blocking(move || {
-        supervisor.call_long::<PreparePlaybackResponse>(EngineRequest::PreparePlayback {
+        supervisor.call::<PreparePlaybackResponse>(EngineRequest::PreparePlayback {
             id,
             request_id,
             cache_root: cache_root.to_string_lossy().into_owned(),
