@@ -132,6 +132,24 @@ async fn a_worktree_removed_afterwards_is_made_only_at_the_repository_root() {
     assert_eq!(layout.added().len(), before);
 }
 
+/// `status.showUntrackedFiles=no` hides new files from git's own check too.
+#[tokio::test]
+async fn a_new_file_the_users_settings_hide_keeps_the_worktree() {
+    let layout = Layout::new();
+    git(&layout.root, &["config", "status.showUntrackedFiles", "no"]);
+    let named = layout.root.join("named");
+    for wanted in [None, Some(named.as_path())] {
+        let (place, cleanup) = prepare(&layout.root, "a", removed_afterwards(wanted))
+            .await
+            .unwrap();
+        let new = Path::new(&place).join("new.txt");
+        std::fs::write(&new, "unsaved").unwrap();
+        let kept = cleanup_finished_subagent_worktree(text(&layout.root), &cleanup.unwrap()).await;
+        assert!(kept.unwrap().contains("uncommitted"));
+        assert!(new.is_file());
+    }
+}
+
 #[tokio::test]
 async fn without_a_request_a_second_child_gets_its_own_worktree_where_git_can_make_one() {
     let layout = Layout::new();
