@@ -142,6 +142,5 @@ export function useDockSurfaces(currentProjectId: string) {
     toggleUtilityPanel,
     railOpen,
     setRailChoice,
-    closeSidePanel,
   };
 }
