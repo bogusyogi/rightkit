@@ -18,3 +18,9 @@ import Testing
     #expect(await run(false) == nil)
     #expect(steps == ["transcripts", "credentials"])
 }
+
+@Test func syncStatusHasALogName() {
+    #expect(TranscriptCloudSyncStatus.ready.name == "ready")
+    #expect(TranscriptCloudSyncStatus.disabled.name == "disabled")
+    #expect(TranscriptCloudSyncStatus.unavailable("No account").name == "unavailable")
+}
