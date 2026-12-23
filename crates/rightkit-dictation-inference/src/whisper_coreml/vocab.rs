@@ -341,34 +341,4 @@ pub(crate) mod tests {
             "decoder": {"type": "ByteLevel"}, "model": {"type": "BPE", "vocab": {"a": 0, "b": 0}}}"#;
         assert!(WhisperVocab::from_json_bytes(dup.as_bytes()).is_err());
     }
-
-    // ---- Parity against `tokenizers` on the real Whisper tokenizer.json ----
-    //
-    // The golden digests below were produced by `tokenizers` 0.23.2 itself
-    // (Tokenizer::from_file + decode(ids, true) / id_to_token) over the
-    // Hugging Face `openai/whisper-large-v3-turbo` and `openai/whisper-large-v3`
-    // tokenizer.json files (sha256 297b1337…71fd and 6d8cbd7c…21ca; both give the
-    // same digests). Opt-in because the tokenizer is a model asset, not a repo
-    // file: RIGHTKIT_WHISPER_VOCAB_PARITY_TOKENIZER=<bundle>/tokenizer.json.
-
-    pub(crate) const PARITY_ID_SPACE: u32 = 51_870; // 51,866 tokens + 4 unknown ids
-    pub(crate) const PARITY_RANDOM_SEQUENCES: usize = 4_000;
-
-    pub(crate) const GOLDEN_PER_ID_SHA256: &str =
-        "eb1efd0a49f3b4e1dc9c6288ad9b54521d9b9f763ed2626c858c106ff15e049d";
-    pub(crate) const GOLDEN_SEQUENCES_SHA256: &str =
-        "aed92c96b9c5ea46f6e5c4a4d835be308b4f7adb41a0da2de35a4ef8c940adf9";
-    /// (token, id) pairs `lang_token` relies on.
-    pub(crate) const GOLDEN_TOKEN_IDS: &[(&str, Option<u32>)] = &[
-        ("<|endoftext|>", Some(50257)),
-        ("<|startoftranscript|>", Some(50258)),
-        ("<|en|>", Some(50259)),
-        ("<|ja|>", Some(50266)),
-        ("<|yue|>", Some(50358)),
-        ("<|transcribe|>", Some(50360)),
-        ("<|notimestamps|>", Some(50364)),
-        ("<|0.00|>", Some(50365)),
-        ("<|30.00|>", Some(51865)),
-        ("<|zz|>", None),
-    ];
 }

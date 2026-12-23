@@ -3,7 +3,7 @@ use super::*;
 #[allow(unused_imports)]
 use super::{delivery_history::*, engine::*, engine_impl::*, engine_support::*};
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn selected_text_matches_live(expected: Option<&str>, live: Option<&str>) -> bool {
     let Some(expected) = expected.map(str::trim).filter(|text| !text.is_empty()) else {
         return false;
