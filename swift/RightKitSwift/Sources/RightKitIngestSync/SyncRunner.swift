@@ -1,0 +1,200 @@
+// The `CloudSyncRunning` the package coordinator drives. One pass = (1) turn library deletions into
+// engine tombstones, (2) the engine's pull -> tombstones -> upload -> apply -> commit-token pass,
+// (3) Mac-completion reconciliation, (4) device announce. Also owns the Mac hand-off writes
+// (QueueRequest submit/cancel) through the same transport.
+
+import Foundation
+import RightKitCloudSync
+
+enum SyncPassReport: Sendable {
+    case started
+    case finished(SyncResult)
+}
+
+actor IngestSyncRunner: CloudSyncRunning {
+    typealias Engine = CloudSyncEngine<IngestSyncAdapter>
+
+    private let transport: any SyncTransport
+    private let bridge: IngestSyncBridge
+    private let directory: URL
+    private let stateFileName: String
+    private let enabledStore: any SyncEnabledStoring
+    private let messages: SyncMessages
+    private let events: any SyncEventSink
+    private let deviceName: String
+    private let report: @Sendable (SyncPassReport) -> Void
+    private let catchUp: @Sendable () -> Void
+
+    private var engine: Engine?
+
+    init(
+        transport: any SyncTransport,
+        bridge: IngestSyncBridge,
+        directory: URL,
+        stateFileName: String,
+        enabledStore: any SyncEnabledStoring,
+        deviceName: String,
+        messages: SyncMessages,
+        events: any SyncEventSink = NullSyncEventSink(),
+        report: @escaping @Sendable (SyncPassReport) -> Void,
+        catchUp: @escaping @Sendable () -> Void
+    ) {
+        self.transport = transport
+        self.bridge = bridge
+        self.directory = directory
+        self.stateFileName = stateFileName
+        self.enabledStore = enabledStore
+        self.deviceName = deviceName
+        self.messages = messages
+        self.events = events
+        self.report = report
+        self.catchUp = catchUp
+    }
+
+    var snapshot: CloudSyncState? { get async { await engine?.snapshot } }
+    var failureMessages: SyncMessages { messages }
+
+    // MARK: CloudSyncRunning
+
+    func setEnabled(_ enabled: Bool) async {
+        if let engine { await engine.setEnabled(enabled) } else { enabledStore.setEnabled(enabled) }
+    }
+
+    func accountDidChange() async {
+        await engine?.accountDidChange()
+    }
+
+    func retryDelayRemaining() async -> TimeInterval? { await engine?.retryDelayRemaining() }
+
+    func sync() async -> SyncResult {
+        guard enabledStore.isEnabled else { return .disabled }
+        report(.started)
+        let result = await runPass()
+        if enabledStore.isEnabled { report(.finished(result)) }
+        return result
+    }
+
+    private func runPass() async -> SyncResult {
+        let engine: Engine
+        do { engine = try await ensureEngine() } catch {
+            events.record("sync_bootstrap_failed", fields: ["error": String(error.localizedDescription.prefix(200))])
+            return SyncResult(status: .unavailable(messages.failure(for: error)))
+        }
+
+        // 1. A library delete becomes a tombstone before the engine pulls, so a
+        //    remote copy can never resurrect it.
+        let state = await engine.snapshot
+        let deletions = await bridge.localDeletions(state: state)
+        for id in deletions.toTombstone {
+            do {
+                try await engine.markDeleted(id)
+                await bridge.forget(items: [id])
+            } catch {
+                events.record("sync_mark_deleted_failed", fields: ["error": String(error.localizedDescription.prefix(200))])
+            }
+        }
+        await bridge.forget(items: deletions.neverPublished)
+
+        // 2. Engine pass.
+        var result = await engine.sync()
+        guard enabledStore.isEnabled else { return .disabled }
+
+        // 3. A request that finished on the Mac and whose transcript is now local.
+        let after = await engine.snapshot
+        await bridge.reconcileMacCompletions(tombstones: Set(after.tombstones.keys))
+
+        // 4. Device announce (the Mac tells "no iPhone" from "iPhone asleep").
+        let announceable: Bool
+        switch result.status {
+        case .ready: announceable = true
+        case .unavailable(let message): announceable = message == messages.pendingChanges
+        case .disabled: announceable = false
+        }
+        if announceable {
+            do {
+                try await write(device: DevicePayload(id: await bridge.currentDeviceID(), name: deviceName, platform: .iphone), via: engine)
+            } catch is CancellationError {
+                return .disabled
+            } catch {
+                if case .ready = result.status { result.status = .unavailable(messages.failure(for: error)) }
+            }
+        }
+        if case .ready = result.status { await bridge.markSynced() }
+        return result
+    }
+
+    // MARK: Engine bootstrap
+
+    private func ensureEngine() async throws -> Engine {
+        if let engine { return engine }
+        let engine = Engine(
+            adapter: IngestSyncAdapter(bridge: bridge),
+            transport: transport,
+            stateStore: FileSyncStateStore(fileURL: directory.appendingPathComponent(stateFileName)),
+            enabledStore: enabledStore,
+            events: events,
+            configuration: configuration
+        )
+        let catchUp = self.catchUp
+        await engine.onSubscriptionReady { catchUp() }
+        self.engine = engine
+        return engine
+    }
+
+    private var configuration: CloudSyncConfiguration {
+        var config = CloudSyncConfiguration()
+        config.messages = messages
+        return config
+    }
+
+    // MARK: Mac hand-off
+
+    func accountState() async throws -> SyncAccountState { try await transport.accountState() }
+
+    /// Submit a Mac-bound request. Throws a classified error so the caller reports a
+    /// specific reason instead of pretending the job was queued.
+    func submit(_ request: QueueRequestPayload) async throws {
+        let engine = try await ensureEngine()
+        let write = SyncRecordWrite(
+            recordName: request.recordName, recordType: IngestCloud.RecordType.queueRequest,
+            fields: IngestSyncCodec.fields(for: request)
+        )
+        let outcomes = try await engine.writeDirect([write])
+        if case .failed(let error)? = outcomes[request.recordName] { throw error }
+    }
+
+    /// Phone cancelled a queued request before the Mac started it. Reads the live
+    /// server record first so a request the Mac already finished is never overwritten.
+    func cancel(requestID: String) async throws {
+        let engine = try await ensureEngine()
+        let name = QueueRequestPayload.recordName(forID: requestID)
+        guard let record = try await engine.fetchRecord(named: name),
+              let status = record.fields["status"]?.stringValue.flatMap(QueueRequestStatus.init(rawValue:)),
+              !status.isTerminal else { return }
+        let write = SyncRecordWrite(
+            recordName: name, recordType: IngestCloud.RecordType.queueRequest,
+            fields: ["status": .string(QueueRequestStatus.cancelled.rawValue), "updatedAt": .date(Date())]
+        )
+        let outcomes = try await engine.writeDirect([write])
+        if case .failed(let error)? = outcomes[name] { throw error }
+    }
+
+    private func write(device: DevicePayload, via engine: Engine) async throws {
+        let write = SyncRecordWrite(
+            recordName: device.recordName, recordType: IngestCloud.RecordType.device,
+            fields: IngestSyncCodec.fields(for: device)
+        )
+        let outcomes = try await engine.writeDirect([write])
+        if case .failed(let error)? = outcomes[device.recordName] { throw error }
+    }
+}
+
+extension IngestSyncBridge {
+    func currentDeviceID() -> String { deviceID() }
+
+    func artifactCreationDates() -> [UUID: Date] {
+        Dictionary(host.syncLibraryItems.map { ($0.id, $0.createdAt) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    func adoptLedger(_ ledger: IngestSyncLedger) { ledgerStore.replace(ledger) }
+}

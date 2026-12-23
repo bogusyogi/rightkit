@@ -100,3 +100,6 @@ export type {
   LegalReceiptGateStatus,
   UseLegalReceiptGateOptions,
 } from "./legal-gate.js";
+export * from "./receipt-acceptance.js";
+export * from "./session-settings.js";
+export * from "./setup-gate.js";

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.12 (unpublished)
+
+- `updateStatusText`. Additive.
+
 ## 0.4.11
 
 - `createUpdateFlow`: check, last known good result, manual download fallback, install and relaunch in one flow.
