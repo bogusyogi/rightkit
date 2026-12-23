@@ -12900,7 +12900,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-gen-approvals"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rightkit-approvals",
  "rightkit-child-process",

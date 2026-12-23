@@ -1,5 +1,5 @@
 // Session surfaces — workbench, onboarding, agent-progress, and composer assembly.
-// Pure forwarding into the lib/appSurfaceProps builders; no effects.
+// Pure forwarding into the lib/appSurfaceProps builders and the host's composer builder; no effects.
 
 import { shouldShowOnboardingPanel } from "../../../lib/onboardingGate.js";
 export { shouldShowOnboardingPanel };
@@ -7,24 +7,199 @@ import type { QuestionAnswers } from "@rightkit/agent-ui-core/lib/questionAnswer
 import { useStreamingStore } from "@rightkit/agent-ui-core/state/streamingStore";
 
 import {
-  buildComposerProps,
   buildOnboardingPanelProps,
   buildWorkbenchProps,
 } from "../../../lib/appSurfaceProps/index.js";
+import type { buildComposerProps } from "../../../lib/appSurfaceProps/index.js";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { InferenceSelection } from "@rightkit/agent-ui-core/lib/types/inference";
+import type { RunTarget } from "../../useShellUiState.js";
 import type { BackgroundTasksSurfaceProps as AgentRailProps } from "@rightkit/agent-ui-core/lib/appSurfaceProps/backgroundTasksTypes";
 import { conductorSupportsThinkingLevels } from "@rightkit/agent-ui-core/lib/conductorModels";
 import type { PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
+import type { WorkbenchContentProps } from "@rightkit/agent-ui-workbench/components/workbench/WorkbenchContentProps";
 import type { AppSurfaceInputs } from "./types.js";
 
-export interface SessionSurfaces {
-  workbenchProps: ReturnType<typeof buildWorkbenchProps>;
+export interface SessionSurfaces<
+  ComposerProps = ReturnType<typeof buildComposerProps>,
+  Runtime extends RuntimeTab = RuntimeTab,
+> {
+  workbenchProps: WorkbenchContentProps<Runtime>;
   showOnboardingPanel: boolean;
   onboardingPanelProps: ReturnType<typeof buildOnboardingPanelProps>;
   railProps: AgentRailProps | null;
-  composerProps: ReturnType<typeof buildComposerProps>;
+  composerProps: ComposerProps;
 }
 
-export function buildSessionSurfaces(a: AppSurfaceInputs): SessionSurfaces {
+function composerSurfaceParams(a: AppSurfaceInputs) {
+  const {
+    openSettings,
+    selected,
+    queuedMessages,
+    goalState,
+    config,
+    isWorking,
+    workspaceRoot,
+    skillsRuntime,
+    conductorRuntimeModels,
+    conductorOptions,
+    catalogGroups,
+    activeInferenceSelection,
+    setConductorRuntimeSelection,
+    activeConductor,
+    driverModelLabel,
+    onConductorChange,
+    onConductorModelSelect,
+    setConductorRuntimeModel,
+    conductorModelPending,
+    health,
+    newSession,
+    composerState,
+    pickWorkspace,
+    runTarget,
+    setRunTarget,
+    subAgents,
+    commands,
+    uniqueWorkspaces,
+    primaryModelLabel,
+    modelUnavailable,
+    gitInfo,
+    branchSwitchPending,
+    sessionCostUsd,
+    contextPercent,
+    usagePromptTokens,
+    usageCompletionTokens,
+    usageContextTokens,
+    cacheReadTokens,
+    usageCacheCreationTokens,
+    usageNote,
+    permissionMode,
+    showWorkspaceMenu,
+    showRunMenu,
+    showBranchMenu,
+    submit,
+    interrupt,
+    pasteComposerImages,
+    cyclePermissionMode,
+    selectPermissionMode,
+    setShowWorkspaceMenu,
+    setShowRunMenu,
+    setShowBranchMenu,
+    switchBranch,
+  } = a;
+
+  const permissionCycle: PermissionMode[] = ["ask", "accept-edits", "auto-safe", "plan", "bypass"];
+
+  return {
+    commands,
+    skills: skillsRuntime.skills,
+    disabled: !config || !health,
+    workspaceRoot,
+    workspaces: uniqueWorkspaces,
+    primaryModelLabel,
+    modelUnavailable,
+    modelOptions: conductorRuntimeModels,
+    conductorOptions,
+    catalogGroups,
+    activeSelection: activeInferenceSelection,
+    onSelectionChange: (selection: InferenceSelection) => void setConductorRuntimeSelection(selection),
+    selectionSwitchDisabled:
+      !selected ||
+      conductorModelPending ||
+      isWorking ||
+      subAgents.some((agent) => agent.status === "running"),
+    selectionSwitchUnavailableReason: !selected
+      ? "Send a first message, then change the model"
+      : conductorModelPending
+        ? "Inference selection is updating"
+        : isWorking || subAgents.some((agent) => agent.status === "running")
+          ? "Stop active inference and child agents before changing model"
+          : null,
+    activeConductor,
+    driverModelLabel,
+    onConductorChange,
+    onConductorModelSelect,
+    supportsThinkingLevels: conductorSupportsThinkingLevels(selected?.model),
+    gitBranch: gitInfo?.current ?? null,
+    gitBranches: gitInfo?.branches ?? [],
+    branchSwitchPending,
+    costUsd: sessionCostUsd,
+    contextPercent,
+    usagePromptTokens,
+    usageCompletionTokens,
+    usageContextTokens,
+    cacheReadTokens,
+    usageCacheCreationTokens,
+    usageNote,
+    permissionMode,
+    runTarget,
+    isWorking,
+    showWorkspaceMenu,
+    showRunMenu,
+    showBranchMenu,
+    historyActive: composerState.promptHistoryIndex !== null,
+    queueLength: queuedMessages.length,
+    hasGoal: Boolean(goalState.activeGoal),
+    goal: goalState,
+    onSubmit: () => void submit(),
+    onInterrupt: () => void interrupt(),
+    onCyclePermissionMode: () => void cyclePermissionMode(permissionCycle),
+    permissionModes: permissionCycle,
+    onSelectPermissionMode: (mode: PermissionMode) => void selectPermissionMode(mode),
+    onLoadSkills: () => void skillsRuntime.loadSkills(),
+    onPasteImages: (event: React.ClipboardEvent<HTMLTextAreaElement>) =>
+      void pasteComposerImages(event),
+    onSetWorkspace: (path: string) => {
+      setShowWorkspaceMenu(false);
+      void newSession(path);
+    },
+    onRunTarget: (target: RunTarget) => {
+      setRunTarget(target);
+      setShowRunMenu(false);
+    },
+    onToggleWorkspaceMenu: () => setShowWorkspaceMenu((value) => !value),
+    onToggleRunMenu: () => setShowRunMenu((value) => !value),
+    onToggleBranchMenu: () => setShowBranchMenu((value) => !value),
+    onDismissMenus: () => {
+      setShowWorkspaceMenu(false);
+      setShowRunMenu(false);
+      setShowBranchMenu(false);
+    },
+    onSwitchBranch: (branch: string) => switchBranch(branch),
+    onConductorModelChange: (modelId: string) => {
+      void setConductorRuntimeModel(modelId);
+    },
+    onOpenSkillsSettings: () => {
+      openSettings("skills");
+      void skillsRuntime.loadSkills();
+    },
+    onOpenModelSettings: () => {
+      openSettings("models");
+    },
+    onOpenProviderSettings: () => {
+      openSettings("providers");
+    },
+    onOpenWorkspace: () => {
+      setShowWorkspaceMenu(false);
+      void pickWorkspace().then((path) => {
+        if (path) void newSession(path);
+      });
+    },
+  };
+}
+
+export type ComposerSurfaceParams = ReturnType<typeof composerSurfaceParams>;
+
+export function buildSessionSurfaces<
+  Runtime extends RuntimeTab,
+  Settings extends string,
+  ComposerProps,
+>(
+  inputs: AppSurfaceInputs<Runtime, Settings>,
+  buildComposer: (params: ComposerSurfaceParams) => ComposerProps,
+): SessionSurfaces<ComposerProps, Runtime> {
+  // A host may narrow the runtime and settings tabs; the workbench only asks for tabs every host has.
+  const a = inputs as unknown as AppSurfaceInputs;
   const {
     pane,
     openSettings,
@@ -57,19 +232,9 @@ export function buildSessionSurfaces(a: AppSurfaceInputs): SessionSurfaces {
     workspaceRoot,
     engineReady,
     settings,
-    skillsRuntime,
     conductorRuntimeModels,
-    conductorOptions,
-    catalogGroups,
-    activeInferenceSelection,
-    setConductorRuntimeSelection,
-    activeConductor,
-    driverModelLabel,
-    onConductorChange,
-    onConductorModelSelect,
     setConductorRuntimeModel,
     conductorModelPending,
-    health,
     setReasoningExpanded,
     decideApproval,
     stageApprovalHunk,
@@ -81,7 +246,6 @@ export function buildSessionSurfaces(a: AppSurfaceInputs): SessionSurfaces {
     steerQueued,
     editQueued,
     deleteQueued,
-    newSession,
     resumeDormant,
     editMessage,
     composerState,
@@ -99,7 +263,6 @@ export function buildSessionSurfaces(a: AppSurfaceInputs): SessionSurfaces {
     setSelectedId,
     setPane,
     setStatus,
-    // onboarding
     status,
     runTarget,
     showAdvancedConnect,
@@ -111,43 +274,14 @@ export function buildSessionSurfaces(a: AppSurfaceInputs): SessionSurfaces {
     setUrlDraft,
     setTokenDraft,
     connect,
-    // progress
     subAgents,
     cancelSubAgent,
     cancelAllSubAgents,
-    // composer
-    commands,
-    uniqueWorkspaces,
-    primaryModelLabel,
-    modelUnavailable,
-    gitInfo,
-    branchSwitchPending,
     sessionCostUsd,
-    contextPercent,
-    usagePromptTokens,
-    usageCompletionTokens,
-    usageContextTokens,
-    cacheReadTokens,
-    usageCacheCreationTokens,
-    permissionMode,
-    showWorkspaceMenu,
-    showRunMenu,
-    showBranchMenu,
-    submit,
-    interrupt,
-    pasteComposerImages,
-    cyclePermissionMode,
-    selectPermissionMode,
-    setShowWorkspaceMenu,
-    setShowRunMenu,
-    setShowBranchMenu,
-    switchBranch,
     setSettingsTab,
   } = a;
 
   const awaySummaryAvailable = Boolean(selected && messages.length > awaySummaryCursor);
-  const permissionCycle: PermissionMode[] = ["ask", "accept-edits", "auto-safe", "plan", "bypass"];
-
   const workbenchProps = buildWorkbenchProps({
     pane,
     selected,
@@ -379,99 +513,10 @@ export function buildSessionSurfaces(a: AppSurfaceInputs): SessionSurfaces {
         }
       : null;
 
-  const composerProps = buildComposerProps({
-    commands,
-    skills: skillsRuntime.skills,
-    disabled: !config || !health || !selected,
-    workspaceRoot,
-    workspaces: uniqueWorkspaces,
-    primaryModelLabel,
-    modelUnavailable,
-    modelOptions: conductorRuntimeModels,
-    conductorOptions,
-    catalogGroups,
-    activeSelection: activeInferenceSelection,
-    onSelectionChange: (selection) => void setConductorRuntimeSelection(selection),
-    selectionSwitchDisabled:
-      conductorModelPending || isWorking || subAgents.some((agent) => agent.status === "running"),
-    selectionSwitchUnavailableReason: conductorModelPending
-      ? "Inference selection is updating"
-      : isWorking || subAgents.some((agent) => agent.status === "running")
-        ? "Stop active inference and child agents before changing model"
-        : null,
-    activeConductor,
-    driverModelLabel,
-    onConductorChange,
-    onConductorModelSelect,
-    supportsThinkingLevels: conductorSupportsThinkingLevels(selected?.model),
-    gitBranch: gitInfo?.current ?? null,
-    gitBranches: gitInfo?.branches ?? [],
-    branchSwitchPending,
-    costUsd: sessionCostUsd,
-    contextPercent,
-    usagePromptTokens,
-    usageCompletionTokens,
-    usageContextTokens,
-    cacheReadTokens,
-    usageCacheCreationTokens,
-    permissionMode,
-    runTarget,
-    isWorking,
-    showWorkspaceMenu,
-    showRunMenu,
-    showBranchMenu,
-    historyActive: composerState.promptHistoryIndex !== null,
-    queueLength: queuedMessages.length,
-    hasGoal: Boolean(goalState.activeGoal),
-    goal: goalState,
-    onSubmit: () => void submit(),
-    onInterrupt: () => void interrupt(),
-    onCyclePermissionMode: () => void cyclePermissionMode(permissionCycle),
-    permissionModes: permissionCycle,
-    onSelectPermissionMode: (mode: PermissionMode) => void selectPermissionMode(mode),
-    onLoadSkills: () => void skillsRuntime.loadSkills(),
-    onPasteImages: (event: React.ClipboardEvent<HTMLTextAreaElement>) =>
-      void pasteComposerImages(event),
-    onSetWorkspace: (path: string) => {
-      setShowWorkspaceMenu(false);
-      void newSession(path);
-    },
-    onRunTarget: (target) => {
-      setRunTarget(target);
-      setShowRunMenu(false);
-    },
-    onToggleWorkspaceMenu: () => setShowWorkspaceMenu((value) => !value),
-    onToggleRunMenu: () => setShowRunMenu((value) => !value),
-    onToggleBranchMenu: () => setShowBranchMenu((value) => !value),
-    onDismissMenus: () => {
-      setShowWorkspaceMenu(false);
-      setShowRunMenu(false);
-      setShowBranchMenu(false);
-    },
-    onSwitchBranch: (branch: string) => switchBranch(branch),
-    onConductorModelChange: (modelId: string) => {
-      void setConductorRuntimeModel(modelId);
-    },
-    onOpenSkillsSettings: () => {
-      openSettings("skills");
-      void skillsRuntime.loadSkills();
-    },
-    onOpenModelSettings: () => {
-      openSettings("models");
-    },
-    onOpenProviderSettings: () => {
-      openSettings("providers");
-    },
-    onOpenWorkspace: () => {
-      setShowWorkspaceMenu(false);
-      void pickWorkspace().then((path) => {
-        if (path) void newSession(path);
-      });
-    },
-  });
+  const composerProps = buildComposer(composerSurfaceParams(a));
 
   return {
-    workbenchProps,
+    workbenchProps: workbenchProps as unknown as WorkbenchContentProps<Runtime>,
     showOnboardingPanel,
     onboardingPanelProps,
     railProps,

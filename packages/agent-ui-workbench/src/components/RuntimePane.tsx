@@ -1,4 +1,5 @@
 import { Select } from "@rightkit/react-shell/react";
+import type { ComponentProps, ComponentType } from "react";
 import ComparePanel from "./ComparePanel.js";
 import {
   AuditPanel,
@@ -24,11 +25,52 @@ import ReviewRoomPanel from "./runtime/ReviewRoomPanel.js";
 import ArtifactRowsPanel from "./runtime/ArtifactRowsPanel.js";
 import { AutomationsPanel, WorkflowInboxPanel } from "./runtime/WorkflowControlPanels.js";
 import { runtimeLabel } from "./runtime/runtimeTabs.js";
-import { RUNTIME_TABS } from "./runtime/runtimePaneTabs.js";
-import { renderRows } from "./runtime/runtimeTabsRenderRows.js";
+import { RUNTIME_PICKER_TABS, RUNTIME_TABS } from "./runtime/runtimePaneTabs.js";
+import { useLabViewPicker } from "./runtime/useLabViewPicker.js";
+import type { SpecsLook } from "./runtime/specs/specsLook.js";
+import type { PanelLook } from "./runtime/panels/shared.js";
+import { renderRows, type RuntimeRowsLook } from "./runtime/runtimeTabsRenderRows.js";
 import type { RuntimePaneProps, RuntimeTab } from "./runtime/runtimePaneTypes.js";
 
-export default function RuntimePane({
+const LAB_VIEWS_TOGGLE = "lab-views";
+
+export type RuntimePaneComponents = {
+  ComparePanel: ComponentType<ComponentProps<typeof ComparePanel>>;
+  AuditPanel: ComponentType<ComponentProps<typeof AuditPanel>>;
+  BenchmarksPanel: ComponentType<ComponentProps<typeof BenchmarksPanel>>;
+  FinetuningPanel: ComponentType<ComponentProps<typeof FinetuningPanel>>;
+  LearningPanel: ComponentType<ComponentProps<typeof LearningPanel>>;
+  ProposalsPanel: ComponentType<ComponentProps<typeof ProposalsPanel>>;
+  RolloutsPanel: ComponentType<ComponentProps<typeof RolloutsPanel>>;
+  TeamsRuntimePanel: ComponentType<ComponentProps<typeof TeamsRuntimePanel>>;
+  SchedulesRuntimePanel: ComponentType<ComponentProps<typeof SchedulesRuntimePanel>>;
+  WebhookTriggersRuntimePanel: ComponentType<ComponentProps<typeof WebhookTriggersRuntimePanel>>;
+  ObservabilityRuntimePanel: ComponentType<ComponentProps<typeof ObservabilityRuntimePanel>>;
+  HarnessRadarPanel: ComponentType<ComponentProps<typeof HarnessRadarPanel>>;
+  RecipesRuntimePanel: ComponentType<ComponentProps<typeof RecipesRuntimePanel>>;
+  MemoryRuntimePanel: ComponentType<ComponentProps<typeof MemoryRuntimePanel>>;
+  ContextRuntimePanel: ComponentType<ComponentProps<typeof ContextRuntimePanel>>;
+  ReviewRoomPanel: ComponentType<ComponentProps<typeof ReviewRoomPanel>>;
+  ArtifactRowsPanel: ComponentType<ComponentProps<typeof ArtifactRowsPanel>>;
+};
+
+export type RuntimePaneLook = {
+  header: string;
+  title: string;
+  picker: string;
+  rows?: RuntimeRowsLook;
+  messages?: ComponentProps<typeof MessagesRuntimePanel>["classNames"];
+  specs?: Partial<SpecsLook>;
+  panels?: Partial<PanelLook>;
+};
+
+const presentRuntimePaneLook: RuntimePaneLook = {
+  header: "flex items-center gap-4 px-6 py-4 border-b border-line flex-shrink-0",
+  title: "text-[16px] font-bold text-text",
+  picker: "h-8 rounded-lg border border-line bg-panel px-2.5 text-[12px] text-text-2 outline-none cursor-pointer hover:border-line-2 hover:text-text",
+};
+
+export default function RuntimePane<Tab extends RuntimeTab = RuntimeTab>({
   artifacts,
   learning,
   benchmarks,
@@ -161,34 +203,72 @@ export default function RuntimePane({
   latestTerminalBenchResult,
   onRunBenchmark,
   onRunTerminalBench,
-}: RuntimePaneProps) {
+  components,
+  look,
+}: RuntimePaneProps<Tab> & {
+  components?: Partial<RuntimePaneComponents>;
+  look?: Partial<RuntimePaneLook>;
+}) {
+  const Panel: RuntimePaneComponents = {
+    ComparePanel,
+    AuditPanel,
+    BenchmarksPanel,
+    FinetuningPanel,
+    LearningPanel,
+    ProposalsPanel,
+    RolloutsPanel,
+    TeamsRuntimePanel,
+    SchedulesRuntimePanel,
+    WebhookTriggersRuntimePanel,
+    ObservabilityRuntimePanel,
+    HarnessRadarPanel,
+    RecipesRuntimePanel,
+    MemoryRuntimePanel,
+    ContextRuntimePanel,
+    ReviewRoomPanel,
+    ArtifactRowsPanel,
+    ...components,
+  };
+  const l = { ...presentRuntimePaneLook, ...look };
+  const { showLabViews, pickerTabs, toggleLabViews } = useLabViewPicker(
+    RUNTIME_TABS,
+    RUNTIME_PICKER_TABS,
+    runtimeTab,
+  );
+  const pickerOptions: { value: RuntimeTab | typeof LAB_VIEWS_TOGGLE; label: string }[] = [
+    ...pickerTabs.map((tab) => ({ value: tab, label: runtimeLabel(tab) })),
+    { value: LAB_VIEWS_TOGGLE, label: showLabViews ? "Hide lab views" : "Show lab views" },
+  ];
   return (
     <section className="flex flex-col flex-1 min-h-0 overflow-hidden">
-      <div className="flex items-center gap-4 px-6 py-4 border-b border-line flex-shrink-0">
-        <h2 className="text-[16px] font-bold text-text">Runtime</h2>
+      <div className={l.header}>
+        <h2 className={l.title}>Runtime</h2>
         <label className="ml-auto inline-flex items-center gap-2 text-[12px] text-text-3">
           <span className="sr-only">Runtime view</span>
-          <Select value={runtimeTab} options={[...RUNTIME_TABS.map((tab) => ({ value: tab, label: runtimeLabel(tab) }))]} onChange={(value) => onRuntimeTab(value as RuntimeTab)} label="Runtime view" className="h-8 rounded-lg border border-line bg-panel px-2.5 text-[12px] text-text-2 outline-none cursor-pointer hover:border-line-2 hover:text-text" />
+          <Select value={runtimeTab} options={pickerOptions} onChange={(value) => {
+            if (value === LAB_VIEWS_TOGGLE) toggleLabViews();
+            else onRuntimeTab(value as Tab);
+          }} label="Runtime view" className={l.picker} />
         </label>
       </div>
-      {runtimeTab === "context" && <ContextRuntimePanel config={config} />}
-      {runtimeTab === "taste" && <TastePanel rows={taste} />}
-      {runtimeTab === "metrics" && <MetricsPanel rows={roleMetrics} />}
-      {runtimeTab === "rollouts" && <RolloutsPanel rows={rollouts} />}
-      {runtimeTab === "finetuning" && <FinetuningPanel rows={finetuning} />}
-      {runtimeTab === "proposals" && <ProposalsPanel rows={proposals} />}
+      {runtimeTab === "context" && <Panel.ContextRuntimePanel config={config} />}
+      {runtimeTab === "taste" && <TastePanel look={l.panels} rows={taste} />}
+      {runtimeTab === "metrics" && <MetricsPanel look={l.panels} rows={roleMetrics} />}
+      {runtimeTab === "rollouts" && <Panel.RolloutsPanel rows={rollouts} />}
+      {runtimeTab === "finetuning" && <Panel.FinetuningPanel rows={finetuning} />}
+      {runtimeTab === "proposals" && <Panel.ProposalsPanel rows={proposals} />}
       {runtimeTab === "learning" && (
-        <LearningPanel
+        <Panel.LearningPanel
           rows={learning}
           pendingId={learningActionPending}
           onDecision={onLearningDecision}
         />
       )}
-      {runtimeTab === "compare" && <ComparePanel config={config} models={compareModels} />}
-      {runtimeTab === "audit" && <AuditPanel view={audit} />}
-      {runtimeTab === "room" && <ReviewRoomPanel />}
+      {runtimeTab === "compare" && <Panel.ComparePanel config={config} models={compareModels} />}
+      {runtimeTab === "audit" && <Panel.AuditPanel view={audit} />}
+      {runtimeTab === "room" && <Panel.ReviewRoomPanel />}
       {runtimeTab === "memory" && (
-        <MemoryRuntimePanel
+        <Panel.MemoryRuntimePanel
           entries={memoryEntries}
           query={memoryQuery}
           draft={memoryDraft}
@@ -201,17 +281,17 @@ export default function RuntimePane({
         />
       )}
       {runtimeTab === "messages" && (
-        <MessagesRuntimePanel messages={runtimeMessages} messageStorePath={messageStorePath} />
+        <MessagesRuntimePanel classNames={l.messages} messages={runtimeMessages} messageStorePath={messageStorePath} />
       )}
       {runtimeTab === "observability" && (
-        <ObservabilityRuntimePanel
+        <Panel.ObservabilityRuntimePanel
           middleware={runtimeMiddlewareSnapshot}
           spans={runtimeSpans}
           observations={runtimeObservations}
         />
       )}
       {runtimeTab === "harness" && (
-        <HarnessRadarPanel
+        <Panel.HarnessRadarPanel
           snapshot={harnessRadar}
           pendingPromotionId={harnessRadarPromotionPending}
           schedulePending={harnessRadarSchedulePending}
@@ -221,6 +301,7 @@ export default function RuntimePane({
       )}
       {runtimeTab === "specs" && (
         <SpecsRuntimePanel
+          look={l.specs}
           specs={specs}
           selectedSpecId={selectedSpecId}
           activeSessionSpecId={activeSessionSpecId}
@@ -254,7 +335,7 @@ export default function RuntimePane({
         />
       )}
       {runtimeTab === "recipes" && (
-        <RecipesRuntimePanel
+        <Panel.RecipesRuntimePanel
           recipes={recipes}
           selectedRecipeId={selectedRecipeId}
           recipeJsonDraft={recipeJsonDraft}
@@ -284,7 +365,7 @@ export default function RuntimePane({
         />
       )}
       {runtimeTab === "teams" && (
-        <TeamsRuntimePanel
+        <Panel.TeamsRuntimePanel
           teams={teams}
           teamStorePath={teamStorePath}
           pendingName={teamActionPending}
@@ -295,7 +376,7 @@ export default function RuntimePane({
         />
       )}
       {runtimeTab === "schedules" && (
-        <SchedulesRuntimePanel
+        <Panel.SchedulesRuntimePanel
           schedules={schedules}
           scheduleStorePath={scheduleStorePath}
           scheduleRunStorePath={scheduleRunStorePath}
@@ -314,7 +395,7 @@ export default function RuntimePane({
         />
       )}
       {runtimeTab === "triggers" && (
-        <WebhookTriggersRuntimePanel
+        <Panel.WebhookTriggersRuntimePanel
           connected={Boolean(config)}
           daemonUrl={config?.url || ""}
           triggers={webhookTriggers}
@@ -333,16 +414,16 @@ export default function RuntimePane({
         />
       )}
       {runtimeTab === "automations" && <AutomationsPanel config={config} />}
-      {runtimeTab === "inbox" && <WorkflowInboxPanel config={config} onRuntimeTab={onRuntimeTab} />}
+      {runtimeTab === "inbox" && <WorkflowInboxPanel config={config} onRuntimeTab={onRuntimeTab as (tab: RuntimeTab) => void} />}
       {(runtimeTab === "artifacts" || runtimeTab === "taskgraph") && (
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col divide-y divide-line">
-          {runtimeTab === "artifacts" && <ArtifactRowsPanel artifacts={artifacts} />}
+          {runtimeTab === "artifacts" && <Panel.ArtifactRowsPanel artifacts={artifacts} />}
           {runtimeTab === "taskgraph" &&
-            renderRows(taskGraph, (t) => [t.title, t.doneWhen, String(t.state)])}
+            renderRows(taskGraph, (t) => [t.title, t.doneWhen, String(t.state)], l.rows)}
         </div>
       )}
       {runtimeTab === "benchmarks" && (
-        <BenchmarksPanel
+        <Panel.BenchmarksPanel
           rows={benchmarks}
           selectedSessionId={selected?.id}
           pending={benchmarkActionPending}

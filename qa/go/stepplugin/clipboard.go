@@ -1,7 +1,6 @@
 package stepplugin
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -21,16 +20,14 @@ var psQuote = strings.NewReplacer(
 ).Replace
 
 // ClipboardText puts the text of the app's own `files`, under root, on the clipboard. held keeps what was there for
-// RestoreClipboard; kind is the step kind's name. Windows goes through PowerShell; elsewhere the clipboard package
-// answers, which is wired for macOS only.
-func ClipboardText(link *Link, p Params, held **string, kind, root string) (any, error) {
+// RestoreClipboard; kind is the step kind's name. A clipboard that holds something other than text is refused.
+func ClipboardText(p Params, held **string, kind, root string) (any, error) {
 	files, err := StrList(p, "files")
 	if err != nil {
 		return nil, err
 	}
 	var chars uint64
 	var all strings.Builder
-	quoted := []string{}
 	for _, file := range files {
 		path, err := Under(root, file)
 		if err != nil {
@@ -45,7 +42,6 @@ func ClipboardText(link *Link, p Params, held **string, kind, root string) (any,
 		}
 		chars += uint64(utf8.RuneCount(raw))
 		all.WriteString(strings.TrimPrefix(string(raw), "\ufeff"))
-		quoted = append(quoted, "'"+psQuote(path)+"'")
 	}
 	minimum := uint64(1)
 	if n, err := U64Of(p, "min_chars"); err != nil {
@@ -57,44 +53,27 @@ func ClipboardText(link *Link, p Params, held **string, kind, root string) (any,
 		return nil, fmt.Errorf("the files hold %d characters, under %d", chars, minimum)
 	}
 	if *held == nil {
-		var prior string
-		if onWindows {
-			prior, err = PowerShell(link, "[string](Get-Clipboard -Raw)", p)
-		} else {
-			prior, err = clipboard.Read()
-		}
+		prior, err := clipboard.Save()
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", kind, err)
 		}
 		*held = &prior
 	}
-	if onWindows {
-		script := "Set-Clipboard -Value ((@(" + strings.Join(quoted, ",") +
-			") | ForEach-Object { Get-Content -Raw -Encoding UTF8 -LiteralPath $_ }) -join '')"
-		_, err = PowerShell(link, script, p)
-	} else {
-		err = clipboard.Write(all.String())
-	}
-	if err != nil {
+	if err := clipboard.Write(all.String()); err != nil {
 		return nil, fmt.Errorf("%s: %w", kind, err)
 	}
 	return map[string]any{"chars": chars}, nil
 }
 
-// RestoreClipboard puts back what ClipboardText found; it does nothing when nothing is held. Its error never holds
-// the clipboard's text.
-func RestoreClipboard(link *Link, held **string) error {
+// RestoreClipboard puts back what ClipboardText found; it does nothing when nothing is held. The text stays held when
+// writing it fails, so a later call can try again.
+func RestoreClipboard(held **string) error {
 	if *held == nil {
 		return nil
 	}
-	text := **held
+	if err := clipboard.Write(**held); err != nil {
+		return fmt.Errorf("put the clipboard's earlier text back: %w", err)
+	}
 	*held = nil
-	if !onWindows {
-		return clipboard.Write(text)
-	}
-	// The script holds the text, and a failed run's error can hold the script.
-	if _, err := PowerShell(link, "Set-Clipboard -Value '"+psQuote(text)+"'", Params{}); err != nil {
-		return errors.New("put the clipboard's earlier text back: PowerShell could not set it")
-	}
 	return nil
 }

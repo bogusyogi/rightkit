@@ -1,3 +1,6 @@
+#[cfg(test)]
+#[path = "db_sync_apply/audit_tests.rs"]
+mod audit_tests;
 #[path = "db_sync_apply/chunked.rs"]
 mod chunked;
 #[path = "db_sync_apply/health.rs"]
@@ -140,6 +143,14 @@ pub fn apply_messages(
     account_id: &str,
     msgs: &[FetchedMessage],
 ) -> Result<usize, String> {
+    in_txn(conn, || store_messages(conn, account_id, msgs))
+}
+/// [`apply_messages`] inside the caller's transaction.
+fn store_messages(
+    conn: &Connection,
+    account_id: &str,
+    msgs: &[FetchedMessage],
+) -> Result<usize, String> {
     if msgs.is_empty() {
         return Ok(0);
     }
@@ -154,17 +165,15 @@ pub fn apply_messages(
     // Legitimate full-rebuild callers (post download-all body refresh, FTS
     // repair) still go through `rebuild_all_rollups` → `rebuild_rollups`,
     // which is now instrumented with per-segment timings.
-    in_txn(conn, || {
-        upsert_messages(conn, account_id, msgs)?;
-        let mut thread_ids: HashSet<String> = HashSet::with_capacity(msgs.len());
-        let mut message_ids: Vec<String> = Vec::with_capacity(msgs.len());
-        for m in msgs {
-            thread_ids.insert(m.thread_id.clone());
-            message_ids.push(m.id.clone());
-        }
-        rebuild_threads_for_ids(conn, account_id, &thread_ids)?;
-        rebuild_fts_for_message_ids(conn, account_id, &message_ids)
-    })?;
+    upsert_messages(conn, account_id, msgs)?;
+    let mut thread_ids: HashSet<String> = HashSet::with_capacity(msgs.len());
+    let mut message_ids: Vec<String> = Vec::with_capacity(msgs.len());
+    for m in msgs {
+        thread_ids.insert(m.thread_id.clone());
+        message_ids.push(m.id.clone());
+    }
+    rebuild_threads_for_ids(conn, account_id, &thread_ids)?;
+    rebuild_fts_for_message_ids(conn, account_id, &message_ids)?;
     Ok(msgs.len())
 }
 pub fn apply_search_messages(
@@ -195,18 +204,25 @@ pub fn apply_delta(
     changed: &[FetchedMessage],
     deleted: &[String],
 ) -> Result<(usize, usize), String> {
-    in_txn(conn, || {
-        let mut thread_ids = collect_thread_ids_for_messages(conn, account_id, deleted)?;
-        let changed_message_ids: Vec<String> = changed.iter().map(|m| m.id.clone()).collect();
-        for m in changed {
-            thread_ids.insert(m.thread_id.clone());
-        }
-        delete_message_rows(conn, account_id, deleted)?;
-        note_download_deleted(conn, account_id, deleted)?;
-        upsert_messages(conn, account_id, changed)?;
-        rebuild_threads_for_ids(conn, account_id, &thread_ids)?;
-        rebuild_fts_for_message_ids(conn, account_id, &changed_message_ids)
-    })?;
+    in_txn(conn, || store_delta(conn, account_id, changed, deleted))
+}
+/// [`apply_delta`] inside the caller's transaction.
+fn store_delta(
+    conn: &Connection,
+    account_id: &str,
+    changed: &[FetchedMessage],
+    deleted: &[String],
+) -> Result<(usize, usize), String> {
+    let mut thread_ids = collect_thread_ids_for_messages(conn, account_id, deleted)?;
+    let changed_message_ids: Vec<String> = changed.iter().map(|m| m.id.clone()).collect();
+    for m in changed {
+        thread_ids.insert(m.thread_id.clone());
+    }
+    delete_message_rows(conn, account_id, deleted)?;
+    note_download_deleted(conn, account_id, deleted)?;
+    upsert_messages(conn, account_id, changed)?;
+    rebuild_threads_for_ids(conn, account_id, &thread_ids)?;
+    rebuild_fts_for_message_ids(conn, account_id, &changed_message_ids)?;
     Ok((changed.len(), deleted.len()))
 }
 fn download_deleted_key(account_id: &str) -> String {
@@ -306,7 +322,16 @@ fn update_delta_failure_counts(
     write_delta_failures(conn, account_id, &failures)?;
     Ok(exhausted)
 }
+/// Store a sync result with its audit record and cursor in one transaction: a result that cannot be
+/// recorded is not stored, and the next sync fetches it again.
 pub fn apply_sync_work(
+    conn: &Connection,
+    account_id: &str,
+    work: rightkit_google_apis::gmail::SyncWork,
+) -> Result<usize, String> {
+    in_txn(conn, || store_sync_work(conn, account_id, work))
+}
+fn store_sync_work(
     conn: &Connection,
     account_id: &str,
     work: rightkit_google_apis::gmail::SyncWork,
@@ -314,7 +339,7 @@ pub fn apply_sync_work(
     match work {
         rightkit_google_apis::gmail::SyncWork::Full(r) => {
             let _ = apply_labels(conn, account_id, &r.labels);
-            let n = apply_messages(conn, account_id, &r.outcome.messages)?;
+            let n = store_messages(conn, account_id, &r.outcome.messages)?;
             if let Some(h) = &r.history_id {
                 let _ = set_history_id(conn, account_id, h);
             }
@@ -323,7 +348,7 @@ pub fn apply_sync_work(
                 "sync",
                 Some(account_id),
                 &format!("full sync: {n} messages{}", r.outcome.skip_summary()),
-            );
+            )?;
             Ok(n)
         }
         rightkit_google_apis::gmail::SyncWork::Delta(d) => {
@@ -336,7 +361,7 @@ pub fn apply_sync_work(
                 d.failed > d.failed_ids.len(),
             )?;
             if !d.changed.is_empty() || !d.deleted.is_empty() {
-                let (changed, deleted) = apply_delta(conn, account_id, &d.changed, &d.deleted)?;
+                let (changed, deleted) = store_delta(conn, account_id, &d.changed, &d.deleted)?;
                 let note = if d.failed > 0 {
                     if exhausted_failures {
                         format!(", {} unreconciled skipped after retries", d.failed)
@@ -351,7 +376,7 @@ pub fn apply_sync_work(
                     "sync",
                     Some(account_id),
                     &format!("delta sync: +{changed} -{deleted}{note}"),
-                );
+                )?;
             } else if d.failed > 0 {
                 let note = if exhausted_failures {
                     format!("{} unreconciled skipped after retries", d.failed)
@@ -363,7 +388,7 @@ pub fn apply_sync_work(
                     "sync",
                     Some(account_id),
                     &format!("delta sync: {note}"),
-                );
+                )?;
             }
             let cursor = d.new_history_id.as_ref().or_else(|| {
                 exhausted_failures

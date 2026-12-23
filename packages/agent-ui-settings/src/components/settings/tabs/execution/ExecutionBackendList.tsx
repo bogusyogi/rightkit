@@ -1,5 +1,5 @@
 import type { ExecutionBackendConfig, ExecutionNetworkProfile } from "@rightkit/agent-ui-core/lib/types";
-import { ExecutionBackendCard } from "./ExecutionBackendCard.js";
+import { ExecutionBackendCard, type ExecutionBackendCardLook } from "./ExecutionBackendCard.js";
 
 interface ExecutionBackendListProps {
   backends: ExecutionBackendConfig[];
@@ -29,8 +29,8 @@ export function ExecutionBackendList({
   onSaveResourceLimits,
   onSaveNetworkProfile,
   frameClassName = "flex flex-col divide-y divide-line border border-line rounded-xl overflow-hidden max-w-[1100px]",
-  Card = ExecutionBackendCard,
-}: ExecutionBackendListProps & { frameClassName?: string; Card?: typeof ExecutionBackendCard }) {
+  cardLook,
+}: ExecutionBackendListProps & { frameClassName?: string; cardLook?: ExecutionBackendCardLook }) {
   if (backends.length === 0) {
     return (
       <p className="px-4 py-3 text-[13px] text-text-3">No execution backends are registered.</p>
@@ -39,7 +39,8 @@ export function ExecutionBackendList({
   return (
     <div className={frameClassName}>
       {backends.map((backend) => (
-        <Card
+        <ExecutionBackendCard
+          look={cardLook}
           key={backend.id}
           backend={backend}
           isDefault={backend.id === defaultBackend}
