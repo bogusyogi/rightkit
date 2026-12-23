@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/system-ui",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "System views (storage, cleanup, duplicates, drive health, apps, activity) and chart helpers for desktop utility apps, over typed clients the host supplies.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -44,6 +44,34 @@
     "./tauri": {
       "types": "./dist/tauri/index.d.ts",
       "import": "./dist/tauri/index.js"
+    },
+    "./labels": {
+      "types": "./dist/labels.d.ts",
+      "import": "./dist/labels.js"
+    },
+    "./views/Activity": {
+      "types": "./dist/views/Activity.d.ts",
+      "import": "./dist/views/Activity.js"
+    },
+    "./views/Apps": {
+      "types": "./dist/views/Apps.d.ts",
+      "import": "./dist/views/Apps.js"
+    },
+    "./views/ChromeSnapshots": {
+      "types": "./dist/views/ChromeSnapshots.d.ts",
+      "import": "./dist/views/ChromeSnapshots.js"
+    },
+    "./views/Cleanup": {
+      "types": "./dist/views/Cleanup.d.ts",
+      "import": "./dist/views/Cleanup.js"
+    },
+    "./views/DriveHealth": {
+      "types": "./dist/views/DriveHealth.d.ts",
+      "import": "./dist/views/DriveHealth.js"
+    },
+    "./views/Duplicates": {
+      "types": "./dist/views/Duplicates.d.ts",
+      "import": "./dist/views/Duplicates.js"
     },
     "./package.json": "./package.json",
     "./chartGeometry": {

@@ -6,6 +6,7 @@ export * from "./chart.js";
 export * from "./components/Chart.js";
 export * from "./host.js";
 export * from "./kept.js";
+export * from "./labels.js";
 export * from "./metrics.js";
 export * from "./views/Activity.js";
 export * from "./views/Apps.js";

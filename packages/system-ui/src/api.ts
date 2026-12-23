@@ -1,3 +1,4 @@
+import { systemLabels, type SystemLabels } from "./labels.js";
 import { getPlatform } from "@rightkit/platform-ui";
 import { formatBytes } from "@rightkit/settings-ui/core";
 import { systemHost } from "./host.js";
@@ -170,6 +171,17 @@ export interface ScanStatus {
   from_snapshot: boolean;
   /** The index is kept current while the hub runs; without it a saved scan only gets older. */
   live_refresh: boolean;
+  /** The last scan, when it was stopped by the engine's memory limit. */
+  interrupted?: InterruptedScan | null;
+}
+
+export interface InterruptedScan {
+  root: string;
+  /** Unix seconds. */
+  at: number;
+  why: string;
+  footprint_mb: number;
+  cap_mb: number;
 }
 
 export interface Volume {
@@ -211,6 +223,8 @@ export interface CleanupFinding {
   ino: string;
   /** What the item is ("cache", "virtual machine", ...); absent in findings saved before this field. */
   kind?: string;
+  /** Moving the item needs an administrator. */
+  needs_admin?: boolean;
   /** Plain-words safety note ("old release build"); empty when not described. */
   safety?: string;
   /** Who made the item: the owning app, tool or project; empty when unknown. */
@@ -506,6 +520,8 @@ export interface SystemClient {
   processes: () => Promise<Process[]>;
   scan: (path?: string) => Promise<Folder>;
   scanStatus: () => Promise<ScanStatus>;
+  /** Removes a moved or trashed item from the saved scan. */
+  dropScanItem: (path: string) => Promise<boolean>;
   lastScan: () => Promise<Folder | null>;
   growth: () => Promise<Growth>;
   children: (path: string) => Promise<Folder>;
@@ -648,10 +664,13 @@ export function bytes(n: number | null | undefined): string {
 }
 
 /** "136.3 GB more reclaimable by macOS" when it is at least 1 GB and 2% of the drive, else null. */
-export function reclaimableNote(v: { total_bytes: number | null; reclaimable_bytes?: number | null }): string | null {
+export function reclaimableNote(
+  v: { total_bytes: number | null; reclaimable_bytes?: number | null },
+  labels: Pick<SystemLabels["api"], "reclaimable"> = systemLabels.api,
+): string | null {
   const r = v.reclaimable_bytes;
   if (r == null || v.total_bytes == null || v.total_bytes <= 0) return null;
-  return r >= 1e9 && r >= v.total_bytes * 0.02 ? `${bytes(r)} more reclaimable by macOS` : null;
+  return r >= 1e9 && r >= v.total_bytes * 0.02 ? labels.reclaimable(bytes(r)) : null;
 }
 
 /** Saved results older than this refresh in the background when their view opens. */
@@ -663,12 +682,12 @@ export function isStale(secs: number): boolean {
 }
 
 /** "just now", "5 min ago", "2 h ago", or the date for anything older. */
-export function ago(secs: number): string {
+export function ago(secs: number, labels: Pick<SystemLabels["api"], "justNow" | "minutesAgo" | "hoursAgo"> = systemLabels.api, locale?: string): string {
   const elapsed = Math.max(0, Date.now() / 1000 - secs);
-  if (elapsed < 90) return "just now";
-  if (elapsed < 3600) return `${Math.round(elapsed / 60)} min ago`;
-  if (elapsed < 86400) return `${Math.round(elapsed / 3600)} h ago`;
-  return new Date(secs * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (elapsed < 90) return labels.justNow;
+  if (elapsed < 3600) return labels.minutesAgo(Math.round(elapsed / 60));
+  if (elapsed < 86400) return labels.hoursAgo(Math.round(elapsed / 3600));
+  return new Date(secs * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" });
 }
 
 /** Colour for a 0–1 share, matching the notch rings. */
@@ -709,7 +728,7 @@ export interface AppUpdate {
   bundle_id: string | null;
   installed_version: string | null;
   source: "app_store" | "homebrew" | "sparkle" | "winget" | "none";
-  state: "available" | "current" | "app_store" | "unknown" | "unavailable";
+  state: "available" | "current" | "app_store" | "unknown" | "unavailable" | "undo";
   latest_version: string | null;
   cask: string | null;
   store_url: string | null;

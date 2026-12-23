@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { appName, systemHost } from "../host.js";
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Notice, Select, SegmentedControl, useContextMenu, Input } from "@rightkit/react-shell/react";
+import { systemHost } from "../host.js";
+import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Notice, Select, SegmentedControl, useContextMenu, Input, ProgressBar } from "@rightkit/react-shell/react";
 import { Activity, ChevronDown, ChevronRight, Copy, File, Folder as FolderIcon, FolderInput, FolderOpen, HardDrive, Info, MoreHorizontal, Network, RefreshCw, ShieldCheck, Terminal, Trash2, Undo2, Usb, X } from "lucide-react";
 import {
   api,
@@ -15,6 +15,7 @@ import {
   type CleanupReport,
   type FileIdentity,
   type Folder,
+  type InterruptedScan,
   type Growth,
   type HealthReport,
   type Inspect,
@@ -22,16 +23,14 @@ import {
   type Row,
   type Volume,
 } from "../api.js";
-import { KINDS, kindOf, squarify } from "../chart.js";
-import { readKept, writeKept } from "../kept.js";
-import { ESTIMATE, trashFreesNothing, upTo } from "./storageEstimate.js";
-
-// Windows has the Recycle Bin and File Explorer; the Mac has the Trash and Finder.
-const TRASH = isWindows ? "Recycle Bin" : "Trash";
-const FILE_MANAGER = isWindows ? "File Explorer" : "Finder";
-import { ChromeSnapshotsLine } from "./ChromeSnapshots.js";
+import { KINDS, kindOf, squarify, type KindId } from "../chart.js";
 import { DriveHealthLine, DriveHealthPanel } from "./DriveHealth.js";
 import { Duplicates } from "./Duplicates.js";
+import { readKept, writeKept } from "../kept.js";
+import { ChromeSnapshotsLine } from "./ChromeSnapshots.js";
+import { upTo } from "./storageEstimate.js";
+import { dateLocale, useSystemLabels, type SystemLabels } from "../labels.js";
+
 import { clearVisibleInterval, visibleInterval } from "../visible.js";
 
 const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
@@ -51,26 +50,18 @@ interface Group {
   discovered: boolean;
 }
 
-/** Findings survive leaving and returning to Storage; they are only rescanned on demand. */
 let cachedReport: CleanupReport | null = null;
 
-/** Without a live refresh, a saved scan younger than this is shown as it is on open. */
 const SNAPSHOT_SECS = 6 * 60 * 60;
 const isOld = (secs: number) => Date.now() / 1000 - secs > SNAPSHOT_SECS;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const plural = (n: number, word: string) =>
-  `${n} ${n === 1 ? word : /(ch|sh|s|x|z)$/.test(word) ? `${word}es` : `${word}s`}`;
-
-/** Menu and keyboard actions apply to real items, never the "smaller files" total. */
 const actionable = (r: Row) => !r.summary;
 
-/** The volume a saved scan belongs to: its external drive, else the startup disk. */
 const mountFor = (root: string, list: Volume[]) =>
   list.find((v) => !v.internal && v.mount_point === root)?.mount_point ?? "/";
 
-// True for a path on a network volume: such a volume is never scanned without the person asking.
 const onNetwork = (path: string, list: Volume[]) =>
   list.some((v) => {
     if (v.kind !== "network") return false;
@@ -95,8 +86,8 @@ function groupFindings(list: CleanupFinding[]): Group[] {
   return [...map.values()].sort((a, b) => b.bytes - a.bytes);
 }
 
-const groupCount = (g: Group) =>
-  g.items.length === 1 ? "" : g.discovered ? plural(g.items.length, "project") : plural(g.items.length, "item");
+const groupCount = (g: Group, t: SystemLabels) =>
+  g.items.length === 1 ? "" : g.discovered ? t.storage.projects(g.items.length) : t.storage.items(g.items.length);
 
 function noteIcon(f: CleanupFinding) {
   const text = `${f.action} ${f.reason}`.toLowerCase();
@@ -105,23 +96,10 @@ function noteIcon(f: CleanupFinding) {
   return Info;
 }
 
-/** The Kind filter. Folders and app bundles are told apart by the row, the rest by extension. */
 type KindFilter = "all" | "folders" | "apps" | "documents" | "images" | "video" | "audio" | "archives" | "code" | "other";
 
-const KIND_FILTERS: { value: KindFilter; label: string }[] = [
-  { value: "all", label: "All kinds" },
-  { value: "folders", label: "Folders" },
-  { value: "documents", label: "Documents" },
-  { value: "images", label: "Images" },
-  { value: "video", label: "Video" },
-  { value: "audio", label: "Audio" },
-  { value: "archives", label: "Archives" },
-  { value: "code", label: "Code" },
-  { value: "apps", label: "Apps" },
-  { value: "other", label: "Other" },
-];
+const KIND_FILTERS: KindFilter[] = ["all", "folders", "documents", "images", "video", "audio", "archives", "code", "apps", "other"];
 
-/** Extensions per file kind, checked in order. A file in none of them is Other. */
 const FILE_KINDS: [KindFilter, string[]][] = [
   ["apps", ["dmg", "pkg", "exe", "msi"]],
   ["documents", ["pdf", "doc", "docx", "pages", "rtf", "txt", "md", "odt", "xls", "xlsx", "numbers", "csv", "ppt", "pptx", "key", "epub"]],
@@ -132,28 +110,21 @@ const FILE_KINDS: [KindFilter, string[]][] = [
   ["code", ["js", "jsx", "ts", "tsx", "rs", "swift", "py", "go", "java", "kt", "c", "h", "cpp", "hpp", "cs", "rb", "php", "sh", "json", "yaml", "yml", "toml", "html", "css", "scss", "xml", "sql"]],
 ];
 
-/** Size filter: an item must be larger than the threshold (0 means any size). Decimal units, as the page shows them. */
-const SIZE_FILTERS: { value: number; label: string }[] = [
-  { value: 0, label: "Any size" },
-  { value: 100_000_000, label: "Over 100 MB" },
-  { value: 1_000_000_000, label: "Over 1 GB" },
-  { value: 10_000_000_000, label: "Over 10 GB" },
+type SizeKey = "any" | "over100Mb" | "over1Gb" | "over10Gb";
+
+const SIZE_FILTERS: { value: number; key: SizeKey }[] = [
+  { value: 0, key: "any" },
+  { value: 100_000_000, key: "over100Mb" },
+  { value: 1_000_000_000, key: "over1Gb" },
+  { value: 10_000_000_000, key: "over10Gb" },
 ];
 
-/** Changed filter: when an item (a folder: anything inside it) was last modified. */
 type ChangedFilter = "any" | "week" | "month" | "year" | "older";
 
-const CHANGED_FILTERS: { value: ChangedFilter; label: string }[] = [
-  { value: "any", label: "Any time" },
-  { value: "week", label: "Last 7 days" },
-  { value: "month", label: "Last 30 days" },
-  { value: "year", label: "Last year" },
-  { value: "older", label: "Older than a year" },
-];
+const CHANGED_FILTERS: ChangedFilter[] = ["any", "week", "month", "year", "older"];
 
 const DAY_SECONDS = 86_400;
 
-/** The modified-time range a Changed choice means at `now` (Unix seconds); null for any time. */
 function changedRange(filter: ChangedFilter, now: number): ChangedRange | null {
   switch (filter) {
     case "week": return { since: now - 7 * DAY_SECONDS };
@@ -164,7 +135,6 @@ function changedRange(filter: ChangedFilter, now: number): ChangedRange | null {
   }
 }
 
-/** The filter kind an item belongs to. Only real items reach here (not the "smaller files" total). */
 function kindFilterOf(r: Row): KindFilter {
   if (r.is_dir) return r.name.toLowerCase().endsWith(".app") ? "apps" : "folders";
   const dot = r.name.lastIndexOf(".");
@@ -175,19 +145,18 @@ function kindFilterOf(r: Row): KindFilter {
   return "other";
 }
 
-/** A time as the local date and time. */
-const localTime = (secs: number) => new Date(secs * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const localTime = (secs: number) => new Date(secs * 1000).toLocaleString(dateLocale(), { dateStyle: "medium", timeStyle: "short" });
 
-/** Most matches one search returns (the engine clamps to 1000). */
 const SEARCH_LIMIT = 100;
 const KEPT_SELECTED = "storage.selected";
 
-/** `autoScan` is Settings > General > Background > "Scan when Storage or Cleanup opens" (on by default). */
-export function Storage({ autoScan = true }: { autoScan?: boolean }) {
+export function Storage({ autoScan = true, scanOn = true, duplicatesOn = true }: { autoScan?: boolean; scanOn?: boolean; duplicatesOn?: boolean }) {
+  const t = useSystemLabels();
+  const TRASH = isWindows ? t.storage.recycleBin : t.storage.trash;
+  const FILE_MANAGER = isWindows ? t.storage.fileExplorer : t.storage.finder;
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [active, setActive] = useState<string>("/");
   const [folder, setFolder] = useState<Folder | null>(null);
-  // The file access permission itself; null until the first answer.
   const [access, setAccess] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -197,55 +166,42 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     };
   }, [folder?.scanned_at]);
   const [results, setResults] = useState<Row[] | null>(null);
-  // Which source answered the search on screen: Windows Search or the saved scan (Windows note).
   const [searchSource, setSearchSource] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [growth, setGrowth] = useState<Growth | null>(null);
   const [report, setReport] = useState<CleanupReport | null>(cachedReport);
   const [showAll, setShowAll] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
-  // One workspace at a time; Duplicates is the exact-content copy finder.
   const [pane, setPane] = useState<Pane>("findings");
   const [health, setHealth] = useState<HealthReport | null>(null);
-  // The volume whose drive-health panel is open, by mount point.
   const [healthOpen, setHealthOpen] = useState<string | null>(null);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState<{ label: string; items: CleanupFinding[] } | null>(null);
-  // One item waiting on a Trash confirmation, or on confirming a copy across drives.
   const [itemTrash, setItemTrash] = useState<{ row: Row; id: FileIdentity } | null>(null);
   const [itemMove, setItemMove] = useState<{ row: Row; id: FileIdentity; destination: string; target: string } | null>(null);
   const [undo, setUndo] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
-  // True until the saved view has been asked for, so the page never shows an empty "Scanning…" first.
   const [opening, setOpening] = useState(true);
   const [findingsBusy, setFindingsBusy] = useState(false);
-  // Latest scan request; an older one that comes back (cancelled) is ignored.
   const scanToken = useRef(0);
   const alive = useRef(true);
   const [error, setError] = useState<string | null>(null);
-  // Image and video compression (the host app #202): the Settings switch, read again when a row is chosen, and the last result.
+  const [interrupted, setInterrupted] = useState<InterruptedScan | null>(null);
   const [compressOn, setCompressOn] = useState(false);
   const [compressNote, setCompressNote] = useState<string | null>(null);
-  // The row the inspector shows (by path), and what the Rust side read about it.
   const [selected, setSelected] = useState<string | null>(null);
-  // The row selected before the window was closed, with its folder; restored once, when that folder opens.
   const keptSelection = useRef<{ folder: string; path: string } | null>(readKept<{ folder: string; path: string }>(KEPT_SELECTED));
   const [inspect, setInspect] = useState<{ path: string; data: Inspect | null; error: string | null } | null>(null);
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
-  // Bytes an item must exceed; 0 means any size.
   const [minSize, setMinSize] = useState(0);
   const [changedFilter, setChangedFilter] = useState<ChangedFilter>("any");
-  // Search matches the date range left out for having no date.
   const [searchUndated, setSearchUndated] = useState(0);
-  // Bumped when the engine reports a change while a search is on screen, so the search runs again.
   const [searchRefresh, setSearchRefresh] = useState(0);
-  // The query as the engine-event listener sees it (that listener subscribes once).
   const queryNow = useRef(query);
   useEffect(() => {
     queryNow.current = query;
   }, [query]);
-  // Only a scan that kept modified times can be filtered by date.
   const hasDates = folder?.has_dates === true;
 
   const run = async (work: () => Promise<void>) => {
@@ -272,8 +228,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
       .finally(() => setFindingsBusy(false));
   };
 
-  // Findings show at once from the saved copy. A background rescan follows when
-  // there is none, when it is old, or when a move has just changed the list.
   const loadFindings = (force = false) => {
     if (cachedReport) {
       setReport(cachedReport);
@@ -297,8 +251,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     return !volume || volume.internal;
   };
 
-  // Show data that is already scanned: pick the matching drive card, then the
-  // growth line (home only) and, once, the cleanup findings.
   const show = (f: Folder, list: Volume[]) => {
     const external = list.find((v) => !v.internal && v.mount_point === f.root);
     const mount = external ? external.mount_point : (list.find((v) => v.internal)?.mount_point ?? "/");
@@ -312,8 +264,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     }
   };
 
-  // The startup disk is scanned from the home folder; other volumes from their root.
-  // Starting a scan cancels the one running; there is never more than one.
   const scanVolume = async (mount: string, list: Volume[] = volumes) => {
     const token = ++scanToken.current;
     setActive(mount);
@@ -332,9 +282,8 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     }
   };
 
-  // Choosing a network volume only shows it; its scan waits for "Scan anyway".
   const chooseVolume = (mount: string) => {
-    if (volumes.find((v) => v.mount_point === mount)?.kind !== "network") {
+    if (scanOn && volumes.find((v) => v.mount_point === mount)?.kind !== "network") {
       scanVolume(mount);
       return;
     }
@@ -344,9 +293,16 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     setSelected(null);
     setQuery("");
     setError(null);
+    if (scanOn) return;
+    const token = ++scanToken.current;
+    api.lastScan().then((saved) => {
+      if (!saved || token !== scanToken.current || !alive.current) return;
+      const external = volumes.find((v) => !v.internal && v.mount_point === saved.root);
+      const savedMount = external?.mount_point ?? volumes.find((v) => v.internal)?.mount_point ?? "/";
+      if (savedMount === mount) show(saved, volumes);
+    }).catch((e) => setError(String(e)));
   };
 
-  // A scan started before this view was reopened keeps running; wait for it.
   const follow = async (list: Volume[]) => {
     const token = ++scanToken.current;
     setScanning(true);
@@ -362,28 +318,44 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     setScanning(false);
   };
 
+  // Read on opening and after every scan: a scan the engine lost to its memory limit leaves no error
+  // of its own. The engine may still be restarting, so a failed read is tried again.
+  useEffect(() => {
+    if (scanning) return;
+    let live = true;
+    (async () => {
+      for (let attempt = 0; attempt < 10 && live; attempt++) {
+        const status = await api.scanStatus().catch(() => null);
+        if (status) {
+          if (live) setInterrupted(status.interrupted ?? null);
+          return;
+        }
+        await sleep(3000);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [scanning]);
+
   const open = (path: string) => run(async () => setFolder(await api.children(path)));
 
-  // Single-item actions. The identity is read when the person asks for an
-  // action; the Rust side checks it again right before anything moves.
   const showInFinder = (path: string) => api.finderOpen(path).catch((e) => setError(String(e)));
-  const copyText = (text: string) => navigator.clipboard.writeText(text).catch((e) => setError(`Could not copy: ${String(e)}`));
-  // Drops a moved or trashed item from what is on screen. The saved scan index
-  // is not rewritten here, so a rescan (or re-drilling) shows it until then.
+  const copyText = (text: string) => navigator.clipboard.writeText(text).catch((e) => setError(t.storage.couldNotCopy(String(e))));
   const dropRow = (path: string) => {
     if (selected === path) setSelected(null);
     if (results) setResults(results.filter((r) => r.path !== path));
     else setFolder((f) => (f ? { ...f, rows: f.rows.filter((r) => r.path !== path) } : f));
   };
+  const forgetScanItem = (path: string) => api.dropScanItem(path).catch((e) => setError(String(e)));
   useEffect(() => {
     api.mediaCompressStatus().then((s) => setCompressOn(s.enabled)).catch(() => setCompressOn(false));
   }, [selected]);
-  // Writes a separate, smaller copy in a "the host app Compressed" folder beside the file; the original is never changed.
   const compressItem = (row: Row) =>
     run(async () => {
       setCompressNote(null);
       const done = await api.mediaCompress(row.path);
-      setCompressNote(`Saved ${bytes(done.saved_bytes)}: ${shortPath(done.output)} is ${bytes(done.output_bytes)}, the original is unchanged.`);
+      setCompressNote(t.storage.savedCopy(bytes(done.saved_bytes), shortPath(done.output), bytes(done.output_bytes)));
     });
   const askTrash = (row: Row) => run(async () => setItemTrash({ row, id: await api.fileIdentity(row.path) }));
   const confirmItemTrash = () => {
@@ -394,6 +366,7 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
       try {
         await api.fileTrash(pending.row.path, pending.id);
         dropRow(pending.row.path);
+        await forgetScanItem(pending.row.path);
       } finally {
         api.volumes().then(setVolumes).catch(() => {});
       }
@@ -403,11 +376,11 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     try {
       await api.fileMove(row.path, id, destination, copyAcrossVolumes);
       dropRow(row.path);
+      await forgetScanItem(row.path);
     } finally {
       api.volumes().then(setVolumes).catch(() => {});
     }
   };
-  // Pick a destination, then move at once within one drive, or confirm a copy across drives first.
   const moveItem = (row: Row) =>
     run(async () => {
       const id = await api.fileIdentity(row.path);
@@ -423,7 +396,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     setItemMove(null);
     run(() => finishMove(pending.row, pending.id, pending.destination, true));
   };
-  // Double-click and Return open in Finder; ⌘C copies the path; ⌘⌫ asks to trash.
   const onRowKey = (e: ReactKeyboardEvent, row: Row) => {
     if (!actionable(row)) return;
     const command = isWindows ? e.ctrlKey && !e.altKey && !e.metaKey : e.metaKey && !e.altKey && !e.ctrlKey;
@@ -438,17 +410,15 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
       askTrash(row);
     }
   };
-  // Declared after the handlers above: the builder runs during render.
   const itemMenu = useContextMenu<Row>(
     (row) => [
-      { id: "finder", label: `${row.is_dir ? "Open" : "Reveal"} in ${FILE_MANAGER}`, icon: <FolderOpen size={13} />, run: () => showInFinder(row.path) },
-      { id: "copy-path", label: "Copy path", icon: <Copy size={13} />, shortcut: "mod+c", separatorBefore: true, run: () => copyText(row.path) },
-      { id: "copy-name", label: "Copy name", icon: <Copy size={13} />, run: () => copyText(row.name) },
-      { id: "move", label: "Move to…", icon: <FolderInput size={13} />, separatorBefore: true, run: () => moveItem(row) },
-      { id: "trash", label: `Move to ${TRASH}`, icon: <Trash2 size={13} />, shortcut: "mod+Backspace", danger: true, separatorBefore: true, run: () => askTrash(row) },
+      { id: "finder", label: row.is_dir ? t.storage.openIn(FILE_MANAGER) : t.storage.revealIn(FILE_MANAGER), icon: <FolderOpen size={13} />, run: () => showInFinder(row.path) },
+      { id: "copy-path", label: t.storage.copyPath, icon: <Copy size={13} />, shortcut: "mod+c", separatorBefore: true, run: () => copyText(row.path) },
+      { id: "copy-name", label: t.storage.copyName, icon: <Copy size={13} />, run: () => copyText(row.name) },
+      { id: "move", label: t.storage.moveToEllipsis, icon: <FolderInput size={13} />, separatorBefore: true, run: () => moveItem(row) },
+      { id: "trash", label: t.storage.moveTo(TRASH), icon: <Trash2 size={13} />, shortcut: "mod+Backspace", danger: true, separatorBefore: true, run: () => askTrash(row) },
     ],
-    "Item actions",
-    // Fixed width: "Move to Recycle Bin" beside the Windows keycap "Ctrl+Backspace" needs more than the default 200.
+    t.storage.itemActions,
     { width: isWindows ? 280 : 200 },
   );
 
@@ -468,19 +438,14 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
         follow(list);
         return;
       }
-      // The saved view opens at once. A rescan runs behind it only when the
-      // saved one is old; with no saved view at all, the first scan starts now.
-      // Without a live refresh a walk of the whole folder is long and nothing
-      // keeps the view current, so a recent saved scan waits for Rescan.
       const saved = await api.lastScan().catch(() => null);
       if (!alive.current) return;
       setOpening(false);
       if (saved) {
         show(saved, list);
         const old = status?.live_refresh === false ? isOld(saved.scanned_at) : isStale(saved.scanned_at);
-        // A saved network scan is never refreshed behind the page; "Scan anyway" refreshes it.
-        if (old && autoScan && !onNetwork(saved.root, list)) scanVolume(mountFor(saved.root, list), list);
-      } else if (autoScan) {
+        if (old && autoScan && scanOn && !onNetwork(saved.root, list)) scanVolume(mountFor(saved.root, list), list);
+      } else if (autoScan && scanOn) {
         scanVolume("/", list);
       }
     })();
@@ -489,17 +454,11 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     };
   }, []);
 
-  // The open folder, read by the event listener below without re-subscribing on every change.
   const openFolder = useRef<Folder | null>(null);
   useEffect(() => {
     openFolder.current = folder;
   }, [folder]);
 
-  // The engine's live refresh (`storage-updated`, engine/src/watch.rs) names the folders whose
-  // numbers or rows changed. The open folder is read again when one of them is it or lies below
-  // it, or when the index says it is stale. Bursts are coalesced into one read a second after the
-  // last event. A failed read keeps the rows on screen. The same event (the file-name index reports
-  // its changes through it too) asks a search on screen to run again, once the burst is over.
   useEffect(() => {
     const within = (path: string, dir: string) => {
       const base = dir.replace(/[\\/]+$/, "");
@@ -520,27 +479,25 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
         })
         .catch(() => {});
     };
-    try {
-      void systemHost().subscribe("storage-updated", (event) => {
-        if (queryNow.current.trim().length >= 2) {
-          if (searchTimer != null) clearTimeout(searchTimer);
-          searchTimer = setTimeout(() => setSearchRefresh((n) => n + 1), 1000);
-        }
-        const current = openFolder.current;
-        if (!current) return;
-        const { folders, stale } = event.payload;
-        if (!stale && !folders.some((p) => within(p, current.path))) return;
-        if (timer != null) clearTimeout(timer);
-        timer = setTimeout(reread, 1000);
+    void systemHost().subscribe("storage-updated", (event) => {
+      if (queryNow.current.trim().length >= 2) {
+        if (searchTimer != null) clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => setSearchRefresh((n) => n + 1), 1000);
+      }
+      const current = openFolder.current;
+      if (!current) return;
+      const { folders, stale } = event.payload;
+      if (!stale && !folders.some((p) => within(p, current.path))) return;
+      if (timer != null) clearTimeout(timer);
+      timer = setTimeout(reread, 1000);
+    })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
       })
-        .then((stop) => {
-          if (disposed) stop();
-          else unlisten = stop;
-        })
-        .catch(() => {});
-    } catch {
-      // Outside the hub (a test page) there are no engine events; the page keeps what it shows.
-    }
+      .catch((e) => {
+        if (!disposed) setError(t.storage.refreshWatchFailed(String(e)));
+      });
     return () => {
       disposed = true;
       if (timer != null) clearTimeout(timer);
@@ -557,8 +514,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
       return;
     }
     const handle = setTimeout(() => {
-      // The size bound and the result limit both go to the backend, which applies the bound before
-      // the limit (scanner::search) so the limit fills with matches.
       const range = hasDates ? changedRange(changedFilter, Math.floor(Date.now() / 1000)) : null;
       api
         .searchChanged(query.trim(), minSize > 0 ? minSize : undefined, range ?? undefined, SEARCH_LIMIT)
@@ -572,16 +527,13 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     return () => clearTimeout(handle);
   }, [query, folder, minSize, changedFilter, hasDates, searchRefresh]);
 
-  // Selection belongs to one folder listing: moving to another folder or rescanning clears it.
   useEffect(() => {
     if (keptSelection.current) {
-      // While the kept selection is pending it must not be overwritten; choosing another row drops it.
       if (!selected) return;
       keptSelection.current = null;
     }
     writeKept(KEPT_SELECTED, selected && folder ? { folder: folder.path, path: selected } : null);
   }, [selected, folder?.path]);
-  // The kept row's folder is opened once (the view loads the drive root first); the row is restored when it is open.
   const keptOpened = useRef(false);
   useEffect(() => {
     const kept = keptSelection.current;
@@ -611,7 +563,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     setSelected(null);
   }, [folder?.path, folder?.scanned_at]);
 
-  // The inspector's facts are read once per selected item; a late answer for an item no longer shown is dropped.
   useEffect(() => {
     if (!selected) {
       setInspect(null);
@@ -628,8 +579,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     };
   }, [selected]);
 
-  // Drive health for every drive card. The hub samples smartctl itself at most
-  // every ten minutes, so polling here only reads the saved view.
   useEffect(() => {
     const mounts = volumes.filter((v) => !v.disk_image && v.kind === "local").map((v) => v.mount_point);
     if (mounts.length === 0) return;
@@ -656,8 +605,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     [report],
   );
   const others = (report?.findings ?? []).filter((f) => !f.eligible && f.bytes > 0).sort((a, b) => b.bytes - a.bytes);
-  // With nothing to clear, open on the folders instead of an empty list (once,
-  // so a pane the user picked is never taken away).
   const pickedPane = useRef(false);
   useEffect(() => {
     if (!pickedPane.current && report && eligible.length === 0) setPane("folders");
@@ -683,7 +630,7 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
       if (result.activity_id) {
         setUndo({
           id: result.activity_id,
-          text: `Moved to the ${TRASH}: ${upTo(result.moved_bytes)} on disk${result.skipped.length ? `; ${result.skipped.length} skipped` : ""}. ${trashFreesNothing(TRASH)}`,
+          text: `${t.storage.movedToTrash(TRASH, upTo(t, result.moved_bytes), result.skipped.length ? t.storage.skippedCount(result.skipped.length) : "")} ${t.storage.trashFreesNothing(TRASH)}`,
         });
       } else if (result.skipped.length) {
         setError(result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n"));
@@ -715,15 +662,19 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     api.volumes().then(setVolumes).catch(() => {});
   };
 
+  const kindOptions = KIND_FILTERS.map((value) => ({ value, label: t.storage.kindLabels[value] }));
+  const sizeOptions = SIZE_FILTERS.map((s) => ({ value: String(s.value), label: t.storage.sizeFilters[s.key] }));
+  const changedOptions = CHANGED_FILTERS.map((value) => ({ value, label: t.storage.changedFilters[value] }));
+
   const segments = (
     <SegmentedControl
-      label="Storage view"
+      label={t.storage.viewLabel}
       value={pane}
       options={[
-        { value: "findings", label: "Findings" },
-        { value: "folders", label: "Folders" },
-        { value: "changes", label: "Changes" },
-        { value: "duplicates", label: "Duplicates" },
+        { value: "findings", label: t.storage.findings },
+        { value: "folders", label: t.storage.folders },
+        { value: "changes", label: t.storage.changes },
+        { value: "duplicates", label: t.storage.duplicates },
       ]}
       onChange={(value) => {
         pickedPane.current = true;
@@ -736,19 +687,16 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     return (
       <div className="view st">
         <div className="st-bar">{segments}</div>
-        <div className="st-scroll" tabIndex={0} aria-label="Duplicates">
-          <Duplicates />
+        <div className="st-scroll" tabIndex={0} aria-label={t.storage.duplicates}>
+          {duplicatesOn ? <Duplicates /> : <EmptyState icon={<Copy size={22} />} title={t.storage.duplicatesOff} />}
         </div>
       </div>
     );
   }
 
-  // Every row of the listing, then the rows the filters keep. Shares are of the whole listing.
   const allRows = results ?? folder?.rows ?? [];
-  // A date choice made on an earlier scan does not apply once the scan has no dates.
   const changed: ChangedFilter = hasDates ? changedFilter : "any";
   const filtersOn = kindFilter !== "all" || minSize > 0 || changed !== "any";
-  // Search results were cut to the date range by the backend; a folder listing is cut here.
   const listRange = results ? null : changedRange(changed, Math.floor(Date.now() / 1000));
   let listUndated = 0;
   const rows = filtersOn
@@ -769,7 +717,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
   const selectedRow = selected ? (allRows.find((r) => r.path === selected) ?? null) : null;
   const selectedInfo = inspect && selectedRow && inspect.path === selectedRow.path ? inspect : null;
 
-  // Keys on the list: arrows and Home/End move the selection through the real items.
   const onListKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
     const items = rows.filter(actionable);
@@ -786,7 +733,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
     setSelected(target.path);
     Array.from(e.currentTarget.querySelectorAll<HTMLElement>(".st-row")).find((el) => el.dataset.path === target.path)?.focus();
   };
-  // Escape closes the inspector, unless a confirmation is open over it.
   const onViewKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape" && selected && !itemTrash && !itemMove && !pending) {
       e.preventDefault();
@@ -809,82 +755,85 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
   const toolAvailable = health?.tool_available ?? true;
   const scanText =
     folder && scanning
-      ? `Updated ${ago(folder.scanned_at)} · Refreshing…`
+      ? `${t.storage.updated(ago(folder.scanned_at, t.api, dateLocale()))} · ${t.storage.refreshing}`
       : scanning
-        ? "Scanning…"
+        ? t.storage.scanning
         : folder
-          ? `Updated ${ago(folder.scanned_at)}${folder.from_snapshot ? " (saved)" : ""}`
+          ? `${t.storage.updated(ago(folder.scanned_at, t.api, dateLocale()))}${folder.from_snapshot ? t.storage.savedSuffix : ""}`
           : "";
-  const scopeText = internalActive ? "Home folder" : "Whole drive";
+  const scopeText = internalActive ? t.storage.homeFolder : t.storage.wholeDrive;
   const changes = growth?.available ? [...growth.grown, ...growth.shrunk] : [];
   const openFromChange = (path: string) => {
     setPane("folders");
     open(path);
   };
-  const headline = !report ? "Looking for what is safe to clear…" : freeable > 0 ? `${upTo(freeable)} eligible to move` : "Nothing obvious to clear";
+  const headline = !report ? t.storage.headlineLooking : freeable > 0 ? t.storage.eligibleToMove(upTo(t, freeable)) : t.storage.nothingToClear;
 
   return (
     <div className="view st" onKeyDown={onViewKey}>
-      <section className="st-volume" aria-label="Volume">
+      <section className="st-volume" aria-label={t.storage.volume}>
         <div className="st-volume-line">
           <ActiveIcon size={15} strokeWidth={1.75} className="st-volume-icon" aria-hidden="true" />
           {volumeList.length > 0 ? (
             <Select
               className="st-select"
-              label="Volume"
+              label={t.storage.volume}
               value={active}
               disabled={busy}
               onChange={chooseVolume}
               options={[
                 ...localList.map((v) => ({
                   value: v.mount_point,
-                  label: v.internal ? `${v.name} · Startup` : v.name,
+                  label: v.internal ? `${v.name} · ${t.storage.startup}` : v.name,
                 })),
-                // Select has no optgroup (ui.d.ts:85): a disabled heading row keeps network volumes apart.
-                ...(networkList.length > 0 ? [{ value: "__network__", label: "Network", disabled: true }] : []),
-                ...networkList.map((v) => ({
-                  value: v.mount_point,
-                  disabled: v.state !== "ok",
-                  label: v.state !== "ok"
-                    ? `${v.name} · Not responding`
-                    : v.available_bytes !== null
-                      ? `${v.name} · ${bytes(v.available_bytes)} free`
-                      : v.name,
-                })),
+                ...(networkList.length > 0
+                  ? [{
+                      label: t.storage.network,
+                      options: networkList.map((v) => ({
+                        value: v.mount_point,
+                        disabled: v.state !== "ok",
+                        label: v.state !== "ok"
+                          ? `${v.name} · ${t.storage.notResponding}`
+                          : v.available_bytes !== null
+                            ? `${v.name} · ${t.storage.freeSpace(bytes(v.available_bytes))}`
+                            : v.name,
+                      })),
+                    }]
+                  : []),
               ]}
             />
           ) : (
-            <span className="strong">No volumes</span>
+            <span className="strong">{t.storage.noVolumes}</span>
           )}
-          {activeVolume?.kind === "network" && <span className="st-net-label">Network</span>}
+          {activeVolume?.kind === "network" && <span className="st-net-label">{t.storage.network}</span>}
           {activeVolume && (
             <span className="st-free">
               {activeVolume.state !== "ok" ? (
-                <span className="strong">Not responding</span>
+                <span className="strong">{t.storage.notResponding}</span>
               ) : activeVolume.available_bytes !== null && activeVolume.total_bytes !== null ? (
                 <>
-                  <span className="strong">{bytes(activeVolume.available_bytes)} free</span>
-                  <span className="muted">of {bytes(activeVolume.total_bytes)}</span>
-                  {reclaimableNote(activeVolume) && <span className="muted">· {reclaimableNote(activeVolume)}</span>}
+                  <span className="strong">{t.storage.freeSpace(bytes(activeVolume.available_bytes))}</span>
+                  <span className="muted">{t.storage.ofTotal(bytes(activeVolume.total_bytes))}</span>
+                  {reclaimableNote(activeVolume, t.api) && <span className="muted">· {reclaimableNote(activeVolume, t.api)}</span>}
                 </>
               ) : (
-                <span className="muted">Capacity unknown</span>
+                <span className="muted">{t.storage.capacityUnknown}</span>
               )}
             </span>
           )}
-          <Button size="sm" onClick={() => scanVolume(active)} disabled={busy || scanning || activeVolume?.state === "not responding"}>
-            <RefreshCw size={12} /> Rescan
+          <Button size="sm" onClick={() => scanVolume(active)} disabled={busy || scanning || !scanOn || activeVolume?.state === "not responding"}>
+            <RefreshCw size={12} />{" "}{t.storage.rescan}
           </Button>
         </div>
         {activeVolume && activeVolume.total_bytes !== null && activeVolume.available_bytes !== null && activeVolume.total_bytes > 0 && (
-          <Bar fraction={1 - activeVolume.available_bytes / activeVolume.total_bytes} height={6} />
+          <Bar label={t.storage.spaceUsed(activeVolume.name)} fraction={1 - activeVolume.available_bytes / activeVolume.total_bytes} height={6} />
         )}
         {(card || health) && (
           <div className="st-volume-foot">
             <DriveHealthLine card={card} toolAvailable={toolAvailable} />
             {card && (
               <Button variant="ghost" size="sm" onClick={() => setHealthOpen(healthShown ? null : active)} aria-expanded={healthShown}>
-                {healthShown ? "Hide drive health" : "Drive health"}
+                {healthShown ? t.storage.hideDriveHealth : t.storage.driveHealth}
               </Button>
             )}
           </div>
@@ -893,13 +842,13 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
 
       <div className="st-meta">
         <span className="st-meta-text">{[scopeText, scanText].filter(Boolean).join(" · ")}</span>
-        {installers.length > 0 && <span className="st-meta-text">Mounted installers</span>}
+        {installers.length > 0 && <span className="st-meta-text">{t.storage.mountedInstallers}</span>}
         {installers.map((v) => (
           <span className="st-chip" key={v.mount_point} title={v.mount_point}>
             <span className="st-chip-name">{v.name}</span>
             <span>{bytes(v.total_bytes ?? 0)}</span>
             <Button size="sm" variant="ghost" onClick={() => eject(v)} disabled={ejecting === v.mount_point}>
-              Eject
+              {t.storage.eject}
             </Button>
           </span>
         ))}
@@ -908,17 +857,21 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
 
       <div className="st-bar">{segments}</div>
 
-      {activeVolume?.kind === "network" && !scanning && !folder && (
+      {!scanOn && <Notice>{t.storage.scanOff}</Notice>}
+      {interrupted && !scanning && (
+        <Notice tone="warn">
+          {t.storage.scanInterrupted(interrupted.root, localTime(interrupted.at), interrupted.footprint_mb, interrupted.cap_mb)}
+        </Notice>
+      )}
+      {scanOn && activeVolume?.kind === "network" && !scanning && !folder && (
         <Notice
           action={activeVolume.state === "ok" ? (
             <Button size="sm" onClick={() => scanVolume(active)} disabled={busy}>
-              Scan anyway
+              {t.storage.scanAnyway}
             </Button>
           ) : undefined}
         >
-          {activeVolume.state === "ok"
-            ? "This is a network volume. Scanning it reads every folder over the network."
-            : "Not responding. The share did not answer in time, so nothing has been read from it."}
+          {activeVolume.state === "ok" ? t.storage.networkVolumeNotice : t.storage.networkNotAnswering}
         </Notice>
       )}
       {error && (
@@ -930,7 +883,7 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
         <Notice
           action={(
             <Button size="sm" variant="ghost" onClick={() => setCompressNote(null)}>
-              Dismiss
+              {t.storage.dismiss}
             </Button>
           )}
         >
@@ -941,11 +894,11 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
         <Notice
           action={(
             <Button size="sm" variant="ghost" onClick={undoMove} disabled={busy}>
-              <Undo2 size={12} /> Undo
+              <Undo2 size={12} />{" "}{t.storage.undo}
             </Button>
           )}
         >
-          <span title={ESTIMATE}>{undo.text}</span>
+          <span title={t.storage.estimate}>{undo.text}</span>
         </Notice>
       )}
       {folder?.needs_access && access !== null && access !== "granted" && !results && (
@@ -953,55 +906,55 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
           tone="warn"
           action={(
             <Button size="sm" onClick={() => api.openFullDiskAccess()}>
-              {isWindows ? "Open File system settings" : "Open Full Disk Access"}
+              {isWindows ? t.storage.openFileSystemSettings : t.storage.openFullDiskAccess}
             </Button>
           )}
         >
-          {isWindows ? "Some folders couldn't be read. Allow file system access in Windows Settings to include them." : "Some folders couldn't be read. Grant Full Disk Access to include them."}
+          {isWindows ? t.storage.someFoldersWindows : t.storage.someFoldersMac}
         </Notice>
       )}
       {folder?.incomplete && !results && !(folder.needs_access && access !== null && access !== "granted") && (
         <div className="st-sub">
           {folder.unread
-            ? `${folder.unread.toLocaleString()} ${folder.unread === 1 ? "item" : "items"} couldn't be read`
-            : "Some items couldn't be read"}{" "}
-          (long paths, access denied, or the scan's entry limit)
+            ? t.storage.unreadCount(folder.unread.toLocaleString(), folder.unread === 1 ? t.storage.itemSingular : t.storage.itemPlural)
+            : t.storage.someItemsUnread}{" "}
+          {t.storage.limitsNote}
         </div>
       )}
       {folder && !folder.needs_access && folder.limited && !results && (
-        <div className="st-sub">This is a very large folder, so sizes may be a little low.</div>
+        <div className="st-sub">{t.storage.largeFolder}</div>
       )}
 
-      <div className="st-scroll" tabIndex={0} aria-label="Storage content">
+      <div className="st-scroll" tabIndex={0} aria-label={t.storage.storageContent}>
         {healthShown && (
           <DriveHealthPanel card={card} alerts={health?.alerts ?? []} toolAvailable={toolAvailable} />
         )}
 
         {pane === "findings" &&
           (internalActive ? (
-            <section className="st-card" aria-label="Findings">
+            <section className="st-card" aria-label={t.storage.findings}>
               <div className="st-card-head">
                 <div>
-                  <h2 className="st-h" title={freeable > 0 ? ESTIMATE : undefined}>
+                  <h2 className="st-h" title={freeable > 0 ? t.storage.estimate : undefined}>
                     <ShieldCheck size={15} strokeWidth={1.75} aria-hidden="true" />
                     {headline}
                   </h2>
                   <p className="st-sub">
-                    Home{report ? ` · scanned ${ago(report.scanned_at)}` : ""}
-                    {report && findingsBusy ? " · Refreshing…" : ""}
-                    {report && !findingsBusy && isStale(report.scanned_at) ? " · saved list, may be out of date" : ""}
+                    {t.storage.home}{report ? t.storage.scannedAgo(ago(report.scanned_at, t.api, dateLocale())) : ""}
+                    {report && findingsBusy ? ` · ${t.storage.refreshing}` : ""}
+                    {report && !findingsBusy && isStale(report.scanned_at) ? ` · ${t.storage.savedListStale}` : ""}
                   </p>
                 </div>
                 {safeItems.length > 1 && (
-                  <Button size="sm" variant="primary" onClick={() => setPending({ label: "Safe items", items: safeItems })} disabled={busy}>
-                    Clear all safe ({upTo(report?.safe_bytes ?? 0)})
+                  <Button size="sm" variant="primary" onClick={() => setPending({ label: t.storage.safeItems, items: safeItems })} disabled={busy}>
+                    {t.storage.clearAllSafe(upTo(t, report?.safe_bytes ?? 0))}
                   </Button>
                 )}
               </div>
               <ChromeSnapshotsLine info={report?.chrome_snapshots} />
               {shown.map((g) => {
                 const expanded = openGroups.has(g.key);
-                const count = groupCount(g);
+                const count = groupCount(g, t);
                 return (
                   <div key={g.key} className="st-finding">
                     <Button variant="ghost" className="st-disclose" onClick={() => toggleGroup(g.key)} aria-expanded={expanded}>
@@ -1012,17 +965,17 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
                             {g.label}
                             {count && <span className="muted"> · {count}</span>}
                           </span>
-                          <Badge tone={g.risk === "safe" ? "ok" : "warn"}>{g.risk === "safe" ? "Safe" : "Review"}</Badge>
+                          <Badge tone={g.risk === "safe" ? "ok" : "warn"}>{g.risk === "safe" ? t.storage.safe : t.storage.review}</Badge>
                         </span>
                         <span className="st-reason">{g.reason}</span>
                       </span>
                     </Button>
                     <span className="st-measure">
-                      <span className="st-size" title={ESTIMATE}>
-                        {upTo(g.bytes, g.partial)}
+                      <span className="st-size" title={t.storage.estimate}>
+                        {upTo(t, g.bytes, g.partial)}
                       </span>
                       <Button size="sm" onClick={() => setPending({ label: g.label, items: g.items })} disabled={busy}>
-                        Move to {TRASH}
+                        {t.storage.moveTo(TRASH)}
                       </Button>
                     </span>
                     {expanded && (
@@ -1035,11 +988,11 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
                                 {shortPath(f.path)}
                               </span>
                             </span>
-                            <span className="st-size" title={ESTIMATE}>
-                              {upTo(f.bytes, f.partial)}
+                            <span className="st-size" title={t.storage.estimate}>
+                              {upTo(t, f.bytes, f.partial)}
                             </span>
                             <Button size="sm" variant="ghost" onClick={() => setPending({ label: f.name, items: [f] })} disabled={busy}>
-                              Move to {TRASH}
+                              {t.storage.moveTo(TRASH)}
                             </Button>
                           </div>
                         ))}
@@ -1050,12 +1003,12 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
               })}
               {groups.length > VISIBLE_GROUPS && (
                 <Button variant="ghost" size="sm" className="st-more-btn" onClick={() => setShowAll(!showAll)}>
-                  {showAll ? "Show fewer" : `Show ${groups.length - VISIBLE_GROUPS} more`}
+                  {showAll ? t.storage.showFewer : t.storage.showMore(groups.length - VISIBLE_GROUPS)}
                 </Button>
               )}
               {others.length > 0 && (
                 <div className="st-notes">
-                  <div className="st-notes-head">Notes</div>
+                  <div className="st-notes-head">{t.storage.notes}</div>
                   {notes.map((f) => {
                     const Icon = noteIcon(f);
                     return (
@@ -1070,7 +1023,7 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
                   })}
                   {others.length > VISIBLE_NOTES && (
                     <Button variant="ghost" size="sm" className="st-more-btn" onClick={() => setShowNotes(!showNotes)}>
-                      {showNotes ? "Show fewer notes" : `Show ${others.length - VISIBLE_NOTES} more notes`}
+                      {showNotes ? t.storage.showFewerNotes : t.storage.showMoreNotes(others.length - VISIBLE_NOTES)}
                     </Button>
                   )}
                 </div>
@@ -1079,21 +1032,21 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
           ) : (
             <EmptyState
               icon={<ShieldCheck size={22} />}
-              title="Findings cover your home folder"
+              title={t.storage.findingsCover}
               action={
                 <Button size="sm" onClick={() => setPane("folders")}>
-                  Browse this drive
+                  {t.storage.browseThisDrive}
                 </Button>
               }
             />
           ))}
 
         {pane === "folders" && (
-          <section className="st-card" aria-label="Folders">
+          <section className="st-card" aria-label={t.storage.folders}>
             {results ? (
-              <div className="st-sub">{plural(results.length, "match")}</div>
+              <div className="st-sub">{t.storage.matches(results.length)}</div>
             ) : (
-              <nav className="st-crumbs" aria-label="Folder path">
+              <nav className="st-crumbs" aria-label={t.storage.folderPath}>
                 {crumbs.map((c, i) => (
                   <span key={c.path}>
                     {i > 0 && <ChevronRight size={11} className="st-crumb-sep" aria-hidden="true" />}
@@ -1107,63 +1060,61 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
             <Input
               className="search st-search"
               type="search"
-              placeholder="Search files"
-              aria-label="Search files"
+              placeholder={t.storage.searchFiles}
+              aria-label={t.storage.searchFiles}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
             {isWindows && results !== null && searchSource === "windows_search" && (
               <p className="st-coverage">
-                Names come from Windows Search. It finds only files in folders Windows indexes, so a folder it does not index is not found. Windows Indexing Options sets what it covers.
+                {t.storage.namesWindowsSearch}
               </p>
             )}
             {isWindows && results !== null && searchSource === "saved_scan" && (
               <p className="st-coverage">
-                {changedFilter !== "any"
-                  ? "Names come from the last scan of this folder: the Changed filter needs modified dates, which Windows Search results do not carry."
-                  : "Names come from the last scan of this folder, because Windows Search did not answer (it is stopped, or it does not index this folder). Windows Indexing Options sets what it covers."}
+                {changedFilter !== "any" ? t.storage.namesSavedChanged : t.storage.namesSavedNoAnswer}
               </p>
             )}
-            <div className="st-filters" role="group" aria-label="Filters">
-              <Select className="st-select" label="Kind" value={kindFilter} onChange={setKindFilter} options={KIND_FILTERS} />
+            <div className="st-filters" role="group" aria-label={t.storage.filters}>
+              <Select className="st-select" label={t.storage.kind} value={kindFilter} onChange={setKindFilter} options={kindOptions} />
               <Select
                 className="st-select"
-                label="Size"
+                label={t.storage.size}
                 value={String(minSize)}
                 onChange={(v) => setMinSize(Number(v))}
-                options={SIZE_FILTERS.map((s) => ({ value: String(s.value), label: s.label }))}
+                options={sizeOptions}
               />
               <Select
                 className="st-select"
-                label="Changed"
+                label={t.storage.changed}
                 value={changed}
                 disabled={!hasDates}
                 onChange={setChangedFilter}
-                options={CHANGED_FILTERS}
+                options={changedOptions}
               />
               {filtersOn && (
                 <Button size="sm" variant="ghost" onClick={clearFilters}>
-                  Clear filters
+                  {t.storage.clearFilters}
                 </Button>
               )}
               {allRows.length > 0 && (
                 <span className="st-count" aria-live="polite">
-                  {rows.length.toLocaleString()} of {allRows.length.toLocaleString()} shown
-                  {undated > 0 && ` · ${undated.toLocaleString()} ${undated === 1 ? "item has" : "items have"} no date`}
+                  {t.storage.shownCount(rows.length.toLocaleString(), allRows.length.toLocaleString())}
+                  {undated > 0 && ` · ${t.storage.undatedCount(undated.toLocaleString(), undated === 1 ? t.storage.undatedOneItem : t.storage.undatedManyItems)}`}
                 </span>
               )}
             </div>
-            {!folder && (opening ? <div className="muted">Loading…</div> : scanning && <div className="muted">Scanning…</div>)}
+            {!folder && (opening ? <div className="muted">{t.storage.loading}</div> : scanning && <div className="muted">{t.storage.scanning}</div>)}
             {folder && allRows.length === 0 && !busy && !scanning && (
-              <EmptyState icon={<FolderIcon size={22} />} title={results ? "No matches" : "This folder is empty"} />
+              <EmptyState icon={<FolderIcon size={22} />} title={results ? t.storage.noMatches : t.storage.folderEmpty} />
             )}
             {allRows.length > 0 && rows.length === 0 && (
               <EmptyState
                 icon={<FolderIcon size={22} />}
-                title="No items match these filters"
+                title={t.storage.noItemsMatch}
                 action={
                   <Button size="sm" onClick={clearFilters}>
-                    Clear filters
+                    {t.storage.clearFilters}
                   </Button>
                 }
               />
@@ -1174,7 +1125,8 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
                 {!results && <Treemap rows={rows} select={setSelected} open={open} finder={showInFinder} menu={itemMenu.open} />}
                 <div className="st-list" onKeyDown={onListKey}>
                   {rows.map((r) => {
-                    const kind = KINDS[kindOf(r.path, r.is_dir)];
+                    const id: KindId = kindOf(r.path, r.is_dir);
+                    const kind = { ...KINDS[id], label: t.storageKinds[id] };
                     const pct = (r.bytes / total) * 100;
                     const isSelected = selected === r.path;
                     return (
@@ -1188,7 +1140,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
                           if (actionable(r)) setSelected(r.path);
                         }}
                         onDoubleClick={() => {
-                          // A folder opens in the list; a file (or a result) opens in Finder.
                           if (!actionable(r)) return;
                           if (r.is_dir && !results) open(r.path);
                           else showInFinder(r.path);
@@ -1207,14 +1158,13 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
                         <span className="st-size">{bytes(r.bytes)}</span>
                         {actionable(r) ? (
                           <IconButton
-                            label={`Actions for ${r.name}`}
+                            label={t.storage.actionsFor(r.name)}
                             aria-haspopup="menu"
                             onClick={(e) => {
                               e.stopPropagation();
                               itemMenu.open(e, r);
                             }}
                             onKeyDown={(e) => {
-                              // Arrow keys pass through so the list can move the selection from here too.
                               if (e.key !== "ArrowDown" && e.key !== "ArrowUp") e.stopPropagation();
                             }}
                             onDoubleClick={(e) => e.stopPropagation()}
@@ -1252,19 +1202,19 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
 
         {pane === "changes" &&
           (!internalActive ? (
-            <EmptyState icon={<Info size={22} />} title="Changes are tracked for your home folder" />
+            <EmptyState icon={<Info size={22} />} title={t.storage.changesTracked} />
           ) : changes.length === 0 ? (
-            <EmptyState icon={<Info size={22} />} title={growth?.available ? "No changes since the last scan" : "No comparison yet"}>
-              {growth?.available ? null : (growth?.reason ?? "Changes appear after a second scan.")}
+            <EmptyState icon={<Info size={22} />} title={growth?.available ? t.storage.noChangesSinceScan : t.storage.noComparison}>
+              {growth?.available ? null : (growth?.reason ?? t.storage.changesAppearAfterSecondScan)}
             </EmptyState>
           ) : (
-            <section className="st-card" aria-label="Changes">
+            <section className="st-card" aria-label={t.storage.changes}>
               <div className="st-card-head">
                 <div>
-                  <h2 className="st-h">Home changes</h2>
+                  <h2 className="st-h">{t.storage.homeChanges}</h2>
                   <p className="st-sub">
-                    Since last scan
-                    {growth?.since ? ` (${new Date(growth.since * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })})` : ""}
+                    {t.storage.sinceLastScan}
+                    {growth?.since ? ` (${new Date(growth.since * 1000).toLocaleDateString(dateLocale(), { month: "short", day: "numeric" })})` : ""}
                   </p>
                 </div>
               </div>
@@ -1284,9 +1234,9 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
 
       {pending && (
         <ConfirmDialog
-          title={pending.items.length === 1 ? `Move ${pending.items[0].name} to the ${TRASH}?` : `Move ${pending.items.length} items to the ${TRASH}?`}
-          description={`${pending.items.length > 1 ? `${pending.label}: ` : ""}${plural(pending.items.length, "item")}, ${upTo(pending.items.reduce((s, f) => s + f.bytes, 0), pending.items.some((f) => f.partial))} on disk will move to the ${TRASH} (${ESTIMATE}). Nothing is deleted: you can put it back, or empty the ${TRASH} yourself. ${trashFreesNothing(TRASH)}`}
-          confirmLabel={`Move to ${TRASH}`}
+          title={pending.items.length === 1 ? t.storage.moveNameToTrash(pending.items[0].name, TRASH) : t.storage.moveCountToTrash(pending.items.length, TRASH)}
+          description={`${pending.items.length > 1 ? `${pending.label}: ` : ""}${t.storage.trashDescription(t.storage.items(pending.items.length), upTo(t, pending.items.reduce((s, f) => s + f.bytes, 0), pending.items.some((f) => f.partial)), TRASH, t.storage.estimate)} ${t.storage.trashFreesNothing(TRASH)}`}
+          confirmLabel={t.storage.moveTo(TRASH)}
           onConfirm={confirmMove}
           onCancel={() => setPending(null)}
         />
@@ -1294,9 +1244,9 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
 
       {itemTrash && (
         <ConfirmDialog
-          title={`Move ${itemTrash.row.name} to the ${TRASH}?`}
-          description={`${shortPath(itemTrash.row.path)}, ${upTo(itemTrash.row.bytes)} on disk will move to the ${TRASH} (${ESTIMATE}). Nothing is deleted: you can put it back, or empty the ${TRASH} yourself. ${trashFreesNothing(TRASH)}${onNetwork(itemTrash.row.path, volumes) ? " Network volumes usually delete at once instead of using the Trash." : ""}`}
-          confirmLabel={`Move to ${TRASH}`}
+          title={t.storage.moveNameToTrash(itemTrash.row.name, TRASH)}
+          description={`${t.storage.trashDescription(shortPath(itemTrash.row.path), upTo(t, itemTrash.row.bytes), TRASH, t.storage.estimate)} ${t.storage.trashFreesNothing(TRASH)}${onNetwork(itemTrash.row.path, volumes) ? t.storage.networkTrashNote : ""}`}
+          confirmLabel={t.storage.moveTo(TRASH)}
           onConfirm={confirmItemTrash}
           onCancel={() => setItemTrash(null)}
         />
@@ -1304,9 +1254,9 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
 
       {itemMove && (
         <ConfirmDialog
-          title={`Copy ${itemMove.row.name} to another drive?`}
-          description={`${shortPath(itemMove.destination)} is on another drive, so ${itemMove.row.name} is copied to ${shortPath(itemMove.target)}, and the original moves to the ${TRASH}. ${trashFreesNothing(TRASH)}`}
-          confirmLabel={`Copy and move to ${TRASH}`}
+          title={t.storage.copyNameToDrive(itemMove.row.name)}
+          description={`${t.storage.copiedAcrossDrives(shortPath(itemMove.destination), itemMove.row.name, shortPath(itemMove.target), TRASH)} ${t.storage.trashFreesNothing(TRASH)}`}
+          confirmLabel={t.storage.copyAndMoveTo(TRASH)}
           onConfirm={confirmItemMove}
           onCancel={() => setItemMove(null)}
         />
@@ -1318,11 +1268,6 @@ export function Storage({ autoScan = true }: { autoScan?: boolean }) {
 const W = 600;
 const H = 96;
 
-/**
- * The current folder as one level of tiles, coloured by kind. Click a tile to
- * select it for the inspector; double-click opens a folder or reveals a file;
- * right-click for the item menu.
- */
 function Treemap({
   rows,
   select,
@@ -1336,15 +1281,17 @@ function Treemap({
   finder: (path: string) => void;
   menu: (event: ReactMouseEvent | MouseEvent, row: Row) => void;
 }) {
+  const t = useSystemLabels();
   const items = rows.filter((r) => r.bytes > 0).slice(0, 40);
   if (items.length === 0) return null;
   const tiles = squarify(items.map((r) => r.bytes), W, H);
   return (
-    <svg className="st-treemap" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Folder contents by size">
+    <svg className="st-treemap" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t.storage.folderContents}>
       {items.map((r, i) => {
-        const t = tiles[i];
-        const kind = KINDS[kindOf(r.path, r.is_dir)];
-        const chars = Math.floor((t.w - 8) / 6.4);
+        const tile = tiles[i];
+        const id: KindId = kindOf(r.path, r.is_dir);
+        const kind = { ...KINDS[id], label: t.storageKinds[id] };
+        const chars = Math.floor((tile.w - 8) / 6.4);
         return (
           <g
             key={r.path}
@@ -1352,7 +1299,6 @@ function Treemap({
               if (actionable(r)) select(r.path);
             }}
             onDoubleClick={() => {
-              // A folder opens in the list; a file opens in Finder.
               if (!actionable(r)) return;
               if (r.is_dir) open(r.path);
               else finder(r.path);
@@ -1361,9 +1307,9 @@ function Treemap({
             style={{ cursor: actionable(r) ? "pointer" : "default" }}
           >
             <title>{`${r.name}: ${bytes(r.bytes)}`}</title>
-            <rect x={t.x + 0.5} y={t.y + 0.5} width={Math.max(t.w - 1, 0)} height={Math.max(t.h - 1, 0)} rx={2} fill={kind.color} opacity={0.88} />
-            {t.w > 46 && t.h > 16 && chars > 3 && (
-              <text x={t.x + 4} y={t.y + 13} fontSize={11} fill="#fff" style={{ pointerEvents: "none" }}>
+            <rect x={tile.x + 0.5} y={tile.y + 0.5} width={Math.max(tile.w - 1, 0)} height={Math.max(tile.h - 1, 0)} rx={2} fill={kind.color} opacity={0.88} />
+            {tile.w > 46 && tile.h > 16 && chars > 3 && (
+              <text x={tile.x + 4} y={tile.y + 13} fontSize={11} fill="#fff" style={{ pointerEvents: "none" }}>
                 {r.name.length > chars ? r.name.slice(0, chars - 1) + "…" : r.name}
               </text>
             )}
@@ -1374,17 +1320,12 @@ function Treemap({
   );
 }
 
-/** MIME type of an image the inspector previews; undefined for every other kind. HEIC, BMP and TIFF are not previewed. */
 const PREVIEW_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 const previewType = (path: string) => PREVIEW_TYPES[/\.([^./\\]+)$/.exec(path)?.[1]?.toLowerCase() ?? ""];
 
-/**
- * The image itself, for a selected image file only. Nothing is read for other
- * kinds, and nothing on a network volume. The object URL is revoked when the
- * selection changes or the inspector closes.
- */
 function ItemPreview({ row, network }: { row: Row; network: boolean }) {
-  const type = row.is_dir || network ? undefined : previewType(row.path);
+  const t = useSystemLabels();
+  const type =row.is_dir || network ? undefined : previewType(row.path);
   const [loaded, setLoaded] = useState<{ path: string; url: string | null; reason: string | null } | null>(null);
   useEffect(() => {
     if (!type) return;
@@ -1405,15 +1346,14 @@ function ItemPreview({ row, network }: { row: Row; network: boolean }) {
     };
   }, [row.path, type]);
   if (row.is_dir) return null;
-  if (network && previewType(row.path)) return <div className="st-sub">No preview on network drives</div>;
+  if (network && previewType(row.path)) return <div className="st-sub">{t.storage.noPreviewNetwork}</div>;
   if (!type) return null;
   const current = loaded?.path === row.path ? loaded : null;
-  if (!current) return <div className="st-sub">Reading preview…</div>;
-  if (current.url) return <img className="st-preview-image" src={current.url} alt={`Preview of ${row.name}`} />;
+  if (!current) return <div className="st-sub">{t.storage.readingPreview}</div>;
+  if (current.url) return <img className="st-preview-image" src={current.url} alt={t.storage.previewOf(row.name)} />;
   return <div className="st-sub">{current.reason}</div>;
 }
 
-/** Facts about one selected item, with the same actions and confirmations as its right-click menu. */
 function ItemInspector({
   row,
   info,
@@ -1429,11 +1369,8 @@ function ItemInspector({
   onCompress,
 }: {
   row: Row;
-  /** The Rust reads for this row; null while they are read. */
   info: { data: Inspect | null; error: string | null } | null;
-  /** The whole listing's bytes, for the share; null for search results. */
   parentBytes: number | null;
-  /** True when the item is on a network volume, which is never previewed. */
   network: boolean;
   busy: boolean;
   onClose: () => void;
@@ -1442,107 +1379,109 @@ function ItemInspector({
   onCopy: (text: string) => void;
   onMove: (row: Row) => void;
   onTrash: (row: Row) => void;
-  /** Present only while compression is switched on and the row is a JPEG, PNG, MP4 or MOV file. */
   onCompress?: (row: Row) => void;
 }) {
-  const kind = KINDS[kindOf(row.path, row.is_dir)];
+  const t = useSystemLabels();
+  const TRASH = isWindows ? t.storage.recycleBin : t.storage.trash;
+  const FILE_MANAGER = isWindows ? t.storage.fileExplorer : t.storage.finder;
+  const id: KindId = kindOf(row.path, row.is_dir);
+  const kind = { ...KINDS[id], label: t.storageKinds[id] };
   const data = info?.data ?? null;
-  // Unknown reads as "Unknown", never as zero; while reading, "Reading…".
-  const field = (pick: (d: Inspect) => string) => (!info ? "Reading…" : data ? pick(data) : "Unknown");
+  const field = (pick: (d: Inspect) => string) => (!info ? t.storage.reading : data ? pick(data) : t.storage.unknown);
   const logical = data?.logical_bytes ?? null;
   const difference = logical === null ? null : row.bytes - logical;
   const share = parentBytes ? (row.bytes / parentBytes) * 100 : null;
   return (
-    <aside className="st-inspector" aria-label="Item details">
+    <aside className="st-inspector" aria-label={t.storage.itemDetails}>
       <div className="st-inspector-head">
         <span className="st-inspector-title">
           {row.is_dir ? <FolderIcon size={14} aria-hidden="true" /> : <File size={14} aria-hidden="true" />}
           <span>{row.name}</span>
         </span>
         <Button size="sm" variant="ghost" onClick={onClose}>
-          <X size={12} aria-hidden="true" /> Close
+          <X size={12} aria-hidden="true" />{" "}{t.storage.close}
         </Button>
       </div>
       <div className="st-inspector-path-line">
         <span className="st-inspector-path">{row.path}</span>
         <Button size="sm" onClick={() => onCopy(row.path)}>
-          <Copy size={12} aria-hidden="true" /> Copy path
+          <Copy size={12} aria-hidden="true" />{" "}{t.storage.copyPath}
         </Button>
       </div>
       <ItemPreview row={row} network={network} />
       <dl className="st-facts">
-        <dt>Kind</dt>
+        <dt>{t.storage.kind}</dt>
         <dd>{kind.label}</dd>
-        <dt>Logical size</dt>
-        <dd>{row.is_dir ? (info ? "Unknown" : "Reading…") : field((d) => (d.logical_bytes == null ? "Unknown" : bytes(d.logical_bytes)))}</dd>
-        <dt>Allocated size</dt>
+        <dt>{t.storage.logicalSize}</dt>
+        <dd>{row.is_dir ? (info ? t.storage.unknown : t.storage.reading) : field((d) => (d.logical_bytes == null ? t.storage.unknown : bytes(d.logical_bytes)))}</dd>
+        <dt>{t.storage.allocatedSize}</dt>
         <dd>{bytes(row.bytes)}</dd>
         {difference !== null && Math.abs(difference) >= 1_000_000 && (
           <>
-            <dt>Allocated minus logical</dt>
+            <dt>{t.storage.allocatedMinusLogical}</dt>
             <dd>{signedBytes(difference)}</dd>
           </>
         )}
         {share !== null && (
           <>
-            <dt>Share of this folder</dt>
+            <dt>{t.storage.shareOfFolder}</dt>
             <dd>{share >= 1 ? `${Math.round(share)}%` : "<1%"}</dd>
           </>
         )}
         {row.is_dir && (
           <>
-            <dt>Files directly inside</dt>
-            <dd>{field((d) => (d.files == null ? "Unknown" : d.files.toLocaleString()))}</dd>
-            <dt>Folders directly inside</dt>
-            <dd>{field((d) => (d.folders == null ? "Unknown" : d.folders.toLocaleString()))}</dd>
+            <dt>{t.storage.filesDirectlyInside}</dt>
+            <dd>{field((d) => (d.files == null ? t.storage.unknown : d.files.toLocaleString()))}</dd>
+            <dt>{t.storage.foldersDirectlyInside}</dt>
+            <dd>{field((d) => (d.folders == null ? t.storage.unknown : d.folders.toLocaleString()))}</dd>
           </>
         )}
-        <dt>Created</dt>
-        <dd>{field((d) => (d.created_at == null ? "Unknown" : localTime(d.created_at)))}</dd>
-        <dt>Modified</dt>
+        <dt>{t.storage.created}</dt>
+        <dd>{field((d) => (d.created_at == null ? t.storage.unknown : localTime(d.created_at)))}</dd>
+        <dt>{t.storage.modified}</dt>
         <dd>
           {info || !row.modified
-            ? field((d) => (d.modified_at == null ? "Unknown" : localTime(d.modified_at)))
-            : `${localTime(row.modified)}${row.is_dir ? " (newest inside)" : ""}`}
+            ? field((d) => (d.modified_at == null ? t.storage.unknown : localTime(d.modified_at)))
+            : `${localTime(row.modified)}${row.is_dir ? t.storage.newestInside : ""}`}
         </dd>
       </dl>
       {info?.error && <div className="st-sub">{info.error}</div>}
       <div className="st-inspector-actions">
         {row.is_dir && (
           <Button size="sm" onClick={() => onOpen(row.path)} disabled={busy}>
-            <FolderOpen size={12} aria-hidden="true" /> Open folder
+            <FolderOpen size={12} aria-hidden="true" />{" "}{t.storage.openFolder}
           </Button>
         )}
         <Button size="sm" onClick={() => onReveal(row.path)}>
-          {row.is_dir ? "Open" : "Reveal"} in {FILE_MANAGER}
+          {row.is_dir ? t.storage.openIn(FILE_MANAGER) : t.storage.revealIn(FILE_MANAGER)}
         </Button>
         <Button size="sm" onClick={() => onMove(row)} disabled={busy}>
-          <FolderInput size={12} aria-hidden="true" /> Move to…
+          <FolderInput size={12} aria-hidden="true" />{" "}{t.storage.moveToEllipsis}
         </Button>
         {onCompress && (
-          <Button size="sm" onClick={() => onCompress(row)} disabled={busy} title={`Writes a smaller copy in a ${appName()} Compressed folder beside it. The original is not changed.`}>
-            Compress a copy
+          <Button size="sm" onClick={() => onCompress(row)} disabled={busy} title={t.storage.compressTitle}>
+            {t.storage.compressCopy}
           </Button>
         )}
         <Button size="sm" variant="ghost" onClick={() => onTrash(row)} disabled={busy}>
-          <Trash2 size={12} aria-hidden="true" /> Move to {TRASH}
+          <Trash2 size={12} aria-hidden="true" />{" "}{t.storage.moveTo(TRASH)}
         </Button>
       </div>
-      <p className="st-help">
-        Allocated is the disk space the scan counts for this item. Logical is the file&apos;s own length, which can be smaller for sparse or
-        compressed files. Folders have no logical size here, because it is not added up. Removing this item could free up to its allocated
-        size once the {TRASH} is emptied; hard links and clones can make the real gain smaller. This view does not show how the volume&apos;s
-        free space changed. Folder counts cover direct children only.
-      </p>
+      <p className="st-help">{t.storage.helpText(TRASH)}</p>
     </aside>
   );
 }
 
-export function Bar({ fraction, height = 4, color }: { fraction: number; height?: number; color?: string }) {
+export function Bar({ label, fraction, height = 4, color }: { label?: string; fraction: number; height?: number; color?: string }) {
   const f = Math.min(Math.max(fraction, 0), 1);
   return (
-    <div className="bar" style={{ height }}>
-      <i style={{ width: `${f * 100}%`, background: color ?? tone(f) }} />
+    <div className="bar" style={{ height, color: color ?? tone(f) }}
+      role={label ? "meter" : undefined} aria-label={label} aria-hidden={label ? undefined : true}
+      aria-valuemin={label ? 0 : undefined} aria-valuemax={label ? 100 : undefined}
+      aria-valuenow={label ? Math.round(f * 100) : undefined}>
+      <div className="usage-fill" aria-hidden="true">
+        <ProgressBar value={f * 100} label={label ?? ""} />
+      </div>
     </div>
   );
 }
