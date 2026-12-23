@@ -499,6 +499,9 @@ func TestValidateStaleManifest(t *testing.T) {
 // Needs git on PATH.
 func TestValidateFetchClonesTheRef(t *testing.T) {
 	work, sourcesPath := claudeFixture(t)
+	writeFile(t, work, "gitconfig", "")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(work, "gitconfig"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := filepath.Join(work, "pulse")
 	pulseCheckout(t, work, pulseDescription, "pulse", "0.1.0")
 	git := func(args ...string) string {

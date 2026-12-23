@@ -5,7 +5,9 @@ import XCTest
 final class WorkspaceBookmarksTests: XCTestCase {
     @MainActor
     func testRecordsNewestFirstAndKeepsAnEarlierName() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "rightkit.tests.workspaces.\(UUID().uuidString)"))
+        let suite = "rightkit.tests.workspaces.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let store = WorkspaceBookmarkStore(root: nil, legacyDefaults: defaults, bookmarksKey: "b", currentKey: "c", maxEntries: 2)
         store.record(root: "/a/", name: "First")
         store.record(root: "/b")

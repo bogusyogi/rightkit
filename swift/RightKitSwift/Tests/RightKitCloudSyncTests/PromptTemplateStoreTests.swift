@@ -5,7 +5,9 @@ import XCTest
 @MainActor
 final class PromptTemplateStoreTests: XCTestCase {
     private func store() throws -> PromptTemplateStore {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "rightkit.tests.templates.\(UUID().uuidString)"))
+        let suite = "rightkit.tests.templates.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         return PromptTemplateStore(defaultsKey: "t", tombstonesKey: "d", userDefaults: defaults)
     }
 

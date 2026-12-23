@@ -17,11 +17,12 @@ final class RightKitLimitTrackerTests: XCTestCase {
 
     func testAnEntryThatNoLongerDecodesIsDroppedAlone() {
         struct Entry: Codable { let n: Int }
-        let defaults = UserDefaults(suiteName: "rightkit.reading-archive")!
+        let suite = "rightkit.reading-archive.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(Data(#"[{"n":1},{"n":"x"}]"#.utf8), forKey: "k")
         let archive = RightKitReadingArchive<Entry>(defaults: defaults, key: "k",
                                                     backoffKey: "b", primarySource: "p")
         XCTAssertEqual(archive.load().map(\.n), [1])
-        defaults.removeObject(forKey: "k")
     }
 }

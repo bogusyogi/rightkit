@@ -14,7 +14,9 @@ final class DebugLogBufferTests: XCTestCase {
     }
 
     func testInstallIdentityIsStable() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "rightkit.tests.identity.\(UUID().uuidString)"))
+        let suite = "rightkit.tests.identity.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let first = StoredInstallIdentity.current(key: "id", userDefaults: defaults)
         XCTAssertEqual(StoredInstallIdentity.current(key: "id", userDefaults: defaults), first)
     }
