@@ -71,3 +71,88 @@ macro_rules! swift_pill_entry {
         };
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::native_view::CallbackTable;
+    use std::ffi::{c_char, c_int, c_void};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SHOWN: AtomicU64 = AtomicU64::new(0);
+
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_init() {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_shutdown() {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_push_event(
+        _kind: c_int,
+        _level: f64,
+        _cancellable: bool,
+        _label: *const c_char,
+    ) {
+    }
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_reveal() {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_set_visible(_visible: bool) {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_is_visible() -> bool {
+        false
+    }
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_refresh_action_sound_settings() {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_splash_handoff_active() -> bool {
+        false
+    }
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_splash_handoff_force_complete(_generation: u64) {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_set_clipboard_items(
+        _items_json: *const c_char,
+        _mode: c_int,
+        _loaded: bool,
+        _generation: u64,
+    ) {
+    }
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_close_clipboard(_generation: u64) {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_clipboard_visible() -> bool {
+        false
+    }
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_set_hint(_view: c_int) {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_splash_show(generation: u64) -> bool {
+        SHOWN.store(generation, Ordering::SeqCst);
+        true
+    }
+    #[no_mangle]
+    extern "C" fn rk_entry_test_splash_dismiss(_generation: u64) -> bool {
+        false
+    }
+    #[no_mangle]
+    extern "C" fn rk_entry_test_splash_fly_into_pill() {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_hub_animate_from_pill(_window: *mut c_void) {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_hub_animate_to_pill(_window: *mut c_void) {}
+    #[no_mangle]
+    extern "C" fn rk_entry_test_pill_register_callbacks(_callbacks: CallbackTable) {}
+
+    crate::swift_pill_entry!(
+        const ENTRY,
+        pill = "rk_entry_test_pill",
+        splash = "rk_entry_test_splash",
+        hub = "rk_entry_test_hub",
+    );
+
+    #[test]
+    fn each_field_calls_the_symbol_named_by_its_prefix() {
+        // SAFETY: the symbol is defined above with this signature.
+        assert!(unsafe { (ENTRY.splash_show)(7) });
+        assert_eq!(SHOWN.load(Ordering::SeqCst), 7);
+    }
+}

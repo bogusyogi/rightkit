@@ -689,3 +689,83 @@ fn log_reported(policy: &Policy, generation: u64, event: &PillEvent) {
         );
     }
 }
+
+#[cfg(test)]
+mod splash_close_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static STEPS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+    fn step(name: &'static str) {
+        STEPS.lock().unwrap().push(name);
+    }
+    fn no() -> bool {
+        false
+    }
+    fn yes() -> bool {
+        true
+    }
+    fn apply(_: &PillEvent, _: Visibility) {
+        step("apply");
+    }
+    fn visibility(visibility: Visibility) {
+        step(match visibility {
+            Visibility::Hide => "hide",
+            _ => "show",
+        });
+    }
+    fn nothing() {}
+    fn reveal(_: bool) {
+        step("reveal");
+    }
+    fn reveal_if_shown(_: bool) {
+        step("bloom");
+    }
+    fn log(_: &str, _: &str) {}
+    fn schedule(_: &'static str, _: bool) {
+        step("schedule");
+    }
+
+    static FLAGS: SessionFlags = SessionFlags::new();
+    static POLICY: Policy = Policy {
+        flags: &FLAGS,
+        facts: Facts {
+            always_show_resting: yes,
+            onboarding_complete: yes,
+            splash_present: no,
+            app_ready: yes,
+        },
+        log,
+        schedule_reveal_after_splash: schedule,
+    };
+    static OVERLAY: Overlay = Overlay {
+        apply_event: apply,
+        set_visibility: visibility,
+        is_visible: no,
+        reassert_topmost: nothing,
+        reveal,
+        reveal_if_shown,
+    };
+
+    #[test]
+    fn the_pill_hides_until_the_splash_closes_and_blooms_only_with_an_intro() {
+        static PENDING: AtomicBool = AtomicBool::new(false);
+        for with_intro in [false, true] {
+            STEPS.lock().unwrap().clear();
+            let mut held = None;
+            reveal_after_splash_overlay(
+                &POLICY,
+                &OVERLAY,
+                &PENDING,
+                |task| held = Some(task),
+                "test",
+                with_intro,
+            );
+            assert_eq!(*STEPS.lock().unwrap(), vec!["hide"]);
+            held.expect("a task waits for the close")();
+            assert_eq!(STEPS.lock().unwrap().contains(&"bloom"), with_intro);
+            assert!(STEPS.lock().unwrap().len() > 1);
+        }
+    }
+}

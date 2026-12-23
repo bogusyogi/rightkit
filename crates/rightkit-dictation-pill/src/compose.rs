@@ -127,3 +127,101 @@ pub fn compose_capsule(
     }
     ops
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::circle_op;
+    use crate::look::PrevContent;
+
+    const INK: Rgba = Rgba::rgb(0xff_ff_ff);
+
+    fn scene() -> PillScene {
+        PillScene {
+            mode: Mode::Idle,
+            label: "now".to_string(),
+            cap_w: 100.0,
+            cap_h: 20.0,
+            hovered: false,
+            clipboard_visible: false,
+            hint_visible: false,
+            level: 0.0,
+            now_secs: 0.0,
+            now_ms: 0.0,
+            animations: true,
+            elapsed_secs: 7,
+            intro: 0.0,
+            hot: HotSet::empty(),
+            opacity: 1.0,
+            offset_y: 0.0,
+            content_alpha: 1.0,
+            content_scale: 1.0,
+            prev: None,
+            proc_alpha: 0.5,
+            copy_check: 0.25,
+            copy_dim: 0.75,
+        }
+    }
+
+    fn chrome() -> CapsuleChrome {
+        CapsuleChrome {
+            cap: VRect::new(10.0, 10.0, 100.0, 20.0),
+            fill: INK,
+            glow: Vec::new(),
+            border: INK,
+            border_width: 2.0,
+        }
+    }
+
+    #[test]
+    fn a_settled_scene_is_chrome_then_the_content_untouched() {
+        let mut seen = Vec::new();
+        let ops = compose_capsule(&scene(), chrome(), |out, view| {
+            seen.push((view.label.to_string(), view.current, view.flash));
+            out.push(circle_op(60.0, 20.0, 5.0, INK));
+        });
+        assert_eq!(seen, [("now".to_string(), true, (0.25, 0.75))]);
+        assert_eq!(ops.len(), 4);
+        assert!(matches!(ops[2], DrawOp::Clip(_)));
+        assert_eq!(ops[3], circle_op(60.0, 20.0, 5.0, INK));
+    }
+
+    #[test]
+    fn a_cross_fade_draws_the_outgoing_content_first_at_its_own_alpha() {
+        let mut scene = scene();
+        scene.prev = Some(PrevContent {
+            mode: Mode::Recording,
+            label: "old".to_string(),
+            hovered: true,
+            controls: true,
+            elapsed_secs: 3,
+            alpha: 0.5,
+            scale: 1.0,
+        });
+        let mut seen = Vec::new();
+        let ops = compose_capsule(&scene, chrome(), |out, view| {
+            seen.push((view.label.to_string(), view.current, view.proc_alpha));
+            out.push(circle_op(60.0, 20.0, 5.0, INK));
+        });
+        assert_eq!(
+            seen,
+            [
+                ("old".to_string(), false, 1.0),
+                ("now".to_string(), true, 0.5)
+            ]
+        );
+        assert_eq!(ops[3], circle_op(60.0, 20.0, 5.0, INK.mul_alpha(0.5)));
+        assert_eq!(ops[4], circle_op(60.0, 20.0, 5.0, INK));
+    }
+
+    #[test]
+    fn the_pill_opacity_fades_everything() {
+        let mut scene = scene();
+        scene.opacity = 0.5;
+        let ops = compose_capsule(&scene, chrome(), |_, _| {});
+        assert!(matches!(
+            ops[0],
+            DrawOp::FillRRect { color, .. } if color == INK.mul_alpha(0.5)
+        ));
+    }
+}
