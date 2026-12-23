@@ -43,19 +43,22 @@ impl Rows for ScheduleRows {
             .collect())
     }
 
-    fn put(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
+    fn put(&self, rows: &[Row]) -> Result<(), String> {
+        self.land(rows).map(drop)
+    }
+
+    fn land(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
         let conn = (self.open)()?;
         rows.iter()
             .map(|row| {
                 let Ok(schedule) = serde_json::from_slice::<ScheduleRow>(&row.body) else {
-                    return Ok(ApplyOutcome::Skipped("not a schedule".to_string()));
+                    return Ok(ApplyOutcome::Applied);
                 };
                 Ok(match apply_synced_row(&conn, &schedule)? {
-                    SyncedRow::Held => ApplyOutcome::Applied,
+                    SyncedRow::Held | SyncedRow::Refused => ApplyOutcome::Applied,
                     SyncedRow::Full => ApplyOutcome::Deferred(format!(
                         "{MAX_SCHEDULES} schedules are held already"
                     )),
-                    SyncedRow::Refused(why) => ApplyOutcome::Skipped(why),
                 })
             })
             .collect()
@@ -178,12 +181,12 @@ mod tests {
         .expect("engine")
     }
 
-    fn schedule(number: i64, every_seconds: u64) -> ScheduleRow {
+    fn schedule(number: i64) -> ScheduleRow {
         ScheduleRow {
             id: format!("s{number:02}"),
             label: "test".to_string(),
             spec: ScheduleSpec::Interval {
-                every_seconds,
+                every_seconds: 3600,
                 start_unix_ms: Some(0),
             },
             misfire: MisfirePolicy::Skip,
@@ -208,7 +211,7 @@ mod tests {
         let mut two = computer(&zone, "second", second);
         let conn = first().expect("open");
         for number in 1..=MAX_SCHEDULES + 1 {
-            upsert_row(&conn, &schedule(number, 3600)).expect("insert");
+            upsert_row(&conn, &schedule(number)).expect("insert");
         }
         let synced = |report: PassReport| {
             assert_eq!(report.outcome, PassOutcome::Synced, "{report:?}");
@@ -235,37 +238,5 @@ mod tests {
 
         drop((conn, one, two));
         let _ = std::fs::remove_dir_all(folder());
-    }
-
-    #[test]
-    fn put_answers_for_each_row() {
-        fn memory() -> Result<Connection, String> {
-            let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
-            init_rows_table(&conn).map_err(|e| e.to_string())?;
-            Ok(conn)
-        }
-        let row = |body: Vec<u8>| Row {
-            id: "row".to_string(),
-            created_ms: 1,
-            updated_ms: 1,
-            body,
-        };
-        let sent = |schedule: &ScheduleRow| row(serde_json::to_vec(schedule).expect("json"));
-        let outcomes = ScheduleRows { open: memory }
-            .put(&[
-                sent(&schedule(1, 3600)),
-                sent(&schedule(2, 0)),
-                row(b"not json".to_vec()),
-            ])
-            .expect("put");
-        assert_eq!(outcomes[0], ApplyOutcome::Applied);
-        assert!(
-            matches!(outcomes[1], ApplyOutcome::Skipped(_)),
-            "{outcomes:?}"
-        );
-        assert!(
-            matches!(outcomes[2], ApplyOutcome::Skipped(_)),
-            "{outcomes:?}"
-        );
     }
 }

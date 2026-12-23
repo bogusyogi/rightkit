@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.4.0
-- Data loss fixed (`synced`): a synced schedule that found no room (50 are held) was reported as landed and then deleted on every computer. It now waits for room. A refused row, also one of a schedule kind only a newer version knows, is reported as skipped and not offered again, and a database error is no longer swallowed. Breaking: `service::apply_synced_row` returns `SyncedRow`.
+- Data loss fixed (`synced`): a synced schedule that found no room (50 are held) was reported as landed and then deleted on every computer. It now waits for room. A refused row, also one of a kind only a newer version knows, is settled and not offered again; a database error is no longer swallowed. Breaking: `service::apply_synced_row` returns `SyncedRow`.
 - Additive: `ticker::spawn`, the thread that runs a host schedule tick; feature `sync`, module `synced` (`ScheduleRows`). New dependency `rightkit-wait`. Written, not compiled.
 
 - Requires `rightkit-agent-engine-protocol` 0.5.0.

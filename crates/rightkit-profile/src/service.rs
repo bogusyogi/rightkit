@@ -9,7 +9,7 @@ use rightkit_time::{unix_millis_now, Date};
 use serde_json::{json, Value};
 
 use crate::flow::{
-    apply_remote, date_after, entries_json, holds, proposal_source, proposals_json, question_limit,
+    apply_remote, date_after, entries_json, proposal_source, proposals_json, question_limit,
     questions_json, remove_by_target, review_date, review_days, set_outcome_name, stale_count,
     task_areas,
 };
@@ -206,16 +206,14 @@ impl Service<'_> {
         Ok(profile_rows(&self.load()?))
     }
 
-    /// Lands rows from another computer. Says for each, in order, whether the profile holds it now, in
-    /// this version or a newer one.
-    pub fn sync_apply(&self, rows: &[Vec<u8>]) -> Result<Vec<bool>> {
+    pub fn sync_apply(&self, rows: &[Vec<u8>]) -> Result<()> {
         self.host.access().require()?;
         let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
         let mut state = self.load()?;
         if apply_remote(&mut state, rows) {
             self.save(&state)?;
         }
-        Ok(rows.iter().map(|body| holds(&state, body)).collect())
+        Ok(())
     }
 
     pub fn sync_remove(&self, derive: &dyn Fn(&str, &str) -> String, target: &str) -> Result<()> {

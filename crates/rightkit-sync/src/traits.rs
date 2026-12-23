@@ -45,9 +45,6 @@ pub enum ApplyOutcome {
     /// stashes the raw record durably and retries every pass, because the
     /// change feed never replays it.
     Deferred(String),
-    /// This store will never hold it: a row it refuses or cannot read. Not retried. It stays in the
-    /// zone and on the other devices.
-    Skipped(String),
 }
 
 /// The app's local data. All calls are synchronous.

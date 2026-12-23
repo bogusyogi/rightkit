@@ -457,7 +457,6 @@ impl LocalStore<CloudTranscript> for HistoryLocalStore {
         let mut skipped = 0u32;
         let mut held_back = 0u32;
         let mut applied: Vec<CloudTranscript> = Vec::new();
-        let mut outcomes: Vec<ApplyOutcome> = Vec::with_capacity(items.len());
         {
             let suppressed = self
                 .suppressed
@@ -471,11 +470,6 @@ impl LocalStore<CloudTranscript> for HistoryLocalStore {
                 } else {
                     applied.push(item.clone());
                 }
-                outcomes.push(if !owned && suppressed.contains(&item.id) {
-                    ApplyOutcome::Skipped("held for deletion".to_string())
-                } else {
-                    ApplyOutcome::Applied
-                });
             }
         }
         let inserted = applied.len() as u32;
@@ -539,6 +533,6 @@ impl LocalStore<CloudTranscript> for HistoryLocalStore {
             "cloud_sync_history_merged",
             &format!("incoming_records={} records={inserted}", items.len()),
         );
-        Ok(outcomes)
+        Ok(items.iter().map(|_| ApplyOutcome::Applied).collect())
     }
 }

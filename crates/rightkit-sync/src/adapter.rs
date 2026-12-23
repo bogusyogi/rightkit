@@ -26,9 +26,14 @@ pub trait Rows: Send + Sync {
     /// Every row held. A store that may not or cannot be read answers an error, never a short list: a row that is missing here
     /// counts as deleted by the owner.
     fn all(&self) -> Result<Vec<Row>, String>;
-    /// Lands rows that came from another computer. Last-writer-wins and the family's own rules are applied here. One answer per
-    /// row, in order: `Applied` when the store holds the row now, in this version or a newer one.
-    fn put(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String>;
+    /// Lands rows that came from another computer. Last-writer-wins and the family's own rules are applied here.
+    fn put(&self, rows: &[Row]) -> Result<(), String>;
+    /// As [`put`](Rows::put), with one answer per row, in order. `Deferred` offers the row again in every later pass; `Applied`
+    /// settles it, also when this store refuses it for good. A store that can run out of room answers for itself.
+    fn land(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
+        self.put(rows)?;
+        Ok(rows.iter().map(|_| ApplyOutcome::Applied).collect())
+    }
     /// Removes the row with sync item id `id` (a tombstone arrived). Idempotent.
     fn remove(&self, id: &str) -> Result<(), String>;
 }
@@ -86,6 +91,6 @@ impl<R: Rows> LocalStore<FamilyItem> for Adapter<R> {
                 body: item.body.clone(),
             })
             .collect();
-        self.rows.put(&rows).map_err(persistence)
+        self.rows.land(&rows).map_err(persistence)
     }
 }

@@ -22,7 +22,7 @@ default = []
 server = ["dep:axum"]
 
 [dependencies]
-rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
+rightkit-sync = { version = "0.4.6", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
 rightkit-fs = { version = ">=0.4.15, <0.6", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }

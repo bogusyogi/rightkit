@@ -753,9 +753,6 @@ where
                             l.pending_apply.insert(id, server_rec);
                         })?;
                     }
-                    Some(ApplyOutcome::Skipped(why)) => self
-                        .observer
-                        .event("apply_skipped", &format!("{}: {why}", header.id)),
                     _ => rep.downloaded += 1,
                 }
             }
@@ -1445,19 +1442,14 @@ where
                 ));
             }
             drop(items);
-            let mut settled_ids: Vec<String> = Vec::new();
+            let mut applied_ids: Vec<String> = Vec::new();
             let mut stash: Vec<(String, RawRecord)> = Vec::new();
             for (i, out) in decoded_at.into_iter().zip(outcomes) {
                 let p = &chunk[i];
                 match out {
                     ApplyOutcome::Applied => {
                         rep.downloaded += 1;
-                        settled_ids.push(p.id.clone());
-                    }
-                    ApplyOutcome::Skipped(why) => {
-                        self.observer
-                            .event("apply_skipped", &format!("{}: {why}", p.id));
-                        settled_ids.push(p.id.clone());
+                        applied_ids.push(p.id.clone());
                     }
                     ApplyOutcome::Deferred(why) => {
                         deferred += 1;
@@ -1474,12 +1466,12 @@ where
                 }
             }
             let touches_ledger = !stash.is_empty()
-                || settled_ids
+                || applied_ids
                     .iter()
                     .any(|id| self.store.ledger().pending_apply.contains_key(id));
             if touches_ledger {
                 self.store.mutate(|l| {
-                    for id in settled_ids {
+                    for id in applied_ids {
                         l.pending_apply.remove(&id);
                     }
                     for (id, rec) in stash {

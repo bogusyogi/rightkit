@@ -356,8 +356,8 @@ pub enum SyncedRow {
     Held,
     /// There is no room for another schedule. Offer the row again later.
     Full,
-    /// This host refuses the row, for the reason given, and always will.
-    Refused(String),
+    /// This version refuses the row, now and later.
+    Refused,
 }
 
 /// Lands one row that arrived through the owner's own encrypted sync, when it is newer than the one held. An `Err` is a database
@@ -375,7 +375,7 @@ pub fn apply_synced_row(conn: &Connection, row: &ScheduleRow) -> Result<SyncedRo
     }
     match upsert_row(conn, row) {
         Ok(_) => Ok(SyncedRow::Held),
-        Err(RunnerError::Spec(why)) => Ok(SyncedRow::Refused(why)),
+        Err(RunnerError::Spec(_)) => Ok(SyncedRow::Refused),
         Err(error) => Err(error.to_string()),
     }
 }

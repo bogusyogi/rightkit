@@ -2,9 +2,8 @@
 
 ## 0.4.7
 - Data loss fixed: `infer_local_deletions` took every published row the local store did not list for one the owner had deleted here, and deleted it on every device. Now only a row this store listed itself in an earlier pass counts (`Ledger::listed`, new), and when none of those is left the store is taken for lost or emptied: nothing is inferred (event `local_deletions_held`) and only `note_deleted` deletes the rows elsewhere. So the deletion of a store's last row no longer travels by itself, and that row can come back here. A row deleted while a newer version of it waited, or after a save whose answer was lost, is now deleted everywhere instead of coming back. In the first pass after the update no deletion is inferred.
-- Breaking: `adapter::Rows::put` answers one `ApplyOutcome` per row, and `ApplyOutcome` has `Skipped(why)` for a row the store will never hold. Before, the adapter reported every row as `Applied`. A `Rows::all` that may not read its store answers an error, never a short list.
+- Additive: `adapter::Rows::land`, `put` with one answer per row, so a store without room can ask for the row again later. The default calls `put` and settles every row, as before.
 - `memory_rows`: an export line that cannot be read fails the pass, instead of counting as a deleted memory, and a Membrane that lost its memories is seen as lost also when the book holds refused rows.
-- `transcript_host`: a downloaded row that is held for deletion is reported as `Skipped`, not `Applied`.
 - `swift_native_observer!`: a `NativeObserver` over a Swift library's three CloudKit wake symbols under the host's prefix (feature `transcript-host`). Moved from a host app. Additive.
 
 - `transcript_host::TranscriptSyncSlot`: the lazily built process sync, its fail-closed answers when it cannot be built, the download notifier and the wake calls. Moved from a host app. Additive. Written, not compiled. (bogusyogi/heardright#349)
