@@ -40,7 +40,9 @@ logs = ["dep:rightkit-logs"]
 # Native event delivery rechecks each live webview; Tauri gates webview lookup behind unstable.
 host-services = ["dep:rightkit-app-settings", "dep:sha2", "tauri/unstable"]
 crash = ["dep:rightkit-crash"]
-license = ["host-services", "dep:rightkit-license", "dep:rightkit-credentials"]
+license = ["host-services", "dep:rightkit-license", "dep:rightkit-credentials", "dep:rightkit-device", "dep:rightkit-http"]
+# Quick Access fill (Windows): a global hotkey, a native picker and verified typing over the engine sidecar.
+quick-fill = ["engine", "dep:rightkit-automation", "dep:rightkit-hotkeys"]
 dialog = ["dep:tauri-plugin-dialog"]
 app-update = ["host-services", "dep:rightkit-app-update"]
 update = ["host-services", "dep:tauri-plugin-updater", "dep:reqwest", "dep:sha2", "dep:tokio", "dep:rustls"]
@@ -72,10 +74,12 @@ rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features
 rightkit-crash = { version = "0.4.5", path = "../rightkit-crash", default-features = false, features = ["window-errors"], optional = true }
 rightkit-license = { version = "0.3.6", path = "../rightkit-license", default-features = false, features = ["update-auth"], optional = true }
 rightkit-overlay = { version = "0.2.3", path = "../rightkit-overlay", optional = true }
+rightkit-device = { version = "0.5.3", path = "../rightkit-device", features = ["credentials", "license-client"], optional = true }
+rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, optional = true }
 rightkit-pdf = { version = "0.3.3", path = "../rightkit-pdf", default-features = false, features = ["host"], optional = true }
 rightkit-models = { version = "0.7.0", path = "../rightkit-models", default-features = false, optional = true }
 rightkit-autostart = { version = "0.1.0", path = "../rightkit-autostart" }
-rightkit-clipboard = { version = "0.1.0", path = "../rightkit-clipboard" }
+rightkit-clipboard = { version = "0.1.1", path = "../rightkit-clipboard" }
 rightkit-deep-link = { version = "0.1.0", path = "../rightkit-deep-link" }
 rightkit-instance = { version = "0.2.0", path = "../rightkit-instance" }
 rightkit-presence = { version = "0.1.0", path = "../rightkit-presence" }
@@ -107,6 +111,8 @@ objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSButton", "NSContro
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+rightkit-automation = { version = "0.7.14", path = "../rightkit-automation", default-features = false, features = ["desktop-context"], optional = true }
+rightkit-hotkeys = { version = "0.1.9", path = "../rightkit-hotkeys", optional = true }
 windows_061 = { package = "windows", version = "0.61", optional = true, features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",

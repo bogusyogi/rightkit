@@ -87,6 +87,8 @@ pub mod platform_init;
 pub mod preview;
 #[cfg(feature = "viewer")]
 pub mod print;
+#[cfg(feature = "quick-fill")]
+pub mod quick_fill;
 pub mod quit;
 pub mod recovery;
 pub mod relaunch;
@@ -1209,6 +1211,16 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             }
         })
         .on_event(|app, event| {
+            // Before the lifecycle below stops the engine: the system may cut that wait short by ending the process.
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(secrets) = app.try_state::<clipboard::SecretClipboard>() {
+                    if let Err(e) = secrets.clear() {
+                        eprintln!(
+                            "rightkit-tauri-shell: the copied secret was not cleared on exit: {e}"
+                        );
+                    }
+                }
+            }
             #[cfg(feature = "app-lock")]
             match event {
                 tauri::RunEvent::Resumed => {
@@ -1253,6 +1265,7 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
                     return Err(Box::new(e));
                 }
             }
+            app.manage(clipboard::SecretClipboard::default());
             setup(&app, cfg, nav, opener)
         });
     // Every profile, `lifecycle_only` included: the first render already knows the OS.
@@ -1738,6 +1751,8 @@ macro_rules! handler {
             $crate::commands::rk_shell_open_login_items_settings,
             $crate::commands::rk_shell_clipboard_read,
             $crate::commands::rk_shell_clipboard_write,
+            $crate::commands::clipboard_copy_secret,
+            $crate::commands::clipboard_clear_secret,
             $crate::commands::rk_shell_engine_call,
             $crate::commands::rk_shell_engine_call_tagged,
             $crate::commands::rk_shell_engine_status,

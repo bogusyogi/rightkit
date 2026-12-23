@@ -61,8 +61,9 @@ pub use config::{
 };
 #[cfg(feature = "serve")]
 pub use contract::{
-    exit_code_for, parse_flags, run_cli, serve, serve_report, CommandSet, Dispatcher, DoctorFn,
-    ErrorRedactor, EventEmitter, Flags, Outcome, ReadinessFn, ServeReport, Sink,
+    exit_code_for, exit_with_error, parse_flags, read_only_reply, run_cli, run_cli_delivered,
+    serve, serve_report, CommandSet, Dispatcher, DoctorFn, ErrorRedactor, EventEmitter, Flags,
+    Outcome, ReadinessFn, ServeReport, Sink,
 };
 #[cfg(feature = "input-file")]
 pub use contract::{expand_input_file, INPUT_FILE_MAX};

@@ -492,6 +492,15 @@ mod tests {
     use pk::PublicSuffixList;
 
     #[test]
+    fn the_passkey_endpoint_serves_its_four_methods_only() {
+        assert_eq!(METHODS.len(), 4);
+        assert!(METHODS
+            .iter()
+            .all(|method| method.starts_with("vault.passkey.")));
+        assert!(METHODS.contains(&STATUS));
+    }
+
+    #[test]
     fn a_relying_party_with_a_path_or_user_info_is_refused_before_the_core_sees_it() {
         for bad in [
             "example.com/@evil.com",

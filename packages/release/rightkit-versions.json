@@ -950,7 +950,7 @@
     "rightkit-repo-graph-grammars": "0.1.1",
     "rightkit-research": "0.1.2",
     "rightkit-review": "0.6.1",
-    "rightkit-roots": "0.3.4",
+    "rightkit-roots": "0.3.5",
     "rightkit-sandbox": "0.7.0",
     "rightkit-scheduler": "0.4.0",
     "rightkit-search": "0.4.7",
@@ -2568,7 +2568,8 @@
       "0.2.1",
       "0.3.0",
       "0.3.2",
-      "0.3.3"
+      "0.3.3",
+      "0.3.4"
     ],
     "rightkit-sandbox": [
       "0.1.0",

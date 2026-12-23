@@ -44,7 +44,10 @@
     "./stage-binary.mjs": "./stage-binary.mjs",
     "./stage-sidecar.mjs": "./stage-sidecar.mjs",
     "./supply-chain-evidence.mjs": "./supply-chain-evidence.mjs",
-    "./tauri-bundle-marker.mjs": "./tauri-bundle-marker.mjs"
+    "./tauri-bundle-marker.mjs": "./tauri-bundle-marker.mjs",
+    "./web-csp.mjs": "./web-csp.mjs",
+    "./web-dist-check.mjs": "./web-dist-check.mjs",
+    "./web-static-site.mjs": "./web-static-site.mjs"
   },
   "rightkit": {
     "publishCheck": {
@@ -68,6 +71,7 @@
     "gate",
     "templates",
     "*.mjs",
+    "*.d.mts",
     "*.json",
     "deny-default.toml",
     "*.sh",

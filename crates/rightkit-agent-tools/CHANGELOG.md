@@ -3,6 +3,7 @@
 ## 0.4.11
 
 - `file_open`: the command-line client that asks a running app to open a file, and the check of the service path it talks to.
+- `app_contract`: `AppTool::for_use` and `ToolUse` derive a tool's effect, approval, availability and idempotency from what the call does.
 
 ## 0.4.10
 
