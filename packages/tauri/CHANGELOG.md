@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9
+
+- `createInvoke`: `invoke` behind a shell guard, with the app's own words. Additive.
+
 ## 0.4.8
 
 - `showWindowUnless`. Moved from HeardRight; additive. (bogusyogi/heardright#349)

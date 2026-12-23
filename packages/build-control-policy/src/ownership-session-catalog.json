@@ -2807,6 +2807,39 @@
       ]
     },
     {
+      "package": "rightkit-ingest-engine",
+      "capability": "ingest-engine",
+      "summary": "Engine process of a desktop ingestion app: job queue, article, post, carousel, media and document extraction, transcription, history, transcripts, model store, licence checks and device sync over a host-supplied identity.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-ingest-protocol",
+      "capability": "ingest-protocol",
+      "summary": "Contract of a desktop ingestion app between its window process and its engine process: jobs, methods, events, sync wire types, licence record, data paths and the host-supplied identity.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-ingest-tauri",
+      "capability": "ingest-tauri",
+      "summary": "Tauri side of a desktop ingestion app over rightkit-ingest-engine: engine supervisor, commands, sign-in browser, playback, licence and Pro bridge, sync transport, legal gate, diagnostics and startup.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-instance",
       "capability": "instance",
       "summary": "Single instance and second-launch forwarding without Tauri over rightkit-daemon, with the legacy tauri-plugin-single-instance socket and window handoff.; declaration-only detection (no precise implementation fingerprint)",

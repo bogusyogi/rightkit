@@ -27,6 +27,9 @@ export function useEngineEvents(args: {
   beginSnapshot: () => number;
   /** Merges the subscribe snapshot, dropping it when a newer flight superseded it. */
   applySnapshot: (seq: number, persisted: DisplayJob[]) => void;
+  /** Treat a subscription without a snapshot as a failed one: report it and read the queue
+   *  with `get_jobs`. Off by default: the rows then wait for the next event or resync. */
+  fallbackWithoutSnapshot?: boolean;
 }): EngineLifecycleEvent | null {
   const {
     jobsRef,
@@ -37,6 +40,7 @@ export function useEngineEvents(args: {
     touched,
     beginSnapshot,
     applySnapshot,
+    fallbackWithoutSnapshot = false,
   } = args;
 
   const [lifecycle, setLifecycle] = useState<EngineLifecycleEvent | null>(null);
@@ -101,10 +105,11 @@ export function useEngineEvents(args: {
         }
         close = subscription.close;
         const { snapshot } = subscription;
-        if (!snapshot) return;
-        applySnapshot(seq, snapshot.jobs as DisplayJob[]);
+        // With the option on, a missing snapshot throws below and takes the fallback.
+        if (!snapshot && !fallbackWithoutSnapshot) return;
+        applySnapshot(seq, snapshot!.jobs as DisplayJob[]);
         // A state event that already arrived is newer than the snapshot value.
-        setLifecycle((current) => current ?? lifecycleFromState(snapshot.engine_state));
+        setLifecycle((current) => current ?? lifecycleFromState(snapshot!.engine_state));
       })
       .catch((e) => {
         if (closed) return;
@@ -118,7 +123,7 @@ export function useEngineEvents(args: {
       closed = true;
       close?.();
     };
-  }, [jobsRef, setJobs, setErr, earlyEvents, touched, beginSnapshot, applySnapshot]);
+  }, [jobsRef, setJobs, setErr, earlyEvents, touched, beginSnapshot, applySnapshot, fallbackWithoutSnapshot]);
 
   // Auto-continue after sign-in: re-run every job waiting on the platform.
   useEffect(() => {

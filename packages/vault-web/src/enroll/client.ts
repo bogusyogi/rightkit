@@ -20,7 +20,12 @@ export interface EnrollClientOptions {
   readonly createWorker: () => Worker;
   /** The wording for the two failures this side reports itself. */
   readonly copy: Pick<EnrollCopy, "codes" | "workerUnavailable">;
+  /** Whose `pagehide` ends every session. Defaults to the window, when there is one. */
+  readonly page?: { addEventListener(type: "pagehide", listener: () => void): void };
 }
+
+/** These only continue or end the passkey session a running worker holds, so none of them starts a worker. */
+const PRF_SESSION: ReadonlySet<EnrollCommandName> = new Set<EnrollCommandName>(["prf_register", "prf_verify", "prf_abort"]);
 
 interface Waiting {
   resolve(value: unknown): void;
@@ -35,7 +40,11 @@ export class EnrollClient {
   private seq = 0;
   private readonly waiting = new Map<number, Waiting>();
 
-  constructor(private readonly options: EnrollClientOptions) {}
+  constructor(private readonly options: EnrollClientOptions) {
+    // A hidden or unloaded page ends every pairing, recovery and passkey session. They are short and restartable.
+    const page = options.page ?? (typeof window !== "undefined" ? window : undefined);
+    page?.addEventListener("pagehide", () => this.stop());
+  }
 
   private start(): Promise<Worker> {
     this.ready ??= new Promise<Worker>((resolve, reject) => {
@@ -69,8 +78,13 @@ export class EnrollClient {
   /**
    * `secret` buffers (a PRF output) are posted by transfer, so the worker gets the only copy and this side's is detached,
    * then any buffer that is still ours is zeroed. A JavaScript string cannot be wiped; passwords are best effort.
+   * A command that only continues or ends a passkey session is refused as `cancelled` when no worker is running.
    */
   async call<C extends EnrollCommandName>(command: C, params: EnrollCommandMap[C]["params"], secret: readonly Uint8Array[] = []): Promise<EnrollCommandMap[C]["result"]> {
+    if (!this.ready && PRF_SESSION.has(command)) {
+      for (const b of secret) b.fill(0);
+      throw new EnrollCallError("cancelled", this.options.copy.codes.cancelled);
+    }
     const worker = await this.start();
     const seq = ++this.seq;
     return new Promise((resolve, reject) => {

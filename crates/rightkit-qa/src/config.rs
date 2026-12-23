@@ -600,6 +600,16 @@ impl QaConfig {
         crate::snapshot::app_data_dir(self.require_snapshot()?)
     }
 
+    /// [`Self::real_data_dir`], or its `sub` folder when the app keeps its data one level down.
+    pub fn real_data_subdir(&self, sub: &str) -> Result<PathBuf> {
+        Ok(subdir_or_self(self.real_data_dir()?, sub))
+    }
+
+    /// The text of the file `name` in [`Self::real_data_subdir`], or `None` when it does not exist.
+    pub fn read_real_data_file(&self, sub: &str, name: &str) -> Result<Option<String>> {
+        read_if_present(&self.real_data_subdir(sub)?.join(name))
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| Error(format!("cannot read {}: {e}", path.display())))?;
@@ -815,6 +825,23 @@ fn validate_env_keys(keys: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn subdir_or_self(folder: PathBuf, sub: &str) -> PathBuf {
+    let nested = folder.join(sub);
+    if nested.is_dir() {
+        nested
+    } else {
+        folder
+    }
+}
+
+fn read_if_present(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => err(format!("read {}: {e}", path.display())),
+    }
+}
+
 pub fn validate_tier_list(list: &str) -> Result<()> {
     for t in list.split(',').map(str::trim) {
         if t != "all" && !TIERS.contains(&t) {
@@ -822,4 +849,24 @@ pub fn validate_tier_list(list: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_data_folder_is_the_nested_one_when_it_exists_and_a_missing_file_is_none() {
+        let dir = std::env::temp_dir().join(format!("rightkit-config-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(subdir_or_self(dir.clone(), "data"), dir);
+        std::fs::create_dir(dir.join("data")).unwrap();
+        assert_eq!(subdir_or_self(dir.clone(), "data"), dir.join("data"));
+        assert_eq!(read_if_present(&dir.join("absent")).unwrap(), None);
+        std::fs::write(dir.join("here"), "text").unwrap();
+        assert_eq!(read_if_present(&dir.join("here")).unwrap().as_deref(), Some("text"));
+        assert!(read_if_present(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

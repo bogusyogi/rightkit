@@ -185,3 +185,18 @@ test("a refused unlock opens nothing, and resumed does nothing when nothing is h
   assert.notEqual(session.getState().phase, "unlocked");
   assert.equal(log.includes("end"), false);
 });
+
+test("every lock runs onLock after the worker is gone, and a locked page does not run it again", () => {
+  const log: string[] = [];
+  const session = createVaultSession({
+    client: { call: async () => ({}), lock: () => { log.push("terminate"); } } as unknown as Pick<VaultClient, "call" | "lock">,
+    idleMs: 1000,
+    channel: "test",
+    idleReason: "idle",
+    onLock: () => { log.push("onLock"); },
+  });
+  session.opened("acct");
+  session.lock("why");
+  session.lock("again");
+  assert.deepEqual(log, ["terminate", "onLock"]);
+});

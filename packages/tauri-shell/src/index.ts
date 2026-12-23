@@ -118,6 +118,14 @@ export interface PickFileOptions extends PickFolderOptions {
   /** None means any file. */
   filters?: FileFilter[];
 }
+/** Options of the save picker. */
+export interface SavePathOptions {
+  title?: string;
+  /** Suggested file name or path. */
+  defaultPath?: string;
+  /** None means any file. */
+  filters?: FileFilter[];
+}
 
 /** Drain budget for quit handlers when neither `createShell` nor `quit()` sets one. */
 export const DEFAULT_QUIT_TIMEOUT_MS = 10_000;
@@ -842,6 +850,12 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
       },
       pickFolder: async (options: PickFolderOptions = {}): Promise<string | undefined> =>
         (await invoke<string | null>('rk_shell_pick_folder', { options })) ?? undefined,
+      /**
+       * The save picker of `tauri-plugin-dialog`, which the host must register and allow (`dialog:allow-save`). It grants
+       * nothing to the path broker: use it where native code outside the broker writes the file.
+       */
+      pickSave: async ({ title, defaultPath, filters }: SavePathOptions = {}): Promise<string | undefined> =>
+        (await invoke<string | null>('plugin:dialog|save', { options: { title, defaultPath, filters } })) ?? undefined,
     },
 
     paths: {
@@ -1005,3 +1019,6 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
 }
 
 export type Shell = ReturnType<typeof createShell>;
+
+export * from './concealedClipboard.js';
+export * from './pickers.js';

@@ -36,7 +36,7 @@ use rightkit_daemon::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::search::{search, Query};
+use crate::search::{search, Query, MAX_LIMIT};
 use crate::vault::{ItemKind, ItemMeta, ItemSummary};
 use crate::{Origin, PasswordOptions};
 
@@ -376,6 +376,11 @@ impl VaultClient {
         self.call(LIST, json!({}))
     }
 
+    /// [`Self::list`] narrowed to the items the shared search finds for `text`, best first ([`search_list`]).
+    pub fn list_query(&self, text: &str) -> Outcome {
+        search_list(self.list(), &text_query(text))
+    }
+
     /// `vault.matches`: summaries of the items that fill on `origin`, an exact https origin or a URL on one. A value
     /// that is not one, or is over 2048 bytes, is `invalid_request` without a call.
     pub fn matches(&self, origin: &str) -> Outcome {
@@ -420,6 +425,15 @@ impl VaultClient {
                 Outcome::failure(request_id, status, code)
             }
         }
+    }
+}
+
+/// The query of a plain text search over a whole list: every hit, up to the search's own limit.
+fn text_query(text: &str) -> Query {
+    Query {
+        text: text.to_owned(),
+        limit: MAX_LIMIT,
+        ..Query::default()
     }
 }
 
@@ -495,7 +509,6 @@ fn summary_of(item: &Value) -> Option<ItemSummary> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::MAX_LIMIT;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -542,6 +555,21 @@ mod tests {
         assert_eq!(ids, ["b", "a"]);
         assert_eq!(items.first(), Some(&wire("b", "GitLab")));
         Ok(())
+    }
+
+    #[test]
+    fn a_text_query_searches_every_item() {
+        let query = text_query("git");
+        assert_eq!(query.text, "git");
+        assert_eq!(query.limit, MAX_LIMIT);
+        let answer = Outcome::ok(
+            "req".to_owned(),
+            json!({"items": [wire("a", "Bank"), wire("b", "GitLab")]}),
+        );
+        assert_eq!(
+            search_list(answer, &query).result,
+            Some(json!({"items": [wire("b", "GitLab")]}))
+        );
     }
 
     #[test]

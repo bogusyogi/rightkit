@@ -48,7 +48,7 @@ use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
 pub use args::{flags, read_document};
-pub use enroll::{Enrolled, Enrollment, MAX_MESSAGE_BYTES};
+pub use enroll::{enroll_interactive, EnrollPrompts, Enrolled, Enrollment, MAX_MESSAGE_BYTES};
 pub use fetch::Source;
 pub use rightkit_vault_sync::MAX_WRONG_CODES;
 pub use state::StateDir;
@@ -64,6 +64,7 @@ use crate::seal;
 use crate::text::hex_encode;
 
 mod args;
+pub mod cli;
 mod enroll;
 mod fetch;
 mod identity;
@@ -894,6 +895,17 @@ pub enum Verdict {
     Expired,
     /// On the owner's revocation list.
     Revoked,
+}
+
+impl Verdict {
+    /// The verdict as one lower-case word.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Verdict::Valid => "valid",
+            Verdict::Expired => "expired",
+            Verdict::Revoked => "revoked",
+        }
+    }
 }
 
 /// What a machine is enrolled for, from its own files.

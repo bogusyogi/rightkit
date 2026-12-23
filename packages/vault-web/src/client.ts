@@ -15,6 +15,33 @@ export class VaultCallError extends Error {
 
 export const isLockedError = (e: unknown): boolean => e instanceof VaultCallError && e.code === "locked";
 
+/** The app's sentences for the worker refusals a person can act on. */
+export interface VaultErrorCopy {
+  readonly generic: string;
+  /** `unlock_failed`. */
+  readonly wrong: string;
+  readonly kdfUnsupported: string;
+  readonly memory: string;
+  /** `unavailable` and `blocked`. */
+  readonly storageBlocked: string;
+  readonly locked: string;
+}
+
+/** The sentence for an error from the worker. A code with no sentence here keeps the worker's own fixed message. */
+export function describeVaultError(copy: VaultErrorCopy): (error: unknown) => string {
+  return (error) => {
+    if (!(error instanceof VaultCallError)) return copy.generic;
+    switch (error.code) {
+      case "unlock_failed": return copy.wrong;
+      case "kdf_unsupported": return copy.kdfUnsupported;
+      case "memory": return copy.memory;
+      case "unavailable": case "blocked": return copy.storageBlocked;
+      case "locked": return copy.locked;
+      default: return error.message || copy.generic;
+    }
+  };
+}
+
 /** Creates the dedicated worker that runs `startVaultWorker`. Called again after a lock. */
 export type WorkerFactory = () => Worker;
 

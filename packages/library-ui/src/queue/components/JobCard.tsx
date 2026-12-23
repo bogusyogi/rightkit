@@ -1,3 +1,4 @@
+import { badgeTone } from "../lib/badgeTone.js";
 import { memo } from "react";
 import type { JobInfo } from "../contract.js";
 import { invoke } from "../lib/ipc/index.js";
@@ -19,24 +20,6 @@ import { ArrowRight, LogIn, RefreshCcw, RotateCcw, Square, X } from "lucide-reac
 const revealOnRowHover =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100";
 
-type BadgeTone = "neutral" | "accent" | "ok" | "warn" | "bad";
-
-// Nearest RightKit Badge tone per source kind; failures and sign-in needs override it.
-const kindTone: Partial<Record<JobInfo["kind"], BadgeTone>> = {
-  instagram_post: "accent",
-  carousel: "accent",
-  reel: "accent",
-  threads: "accent",
-  facebook: "accent",
-  tiktok: "accent",
-  youtube: "bad",
-};
-
-function badgeTone(job: JobInfo): BadgeTone {
-  if (job.stage === "error") return "bad";
-  if (job.needs_auth) return "warn";
-  return kindTone[job.kind] ?? "neutral";
-}
 
 type JobCardProps = {
   job: JobInfo & { cancelling?: boolean };

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10
+
+- `installRendererLogging`: logs `app_started` and `renderer_error` events with no message or stack. Additive.
+
 ## 0.1.9
 Additive; existing exports unchanged.
 
