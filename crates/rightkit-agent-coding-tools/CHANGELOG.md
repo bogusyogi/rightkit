@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Breaking: `browser_consent::imported_profile_name` is gone; `rightkit_browser::imported_profile_name` is the one rule for it. Two browser profiles never share one private copy. Requires `rightkit-browser` 0.3.17.
 - `list_mcp_sources` names the `needs-auth` state (#1245).
 - The capability catalog's `apply_patch` description is the tool's own, with its worked example (bogusyogi/coderight#554).
 - Breaking: `cloud_workspace::ExecutionTargetDisclosure` has six new fields (`shell_tools`, `background`, `spend`, `retention`, `deletion`, `credentials`), filled by `disclosure_for` (bogusyogi/coderight#581).

@@ -76,7 +76,7 @@ import { validatePackedClosure, validateRecipeEntry } from "./ci/npm-recipe-cons
 import { npmRecipePolicy } from "./ci/rk-npm-preflight.mjs";
 import { consumerRecipePolicy } from "./ci/rk-preflight.mjs";
 import { versionPinProblems } from "./ci/release-version-pins.mjs";
-import { frozenContentProblems, moduleParents, publishedVersions } from "./ci/published-contents.mjs";
+import { frozenContentProblems, isOwnTestFile, moduleParents, publishedVersions } from "./ci/published-contents.mjs";
 import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
@@ -816,6 +816,15 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
     }
     const texts = { before: readAll(base, [...wanted].map((rel) => `${pair.beforeDir}/${rel}`)), after: readAll(head, [...wanted].map((rel) => `${pair.afterDir}/${rel}`)) };
     pair.read = (side, rel) => (wanted.has(rel) ? texts[side].get(`${pair[`${side}Dir`]}/${rel}`) : undefined);
+    // A changed Rust file under tests/ is test code unless src or build.rs pulls it in: read those only when such a file changed.
+    if (pair.files.some(isOwnTestFile)) {
+      const sourcesAt = (rev, dir) => {
+        const names = (one(["ls-tree", "-r", "--name-only", `${rev}:${dir}`]) ?? "").split("\n").filter((f) => f === "build.rs" || (f.startsWith("src/") && f.endsWith(".rs")));
+        return [...readAll(rev, names.map((f) => `${dir}/${f}`)).values()];
+      };
+      const held = { before: sourcesAt(base, pair.beforeDir), after: sourcesAt(head, pair.afterDir) };
+      pair.sources = (side) => held[side];
+    }
   }
   return frozenContentProblems({ pairs, beforeRoot: before.get("Cargo.toml") ?? "", afterRoot: after.get("Cargo.toml") ?? "", published })
     .map((p) => p.kind === "contents"
