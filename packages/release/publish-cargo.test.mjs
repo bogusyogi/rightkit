@@ -188,7 +188,7 @@ test("secret scan: a record reads CRLF as LF, so the same record holds on an LF 
   assert.deepEqual(gate(root), [], "recorded on the LF export");
   writeFileSync(path.join(root, ".env.example"), lf.replace(/\n/g, "\r\n"));
   writeFileSync(path.join(root, "src/vector.rs"), vector.replace(/\n/g, "\r\n"));
-  assert.deepEqual(gate(root), [], "the same records admit the CRLF export (git archive with core.autocrlf=true)");
+  assert.deepEqual(gate(root), [], "the same records admit the CRLF export (a Git export with core.autocrlf=true)");
   writeFileSync(path.join(root, ".env.example"), lf.replace("\n", "\r"));
   assert.match(gate(root).join("\n"), /\.env\.example: env template changed since it was recorded/, "a lone CR is a real change, not a line ending");
 });

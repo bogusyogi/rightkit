@@ -218,7 +218,7 @@ test("G16 release-config: the JSON config (M24) is read too: provider, updater k
       win: { winPackage: { profile: "release-iterate" }, updater: { artifacts: [], keyFile: "keys/updater.key" } },
       mac: { macPackage: { profile: "defined-here" } },
     },
-    development: { targets: { win: { build: [{ cmd: "pnpm", args: ["exec", "tauri", "build", "--profile", "fast-dev"] }] } } },
+    development: { targets: { win: { build: [{ cmd: "cargo", args: ["build", "--profile", "fast-dev"] }] } } },
     legal: { provider: "not-a-distribution-provider" },
   }, null, 2);
   const failures = run("release-config", t, {

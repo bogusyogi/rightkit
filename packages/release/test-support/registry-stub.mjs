@@ -11,6 +11,8 @@ const owned = ownedRightKitNames(JSON.parse(readFileSync(path.join(dir, "rightki
 const list = (name) => String(process.env[name] ?? "").split(",").filter(Boolean);
 const semver = (v) => v.split(/[.-]/).slice(0, 3).map(Number);
 const newer = (a, b) => { const x = semver(a); const y = semver(b); for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+// Every stubbed version is long settled: admission compares a pin with the newest release that has had time to settle.
+const PUBLISHED_AT = "2020-01-01T00:00:00Z";
 const json = (body, status = 200) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
 
 function published() {
@@ -39,7 +41,7 @@ globalThis.fetch = async (input, init) => {
   if (url.host === "index.crates.io") {
     const name = url.pathname.split("/").at(-1);
     const versions = rows.get(`cargo\0${name}`);
-    return versions ? json(versions.map((r) => JSON.stringify({ name, vers: r.version, cksum: r.digest, yanked: yanked.has(`${name}@${r.version}`) })).join("\n")) : json("", 404);
+    return versions ? json(versions.map((r) => JSON.stringify({ name, vers: r.version, cksum: r.digest, yanked: yanked.has(`${name}@${r.version}`), pubtime: PUBLISHED_AT })).join("\n")) : json("", 404);
   }
   if (url.host === "crates.io") {
     const name = url.pathname.split("/").at(-1);
@@ -49,7 +51,7 @@ globalThis.fetch = async (input, init) => {
   if (url.host === "registry.npmjs.org") {
     const name = decodeURIComponent(url.pathname.slice(1));
     const versions = rows.get(`npm\0${name}`);
-    return versions ? json({ "dist-tags": { latest: latestOf(versions, name) }, versions: Object.fromEntries(versions.map((r) => [r.version, { dist: { integrity: r.digest }, ...(yanked.has(`${name}@${r.version}`) ? { deprecated: "test" } : {}) }])) }) : json("", 404);
+    return versions ? json({ "dist-tags": { latest: latestOf(versions, name) }, time: Object.fromEntries(versions.map((r) => [r.version, PUBLISHED_AT])), versions: Object.fromEntries(versions.map((r) => [r.version, { dist: { integrity: r.digest }, ...(yanked.has(`${name}@${r.version}`) ? { deprecated: "test" } : {}) }])) }) : json("", 404);
   }
   return realFetch(input, init);
 };

@@ -19,3 +19,8 @@ test("runTestBinaries returns each executable's own output, failing and passing"
   assert.match(a.stdout, /probe::tests::x \.\.\. FAILED/);
   assert.ok(!("outputs" in ran.executables[0]), "outputs never enter the report rows");
 });
+
+test("qualify runs a third of 80% of the cores' worth of test programs at once, never fewer than one", async () => {
+  const { testRunConcurrency } = await import("./deterministic-scans.mjs");
+  for (const [cpus, programs] of [[1, 1], [2, 1], [3, 1], [8, 2], [20, 5], [64, 17]]) assert.strictEqual(testRunConcurrency({ cpus }), programs, `cpus ${cpus}`);
+});

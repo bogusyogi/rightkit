@@ -1,5 +1,6 @@
 import './test-support/broker-guard.mjs';
 import { tempRoot } from './test-support/temp-roots.mjs';
+import { needsRealHost } from './test-support/real-host.mjs';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -929,7 +930,7 @@ test('release npm qualification prepares the signed swap helper before packing',
   assert.deepEqual(h.published, []);
 });
 
-test('unit stages reject forged authority and changed inputs, stop at boundaries, and reject changed archives', { skip: process.platform !== 'darwin' ? 'macOS only' : !process.env.RIGHTKIT_TEST_REAL_HOST && 'runs stub programs named pnpm and rustright, which a closed run refuses to execute; set RIGHTKIT_TEST_REAL_HOST=1' }, async () => {
+test('unit stages reject forged authority and changed inputs, stop at boundaries, and reject changed archives', { skip: process.platform !== 'darwin' ? 'macOS only' : needsRealHost('runs stub programs named pnpm and rustright, which a closed run refuses to execute') }, async () => {
   const root = workspace();
   const bin = tempRoot('rk-unit-bin-');
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();

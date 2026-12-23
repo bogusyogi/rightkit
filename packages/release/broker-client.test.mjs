@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { AGENT_SHIM_MARKER, BROKER_CLIENT_UNRESOLVED, brokerClientInvocation, locateBrokerClient, parseAgentShim, resolveBrokerClient, spawnBrokerClient, withoutAgentShimEnv } from "./broker-client.mjs";
+import { LEGACY_INTERFACE_ENV, currentInterfaceEnv } from "./rustright-names.mjs";
 
 const EXE = "D:\\.rustright\\runtime\\rustright.exe";
 const SHIM = (exe = EXE) => `@echo off\r\nrem ${AGENT_SHIM_MARKER}\r\nsetlocal\r\nset "RUSTRIGHT_MANAGED_AGENT_SHIM="\r\nset "RIGHTKIT_MANAGED_AGENT_SHIM="\r\n"${exe}" %*\r\nexit /b %ERRORLEVEL%\r\n`;
@@ -89,4 +90,16 @@ test("data: [M6] locateBrokerClient and brokerClientInvocation: POSIX keeps the 
   assert.equal(launched.command, EXE); assert.deepEqual(launched.args, ["run", "x"]);
   assert.equal(launched.options.shell, false); assert.deepEqual(launched.options.env, { A: "1" }); assert.equal(launched.options.cwd, "/c");
   refused(() => brokerClientInvocation("rustright", [], {}, { platform: "win32", probe: probe(`${CMD}\r\n`), readFile: () => "@echo off\r\nother\r\n" }));
+});
+
+test("[GB-09] a legacy interface name in a call's environment is translated to the current one (the current wins) and never sent; gate-internal RIGHTKIT_ names are untouched", () => {
+  const out = currentInterfaceEnv({ RIGHTKIT_ATTEST_NONCE: "a", RIGHTKIT_BUILD_BROKER_SOCKET: "/s", RUSTRIGHT_CALLING_GATE: "new", RIGHTKIT_CALLING_GATE: "old", RIGHTKIT_MANAGED_ROOT: "/m", RIGHTKIT_QA_APP_BINARY: "/q", PATH: "/bin" });
+  assert.deepEqual(out, { RUSTRIGHT_ATTEST_NONCE: "a", RUSTRIGHT_BUILD_BROKER_SOCKET: "/s", RUSTRIGHT_CALLING_GATE: "new", RIGHTKIT_MANAGED_ROOT: "/m", RIGHTKIT_QA_APP_BINARY: "/q", PATH: "/bin" });
+  const same = { PATH: "/bin" };
+  assert.equal(currentInterfaceEnv(same), same);
+  for (const [legacy, current] of Object.entries(LEGACY_INTERFACE_ENV)) assert.ok(legacy.startsWith("RIGHTKIT_") && current.startsWith("RUSTRIGHT_") && legacy.slice(9) === current.slice(10), legacy);
+  // The one client spawn every production call uses.
+  const seen = [];
+  spawnBrokerClient((file, args, options) => { seen.push(options.env); return { status: 0 }; }, "rustright", ["status", "x"], { env: { RIGHTKIT_ATTEST_NONCE: "a", RIGHTKIT_ADAPTER_ENV: "X", X: "1" } });
+  assert.deepEqual(seen[0], { RUSTRIGHT_ATTEST_NONCE: "a", RUSTRIGHT_ADAPTER_ENV: "X", X: "1" });
 });

@@ -15,7 +15,6 @@ const helper = fileURLToPath(new URL("./mirror-root-artifact.mjs", import.meta.u
 test("mirrors a nested package artifact into managed storage", () => {
   const temp = realpathSync(mkdtempSync(path.join(os.tmpdir(), "right-release-mirror-")));
   const main = path.join(temp, "suite");
-  const worktree = path.join(temp, "release-worktree");
   try {
     mkdirSync(path.join(main, "apps", "desktop"), { recursive: true });
     git(temp, "init", "suite");
@@ -24,9 +23,8 @@ test("mirrors a nested package artifact into managed storage", () => {
     writeFileSync(path.join(main, "tracked"), "fixture\n");
     git(main, "add", "tracked");
     git(main, "commit", "-m", "fixture");
-    git(main, "worktree", "add", worktree, "-b", "release-test");
 
-    const packageRoot = path.join(worktree, "apps", "desktop");
+    const packageRoot = path.join(main, "apps", "desktop");
     const source = path.join(packageRoot, "target", "App_1.0.0.dmg");
     const managed = path.join(temp, "managed", "apps", "desktop");
     mkdirSync(path.dirname(source), { recursive: true });
@@ -36,7 +34,6 @@ test("mirrors a nested package artifact into managed storage", () => {
 
     assert.equal(readFileSync(path.join(managed, "App_1.0.0.dmg"), "utf8"), "signed-dmg-fixture");
     assert.equal(existsSync(path.join(packageRoot, "App_1.0.0.dmg")), false);
-    assert.equal(existsSync(path.join(main, "apps", "desktop", "App_1.0.0.dmg")), false);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

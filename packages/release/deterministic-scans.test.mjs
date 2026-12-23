@@ -10,7 +10,7 @@ import path from "node:path";
 import {
   CLASS_A_SCAN_PREFIXES, CLASS_B_SCAN_PREFIXES, canonicalJson, fileScanCache, inheritedEnvDigest, requiredScanIds, scanCacheKey, checkArgs, clippyArgs, digestScanSet, docArgs, fmtCheckArgs,
   defaultSpawn, deterministicScansEnabled, metadataArgs, planScans, resolveInvocation, runScans, scanClassOf, scanDeferrals, scanFailures,
-  CHECKER_CLOSURE_FILES, CHECKER_IDENTITY, checkerIdentityOf, TSC_PROJECT, writeTscProject, everyFailure } from "./deterministic-scans.mjs";
+  CHECKER_CLOSURE_FILES, CHECKER_IDENTITY, checkerIdentityOf, TSC_PROJECT, writeTscProject, everyFailure, cargoReadTargetDir } from "./deterministic-scans.mjs";
 import { requiredScanProblems } from "./scan-digest.mjs";
 import { allFeatureNamesOf } from "./feature-coverage.mjs";
 import { compileLaunch } from "./class-a-launch-guard.mjs";
@@ -3509,3 +3509,130 @@ test("a tool probe stopped only by its own bound (busy host) is retried with a l
   assert.ok(probes >= 2, `the timed-out probe was retried (${probes} probe call(s))`);
   assert.ok(!result.scans.some((r) => /missing or not runnable|did not answer/.test(String(r.detail ?? ""))), JSON.stringify(result.scans.map((r) => [r.id, r.status, r.detail])));
 });
+
+// ---- a native Class A Cargo scan writes nothing into the tree it reads ----
+// Real: the planner and the scan runner over a committed repository, and `git status`. Injected: the runner's spawn, which leaves what
+// real cargo leaves in its output directory. Nothing starts a real cargo.
+{
+  const fs = fsModule;
+  const FILES = {
+    "crates/foo/Cargo.toml": '[package]\nname = "foo"\nversion = "1.2.3"\nlicense = "MIT"\nedition = "2021"\n',
+    "crates/foo/CHANGELOG.md": "## 1.2.3\n- x\n",
+    "crates/foo/src/lib.rs": "pub fn f() {}\n",
+    "Cargo.lock": "version = 4\n",
+    "ci/advisory-exceptions.json": JSON.stringify({ schema: 1, exceptions: [] }),
+    "deny.toml": '[advisories]\nunmaintained = "workspace"\nyanked = "deny"\nignore = []\n',
+    ".cargo/audit.toml": "[advisories]\nignore = []\n",
+    // Outside RightKit a repository commits its fixed build definition: the list of every Cargo workspace.
+    "ci/gate.config.json": JSON.stringify({ cargoWorkspaces: ["crates/foo"] }),
+  };
+
+  /** A committed repository, and a scratch root outside it. */
+  const fixture = (t) => {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-cargo-read-")));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const repo = path.join(base, "repo"); fs.mkdirSync(repo);
+    const git = (...a) => { const r = spawnSync("git", a, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    git("init", "-q", "-b", "main"); git("config", "user.email", "t@example.test"); git("config", "user.name", "t");
+    for (const [rel, body] of Object.entries(FILES)) { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), body); }
+    git("add", "-A"); git("commit", "-q", "-m", "c");
+    const scratch = path.join(base, "scratch"); fs.mkdirSync(scratch);
+    const clean = () => assert.equal(git("status", "--porcelain", "--ignored"), "", "the scanned tree is exactly the commit");
+    return { base, repo, scratch, clean };
+  };
+
+  const inside = (child, parent) => { const rel = path.relative(parent, child); return rel === "" || !(rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)); };
+
+  /** The Class A Cargo scans of the tree, planned as a direct host plans them. */
+  const cargoScans = (tree) => {
+    const planned = planScans({ changed: ["crates/foo/src/lib.rs", "crates/foo/Cargo.toml"], contentRoot: tree, liveRoot: tree, platform: process.platform, cargoCommand: ["cargo"] });
+    const scans = planned.scans.filter((s) => s.class === "A" && s.tool === "cargo");
+    assert.deepEqual(scans.map((s) => s.id), ["cargo-metadata", "cargo-package-list:foo", "cargo-deny", "cargo-audit"]);
+    return { ...planned, scans };
+  };
+
+  const digest = (tool) => crypto.createHash("sha256").update(`${tool} enrolled bytes`).digest("hex");
+  const POLICY = Object.freeze(Object.fromEntries(["cargo-deny", "cargo-audit"].map((tool) => [tool, { path: `/opt/rk-tools/${tool}/${tool}`, sha256: digest(tool), version: "1.0.0" }])));
+  const TOOL_OPS = { realpath: (p) => p, stat: () => ({ isFile: () => true, mode: 0o755 }), digestFile: (p) => digest(path.posix.basename(p)) };
+
+  /**
+   * A recording stand-in for cargo. A version probe answers; any other call is logged with its directory and the CARGO_TARGET_DIR it was given,
+   * and leaves what real cargo leaves where it keeps its output (CARGO_TARGET_DIR, else <cwd>/target): .rustc_info.json.
+   */
+  const recordingCargo = ({ fail = [] } = {}) => {
+    const calls = [];
+    const spawn = (command, args, options = {}) => {
+      const name = path.basename(command).replace(/\.exe$/, "");
+      if (args.at(-1) === "--version") return { status: 0, stdout: `${name} 1.0.0\n`, stderr: "" };
+      const target = options.env?.CARGO_TARGET_DIR;
+      calls.push({ command, sub: args.find((a) => !a.startsWith("-") && a !== "cargo"), args, cwd: options.cwd, target });
+      if (name === "cargo") {
+        const out = target ?? path.join(options.cwd, "target");
+        fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, ".rustc_info.json"), "{}\n");
+      }
+      if (fail.some((f) => args.includes(f))) return { status: 1, stdout: "", stderr: "boom\n" };
+      return { status: 0, stdout: args.includes("metadata") ? "{}" : "", stderr: "" };
+    };
+    return { spawn, calls };
+  };
+
+  const runOptions = (f, over = {}) => ({
+    classes: ["A"], env: {}, execPath: "node", toolPolicy: POLICY, toolOps: TOOL_OPS, cargoReadTargetRoot: f.scratch,
+    ensureAdvisoryDb: () => "/cache/advisory-db/pinned", prepareDenyOverlay: () => ({ configPath: path.join(f.base, "deny-overlay.toml"), cleanup() {} }), ...over,
+  });
+
+  test("Class A Cargo scans run natively get an output directory of their own outside the tree they read, which stays exactly the commit", async (t) => {
+    const f = fixture(t);
+    const cargo = recordingCargo();
+    const result = await runScans(cargoScans(f.repo), { ...runOptions(f), spawn: cargo.spawn });
+    assert.equal(result.ok, true, JSON.stringify(scanFailures(result)));
+    assert.deepEqual(result.scans.map((s) => [s.id, s.status]), [["cargo-metadata", "pass"], ["cargo-package-list:foo", "pass"], ["cargo-deny", "pass"], ["cargo-audit", "pass"]]);
+    // metadata, package --list, deny's own fetch and metadata and then deny itself, audit: every call, not only the scan's main one, is bound outside.
+    assert.deepEqual(cargo.calls.map((c) => c.sub), ["metadata", "package", "fetch", "metadata", "deny", "audit"]);
+    for (const c of cargo.calls) {
+      assert.equal(typeof c.target, "string", `${c.args.join(" ")} was given an output directory`);
+      assert.ok(!inside(c.target, f.repo), `${c.target} is outside the scanned tree`);
+      assert.ok(inside(c.target, f.scratch), `${c.target} is under the gate's scratch root`);
+    }
+    f.clean();
+    assert.deepEqual(fs.readdirSync(f.scratch), [], "every scan's output directory is removed when the scan ends");
+  });
+
+  test("each concurrent scan has its own output directory, removed after a failing scan too", async (t) => {
+    const f = fixture(t);
+    const cargo = recordingCargo({ fail: ["package"] });
+    const result = await runScans(cargoScans(f.repo), { ...runOptions(f), spawn: cargo.spawn, jobs: 4 });
+    assert.equal(result.scans.find((s) => s.id === "cargo-package-list:foo").status, "fail");
+    assert.equal(result.scans.find((s) => s.id === "cargo-metadata").status, "pass");
+    const dirs = new Set(cargo.calls.map((c) => c.target));
+    assert.equal(dirs.size, 4, "metadata, package list, deny and audit each ran in a directory of their own");
+    f.clean();
+    assert.deepEqual(fs.readdirSync(f.scratch), []);
+  });
+
+  test("an output root inside the scanned tree is refused: the scan fails by name, cargo never runs, and nothing is left behind", async (t) => {
+    const f = fixture(t);
+    for (const root of [f.repo, path.join(f.repo, "crates", "foo")]) {
+      const cargo = recordingCargo();
+      const result = await runScans(cargoScans(f.repo), { ...runOptions(f, { cargoReadTargetRoot: root }), spawn: cargo.spawn });
+      assert.equal(result.ok, false);
+      assert.deepEqual([...new Set(result.scans.map((s) => s.code))], ["CARGO_READ_TARGET"], root);
+      assert.match(result.scans[0].detail, /would be inside .*; the gate's temp folder must lie outside the repository/);
+      assert.deepEqual(cargo.calls, [], "a refused directory means no cargo call at all");
+      f.clean();
+    }
+  });
+
+  test("cargoReadTargetDir: a unique directory under the root, refused (and removed) when it resolves into a root, symlinks followed", (t) => {
+    const f = fixture(t);
+    const a = cargoReadTargetDir({ tmpRoot: f.scratch, roots: [f.repo, undefined, null] });
+    const b = cargoReadTargetDir({ tmpRoot: f.scratch, roots: [f.repo] });
+    assert.notEqual(a, b);
+    for (const dir of [a, b]) { assert.ok(fs.statSync(dir).isDirectory()); assert.equal(path.dirname(dir), f.scratch); assert.match(path.basename(dir), /^rk-cargo-read-/); }
+    const link = path.join(f.base, "scratch-link");
+    fs.symlinkSync(f.repo, link, "dir");
+    assert.throws(() => cargoReadTargetDir({ tmpRoot: link, roots: [f.repo] }), /would be inside/);
+    assert.deepEqual(fs.readdirSync(f.repo).filter((n) => n.startsWith("rk-cargo-read-")), [], "the refused directory was removed");
+    assert.throws(() => cargoReadTargetDir({ tmpRoot: path.join(f.base, "absent"), roots: [f.repo] }), /ENOENT/, "an unusable root fails, never falls back to the scanned tree");
+  });
+}

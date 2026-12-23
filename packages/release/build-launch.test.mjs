@@ -341,3 +341,25 @@ test("[R3-X02] a cargo ndk output the broker refuses on its text (empty, the dir
   assert.deepEqual(buildLaunch("cargo", ndk("-o", "android/app/src/main/jniLibs"), host).args, ["cargo", ...ndk("-o", "android/app/src/main/jniLibs")]);
   assert.deepEqual(buildLaunch("cargo", ["build", "-o", ".git"], host).args, ["cargo", "build", "-o", ".git"], "only cargo ndk's -o is judged");
 });
+
+// ---- GB-05: the signed-artifact handoff across the adapter and Cargo boundaries ----
+const SIGNED = Object.freeze({ RIGHTKIT_QA_APP_BINARY: "/signed/app", RIGHTKIT_QA_SIGNING_EVIDENCE: "/signed/evidence.json" });
+const HANDOFF_NAMES = "RIGHTKIT_QA_APP_BINARY,RIGHTKIT_QA_SIGNING_EVIDENCE";
+const afterSign = (extra = {}) => ({ ...managed, env: { ...managed.env, ...SIGNED, ...extra } });
+
+test("[GB-05] a Cargo suite consumer (test, bench, run, nextest) is told to forward the two handoff names; a build or a missing handoff forwards none", () => {
+  for (const args of [["test", "--locked"], ["t"], ["bench"], ["run", "-p", "x"], ["nextest", "run"]]) {
+    assert.equal(buildLaunch("cargo", args, afterSign()).env?.RUSTRIGHT_FORWARD_ENV, HANDOFF_NAMES, `cargo ${args.join(" ")}`);
+  }
+  for (const args of [["build", "--locked"], ["check"], ["clippy"], ["metadata", "--no-deps"]]) assert.equal(Object.hasOwn(buildLaunch("cargo", args, afterSign()), "env"), false, `cargo ${args.join(" ")} is no runtime command`);
+  assert.equal(Object.hasOwn(buildLaunch("cargo", ["test"], managed), "env"), false, "no sign step ran: nothing to forward");
+  // An existing forward list is kept and extended, never replaced.
+  assert.equal(buildLaunch("cargo", ["test"], afterSign({ RUSTRIGHT_FORWARD_ENV: "FFMPEG_PATH" })).env.RUSTRIGHT_FORWARD_ENV, `FFMPEG_PATH,${HANDOFF_NAMES}`);
+  const relative = { ...managed, env: { ...managed.env, RIGHTKIT_QA_SIGNING_EVIDENCE: "evidence.json" } };
+  assert.throws(() => buildLaunch("cargo", ["test"], relative), (e) => e.code === BUILD_LAUNCH_REFUSED && /absolute path/.test(e.message));
+});
+
+test("[GB-05] a pnpm step after a sign step carries exactly the signed binary and evidence paths as the adapter request's environment", () => {
+  assert.deepEqual(buildLaunch("pnpm", ["run", "qa"], afterSign()).env, { RUSTRIGHT_ADAPTER_ENV: HANDOFF_NAMES, ...SIGNED });
+  assert.equal(Object.hasOwn(buildLaunch("pnpm", ["run", "qa"], managed), "env"), false);
+});

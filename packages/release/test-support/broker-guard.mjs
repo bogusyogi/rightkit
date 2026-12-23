@@ -470,7 +470,9 @@ const rootState = (globalThis[ROOT_GUARD] ??= { dirs: new Map(), declared: 0, pa
 export function realManagedRoots({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
   if (platform !== "darwin" && platform !== "win32") return [];
   const paths = platform === "win32" ? path.win32 : path.posix;
-  const roots = new Set([resolveManagedRoots({ env: {}, platform, home }).dataRoot]);
+  const host = resolveManagedRoots({ env: {}, platform, home });
+  // The gate root and the legacy root hold real state too (snapshots), whatever the data root is now.
+  const roots = new Set([host.dataRoot, host.gateRoot, host.legacyRoot]);
   for (const value of [env.RIGHTKIT_DATA_ROOT, env.RIGHTKIT_MANAGED_ROOT, env.RIGHTKIT_EXTERNAL_ROOT]) {
     if (typeof value === "string" && paths.isAbsolute(value) && value !== env.RIGHTKIT_GUARD_DATA_ROOT && !insideTemp(value)) roots.add(value);
   }

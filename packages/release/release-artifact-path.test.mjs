@@ -453,10 +453,10 @@ function splitApp(t, { targetExtra = {}, files = {} } = {}) {
   const config = fixture({ platform: "mac", macSigning: true, packageCommand: { cmd: "false" }, targetExtra, files });
   const repo = fs.realpathSync(path.dirname(config));
   const c1 = fixtureGit(repo, "rev-parse", "HEAD"); const tree = fixtureGit(repo, "rev-parse", `${c1}^{tree}`);
-  const snap = path.join(tmp(t, "rk-art-snap-"), "snapshot"); fs.mkdirSync(snap);
-  const archive = path.join(path.dirname(snap), "c1.tar");
-  assert.equal(spawnSync("git", ["-C", repo, "archive", "-o", archive, c1]).status, 0);
-  assert.equal(spawnSync("tar", ["-xf", path.basename(archive), "-C", snap.replaceAll("\\", "/")], { cwd: path.dirname(archive) }).status, 0);
+  const snap = path.join(tmp(t, "rk-art-snap-"), "snapshot");
+  // The snapshot is the commit's files: the fixture checkout holds nothing else.
+  assert.equal(fixtureGit(repo, "status", "--porcelain", "--ignored"), "");
+  fs.cpSync(repo, snap, { recursive: true, verbatimSymlinks: true, filter: (source) => path.basename(source) !== ".git" });
   const nonce = "cd".repeat(16);
   const runsDir = path.join(repo, ".git", "rightkit-gate", "runs"); fs.mkdirSync(runsDir, { recursive: true });
   fs.writeFileSync(path.join(runsDir, `${nonce}.json`), JSON.stringify({ pid: process.pid, commit: c1, tree, stage: "package", source: { checkout: repo, snapshot: fs.realpathSync(snap), commit: c1, tree, appDir: "." }, run: { pid: process.pid, commit: c1, tree, stage: "package", source: { checkout: repo, snapshot: fs.realpathSync(snap), commit: c1, tree, appDir: "." } } }));

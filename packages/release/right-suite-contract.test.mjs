@@ -1337,17 +1337,22 @@ function assertNpmOwnerWorkflow(text, name) {
 }
 
 function assertCrateOwnerWorkflow(text, name) {
-  assert.match(text, /^on:\n  workflow_dispatch:\n/m, `${name} must be triggered by workflow_dispatch`);
-  assert.doesNotMatch(text, /^  (?:push|pull_request|pull_request_target|schedule|workflow_run|release):/m, `${name} must have no automatic trigger`);
-  assert.match(text, /^permissions:\n  contents: read\n(?!  )/m, `${name} top-level permissions must be contents: read only`);
-  assert.doesNotMatch(text, /id-token:|contents:\s*write|packages:\s*write/, `${name} must not request write or OIDC permissions`);
-  assert.match(text, /^    environment: release$/m, `${name}: publication joins the protected release environment`);
-  assert.match(text, /test "\$REF" = refs\/heads\/main \|\|[^\n]*exit 1/, `${name} publishes from main only`);
-  assert.match(text, /git merge-base --is-ancestor "\$COMMIT" origin\/main \|\|[^\n]*exit 1/, `${name} publishes a commit on main only`);
-  assert.deepEqual(text.match(/secrets\.[A-Z_]+/g), ["secrets.CARGO_REGISTRY_TOKEN"], `${name} reads the crate token once`);
-  assert.match(text, /CARGO_REGISTRY_TOKEN: \$\{\{ secrets\.CARGO_REGISTRY_TOKEN \}\}\n        run: node scripts\/ci\/owner-upload\.mjs /, `${name}: only the upload step reads the token`);
-  assert.doesNotMatch(text, PUBLISHING_WORKFLOW_COMMANDS, `${name} publishes only through scripts/ci/owner-upload.mjs`);
-  assert.doesNotMatch(text, /pull_request_target/, `${name} must not use pull_request_target`);
+  const doc = parseYaml(text);
+  const whole = JSON.stringify(doc);
+  const steps = Object.values(doc.jobs).flatMap((job) => job.steps);
+  const runs = steps.map((step) => step.run ?? "").join("\n");
+  assert.deepEqual(Object.keys(doc.on ?? {}), ["workflow_dispatch"], `${name}: dispatch only, no automatic trigger`);
+  assert.deepEqual(doc.permissions, { contents: "read" }, `${name} top-level permissions must be contents: read only`);
+  for (const job of Object.values(doc.jobs)) assert.equal(job.permissions, undefined, `${name}: no job widens the permissions`);
+  assert.equal(doc.jobs.publish.environment, "release", `${name}: publication joins the protected release environment`);
+  assert.match(runs, /test "\$REF" = refs\/heads\/main \|\|[^\n]*exit 1/, `${name} publishes from main only`);
+  assert.match(runs, /git merge-base --is-ancestor "\$COMMIT" origin\/main \|\|[^\n]*exit 1/, `${name} publishes a commit on main only`);
+  assert.deepEqual(whole.match(/secrets\.[A-Z_]+/g), ["secrets.CARGO_REGISTRY_TOKEN"], `${name} reads the crate token once`);
+  const uploads = steps.filter((step) => step.env?.CARGO_REGISTRY_TOKEN === "${{ secrets.CARGO_REGISTRY_TOKEN }}");
+  assert.equal(uploads.length, 1, `${name}: one step holds the token`);
+  assert.match(uploads[0].run, /^node scripts\/ci\/owner-upload\.mjs /, `${name}: only the upload step reads the token`);
+  assert.doesNotMatch(`${runs}\n${steps.map((step) => step.uses ?? "").join("\n")}`, PUBLISHING_WORKFLOW_COMMANDS, `${name} publishes only through scripts/ci/owner-upload.mjs`);
+  assert.doesNotMatch(whole, /pull_request_target/, `${name} must not use pull_request_target`);
   pinnedActionLines(text, name);
 }
 function assertAdminWorkflow(text, name) {

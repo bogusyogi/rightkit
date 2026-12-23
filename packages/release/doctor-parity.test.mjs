@@ -3,12 +3,14 @@
 // against the text the build's own module raises.
 import "./test-support/broker-guard.mjs";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path, { delimiter } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { ADMISSION_ROWS, runAdmission } from "./admission.mjs";
+import { HARDENING_BLOCKLIST_FILE, HARDENING_BLOCKLIST_KIND } from "./hardening-blocklist.mjs";
 import { sccacheRefusal } from "./admission-host.mjs";
 import { checkSignerCredential } from "./signer-credential.mjs";
 import { resolveMacosDeveloperIdIdentity } from "./macos-signing-identity.mjs";
@@ -195,8 +197,29 @@ const textOf = (testCase, config) => (typeof testCase.text === "function" ? test
 const output = (result) => `${result.stdout}\n${result.stderr}`;
 const stackFree = (result) => assert.doesNotMatch(result.stderr, /\n\s+at .*\.mjs:\d+/, "a refusal prints its message, never a stack");
 
+// The machine's gate and private blocklist, as scratch files: the host rows host-gate and host-hardening-blocklist are not the
+// subject of any case. Only a Mac can be given a scratch gate (a script at ~/Library/RustRight/bin/gate); Windows needs a real
+// gate.exe and any other host has no managed gate folder, so those still report host-gate.
+let scratchHost;
+function hostEnv() {
+  if (scratchHost) return scratchHost;
+  const root = mkdtempSync(path.join(os.tmpdir(), "doctor-parity-host-"));
+  process.on("exit", () => rmSync(root, { recursive: true, force: true }));
+  const control = path.join(root, "control");
+  mkdirSync(control);
+  writeFileSync(path.join(control, HARDENING_BLOCKLIST_FILE), JSON.stringify({ schemaVersion: 1, kind: HARDENING_BLOCKLIST_KIND, content: [{ id: "parity-fixture", pattern: "parity-fixture-never-matches", message: "a rule no fixture matches" }] }));
+  scratchHost = { RUSTRIGHT_CONTROL_ROOT: control };
+  if (process.platform === "darwin") {
+    const bin = path.join(root, "Library", "RustRight", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(path.join(bin, "gate"), "#!/bin/sh\necho 'simple-gate 999.0.0'\n", { mode: 0o755 });
+    scratchHost.HOME = root;
+  }
+  return scratchHost;
+}
+
 function runDoctorOf(config, testCase, extra = []) {
-  return spawnSync(process.execPath, [release, "--doctor", "--config", config, "--platform", testCase.platform, ...extra], { encoding: "utf8", env: managedEnv(config, { platform: testCase.platform, env: envOf(testCase) }) });
+  return spawnSync(process.execPath, [release, "--doctor", "--config", config, "--platform", testCase.platform, ...extra], { encoding: "utf8", env: managedEnv(config, { platform: testCase.platform, env: { ...hostEnv(), ...envOf(testCase) } }) });
 }
 
 // The pnpm shim logs every call: the host probe asks its version, and nothing installs or runs.
@@ -205,7 +228,7 @@ function runBuildOf(config, testCase) {
   const root = path.dirname(config);
   const before = readdirSync(root).sort();
   const result = spawnSync(process.execPath, [build, "--config", config, "--platform", testCase.platform], {
-    cwd: root, encoding: "utf8", env: managedEnv(config, { platform: testCase.platform, env: { ...envOf(testCase), RIGHT_RELEASE_TEST_TOOL_LOG: log } }),
+    cwd: root, encoding: "utf8", env: managedEnv(config, { platform: testCase.platform, env: { ...hostEnv(), ...envOf(testCase), RIGHT_RELEASE_TEST_TOOL_LOG: log } }),
   });
   const calls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
   return { result, root, before, calls };

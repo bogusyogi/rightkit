@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
-import { BrokerPinsError, PINS_SCHEMA, enrollBrokerPins, loadBrokerPins, main, pinsFile, readEnrolledPins, readGateRevisionPins, validatePins } from "./broker-pins.mjs";
+import { BrokerPinsError, PINS_SCHEMA, enrollBrokerPins, loadBrokerPins, main, pinsFile, readEnrolledPins, readGateRevisionPins, readGateRevisionPipeline, validatePins } from "./broker-pins.mjs";
 import { loadVector } from "./test-support/vectors.mjs";
 import { signedBytes, verifyProvenanceSignature } from "./receipt-signature.mjs";
 
@@ -252,6 +252,20 @@ test("[7.21] the enroll command accepts --platform linux, and a platform that is
   assert.equal(run("show", "--platform", "darwin", "--data-root", dataRoot), 1, "the linux enrollment is not a darwin one");
   assert.equal(run(...enroll("freebsd")), 1); assert.match(err.pop(), /RK_BROKER_PINS_PLATFORM: freebsd is not a broker host/);
   assert.equal(fs.existsSync(path.join(dataRoot, "pins", "broker-freebsd.json")), false);
+});
+
+test("a gate installed outside any repository starts no git to learn its own revision; a gate in a checkout asks", () => {
+  const sealed = path.join(path.sep, "managed", "trusted-gates", "abc", "node_modules", "@rightkit", "release", "bin", "rightkit-gate.mjs");
+  const started = [];
+  const spawn = (cmd, args) => { started.push([cmd, ...args].join(" ")); return { status: 128, stdout: "", stderr: "not a repository" }; };
+  assert.equal(readGateRevisionPipeline({ gateFile: sealed, checkout: path.join(path.sep, "work"), spawn, exists: () => false, realpath: (p) => p, env: {} }), null);
+  assert.deepEqual(started, []);
+  const real = path.join(path.sep, "src", "rightkit", "packages", "release", "bin");
+  readGateRevisionPipeline({ gateFile: sealed, checkout: path.join(path.sep, "work"), spawn, exists: (p) => p === path.join(path.sep, "src", "rightkit", ".git"), realpath: (p) => (p === path.dirname(sealed) ? real : p), env: {} });
+  assert.equal(started.length, 1); assert.match(started[0], /rev-parse --show-toplevel$/);
+  started.length = 0;
+  readGateRevisionPipeline({ gateFile: sealed, checkout: path.join(path.sep, "work"), spawn, exists: () => false, realpath: (p) => p, env: { GIT_DIR: "/somewhere" } });
+  assert.equal(started.length, 1);
 });
 
 test("[7.21] RightKit's committed pins, read from this checkout's gate revision, are well-formed for both broker hosts", (t) => {

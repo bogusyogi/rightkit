@@ -18,6 +18,8 @@ const HIDDEN = /creation_flags|CREATE_NO_WINDOW|\bhidden\(|hide_console\(|NoWind
 const LAUNCH = /\.(?:spawn|output|status)\(|from_command\(|spawn_hidden_logged\(|hide_background_process\(|\bfinish\(/;
 // OwnedCommand's own constructor: `from_command` starts every command hidden on Windows (windows_hidden: true).
 const OWNED_COMMAND_CONSTRUCTOR = { file: "rightkit-child-process/src/owned.rs", line: /^\s*(?:let\s+\w+\s*=\s*)?Self::from_command\(Command::new\(program\)\);?\s*$/ };
+// Session::spawn_with_child hands its command to a launcher; the crate's own launcher (Session::spawn) is OwnedCommand::from_command.
+const LAUNCHER_HANDOFF = { file: "rightkit-agents/src/session.rs", line: /^\s*let mut command = Command::new\(&program\);\s*$/, via: "OwnedCommand::from_command(command).spawn()" };
 // rightkit-apple-ops drives Xcode, simctl and the Apple profilers: it has no Windows build to hide a console in.
 const MACOS_ONLY_FILE = /(^|[\\/])(macos([\\/]|\.rs$)|mac\.rs$|apple_helper\.rs$|rightkit-apple-ops[\\/])/;
 
@@ -147,6 +149,44 @@ const inGated = (file, gated) => {
   return false;
 };
 
+/** Functions of this file that hide the window of the `&mut Command` passed to them, directly or through another such function. */
+function hidingHelpers(lines) {
+  const functions = [];
+  lines.forEach((line, index) => {
+    const declared = /^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)\s*\(\s*(\w+)\s*:\s*&mut\s+(?:std::process::)?Command\b/.exec(line);
+    if (!declared) return;
+    let depth = 0, opened = false, end = index;
+    for (; end < lines.length; end += 1) {
+      for (const ch of code(lines[end])) { if (ch === "{") { depth += 1; opened = true; } else if (ch === "}") depth -= 1; }
+      if (opened && depth <= 0) break;
+    }
+    functions.push({ name: declared[1], parameter: declared[2], body: lines.slice(index + 1, end + 1).map(code).join("\n") });
+  });
+  const hiding = new Set();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const { name, parameter, body } of functions) {
+      if (hiding.has(name)) continue;
+      const direct = new RegExp(`\\b${parameter}\\b[^;]*?\\.(?:creation_flags|windows_hide)\\(`).test(body);
+      if (direct || [...hiding].some((helper) => new RegExp(`\\b${helper}\\(\\s*${parameter}\\b`).test(body))) { hiding.add(name); grew = true; }
+    }
+  }
+  return [...hiding];
+}
+
+/** True when the function holding `index` has already returned on Windows: `if !cfg!(<false on Windows>) { return ..; }` at its top level. */
+function returnedOnWindows(lines, index) {
+  let start = index;
+  while (start >= 0 && !/^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s/.test(lines[start])) start -= 1;
+  if (start < 0) return false;
+  const indent = `${/^\s*/.exec(lines[start])[0]}    `;
+  for (let at = start + 1; at + 2 < index; at += 1) {
+    const guard = /^(\s*)if !cfg!\((.*)\) \{$/.exec(lines[at]);
+    if (guard && guard[1] === indent && cfgOnWindows(guard[2]) === false && /^\s*return\b.*;$/.test(lines[at + 1]) && lines[at + 2] === `${indent}}`) return true;
+  }
+  return false;
+}
+
 export function unhiddenSpawns(root = crates) {
   const violations = [];
   for (const crate of readdirSync(root, { withFileTypes: true })) {
@@ -161,12 +201,18 @@ export function unhiddenSpawns(root = crates) {
       if (MACOS_ONLY_FILE.test(relative) || path.basename(file) === "tests.rs" || inGated(file, gated)) continue;
       const lines = readFileSync(file, "utf8").split(/\r?\n/);
       const absent = linesAbsentOnWindows(lines);
+      const helpers = hidingHelpers(lines);
       lines.forEach((line, index) => {
         if (!SPAWN.test(line.replace(STRING_LITERAL, '""')) || line.trimStart().startsWith("//") || absent[index]) return;
         // Only the lines that build this command, up to where it launches or is handed off.
         let end = index;
         while (end < Math.min(lines.length - 1, index + 30) && !LAUNCH.test(lines[end])) end += 1;
-        if (HIDDEN.test(lines.slice(index, end + 1).join("\n"))) return;
+        const window = lines.slice(index, end + 1).join("\n");
+        if (HIDDEN.test(window) || returnedOnWindows(lines, index)) return;
+        const variable = /\blet\s+(?:mut\s+)?(\w+)\s*=\s*(?:std::process::)?Command::new\(/.exec(line)?.[1];
+        // A helper of this file hides it, or it is meant to share the caller's terminal (and so its console).
+        if (variable && [...helpers, "status_inherited_terminal"].some((helper) => new RegExp(`\\b${helper}\\(\\s*&mut\\s+${variable}\\b`).test(window))) return;
+        if (relative === LAUNCHER_HANDOFF.file && LAUNCHER_HANDOFF.line.test(line) && lines.some((l) => l.includes(LAUNCHER_HANDOFF.via))) return;
         if (relative === OWNED_COMMAND_CONSTRUCTOR.file && OWNED_COMMAND_CONSTRUCTOR.line.test(line)) return;
         if (lines.slice(Math.max(0, index - 3), index + 1).some((l) => l.includes("// windowless:"))) return;
         violations.push(`${relative}:${index + 1}: ${line.trim()}`);
@@ -282,4 +328,18 @@ test("files gated away from Windows are skipped: #![cfg(unix)] inside, #[cfg(uni
 test("the OwnedCommand constructor exemption is exact: the same line elsewhere is still flagged", async () => {
   const found = await scan({ "owned.rs": "impl X { pub fn new(program: P) -> Self {\n    Self::from_command(Command::new(program))\n} }\n" });
   assert.equal(found.length, 1);
+});
+
+test("a helper that hides the spawned command, an inherited terminal & an early return off macOS are followed; another command is not", async () => {
+  const found = await scan({ "lib.rs": [
+    "fn harden(command: &mut std::process::Command) {",
+    "    command.creation_flags(0x0800_0000);",
+    "}",
+    "fn twice(cmd: &mut Command) {", "    harden(cmd);", "}",
+    "fn a() {", "    let mut git = Command::new(\"git\");", "    twice(&mut git);", "    let _ = git.output();", "}",
+    "fn b() {", "    let mut shell = Command::new(\"sh\");", "    status_inherited_terminal(&mut shell);", "}",
+    "fn c() {", "    if !cfg!(target_os = \"macos\") {", "        return;", "    }", `    ${BARE}`, "}",
+    "fn d(other: &mut Command) {", "    let mut git = Command::new(\"git\");", "    harden(other);", "    let _ = git.output();", "}",
+  ].join("\n") });
+  assert.deepEqual(found, ['demo/src/lib.rs:23: let mut git = Command::new("git");']);
 });

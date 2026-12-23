@@ -732,11 +732,15 @@ test("real git: a shallow clone that lacks the measured commit refuses, one that
   const clones = mkdtempSync(path.join(os.tmpdir(), "rightkit-budget-clone-"));
   t.after(() => rmSync(clones, { recursive: true, force: true }));
   const shallow = path.join(clones, "shallow");
-  execFileSync("git", ["clone", "-q", "--depth", "1", `file://${r.root}`, shallow], { stdio: "ignore" });
+  const shallowFetch = (into, depth) => {
+    execFileSync("git", ["init", "-q", into], { stdio: "ignore" });
+    git(into, "fetch", "-q", "--depth", String(depth), `file://${r.root}`, "HEAD");
+    git(into, "checkout", "-q", "--detach", "FETCH_HEAD");
+  };
+  shallowFetch(shallow, 1);
   assert.match(measurementStaleness(r.measured, path.join(shallow, "crates/svc")), /is not a commit in this repository \(shallow clone\?\)/);
   const deep = path.join(clones, "deep");
-  execFileSync("git", ["clone", "-q", "--depth", "5", `file://${r.root}`, deep], { stdio: "ignore" });
-  git(deep, "checkout", "-q", "--detach");
+  shallowFetch(deep, 5);
   assert.equal(measurementStaleness(r.measured, path.join(deep, "crates/svc")), null);
 });
 

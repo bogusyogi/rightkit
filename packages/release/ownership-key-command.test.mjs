@@ -202,8 +202,8 @@ test("failed additional-device elevation resumes matching committed request with
   try {
     assert.equal(await main(["enroll", "--root"], f.deps), 0);
     const peerRepo = path.join(f.dir, "peer");
-    assert.equal(f.runner("git", ["clone", "--no-hardlinks", f.repo, peerRepo]).status, 0);
-    f.runner("git", ["-C", peerRepo, "remote", "remove", "origin"]);
+    assert.equal(f.runner("git", ["init", "-q", "--initial-branch=main", peerRepo]).status, 0);
+    assert.equal(f.runner("git", ["-C", peerRepo, "pull", "-q", f.repo, "HEAD"]).status, 0);
     f.runner("git", ["-C", peerRepo, "config", "user.email", "test@example.invalid"]);
     f.runner("git", ["-C", peerRepo, "config", "user.name", "Test"]);
     const peerTrust = { trust: null };
@@ -440,7 +440,9 @@ test("configured origin syncs peer request before approval and pushes each exact
     assert.equal(await main(["enroll", "--root"], f.deps), 0);
 
     const secondRepo = path.join(f.dir, "second");
-    assert.equal(f.runner("git", ["clone", bare, secondRepo]).status, 0);
+    assert.equal(f.runner("git", ["init", "-q", "--initial-branch=main", secondRepo]).status, 0);
+    assert.equal(f.runner("git", ["-C", secondRepo, "remote", "add", "origin", bare]).status, 0);
+    assert.equal(f.runner("git", ["-C", secondRepo, "pull", "-q", "--set-upstream", "origin", "main"]).status, 0);
     f.runner("git", ["-C", secondRepo, "config", "user.email", "test@example.invalid"]);
     f.runner("git", ["-C", secondRepo, "config", "user.name", "Test"]);
     const secondTrust = { trust: prepareTrustUpdate(null, {

@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileEvidence } from "./macos-file-evidence.mjs";
 import { SignMacFilesError, readMacSignManifest, signMacFiles } from "./sign-mac-files.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 const IDENTITY = "Developer ID Application: Orthic Labs (6KLGD3LLKF)";
 const TEAM = "6KLGD3LLKF";
@@ -31,7 +32,7 @@ function prepare() {
 
 // The policy read-back (c9b4185c6) runs the real lipo and codesign on each signed file, so a test that reaches it needs real
 // Mach-O files with a real signature. The signature is ad hoc, on scratch copies of /usr/bin/true: no identity, no Keychain.
-const REAL = { skip: !(process.platform === "darwin" && process.env.RIGHTKIT_TEST_REAL_HOST) && "runs the real codesign and lipo on scratch copies; macOS with RIGHTKIT_TEST_REAL_HOST=1" };
+const REAL = { skip: process.platform !== "darwin" ? "macOS only: runs the real codesign and lipo" : needsRealHost("runs the real codesign and lipo on scratch copies") };
 function prepareSignable() {
   const p = prepare();
   for (const name of NAMES) copyFileSync("/usr/bin/true", path.join(p.artifact, name));

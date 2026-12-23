@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { typecheckCommand } from "./scan-steps.mjs";
+import { tscOpens, typecheckCommand } from "./scan-steps.mjs";
+import { TSC_PROJECT } from "../deterministic-scans.mjs";
 
 // An app with a frontend in web/, a package it declares in shared/, and a folder it does not name in other/.
 function app() {
@@ -69,4 +70,44 @@ test("typecheck fails before tsc when its tsconfig reaches outside what it names
   assert.equal(r.code, 1);
   assert.match(r.errors.join("\n"), /its tsconfig reaches other\/base\.json/);
   assert.deepEqual(r.spawned, []);
+});
+
+test("tscOpens asks the compiler for the files of the same project, and an answer that is not a clean one is an error", async (t) => {
+  const temp = (prefix) => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
+  const dir = temp("rk-tsc-opens-");
+  const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+  write("packages/a/tsconfig.json", "{}\n");
+  for (const name of ["b", "c"]) {
+    write(`packages/${name}/package.json`, JSON.stringify({ name: `@mini/${name}`, exports: { ".": { types: "./dist/index.d.ts" } } }));
+    write(`packages/${name}/src/index.ts`, `export const ${name} = 1;\n`);
+  }
+  const row = (cwd, project, tscWorkspace) => ({ id: "tsc:x", tool: "pnpm", args: ["exec", "tsc", "--noEmit", "-p", project], cwd, ...(tscWorkspace ? { tscWorkspace } : {}) });
+  const a = row("packages/a", TSC_PROJECT, ["packages/b", "packages/c"]);
+  const c = row("packages/c", "tsconfig.json");
+  const calls = [];
+  const compiler = (answer, listing = "") => async (tool, args, options) => {
+    const project = args[args.indexOf("-p") + 1];
+    calls.push({ tool, args, cwd: options.cwd, project, projectThere: fs.existsSync(path.resolve(options.cwd, project)), mapped: path.isAbsolute(project) ? Object.keys(JSON.parse(fs.readFileSync(project, "utf8")).compilerOptions.paths) : null });
+    fs.writeFileSync(options.stdoutFile, listing);
+    return answer;
+  };
+  const tmpdir = temp("rk-tsc-tmp-");
+  assert.deepEqual(await tscOpens(dir, a, { spawn: compiler({ status: 0, stdout: "", stderr: "" }, "/x/one.ts\r\n/x/two.ts\n\n"), tmpdir }), { files: ["/x/one.ts", "/x/two.ts"] });
+  assert.equal(calls[0].tool, a.tool);
+  assert.equal(calls[0].args.at(-1), "--listFilesOnly");
+  assert.equal(calls[0].args.includes(TSC_PROJECT), false);
+  assert.equal(calls[0].cwd, path.join(dir, "packages/a"));
+  assert.equal(calls[0].projectThere, true);
+  assert.equal(path.dirname(path.dirname(calls[0].project)), fs.realpathSync.native(tmpdir));
+  assert.deepEqual(calls[0].mapped, ["@mini/b", "@mini/c"], "the project maps the declared packages and no other");
+  assert.deepEqual(fs.readdirSync(tmpdir), [], "nothing is left behind");
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: 0, stdout: "", stderr: "" }, "/x/c.ts\n"), tmpdir }), { files: ["/x/c.ts"] });
+  assert.deepEqual(calls[1].args, [...c.args, "--listFilesOnly"]);
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: 1, stdout: "", stderr: "first\nerror TS5023: Unknown compiler option\n" }, "/x/c.ts\n"), tmpdir }), { error: "error TS5023: Unknown compiler option" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: null, stdout: "", stderr: "", error: new Error("spawn pnpm ENOENT") }), tmpdir }), { error: "spawn pnpm ENOENT" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: 2, stdout: "", stderr: "" }), tmpdir }), { error: "exit 2" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: 0, stdout: "", stderr: "", error: new Error("cancelled") }, "/x/c.ts\n"), tmpdir }), { error: "cancelled" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: async () => null, tmpdir }), { error: "exit undefined" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: async () => { throw new Error("no compiler"); }, tmpdir }), { error: "no compiler" });
+  assert.deepEqual(fs.readdirSync(tmpdir), []);
 });
