@@ -46,16 +46,27 @@ pub struct CaptureSettings {
     pub max_seconds: u32,
 }
 
-/// How long a replacement microphone may stay silent to the last bit before the default is used.
-const REPLACEMENT_START: Duration = Duration::from_millis(1500);
+/// How long a replacement microphone has to deliver its first frames, as in the level meter.
+const REPLACEMENT_SETTLE_MS: u64 = 750;
+
+/// The replacement the latest [`selected_capture_device`] chose; `None` after any other choice.
+static SELECTED_REPLACEMENT: Mutex<Option<String>> = Mutex::new(None);
 
 /// The device the host selected for this capture.
 #[derive(Clone)]
 pub struct CaptureDevice {
     pub device_id: Option<usize>,
     pub platform_id: Option<String>,
-    /// The id stands in for a default Bluetooth headset: fall back to the default if it fails.
-    pub replaced: bool,
+}
+
+impl CaptureDevice {
+    /// Whether this stands in for a default Bluetooth headset.
+    fn is_replacement(&self) -> bool {
+        let selected = SELECTED_REPLACEMENT
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        selected.is_some() && *selected == self.platform_id
+    }
 }
 
 /// The host's side of `start`, called in this order while the recorder's lock is held.
@@ -110,6 +121,7 @@ struct ActiveCapture {
     error: Arc<Mutex<Option<String>>>,
     worker: std::thread::JoinHandle<()>,
     media: MediaPauseGuard,
+    replaced: bool,
 }
 
 enum TakeCapture {
@@ -207,6 +219,7 @@ impl Recorder {
         let media = (hooks.begin_media)(&setup_id);
         let media_worker = media.clone();
         let device_worker = device.clone();
+        let replaced = device.is_replacement();
         let event_sink = self.event_sink;
         let max_seconds = settings.max_seconds;
         let capture_started = Instant::now();
@@ -227,7 +240,7 @@ impl Recorder {
                         block_ms: 20,
                     })
                 };
-                let mut on_replacement = device_worker.replaced;
+                let mut on_replacement = replaced;
                 let opened = crate::capture::open_or_fall_back(on_replacement, |use_default| {
                     if use_default {
                         crate::capture::give_up_input_replacement();
@@ -246,7 +259,27 @@ impl Recorder {
                         return;
                     }
                 };
-                let mut heard = false;
+                if on_replacement {
+                    match capture.wait_first_buffer(320, REPLACEMENT_SETTLE_MS) {
+                        Ok(crate::capture::CaptureFirstBuffer::Data(first))
+                            if !first.is_empty() =>
+                        {
+                            samples_worker
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .extend(first);
+                        }
+                        // No frames or an error: record the default instead.
+                        _ => {
+                            crate::capture::give_up_input_replacement();
+                            on_replacement = false;
+                            if let Ok(next) = open(true) {
+                                let _ = capture.stop();
+                                capture = next;
+                            }
+                        }
+                    }
+                }
                 let max_samples = (sample_rate * max_seconds) as usize;
                 let mut limit_reached = false;
                 while !stop_worker.load(Ordering::Acquire) {
@@ -261,7 +294,6 @@ impl Recorder {
                             let mut samples = samples_worker
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-                            heard |= crate::capture::has_signal(&block);
                             samples.extend(block);
                             if samples.len() >= max_samples {
                                 // Keep what was captured for Stop; release the mic
@@ -276,23 +308,13 @@ impl Recorder {
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                                 Some(format!("capture_failed:{error}"));
+                            if on_replacement {
+                                crate::capture::give_up_input_replacement();
+                            }
                             let _ = capture.stop();
                             drop(capture);
                             media_worker.restore("capture_read_failed");
                             return;
-                        }
-                    }
-                    // A replacement with no frames or only zeros: record the default instead.
-                    if on_replacement && !heard && capture_started.elapsed() >= REPLACEMENT_START {
-                        on_replacement = false;
-                        crate::capture::give_up_input_replacement();
-                        if let Ok(next) = open(true) {
-                            let _ = capture.stop();
-                            capture = next;
-                            samples_worker
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                .clear();
                         }
                     }
                 }
@@ -318,6 +340,7 @@ impl Recorder {
             error,
             worker,
             media,
+            replaced,
         });
         Ok(setup_id)
     }
@@ -420,6 +443,9 @@ impl Recorder {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         );
+        if capture.replaced && crate::capture::is_silent_recording(&samples, settings.sample_rate) {
+            crate::capture::give_up_input_replacement();
+        }
         if samples.len() < (settings.sample_rate * settings.min_seconds) as usize {
             return StopOutcome::TooShort;
         }
@@ -480,10 +506,15 @@ pub fn selected_capture_device(
     let selected = device_id
         .and_then(|id| devices.iter().find(|device| device.id == id))
         .or_else(|| devices.iter().find(|device| device.is_default));
+    let platform_id =
+        selected.and_then(|device| device_id.and_then(|_| device.platform_id.clone()));
+    *SELECTED_REPLACEMENT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) =
+        platform_id.clone().filter(|_| replacement.is_some());
     Ok(CaptureDevice {
         device_id,
-        platform_id: selected.and_then(|device| device_id.and_then(|_| device.platform_id.clone())),
-        replaced: replacement.is_some(),
+        platform_id,
     })
 }
 
@@ -554,6 +585,7 @@ mod superseded_capture_tests {
             error: Arc::new(Mutex::new(None)),
             worker,
             media,
+            replaced: false,
         });
 
         assert!(RECORDER.supersede_active_capture(&mut slot));

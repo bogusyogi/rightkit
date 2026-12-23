@@ -25,7 +25,7 @@ mod staging;
 
 pub use choice::{
     choose_default_input, default_input, default_input_replacement, give_up_input_replacement,
-    has_signal, open_or_fall_back, DeadInput, DefaultInputReason,
+    is_silent_recording, open_or_fall_back, DefaultInputReason,
 };
 pub use device::{
     endpoint_bus, list_input_devices, resolve_device, CaptureFormFactor, CaptureTransport,

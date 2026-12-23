@@ -3,7 +3,8 @@
 //! A Bluetooth input endpoint runs the hands-free/call profile, which records far worse than a
 //! built-in or wired microphone. So when the system default input is Bluetooth and a better
 //! microphone is present, that one is used. A microphone the user picked by name never comes
-//! here. A replacement that does not open or gives no frames is dropped
+//! here. A replacement that does not open, errors or gives no frames, or whose finished recording
+//! is nothing but exact zeros, is dropped
 //! ([`give_up_input_replacement`]) until the default changes, a device comes or goes, or
 //! [`GIVEN_UP_FOR`] has passed.
 
@@ -29,41 +30,13 @@ impl DefaultInputReason {
 
 /// How long a failed replacement stays unused when nothing else changes.
 const GIVEN_UP_FOR: Duration = Duration::from_secs(5 * 60);
-/// A stream polled for this long with nothing but exact zeros has failed.
-const DEAD_AFTER: Duration = Duration::from_secs(3);
-/// A longer pause between polls means the stream was not being listened to.
-const POLL_GAP: Duration = Duration::from_secs(1);
+/// A shorter recording of exact zeros proves nothing.
+const SILENT_SECS: usize = 2;
 
-/// Whether anything but exact digital zero arrived. Level is never judged: quiet is not failure.
-pub fn has_signal(samples: &[f32]) -> bool {
-    samples
-        .iter()
-        .any(|sample| sample.is_finite() && *sample != 0.0)
-}
-
-/// Watches a polled stream for no callbacks or exact zeros over [`DEAD_AFTER`].
-#[derive(Clone, Copy, Debug)]
-pub struct DeadInput {
-    since: Instant,
-    polled: Instant,
-}
-
-impl DeadInput {
-    pub fn new(now: Instant) -> Self {
-        Self {
-            since: now,
-            polled: now,
-        }
-    }
-
-    /// One poll's samples, empty when nothing arrived. Returns whether the input has failed.
-    pub fn observe(&mut self, samples: &[f32], now: Instant) -> bool {
-        if has_signal(samples) || now.saturating_duration_since(self.polled) > POLL_GAP {
-            self.since = now;
-        }
-        self.polled = now;
-        now.saturating_duration_since(self.since) >= DEAD_AFTER
-    }
+/// Whether a finished recording held nothing but exact zeros (a closed lid, a muted microphone).
+/// Judge only a finished one: zeros are frames, and never a reason to switch during use.
+pub fn is_silent_recording(samples: &[f32], rate: u32) -> bool {
+    samples.len() >= rate as usize * SILENT_SECS && samples.iter().all(|sample| *sample == 0.0)
 }
 
 /// Open the chosen input; a replacement that does not open gives way to the default in this call.
@@ -289,16 +262,12 @@ mod tests {
     }
 
     #[test]
-    fn no_frames_and_all_zeros_fail_but_quiet_and_pauses_do_not() {
-        let start = Instant::now();
-        let step = POLL_GAP / 2;
-        for (samples, fails) in [(&[][..], true), (&[0.0; 4][..], true), (&[1e-6][..], false)] {
-            let mut watch = DeadInput::new(start);
-            let dead = (1..=8).map(|n| watch.observe(samples, start + step * n));
-            assert_eq!(dead.last(), Some(fails));
-        }
-        let mut paused = DeadInput::new(start);
-        assert!(!paused.observe(&[], start + DEAD_AFTER * 2));
+    fn only_a_long_enough_recording_of_nothing_but_zeros_is_silent() {
+        assert!(is_silent_recording(&[0.0; 200], 100));
+        assert!(!is_silent_recording(&[0.0; 199], 100));
+        let mut spoke_late = [0.0; 400];
+        spoke_late[399] = 1e-6;
+        assert!(!is_silent_recording(&spoke_late, 100));
     }
 
     #[test]

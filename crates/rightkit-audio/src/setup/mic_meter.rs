@@ -371,8 +371,6 @@ impl MicMeter {
                 let mut needs_health_probe = true;
                 let mut probe_started = Instant::now();
                 let mut signal_confirmed = false;
-                // Anything but exact zeros since the start; quiet is not failure.
-                let mut heard = false;
                 while state.is_current(epoch) {
                     let Some(active_session) = session.as_mut() else {
                         break;
@@ -406,7 +404,6 @@ impl MicMeter {
                                 }
                             }
                             needs_health_probe = false;
-                            heard |= crate::capture::has_signal(&samples);
                             let rms = (samples.iter().map(|s| s * s).sum::<f32>()
                                 / samples.len() as f32)
                                 .sqrt();
@@ -446,7 +443,7 @@ impl MicMeter {
                                         epoch,
                                         &config,
                                         &mut repair_attempt,
-                                        replaced && !heard,
+                                        false,
                                         device_id,
                                         device_platform_id.as_deref(),
                                     ) else {
@@ -498,11 +495,14 @@ impl MicMeter {
                             if let Some(mut previous) = session.take() {
                                 health = previous.stop();
                             }
+                            // No frames within the probe, or a stream error: not mere quiet.
+                            let no_frames =
+                                replaced && (needs_health_probe || outcome == "stream_error");
                             let Some(reopen_result) = state.try_reopen(
                                 epoch,
                                 &config,
                                 &mut repair_attempt,
-                                replaced && !heard,
+                                no_frames,
                                 device_id,
                                 device_platform_id.as_deref(),
                             ) else {
@@ -644,7 +644,7 @@ impl MeterState {
             return None;
         }
         *repair_attempt = repair_attempt.saturating_add(1);
-        // A replacement for a default headset that gave no audio reopens the default itself.
+        // A replacement for a default headset that failed reopens the default itself.
         let result = if fall_back {
             crate::capture::give_up_input_replacement();
             open_session(config, None, None)

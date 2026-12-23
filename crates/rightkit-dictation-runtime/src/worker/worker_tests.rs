@@ -1140,15 +1140,3 @@ fn probe_gate_does_not_block_on_non_stop_commands() {
     assert!(probe_gate_clear(&rx, &mut stash));
     assert!(matches!(stash, Some(WorkerCmd::ReloadModel { .. })));
 }
-
-#[test]
-fn only_a_replacement_microphone_fails_on_a_start_of_zeros() {
-    use rightkit_audio::capture::CaptureFirstBuffer::{Data, NoCallbacks};
-
-    let zeros = Data(vec![0.0; CAPTURE_LIVENESS_MIN_SAMPLES]);
-    let quiet = Data(vec![0.00001; CAPTURE_LIVENESS_MIN_SAMPLES]);
-    assert!(capture_start_failed(&zeros, true));
-    assert!(!capture_start_failed(&zeros, false));
-    assert!(!capture_start_failed(&quiet, true));
-    assert!(capture_start_failed(&NoCallbacks, true));
-}
