@@ -114,10 +114,8 @@ pub trait DictationShell: Send + Sync + 'static {
     /// A start failed; the shell may record it (Windows microphone-off state).
     #[cfg(target_os = "windows")]
     fn note_start_error(&self, error: &str);
-    /// Relaunch via the app's platform-specific helper.
+    /// Relaunch via the app's platform-specific helper. An error leaves the application open.
     fn relaunch_helper(&self, reason: &str) -> Result<(), String>;
-    /// Restart through the application's host runtime.
-    fn restart_app(&self);
     /// Terminate the application with the given exit code.
     fn exit_app(&self, code: i32);
 }

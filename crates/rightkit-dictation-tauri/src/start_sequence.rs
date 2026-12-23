@@ -250,15 +250,22 @@ mod tests {
 
     #[test]
     fn await_capture_live_is_bounded_and_message_maps_to_mic_error() {
+        // The window is real time, so the sleeps are real too.
+        let window = CAPTURE_LIVE_POLL * 4;
+        let begun = Instant::now();
         let mut slept = Duration::ZERO;
         let err = await_capture_live(
             || CaptureLiveness::Pending,
-            |d| slept += d,
-            CAPTURE_LIVE_WINDOW,
+            |d| {
+                std::thread::sleep(d);
+                slept += d;
+            },
+            window,
             CAPTURE_LIVE_POLL,
         )
         .unwrap_err();
-        assert!(slept >= CAPTURE_LIVE_WINDOW && slept < CAPTURE_LIVE_WINDOW + CAPTURE_LIVE_POLL);
+        assert!(begun.elapsed() >= window);
+        assert!(slept < window + CAPTURE_LIVE_POLL);
         assert!(crate::dictation_error::is_microphone_device_error(&err));
         assert!(crate::dictation_error::label_for_error(&err).starts_with("Microphone unavailable"));
     }
