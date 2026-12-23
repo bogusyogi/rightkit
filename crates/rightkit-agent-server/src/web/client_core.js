@@ -353,10 +353,10 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     return Array.isArray(points) ? points : [];
   }
 
+  // The one point that is this message; the same text at another time is another prompt.
   function findRewindPoint(points, message) {
-    return points.find((p) => p.createdAt === message.createdAt && p.text === message.text)
-      || points.find((p) => p.text === message.text)
-      || null;
+    const named = points.filter((p) => p.createdAt === message.createdAt && p.text === message.text);
+    return named.length === 1 ? named[0] : null;
   }
 
   async function rewind(sessionId, point) {

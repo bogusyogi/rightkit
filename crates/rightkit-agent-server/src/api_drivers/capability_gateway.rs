@@ -66,7 +66,7 @@ pub(crate) async fn issue_capability_lease(
         .ttl_seconds
         .unwrap_or(DEFAULT_LEASE_TTL_SECONDS)
         .clamp(1, MAX_LEASE_TTL_SECONDS);
-    let lease_id = format!("lease-{}", crate::startup::generate_token());
+    let lease_id = format!("lease-{}", crate::startup::request_token()?);
     let existing_binding = storage
         .lock()
         .await
@@ -86,11 +86,11 @@ pub(crate) async fn issue_capability_lease(
     if runtime_contains_binding(&state, &binding_id).await {
         return Err(StatusCode::CONFLICT);
     }
-    let nonce = crate::startup::generate_token();
+    let nonce = crate::startup::request_token()?;
     let secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let plaintext_token = format!("{lease_id}.{nonce}.{secret}");
     let token_hash = token_hash(&plaintext_token);

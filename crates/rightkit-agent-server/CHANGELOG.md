@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.4.0
+- A workspace search no longer panics when a snippet edge falls inside a non-ASCII character.
+- A rewind picks the prompt by message id (`messageId` and `historyRevision` from `GET /sessions/{id}/rewind/points`, both sent back with the point); without an id, text and time must match exactly one prompt, otherwise it is refused. The conversation is cut only while the history is the one the prompt was selected in and no other prompt is waiting; otherwise nothing changes. A redo has the same rule. Both finish even when the client goes away. Files are restored from the selected message's time; a files-only rewind of a prompt no longer in the history uses the time sent, as before. `WEB_CLIENT_CORE_JS` no longer picks another prompt with the same text.
+- The file watcher no longer reports files below a folder or file it could not read as removed, and then created.
+- A workspace search that could not read a folder or file says `truncated`.
+- A failing OS random source during a request (provider check, agent runtime, capability lease, driver start, CLI delegation) fails that request instead of ending the daemon.
+- A command that ends on a closed pipe writes its journal line and closes its browsers first.
 
 - Additive, moved from a host, not compiled: `record_storage_op`. (bogusyogi/coderight#567)
 - Security: a `workspaceRoot` on another computer that is not a registered workspace is refused by its text, before the first look that would contact that computer (workspace files, delivery, environments, MCP servers, triggers, drivers, benchmarks, chat import, specs, permission rules, caller workspace). An image a prompt names on another computer is attached only from below the workspace (bogusyogi/coderight#567).

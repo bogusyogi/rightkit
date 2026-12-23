@@ -110,6 +110,16 @@ pub(crate) fn tee_serve_stderr_to_log_file() {
     }
 }
 
+/// What a CLI call must do before `process::exit`, which runs no destructor:
+/// close the browsers it launched, write its journal line and flush the log.
+pub(crate) fn clean_up_before_exit(code: i32) {
+    rightkit_agent_coding_tools::browser::close_owned_browsers_at_exit(
+        std::time::Duration::from_secs(3),
+    );
+    crate::cli_journal::finish(code);
+    flush();
+}
+
 /// `process::exit` for the `serve` path: drains the stderr tee first.
 pub(crate) fn exit_after_tee(code: i32) -> ! {
     // A forced daemon exit (shutdown deadline, drain watchdog) runs no destructor either (issue 465).

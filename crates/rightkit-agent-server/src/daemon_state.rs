@@ -1909,6 +1909,7 @@ impl DaemonState {
             // in the canonical child transcript before execution can publish
             // later facts. Direct channel delivery alone made live child chat
             // empty until an assistant response completed.
+            let accepting = live.accept_prompt();
             lock_recover(&live.transcript, "session.transcript").push(
                 rightkit_agent_engine_protocol::TranscriptMessage::User {
                     id: format!("user-{}", now_millis()),
@@ -1974,6 +1975,7 @@ impl DaemonState {
             } else {
                 false
             };
+            drop(accepting);
             if !sent {
                 if let Some(path) = cleanup_worktree.as_deref() {
                     cleanup_subagent_worktree(&parent_workspace, path).await;

@@ -193,6 +193,8 @@ impl DaemonSessionClient {
                 "text": point.text,
                 "nthFromEnd": point.nth_from_end,
                 "createdAt": point.created_at,
+                "messageId": point.message_id,
+                "historyRevision": point.history_revision,
             },
             "mode": mode,
         });
@@ -1283,6 +1285,14 @@ pub(crate) fn parse_rewind_points(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
+                message_id: row
+                    .get("messageId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                history_revision: row
+                    .get("historyRevision")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
             })
         })
         .collect())

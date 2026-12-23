@@ -171,8 +171,8 @@ pub(crate) async fn start_driver(
     );
     let process_instance_secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let process_instance_hash = token_hash(&process_instance_secret);
     if !storage

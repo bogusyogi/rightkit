@@ -54,6 +54,7 @@ async fn run_recipe_handler(
         "recipe",
         &rendered.rendered_prompt,
     );
+    let _accepting = live.accept_prompt();
     live.transcript
         .lock()
         .unwrap()

@@ -24,12 +24,7 @@ pub(crate) const TARGET_NOFILE_SOFT: u64 = 8_192;
 /// Exit the process after the call's one journal line is written (headless
 /// R19). Every exit of a CLI call goes through here.
 fn cli_exit(code: i32) -> ! {
-    // `std::process::exit` runs no destructor, so a browser this process launched would outlive it (issue 465).
-    rightkit_agent_coding_tools::browser::close_owned_browsers_at_exit(
-        std::time::Duration::from_secs(3),
-    );
-    crate::cli_journal::finish(code);
-    crate::cli_log::flush();
+    crate::cli_log::clean_up_before_exit(code);
     std::process::exit(code)
 }
 
@@ -1874,9 +1869,9 @@ fn split_rpc_timeout(run_args: Vec<String>) -> Result<(Vec<String>, Option<u64>)
             break;
         }
         if arg == FLAG {
-            let value = args
-                .next()
-                .ok_or_else(|| format!("a value is required for '{FLAG} <APPROVAL_TIMEOUT_SECS>'"))?;
+            let value = args.next().ok_or_else(|| {
+                format!("a value is required for '{FLAG} <APPROVAL_TIMEOUT_SECS>'")
+            })?;
             timeout = Some(parse(&value)?);
         } else if let Some(value) = arg.strip_prefix("--approval-timeout-secs=") {
             timeout = Some(parse(value)?);

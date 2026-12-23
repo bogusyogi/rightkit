@@ -48,35 +48,43 @@ pub(crate) enum Step {
 /// walk never materializes a `Vec<PathBuf>`. Returning `Step::Cancel`
 /// stops the walk immediately (used when the cancellation flag is
 /// observed mid-iteration); `Step::Stop` ends the walk without flipping
-/// the cancellation flag.
+/// the cancellation flag. Returns `true` when a folder or an entry could not be
+/// read, so files may be missing from the walk; a folder that is gone is not one.
 pub(crate) fn walk_streaming(
     root: &Path,
     cancel: &Arc<AtomicBool>,
     scanned: &mut u64,
     visit: &mut dyn FnMut(&Path, &mut u64) -> Step,
-) {
+) -> bool {
+    let mut unread = false;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         if cancel.load(Ordering::Acquire) {
-            return;
+            return unread;
         }
         if *scanned >= SEARCH_BUDGET_BYTES {
-            return;
+            return unread;
         }
         let read = match std::fs::read_dir(&dir) {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(error) => {
+                unread |= error.kind() != std::io::ErrorKind::NotFound;
+                continue;
+            }
         };
         let mut children: Vec<PathBuf> = Vec::new();
-        for entry in read.flatten() {
-            children.push(entry.path());
+        for entry in read {
+            match entry {
+                Ok(entry) => children.push(entry.path()),
+                Err(_) => unread = true,
+            }
         }
         // Sort for deterministic ordering and to keep the same workspace
         // yielding the same hits across runs (helps UX, not correctness).
         children.sort();
         for path in children {
             if cancel.load(Ordering::Acquire) {
-                return;
+                return unread;
             }
             let name = path
                 .file_name()
@@ -88,18 +96,39 @@ pub(crate) fn walk_streaming(
             if name.starts_with('.') && path.is_dir() {
                 continue;
             }
-            if path.is_dir() {
+            // A folder that can be listed but not entered fails here, per entry.
+            let Some(kind) = read_or_note(std::fs::metadata(&path), &mut unread) else {
+                continue;
+            };
+            if kind.is_dir() {
                 stack.push(path);
-            } else if path.is_file() {
+            } else if kind.is_file() {
                 *scanned = scanned.saturating_add(1);
                 match visit(&path, scanned) {
                     Step::Continue => {}
-                    Step::Stop => return,
-                    Step::Cancel => return,
+                    Step::Stop => return unread,
+                    Step::Cancel => return unread,
                 }
             }
         }
     }
+    unread
+}
+
+/// The value of a read, or `None` with `unread` set when it failed on something
+/// that exists.
+fn read_or_note<T>(result: std::io::Result<T>, unread: &mut bool) -> Option<T> {
+    result
+        .map_err(|error| *unread |= error.kind() != std::io::ErrorKind::NotFound)
+        .ok()
+}
+
+/// The match at byte `col` (`len` bytes long) with 20 bytes either side, widened
+/// to whole characters.
+fn snippet_around(line: &str, col: usize, len: usize) -> &str {
+    let start = line.floor_char_boundary(col.saturating_sub(20));
+    let end = line.ceil_char_boundary((col + len + 20).min(line.len()));
+    &line[start..end]
 }
 
 fn unique_request_id() -> String {
@@ -162,8 +191,9 @@ pub(crate) async fn post_workspace_search_handler(
     let mut scanned: u64 = 0;
     let mut truncated = false;
     let mut cancelled = false;
+    let mut unread_file = false;
 
-    walk_streaming(
+    let unread = walk_streaming(
         &trust_root,
         &cancel,
         &mut scanned,
@@ -183,12 +213,8 @@ pub(crate) async fn post_workspace_search_handler(
             if is_secret_leaf(&name) {
                 return Step::Continue;
             }
-            if !path.exists() {
+            let Some(metadata) = read_or_note(path.metadata(), &mut unread_file) else {
                 return Step::Continue;
-            }
-            let metadata = match path.metadata() {
-                Ok(m) => m,
-                Err(_) => return Step::Continue,
             };
             if metadata.is_dir() {
                 return Step::Continue;
@@ -219,9 +245,8 @@ pub(crate) async fn post_workspace_search_handler(
                 }
                 return Step::Continue;
             }
-            let bytes = match std::fs::read(path) {
-                Ok(b) => b,
-                Err(_) => return Step::Continue,
+            let Some(bytes) = read_or_note(std::fs::read(path), &mut unread_file) else {
+                return Step::Continue;
             };
             if looks_binary(&bytes) && !include_binary {
                 return Step::Continue;
@@ -235,9 +260,7 @@ pub(crate) async fn post_workspace_search_handler(
                 }
                 let lower = line.to_ascii_lowercase();
                 if let Some(col) = lower.find(&query_lower) {
-                    let snippet_start = col.saturating_sub(20);
-                    let snippet_end = (col + query_lower.len() + 20).min(line.len());
-                    let snippet = line[snippet_start..snippet_end].to_string();
+                    let snippet = snippet_around(line, col, query_lower.len()).to_string();
                     hits.push(WorkspaceSearchHit {
                         path: rel.clone(),
                         name: name.clone(),
@@ -274,6 +297,68 @@ pub(crate) async fn post_workspace_search_handler(
         hits,
         cancelled: was_cancelled_during,
         scanned_bytes: scanned,
-        truncated,
+        truncated: truncated || unread || unread_file,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_snippet_never_cuts_a_character() {
+        // 20 bytes before and after the match both fall inside a two-byte character.
+        let line = format!("{}xneedlex{}", "é".repeat(15), "é".repeat(15));
+        let col = line.find("needle").unwrap();
+        let wide = "é".repeat(10);
+        assert_eq!(
+            snippet_around(&line, col, 6),
+            format!("{wide}xneedlex{wide}")
+        );
+        let ascii = format!("{}needle{}", "a".repeat(30), "b".repeat(30));
+        assert_eq!(
+            snippet_around(&ascii, 30, 6),
+            format!("{}needle{}", "a".repeat(20), "b".repeat(20))
+        );
+    }
+
+    #[test]
+    fn a_failed_read_is_noted_unless_the_file_is_gone() {
+        use std::io::{Error, ErrorKind};
+        let mut unread = false;
+        let gone: std::io::Result<()> = Err(Error::from(ErrorKind::NotFound));
+        assert!(read_or_note(gone, &mut unread).is_none() && !unread);
+        let denied: std::io::Result<()> = Err(Error::from(ErrorKind::PermissionDenied));
+        assert!(read_or_note(denied, &mut unread).is_none() && unread);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_entered_marks_the_walk_incomplete() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::TempDir::new().unwrap();
+        let locked = temp.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("file.txt"), "x").unwrap();
+        // Listable, not enterable.
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // Permissions do not bind a superuser.
+        let binds = std::fs::metadata(locked.join("file.txt")).is_err();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let unread = walk_streaming(temp.path(), &cancel, &mut 0, &mut |_, _| Step::Continue);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(unread, binds);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_marks_the_walk_incomplete() {
+        let temp = tempfile::TempDir::new().unwrap();
+        // Listing a plain file fails with an error other than "not found".
+        let file = temp.path().join("not-a-folder");
+        std::fs::write(&file, "x").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let walk = |root: &Path| walk_streaming(root, &cancel, &mut 0, &mut |_, _| Step::Continue);
+        assert!(walk(&file));
+        assert!(!walk(&temp.path().join("gone")));
+    }
 }
