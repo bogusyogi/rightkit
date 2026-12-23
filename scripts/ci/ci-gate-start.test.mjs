@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, requiredShardCommands, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
 import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
+import { cacheArchives, PASS_RECORDS } from "./ci-scans-contract.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { GATE_ON_RUNNER_STEP_NAME } from "../../packages/ci/manifest.mjs";
 import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
@@ -372,11 +373,28 @@ test("ci.yml: every gate job restores the gate's build store first and saves it,
     assert.equal(save.if, "${{ !cancelled() && env.RK_GATE != '' }}", `${job}: a failed or timed-out job keeps what it compiled, once the gate exists`);
     assert.equal(save.with.key, restore.with.key, `${job}: one key`);
     assert.equal(save.with.path, restore.with.path, `${job}: one path set`);
-    for (const dir of ["gate-bin", "gate-home", "gate-cache"]) assert.ok(restore.with.path.includes(`\${{ runner.temp }}/${dir}\n`), `${job}: caches ${dir}`);
+    for (const dir of ["gate-bin", "gate-home", "gate-cache"]) assert.ok(cacheArchives(restore.with.path, `\${{ runner.temp }}/${dir}/builds/a.rlib`), `${job}: caches ${dir}`);
     // A restored pass record would let an unchanged step count as passed without running (Oracle review, 18 December 2026).
-    assert.ok(restore.with.path.split("\n").map((line) => line.trim()).includes("!${{ runner.temp }}/gate-home/cache"), `${job}: never restores the gate's pass records`);
+    for (const step of [restore, save]) {
+      const archives = (file) => cacheArchives(step.with.path, file);
+      assert.equal(archives(`${PASS_RECORDS}/ab/record.json`), false, `${job}: ${step.name} leaves the gate's pass records out`);
+      for (const dir of ["logs", "jobs", "runs"]) assert.equal(archives(`\${{ runner.temp }}/gate-home/${dir}/x`), false, `${job}: ${step.name} leaves gate-home/${dir} out`);
+      for (const store of ["${{ runner.temp }}/gate-cache", "~/.cache/RustRight", "D:/RustRightGate/cache"]) {
+        assert.equal(archives(`${store}/a.lock`), false, `${job}: ${step.name} leaves the locks of ${store} out`);
+        assert.equal(archives(`${store}/active-users/1`), false, `${job}: ${step.name} leaves the users of ${store} out`);
+      }
+    }
     assert.ok(restore.with.key.endsWith("-${{ github.sha }}-${{ github.run_attempt }}") && restore.with.key.includes("${{ matrix.cacheKey }}"), `${job}: a key per run attempt under the job's cache key, so a retry can save again`);
   }
+});
+
+test("a cache path list: a folder listed itself is archived whole, whatever is left out below it; its entries are not", () => {
+  assert.equal(cacheArchives("a/home\n!a/home/cache", "a/home/cache/x"), true);
+  assert.equal(cacheArchives("a/home/*\n!a/home/cache", "a/home/cache/x"), false);
+  assert.equal(cacheArchives("a/home/*\n!a/home/cache", "a/home/builds/x"), true);
+  assert.equal(cacheArchives("a/home/*\n!a/home/cache\na/home/cache/", "a/home/cache/x"), true, "the last matching line decides");
+  assert.equal(cacheArchives("a\n!a/home", "a/home/cache/x"), true, "a parent takes everything in");
+  assert.equal(cacheArchives("a/**\n!a/home/cache", "a/home/cache/x"), true, "`**` takes the folder's own parents and children in");
 });
 
 /** A job's limit on a gate start: a number, or the first arm of `gate_start == 'true' && N || M`. */
