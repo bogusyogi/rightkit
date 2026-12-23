@@ -627,3 +627,36 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
 fn alive(engine: &AdoptedIdentity) -> bool {
     engine.is_running().unwrap_or(false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_record_speaks_only_while_fresh_and_in_range() {
+        let fresh = Duration::from_secs(30);
+        let record = json!({ "pid": 7, "updated_ms": 100_000 });
+        assert_eq!(fresh_pid(&record, 2.0, 130_000, fresh), Some(7));
+        assert_eq!(fresh_pid(&record, 2.0, 130_001, fresh), None);
+        let low = json!({ "pid": 1, "updated_ms": 100_000 });
+        assert_eq!(fresh_pid(&low, 1.0, 100_000, fresh), Some(1));
+        assert_eq!(fresh_pid(&low, 2.0, 100_000, fresh), None);
+    }
+
+    #[test]
+    fn a_latch_pauses_only_its_own_supervisor() {
+        let latch = json!({
+            "version": crash_latch::FILE_VERSION, "pid": 9, "latchedUntilMs": 12_500,
+        });
+        assert_eq!(latch_pause(&latch, 9, 10_000), Some(3));
+        assert_eq!(latch_pause(&latch, 8, 10_000), None);
+        assert_eq!(latch_pause(&latch, 9, 12_500), None);
+    }
+
+    #[test]
+    fn an_oversize_record_is_refused() {
+        assert!(parse(b"{}", 2).is_some());
+        assert!(parse(b"{ }", 2).is_none());
+    }
+}

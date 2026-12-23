@@ -986,3 +986,20 @@ fn raise(pid: u32) -> bool {
     enumerated.unwrap_or_default();
     state.found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_reads_as_running_exited_or_unknown() {
+        assert_eq!(classify(Ok(None)), Look::Running);
+        assert_eq!(
+            classify(Err(std::io::Error::other("gone"))),
+            Look::Unknown("gone".into())
+        );
+        let status =
+            <std::process::ExitStatus as std::os::windows::process::ExitStatusExt>::from_raw(76);
+        assert_eq!(classify(Ok(Some(status))), Look::Exited(Some(76)));
+    }
+}

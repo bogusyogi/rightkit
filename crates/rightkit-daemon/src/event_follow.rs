@@ -63,3 +63,38 @@ impl EventFollow {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_that_keeps_failing_is_still_passed() {
+        let mut follow = EventFollow::default();
+        let mut tries = 0;
+        let retry = Retry {
+            tries: 3,
+            pause: Duration::ZERO,
+        };
+        follow.deliver(
+            &json!({"next": 7}),
+            retry,
+            |_, _| {
+                tries += 1;
+                Err(())
+            },
+            |()| {},
+        );
+        assert_eq!(tries, 3);
+        assert_eq!(follow.params(&["a"]), json!({"topics": ["a"], "after": 7}));
+    }
+
+    #[test]
+    fn only_the_latest_ids_are_remembered() {
+        let mut follow = EventFollow::default();
+        follow.mark_seen("a", 1);
+        follow.mark_seen("b", 1);
+        assert!(!follow.has_seen("a"));
+        assert!(follow.has_seen("b"));
+    }
+}

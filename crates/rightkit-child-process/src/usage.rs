@@ -1103,4 +1103,275 @@ mod tests {
         );
         assert_eq!(c.rates_since(&b, Duration::ZERO).cpu_percent, 0.0);
     }
+
+    /// Sampling exists where an implementation does: macOS, Linux, Android and Windows.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        windows
+    ))]
+    #[test]
+    fn sample_reports_resident_memory_and_cpu() {
+        let first = process_usage().unwrap();
+        assert!(first.resident_bytes > 0);
+        assert!(first.footprint_bytes > 0);
+        let mut sink = 0u64;
+        for i in 0..20_000_000u64 {
+            sink = sink.wrapping_add(i * 31);
+        }
+        std::hint::black_box(sink);
+        let second = process_usage().unwrap();
+        assert!(second.cpu_seconds >= first.cpu_seconds);
+        let rates = second.rates_since(&first, Duration::from_secs(1));
+        assert!(rates.cpu_percent >= 0.0);
+    }
+
+    /// Windows reports wake-ups as summed thread context switches: present, and not decreasing
+    /// while the threads that did the waking are still alive.
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn windows_wakeups_count_thread_context_switches() {
+        use std::sync::{mpsc, Arc, Mutex};
+        let (tx, rx) = mpsc::channel::<()>();
+        let rx = Arc::new(Mutex::new(rx));
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let workers: Vec<_> = (0..3)
+            .map(|_| {
+                let rx = rx.clone();
+                let done = done_tx.clone();
+                std::thread::spawn(move || {
+                    // Each message wakes one worker.
+                    while rx.lock().map(|r| r.recv().is_ok()).unwrap_or(false) {
+                        let _ = done.send(());
+                    }
+                })
+            })
+            .collect();
+        // Other tests in this process may end threads between samples (their counts leave the
+        // sum), so allow a few attempts for a non-decreasing pair.
+        let mut ok = false;
+        for _ in 0..5 {
+            let first = process_usage()
+                .unwrap()
+                .wakeups_total
+                .expect("windows reports wake-ups");
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(10));
+                tx.send(()).unwrap();
+                done_rx.recv().unwrap();
+            }
+            let second = process_usage()
+                .unwrap()
+                .wakeups_total
+                .expect("windows reports wake-ups");
+            if second >= first {
+                ok = true;
+                break;
+            }
+        }
+        drop(tx);
+        for worker in workers {
+            let _ = worker.join();
+        }
+        assert!(ok, "wake-up total decreased on every attempt");
+    }
+
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        windows
+    ))]
+    #[test]
+    fn thread_snapshot_lists_unique_live_threads() {
+        let snapshot = process_usage_with_threads().unwrap();
+        assert!(!snapshot.threads.is_empty());
+        let mut ids: Vec<u64> = snapshot.threads.iter().map(|t| t.thread_id).collect();
+        let listed = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), listed, "a thread was listed twice");
+    }
+
+    /// On Windows the total and the per-thread counters come from one table: they agree exactly,
+    /// and a named thread shows up with its name, start address and the wake-ups it was given.
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn windows_threads_sum_to_the_total_and_attribute_wakeups_to_the_woken_thread() {
+        use std::sync::mpsc;
+        let (id_tx, id_rx) = mpsc::channel::<u32>();
+        let (wake_tx, wake_rx) = mpsc::channel::<()>();
+        let (ack_tx, ack_rx) = mpsc::channel::<()>();
+        let probe = std::thread::Builder::new()
+            .name("rk-usage-probe".to_string())
+            .spawn(move || {
+                // SAFETY: no arguments; returns the calling thread's id.
+                id_tx
+                    .send(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() })
+                    .unwrap();
+                while wake_rx.recv().is_ok() {
+                    let _ = ack_tx.send(());
+                }
+            })
+            .unwrap();
+        let id = u64::from(id_rx.recv().unwrap());
+        let first = process_usage_with_threads().unwrap();
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(10));
+            wake_tx.send(()).unwrap();
+            ack_rx.recv().unwrap();
+        }
+        let second = process_usage_with_threads().unwrap();
+        drop(wake_tx);
+        probe.join().unwrap();
+        for snapshot in [&first, &second] {
+            assert!(snapshot.usage.wakeups_total.is_some());
+            assert_eq!(snapshot.usage.wakeups_total, snapshot.thread_wakeups_sum());
+        }
+        let probe_now = second
+            .threads
+            .iter()
+            .find(|t| t.thread_id == id)
+            .expect("the probe thread is listed");
+        assert_eq!(probe_now.name.as_deref(), Some("rk-usage-probe"));
+        assert!(probe_now.start_address.is_some());
+        assert!(probe_now.started.is_some());
+        let deltas = thread_deltas(&first.threads, &second.threads);
+        let delta = deltas
+            .threads
+            .iter()
+            .find(|d| d.thread_id == id)
+            .expect("the probe thread has a delta");
+        assert!(!delta.started_in_window);
+        assert!(delta.wakeups.unwrap() >= 1, "{delta:?}");
+    }
+
+    /// The idle observation's process delta is what the per-thread deltas add up to.
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn windows_idle_thread_deltas_reconcile_with_the_process_delta() {
+        let observed = observe_idle_with_threads(Duration::from_millis(50)).unwrap();
+        assert!(observed.observation.elapsed >= Duration::from_millis(50));
+        let start = observed.observation.start.wakeups_total.unwrap() as i128;
+        let end = observed.observation.end.wakeups_total.unwrap() as i128;
+        let listed = observed.threads.total_wakeups().unwrap() as i128;
+        let exited = observed.threads.exited_wakeups_at_start().unwrap() as i128;
+        assert_eq!(listed - exited, end - start);
+    }
+
+    /// A thread's identity is its id and creation time together, so these tests build samples
+    /// that differ only in what they must.
+    fn thread(id: u64, started: u64, wakeups: Option<u64>) -> ThreadSample {
+        ThreadSample {
+            thread_id: id,
+            started: Some(started),
+            wakeups,
+            cpu_seconds: wakeups.map(|w| w as f64 / 1000.0),
+            name: None,
+            start_address: None,
+        }
+    }
+
+    #[test]
+    fn deltas_match_by_identity_sort_by_wakeups_and_list_exited_threads() {
+        let start = [
+            thread(1, 100, Some(10)),
+            thread(2, 200, Some(50)),
+            thread(3, 300, Some(7)),
+        ];
+        let end = [
+            thread(1, 100, Some(14)),
+            thread(2, 200, Some(51)),
+            thread(4, 400, Some(30)),
+        ];
+        let deltas = thread_deltas(&start, &end);
+        let listed: Vec<(u64, Option<u64>, bool)> = deltas
+            .threads
+            .iter()
+            .map(|d| (d.thread_id, d.wakeups, d.started_in_window))
+            .collect();
+        // Thread 4 began inside the window: its whole count is the window's.
+        assert_eq!(
+            listed,
+            vec![
+                (4, Some(30), true),
+                (1, Some(4), false),
+                (2, Some(1), false),
+            ]
+        );
+        assert_eq!(deltas.exited.len(), 1);
+        assert_eq!(deltas.exited[0].thread_id, 3);
+        assert_eq!(deltas.total_wakeups(), Some(35));
+        assert_eq!(deltas.exited_wakeups_at_start(), Some(7));
+        // Listed minus exited-at-start is the whole-process delta between the same snapshots.
+        assert_eq!(
+            deltas.total_wakeups().unwrap() - deltas.exited_wakeups_at_start().unwrap(),
+            sum_wakeups(&end).unwrap() - sum_wakeups(&start).unwrap()
+        );
+        let cpu = deltas.threads.iter().find(|d| d.thread_id == 1).unwrap();
+        assert!((cpu.cpu_seconds.unwrap() - 0.004).abs() < 1e-9);
+        assert_eq!(deltas.top(2).len(), 2);
+        assert_eq!(deltas.top(99).len(), 3);
+        assert_eq!(deltas.top(0).len(), 0);
+    }
+
+    #[test]
+    fn a_reused_thread_id_with_a_new_creation_time_is_a_new_thread() {
+        let start = [thread(9, 100, Some(500))];
+        let end = [thread(9, 999, Some(3))];
+        let deltas = thread_deltas(&start, &end);
+        assert_eq!(deltas.threads.len(), 1);
+        assert_eq!(deltas.threads[0].wakeups, Some(3));
+        assert!(deltas.threads[0].started_in_window);
+        assert_eq!(deltas.exited.len(), 1);
+        assert_eq!(deltas.exited_wakeups_at_start(), Some(500));
+    }
+
+    #[test]
+    fn a_counter_that_went_backwards_counts_as_zero_not_a_wrapped_value() {
+        let deltas = thread_deltas(&[thread(1, 1, Some(10))], &[thread(1, 1, Some(4))]);
+        assert_eq!(deltas.threads[0].wakeups, Some(0));
+        assert_eq!(deltas.total_wakeups(), Some(0));
+    }
+
+    #[test]
+    fn unknown_counters_stay_unknown_and_sort_last() {
+        let start = [thread(1, 1, None), thread(2, 2, Some(1))];
+        let end = [thread(1, 1, None), thread(2, 2, Some(5))];
+        let deltas = thread_deltas(&start, &end);
+        assert_eq!(deltas.threads[0].thread_id, 2);
+        assert_eq!(deltas.threads[0].wakeups, Some(4));
+        assert_eq!(deltas.threads[1].wakeups, None);
+        assert_eq!(deltas.threads[1].cpu_seconds, None);
+        assert_eq!(deltas.total_wakeups(), None);
+        let none = ThreadDeltas {
+            threads: Vec::new(),
+            exited: Vec::new(),
+        };
+        assert_eq!(none.total_wakeups(), Some(0));
+        assert_eq!(
+            sum_wakeups(&[thread(1, 1, Some(2)), thread(2, 2, None)]),
+            None
+        );
+        assert_eq!(
+            sum_wakeups(&[thread(1, 1, Some(2)), thread(2, 2, Some(3))]),
+            Some(5)
+        );
+        assert_eq!(
+            sum_wakeups(&[thread(1, 1, Some(u64::MAX)), thread(2, 2, Some(1))]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_name_or_address_read_only_at_one_end_is_kept() {
+        let mut first = thread(1, 1, Some(1));
+        first.name = Some("worker".to_string());
+        let mut last = thread(1, 1, Some(2));
+        last.start_address = Some(0x1000);
+        let deltas = thread_deltas(&[first], &[last]);
+        assert_eq!(deltas.threads[0].name.as_deref(), Some("worker"));
+        assert_eq!(deltas.threads[0].start_address, Some(0x1000));
+    }
 }
