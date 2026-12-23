@@ -346,6 +346,7 @@
         "./engine-sandbox.mjs",
         "./forbidden-literals.mjs",
         "./github-release.mjs",
+        "./installer-art.mjs",
         "./legal-contract.mjs",
         "./linux-setup.mjs",
         "./macos-file-evidence.mjs",
@@ -365,6 +366,7 @@
         "./signing-agent-client.mjs",
         "./stage-binary.mjs",
         "./stage-sidecar.mjs",
+        "./stage-xcframework.mjs",
         "./supply-chain-evidence.mjs",
         "./tauri-bundle-marker.mjs",
         "./web-csp.mjs",
@@ -2040,6 +2042,7 @@
       "surface": [
         ".",
         "./comments",
+        "./deadcode",
         "./docs",
         "./rules/rust.toml",
         "./waivers"

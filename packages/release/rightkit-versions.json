@@ -37,7 +37,7 @@
     "@rightkit/legal-ui": "0.4.2",
     "@rightkit/library-ui": "0.2.7",
     "@rightkit/license": "0.3.7",
-    "@rightkit/lint": "0.2.3",
+    "@rightkit/lint": "0.2.4",
     "@rightkit/logs": "0.1.10",
     "@rightkit/mail-ui": "0.4.6",
     "@rightkit/markdown-editor": "0.4.3",
@@ -280,7 +280,8 @@
       "0.1.0",
       "0.2.0",
       "0.2.1",
-      "0.2.2"
+      "0.2.2",
+      "0.2.3"
     ],
     "@rightkit/logs": [
       "0.1.4",
