@@ -34,6 +34,7 @@ pub mod protocol;
 pub mod reader;
 pub mod recorder;
 pub mod redact;
+pub mod region;
 pub mod rkv;
 pub mod screen;
 pub mod support;
