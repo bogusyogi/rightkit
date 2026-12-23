@@ -20,9 +20,14 @@ export interface DaemonRouteOperation {
 
 let declaredRoutes: ReadonlyArray<{ method: string; pattern: RegExp }> | null = null;
 
-export function setDeclaredDaemonRoutes(operations: readonly DaemonRouteOperation[] | null): void {
+/** `hostGatedRoutes` names, as "METHOD /path", table entries this host's engine does not serve. */
+export function setDeclaredDaemonRoutes(
+  operations: readonly DaemonRouteOperation[] | null,
+  hostGatedRoutes: readonly string[] = [],
+): void {
+  const gated = new Set(hostGatedRoutes);
   declaredRoutes = operations
-    ? operations.map((operation) => ({
+    ? operations.filter((operation) => !gated.has(`${operation.method.toUpperCase()} ${operation.path}`)).map((operation) => ({
         method: operation.method.toUpperCase(),
         pattern: new RegExp(
           `^${operation.path
