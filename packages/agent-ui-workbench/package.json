@@ -199,6 +199,10 @@
     "./components/runtime/contextStatus": {
       "types": "./dist/components/runtime/contextStatus.d.ts",
       "import": "./dist/components/runtime/contextStatus.js"
+    },
+    "./components/workbench/structuredAnswers": {
+      "types": "./dist/components/workbench/structuredAnswers.d.ts",
+      "import": "./dist/components/workbench/structuredAnswers.js"
     }
   },
   "files": [

@@ -9,6 +9,7 @@
 - Add `components/workbench/stepBuckets`: group a turn's tool calls by kind with failures, edited files and duration.
 - Add `useDriverLifecycle`, the polling and state behind the driver lifecycle strip.
 - Add `components/runtime/contextStatus`: the context status reply normaliser and `useContextStatus`.
+- Add `components/workbench/structuredAnswers`: selection state and index-keyed answers for structured questions.
 - The runtime pane types and tab labels are exported as subpaths.
 
 ## 0.1.1
