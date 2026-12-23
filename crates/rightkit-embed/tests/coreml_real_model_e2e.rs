@@ -76,7 +76,10 @@ fn coreml_is_admitted_and_matches_cpu_only_on_every_function_length() {
     );
     assert!(auto.fallback_reason().is_none());
     let parity = auto.accelerator_parity().expect("parity recorded");
-    assert!(parity.lowest_cosine >= ACCELERATOR_PARITY_MIN_COSINE, "{parity:?}");
+    assert!(
+        parity.lowest_cosine >= ACCELERATOR_PARITY_MIN_COSINE,
+        "{parity:?}"
+    );
 
     let cpu = Embedder::load(config(&dir, ExecutionProvider::Cpu)).expect("load cpuOnly");
     assert_eq!(cpu.provider_used(), "cpu");

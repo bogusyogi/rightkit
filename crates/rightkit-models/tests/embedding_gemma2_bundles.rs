@@ -6,9 +6,10 @@
 use rightkit_models::suite::catalog::{
     add_ons, all_models, base_catalog, embedding_gemma2_platform_specs, SpecFile,
     EMBEDDINGGEMMA2_COREML_COMMIT, EMBEDDINGGEMMA2_COREML_FILES, EMBEDDINGGEMMA2_COREML_ID,
-    EMBEDDINGGEMMA2_COREML_REMOTE_FILES, EMBEDDINGGEMMA2_COREML_SIZE, EMBEDDINGGEMMA2_E40_DML_FILES,
-    EMBEDDINGGEMMA2_E40_DML_ID, EMBEDDINGGEMMA2_E40_DML_REMOTE_FILES,
-    EMBEDDINGGEMMA2_E40_DML_REVISION, EMBEDDINGGEMMA2_E40_DML_SIZE, MODEL_DOWNLOAD_BASE,
+    EMBEDDINGGEMMA2_COREML_REMOTE_FILES, EMBEDDINGGEMMA2_COREML_SIZE,
+    EMBEDDINGGEMMA2_E40_DML_FILES, EMBEDDINGGEMMA2_E40_DML_ID,
+    EMBEDDINGGEMMA2_E40_DML_REMOTE_FILES, EMBEDDINGGEMMA2_E40_DML_REVISION,
+    EMBEDDINGGEMMA2_E40_DML_SIZE, MODEL_DOWNLOAD_BASE,
 };
 
 /// (path, bytes, sha256) of the Core ML text bundle at commit 3f978ddf.
@@ -144,7 +145,10 @@ fn e40_pins_are_the_readme_table_plus_tokenizer() {
 
 #[test]
 fn e40_urls_follow_the_parakeet_worker_layout_and_match_the_pins() {
-    assert_eq!(EMBEDDINGGEMMA2_E40_DML_REMOTE_FILES.len(), E40_EXPECTED.len());
+    assert_eq!(
+        EMBEDDINGGEMMA2_E40_DML_REMOTE_FILES.len(),
+        E40_EXPECTED.len()
+    );
     for (file, (path, bytes, sha)) in EMBEDDINGGEMMA2_E40_DML_REMOTE_FILES
         .iter()
         .zip(E40_EXPECTED.iter())
