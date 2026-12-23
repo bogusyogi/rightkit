@@ -24,3 +24,17 @@ fn a_store_opens_behind_a_linked_parent_but_never_through_its_own_link() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn a_link_in_place_of_the_store_file_is_refused_and_its_target_stays_untouched() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let root = folder.path().canonicalize().expect("real folder");
+    let store = root.join("runc");
+    std::fs::create_dir(&store).expect("store folder");
+    let target = root.join("elsewhere.sqlite");
+    symlink(&target, store.join("push-artifacts.sqlite")).expect("link the file");
+
+    let refused = RecoveryStore::at(&store).identity();
+    assert!(matches!(refused, Err(RecoveryError::Denied)), "{refused:?}");
+    assert!(!target.exists(), "the store was created through the link");
+}
