@@ -5,7 +5,8 @@
 //   1. the hygiene job installs the pinned cargo-deny, cargo-audit, checksum-verified actionlint and checksum- and
 //      version-verified ShellCheck (the version class A accepts: PINNED_SCAN_TOOLS) before it scans;
 //   2. no hosted job runs Class A (orthic G17): Class A runs in the gate's own local run before dispatch, so no job of the
-//      workflow runs the gate's check door, builds the RustRight gate, or restores or saves a gate home's Class A cache;
+//      workflow runs the gate's check door. Only the shard and closure jobs build the pinned RustRight gate and keep its
+//      home, for their crates;
 //   3. every job that runs class B (shards, closures) needs hygiene and receives its result as RK_SCANS_JOB_RESULT, so a job
 //      that did not run the scans can only proceed on the hygiene job's success.
 import fs from "node:fs";
@@ -19,7 +20,7 @@ export const ACTIONLINT_ENV = { ACTIONLINT_VERSION: "1.7.12", ACTIONLINT_SHA256:
 export const SHELLCHECK_ENV = { SHELLCHECK_VERSION: "0.11.0", SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198" };
 const isClassAStep = (s) => /rightkit-gate/.test(s.run ?? "") && /--to(?:\s+|=)(?:check|preflight|ci-only|ci)\b/.test(s.run ?? "");
 const gateHomeText = (s) => `${s.run ?? ""}\n${JSON.stringify(s.with ?? {})}`;
-const isGateHomeStep = (s) => /rk-gate-class-a-|gate-home\/|\bGATE_HOME\b|\.rustright-gate|gate-bin\/gate/.test(gateHomeText(s));
+const isGateHomeStep = (s) => /rk-gate-class-a-|gate-home\b|\bGATE_HOME\b|\.rustright-gate|gate-bin\b/.test(gateHomeText(s));
 export const SCANS_RESULT_ENV = "${{ needs.hygiene.result }}";
 export const CLASS_B_JOBS = ["shards-windows", "shards-macos", "closure-windows", "closure-macos"];
 
@@ -45,7 +46,7 @@ export function assertCiScansDoc(doc, name = "ci.yml") {
 
   for (const [jobName, job] of Object.entries(jobs)) {
     check(!stepsOf(job).some(isClassAStep), `${jobName} must not run the gate's check door (--to check): Class A runs in the gate's local run before dispatch (G17)`);
-    check(!stepsOf(job).some(isGateHomeStep), `${jobName} must not build the RustRight gate or restore or save a gate home's Class A cache (G17)`);
+    check(CLASS_B_JOBS.includes(jobName) || !stepsOf(job).some(isGateHomeStep), `${jobName} must not build the RustRight gate or keep a gate home: only the shard and closure jobs do`);
   }
   check(!steps.some((s) => /gate\.mjs/.test(s.run ?? "") && /--steps\s+[^\s]*scans/.test(s.run ?? "")), "hygiene must not run the old scan runner (gate.mjs --steps scans)");
   check(same(needsOf(hygiene), ["plan"]) && hygiene?.if === undefined, "hygiene must need plan only and run unconditionally");
@@ -93,6 +94,7 @@ export const MUTATIONS = [
     [`${name} runs even when hygiene failed`, edit((j) => { j[name].if = `\${{ always() && ${String(j[name].if).replace(/^\$\{\{\s*|\s*\}\}$/g, "")} }}`; })],
     [`${name} stops receiving the hygiene result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); delete g.env.RK_SCANS_JOB_RESULT; })],
     [`${name} receives another result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); g.env.RK_SCANS_JOB_RESULT = "success"; })],
+    [`${name} runs Class A through the gate`, edit((j) => { j[name].steps.push(structuredClone(classAStep)); })],
   ]),
   ["a new job runs class B without hygiene", edit((j) => { j.extra = { needs: ["plan"], "runs-on": "ubuntu-24.04", steps: [{ run: 'node scripts/ci/gate.mjs --select "x" --steps test' }] }; })],
 ];
