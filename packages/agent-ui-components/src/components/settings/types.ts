@@ -13,6 +13,7 @@ import type { IconName } from "@rightkit/agent-ui-core/components/Icon";
 
 export type SettingsTab =
   | "appearance"
+  | "shortcuts"
   | "memory"
   | "models"
   | "providers"

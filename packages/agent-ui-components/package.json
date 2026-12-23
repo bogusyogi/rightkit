@@ -128,6 +128,10 @@
       "types": "./dist/hooks/useSkillsRuntime.d.ts",
       "import": "./dist/hooks/useSkillsRuntime.js"
     },
+    "./hooks/useShellUiState": {
+      "types": "./dist/hooks/useShellUiState.d.ts",
+      "import": "./dist/hooks/useShellUiState.js"
+    },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"

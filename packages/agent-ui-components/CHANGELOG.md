@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- New entry point `hooks/useShellUiState`; `SettingsTab` gains `shortcuts`.
 - New entry points `hooks/useOrchestrationSettings`, `hooks/usePluginsRuntime` and `hooks/useSkillsRuntime`. Settings save sends only changed model choices and reloads; skills gain `runSelectedSkillProposalBenchmark`; the plugin marketplace is skipped when the host declares no route for it.
 - New app-shell hooks under `hooks/app/`: `useSettingsSurfaceLoaders`, `useToolsetSettingsState`.
 - New entry points `state/mcpStore`, `state/permissionsStore` and `state/storeSelectors`. The MCP store takes CodeRight's approval and sign-in actions and reads server-mode status only when the host declares that route; the permissions store ignores a 404 from the rule list.
