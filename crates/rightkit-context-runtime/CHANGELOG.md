@@ -2,6 +2,9 @@
 
 ## 0.1.12
 
+- `sensor_compile_control`, `sensor_one_shot`, `sensor_supervisor` and `wake` are public.
+- Uses `rightkit-memory-store` 0.2.6. A host names itself once at startup with `memdb::install_store_host_name`.
+
 - **Breaking for installed data:** the data folder name is a build parameter, `RIGHTKIT_CONTEXT_PRODUCT_DIR` (`paths::PRODUCT_DIR_NAME`, default `rightkit-context`). A host that shipped before this release sets it to its own product name, or its databases are looked for in a new place.
 - `ledger::service` and `ledger::provider` are public. The resident owner is installed by `install_owner_attempt`, which a resident retries until it succeeds; `owner_status` reports the last failure, and `active_owner` answers `membrane_unavailable:retrying` until then.
 - `ledger::service::register_source` (waits out a busy writer for a bounded time), `open_cli_reader` and `LedgerDb::open_default_reader`.
