@@ -225,7 +225,7 @@ func listResult(kind string, cursor any) (map[string]any, map[string]any) {
 
 // serve runs a newline-delimited JSON-RPC MCP server on stdio.
 // Kinds: good, pure, legacy, silent-legacy, old-modern, list-error, empty, loop,
-// missing-fields, nonconforming, env, flood, exit.
+// missing-fields, nonconforming, env, flood, exit, hang.
 func serve(kind string) {
 	reader := bufio.NewReader(os.Stdin)
 	writer := bufio.NewWriter(os.Stdout)
@@ -237,6 +237,10 @@ func serve(kind string) {
 	}
 	legacy := kind == "legacy" || kind == "silent-legacy"
 	if kind == "exit" {
+		return
+	}
+	if kind == "hang" { // alive, reads everything, answers nothing, ends when its input closes
+		io.Copy(io.Discard, os.Stdin)
 		return
 	}
 	for {
