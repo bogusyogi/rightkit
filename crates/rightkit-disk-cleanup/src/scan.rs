@@ -2384,3 +2384,42 @@ pub fn scan_gaps(report: &ScanReport) -> ScanGaps {
     }
     gaps
 }
+
+#[cfg(all(test, unix))]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn swapped_directory_is_refused_before_listing() {
+        let base = fs::canonicalize(std::env::temp_dir()).expect("canonical temp dir");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = base.join(format!(
+            "rightkit-scan-identity-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+        let target = root.join("target");
+        fs::create_dir(&target).unwrap();
+
+        let provider = CachingStdProvider::new();
+        provider.begin_scan();
+        let inspected = provider.inspect(&target).expect("inspect");
+        assert_eq!(inspected.kind, EntryKind::Directory);
+
+        fs::rename(&target, root.join("moved")).unwrap();
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("impostor.txt"), b"y").unwrap();
+
+        let result = provider.children_bounded(&target, 10);
+        let _ = fs::remove_dir_all(&root);
+        let error = result.expect_err("swapped directory must not be listed");
+        assert!(
+            error.message.contains("identity changed"),
+            "{}",
+            error.message
+        );
+    }
+}
