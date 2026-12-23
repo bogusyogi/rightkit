@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-mail-agent-cli = { version = "=0.1.0" }
+rightkit-mail-agent-cli = { version = "=0.1.1" }
 rightkit-roots = { version = "0.3.0" }

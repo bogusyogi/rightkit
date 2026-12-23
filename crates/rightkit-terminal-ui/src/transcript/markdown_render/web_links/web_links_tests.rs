@@ -8,7 +8,6 @@ use crate::transcript::markdown_render::render_markdown_lines_with_width_cwd_and
 use crate::transcript::markdown_render::render_streaming_markdown_lines_with_width_and_cwd;
 use crate::transcript::style::accent_color;
 use ratatui::style::Style;
-use ratatui::style::Stylize;
 use std::collections::BTreeSet;
 
 #[test]
@@ -42,7 +41,7 @@ fn bare_urls_keep_their_targets_and_surrounding_prose() {
 #[test]
 fn bare_url_styling_preserves_tabs_and_unicode() {
     let line = super::style_bare_web_urls(
-        "界\t(https://example.com).",
+        "界\t(https://example.com).".into(),
         Style::new().fg(accent_color()).underlined(),
     );
     assert_eq!(line.line.to_string(), "界\t(https://example.com).");

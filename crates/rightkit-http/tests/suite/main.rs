@@ -27,7 +27,7 @@ mod credential_scope;
 mod e2e;
 mod idle_cancel;
 mod phases;
-mod proxy;
+mod proxy_modes;
 mod redirect_guard;
 mod request_policy;
 mod second_read;

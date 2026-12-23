@@ -308,7 +308,11 @@ mod tests {
             .iter()
             .map(|e| e.seq)
             .collect();
-        assert_eq!(live, vec![1, 2, 3], "the live row is kept for a newer build");
+        assert_eq!(
+            live,
+            vec![1, 2, 3],
+            "the live row is kept for a newer build"
+        );
         let (payload, reason): (String, String) = storage
             .conn
             .query_row(
@@ -366,7 +370,9 @@ mod tests {
             vec![1, 2, 3, 4, 5],
             "good rows survive and the glued entry keeps its seq"
         );
-        assert!(remaining[3].payload_json.contains("\"quarantinedPayload\":true"));
+        assert!(remaining[3]
+            .payload_json
+            .contains("\"quarantinedPayload\":true"));
         let raw: String = storage
             .conn
             .query_row(

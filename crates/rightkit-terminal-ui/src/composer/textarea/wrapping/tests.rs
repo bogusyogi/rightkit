@@ -1,8 +1,10 @@
 use super::super::TextArea;
 use super::visible_prefix;
 use super::wrapped_lines;
-use crate::composer::text_element::MAX_USER_INPUT_TEXT_CHARS;
 use ratatui::layout::Rect;
+
+/// A very long paste, in characters.
+const LONG_INPUT_CHARS: usize = 1 << 20;
 
 fn wrapped_rows(text: &str, width: u16) -> Vec<&str> {
     wrapped_lines(text, width)
@@ -27,7 +29,7 @@ fn vertical_navigation_preserves_destination_tab_columns() {
 #[test]
 fn visible_prefix_bounds_long_hanging_runs_without_splitting_graphemes() {
     let width = 80;
-    let count = MAX_USER_INPUT_TEXT_CHARS - 2;
+    let count = LONG_INPUT_CHARS - 2;
     let area = Rect::new(0, 0, width, /*height*/ 2);
     for separator in [" ", "\t", "\u{2003}", "\u{3000}"] {
         let text = format!("a{}x", separator.repeat(count));

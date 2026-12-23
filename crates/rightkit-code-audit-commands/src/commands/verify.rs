@@ -1682,9 +1682,7 @@ mod tests {
             put(&parent.0.join(state_file), &inherited);
             // The copied plan names the parent's epoch; its key lives in host
             // custody, so only the plan is carried into the child run.
-            for name in ["plan.json"] {
-                std::fs::copy(parent.0.join(name), child.0.join(name)).unwrap();
-            }
+            std::fs::copy(parent.0.join("plan.json"), child.0.join("plan.json")).unwrap();
             put(
                 &child
                     .0

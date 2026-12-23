@@ -367,48 +367,6 @@ mod tests {
             .expect("build manifest")
     }
 
-    /// Minimal adapter that returns a deterministic Success payload for
-    /// any kind. Used to exercise the trait surface.
-    struct StubOkAdapter;
-
-    impl ExecutorAdapter for StubOkAdapter {
-        fn name(&self) -> &'static str {
-            "stub_ok"
-        }
-        fn execute(
-            &self,
-            _spec: &DomainNodeSpec,
-            _manifest: &ContextManifest,
-        ) -> Result<NodeOutput, ExecutorError> {
-            Ok(NodeOutput::Success {
-                output_json: json!({"ok": true}),
-                artifacts: vec!["artifact-1".to_string()],
-                cost_usd_micros: 0,
-                tokens_used: 0,
-            })
-        }
-    }
-
-    /// Minimal adapter that returns a deterministic retryable failure.
-    struct StubRetryAdapter;
-
-    impl ExecutorAdapter for StubRetryAdapter {
-        fn name(&self) -> &'static str {
-            "stub_retry"
-        }
-        fn execute(
-            &self,
-            _spec: &DomainNodeSpec,
-            _manifest: &ContextManifest,
-        ) -> Result<NodeOutput, ExecutorError> {
-            Ok(NodeOutput::Failure {
-                class: FailureClass::TransientProvider,
-                message: "transient blip".to_string(),
-                retryable: true,
-            })
-        }
-    }
-
     /// Adapter that only supports `NodeKind::Transform`.
     struct TransformOnlyAdapter;
 
@@ -545,6 +503,17 @@ mod tests {
         assert!(json.contains("awaiting_event"), "got: {json}");
         let back: NodeOutput = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(p, back);
+    }
+
+    #[test]
+    fn only_a_failure_marked_retryable_is_retryable() {
+        let failure = |retryable| NodeOutput::Failure {
+            class: FailureClass::PolicyDenied,
+            message: "denied".into(),
+            retryable,
+        };
+        assert!(failure(true).is_retryable_failure());
+        assert!(!failure(false).is_retryable_failure());
     }
 
     #[test]

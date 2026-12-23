@@ -109,6 +109,12 @@ cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test 
 reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
 [[check]]
+id = "license-vector-contract"
+kind = "node"
+cmd = "node --test swift/contracts/contracts.test.mjs"
+reads = ["swift/contracts", "swift/RightKitSwift/Tests/RightKitLicenseTests/Contracts", "crates/rightkit-license/test-vectors", "packages/license/test-vectors"]
+
+[[check]]
 id = "ownership-approval-contracts"
 kind = "node"
 cmd = "node --test ownership-approval/adapters/package-manifest.test.mjs ownership-approval/adapters/runtime-environment.test.mjs ownership-approval/adapters/receipt.test.mjs ownership-approval/adapters/public-check-producer.test.mjs ownership-approval/adapters/windows-acl.test.mjs ownership-approval/install-trust.test.mjs ownership-approval/prepare-enrollment.test.mjs"
@@ -177,11 +183,11 @@ extra_build = [
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
 
-[workspace.rightkit-agent-policy]
-features = "legion"
-
 [workspace.rightkit-agent-engine-storage]
 features = "workflow"
+
+[workspace.rightkit-agent-policy]
+features = "legion"
 
 [workspace.rightkit-agents]
 features = "driver_host,session"
@@ -848,7 +854,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/legal-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["node --test test/*.test.mjs"]
+tests = ["node --test test/*.test.mjs", "pnpm exec vitest run"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },

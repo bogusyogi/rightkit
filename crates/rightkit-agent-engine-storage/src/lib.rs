@@ -1310,5 +1310,4 @@ mod tests {
         let got = s.get_artifact("a1").unwrap().unwrap();
         assert_eq!(got.trust_label, "rejected");
     }
-
 }

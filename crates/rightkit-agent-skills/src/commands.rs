@@ -775,7 +775,7 @@ pub static COMMAND_SPECS: &[CommandSpec] = &[
         summary_template: "Show the fork tree around this chat.",
         surfaces: INTERACTIVE_ONLY,
         usage_template: "/tree",
-        daemon_handler: None,
+        daemon_handler: Some(tui_surface_guidance_handler),
     },
     CommandSpec {
         name: "/fork",
@@ -1880,7 +1880,7 @@ fn repo_guidance_handler(_: &[String]) -> CommandResult {
     }
 }
 
-/// TUI-local surfaces (`/goal`, `/config`, `/theme`, `/vim`, `/projects`) run
+/// TUI-local surfaces (`/goal`, `/config`, `/theme`, `/tree`, `/vim`, `/projects`) run
 /// inside the interactive session host, which owns the view and goal wiring.
 fn tui_surface_guidance_handler(_: &[String]) -> CommandResult {
     CommandResult {

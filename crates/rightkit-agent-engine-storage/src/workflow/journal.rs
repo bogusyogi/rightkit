@@ -986,19 +986,12 @@ mod tests {
 
     impl WorkflowJournalWriter<'_> {
         /// `apply_command` that fails at `fail_at`, for the rollback test in `workflow.rs`.
-        #[allow(clippy::too_many_arguments)]
         pub(crate) fn apply_command_with_fault(
             &self,
             command: &WorkflowCommandRow,
             outcome_json: &str,
             event: &JournalAppend<'_>,
             projection: &ProjectionUpdate<'_>,
-            queue: Option<&WorkflowQueueRow>,
-            wait: Option<&WorkflowWaitRow>,
-            approval: Option<&WorkflowApprovalRow>,
-            effect: Option<&WorkflowEffectRow>,
-            attention: Option<&WorkflowAttentionRow>,
-            outbox: Option<&WorkflowOutboxRow>,
             fail_at: WorkflowCommandBoundary,
         ) -> Result<WorkflowCommandApplyOutcome> {
             self.apply_command_at_boundary(
@@ -1006,12 +999,12 @@ mod tests {
                 outcome_json,
                 event,
                 projection,
-                queue,
-                wait,
-                approval,
-                effect,
-                attention,
-                outbox,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
                 Some(fail_at),
             )
         }

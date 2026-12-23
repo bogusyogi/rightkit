@@ -160,12 +160,10 @@ fn web_app_entrypoints_assets_and_evidence() {
         .iter()
         .all(|g| g.attributes["controlState"] == "unknown"));
     // The guard window must not leak across route declarations.
-    assert!(m
+    assert!(!m
         .relations
         .iter()
-        .filter(|r| r.kind == "protects" && r.to == login.id)
-        .next()
-        .is_none());
+        .any(|r| r.kind == "protects" && r.to == login.id));
 
     // Assets / crown jewels.
     assert!(names(&m, "crown-jewel", "secret").contains("STRIPE_SECRET_KEY"));

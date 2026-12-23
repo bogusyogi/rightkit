@@ -255,7 +255,7 @@ fn filler_file(file: usize, bytes: usize) -> Vec<u8> {
     let mut out = String::new();
     let mut line = 0usize;
     while out.len() < bytes {
-        if line % 40 == 0 {
+        if line.is_multiple_of(40) {
             out.push_str(&format!("pub fn f_{file}_{line}() {{\n"));
         } else {
             out.push_str(&format!(

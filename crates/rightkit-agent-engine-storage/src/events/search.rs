@@ -147,8 +147,12 @@ mod tests {
             r#"{"text":"add a healthcheck endpoint to axum"}"#,
         )
         .unwrap();
-        s.append_event("b", "userMessageSubmitted", r#"{"text":"write homepage copy"}"#)
-            .unwrap();
+        s.append_event(
+            "b",
+            "userMessageSubmitted",
+            r#"{"text":"write homepage copy"}"#,
+        )
+        .unwrap();
 
         let hits = s.search_sessions("healthcheck axum", 10).unwrap();
         assert_eq!(hits.len(), 1);
@@ -176,8 +180,12 @@ mod tests {
         let mut s = store();
         sess(&mut s, "a", "T");
         for _ in 0..3 {
-            s.append_event("a", "userMessageSubmitted", r#"{"text":"tokio runtime tokio"}"#)
-                .unwrap();
+            s.append_event(
+                "a",
+                "userMessageSubmitted",
+                r#"{"text":"tokio runtime tokio"}"#,
+            )
+            .unwrap();
         }
         let hits = s.search_sessions("tokio", 10).unwrap();
         assert_eq!(
@@ -191,7 +199,8 @@ mod tests {
     fn empty_or_punctuation_query_returns_nothing_safely() {
         let mut s = store();
         sess(&mut s, "a", "T");
-        s.append_event("a", "userMessageSubmitted", r#"{"text":"hello"}"#).unwrap();
+        s.append_event("a", "userMessageSubmitted", r#"{"text":"hello"}"#)
+            .unwrap();
         assert!(s.search_sessions("   ", 10).unwrap().is_empty());
         // Punctuation that would be FTS syntax must not error.
         assert!(s.search_sessions("\"*(", 10).unwrap().is_empty());

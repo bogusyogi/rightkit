@@ -19,3 +19,6 @@ serde_json = { version = "1" }
 thiserror = { version = "2" }
 regex = { version = "1" }
 rightkit-fs = { version = "0.5.0", features = ["digest", "fs"], path = "../rightkit-fs" }
+
+[dev-dependencies]
+tempfile = "3"

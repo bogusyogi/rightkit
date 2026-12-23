@@ -1,5 +1,7 @@
 # Changelog
 ## 0.6.120-rc.37
+- Fixed: `disk purge` and `disk run` empty only the holding folders their policy names. They looked for one on every mounted volume, so a run with a scratch policy emptied the real one. A holding folder the policy does not name now stays until the policy names it.
+- Added: `directRelease.bootstrap.windowsSwitchWaitSeconds`: the Windows installer downloads and verifies first, then waits up to that long for programs running from the installed folder before it switches. A build begun during the download made the install fail and roll back. Without the key nothing changes.
 - Fixed: `right-release qualify` binds a crate to the lock of the workspace that owns it: the root `Cargo.lock` for a member, its own for a crate with `[workspace]` (#1505). It asked every crate for its own lock and stopped after the scans.
 - Fixed: `upload-large` and `pub-upload` no longer refuse a host without pnpm; uploads go up in process.
 - Fixed: a rule with no scan-gap id prints without `(undefined)`.

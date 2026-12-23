@@ -867,4 +867,41 @@ mod evt003_tests {
         let rows = store.lock().await.events_after("evt003", 0).unwrap();
         assert_eq!(rows.iter().map(|row| row.seq).collect::<Vec<_>>(), vec![1]);
     }
+
+    /// A stop at any time after an event is visible loses nothing: the row is already committed to
+    /// the database file, where a fresh connection finds it.
+    #[tokio::test]
+    async fn committed_row_survives_reopen_once_the_event_is_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("events.db");
+        let store = SharedStorage::new(rightkit_agent_engine_storage::Storage::open(&db).unwrap());
+        let conduit = Arc::new(Conduit::new(16));
+        let state = rightkit_agent_engine_storage::EventPersistenceState::new();
+        spawn_event_persister(
+            "evt003-crash".into(),
+            conduit.clone(),
+            store.clone(),
+            Arc::new(Mutex::new(HashSet::new())),
+            state,
+            Vec::new(),
+        );
+        let mut live = conduit.subscribe();
+        conduit.publish(ProtocolEvent::UserMessageSubmitted {
+            session_id: "evt003-crash".into(),
+            seq: 1,
+            created_at: now_iso(),
+            text: "persist me".into(),
+            nonce: None,
+            trust: None,
+            attachments: Vec::new(),
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), live.recv())
+            .await
+            .expect("durable fact should become visible");
+
+        let reopened = rightkit_agent_engine_storage::Storage::open(&db).unwrap();
+        let rows = reopened.events_after("evt003-crash", 0).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].seq, 1);
+    }
 }

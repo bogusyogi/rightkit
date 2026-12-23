@@ -505,3 +505,87 @@ async fn provider_test_payload_reports_unreadable_with_remedy() {
     );
 
 }
+
+/// PUT writes the user config.toml, which every test in this process shares (it lives in the
+/// scratch state folder). This puts back what a test wrote, also when the test fails.
+struct ResetUserConfig(fn(&mut rightkit_agent_config::HostConfig));
+
+impl Drop for ResetUserConfig {
+    fn drop(&mut self) {
+        let _ = rightkit_agent_config::ConfigLoader::new().update_user(self.0);
+    }
+}
+
+async fn put_then_get_orchestration(label: &str, patch: Value) -> Value {
+    crate::scratch_state::use_scratch_state();
+    let workspace = temp_path(label);
+    std::fs::create_dir_all(&workspace).unwrap();
+    let workspace_query = query_encode(&workspace.display().to_string());
+    let app = crate::api::build_router(DaemonState::new(""));
+
+    // Trusted local source: no lower-trust header.
+    let put = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/settings/orchestration")
+                .header("content-type", "application/json")
+                .body(Body::from(patch.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(put.status(), StatusCode::OK);
+
+    let get = app
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/settings/orchestration?workspaceRoot={workspace_query}"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get.status(), StatusCode::OK);
+    let body = get.into_body().collect().await.unwrap().to_bytes();
+    let _ = std::fs::remove_dir_all(&workspace);
+    serde_json::from_slice(&body).unwrap()
+}
+
+#[tokio::test]
+async fn settings_put_persists_and_reflects_per_agent_model_override() {
+    let _reset = ResetUserConfig(|config| {
+        config.orchestration.agents.remove("coder");
+    });
+    let json = put_then_get_orchestration(
+        "workspace-model-override",
+        json!({ "modelOverrides": { "coder": "test/override-model" } }),
+    )
+    .await;
+    // The effective model of the "coder" agent: the override wins.
+    let coder = json["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == "coder")
+        .expect("coder model entry present");
+    assert_eq!(coder["modelSlug"], "test/override-model");
+}
+
+#[tokio::test]
+async fn settings_put_persists_and_reflects_routing_toggle() {
+    // The "Capability router" toggle round-trips through PUT then GET.
+    let _reset = ResetUserConfig(|config| {
+        config.orchestration.routing = Default::default();
+    });
+    let json = put_then_get_orchestration(
+        "workspace-routing-toggle",
+        json!({ "routing": { "capabilityRouter": true, "aggressiveness": "aggressive" } }),
+    )
+    .await;
+    assert_eq!(json["routing"]["capabilityRouter"], true);
+    assert_eq!(json["routing"]["aggressiveness"], "aggressive");
+}

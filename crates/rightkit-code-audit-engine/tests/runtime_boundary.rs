@@ -102,14 +102,14 @@ fn claude_inside_audited_root_is_rejected_before_spawn() {
         ..Default::default()
     };
     let cwd = scratch("audited-cwd");
-    let error = probe_host_executable(&options, &cwd, &[root.clone()]).unwrap_err();
+    let error = probe_host_executable(&options, &cwd, std::slice::from_ref(&root)).unwrap_err();
     assert!(error.to_string().contains("audited source"), "{error}");
     assert!(!marker.exists());
     // A symlink outside the root that resolves into it is rejected too.
     let outside = scratch("audited-link");
     let link = outside.join("claude");
     symlink(&claude, &link).unwrap();
-    let error = validate_host_executable(&link, &[root.clone()]).unwrap_err();
+    let error = validate_host_executable(&link, std::slice::from_ref(&root)).unwrap_err();
     assert!(error.to_string().contains("audited source"), "{error}");
     assert!(!marker.exists());
 }
@@ -225,7 +225,7 @@ fn policy(f: &Admission, constraint: Option<RuntimeConstraint>) -> OwnerBackedPo
         "rev-1",
         PLAN,
         CONTAINMENT,
-        &[f.frozen.clone()],
+        std::slice::from_ref(&f.frozen),
         &f.output,
         BTreeMap::from([(PROVIDER.to_string(), InvocationClass::ReadOnlyStatic)]),
         BTreeSet::from(["HOME".to_string()]),

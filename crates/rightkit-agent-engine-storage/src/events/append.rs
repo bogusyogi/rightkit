@@ -276,14 +276,7 @@ mod crash_journal_recovery_tests {
 
         drop(writer);
 
-        #[allow(clippy::disallowed_methods)]
-        let mut child_command = std::process::Command::new(std::env::current_exe().unwrap());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt as _;
-            child_command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let child_status = child_command
+        let child_status = rightkit_child_process::command_std(std::env::current_exe().unwrap())
             .arg("--exact")
             .arg(
                 "events::append::crash_journal_recovery_tests::child_process_exits_with_uncommitted_tail",

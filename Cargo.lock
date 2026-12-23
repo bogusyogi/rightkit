@@ -10484,6 +10484,7 @@ name = "rightkit-agent-engine-storage"
 version = "0.4.0"
 dependencies = [
  "rightkit-agent-engine-protocol",
+ "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-db",
  "rightkit-fs",
@@ -10823,6 +10824,7 @@ dependencies = [
  "rightkit-fs",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -12809,7 +12811,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-agent-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "rightkit-agent-tools",
@@ -13215,6 +13217,7 @@ dependencies = [
  "rightkit-video-project",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]

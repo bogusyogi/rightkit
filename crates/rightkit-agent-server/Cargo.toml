@@ -113,6 +113,10 @@ ed25519-dalek = { version = "3.0" }
 tempfile = { version = "3" }
 base64 = { version = "0.23" }
 
+[dev-dependencies]
+# A paused clock for the waits that end after minutes.
+tokio = { version = "1", features = ["test-util"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2" }
 

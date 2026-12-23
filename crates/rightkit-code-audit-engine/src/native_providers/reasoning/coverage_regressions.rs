@@ -811,11 +811,12 @@ fn shared_seat_transports_exact_common_metadata_once() {
         payload["lenses"][0]["packet"]["reviewContext"],
         json!({"$sharedContext":"reviewContext"})
     );
-    let physical = crate::review_runtime::initial_seat_request_bytes(&works).unwrap();
+    let physical = crate::review_runtime::tests::initial_seat_request_bytes(&works).unwrap();
     let unshared = works
         .iter()
         .map(|work| {
-            crate::review_runtime::initial_seat_request_bytes(std::slice::from_ref(work)).unwrap()
+            crate::review_runtime::tests::initial_seat_request_bytes(std::slice::from_ref(work))
+                .unwrap()
         })
         .sum::<u64>();
     assert!(physical + 40_000 < unshared);
@@ -1509,7 +1510,7 @@ fn real_repository_graph_context_stays_frozen_without_crowding_out_raw_lenses() 
             .filter(|item| packets.contains(&json!(item.packet_file_name())))
             .cloned()
             .collect::<Vec<_>>();
-        let bytes = crate::review_runtime::initial_seat_request_bytes(&members).unwrap();
+        let bytes = crate::review_runtime::tests::initial_seat_request_bytes(&members).unwrap();
         let model_bytes = crate::review_runtime::InitialRequestSizer::default()
             .model_visible_input_bytes(&members)
             .unwrap();
@@ -1629,7 +1630,7 @@ fn real_repository_graph_context_stays_frozen_without_crowding_out_raw_lenses() 
                 .filter(|member| packets.contains(&json!(member.packet_file_name())))
                 .cloned()
                 .collect::<Vec<_>>();
-            let bytes = crate::review_runtime::initial_seat_request_bytes(&members).unwrap();
+            let bytes = crate::review_runtime::tests::initial_seat_request_bytes(&members).unwrap();
             assert_eq!(group["plannedRequestBytes"], bytes, "{diagnostics}");
             let model_bytes = crate::review_runtime::InitialRequestSizer::default()
                 .model_visible_input_bytes(&members)
@@ -1671,9 +1672,10 @@ fn real_repository_graph_context_stays_frozen_without_crowding_out_raw_lenses() 
                 .collect::<Vec<_>>();
             assert_eq!(reference_rows.len(), 1, "{diagnostics}");
             assert_eq!(reference_rows[0], row, "{diagnostics}");
-            let bytes =
-                crate::review_runtime::initial_seat_request_bytes(std::slice::from_ref(item))
-                    .unwrap();
+            let bytes = crate::review_runtime::tests::initial_seat_request_bytes(
+                std::slice::from_ref(item),
+            )
+            .unwrap();
             let model_bytes = crate::review_runtime::InitialRequestSizer::default()
                 .model_visible_input_bytes(std::slice::from_ref(item))
                 .unwrap();
@@ -1964,7 +1966,7 @@ fn candidate_partition_fixture() -> (
         .unwrap()
         .freeze(Some(b"candidate-partition-regression-key"))
         .unwrap();
-    let candidates = (0..1320)
+    let candidates = (0..1320usize)
         .map(|index| {
             let mapping = json!({"originalAdapter":"mixed-data-scanner","domain":"data",
             "rawEvidence":{"message":"full original evidence ".repeat(45),"ordinal":index}});
@@ -1976,12 +1978,12 @@ fn candidate_partition_fixture() -> (
                 severity: "medium".into(),
                 path: if index < 167 {
                     Some(paths[index].clone())
-                } else if index % 2 == 0 {
+                } else if index.is_multiple_of(2) {
                     Some(format!("outside/record-{index}.sql"))
                 } else {
                     None
                 },
-                line: (index % 2 == 0).then_some(1),
+                line: index.is_multiple_of(2).then_some(1),
                 end_line: None,
                 location_status: if index < 167 { "known" } else { "unknown" }.into(),
                 message: format!("scanner record {index} requires data lens review"),

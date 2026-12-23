@@ -237,7 +237,7 @@ fn all_frozen_contracts_have_an_exact_dispatch_entry() {
     crate::isolated_path::set();
     for contract in rightkit_code_audit_engine::native_providers::legacy_checks::specs() {
         assert_eq!(
-            spec(&contract.provider_id).map(|item| item.check),
+            spec(contract.provider_id).map(|item| item.check),
             Some(contract.check)
         );
     }

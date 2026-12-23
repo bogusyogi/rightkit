@@ -95,6 +95,21 @@ fn codex_fixture_links_call_to_output_and_flags_failure() {
 }
 
 #[test]
+fn parsing_is_deterministic_across_runs() {
+    for name in [
+        "claude_code.jsonl",
+        "codex.jsonl",
+        "secrets_claude.jsonl",
+        "sidechain_claude.jsonl",
+    ] {
+        let path = fixture(name);
+        let a = parse_source_events(&path, None).unwrap();
+        let b = parse_source_events(&path, None).unwrap();
+        assert_eq!(a, b, "{name} must parse identically across runs");
+    }
+}
+
+#[test]
 fn prefix_receipt_binds_prefix_and_parser() {
     let path = fixture("claude_code.jsonl");
     let observed = parse_prefix_receipt(&path, None).unwrap();

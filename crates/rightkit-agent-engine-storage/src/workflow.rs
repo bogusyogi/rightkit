@@ -975,12 +975,6 @@ mod tests {
                         run_phase: Some("running"),
                         ..Default::default()
                     },
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
                     boundary,
                 )
                 .expect_err("injected boundary must abort");

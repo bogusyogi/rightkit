@@ -12,9 +12,9 @@ pub const DEADLINE: Duration = Duration::from_secs(20);
 
 pub trait Link {
     /// Is the app reachable? Connects and says hello; sends no request.
-    fn probe(&self) -> Result<(), ServiceError>;
+    fn probe(&self) -> Result<(), Box<ServiceError>>;
     /// One request. The frame is `{"key": <pairing key>, "params": <params>}`.
-    fn call(&self, method: &str, key: &str, params: Value) -> Result<Value, ServiceError>;
+    fn call(&self, method: &str, key: &str, params: Value) -> Result<Value, Box<ServiceError>>;
 }
 
 pub struct ServiceLink<'a> {
@@ -28,8 +28,8 @@ pub struct ServiceLink<'a> {
 /// the environment (on Windows the known-folder API, not `LOCALAPPDATA`).
 /// `connect` also sets
 /// `ignore_env_overrides`, so an environment-derived suite is refused.
-fn suite(app: &mode::AppId) -> Result<Suite, ServiceError> {
-    let err = |m: String| ServiceError::new("suite", m);
+fn suite(app: &mode::AppId) -> Result<Suite, Box<ServiceError>> {
+    let err = |m: String| Box::new(ServiceError::new("suite", m));
     // The client is always `Mode::Release`: the per-user root from the account database and no
     // environment selector.
     let decided = mode::Mode::Release;
@@ -68,23 +68,26 @@ fn host_expectation(stems: &[&str]) -> std::io::Result<HostExpectation> {
 
 /// Connect only after the OS has shown that the listener is the installed app: the check runs
 /// before the first byte, so the pairing key never reaches another program.
-fn connect(host: &AgentCliConfig) -> Result<Client, ServiceError> {
+fn connect(host: &AgentCliConfig) -> Result<Client, Box<ServiceError>> {
     let config = ClientConfig::new(host.service, host.caller)
         .suite(suite(&host.app)?)
         .deadline(Some(DEADLINE))
         .ignore_env_overrides(true);
     let expect =
         host_expectation(host.host_stems).map_err(|e| ServiceError::new("host", e.to_string()))?;
-    Client::connect_expecting(&config, &expect).map_err(ConnectError::into_service_error)
+    Client::connect_expecting(&config, &expect)
+        .map_err(|e: ConnectError| Box::new(e.into_service_error()))
 }
 
 impl Link for ServiceLink<'_> {
-    fn probe(&self) -> Result<(), ServiceError> {
+    fn probe(&self) -> Result<(), Box<ServiceError>> {
         connect(self.config).map(|_| ())
     }
-    fn call(&self, method: &str, key: &str, params: Value) -> Result<Value, ServiceError> {
+    fn call(&self, method: &str, key: &str, params: Value) -> Result<Value, Box<ServiceError>> {
         let client = connect(self.config)?;
-        client.call(method, json!({"key": key, "params": params}))
+        client
+            .call(method, json!({"key": key, "params": params}))
+            .map_err(Box::new)
     }
 }
 

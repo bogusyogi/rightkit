@@ -784,7 +784,11 @@ mod tests {
     fn a_bottom_anchored_shrink_slides_history_down_so_no_gap_opens() {
         // 20-row screen: history on rows 6..=9, a 10-row footprint at row 10
         // whose top 4 rows are a live tail that settles into history.
-        let mut parser = vt100::Parser::new(20, 40, 0);
+        let mut parser = vt100::Parser::new(
+            std::num::NonZeroU16::new(20).unwrap(),
+            std::num::NonZeroU16::new(40).unwrap(),
+            0,
+        );
         for (row, text) in ["h1", "h2", "h3", "h4"].iter().enumerate() {
             parser.process(format!("[{};1H{text}", row + 7).as_bytes());
         }
