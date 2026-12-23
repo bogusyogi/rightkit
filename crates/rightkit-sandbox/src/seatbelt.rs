@@ -499,8 +499,9 @@ fn resolve_glob_prefix(pattern: &str) -> String {
 /// `deny_read` rules: for every path both its configured spelling and its resolved one (and the
 /// canonical target when it exists), for every glob a regex over the resolved prefix. Emitted
 /// after all allows, so they win (the last matching rule decides in SBPL). Both read and write
-/// are denied so a protected location cannot be overwritten either. The folders above it cannot be
-/// renamed or removed: the rules name paths, so a secret in a moved folder would be readable.
+/// are denied so a protected location cannot be overwritten either. The rules name paths, so the
+/// folders they depend on cannot be renamed or removed either; see [`pin_folders`] and
+/// [`pin_glob_folders`].
 fn deny_read_rules(entries: &[DenyReadEntry]) -> std::io::Result<String> {
     let mut out = String::new();
     let mut seen_paths: HashSet<PathBuf> = HashSet::new();
@@ -553,9 +554,15 @@ fn pin_folders(folder: Option<&Path>, seen: &mut HashSet<PathBuf>, out: &mut Str
     }
 }
 
-/// [`pin_folders`] for a glob: its literal folders, then the folders each wildcard segment
-/// matches. It stops at `**`: that matches at any depth, so a move below it stays denied, and
-/// pinning would forbid renaming every folder.
+/// [`pin_folders`] for a glob: its literal folders, then every folder pattern below them, those
+/// after a `**` included. One kind is left free: a `**` with at most one `*` and nothing else
+/// beside it (`**`, `**/*`). A folder it matches still matches wherever it moves under the
+/// literal folders, and pinning it would forbid renaming every folder.
+///
+/// What stays open: a folder left free this way can be moved out of the literal folders into
+/// another writable root, and a `**` inside a longer name (`a**b`) can match across folders that
+/// are not pinned. A pin that ends in `**` below a named folder (`**/secrets/**/key`) forbids
+/// renaming every folder under that name.
 fn pin_glob_folders(pattern: &str, seen: &mut HashSet<PathBuf>, out: &mut String) {
     let Some(first_wildcard) = pattern.find(['*', '?']) else {
         return pin_folders(Path::new(pattern).parent(), seen, out);
@@ -563,15 +570,31 @@ fn pin_glob_folders(pattern: &str, seen: &mut HashSet<PathBuf>, out: &mut String
     let literal = pattern[..first_wildcard].rfind('/').unwrap_or(0);
     pin_folders(Some(Path::new(&pattern[..literal])), seen, out);
     for (at, _) in pattern[literal + 1..].match_indices('/') {
-        let folder = &pattern[..literal + 1 + at];
-        if folder.contains("**") {
-            break;
+        let end = literal + 1 + at;
+        if matches_wherever_moved(&pattern[literal + 1..end]) {
+            continue;
         }
         out.push_str(&format!(
             "(deny file-write-unlink (require-all (vnode-type DIRECTORY) (regex #\"{}\")))\n",
-            glob_to_regex(folder)
+            glob_to_regex(&pattern[..end])
         ));
     }
+}
+
+/// Whether a folder matched by these segments (those below the literal folders) still matches
+/// after moving anywhere under the literal folders.
+fn matches_wherever_moved(segments: &str) -> bool {
+    let (mut deep, mut stars) = (false, 0);
+    for segment in segments.split('/') {
+        if segment == "*" {
+            stars += 1;
+        } else if segment.len() > 1 && segment.bytes().all(|b| b == b'*') {
+            deep = true;
+        } else {
+            return false;
+        }
+    }
+    deep && stars <= 1
 }
 
 /// Build the SBPL profile for `policy`, or say why it cannot be built (a `deny_read` entry that
@@ -969,6 +992,32 @@ mod tests {
         assert!(rule.contains("#\"^"), "{rule}");
         assert!(rule.contains("[^/]*"), "{rule}");
         assert!(rule.ends_with("(/.*)?$\"))"), "{rule}");
+    }
+
+    #[test]
+    fn a_glob_pins_the_folders_after_a_double_star_that_a_move_could_break() {
+        let pins = |pattern: &str| {
+            let mut out = String::new();
+            pin_glob_folders(pattern, &mut HashSet::new(), &mut out);
+            out
+        };
+        let pinned = |out: &str, folder: &str| {
+            out.contains(&format!("(regex #\"{}\")", glob_to_regex(folder)))
+        };
+        let aws = pins("/ws/**/.aws/credentials");
+        assert!(pinned(&aws, "/ws/**/.aws"), "{aws}");
+        assert!(!pinned(&aws, "/ws/**"), "{aws}");
+        let secrets = pins("/ws/**/secrets/*");
+        assert!(pinned(&secrets, "/ws/**/secrets"), "{secrets}");
+        let below = pins("/ws/**/secrets/**/key");
+        assert!(pinned(&below, "/ws/**/secrets/**"), "{below}");
+        assert!(!pinned(&below, "/ws/**"), "{below}");
+        // One `*` beside the `**` asks for no depth a moved folder could lose; two do.
+        let one = pins("/ws/**/*/key");
+        assert!(!one.contains("vnode-type"), "{one}");
+        let two = pins("/ws/**/*/*/key");
+        assert!(pinned(&two, "/ws/**/*/*"), "{two}");
+        assert!(!pinned(&two, "/ws/**/*"), "{two}");
     }
 
     #[test]

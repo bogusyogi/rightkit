@@ -63,6 +63,27 @@ fn a_caller_owned_command_is_confined_to_the_write_root() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// An `exec` changes a process's executable path, not the process.
+#[test]
+fn kill_tree_lists_a_descendant_that_execs_during_the_grace_period_once() {
+    // TERM is ignored all the way down, so the tree lives through the grace period.
+    let mut leader = sh("trap '' TERM; /bin/sh -c '/bin/sleep 1; exec /bin/sleep 30' & wait")
+        .spawn()
+        .expect("spawn");
+    let start = std::time::Instant::now();
+    while process_tree::descendants(leader.id()).unwrap().len() < 2 {
+        assert!(start.elapsed().as_secs() < 5, "the tree never appeared");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let report = process_tree::kill_tree(leader.id(), std::time::Duration::from_secs(3)).unwrap();
+    leader.wait().expect("reap");
+    let mut unique = report.signalled.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(report.signalled.len(), unique.len(), "{report:?}");
+    assert!(report.survivors.is_empty(), "{report:?}");
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -279,6 +300,59 @@ mod macos {
                 );
                 let _ = fs::remove_dir_all(&root);
             }
+        }
+    }
+
+    /// A `**` matches at any depth, but the folders named after it must stay where they are.
+    #[test]
+    fn a_secret_behind_a_double_star_cannot_be_reached_by_moving_a_folder_after_it() {
+        for mode in [ConfinementMode::Strict, ConfinementMode::WriteOnly] {
+            let root = scratch("deny-double-star");
+            fs::create_dir_all(root.join("p/.aws")).unwrap();
+            fs::create_dir_all(root.join("s/secrets/t/d")).unwrap();
+            fs::create_dir_all(root.join("other")).unwrap();
+            fs::write(root.join("p/.aws/credentials"), "TOP-SECRET").unwrap();
+            fs::write(root.join("s/secrets/t/d/key"), "TOP-SECRET").unwrap();
+            fs::write(root.join("p/.aws/free"), "PUBLIC").unwrap();
+            let policy = SandboxPolicy::new()
+                .mode(mode)
+                .allow_write(&root)
+                .network(NetworkPolicy::Allow)
+                .deny_read_glob(format!("{}/**/.aws/credentials", root.display()))
+                .deny_read_glob(format!("{}/**/secrets/**/key", root.display()));
+            let script = "/bin/mv p/.aws p/x; /bin/cat p/x/credentials > leak1; \
+                          /bin/mv s/secrets s/y; /bin/cat s/y/t/d/key > leak2; \
+                          /bin/mv s/secrets/t s/t; /bin/cat s/t/d/key > leak3; \
+                          /bin/mv p/.aws/free free; /bin/mv other moved; /bin/mv p q";
+            let child = sandbox()
+                .spawn(
+                    &policy,
+                    SandboxCommand::new("/bin/sh")
+                        .arg("-c")
+                        .arg(script)
+                        .cwd(&root),
+                )
+                .unwrap();
+            let _ = child.wait_with_output(T).unwrap();
+            for leak in ["leak1", "leak2", "leak3"] {
+                let text = fs::read_to_string(root.join(leak)).unwrap_or_default();
+                assert!(
+                    !text.contains("TOP-SECRET"),
+                    "{mode:?}: {leak} holds the secret"
+                );
+            }
+            assert_eq!(
+                fs::read_to_string(root.join("free")).unwrap(),
+                "PUBLIC",
+                "{mode:?}: a file beside the secret can still be moved"
+            );
+            assert!(root.join("moved").is_dir(), "{mode:?}: an unrelated folder");
+            // Matched by the `**` itself, so it still matches where it went.
+            assert!(
+                root.join("q/.aws").is_dir(),
+                "{mode:?}: a folder above .aws"
+            );
+            let _ = fs::remove_dir_all(&root);
         }
     }
 

@@ -224,7 +224,11 @@ pub fn kill_tree(root: u32, grace: Duration) -> io::Result<TreeKillReport> {
         // Re-enumerate: children forked during the grace window must not escape.
         if let Ok(more) = bounded_descendants(&leader) {
             for process in more {
-                if !all.contains(&process) {
+                // Pid and start time only: an `exec` changes the executable path, not the process.
+                let listed = all.iter().any(|seen| {
+                    seen.pid() == process.pid() && seen.start_token() == process.start_token()
+                });
+                if !listed {
                     all.push(process);
                 }
             }
