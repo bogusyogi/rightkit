@@ -13489,7 +13489,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -13714,6 +13714,7 @@ dependencies = [
  "reqwest",
  "rightkit-app-settings",
  "rightkit-app-update",
+ "rightkit-automation",
  "rightkit-autostart",
  "rightkit-child-process",
  "rightkit-clipboard",
@@ -13721,7 +13722,10 @@ dependencies = [
  "rightkit-credentials",
  "rightkit-daemon",
  "rightkit-deep-link",
+ "rightkit-device",
  "rightkit-fs",
+ "rightkit-hotkeys",
+ "rightkit-http",
  "rightkit-instance",
  "rightkit-job-queue",
  "rightkit-license",
@@ -13949,15 +13953,23 @@ version = "0.2.1"
 dependencies = [
  "base64ct",
  "psl",
+ "rightkit-agent-tools",
+ "rightkit-crash",
+ "rightkit-credentials",
  "rightkit-daemon",
  "rightkit-fs",
+ "rightkit-job-queue",
  "rightkit-passkeys",
  "rightkit-password-vault",
  "rightkit-power",
  "rightkit-vault-agent",
+ "rightkit-vault-connectors",
  "rightkit-vault-health",
  "rightkit-vault-import",
+ "rightkit-vault-native-host",
  "rightkit-vault-ssh",
+ "rightkit-vault-sync",
+ "rightkit-vault-workload",
  "serde_json",
  "zeroize",
 ]
