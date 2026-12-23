@@ -50,6 +50,8 @@ mod pty;
 mod pty_windows;
 mod resources;
 mod seccomp;
+#[cfg(test)]
+mod seccomp_interpreter;
 mod spawn;
 
 #[cfg(feature = "execution")]

@@ -1517,3 +1517,367 @@ impl UsageScript {
         Self::load_or_fallback("two_turns", fallback)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reassembler::ToolCallChunkReassembler;
+    use rightkit_agent_engine_protocol::ToolCall;
+
+    /// The header of a script on disk. No fallback: a missing or broken script fails its test.
+    fn header_on_disk(scenario: &str) -> CorpusHeader {
+        let path = corpus_path(scenario).display().to_string();
+        let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let header = parse_header_line(raw.lines().next().unwrap(), &path, scenario).unwrap();
+        validate_header(&header, &path, scenario).unwrap();
+        header
+    }
+
+    /// The lines after the header of a scenario on disk, error lines left out as the loader does.
+    fn lines_on_disk<T: serde::de::DeserializeOwned>(scenario: &str) -> Vec<T> {
+        let path = corpus_path(scenario);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        raw.lines()
+            .skip(1)
+            .filter(|line| !line.trim().is_empty() && !line.contains("\"error\""))
+            .map(|line| {
+                serde_json::from_str(line).unwrap_or_else(|e| panic!("{scenario}: {e}: {line}"))
+            })
+            .collect()
+    }
+
+    /// A header that is valid for every check except the one a test changes.
+    fn scenario_header(scenario: &str) -> CorpusHeader {
+        CorpusHeader {
+            version: CORPUS_VERSION,
+            scenario: scenario.to_string(),
+            recorded_at: None,
+            redacted: true,
+            provider: None,
+            model: None,
+        }
+    }
+
+    fn apply_to_reassembler(
+        script: &DeltaScript,
+        reassembler: &mut ToolCallChunkReassembler,
+    ) -> Vec<ToolCall> {
+        let mut triggered_tool_end = false;
+        for delta in &script.deltas {
+            if delta.tool_call_name.is_some()
+                || delta.tool_call_arguments_fragment.is_some()
+                || delta.id.is_some()
+            {
+                reassembler
+                    .process_delta(
+                        delta.index as u64,
+                        delta.id.as_deref(),
+                        delta.tool_call_name.as_deref(),
+                        delta.tool_call_arguments_fragment.as_deref().unwrap_or(""),
+                    )
+                    .expect("scripted delta is well-formed");
+            }
+            if delta.finish_reason.as_deref() == Some("tool_calls") {
+                triggered_tool_end = true;
+            }
+        }
+        if triggered_tool_end {
+            reassembler
+                .drain_completed()
+                .expect("scripted tool call is complete")
+                .into_iter()
+                .map(|call| ToolCall {
+                    id: call.id,
+                    name: call.name,
+                    arguments_json: call.arguments,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn delta_script_short_text_reply_assembles_to_done() {
+        let script = DeltaScript::short_text_reply();
+        let mut recorder = ReplayRecorder::new(script.name.clone());
+        for delta in &script.deltas {
+            recorder.apply(delta.clone());
+        }
+        assert_eq!(recorder.assembled_text(), "Done.");
+        assert_eq!(recorder.malformed_event_count, 0);
+    }
+
+    #[test]
+    fn delta_script_single_tool_call_assembles_one_tool_call() {
+        let script = DeltaScript::single_tool_call();
+        let mut reassembler = ToolCallChunkReassembler::new();
+        let tools = apply_to_reassembler(&script, &mut reassembler);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "read_file");
+        assert!(
+            tools[0].arguments_json.contains("/etc/hosts"),
+            "arguments should contain the streamed path: {}",
+            tools[0].arguments_json
+        );
+    }
+
+    #[test]
+    fn delta_script_malformed_midstream_counts_one_malformed_event() {
+        let script = DeltaScript::malformed_midstream();
+        let mut recorder = ReplayRecorder::new(script.name.clone());
+        for delta in &script.deltas {
+            recorder.apply(delta.clone());
+        }
+        assert_eq!(recorder.malformed_event_count, 1);
+        assert_eq!(recorder.recorded.len(), script.deltas.len());
+    }
+
+    #[test]
+    fn delta_script_cancel_midstream_emits_partial_text() {
+        let token = CancelToken::new();
+        let script = DeltaScript::cancel_midstream();
+        let mut recorder = ReplayRecorder::new(script.name.clone());
+        for (i, delta) in script.deltas.iter().enumerate() {
+            token.gate().expect("not yet cancelled");
+            recorder.apply(delta.clone());
+            if i == 0 {
+                token.cancel();
+            }
+        }
+        assert!(token.is_cancelled());
+        assert!(token.gate().is_err());
+        assert_eq!(recorder.assembled_text(), "partial");
+    }
+
+    #[test]
+    fn replay_recorder_round_trips_through_second_recorder() {
+        let script = DeltaScript::short_text_reply();
+        let mut first = ReplayRecorder::new(script.name.clone());
+        for d in &script.deltas {
+            first.apply(d.clone());
+        }
+        let mut second = ReplayRecorder::new(script.name.clone());
+        let count = first.replay_into(&mut second);
+        assert_eq!(count, script.deltas.len());
+        assert_eq!(first.assembled_text(), second.assembled_text());
+        assert_eq!(first.recorded.len(), second.recorded.len());
+    }
+
+    #[test]
+    fn failover_script_policy_exhausted_carries_breaker_skipped_flag() {
+        let script = FailoverScript::policy_exhausted();
+        let last_skipped = script.events.last().map(|ev| ev.breaker_skipped);
+        assert_eq!(last_skipped, Some(true));
+    }
+
+    #[test]
+    fn cancel_token_default_is_open_and_can_be_cancelled() {
+        let token = CancelToken::new();
+        assert!(token.gate().is_ok());
+        token.cancel();
+        assert!(token.gate().is_err());
+    }
+
+    #[test]
+    fn cancel_token_clone_shares_state() {
+        let a = CancelToken::new();
+        let b = a.clone();
+        a.cancel();
+        assert!(b.is_cancelled());
+    }
+
+    #[test]
+    fn usage_script_two_turns_aggregates_correctly() {
+        let s = UsageScript::two_turns();
+        let total = UsageRollup::from_rollups(&s.rollups);
+        assert_eq!(total.prompt_tokens, 360);
+        assert_eq!(total.completion_tokens, 52);
+        assert_eq!(total.cache_read_tokens, 170);
+        assert_eq!(total.cache_creation_tokens, 18);
+    }
+
+    #[test]
+    fn corpus_dir_resolves_and_required_scenarios_present() {
+        let dir = corpus_dir();
+        assert!(
+            dir.to_string_lossy().contains("replay-corpus"),
+            "corpus_dir should point at replay-corpus, got {}",
+            dir.display()
+        );
+        for scenario in REQUIRED_SCENARIOS {
+            let h = header_on_disk(scenario);
+            assert_eq!(
+                h.version, CORPUS_VERSION,
+                "scenario '{scenario}' version mismatch"
+            );
+            assert!(h.redacted, "scenario '{scenario}' must be marked redacted");
+            assert_eq!(h.scenario, *scenario, "header scenario mismatch");
+        }
+    }
+
+    #[test]
+    fn corpus_headers_are_redacted() {
+        for scenario in REQUIRED_SCENARIOS {
+            let h = header_on_disk(scenario);
+            assert!(
+                h.redacted,
+                "header for '{scenario}' must have redacted=true"
+            );
+        }
+        // Stored delta content must not carry raw bearer tokens.
+        let deltas: Vec<CompletionDelta> = lines_on_disk("short_text_reply");
+        for d in &deltas {
+            for s in [
+                &d.content,
+                &d.reasoning_content,
+                &d.tool_call_arguments_fragment,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                assert!(
+                    !s.to_lowercase().contains("bearer sk-"),
+                    "delta should be redacted: {s}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn corpus_version_mismatch_is_detected() {
+        let h = scenario_header("short_text_reply");
+        let path = corpus_path("short_text_reply").display().to_string();
+        warn_on_schema_mismatch("short_text_reply", &path, CORPUS_VERSION, 999);
+        let mut bad = h.clone();
+        bad.version = 999;
+        let err = validate_header(&bad, "fixture.jsonl", "short_text_reply").unwrap_err();
+        assert!(
+            err.to_string().contains("version mismatch"),
+            "expected version mismatch, got {err}"
+        );
+    }
+
+    #[test]
+    fn not_redacted_corpus_is_rejected() {
+        let mut h = scenario_header("short_text_reply");
+        h.redacted = false;
+        let err = validate_header(&h, "fixture.jsonl", "short_text_reply").unwrap_err();
+        assert!(
+            err.to_string().contains("not marked redacted"),
+            "expected NotRedacted, got {err}"
+        );
+    }
+
+    #[test]
+    fn auth_rate_limit_context_scenarios_are_classified_correctly() {
+        for scenario in NAMED_ERROR_SCENARIOS {
+            let h = header_on_disk(scenario);
+            assert!(h.redacted);
+        }
+        let auth = auth_failure_error();
+        assert!(
+            matches!(auth, ProviderError::Auth),
+            "auth_failure should be ProviderError::Auth, got {auth:?}"
+        );
+        let rate = rate_limit_error();
+        assert!(
+            matches!(rate, ProviderError::RateLimited { .. }),
+            "rate_limit should be RateLimited, got {rate:?}"
+        );
+        match context_overflow_error() {
+            ProviderError::Http { status, body } => {
+                assert_eq!(status, 400);
+                assert!(
+                    body.to_lowercase().contains("context"),
+                    "context_overflow body should mention context, got {body}"
+                );
+                assert!(
+                    body.contains(REDACTED) || !body.contains("sk-"),
+                    "body should be redacted"
+                );
+            }
+            other => panic!("context_overflow should be Http 400, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn replay_fixture_vs_live_mismatch_warns() {
+        let scenario = "short_text_reply";
+        let path = corpus_path(scenario);
+        let ps = path.display().to_string();
+        // Injecting a field the current CompletionDelta does not know must not
+        // survive a round trip, so the mismatch is detectable.
+        let raw = std::fs::read_to_string(&path).expect("corpus file should exist");
+        let first_delta_line = raw.lines().nth(1).expect("should have at least one delta");
+        let mut value: serde_json::Value = serde_json::from_str(first_delta_line).unwrap();
+        value["__future_unknown_field"] = serde_json::Value::String("unexpected".into());
+        let injected = serde_json::to_string(&value).unwrap();
+        let decoded: CompletionDelta = serde_json::from_str(&injected).unwrap();
+        let round_value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&decoded).unwrap()).unwrap();
+        assert_ne!(
+            value, round_value,
+            "injected unknown field should be dropped on round-trip"
+        );
+        let mut stale = header_on_disk(scenario);
+        stale.version = 999;
+        warn_on_schema_mismatch(scenario, &ps, CORPUS_VERSION, stale.version);
+        let missing_warn = check_live_compat("__missing_scenario_xyz");
+        assert!(
+            missing_warn.as_deref().is_some_and(|w| w.contains("WARN")),
+            "a missing scenario should produce a WARN, got {missing_warn:?}"
+        );
+    }
+
+    #[test]
+    fn recorded_corpus_is_versioned_and_redacted_on_disk() {
+        for scenario in REQUIRED_SCENARIOS {
+            let path = corpus_path(scenario);
+            let raw = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{scenario} corpus missing at {}: {e}", path.display()));
+            let mut lines = raw.lines();
+            let header_line = lines.next().expect("header line");
+            let header: CorpusHeader = serde_json::from_str(header_line).expect("header json");
+            assert_eq!(header.version, CORPUS_VERSION);
+            assert!(header.redacted);
+            for (idx, line) in lines.enumerate() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let v: serde_json::Value = serde_json::from_str(line).expect("line json");
+                let s = serde_json::to_string(&v).unwrap();
+                assert!(
+                    !s.contains("sk-live-"),
+                    "line {} of {scenario} should be redacted, got {s}",
+                    idx + 2
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn corpus_deltas_round_trip_without_data_loss() {
+        for scenario in [
+            "short_text_reply",
+            "single_tool_call",
+            "malformed_midstream",
+            "cancel_midstream",
+        ] {
+            let deltas: Vec<CompletionDelta> = lines_on_disk(scenario);
+            assert!(!deltas.is_empty(), "{scenario}");
+            for d in &deltas {
+                let s = serde_json::to_string(d).unwrap();
+                let reparsed: CompletionDelta = serde_json::from_str(&s).unwrap();
+                assert_eq!(d.index, reparsed.index);
+                assert_eq!(d.content, reparsed.content);
+            }
+        }
+        for scenario in ["retry_then_succeed", "policy_exhausted"] {
+            let events: Vec<FailoverEvent> = lines_on_disk(scenario);
+            assert!(!events.is_empty());
+        }
+        let rollups: Vec<UsageRollup> = lines_on_disk("two_turns");
+        assert_eq!(rollups.len(), 2);
+    }
+}

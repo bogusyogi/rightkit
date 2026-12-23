@@ -39,11 +39,13 @@
     "@types/react": "^19.3.0",
     "react": "^19.3.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.4"
+    "vite": "^8.3.4",
+    "vitest": "^4.1.10"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-styles.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
+    "test": "pnpm run build && node --test test/*.test.mjs && vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "publishConfig": {

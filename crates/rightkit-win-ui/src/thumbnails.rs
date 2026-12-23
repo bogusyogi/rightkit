@@ -106,3 +106,16 @@ pub fn round_corners(pixels: &mut [u32], side: usize, radius: f32) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::round_corners;
+
+    #[test]
+    fn rounding_clears_the_corner_and_keeps_the_middle() {
+        let mut pixels = vec![0xFFFF_FFFF; 16 * 16];
+        round_corners(&mut pixels, 16, 4.0);
+        assert_eq!(pixels[0], 0);
+        assert_eq!(pixels[8 * 16 + 8], 0xFFFF_FFFF);
+    }
+}

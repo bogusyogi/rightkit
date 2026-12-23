@@ -65,6 +65,10 @@ secret-fill = ["dep:rightkit-crypto"]
 # release binary must not carry them (bogusyogi/rightkit#1805). Tests, QA runners and dev tools enable it.
 host-env = []
 
+[dev-dependencies]
+# `#[tokio::test(flavor = "multi_thread")]` in the e2e tests; production code needs no multi-thread runtime.
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
 [package.metadata.rightkit]
 continuous = "held-resource"
 

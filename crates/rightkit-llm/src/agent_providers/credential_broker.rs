@@ -909,3 +909,6 @@ fn is_revocation(error: &AuthError) -> bool {
         || message.contains("(http 403)")
         || message.contains("revoked")
 }
+
+#[cfg(test)]
+mod tests;
