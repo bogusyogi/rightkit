@@ -189,6 +189,9 @@ features = "workflow"
 [workspace.rightkit-agent-policy]
 features = "legion"
 
+[workspace.rightkit-context-runtime]
+features = "llmlingua-onnx"
+
 [workspace.rightkit-agents]
 features = "driver_host,session"
 
