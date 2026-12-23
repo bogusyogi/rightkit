@@ -1008,22 +1008,41 @@ fn process_start_ms(pid: u32) -> Option<u128> {
     }
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("ps")
-            .args(["-o", "lstart=", "-p", &pid.to_string()])
-            .output()
-            .ok()?;
-        let text = String::from_utf8(out.stdout).ok()?;
-        let value = text.trim();
-        let parsed = std::process::Command::new("date")
-            .args(["-j", "-f", "%a %b %e %H:%M:%S %Y", value, "+%s"])
-            .output()
-            .ok()?;
-        let seconds = String::from_utf8(parsed.stdout)
-            .ok()?
-            .trim()
-            .parse::<u128>()
-            .ok()?;
-        return Some(seconds * 1000);
+        use std::ffi::c_void;
+        extern "C" {
+            fn sysctl(
+                name: *mut i32,
+                name_len: u32,
+                old: *mut c_void,
+                old_len: *mut usize,
+                new: *mut c_void,
+                new_len: usize,
+            ) -> i32;
+        }
+        // Asked as `ps` asks, so another user's process answers too, but without starting `ps`: macOS
+        // marks a new socket close-on-exec in a second step, so a program started in between keeps a
+        // copy of the listener open.
+        // CTL_KERN, KERN_PROC, KERN_PROC_PID.
+        let mut name = [1, 14, 1, i32::try_from(pid).ok()?];
+        // `struct kinfo_proc` is 648 bytes and begins with the start time's seconds. For a pid nobody
+        // has, the call succeeds and writes nothing.
+        let mut info = [0u64; 81];
+        let mut len = std::mem::size_of_val(&info);
+        // SAFETY: `name` holds the four integers its length says, and `info` is writable for `len` bytes.
+        let rc = unsafe {
+            sysctl(
+                name.as_mut_ptr(),
+                name.len() as u32,
+                info.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 || len != std::mem::size_of_val(&info) {
+            return None;
+        }
+        return Some(u128::from(info[0]) * 1000);
     }
     #[cfg(windows)]
     {
@@ -1234,7 +1253,8 @@ fn now_ms() -> u64 {
 
 /// Start `program` detached: no inherited stdio, its own process group on Unix, and on
 /// Windows no console window (`CREATE_NO_WINDOW | DETACHED_PROCESS`) so a GUI host never
-/// flashes one. The child is not waited for.
+/// flashes one. The call does not wait for the child; on Unix a background thread does, so a child
+/// that exits is not left as a zombie.
 pub fn spawn_detached(program: &Path, args: &[String], env: &[(String, String)]) -> io::Result<()> {
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -1254,7 +1274,19 @@ pub fn spawn_detached(program: &Path, args: &[String], env: &[(String, String)])
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    drop(cmd.spawn()?);
+    let child = cmd.spawn()?;
+    // An exited child stays a zombie until its parent waits for it, and a zombie answers
+    // `pid_alive`: a crashed host would be planned as `UseRunning` for as long as this process lives.
+    #[cfg(unix)]
+    {
+        let mut child = child;
+        // If the thread cannot start, the child is left unreaped; it has still been started.
+        let _ = std::thread::Builder::new()
+            .name("rk-reap".into())
+            .spawn(move || child.wait());
+    }
+    #[cfg(not(unix))]
+    drop(child);
     Ok(())
 }
 
@@ -1277,6 +1309,26 @@ pub fn poll_until(wait: Duration, mut ready: impl FnMut() -> bool) -> bool {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_detached_child_that_exits_does_not_stay_alive_as_a_zombie() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pid");
+        let script = r#"echo $$ > "$0.tmp" && mv "$0.tmp" "$0""#;
+        let args = [
+            "-c".to_string(),
+            script.to_string(),
+            file.to_str().unwrap().to_string(),
+        ];
+        spawn_detached(Path::new("/bin/sh"), &args, &[]).unwrap();
+        assert!(poll_until(Duration::from_secs(10), || file.exists()));
+        let pid: u32 = fs::read_to_string(&file).unwrap().trim().parse().unwrap();
+        assert!(
+            poll_until(Duration::from_secs(10), || !pid_alive(pid)),
+            "the exited child {pid} still reads as alive"
+        );
+    }
 
     #[test]
     fn takeover_predicates_compare_resolved_ranks_and_skip_self() {

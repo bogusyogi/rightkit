@@ -9,6 +9,11 @@
 //! trigger, polling every 50 ms, and exits once the source is stopped. Other platforms return
 //! `Unsupported`.
 //!
+//! Windows ends the process as soon as the handler returns from a close, logoff or shutdown event,
+//! so for those the handler does not return: it holds for up to 5 s, the default time Windows
+//! allows a close handler (`SPI_GETHUNGAPPTIMEOUT`). A host that finishes its stop and exits
+//! within that time ends the held handler with it.
+//!
 //! Stdin: [`stop_on_stdin_close`] triggers the source when stdin reaches end of file (see
 //! [`crate::private::watch_stdin_eof`]).
 
@@ -140,9 +145,18 @@ extern "C" {
 #[cfg(windows)]
 static PENDING_CONSOLE_EVENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The default time Windows allows a close handler before it ends the process.
+#[cfg(windows)]
+const CLOSE_HANDLER_BOUND: Duration = Duration::from_millis(5000);
+
 #[cfg(windows)]
 unsafe extern "system" fn on_console_event(event: u32) -> i32 {
     PENDING_CONSOLE_EVENT.store(event + 1, std::sync::atomic::Ordering::SeqCst);
+    // Close (2), logoff (5) and shutdown (6): returning would end the process before the watcher
+    // acts. This runs on its own thread, so the watcher and the ordered stop go on meanwhile.
+    if event >= 2 {
+        std::thread::sleep(CLOSE_HANDLER_BOUND);
+    }
     1 // handled: the default handler (which ends the process) is not run
 }
 
@@ -287,7 +301,8 @@ fn take_pending_signal() -> Option<StopCause> {
 
 #[cfg(windows)]
 fn install_os_handlers() -> io::Result<()> {
-    // SAFETY: the handler is an `unsafe extern "system"` function that only stores to an atomic.
+    // SAFETY: the handler is an `unsafe extern "system"` function that only stores to an atomic
+    // and sleeps.
     let ok = unsafe { SetConsoleCtrlHandler(Some(on_console_event), 1) };
     if ok == 0 {
         return Err(io::Error::last_os_error());
@@ -322,6 +337,18 @@ fn take_pending_signal() -> Option<StopCause> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_close_event_holds_the_handler_and_ctrl_c_returns_at_once() {
+        // SAFETY: the handler is called directly; it only stores to an atomic and sleeps.
+        assert_eq!(unsafe { on_console_event(0) }, 1);
+        let close = std::thread::spawn(|| unsafe { on_console_event(2) });
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!close.is_finished(), "returning ends the process");
+        assert_eq!(close.join().unwrap(), 1);
+        PENDING_CONSOLE_EVENT.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
 
     #[test]
     fn the_first_trigger_wins() {
