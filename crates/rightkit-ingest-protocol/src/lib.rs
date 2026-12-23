@@ -28,3 +28,6 @@ pub use runtime_paths::{
     tls_client_library_name, ytdlp_binary_name,
 };
 pub use types::*;
+
+#[cfg(test)]
+mod tests;

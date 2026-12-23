@@ -213,45 +213,20 @@ fn format_sentence(words: &[TimedToken]) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_word_grouping() {
-        let tokens = vec![
-            TimedToken {
-                text: "▁Hello".to_string(),
-                start: 0.0,
-                end: 0.5,
-            },
-            TimedToken {
-                text: "▁world".to_string(),
-                start: 0.5,
-                end: 1.0,
-            },
-        ];
-
-        let words = group_by_words(&tokens);
-        assert_eq!(words.len(), 2);
-        assert_eq!(words[0].text, "Hello");
-        assert_eq!(words[1].text, "world");
+    fn token(text: &str, start: f32, end: f32) -> TimedToken {
+        TimedToken {
+            text: text.to_string(),
+            start,
+            end,
+        }
     }
 
     #[test]
     fn test_word_grouping_with_hyphenated_word() {
         let tokens = vec![
-            TimedToken {
-                text: "▁twenty".to_string(),
-                start: 0.0,
-                end: 0.3,
-            },
-            TimedToken {
-                text: "-two".to_string(),
-                start: 0.3,
-                end: 0.6,
-            },
-            TimedToken {
-                text: "▁apples".to_string(),
-                start: 0.6,
-                end: 1.0,
-            },
+            token("▁twenty", 0.0, 0.3),
+            token("-two", 0.3, 0.6),
+            token("▁apples", 0.6, 1.0),
         ];
 
         let words = group_by_words(&tokens);
@@ -267,21 +242,9 @@ mod tests {
     #[test]
     fn test_sentence_grouping() {
         let tokens = vec![
-            TimedToken {
-                text: "▁Hello".to_string(),
-                start: 0.0,
-                end: 0.5,
-            },
-            TimedToken {
-                text: "▁world".to_string(),
-                start: 0.5,
-                end: 1.0,
-            },
-            TimedToken {
-                text: ".".to_string(),
-                start: 1.0,
-                end: 1.1,
-            },
+            token("▁Hello", 0.0, 0.5),
+            token("▁world", 0.5, 1.0),
+            token(".", 1.0, 1.1),
         ];
 
         let sentences = group_by_sentences(&tokens);
@@ -294,21 +257,9 @@ mod tests {
     #[test]
     fn test_repetition_preservation() {
         let words = vec![
-            TimedToken {
-                text: "uh".to_string(),
-                start: 0.0,
-                end: 0.5,
-            },
-            TimedToken {
-                text: "uh".to_string(),
-                start: 0.5,
-                end: 1.0,
-            },
-            TimedToken {
-                text: "hello".to_string(),
-                start: 1.0,
-                end: 1.5,
-            },
+            token("uh", 0.0, 0.5),
+            token("uh", 0.5, 1.0),
+            token("hello", 1.0, 1.5),
         ];
 
         let result = format_sentence(&words);
@@ -317,34 +268,14 @@ mod tests {
 
     #[test]
     fn test_space_token_separates_words_from_digits() {
-        // Simulates "like 100" tokenized as [" like", " ", "1", "0", "0"]
-        // The space-only token should act as word boundary
+        // Simulates "like 100" tokenized as [" like", " ", "1", "0", "0"]:
+        // the space-only token is a word boundary.
         let tokens = vec![
-            TimedToken {
-                text: " like".to_string(),
-                start: 0.0,
-                end: 0.5,
-            },
-            TimedToken {
-                text: " ".to_string(), // Space-only token from ▁
-                start: 0.5,
-                end: 0.5,
-            },
-            TimedToken {
-                text: "1".to_string(),
-                start: 0.5,
-                end: 0.6,
-            },
-            TimedToken {
-                text: "0".to_string(),
-                start: 0.6,
-                end: 0.7,
-            },
-            TimedToken {
-                text: "0".to_string(),
-                start: 0.7,
-                end: 0.8,
-            },
+            token(" like", 0.0, 0.5),
+            token(" ", 0.5, 0.5),
+            token("1", 0.5, 0.6),
+            token("0", 0.6, 0.7),
+            token("0", 0.7, 0.8),
         ];
 
         let words = group_by_words(&tokens);
@@ -352,7 +283,6 @@ mod tests {
         assert_eq!(words[0].text, "like");
         assert_eq!(words[1].text, "100");
 
-        // Also test sentence formatting
         let sentence = format_sentence(&words);
         assert_eq!(sentence, "like 100");
     }

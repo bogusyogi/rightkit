@@ -396,11 +396,22 @@ impl ParakeetTDTDecoder {
 mod tests {
     use super::*;
 
+    const HOP: usize = 160;
+    const SR: usize = 16_000;
+
     fn make_vocab(tokens: &[&str]) -> Vocabulary {
         Vocabulary {
             id_to_token: tokens.iter().map(|s| s.to_string()).collect(),
             _blank_id: 0,
         }
+    }
+
+    fn close(a: f32, b: f32) {
+        assert!((a - b).abs() < 1e-6, "{a} != {b}");
+    }
+
+    fn pieces_of(d: &ParakeetTDTDecoder, ids: &[usize], frames: &[usize], durs: &[usize]) -> Vec<TimedPiece> {
+        d.timed_pieces(ids, frames, durs, HOP, SR)
     }
 
     #[test]
@@ -412,17 +423,6 @@ mod tests {
             .decode_with_timestamps(&[0, 1, 2, 3], &[0, 1, 2, 3], &[1, 1, 1, 1], 160, 16000)
             .unwrap();
         assert_eq!(result.text, "like 100");
-    }
-
-    #[test]
-    fn test_digit_spacing_after_article_a() {
-        // Simulates "a 24" tokenized as ["▁a", "2", "4"]
-        let vocab = make_vocab(&["▁a", "2", "4"]);
-        let decoder = ParakeetTDTDecoder::from_vocab(vocab);
-        let result = decoder
-            .decode_with_timestamps(&[0, 1, 2], &[0, 1, 2], &[1, 1, 1], 160, 16000)
-            .unwrap();
-        assert_eq!(result.text, "a 24");
     }
 
     #[test]
@@ -465,22 +465,6 @@ mod tests {
     }
 
     #[test]
-    fn test_tokens_have_correct_spacing() {
-        // Verify individual token texts have spacing applied
-        let vocab = make_vocab(&["▁like", "1", "0", "0"]);
-        let decoder = ParakeetTDTDecoder::from_vocab(vocab);
-        let result = decoder
-            .decode_with_timestamps(&[0, 1, 2, 3], &[0, 1, 2, 3], &[1, 1, 1, 1], 160, 16000)
-            .unwrap();
-
-        // Check token texts - first digit should have space prepended
-        assert_eq!(result.tokens[0].text, " like");
-        assert_eq!(result.tokens[1].text, " 1"); // Space added by heuristic
-        assert_eq!(result.tokens[2].text, "0");
-        assert_eq!(result.tokens[3].text, "0");
-    }
-
-    #[test]
     fn test_full_flow_with_timestamp_processing() {
         use crate::timestamps::{process_timestamps, TimestampMode};
 
@@ -496,7 +480,7 @@ mod tests {
             )
             .unwrap();
 
-        // Test Words mode
+        // Test Words mode (what Undertone likely uses)
         let words = process_timestamps(&result.tokens, TimestampMode::Words);
         let text: String = words
             .iter()
@@ -510,20 +494,11 @@ mod tests {
         assert_eq!(tokens_text.trim(), "like 100 bucks");
     }
 
-    const HOP: usize = 160;
-    const SR: usize = 16_000;
-
-    fn close(a: f32, b: f32) {
-        assert!((a - b).abs() < 1e-6, "{a} != {b}");
-    }
-
     /// Synthetic TDT lattice: tokens at frames 0, 2, 5 with predicted durations 2, 3, 1.
     #[test]
     fn synthetic_lattice_ends_use_predicted_durations() {
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b", "▁c"]));
-        let r = d
-            .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR)
-            .unwrap();
+        let r = d.decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR).unwrap();
         assert_eq!(r.tokens.len(), 3);
         // a: 0.00 -> (0+2) frames = 0.16, next start 0.16 -> 0.16
         close(r.tokens[0].start, 0.0);
@@ -540,9 +515,7 @@ mod tests {
     fn overlapping_duration_is_clamped_to_next_start() {
         // a predicts 3 frames but b starts at frame 1 (0.08 s): a ends at b's start.
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b"]));
-        let r = d
-            .decode_with_timestamps(&[0, 1], &[0, 1], &[3, 1], HOP, SR)
-            .unwrap();
+        let r = d.decode_with_timestamps(&[0, 1], &[0, 1], &[3, 1], HOP, SR).unwrap();
         close(r.tokens[0].end, 0.08);
         close(r.tokens[1].start, 0.08);
         close(r.tokens[1].end, 0.16);
@@ -551,9 +524,7 @@ mod tests {
     #[test]
     fn rnn_t_without_durations_ends_at_next_start() {
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b", "▁c"]));
-        let r = d
-            .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[], HOP, SR)
-            .unwrap();
+        let r = d.decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[], HOP, SR).unwrap();
         close(r.tokens[0].end, 0.16);
         close(r.tokens[1].end, 0.40);
         close(r.tokens[2].end, 0.41);
@@ -599,28 +570,6 @@ mod tests {
         assert!(matches!(no_hop, Err(Error::Config(_))), "hop length 0");
     }
 
-    #[test]
-    fn well_formed_lattice_is_accepted_with_or_without_durations() {
-        let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b", "▁c"]));
-        // One duration per token: the predicted ends of the synthetic lattice.
-        let timed = d
-            .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR)
-            .unwrap();
-        close(timed.tokens[0].end, 0.16);
-        close(timed.tokens[1].end, 0.40);
-        close(timed.tokens[2].end, 0.48);
-        // No durations (RNN-T): each token ends at the next token's start.
-        let rnnt = d
-            .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[], HOP, SR)
-            .unwrap();
-        close(rnnt.tokens[0].end, 0.16);
-        close(rnnt.tokens[1].end, 0.40);
-        close(rnnt.tokens[2].end, 0.41);
-        // An empty lattice is a valid, empty result.
-        let empty = d.decode_with_timestamps(&[], &[], &[], HOP, SR).unwrap();
-        assert!(empty.tokens.is_empty());
-    }
-
     /// The beam path (width 1) reports the same lattice as hits with starts at
     /// `frame * 0.08`; its spans must equal the greedy spans bit for bit.
     #[test]
@@ -629,24 +578,15 @@ mod tests {
         let greedy = d
             .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR)
             .unwrap();
-        let hits = vec![
-            (0usize, 0.0f32, 2usize),
-            (1, 2.0 * 0.08, 3),
-            (2, 5.0 * 0.08, 1),
-        ];
+        let hits = vec![(0usize, 0.0f32, 2usize), (1, 2.0 * 0.08, 3), (2, 5.0 * 0.08, 1)];
         let beam = beam_hit_spans(&hits, HOP, SR, false);
-        let greedy_spans: Vec<(f32, f32)> =
-            greedy.tokens.iter().map(|t| (t.start, t.end)).collect();
+        let greedy_spans: Vec<(f32, f32)> = greedy.tokens.iter().map(|t| (t.start, t.end)).collect();
         assert_eq!(beam, greedy_spans);
     }
 
     #[test]
     fn beam_frames_only_ends_ignores_predicted_durations() {
-        let hits = vec![
-            (0usize, 0.0f32, 2usize),
-            (1, 2.0 * 0.08, 3),
-            (2, 5.0 * 0.08, 1),
-        ];
+        let hits = vec![(0usize, 0.0f32, 2usize), (1, 2.0 * 0.08, 3), (2, 5.0 * 0.08, 1)];
         let spans = beam_hit_spans(&hits, HOP, SR, true);
         close(spans[0].1, 0.16); // next token's frame
         close(spans[1].1, 0.40);
@@ -660,26 +600,15 @@ mod tests {
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b", "▁c"]));
         let pieces = d.timed_pieces(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR);
         assert_eq!(pieces.len(), 3);
-        let spans: Vec<(u64, u64)> = pieces
-            .iter()
-            .map(|p| (p.start_sample, p.end_sample))
-            .collect();
+        let spans: Vec<(u64, u64)> = pieces.iter().map(|p| (p.start_sample, p.end_sample)).collect();
         assert_eq!(spans, vec![(0, 2560), (2560, 6400), (6400, 7680)]);
-        assert_eq!(
-            pieces.iter().map(|p| p.frame).collect::<Vec<_>>(),
-            vec![0, 2, 5]
-        );
+        assert_eq!(pieces.iter().map(|p| p.frame).collect::<Vec<_>>(), vec![0, 2, 5]);
         assert!(pieces.iter().all(|p| p.sample_rate == 16_000));
-        assert_eq!(
-            pieces[0].text, " a",
-            "SentencePiece marker shown as a space"
-        );
+        assert_eq!(pieces[0].text, " a", "SentencePiece marker shown as a space");
         assert_eq!(pieces[2].token_id, 2);
 
         // Seconds from the samples agree with the TimedToken output of the same decode.
-        let tokens = d
-            .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR)
-            .unwrap();
+        let tokens = d.decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR).unwrap();
         for (p, t) in pieces.iter().zip(&tokens.tokens) {
             close(p.start_sample as f32 / SR as f32, t.start);
             close(p.end_sample as f32 / SR as f32, t.end);
@@ -700,10 +629,7 @@ mod tests {
     fn rnn_t_pieces_end_at_the_next_start_and_the_last_gets_ten_ms() {
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b", "▁c"]));
         let pieces = d.timed_pieces(&[0, 1, 2], &[0, 2, 5], &[], HOP, SR);
-        let spans: Vec<(u64, u64)> = pieces
-            .iter()
-            .map(|p| (p.start_sample, p.end_sample))
-            .collect();
+        let spans: Vec<(u64, u64)> = pieces.iter().map(|p| (p.start_sample, p.end_sample)).collect();
         assert_eq!(spans, vec![(0, 2560), (2560, 6400), (6400, 6560)]);
     }
 
@@ -712,17 +638,10 @@ mod tests {
     fn beam_pieces_match_greedy_pieces_bit_for_bit() {
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b", "▁c"]));
         let greedy = d.timed_pieces(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR);
-        let hits = vec![
-            (0usize, 0.0f32, 2usize),
-            (1, 2.0 * 0.08, 3),
-            (2, 5.0 * 0.08, 1),
-        ];
+        let hits = vec![(0usize, 0.0f32, 2usize), (1, 2.0 * 0.08, 3), (2, 5.0 * 0.08, 1)];
         let frames = beam_hit_frames(&hits, HOP, SR);
-        let entries: Vec<(usize, usize, usize)> = hits
-            .iter()
-            .zip(frames)
-            .map(|(&(id, _, dur), f)| (id, f, dur))
-            .collect();
+        let entries: Vec<(usize, usize, usize)> =
+            hits.iter().zip(frames).map(|(&(id, _, dur), f)| (id, f, dur)).collect();
         let beam = lattice_pieces(
             &entries,
             DurationMode::Predicted,
@@ -745,25 +664,11 @@ mod tests {
         assert_eq!(sample_span(4, 0, None, HOP, SR), (5120, 5280));
     }
 
-    // ---- TimedPiece raw end, duration and text parity ----
-
-    fn pieces_of(
-        d: &ParakeetTDTDecoder,
-        ids: &[usize],
-        frames: &[usize],
-        durs: &[usize],
-    ) -> Vec<TimedPiece> {
-        d.timed_pieces(ids, frames, durs, HOP, SR)
-    }
-
     #[test]
     fn raw_end_matches_clamped_end_when_duration_fits_before_the_next_piece() {
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b"]));
         let p = pieces_of(&d, &[0, 1], &[0, 4], &[2, 1]);
-        assert_eq!(
-            (p[0].start_sample, p[0].end_sample, p[0].dur_frames),
-            (0, 2560, 2)
-        );
+        assert_eq!((p[0].start_sample, p[0].end_sample, p[0].dur_frames), (0, 2560, 2));
         assert_eq!(p[0].raw_end_sample(), 2560);
         assert_eq!(p[0].frame_samples, 1280);
     }
@@ -772,11 +677,7 @@ mod tests {
     fn zero_duration_followed_by_another_emission_ends_at_its_start_but_raw_end_is_one_frame() {
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b"]));
         let p = pieces_of(&d, &[0, 1], &[0, 2], &[0, 1]);
-        assert_eq!(
-            (p[0].start_sample, p[0].end_sample),
-            (0, 0),
-            "clamped end keeps its meaning"
-        );
+        assert_eq!((p[0].start_sample, p[0].end_sample), (0, 0), "clamped end keeps its meaning");
         assert_eq!(p[0].dur_frames, 0);
         assert_eq!(p[0].raw_end_sample(), 1280, "start + max(0,1) * 1280");
     }
@@ -794,11 +695,7 @@ mod tests {
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b"]));
         let p = pieces_of(&d, &[0, 1], &[0, 1], &[3, 1]);
         assert_eq!(p[0].end_sample, 1280, "clamped to the next start");
-        assert_eq!(
-            p[0].raw_end_sample(),
-            3 * 1280,
-            "unclamped, past the next start"
-        );
+        assert_eq!(p[0].raw_end_sample(), 3 * 1280, "unclamped, past the next start");
         assert!(p[0].raw_end_sample() > p[1].start_sample);
     }
 
@@ -814,9 +711,7 @@ mod tests {
     fn digit_boundary_guard_gives_the_piece_the_same_text_as_its_token() {
         // "like" + "1": the raw piece alone would weld to "like1".
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁like", "1", "0"]));
-        let r = d
-            .decode_with_timestamps(&[0, 1, 2], &[0, 1, 2], &[1, 1, 1], HOP, SR)
-            .unwrap();
+        let r = d.decode_with_timestamps(&[0, 1, 2], &[0, 1, 2], &[1, 1, 1], HOP, SR).unwrap();
         let p = pieces_of(&d, &[0, 1, 2], &[0, 1, 2], &[1, 1, 1]);
         assert_eq!(p[1].text, " 1");
         assert_eq!(p[1].raw, "1", "raw vocabulary piece is untouched");
@@ -830,9 +725,7 @@ mod tests {
     fn text_less_id_is_dropped_from_both_outputs_by_the_greedy_decoder() {
         let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b"]));
         let ids = [0usize, 99, 1]; // 99 has no text
-        let r = d
-            .decode_with_timestamps(&ids, &[0, 1, 2], &[1, 1, 1], HOP, SR)
-            .unwrap();
+        let r = d.decode_with_timestamps(&ids, &[0, 1, 2], &[1, 1, 1], HOP, SR).unwrap();
         let p = pieces_of(&d, &ids, &[0, 1, 2], &[1, 1, 1]);
         assert_eq!(p.len(), r.tokens.len());
         assert_eq!(p.len(), 2);
@@ -848,8 +741,7 @@ mod tests {
         let table = ["▁a", "▁b"];
         let ids = [0usize, 99, 1];
         let policy = DetokPolicy::canonical_rust();
-        let entries: Vec<(usize, usize, usize)> =
-            ids.iter().enumerate().map(|(i, &id)| (id, i, 1)).collect();
+        let entries: Vec<(usize, usize, usize)> = ids.iter().enumerate().map(|(i, &id)| (id, i, 1)).collect();
         let pieces = lattice_pieces(
             &entries,
             DurationMode::Predicted,
@@ -870,11 +762,7 @@ mod tests {
             })
             .collect();
         let result = assemble_timed_pieces(&decoded, policy);
-        assert_eq!(
-            result.tokens.len(),
-            3,
-            "the detokenizer keeps the text-less id"
-        );
+        assert_eq!(result.tokens.len(), 3, "the detokenizer keeps the text-less id");
         assert_eq!(pieces.len(), 3);
         assert_eq!(pieces[1].text, "");
         assert_eq!(pieces[1].raw, "");
@@ -887,9 +775,7 @@ mod tests {
     fn piece_count_order_index_and_text_equal_the_token_output() {
         use crate::parakeet_core::detok::assemble_timed_pieces;
         use crate::parakeet_core::types::DecodedPiece;
-        let table = [
-            "▁so", "<pad>", "▁uh", ",", "▁at", "6", "0", "▁a", "2", "▁A", "4",
-        ];
+        let table = ["▁so", "<pad>", "▁uh", ",", "▁at", "6", "0", "▁a", "2", "▁A", "4"];
         let ids: Vec<usize> = (0..table.len()).collect();
         let policy = DetokPolicy::canonical_rust();
         let entries: Vec<(usize, usize, usize)> = ids.iter().map(|&i| (i, i * 2, 1)).collect();
@@ -904,27 +790,65 @@ mod tests {
         );
         let decoded: Vec<DecodedPiece> = ids
             .iter()
-            .map(|&i| DecodedPiece {
-                token_id: i,
-                piece: table[i].to_string(),
-                start: 0.0,
-                end: 0.0,
-            })
+            .map(|&i| DecodedPiece { token_id: i, piece: table[i].to_string(), start: 0.0, end: 0.0 })
             .collect();
         let result = assemble_timed_pieces(&decoded, policy);
         assert_eq!(pieces.len(), result.tokens.len());
-        assert!(
-            pieces.len() < table.len(),
-            "special and filler were dropped"
-        );
+        assert!(pieces.len() < table.len(), "special and filler were dropped");
         for (i, (p, t)) in pieces.iter().zip(&result.tokens).enumerate() {
             assert_eq!(p.token_index as usize, i);
             assert_eq!(p.text, t.text, "piece {i}");
         }
         assert!(pieces.iter().any(|p| p.text == " 6"), "digit guard applied");
-        assert!(
-            pieces.iter().any(|p| p.text == "4"),
-            "single uppercase letter keeps A4"
-        );
+        assert!(pieces.iter().any(|p| p.text == "4"), "single uppercase letter keeps A4");
+    }
+
+    #[test]
+    fn test_digit_spacing_after_article_a() {
+        // Simulates "a 24" tokenized as ["▁a", "2", "4"]
+        let vocab = make_vocab(&["▁a", "2", "4"]);
+        let decoder = ParakeetTDTDecoder::from_vocab(vocab);
+        let result = decoder
+            .decode_with_timestamps(&[0, 1, 2], &[0, 1, 2], &[1, 1, 1], 160, 16000)
+            .unwrap();
+        assert_eq!(result.text, "a 24");
+    }
+
+    #[test]
+    fn test_tokens_have_correct_spacing() {
+        // Verify individual token texts have spacing applied
+        let vocab = make_vocab(&["▁like", "1", "0", "0"]);
+        let decoder = ParakeetTDTDecoder::from_vocab(vocab);
+        let result = decoder
+            .decode_with_timestamps(&[0, 1, 2, 3], &[0, 1, 2, 3], &[1, 1, 1, 1], 160, 16000)
+            .unwrap();
+
+        // Check token texts - first digit should have space prepended
+        assert_eq!(result.tokens[0].text, " like");
+        assert_eq!(result.tokens[1].text, " 1"); // Space added by heuristic
+        assert_eq!(result.tokens[2].text, "0");
+        assert_eq!(result.tokens[3].text, "0");
+    }
+
+    #[test]
+    fn well_formed_lattice_is_accepted_with_or_without_durations() {
+        let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b", "▁c"]));
+        // One duration per token: the predicted ends of the synthetic lattice.
+        let timed = d
+            .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR)
+            .unwrap();
+        close(timed.tokens[0].end, 0.16);
+        close(timed.tokens[1].end, 0.40);
+        close(timed.tokens[2].end, 0.48);
+        // No durations (RNN-T): each token ends at the next token's start.
+        let rnnt = d
+            .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[], HOP, SR)
+            .unwrap();
+        close(rnnt.tokens[0].end, 0.16);
+        close(rnnt.tokens[1].end, 0.40);
+        close(rnnt.tokens[2].end, 0.41);
+        // An empty lattice is a valid, empty result.
+        let empty = d.decode_with_timestamps(&[], &[], &[], HOP, SR).unwrap();
+        assert!(empty.tokens.is_empty());
     }
 }

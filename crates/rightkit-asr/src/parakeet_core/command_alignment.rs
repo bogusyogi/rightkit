@@ -218,7 +218,7 @@ mod tests {
         assert!(memo.take_matching(7, &audio).is_none(), "one-shot");
     }
 
-    /// Off (default) encodes every pass; Reuse encodes once per fast → exact
+    /// Off (default) encodes every pass; Reuse encodes once per fast -> exact
     /// pair and hands back the same output; Verify encodes both, returns the
     /// fresh one and reports the comparison; a different window or model never
     /// reuses.

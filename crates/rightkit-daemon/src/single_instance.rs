@@ -21,3 +21,26 @@ pub fn claim_single(suite: &Suite, service: &str) -> SingleInstance {
         Err(SpawnClaimError::Io(error)) => SingleInstance::Failed(error),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_claim_is_held_until_the_first_is_dropped() {
+        let dir = tempfile::tempdir().expect("dir");
+        let suite = Suite::at(dir.path().to_path_buf()).expect("suite");
+        let SingleInstance::Owned(first) = claim_single(&suite, "svc") else {
+            panic!("first claim");
+        };
+        assert!(matches!(
+            claim_single(&suite, "svc"),
+            SingleInstance::Held { pid: None }
+        ));
+        drop(first);
+        assert!(matches!(
+            claim_single(&suite, "svc"),
+            SingleInstance::Owned(_)
+        ));
+    }
+}

@@ -64,20 +64,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn table_has_100_unique_lowercase_codes_including_yue() {
-        assert_eq!(WHISPER_LANGUAGES.len(), 100);
-        let mut sorted = WHISPER_LANGUAGES.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert_eq!(sorted.len(), 100, "codes must be unique");
-        assert!(WHISPER_LANGUAGES
-            .iter()
-            .all(|c| c.chars().all(|ch| ch.is_ascii_lowercase())));
-        assert!(is_whisper_language("yue"));
-        assert_eq!(WHISPER_LANGUAGES[0], "en");
-    }
-
-    #[test]
     fn validation_normalizes_or_rejects() {
         assert_eq!(validate_language(" EN ").unwrap(), "en");
         assert_eq!(validate_language("Yue").unwrap(), "yue");
@@ -90,7 +76,7 @@ mod tests {
     fn unspaced_table_is_valid_codes_and_matches_the_documented_set() {
         assert_eq!(UNSPACED_LANGUAGES, ["ja", "zh", "yue", "th", "lo", "km"]);
         assert!(
-            UNSPACED_LANGUAGES.iter().all(|c| is_whisper_language(c)),
+            UNSPACED_LANGUAGES.iter().copied().all(is_whisper_language),
             "every entry is a real Whisper code"
         );
         assert!(is_unspaced_language(" JA "));
@@ -117,5 +103,19 @@ mod tests {
         assert_eq!(join_segment_text(["a", "b"], "xx"), "a b");
         assert_eq!(join_segment_text([], "en"), "");
         assert_eq!(join_segment_text(["only"], "ja"), "only");
+    }
+
+    #[test]
+    fn table_has_100_unique_lowercase_codes_including_yue() {
+        assert_eq!(WHISPER_LANGUAGES.len(), 100);
+        let mut sorted = WHISPER_LANGUAGES.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 100, "codes must be unique");
+        assert!(WHISPER_LANGUAGES
+            .iter()
+            .all(|c| c.chars().all(|ch| ch.is_ascii_lowercase())));
+        assert!(is_whisper_language("yue"));
+        assert_eq!(WHISPER_LANGUAGES[0], "en");
     }
 }

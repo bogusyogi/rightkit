@@ -126,7 +126,7 @@ pub struct LanguageTranscription {
 }
 
 #[cfg(test)]
-mod language_tests {
+mod tests {
     use super::*;
 
     #[test]

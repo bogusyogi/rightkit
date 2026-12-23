@@ -419,6 +419,8 @@ pub fn authorize_relative_document(
     };
     let outside =
         || ShellError::BrokerDenied("document is outside the granted site root".to_owned());
+    // Both paths come from the page: a network one is judged by its text before the disk is asked.
+    broker.refuse_unopened_network(document)?;
     let html = normalize_existing_file(document)?;
     require(&html, "document")?;
     let base_dir = html
@@ -438,6 +440,7 @@ pub fn authorize_relative_document(
         }
         root
     } else if let Some(root_path) = root_path {
+        broker.refuse_unopened_network(root_path)?;
         let root_file = normalize_existing_file(root_path)?;
         require(&root_file, "site root")?;
         let root = std::fs::canonicalize(root_file.parent().ok_or_else(|| {
@@ -1166,6 +1169,23 @@ mod resolution_tests {
             message(auth(None, Some(&elsewhere))),
             "document is outside the granted site root"
         );
+    }
+
+    #[test]
+    fn an_unopened_network_document_or_root_is_refused_by_text() {
+        let t = tree();
+        let broker = PathBroker::new();
+        let page = t.root.join("index.html");
+        std::fs::write(&page, "x").unwrap();
+        let page = broker.grant_file(&page).unwrap();
+        for network in [r"\\server\share\a.html", "//server/share/a.html"] {
+            // A disk look would answer with a not-found or I/O error instead.
+            denied(authorize_relative_document(&broker, "App", network, None, None).map(|r| r.0));
+            denied(
+                authorize_relative_document(&broker, "App", &page, Some(network), None)
+                    .map(|r| r.0),
+            );
+        }
     }
 
     #[test]

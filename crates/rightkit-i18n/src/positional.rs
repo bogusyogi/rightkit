@@ -40,3 +40,21 @@ pub fn argument_in<'a>(template: &str, text: &'a str) -> Option<&'a str> {
     text.strip_prefix(&template[..open])?
         .strip_suffix(&template[close + 1..])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments_fill_in_order_or_by_number() {
+        assert_eq!(fill("{} of {}", &["1", "2"]), "1 of 2");
+        assert_eq!(fill("{2} before {1}", &["a", "b"]), "b before a");
+        assert_eq!(fill("{} {x} {", &[]), "{} {x} {");
+    }
+
+    #[test]
+    fn an_argument_is_read_back() {
+        assert_eq!(argument_in("Opening {}", "Opening Main"), Some("Main"));
+        assert_eq!(argument_in("Opening {}", "Closing Main"), None);
+    }
+}

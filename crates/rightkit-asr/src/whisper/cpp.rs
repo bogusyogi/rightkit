@@ -725,7 +725,7 @@ impl Drop for WhisperCpp {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::cs_to_sample;
 
     #[test]
     fn centiseconds_map_to_exact_samples_and_clamp() {

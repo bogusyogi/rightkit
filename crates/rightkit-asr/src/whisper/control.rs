@@ -501,11 +501,7 @@ mod tests {
         });
         assert_eq!(probe.completed_windows(), 1);
         assert_eq!(probe.samples_completed(), 30, "counts are the latest event");
-        assert_eq!(
-            probe.fraction(),
-            0.4,
-            "fraction never goes back within a run"
-        );
+        assert_eq!(probe.fraction(), 0.4, "fraction never goes back within a run");
         probe.begin(1, 10);
         assert_eq!(probe.completed_windows(), 0);
         assert_eq!(probe.fraction(), 0.0, "a new run starts from zero");
@@ -519,16 +515,13 @@ mod tests {
             let _guard = state.arm(Some(&token), None, None);
             assert!(!state.poll());
             assert_eq!(state.reason(), None);
-            token.cancel(); // tripped while "whisper_full" is running
+            token.cancel(); // tripped while the native call is running
             assert!(state.poll());
             assert_eq!(state.reason(), Some(InterruptReason::Cancelled));
             assert!(state.poll(), "sticky");
         }
-        // Disarmed: the token pointer is gone, so a stale poll reads nothing and does not trip.
-        assert!(
-            state.poll(),
-            "reason stays until the next arm (read by the caller after return)"
-        );
+        // Disarmed: the stored reason stays until the next arm.
+        assert!(state.poll(), "reason stays until the next arm");
         let _guard = state.arm(None, None, None);
         assert!(
             !state.poll(),
@@ -539,16 +532,14 @@ mod tests {
     #[test]
     fn abort_state_trips_on_deadline() {
         let state = AbortState::new();
-        let _g = state.arm(
-            None,
-            Some(Instant::now() + Duration::from_secs(3_600)),
-            None,
-        );
+        let _g = state.arm(None, Some(Instant::now() + Duration::from_secs(3_600)), None);
         assert!(!state.poll());
         drop(_g);
-        let _g = state.arm(None, Some(Instant::now()), None);
-        let armed_at = Instant::now();
-        while Instant::now() == armed_at {}
+        // A deadline already in the past trips at once, with no sleep.
+        let past = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .expect("an instant one second in the past");
+        let _g = state.arm(None, Some(past), None);
         assert!(state.poll());
         assert_eq!(state.reason(), Some(InterruptReason::DeadlineExceeded));
     }

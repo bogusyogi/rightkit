@@ -207,6 +207,48 @@ fn run_inputs_are_refused_on_create_change_settle_and_resume() {
     }
 }
 
+/// A run id names a folder and a step id names files in it.
+#[test]
+fn an_id_cannot_lead_out_of_the_runs_folder() {
+    let temp = Temp::new("ids");
+    let ctx = Context::new(temp.0.clone());
+    let outside = temp.0.join("pipelines/outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(temp.0.join("pipelines/runs")).unwrap();
+    std::fs::write(outside.join("run.json"), r#"{"run_id":"outside"}"#).unwrap();
+    let not_plain = |answer: GenResult<Value>, key: &str| {
+        let message = answer.expect_err(key).message;
+        assert!(
+            message.contains("not a plain name") && message.contains(key),
+            "{message}"
+        );
+    };
+    for id in [
+        "../outside",
+        "..",
+        "a/../../outside",
+        "sub/run",
+        r"..\outside",
+    ] {
+        let read = call(&ctx, "studio.pipelines.run_get", json!({ "run_id": id }));
+        not_plain(read, "run_id");
+        let mut workflow = workflow();
+        workflow["steps"][0]["id"] = json!(id);
+        let created = call(
+            &ctx,
+            "studio.pipelines.run_create",
+            json!({ "workflow": workflow, "inputs": {} }),
+        );
+        not_plain(created, "steps.id");
+        let finished = call(
+            &ctx,
+            "studio.pipelines.cutright_finish",
+            json!({ "out_name": id }),
+        );
+        not_plain(finished, "out_name");
+    }
+}
+
 #[cfg(feature = "motion")]
 #[test]
 fn motion_render_refuses_a_network_folder() {

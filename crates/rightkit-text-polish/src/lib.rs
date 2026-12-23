@@ -19,6 +19,3 @@ pub mod vocabulary_limits;
 
 #[cfg(feature = "store")]
 pub mod vocabulary_store;
-
-#[cfg(test)]
-mod app_restored_tests;

@@ -257,49 +257,45 @@ mod tests {
     use crate::whisper::LanguageDetection;
     use std::sync::{Arc, Mutex};
 
-    /// Fake decoder (the test seam for the windowing layer). Records window
-    /// lengths and reports one segment and one word per window. Behaviour knobs:
-    /// - `cancel_in_window`: trip this token inside the given 1-based window,
-    ///   the way the abort flag fires mid `whisper_full`, then return the
-    ///   placeholder interruption a real decoder returns.
+    /// Fake window decoder: the decoder seam the windowing layer is written against. It
+    /// records window lengths and reports one segment and one word per window.
+    /// - `cancel_in_window`: trip this token inside the given 1-based window, the way the abort
+    ///   flag fires mid decode, then return the placeholder interruption a real decoder returns.
     /// - `deadline_in_window`: return a deadline interruption in that window.
-    /// - `sleep`: sleep inside each window (lets a wall-clock deadline pass).
     /// - `progress_points`: in-window progress fractions to report.
     #[derive(Default)]
     struct Fake {
         lens: Vec<usize>,
-        seen: Vec<(bool, bool, bool)>, // (first_window, has_cancel, has_deadline)
+        first_windows: Vec<bool>,
+        has_deadline: Vec<bool>,
+        /// Sleep inside each window, so a wall-clock deadline passes.
+        sleep: Option<Duration>,
         cancel_in_window: Option<(usize, CancelToken)>,
         deadline_in_window: Option<usize>,
-        sleep: Option<Duration>,
         progress_points: Vec<f32>,
     }
+
     impl WindowDecoder for Fake {
         fn decode_window(&mut self, s: &[f32], req: &WindowRequest<'_>) -> Result<WindowOutput> {
             self.lens.push(s.len());
-            let n = self.lens.len();
-            self.seen.push((
-                req.first_window,
-                req.cancel.is_some(),
-                req.deadline.is_some(),
-            ));
+            self.first_windows.push(req.first_window);
+            self.has_deadline.push(req.deadline.is_some());
             if let Some(d) = self.sleep {
                 std::thread::sleep(d);
             }
+            let n = self.lens.len();
             if let Some(f) = req.progress {
                 for p in &self.progress_points {
                     f(*p);
                 }
             }
-            if let Some((at, token)) = &self.cancel_in_window {
-                if *at == n {
-                    token.cancel();
-                    assert!(
-                        req.cancel.is_some_and(CancelToken::is_cancelled),
-                        "the decoder sees the same flag"
-                    );
-                    return Err(interrupted_error(InterruptReason::Cancelled));
-                }
+            if let Some((_, token)) = self.cancel_in_window.as_ref().filter(|(at, _)| *at == n) {
+                token.cancel();
+                assert!(
+                    req.cancel.is_some_and(CancelToken::is_cancelled),
+                    "the decoder sees the same flag"
+                );
+                return Err(interrupted_error(InterruptReason::Cancelled));
             }
             if self.deadline_in_window == Some(n) {
                 return Err(interrupted_error(InterruptReason::DeadlineExceeded));
@@ -322,6 +318,7 @@ mod tests {
                 language: req.lang.unwrap_or("fr").to_string(),
             })
         }
+
         fn detect_window(&mut self, _s: &[f32]) -> Result<LanguageDetection> {
             Err(Error::Config("fake does not detect".into()))
         }
@@ -338,7 +335,7 @@ mod tests {
         audio_ctx: 0,
     };
 
-    fn no_control<'a>() -> RunControl<'a> {
+    fn none<'a>() -> RunControl<'a> {
         RunControl {
             cancel: None,
             total_deadline: None,
@@ -362,6 +359,20 @@ mod tests {
         transcribe_windowed(m, audio, None, DEFAULT, ctl)
     }
 
+    fn expect_interrupted(
+        r: std::result::Result<WindowOutput, Windowed>,
+    ) -> (InterruptReason, WindowOutput, usize, usize) {
+        match r {
+            Err(Windowed::Interrupted {
+                reason,
+                partial,
+                windows_completed,
+                windows_estimated,
+            }) => (reason, partial, windows_completed, windows_estimated),
+            other => panic!("expected an interruption, got {other:?}"),
+        }
+    }
+
     #[test]
     fn long_audio_is_cut_in_the_quiet_gap_and_language_locks() {
         // 70 s of tone with a silent gap at ~28.5 s (inside the 27.76-30 s search region).
@@ -370,7 +381,7 @@ mod tests {
             *s = 0.0;
         }
         let mut m = Fake::default();
-        let out = run(&mut m, &audio, &no_control()).unwrap();
+        let out = run(&mut m, &audio, &none()).unwrap();
         assert_eq!(out.language, "fr");
         assert_eq!(
             m.lens.iter().sum::<usize>(),
@@ -390,11 +401,11 @@ mod tests {
             "segment offsets must be monotonic"
         );
         assert_eq!(
-            m.seen.iter().filter(|s| s.0).count(),
+            m.first_windows.iter().filter(|first| **first).count(),
             1,
             "exactly the first window is marked first"
         );
-        assert!(m.seen[0].0);
+        assert!(m.first_windows[0]);
     }
 
     #[test]
@@ -407,7 +418,7 @@ mod tests {
             &audio,
             Some("en".into()),
             DEFAULT,
-            &no_control(),
+            &none(),
         )
         .unwrap();
         assert_eq!(m.lens.len(), 2);
@@ -424,20 +435,6 @@ mod tests {
             out.segments[1].raw_text, " w2",
             "raw text is carried through untouched"
         );
-    }
-
-    fn expect_interrupted(
-        r: std::result::Result<WindowOutput, Windowed>,
-    ) -> (InterruptReason, WindowOutput, usize, usize) {
-        match r {
-            Err(Windowed::Interrupted {
-                reason,
-                partial,
-                windows_completed,
-                windows_estimated,
-            }) => (reason, partial, windows_completed, windows_estimated),
-            other => panic!("expected an interruption, got {other:?}"),
-        }
     }
 
     #[test]
@@ -458,7 +455,7 @@ mod tests {
         let ctl = RunControl {
             cancel: Some(&token),
             progress: Some(&progress),
-            ..no_control()
+            ..none()
         };
         let mut m = Fake::default();
         let (reason, partial, done, est) = expect_interrupted(run(&mut m, &audio, &ctl));
@@ -482,7 +479,7 @@ mod tests {
         token.cancel();
         let ctl = RunControl {
             cancel: Some(&token),
-            ..no_control()
+            ..none()
         };
         let mut m = Fake::default();
         let (reason, partial, done, _) = expect_interrupted(run(&mut m, &tone(5), &ctl));
@@ -504,7 +501,7 @@ mod tests {
         let token = CancelToken::new();
         let ctl = RunControl {
             cancel: Some(&token),
-            ..no_control()
+            ..none()
         };
         let mut m = Fake {
             cancel_in_window: Some((2, token.clone())),
@@ -525,8 +522,7 @@ mod tests {
             deadline_in_window: Some(3),
             ..Fake::default()
         };
-        let (reason, partial, done, est) =
-            expect_interrupted(run(&mut m, &audio, &no_control()));
+        let (reason, partial, done, est) = expect_interrupted(run(&mut m, &audio, &none()));
         assert_eq!(reason, InterruptReason::DeadlineExceeded);
         assert_eq!(done, 2);
         assert_eq!(est, 3);
@@ -539,57 +535,21 @@ mod tests {
     }
 
     #[test]
-    fn whole_recording_deadline_stops_between_windows_and_keeps_partial() {
-        // Each fake window takes ~600 ms; the whole-recording bound is 500 ms from
-        // now, so the check before window 2 fires.
-        let audio = tone(70);
-        let ctl = RunControl {
-            total_deadline: Some(Instant::now() + Duration::from_millis(500)),
-            ..no_control()
-        };
-        let mut m = Fake {
-            sleep: Some(Duration::from_millis(600)),
-            ..Fake::default()
-        };
-        let (reason, partial, done, _) = expect_interrupted(run(&mut m, &audio, &ctl));
-        assert_eq!(reason, InterruptReason::DeadlineExceeded);
-        assert_eq!(m.lens.len(), 1);
-        assert_eq!(done, 1);
-        assert_eq!(partial.segments.len(), 1);
-    }
-
-    #[test]
-    fn decoder_receives_the_earlier_of_window_and_total_deadline() {
-        let audio = vec![0.1f32; 16_000];
-        let mut m = Fake::default();
-        let far = Instant::now() + Duration::from_secs(3_600);
-        let ctl = RunControl {
-            total_deadline: Some(far),
-            window_deadline: Some(Duration::from_secs(10)),
-            ..no_control()
-        };
-        run(&mut m, &audio, &ctl).unwrap();
-        assert!(m.seen[0].2);
-        let mut m = Fake::default();
-        run(&mut m, &audio, &no_control()).unwrap();
-        assert!(
-            !m.seen[0].2,
-            "no bound anywhere means no deadline in the request"
-        );
-    }
-
-    #[test]
     fn non_interruption_errors_stay_plain_failures() {
         struct Bad;
         impl WindowDecoder for Bad {
-            fn decode_window(&mut self, _: &[f32], _: &WindowRequest<'_>) -> Result<WindowOutput> {
+            fn decode_window(
+                &mut self,
+                _: &[f32],
+                _: &WindowRequest<'_>,
+            ) -> Result<WindowOutput> {
                 Err(Error::Model("boom".into()))
             }
             fn detect_window(&mut self, _: &[f32]) -> Result<LanguageDetection> {
                 unreachable!()
             }
         }
-        let r = transcribe_windowed(&mut Bad, &tone(2), None, DEFAULT, &no_control());
+        let r = transcribe_windowed(&mut Bad, &tone(2), None, DEFAULT, &none());
         assert!(matches!(r, Err(Windowed::Failed(Error::Model(_)))));
     }
 
@@ -601,7 +561,7 @@ mod tests {
         let progress = ProgressCallback::new(move |p| sink.lock().unwrap().push(*p));
         let ctl = RunControl {
             progress: Some(&progress),
-            ..no_control()
+            ..none()
         };
         let mut m = Fake {
             progress_points: vec![0.25, 0.75],
@@ -635,12 +595,60 @@ mod tests {
     }
 
     #[test]
+    fn estimate_windows_rounds_up_and_is_at_least_one() {
+        assert_eq!(estimate_windows(0), 1);
+        assert_eq!(estimate_windows(1), 1);
+        assert_eq!(estimate_windows(WHISPER_WINDOW_SAMPLES), 1);
+        assert_eq!(estimate_windows(WHISPER_WINDOW_SAMPLES + 1), 2);
+    }
+
+    #[test]
+    fn whole_recording_deadline_stops_between_windows_and_keeps_partial() {
+        // Each fake window takes ~600 ms; the whole-recording bound is 500 ms from
+        // now, so the check before window 2 fires.
+        let audio = tone(70);
+        let ctl = RunControl {
+            total_deadline: Some(Instant::now() + Duration::from_millis(500)),
+            ..none()
+        };
+        let mut m = Fake {
+            sleep: Some(Duration::from_millis(600)),
+            ..Fake::default()
+        };
+        let (reason, partial, done, _) = expect_interrupted(run(&mut m, &audio, &ctl));
+        assert_eq!(reason, InterruptReason::DeadlineExceeded);
+        assert_eq!(m.lens.len(), 1);
+        assert_eq!(done, 1);
+        assert_eq!(partial.segments.len(), 1);
+    }
+
+    #[test]
+    fn decoder_receives_the_earlier_of_window_and_total_deadline() {
+        let audio = vec![0.1f32; 16_000];
+        let mut m = Fake::default();
+        let far = Instant::now() + Duration::from_secs(3_600);
+        let ctl = RunControl {
+            total_deadline: Some(far),
+            window_deadline: Some(Duration::from_secs(10)),
+            ..none()
+        };
+        run(&mut m, &audio, &ctl).unwrap();
+        assert!(m.has_deadline[0]);
+        let mut m = Fake::default();
+        run(&mut m, &audio, &none()).unwrap();
+        assert!(
+            !m.has_deadline[0],
+            "no bound anywhere means no deadline in the request"
+        );
+    }
+
+    #[test]
     fn probe_is_updated_by_the_decode_loop_without_a_callback() {
         let audio = tone(70);
         let probe = ProgressProbe::new();
         let ctl = RunControl {
             probe: Some(&probe),
-            ..no_control()
+            ..none()
         };
         let mut m = Fake {
             progress_points: vec![0.25, 0.75],
@@ -674,15 +682,7 @@ mod tests {
             }
         }
         let mut p = Probe(true);
-        transcribe_windowed(&mut p, &tone(1), None, DEFAULT, &no_control()).unwrap();
+        transcribe_windowed(&mut p, &tone(1), None, DEFAULT, &none()).unwrap();
         assert!(!p.0);
-    }
-
-    #[test]
-    fn estimate_windows_rounds_up_and_is_at_least_one() {
-        assert_eq!(estimate_windows(0), 1);
-        assert_eq!(estimate_windows(1), 1);
-        assert_eq!(estimate_windows(WHISPER_WINDOW_SAMPLES), 1);
-        assert_eq!(estimate_windows(WHISPER_WINDOW_SAMPLES + 1), 2);
     }
 }

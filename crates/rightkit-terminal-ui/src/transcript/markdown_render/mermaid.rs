@@ -99,3 +99,6 @@ pub(super) fn render(source: &str, width: Option<usize>, theme: &Theme) -> Vec<L
         })
         .collect()
 }
+
+#[cfg(test)]
+mod mermaid_tests;

@@ -128,7 +128,7 @@ fn normalize_phrase_for_bias(phrase: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::Vocabulary;
 
     fn make_vocab(tokens: &[&str]) -> Vocabulary {
         Vocabulary {
@@ -152,11 +152,6 @@ mod tests {
         assert_eq!(vocab.encode_phrase_greedy("Zephyr"), None);
         assert_eq!(vocab.encode_phrase_greedy("   "), None);
     }
-}
-
-#[cfg(test)]
-mod crlf_tests {
-    use super::Vocabulary;
 
     #[test]
     fn crlf_lines_and_ids_parse_without_carriage_returns() {

@@ -1129,7 +1129,7 @@ pub(crate) const BUILTIN_CAPABILITY_META: &[(&str, &str, bool)] = &[
     ("browser_read", "Read what an open browser session is currently showing: the rendered page text, and every interactive element with the CSS selector needed to act on it. Pass those selectors to browser_act. Fail: unknown session id.", true),
     ("browser_screenshot", "Capture what an open browser session looks like right now, as a PNG you can see. Use it to check layout, styling, and visual regressions \u{2014} things page text cannot tell you. Fail: unknown session id.", true),
     ("cloudflare", "Cloudflare account API: inspect Pages, R2 & Workers; upload one workspace file to R2; retry/rollback Pages deployments; trigger an existing Workers Build. Uses host-stored OAuth/API-token credentials. Git-linked Pages/Workers deploy automatically after git push.", false),
-    ("computer", "Operate the desktop: screenshot, move, click, type, press keys, scroll (Linux X11 with xdotool and ImageMagick). Every action returns a screenshot; actions other than screenshot need approval.", false),
+    ("computer", "Operate the desktop: take a screenshot, move the pointer, click, type text, press keys or scroll. Coordinates are screen pixels from the top-left, as seen in the latest screenshot. Every action returns a fresh screenshot. Actions other than screenshot need approval.", false),
     ("config", "Read/set/list daemon config keys. Ops: get(key), set(key, value), list(). Returns JSON values. Fail: key not found (get), invalid key format (set).", false),
     ("context7", "Fetch up-to-date library documentation from context7.com. Use 'resolve-library-id' first to find the library's context7 ID, then 'get-library-docs' to retrieve focused docs. Always use this before answering questions about library APIs, configuration options, or version-specific behaviour.", true),
     ("dev_tunnel_proxy", "Expose a local development server through a registered tunnel provider and return the provider's public handle.", false),
@@ -1611,7 +1611,6 @@ mod mobile_capability_gate_tests {
 #[cfg(test)]
 mod resource_selector_tests {
     use super::*;
-    use crate::tool_trait::Tool;
 
     #[test]
     fn spawn_subagent_only_requires_process_for_authenticated_cli_runtime() {

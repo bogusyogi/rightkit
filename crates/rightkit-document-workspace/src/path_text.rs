@@ -14,7 +14,10 @@ pub(crate) fn read_text(path: &str) -> (bool, Vec<String>) {
         {
             text = format!(r"\\{}", &rest[4..]);
         // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
-        } else if path.starts_with(r"\\?\") && rest.as_bytes().get(1) == Some(&b':') {
+        // A letter before the colon: `\\?\::{GUID}` names a shell place, not a drive.
+        } else if path.starts_with(r"\\?\")
+            && matches!(rest.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+        {
             text = rest.to_string();
         }
     }

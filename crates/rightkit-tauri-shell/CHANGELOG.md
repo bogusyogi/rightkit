@@ -2,8 +2,11 @@
 
 ## 0.8.23
 
+- Security (Windows): a denied webview whose native DevTools step Tauri drops without running it is refused. Before, `devtools::apply_native` read a dropped step as success and the shell went on setting the webview up. Dropped at once, the call now returns `DevToolsError::NativePolicyNotApplied`; dropped later, the error is printed. In both cases a close of the webview is asked for; it reaches the webview only once Tauri can find it again. A step that is only waiting for the main thread still returns `Ok`, as before, so a caller off the main thread is still told `Ok` early. Not compiled and not run on Windows.
 - Additive: `PathBroker::granted_at_or_above_by_text`, whether a path is an opened file or a folder at or above one, by its text alone.
-- Security: `require_file`, `require_write_target`, `regrant_saved_target` and `grant_stream` refuse a network or device path that matches no granted or just written file, before the disk is asked. On Windows, looking at such a path contacts that server.
+- Security: `require_file`, `require_write_target`, `regrant_saved_target` and `grant_stream`, and `site::authorize_relative_document` for its document and its root, refuse a network or device path that matches no granted or just written file, before the disk is asked. On Windows, looking at such a path contacts that server.
+- Security: `\\?\::{GUID}` is judged as a device path, not as a drive.
+- Security: `RecoveryStore::save` judges a network path in the page's snapshot by its text, before the disk is asked, and the file and folder pickers ignore a network starting folder that holds nothing opened.
 - Fix (feature `pro-bridge`): a state file that holds both flags but no `migrated` keeps its own `pro_resolution_enabled`. Before, the first read replaced it with `keychain_sync_enabled`.
 - Compatible number kept on purpose: `PickOptions` gains the field `keep_shortcuts`. It arrives as JSON from the page, so no caller builds it as a literal; 0.9.0 would move every app for one optional field.
 - Additive. Feature `companion` (off by default), moved from an app: `companion_tie` (a window that lives only beside its companion program), `owned_view::OwnedView` (the companion run hidden as a view child), `liveness::watch`, `darwin_notices::watch` and `macos_dock::set_policy_with_icon`. Not compiled.

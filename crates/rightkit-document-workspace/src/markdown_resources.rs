@@ -2,7 +2,10 @@
 //! function is synchronous; the host runs them off its IPC thread.
 
 use crate::error::{broker_error, WorkspaceError};
-use crate::grants::PathGrants;
+use crate::explorer::path_to_string;
+use crate::grants::{granted_file, PathGrants};
+use crate::links::links_allowed;
+use crate::path_text::text_below;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use rightkit_fs::atomic::create_dir_all_durable;
 use rightkit_fs::digest::sha256_bytes;
@@ -82,9 +85,7 @@ pub fn inspect_markdown_resources(
     requests: Vec<MarkdownResourceRequest>,
 ) -> Result<Vec<MarkdownResourceResult>, WorkspaceError> {
     check_inspection_request_count(requests.len())?;
-    let authorized = grants
-        .require_existing_file(document_path)
-        .map_err(broker_error)?;
+    let authorized = granted_file(document_path, grants).map_err(broker_error)?;
     let document = PathBuf::from(authorized);
     let root = std::fs::canonicalize(
         document
@@ -130,7 +131,14 @@ fn inspect_resource(
             return result;
         }
     };
-    let target = match std::fs::canonicalize(root.join(relative)) {
+    let target = root.join(relative);
+    // A link to a share outside the root is refused before it is followed.
+    let shown = path_to_string(root);
+    if !links_allowed(&target, &|path| text_below(&shown, path).is_some()) {
+        result.error = Some("path-escape".to_string());
+        return result;
+    }
+    let target = match std::fs::canonicalize(target) {
         Ok(path) => path,
         Err(_) => {
             result.error = Some("missing-target".to_string());
@@ -291,9 +299,7 @@ pub fn save_markdown_asset(
         ));
     }
 
-    let authorized_doc = grants
-        .require_existing_file(&req.document_path)
-        .map_err(broker_error)?;
+    let authorized_doc = granted_file(&req.document_path, grants).map_err(broker_error)?;
     let doc_path = PathBuf::from(authorized_doc);
     let doc_parent = doc_path
         .parent()
@@ -311,6 +317,12 @@ pub fn save_markdown_asset(
 
     let canonical_parent = canonicalize_plain(doc_parent)
         .map_err(|e| WorkspaceError::Io(format!("canonicalize document parent: {e}")))?;
+    // Nor is a link in that name followed to a share outside the document's folder.
+    let parent = path_to_string(&canonical_parent);
+    let inside = |target: &str| text_below(&parent, target).is_some();
+    if !links_allowed(&canonical_parent.join(&folder_name), &inside) {
+        return Err(escape_error(rightkit_fs::ContainError::Escapes));
+    }
     // The assets folder may not exist yet: resolve it leniently (the deepest existing ancestor is
     // followed through links and must stay inside the document's folder), create it, then resolve
     // it again strictly so nothing that was created can lead out.
@@ -629,4 +641,87 @@ fn relative_path(base: &Path, target: &Path) -> String {
         .strip_prefix(base)
         .map(|path| path.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|_| target.to_string_lossy().replace('\\', "/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        rollback_markdown_asset, save_markdown_asset, MarkdownAssetTransactions,
+        SaveMarkdownAssetRequest,
+    };
+    use crate::grants::testing::MemoryGrants;
+    use crate::grants::PathGrants;
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+    use std::fs;
+
+    struct TestDir(std::path::PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            let mut nonce = [0_u8; 12];
+            getrandom::fill(&mut nonce).unwrap();
+            let suffix = rightkit_crypto::hex_encode(&nonce);
+            let path = std::env::temp_dir().join(format!("rightkit-markdown-assets-{suffix}"));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn save_request(document_path: String, bytes: &[u8]) -> SaveMarkdownAssetRequest {
+        SaveMarkdownAssetRequest {
+            payload_base64: BASE64.encode(bytes),
+            hint_name: "diagram.png".to_string(),
+            mime_kind: "png".to_string(),
+            document_path,
+            assets_folder: Some("assets".to_string()),
+        }
+    }
+
+    #[test]
+    fn rollback_refuses_a_changed_file_and_consumes_authority() {
+        let dir = TestDir::new();
+        let document = dir.path().join("doc.md");
+        fs::write(&document, "# doc").unwrap();
+        let broker = MemoryGrants::default();
+        let granted = broker.grant_existing_file_path(&document).unwrap();
+        let transactions = MarkdownAssetTransactions::default();
+        let saved = save_markdown_asset(save_request(granted, b"original"), &broker, &transactions)
+            .unwrap();
+        fs::write(&saved.absolute_path, b"changed").unwrap();
+        let token = saved.rollback_token.unwrap();
+        assert!(rollback_markdown_asset(&transactions, &token).is_err());
+        assert_eq!(fs::read(&saved.absolute_path).unwrap(), b"changed");
+        assert!(!rollback_markdown_asset(&transactions, &token).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_asset_folder_escape_is_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TestDir::new();
+        let outside = TestDir::new();
+        let document = dir.path().join("doc.md");
+        fs::write(&document, "# doc").unwrap();
+        symlink(outside.path(), dir.path().join("assets")).unwrap();
+        let broker = MemoryGrants::default();
+        let granted = broker.grant_existing_file_path(&document).unwrap();
+        let result = save_markdown_asset(
+            save_request(granted, b"escape"),
+            &broker,
+            &MarkdownAssetTransactions::default(),
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
 }

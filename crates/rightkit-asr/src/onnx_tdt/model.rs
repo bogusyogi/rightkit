@@ -1174,8 +1174,8 @@ fn parse_vocab(raw: &str) -> Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod vocab_tests {
-    use super::parse_vocab;
+mod tests {
+    use super::*;
 
     #[test]
     fn reads_the_onnx_indexed_format() {
@@ -1210,11 +1210,6 @@ mod vocab_tests {
         // An empty vocabulary underflows `blank_id()` (`len() - 1`).
         assert!(parse_vocab("\n\n").is_err());
     }
-}
-
-#[cfg(test)]
-mod buffer_reuse_tests {
-    use super::*;
 
     fn encoded(enc_dim: usize, time_steps: usize) -> EncoderOutput {
         EncoderOutput {
@@ -1318,11 +1313,6 @@ mod buffer_reuse_tests {
             assert_eq!(&out[1..], enc.frame(t).as_slice());
         }
     }
-}
-
-#[cfg(test)]
-mod preallocated_shape_tests {
-    use super::validate_logits_shape;
 
     const VOCAB_SIZE: usize = 8193;
 

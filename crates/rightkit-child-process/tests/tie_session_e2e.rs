@@ -5,11 +5,12 @@
 use std::io::{BufRead, BufReader};
 use std::os::fd::RawFd;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const ROLE: &str = "RK_SESSION_ROLE";
-const TAG: &str = "RK_SESSION_TAG";
+const PIDS: &str = "RK_SESSION_PIDS";
 
 fn leading_a_session(command: &mut Command) -> &mut Command {
     command.stdin(Stdio::null()).stdout(Stdio::null());
@@ -41,11 +42,17 @@ fn processes() -> Vec<(u32, u32, String)> {
         .collect()
 }
 
-fn jobs(tag: &str) -> Vec<(u32, u32)> {
-    let jobs = [format!("sleep 300.{tag}1"), format!("sleep 300.{tag}2")];
+/// `(pid, process group)` of those sleeps recorded in `pids` that still run. The arguments are read
+/// again, so a number that now belongs to another program is not one of them.
+fn jobs(pids: &Path) -> Vec<(u32, u32)> {
+    let recorded = std::fs::read_to_string(pids).unwrap_or_default();
+    let recorded: Vec<u32> = recorded
+        .split_inclusive('\n')
+        .filter_map(|line| line.strip_suffix('\n')?.parse().ok())
+        .collect();
     processes()
         .into_iter()
-        .filter(|(_, _, args)| jobs.iter().any(|job| args == job))
+        .filter(|(pid, _, args)| recorded.contains(pid) && args == "sleep 300")
         .map(|(pid, group, _)| (pid, group))
         .collect()
 }
@@ -55,7 +62,7 @@ fn supervisor_role() {
     let Ok(role) = std::env::var(ROLE) else {
         return;
     };
-    let tag = std::env::var(TAG).expect("tag");
+    let pids = std::env::var_os(PIDS).expect("pid file");
     let mut leader = if role == "ends" {
         let mut command = Command::new("sleep");
         command.arg("1");
@@ -65,8 +72,9 @@ fn supervisor_role() {
         let mut command = Command::new("bash");
         command.args([
             "-c",
-            &format!("set -m; sleep 300.{tag}1 & sleep 300.{tag}2 & wait"),
+            "set -m; sleep 300 & echo $! >> \"$0\"; sleep 300 & echo $! >> \"$0\"; wait",
         ]);
+        command.arg(pids);
         command
     };
     let mut child = leading_a_session(&mut leader)
@@ -82,7 +90,7 @@ fn supervisor_role() {
 
 /// Starts the supervisor and returns it once it has reported its leader. `marker` appears in its
 /// arguments, which its forked watchdog shares.
-fn supervisor(role: &str, tag: &str, marker: &str) -> Child {
+fn supervisor(role: &str, pids: &Path, marker: &str) -> Child {
     let mut supervisor = Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "--exact",
@@ -92,7 +100,7 @@ fn supervisor(role: &str, tag: &str, marker: &str) -> Child {
             marker,
         ])
         .env(ROLE, role)
-        .env(TAG, tag)
+        .env(PIDS, pids)
         .stdout(Stdio::piped())
         .spawn()
         .expect("supervisor starts");
@@ -122,22 +130,24 @@ fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     true
 }
 
-fn survivors_after_kill(role: &str, tag: &str) -> usize {
-    let mut supervisor = supervisor(role, tag, "rk-session-jobs");
+fn survivors_after_kill(role: &str) -> usize {
+    let dir = tempfile::tempdir().expect("scratch folder");
+    let pids = dir.path().join("pids");
+    let mut supervisor = supervisor(role, &pids, "rk-session-jobs");
     assert!(
-        within(Duration::from_secs(10), || jobs(tag).len() == 2),
+        within(Duration::from_secs(10), || jobs(&pids).len() == 2),
         "both jobs run"
     );
-    let running = jobs(tag);
+    let running = jobs(&pids);
     assert_ne!(running[0].1, running[1].1, "each job has its own group");
     // Let the watchdog record the jobs.
     std::thread::sleep(Duration::from_millis(800));
     supervisor.kill().expect("SIGKILL the supervisor");
     supervisor.wait().expect("reap");
-    within(Duration::from_secs(3), || jobs(tag).is_empty());
-    let survivors = jobs(tag);
+    within(Duration::from_secs(3), || jobs(&pids).is_empty());
+    let survivors = jobs(&pids);
     for &(pid, _) in &survivors {
-        // SAFETY: a pid this test started a moment ago.
+        // SAFETY: a sleep this test started, seen running just above.
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
     }
     survivors.len()
@@ -145,12 +155,8 @@ fn survivors_after_kill(role: &str, tag: &str) -> usize {
 
 #[test]
 fn a_killed_supervisor_takes_every_job_of_its_terminal_session() {
-    let tag = std::process::id() % 900;
-    assert_eq!(
-        survivors_after_kill("untied", &format!("{}", tag + 1000)),
-        2
-    );
-    assert_eq!(survivors_after_kill("tied", &format!("{}", tag + 2000)), 0);
+    assert_eq!(survivors_after_kill("untied"), 2);
+    assert_eq!(survivors_after_kill("tied"), 0);
 }
 
 /// Whether the read end reports that nobody holds the other end any more.
@@ -213,7 +219,7 @@ fn the_session_watchdog_exits_after_its_terminal_ends_normally() {
             .filter(|(_, _, args)| args.contains(&marker))
             .count()
     };
-    let mut supervisor = supervisor("ends", "0", &marker);
+    let mut supervisor = supervisor("ends", Path::new(""), &marker);
     assert_eq!(marked(), 2, "the supervisor and its watchdog");
     let left = within(Duration::from_secs(5), || marked() == 1);
     let _ = supervisor.kill();

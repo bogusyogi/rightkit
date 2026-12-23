@@ -862,18 +862,6 @@ mod tests {
     }
 
     #[test]
-    fn unspaced_languages_join_without_inserted_spaces() {
-        for lang in ["ja", "zh", "yue", "th", "lo", "km"] {
-            let t = assemble_transcript(
-                out(lang, vec![seg("あ", "あ", 0), seg("い", "い", 160)]),
-                None,
-            );
-            assert_eq!(t.text, "あい", "{lang}");
-            assert_eq!(t.raw_text, "あい");
-        }
-    }
-
-    #[test]
     fn partial_transcript_is_assembled_like_a_full_one() {
         let partial = out("", vec![seg("one", " one", 0)]);
         let t = assemble_transcript(partial, None);
@@ -915,7 +903,7 @@ mod tests {
                 beam_size: 1,
                 best_of: 1,
                 carry_context: false,
-                audio_ctx: 0
+                audio_ctx: 0,
             }
         );
         assert_eq!(DecodeQuality::default(), o.quality);
@@ -931,7 +919,7 @@ mod tests {
                 beam_size: 5,
                 best_of: 5,
                 carry_context: true,
-                audio_ctx: 0
+                audio_ctx: 0,
             }
         );
         let zero = DecodeQuality {
@@ -948,28 +936,26 @@ mod tests {
             beam_size: 8,
             best_of: 8,
             carry_context: false,
-            audio_ctx: 0
+            audio_ctx: 0,
         }
         .validate()
         .is_ok());
-    }
-
-    #[test]
-    fn options_with_callbacks_are_clone_and_debug() {
-        let o = WhisperOptions {
-            cancel: Some(CancelToken::new()),
-            progress: Some(ProgressCallback::new(|_| {})),
-            ..WhisperOptions::default()
+        let long_context = DecodeQuality {
+            audio_ctx: DecodeQuality::MAX_AUDIO_CTX + 1,
+            ..DecodeQuality::default()
         };
-        let c = o.clone();
-        assert!(format!("{c:?}").contains("ProgressCallback"));
+        assert!(matches!(long_context.validate(), Err(Error::Config(_))));
     }
 
     #[test]
     fn default_detect_window_controlled_checks_before_starting() {
         struct D(usize);
         impl WindowDecoder for D {
-            fn decode_window(&mut self, _: &[f32], _: &WindowRequest<'_>) -> Result<WindowOutput> {
+            fn decode_window(
+                &mut self,
+                _: &[f32],
+                _: &WindowRequest<'_>,
+            ) -> Result<WindowOutput> {
                 unreachable!()
             }
             fn detect_window(&mut self, _: &[f32]) -> Result<LanguageDetection> {
@@ -998,5 +984,28 @@ mod tests {
         );
         assert!(d.detect_window_controlled(&[0.0], None, None).is_ok());
         assert_eq!(d.0, 1);
+    }
+
+    #[test]
+    fn unspaced_languages_join_without_inserted_spaces() {
+        for lang in ["ja", "zh", "yue", "th", "lo", "km"] {
+            let t = assemble_transcript(
+                out(lang, vec![seg("あ", "あ", 0), seg("い", "い", 160)]),
+                None,
+            );
+            assert_eq!(t.text, "あい", "{lang}");
+            assert_eq!(t.raw_text, "あい");
+        }
+    }
+
+    #[test]
+    fn options_with_callbacks_are_clone_and_debug() {
+        let o = WhisperOptions {
+            cancel: Some(CancelToken::new()),
+            progress: Some(ProgressCallback::new(|_| {})),
+            ..WhisperOptions::default()
+        };
+        let c = o.clone();
+        assert!(format!("{c:?}").contains("ProgressCallback"));
     }
 }

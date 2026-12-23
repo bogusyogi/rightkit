@@ -40,3 +40,21 @@ pub fn patch_files(patch: &str) -> Vec<String> {
         .filter(|path| !path.is_empty())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_headers_name_the_files() {
+        let patch = "*** Begin Patch\n*** Update File: a.rs \n*** Move to: b.rs\n+x\n*** End Patch";
+        assert_eq!(patch_files(patch), ["a.rs", "b.rs"]);
+    }
+
+    #[test]
+    fn work_is_the_session_outside_a_branch() {
+        let missing = Path::new("no-such-repository");
+        assert_eq!(work_id_for(missing, "s1"), "session:s1");
+        assert_eq!(repo_root(missing), missing);
+    }
+}

@@ -2615,28 +2615,7 @@ mod crash_hook_tests {
     use std::time::{Duration, Instant};
 
     fn fixture() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let examples = exe.parent().unwrap().parent().unwrap().join("examples");
-        let exact = if cfg!(windows) {
-            "engine_fixture.exe"
-        } else {
-            "engine_fixture"
-        };
-        if examples.join(exact).is_file() {
-            return examples.join(exact);
-        }
-        std::fs::read_dir(&examples)
-            .unwrap()
-            .filter_map(Result::ok)
-            .find(|entry| {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let binary = cfg!(windows) && name.ends_with(".exe")
-                    || !cfg!(windows) && !name.contains('.');
-                name.starts_with("engine_fixture-") && binary && entry.path().is_file()
-            })
-            .map(|entry| entry.path())
-            .unwrap_or_else(|| examples.join(exact))
+        crate::test_programs::path("engine_fixture")
     }
 
     fn config(state: PathBuf, plan: &str) -> SupervisorConfig {
@@ -2755,30 +2734,7 @@ mod handshake_tests {
     use std::time::{Duration, Instant};
 
     fn fixture() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let examples = exe.parent().unwrap().parent().unwrap().join("examples");
-        let exact = if cfg!(windows) {
-            "engine_fixture.exe"
-        } else {
-            "engine_fixture"
-        };
-        // `--all-targets` also builds a libtest harness named `engine_fixture-<hash>`; the real
-        // example is the exact name, so prefer it and only fall back to a hashed binary.
-        if examples.join(exact).is_file() {
-            return examples.join(exact);
-        }
-        std::fs::read_dir(&examples)
-            .unwrap()
-            .filter_map(Result::ok)
-            .find(|entry| {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let binary = cfg!(windows) && name.ends_with(".exe")
-                    || !cfg!(windows) && !name.contains('.');
-                name.starts_with("engine_fixture-") && binary && entry.path().is_file()
-            })
-            .map(|entry| entry.path())
-            .unwrap_or_else(|| examples.join(exact))
+        crate::test_programs::path("engine_fixture")
     }
 
     /// A config over the fixture that logs received methods and fails a bad first boot at once.
@@ -3288,28 +3244,7 @@ mod restored_launch_frame_tests {
     use serde_json::{json, Value};
 
     fn fixture() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let examples = exe.parent().unwrap().parent().unwrap().join("examples");
-        let exact = if cfg!(windows) {
-            "engine_fixture.exe"
-        } else {
-            "engine_fixture"
-        };
-        if examples.join(exact).is_file() {
-            return examples.join(exact);
-        }
-        std::fs::read_dir(&examples)
-            .unwrap()
-            .filter_map(Result::ok)
-            .find(|entry| {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let binary = cfg!(windows) && name.ends_with(".exe")
-                    || !cfg!(windows) && !name.contains('.');
-                name.starts_with("engine_fixture-") && binary && entry.path().is_file()
-            })
-            .map(|entry| entry.path())
-            .unwrap_or_else(|| examples.join(exact))
+        crate::test_programs::path("engine_fixture")
     }
 
     fn rig(plan: &str) -> (tempfile::TempDir, SupervisorConfig) {
@@ -3683,30 +3618,7 @@ mod restored_m3_supervision_tests {
     use serde_json::json;
 
     fn fixture() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let examples = exe.parent().unwrap().parent().unwrap().join("examples");
-        let exact = if cfg!(windows) {
-            "engine_fixture.exe"
-        } else {
-            "engine_fixture"
-        };
-        // `--all-targets` also builds a libtest harness named `engine_fixture-<hash>`; the real
-        // example is the exact name, so prefer it and only fall back to a hashed binary.
-        if examples.join(exact).is_file() {
-            return examples.join(exact);
-        }
-        std::fs::read_dir(&examples)
-            .unwrap()
-            .filter_map(Result::ok)
-            .find(|entry| {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let binary = cfg!(windows) && name.ends_with(".exe")
-                    || !cfg!(windows) && !name.contains('.');
-                name.starts_with("engine_fixture-") && binary && entry.path().is_file()
-            })
-            .map(|entry| entry.path())
-            .unwrap_or_else(|| examples.join(exact))
+        crate::test_programs::path("engine_fixture")
     }
 
     fn rig(plan: &str) -> (tempfile::TempDir, SupervisorConfig) {
@@ -4276,30 +4188,7 @@ mod restored_supervisor_e2e_tests {
     use serde_json::json;
 
     fn fixture() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let examples = exe.parent().unwrap().parent().unwrap().join("examples");
-        let exact = if cfg!(windows) {
-            "engine_fixture.exe"
-        } else {
-            "engine_fixture"
-        };
-        // `--all-targets` also builds a libtest harness named `engine_fixture-<hash>`; the real
-        // example is the exact name, so prefer it and only fall back to a hashed binary.
-        if examples.join(exact).is_file() {
-            return examples.join(exact);
-        }
-        std::fs::read_dir(&examples)
-            .unwrap()
-            .filter_map(Result::ok)
-            .find(|entry| {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let binary = cfg!(windows) && name.ends_with(".exe")
-                    || !cfg!(windows) && !name.contains('.');
-                name.starts_with("engine_fixture-") && binary && entry.path().is_file()
-            })
-            .map(|entry| entry.path())
-            .unwrap_or_else(|| examples.join(exact))
+        crate::test_programs::path("engine_fixture")
     }
 
     fn rig(plan: &str) -> (tempfile::TempDir, SupervisorConfig) {

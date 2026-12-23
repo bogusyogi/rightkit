@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "../../packages/release/node_modules/smol-toml/dist/index.js";
 import { checkForeignSymbols, declaredForeign, missingSymbols } from "./foreign-symbols.mjs";
 import { managedInputs, selectedRange } from "./gate-preflight.mjs";
+import { repeatedGateTables } from "./gate-tables.mjs";
 import { parseCfg, unrunTests } from "./unrun-tests.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
@@ -175,4 +176,12 @@ test("L283: the repository preflight finds its parser in the folder it runs in, 
   git("commit", "--allow-empty", "-qm", "two");
   const commit = git("rev-parse", "HEAD");
   assert.deepEqual(managedInputs(dir, { GATE_COMMIT: commit, GATE_LANE: "check" }), { commit, parent, release: path.join(dir, "packages", "release") });
+});
+
+test("a .gate.toml with the same table twice is refused with both lines; arrays, strings and this repository's own file are not", () => {
+  const twice = '[workspace.a]\ndir = "."\n\n[workspace.b]\ntests = [\n  "x",\n]\n\n[ workspace . a ] # again\nkind = "node"\n';
+  assert.deepEqual(repeatedGateTables(twice), [".gate.toml:9: [workspace.a] is written a second time (first at line 1); the steps of one of the two never run"]);
+  const fine = '[workspace.a]\nnote = """\n[workspace.a]\n"""\nreads = [\n  ["x"],\n]\n[[step]]\nn = 1\n[[step]]\nn = 2\n[workspace.b]\n';
+  assert.deepEqual(repeatedGateTables(fine), []);
+  assert.deepEqual(repeatedGateTables(fs.readFileSync(path.join(root, ".gate.toml"), "utf8")), []);
 });

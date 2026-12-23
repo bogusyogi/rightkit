@@ -301,3 +301,39 @@ pub fn running(policy: &Policy) -> Vec<(String, String)> {
     *cache = Some((Instant::now(), apps.clone()));
     apps
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy() -> Policy {
+        Policy {
+            apps: Vec::new,
+            own_prefix: "own",
+            log: |_, _| {},
+            win32_error: |_, _, _| {},
+        }
+    }
+
+    #[test]
+    fn normalize_keeps_plain_unprotected_executables_once() {
+        let ids = [
+            " Notes.EXE ",
+            "notes.exe",
+            "explorer.exe",
+            "owner.exe",
+            "a\\b.exe",
+            "tool",
+        ]
+        .map(String::from);
+        assert_eq!(normalize(&policy(), &ids), vec!["notes.exe".to_string()]);
+    }
+
+    #[test]
+    fn listed_names_an_app_by_its_capitalised_stem() {
+        assert_eq!(
+            listed(&["notes.exe".to_string()]),
+            vec![("notes.exe".to_string(), "Notes".to_string())]
+        );
+    }
+}

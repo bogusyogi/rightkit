@@ -199,4 +199,21 @@ mod tests {
         );
         assert_eq!(check("c", false, 2, Some(&flat[..])), Ok(()));
     }
+
+    #[test]
+    fn tags() {
+        assert!(valid_tag("codex:a_b-1.2", REF));
+        assert!(!valid_tag(".hidden", REF));
+        assert!(!valid_tag("a/b", REF));
+        assert!(!valid_tag("", REF));
+        assert!(!valid_tag("a", &REF.to_uppercase()));
+        assert!(!valid_tag("a", "ab"));
+    }
+
+    #[test]
+    fn folders_keep_apart_names_that_read_alike() {
+        assert!(folder_name("Ab:1").starts_with("ab1-"));
+        assert!(folder_name("::").starts_with("chat-"));
+        assert_ne!(folder_name("a:b"), folder_name("a.b"));
+    }
 }

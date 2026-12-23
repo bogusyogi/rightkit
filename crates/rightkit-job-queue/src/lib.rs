@@ -162,3 +162,6 @@ pub mod db {
         StorageProblem, UnreadableCause, UnreadablePolicy,
     };
 }
+
+#[cfg(test)]
+mod test_programs;

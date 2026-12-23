@@ -378,9 +378,7 @@ impl BiasScorer for ContextBias {
 mod tests {
     use super::*;
 
-    /// Same inputs and expected values as the ONNX decoder's
-    /// `context_bias_boosts_phrase_start_and_continuation`, so the implementations
-    /// are pinned to one another.
+    /// The phrase-start and continuation bonuses of the cross-platform contract.
     #[test]
     fn phrase_start_and_continuation_match_the_cross_platform_contract() {
         let bias = ContextBias::new(vec![vec![10, 11, 12]], 1.0);
@@ -393,13 +391,7 @@ mod tests {
         assert_eq!(bias.next_token_bonuses(&[10]).get(&12).copied(), None);
     }
 
-    /// A completed phrase does not stop biasing — it re-arms. `matching_prefix_len`
-    /// caps the match at `phrase.len() - 1`, so a fully-emitted phrase finds no
-    /// partial match, falls back to length 0, and bonuses the phrase START again.
-    /// That is what both the macOS and vendored implementations did, and it is
-    /// the behavior a user wants: saying a vocabulary term twice should bias it
-    /// twice. Asserted explicitly because it is surprising enough to be
-    /// "corrected" by someone reading only the function name.
+    /// A completed phrase re-arms: saying a vocabulary term twice biases it twice.
     #[test]
     fn a_completed_phrase_re_arms_at_its_start() {
         let bias = ContextBias::new(vec![vec![7, 8]], 2.0);
@@ -439,7 +431,7 @@ mod tests {
 
     #[test]
     fn normalization_matches_both_previous_implementations() {
-        assert_eq!(normalize_phrase_for_bias("VoiceNote!"), "voicenote");
+        assert_eq!(normalize_phrase_for_bias("AcmeCorp!"), "acmecorp");
         assert_eq!(normalize_phrase_for_bias("it's  a   test"), "it's a test");
         assert_eq!(normalize_phrase_for_bias("!!!"), "");
     }
@@ -457,7 +449,7 @@ mod tests {
     }
 
     /// SentencePiece-like vocabulary: specials, duplicates, every single
-    /// character with and without `▁`, then pseudo-random 2–8 letter pieces.
+    /// character with and without `▁`, then pseudo-random 2-8 letter pieces.
     fn synthetic_vocab(seed: u64, size: usize) -> Vec<String> {
         let mut x = seed;
         let mut next = move || {
@@ -498,8 +490,8 @@ mod tests {
 
     fn synthetic_terms(n: usize) -> Vec<String> {
         let words = [
-            "voice note",
-            "VoiceNote!",
+            "heard right",
+            "AcmeCorp!",
             "zephyr stop",
             "it's",
             "kubernetes",
@@ -528,8 +520,8 @@ mod tests {
             .collect()
     }
 
-    /// ENG-02 identity: the indexed lookup segments every phrase exactly as
-    /// the full-vocabulary scan does, representable or not.
+    /// The indexed lookup segments every phrase exactly as the full-vocabulary
+    /// scan does, representable or not.
     #[test]
     fn indexed_encoding_equals_the_full_scan() {
         for seed in [1u64, 42, 9001] {
@@ -554,10 +546,9 @@ mod tests {
         );
     }
 
-    /// ENG-02 identity: a cached build (miss, hit, alternating score, changed
-    /// terms, changed vocabulary) equals a fresh uncached build, and so yields
-    /// the same bonuses for every history — the bias is the decoder's whole
-    /// view of custom vocabulary, so equal `ContextBias` means equal decodes.
+    /// A cached build (miss, hit, alternating score, changed terms, changed
+    /// vocabulary) equals a fresh uncached build, and so yields the same bonuses
+    /// for every history: equal `ContextBias` means equal decodes.
     #[test]
     fn cached_bias_equals_a_fresh_uncached_build() {
         let mut cache = ContextBiasCache::new();

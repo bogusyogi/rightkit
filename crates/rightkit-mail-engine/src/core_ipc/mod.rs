@@ -52,3 +52,6 @@ pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
 pub const ERR_UNKNOWN_METHOD: &str = "engine_unknown_method";
 pub const ERR_BAD_PARAMS: &str = "engine_bad_params";
 pub const ERR_FAILED: &str = "engine_failed";
+
+#[cfg(test)]
+mod rig_tests;

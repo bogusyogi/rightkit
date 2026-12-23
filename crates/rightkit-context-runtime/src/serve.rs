@@ -247,6 +247,16 @@ fn anchor_retrieve_response(body: &str) -> (u16, String) {
     else {
         return (400, json!({"error":"anchor required"}).to_string());
     };
+    // A relative anchor is local text; it is joined to the repo below.
+    if ![repo, anchor]
+        .into_iter()
+        .all(crate::outside_path::accepted)
+    {
+        return (
+            403,
+            json!({"error":crate::outside_path::REFUSED}).to_string(),
+        );
+    }
     let max_bytes = match value.get("maxBytes") {
         None => DEFAULT_ANCHOR_RETRIEVE_BYTES,
         Some(value) => match value.as_u64().and_then(|value| usize::try_from(value).ok()) {
@@ -3168,4 +3178,21 @@ pub(crate) fn run(engine: &crate::service::ResidentEngine) -> Result<(), String>
     lifecycle.request_drain(Some("endpoint_stopped"));
     endpoint.shutdown();
     prompt_telemetry_worker.stop()
+}
+
+#[cfg(all(test, windows))]
+mod outside_path_route_tests {
+    use super::*;
+
+    #[test]
+    fn anchor_retrieve_refuses_a_network_repo_or_anchor_by_its_text() {
+        let net = r"\\name.invalid\share";
+        let local = env!("CARGO_MANIFEST_DIR");
+        for (repo, anchor) in [(net, "a"), (local, net)] {
+            let body = json!({"repo": repo, "anchor": anchor}).to_string();
+            let (status, answer) = anchor_retrieve_response(&body);
+            assert_eq!(status, 403, "{repo} {anchor}");
+            assert!(answer.contains(crate::outside_path::REFUSED), "{answer}");
+        }
+    }
 }

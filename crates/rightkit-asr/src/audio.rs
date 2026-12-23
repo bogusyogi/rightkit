@@ -367,6 +367,7 @@ pub fn extract_features_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hound::{SampleFormat, WavWriter};
 
     /// Generate a pure sine wave at the given frequency and sample rate.
     fn sine_wave(freq_hz: f32, sample_rate: usize, num_samples: usize) -> Vec<f32> {
@@ -414,32 +415,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn stft_output_shape_is_correct() {
-        let n_fft = 512;
-        let hop_length = 160;
-        let win_length = 400;
-        let audio = vec![0.0f32; 16000]; // 1 second of silence
-
-        let spec = stft(&audio, n_fft, hop_length, win_length).unwrap();
-
-        let freq_bins = n_fft / 2 + 1;
-        assert_eq!(spec.shape()[0], freq_bins);
-        // num_frames = (audio_len + n_fft - n_fft) / hop_length + 1 = 16000 / 160 + 1 = 101
-        assert!(spec.shape()[1] > 0);
-    }
-}
-
-#[cfg(test)]
-mod wav_head_tests {
-    use super::*;
-    use hound::{SampleFormat, WavSpec, WavWriter};
-
-    fn temp(name: &str) -> PathBuf {
+    fn temp_wav(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("rightkit-asr-{}-{name}.wav", std::process::id()))
     }
 
-    fn spec(
+    fn wav_spec(
         channels: u16,
         sample_rate: u32,
         bits_per_sample: u16,
@@ -455,8 +435,8 @@ mod wav_head_tests {
 
     #[test]
     fn head_stops_at_the_requested_duration_for_16_bit_mono() {
-        let path = temp("head16");
-        let mut w = WavWriter::create(&path, spec(1, 16_000, 16, SampleFormat::Int)).unwrap();
+        let path = temp_wav("head16");
+        let mut w = WavWriter::create(&path, wav_spec(1, 16_000, 16, SampleFormat::Int)).unwrap();
         for i in 0..(3 * 16_000) {
             w.write_sample(if i < 16_000 { 16_384i16 } else { 0i16 })
                 .unwrap();
@@ -476,8 +456,8 @@ mod wav_head_tests {
 
     #[test]
     fn head_downmixes_24_bit_stereo() {
-        let path = temp("head24");
-        let mut w = WavWriter::create(&path, spec(2, 16_000, 24, SampleFormat::Int)).unwrap();
+        let path = temp_wav("head24");
+        let mut w = WavWriter::create(&path, wav_spec(2, 16_000, 24, SampleFormat::Int)).unwrap();
         for _ in 0..16_000 {
             w.write_sample(4_194_304i32).unwrap(); // 2^22 = half of 2^23
             w.write_sample(0i32).unwrap();
@@ -491,8 +471,8 @@ mod wav_head_tests {
 
     #[test]
     fn head_reads_32_bit_int_and_32_bit_float() {
-        let path = temp("head32i");
-        let mut w = WavWriter::create(&path, spec(1, 16_000, 32, SampleFormat::Int)).unwrap();
+        let path = temp_wav("head32i");
+        let mut w = WavWriter::create(&path, wav_spec(1, 16_000, 32, SampleFormat::Int)).unwrap();
         w.write_sample(1_073_741_824i32).unwrap(); // 2^30 = half of 2^31
         w.write_sample(-1_073_741_824i32).unwrap();
         w.finalize().unwrap();
@@ -501,8 +481,8 @@ mod wav_head_tests {
         assert!((v[0] - 0.5).abs() < 1e-6 && (v[1] + 0.5).abs() < 1e-6);
         let _ = std::fs::remove_file(&path);
 
-        let path = temp("head32f");
-        let mut w = WavWriter::create(&path, spec(1, 16_000, 32, SampleFormat::Float)).unwrap();
+        let path = temp_wav("head32f");
+        let mut w = WavWriter::create(&path, wav_spec(1, 16_000, 32, SampleFormat::Float)).unwrap();
         w.write_sample(0.25f32).unwrap();
         w.write_sample(-0.5f32).unwrap();
         w.finalize().unwrap();
@@ -513,8 +493,8 @@ mod wav_head_tests {
 
     #[test]
     fn unsupported_rate_and_missing_file_are_typed() {
-        let path = temp("rate");
-        let mut w = WavWriter::create(&path, spec(1, 44_100, 16, SampleFormat::Int)).unwrap();
+        let path = temp_wav("rate");
+        let mut w = WavWriter::create(&path, wav_spec(1, 44_100, 16, SampleFormat::Int)).unwrap();
         w.write_sample(0i16).unwrap();
         w.finalize().unwrap();
         let err = load_wav_mono_16k_head(&path, Duration::from_secs(1)).unwrap_err();
@@ -526,8 +506,23 @@ mod wav_head_tests {
         assert!(matches!(as_crate, Error::Audio(_)));
         let _ = std::fs::remove_file(&path);
 
-        let err =
-            load_wav_mono_16k_head("/definitely/not/here.wav", Duration::from_secs(1)).unwrap_err();
+        let err = load_wav_mono_16k_head("/definitely/not/here.wav", Duration::from_secs(1))
+            .unwrap_err();
         assert!(matches!(err, WavLoadError::Io(_)), "{err:?}");
+    }
+
+    #[test]
+    fn stft_output_shape_is_correct() {
+        let n_fft = 512;
+        let hop_length = 160;
+        let win_length = 400;
+        let audio = vec![0.0f32; 16000]; // 1 second of silence
+
+        let spec = stft(&audio, n_fft, hop_length, win_length).unwrap();
+
+        let freq_bins = n_fft / 2 + 1;
+        assert_eq!(spec.shape()[0], freq_bins);
+        // num_frames = (audio_len + n_fft - n_fft) / hop_length + 1 = 16000 / 160 + 1 = 101
+        assert!(spec.shape()[1] > 0);
     }
 }

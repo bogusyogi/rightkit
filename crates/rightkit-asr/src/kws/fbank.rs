@@ -402,10 +402,7 @@ mod tests {
     #[test]
     fn frame_geometry_matches_kaldi_for_16k() {
         let t = FbankTables::new(&FbankConfig::default(), Math::new(false)).unwrap();
-        assert_eq!(
-            (t.window_shift, t.window_size, t.padded_size),
-            (160, 400, 512)
-        );
+        assert_eq!((t.window_shift, t.window_size, t.padded_size), (160, 400, 512));
         // Frame f covers [160f - 120, 160f + 280); it is ready once that end is buffered.
         assert_eq!(t.num_frames(279, false), 0);
         assert_eq!(t.num_frames(280, false), 1);
