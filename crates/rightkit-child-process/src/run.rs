@@ -1154,6 +1154,14 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    fn assert_incomplete_drain(error: &io::Error) {
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        let detail = RunnerFailure::from_io(error).expect("runner failure metadata");
+        assert_eq!(detail.phase(), RunnerPhase::Drain);
+        assert_eq!(detail.termination(), LeaderTermination::Confirmed);
+    }
+
     #[test]
     fn run_command_passes_a_caller_set_env_var_to_the_child() {
         #[cfg(unix)]
