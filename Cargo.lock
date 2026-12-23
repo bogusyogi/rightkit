@@ -10102,6 +10102,9 @@ name = "rightkit-adapt-taste"
 version = "0.1.3"
 dependencies = [
  "rightkit-adapt",
+ "rightkit-agent-transcript",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -10880,6 +10883,7 @@ dependencies = [
  "rightkit-wait",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -10982,6 +10986,7 @@ dependencies = [
  "rubato",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "windows 0.62.2",
@@ -12008,6 +12013,7 @@ dependencies = [
  "rightkit-pdf",
  "rust_xlsxwriter",
  "serde",
+ "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "weezl 0.1.12",
@@ -12101,6 +12107,7 @@ dependencies = [
  "rightkit-roots",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -12262,6 +12269,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "thiserror 2.0.21",
  "zeroize",
 ]
@@ -12625,6 +12633,7 @@ dependencies = [
  "rightkit-time",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tiktoken-rs",
  "tokio",
@@ -12865,6 +12874,7 @@ dependencies = [
  "scraper",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "url",
 ]
@@ -12999,6 +13009,7 @@ dependencies = [
  "rightkit-embed",
  "rightkit-fs",
  "rightkit-time",
+ "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -13609,6 +13620,7 @@ name = "rightkit-repo-graph-grammars"
 version = "0.1.1"
 dependencies = [
  "cc",
+ "tree-sitter",
  "tree-sitter-language",
 ]
 
