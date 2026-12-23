@@ -2601,9 +2601,8 @@ mod launch_frame_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "crash"))]
 mod crash_hook_tests {
-    #![cfg(feature = "crash")]
     // `EngineSupervisor` reports abnormal engine exits through `CrashExitObserver`, and an
     // intentional shutdown reports nothing.
 
@@ -2729,9 +2728,8 @@ mod crash_hook_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "supervisor"))]
 mod handshake_tests {
-    #![cfg(feature = "supervisor")]
     // Per-generation handshake (`SupervisorConfig::with_handshake`): order against snapshots and
     // `Ready`, a fresh provider call per generation, the Required / BestEffort failure rules, the
     // refusal of malformed params before any write, shutdown during the handshake, and the raw-params
@@ -3275,9 +3273,8 @@ mod handshake_tests {
 /// line, the provider runs once per generation, a bad provider or frame fails the boot before any
 /// spawn, and the payload never reaches an error, exit reason or lifecycle event. The fixture
 /// writes only into a temporary `FX_DIR`.
-#[cfg(test)]
+#[cfg(all(test, feature = "supervisor"))]
 mod restored_launch_frame_tests {
-    #![cfg(feature = "supervisor")]
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -3670,9 +3667,8 @@ mod restored_launch_frame_tests {
 /// crate): restart policy wiring, snapshot replay, the contract requirement, the environment
 /// policy, call deadlines, write stalls and shutdown bounds. The fixture writes only into a
 /// temporary `FX_DIR`.
-#[cfg(test)]
+#[cfg(all(test, feature = "supervisor"))]
 mod restored_m3_supervision_tests {
-    #![cfg(feature = "supervisor")]
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;

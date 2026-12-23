@@ -787,7 +787,7 @@ fn handle_challenge(ctx: &Context, input: &Value) -> GenResult<Value> {
     } else if kind == rightkit_media_gen::fal_storage::UPLOAD_KIND {
         rightkit_media_gen::api::upload_approval_inputs(ctx, params, id)?
     } else if PRICE_KINDS.contains(&kind) {
-        price_approval_inputs(kind, params, id)?
+        price_approval_inputs(ctx, kind, params, id)?
     } else {
         let resolver = resolvers()
             .lock()

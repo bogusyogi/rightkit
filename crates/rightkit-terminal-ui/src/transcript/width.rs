@@ -32,3 +32,23 @@ pub(crate) fn char_width(ch: char) -> usize {
         UnicodeWidthChar::width(ch).unwrap_or(0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::line_truncation::line_width;
+    use ratatui::text::Line;
+
+    #[test]
+    fn display_width_matches_ratatui_halfwidth_sound_marks_without_overflow() {
+        assert_eq!(display_width("ｶﾞﾊﾟ"), 4);
+        assert_eq!(display_width("ｶﾞﾞ"), 3);
+        assert_eq!(display_width("界ﾞ"), 3);
+        assert_eq!(char_width('\u{FF9E}'), 1);
+        assert_eq!(char_width('\u{FF9F}'), 1);
+
+        let text = "a".repeat(65_536);
+        assert_eq!(display_width(&text), 65_536);
+        assert_eq!(line_width(&Line::from(text)), 65_536);
+    }
+}

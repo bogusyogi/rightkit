@@ -250,4 +250,50 @@ mod tests {
         store.forget_peer(&1);
         assert_eq!(store.len(), 1);
     }
+
+    #[test]
+    fn a_manifest_is_complete_only_with_every_part_and_matching_totals() {
+        let mut store = ManifestStore::new();
+        assert_eq!(store.keep(&1, BATCH, 1, files(1, 3)), Kept::Stored);
+        assert!(store.complete(&1, BATCH, 2, 2, 6).is_none());
+        assert_eq!(store.keep(&1, BATCH, 0, files(1, 3)), Kept::Stored);
+        assert!(store.complete(&1, BATCH, 2, 3, 6).is_none());
+        assert!(store.complete(&1, BATCH, 2, 2, 7).is_none());
+        assert!(store.complete(&2, BATCH, 2, 2, 6).is_none());
+        assert_eq!(
+            store.complete(&1, BATCH, 2, 2, 6).map(|all| all.len()),
+            Some(2)
+        );
+        store.forget(&1, BATCH);
+        assert!(store.is_empty());
+    }
+
+    #[test]
+    fn an_announce_without_a_list_is_allowed_only_per_peer() {
+        let mut store = ManifestStore::new();
+        let claim = |parts, count, bytes| ListClaim {
+            id: BATCH,
+            parts,
+            count,
+            bytes,
+        };
+        assert_eq!(
+            store.announced(&1, claim(0, 1, 1), false, u64::MAX),
+            Err(ListRefusal::Required)
+        );
+        assert_eq!(
+            store.announced(&1, claim(0, 1, 1), true, u64::MAX),
+            Ok(None)
+        );
+        assert_eq!(
+            store.announced(&1, claim(1, 1, 3), true, u64::MAX),
+            Err(ListRefusal::Missing)
+        );
+        assert_eq!(store.keep(&1, BATCH, 0, files(1, 3)), Kept::Stored);
+        assert_eq!(
+            store.announced(&1, claim(1, 1, 3), false, 2),
+            Err(ListRefusal::Invalid)
+        );
+        assert!(store.is_empty());
+    }
 }

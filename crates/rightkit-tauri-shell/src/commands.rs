@@ -1160,8 +1160,6 @@ mod secret_guard_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn the_exempt_commands_own_url_policy_binds_every_caller() {
         use crate::commands::{external_url_shape_allowed, MAX_EXTERNAL_URL_BYTES};

@@ -1679,7 +1679,7 @@ pub const UPLOAD_KIND: &str = "character_upload";
 
 #[cfg(feature = "commands")]
 /// For `studio.approvals.challenge` (kind [`UPLOAD_KIND`]): the images the lock `params` would
-/// upload now, and the id the user was shown. A host registers it with `register_kind`.
+/// upload now, and the id the user was shown. `register_approval_kinds` registers it.
 pub fn upload_approval_inputs(
     ctx: &Context,
     params: &Value,

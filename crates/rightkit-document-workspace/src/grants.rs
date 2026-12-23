@@ -45,7 +45,10 @@ pub trait PathGrants {
 
 /// Refuse, by text alone, a network path that nothing granted lies at or below: canonicalizing it
 /// would already contact its server.
-pub(crate) fn require_granted_by_text(path: &str, grants: &dyn PathGrants) -> Result<(), String> {
+pub(crate) fn require_granted_by_text<G: PathGrants + ?Sized>(
+    path: &str,
+    grants: &G,
+) -> Result<(), String> {
     if read_text(path).0 && !grants.granted_at_or_above_by_text(path) {
         return Err("path is not authorized; open it through the app first".into());
     }

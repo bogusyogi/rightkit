@@ -239,7 +239,7 @@ impl PathBroker {
 
     /// Looking at `\\server\share` on Windows contacts the server and can send it the login, so a
     /// renderer's network path must match by text something already granted or written.
-    fn refuse_unopened_network(&self, path: &str) -> Result<(), ShellError> {
+    pub(crate) fn refuse_unopened_network(&self, path: &str) -> Result<(), ShellError> {
         let wanted = text_form(path);
         if !is_network(&wanted) {
             return Ok(());

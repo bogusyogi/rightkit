@@ -917,3 +917,486 @@ fn strip_git_line_directives(line: &str) -> String {
     visible.push_str(remaining);
     visible
 }
+
+#[cfg(test)]
+mod semantic_tests {
+    use super::*;
+
+    #[test]
+    fn semantic_projection_preserves_cross_frontend_structure() {
+        let document = semantic_document(
+            "# Title\n```rust\nlet x = 1;\n```\n+added\n-removed\n[docs](https://example.test)",
+        );
+        assert!(matches!(document.blocks()[0], SemanticBlock::Heading(_)));
+        assert!(matches!(document.blocks()[1], SemanticBlock::Code(_)));
+        assert!(matches!(
+            document.blocks()[2],
+            SemanticBlock::Diff {
+                kind: DiffKind::Addition,
+                ..
+            }
+        ));
+        assert!(matches!(
+            document.blocks()[3],
+            SemanticBlock::Diff {
+                kind: DiffKind::Deletion,
+                ..
+            }
+        ));
+        assert!(matches!(document.blocks()[4], SemanticBlock::Link { .. }));
+        assert_eq!(document.plain_lines()[0], "Title");
+    }
+}
+
+#[cfg(test)]
+mod legacy_semantic_tests {
+    use super::*;
+
+    #[test]
+    fn headings_up_to_level_six_are_recognised() {
+        for level in 1..=6 {
+            let src = format!("{} heading", "#".repeat(level));
+            let lines = parse(&src);
+            assert_eq!(lines[0].text, "heading", "level {level}");
+            assert_eq!(lines[0].role, Role::Attention);
+        }
+    }
+
+    #[test]
+    fn a_seven_hash_line_is_not_a_heading() {
+        let lines = parse("####### not a heading");
+        assert_eq!(lines[0].role, Role::Text);
+    }
+
+    #[test]
+    fn dash_and_star_bullets_both_get_a_bullet_marker() {
+        assert_eq!(parse("- one")[0].text, "• one");
+        assert_eq!(parse("* two")[0].text, "• two");
+    }
+
+    #[test]
+    fn a_fenced_code_block_keeps_its_content_verbatim_with_the_dim_role() {
+        let lines = parse("```\nlet x = *y;\n```");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "let x = *y;");
+        assert_eq!(lines[0].role, Role::Dim);
+    }
+
+    #[test]
+    fn inline_emphasis_and_code_markers_are_stripped_from_paragraph_text() {
+        let lines = parse("plain **bold** and `code` and _em_");
+        assert_eq!(lines[0].text, "plain bold and code and em");
+        assert_eq!(lines[0].role, Role::Text);
+    }
+
+    #[test]
+    fn a_blank_line_survives_as_an_empty_line_not_disappears() {
+        let lines = parse("first\n\nsecond");
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1].text, "");
+    }
+
+    // ── REN-003 differential corpus ────────────────────────────────────────
+    //
+    // For each sample: split at every byte boundary, stream it through
+    // `StreamingMarkdownBuffer` one byte-slice at a time, and assert (a) the
+    // concatenation of every released piece is byte-identical to the whole
+    // input (so `parse` of the reassembly is `parse` of the whole message),
+    // and (b) every released piece — and the reassembly itself — is valid
+    // UTF-8, i.e. no split ever cuts a multibyte codepoint.
+
+    /// Stream `input` through a fresh buffer, splitting at byte offset `cut`:
+    /// one `push` with `input[..cut]`, one with `input[cut..]`, then `flush`.
+    /// Returns the concatenation of everything released.
+    fn stream_split_at(input: &str, cut: usize) -> String {
+        let mut buf = StreamingMarkdownBuffer::new();
+        let mut out = String::new();
+        if let Some(piece) = buf.push(&input[..cut]) {
+            out.push_str(&piece);
+        }
+        if let Some(piece) = buf.push(&input[cut..]) {
+            out.push_str(&piece);
+        }
+        out.push_str(&buf.flush());
+        out
+    }
+
+    /// For one sample, split at every valid UTF-8 boundary (`cut` ranges over
+    /// `0..=input.len()`, but only where `input.is_char_boundary(cut)` holds —
+    /// a `cut` that is not on a char boundary is not a byte offset any real
+    /// streaming transport would ever hand us, since chunk boundaries there
+    /// would already be invalid UTF-8 on the wire) and assert the incremental
+    /// reassembly equals the whole-message input exactly.
+    fn assert_every_split_reassembles(input: &str) {
+        for cut in 0..=input.len() {
+            if !input.is_char_boundary(cut) {
+                continue;
+            }
+            let reassembled = stream_split_at(input, cut);
+            assert_eq!(
+                reassembled, input,
+                "split at byte {cut} of {input:?} did not reassemble to the original"
+            );
+            // `stream_split_at` only ever builds `reassembled` out of pieces
+            // returned as `String`, which the compiler already guarantees
+            // are valid UTF-8 — the assertion above is itself the strongest
+            // available proof no split corrupted a codepoint: any corruption
+            // would show up as a mismatch (or `push`/`flush` would have had
+            // to fail to produce a `String` at all, which is not possible
+            // through this buffer's public API).
+            assert_eq!(
+                parse(&reassembled),
+                parse(input),
+                "incremental render diverged from whole-message render for split at byte {cut} of {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fenced_code_block_reassembles_at_every_split() {
+        assert_every_split_reassembles(
+            "before\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\nafter\n",
+        );
+    }
+
+    #[test]
+    fn nested_backticks_inside_fence_reassemble_at_every_split() {
+        assert_every_split_reassembles(
+            "example:\n\n```python\nprint(\"```nested```\")\n```\n\ndone!",
+        );
+    }
+
+    #[test]
+    fn unclosed_fence_reassembles_at_every_split() {
+        assert_every_split_reassembles("```\ncode without a closing fence");
+    }
+
+    #[test]
+    fn inline_code_reassembles_at_every_split() {
+        assert_every_split_reassembles("Use the `println!` macro to print.");
+    }
+
+    #[test]
+    fn unclosed_inline_code_reassembles_at_every_split() {
+        assert_every_split_reassembles("Start of `code that never closes");
+    }
+
+    #[test]
+    fn links_and_images_reassemble_at_every_split() {
+        assert_every_split_reassembles(
+            "See [the docs](https://docs.rs) and ![a screenshot](./img/screen.png) for more.",
+        );
+    }
+
+    #[test]
+    fn unclosed_link_reassembles_at_every_split() {
+        assert_every_split_reassembles("Check [broken link](http://");
+    }
+
+    #[test]
+    fn emphasis_variants_reassemble_at_every_split() {
+        assert_every_split_reassembles(
+            "plain **bold** and *italic* and ***both*** and __also bold__ and ~~struck~~ text",
+        );
+    }
+
+    #[test]
+    fn nested_and_incomplete_emphasis_reassembles_at_every_split() {
+        assert_every_split_reassembles("**bold *and italic* together** but this **never closes");
+    }
+
+    #[test]
+    fn escapes_reassemble_at_every_split() {
+        assert_every_split_reassembles(r"Use \* for bullets, not \`code\`, and \_ for italics.");
+    }
+
+    #[test]
+    fn table_reassembles_at_every_split() {
+        assert_every_split_reassembles(
+            "| Name | Value |\n|------|-------|\n| foo  | 42    |\n\nMore text after the table.",
+        );
+    }
+
+    #[test]
+    fn heading_reassembles_at_every_split() {
+        assert_every_split_reassembles("## Getting Started\n\nFirst, install the tool.");
+    }
+
+    #[test]
+    fn utf8_multibyte_content_reassembles_at_every_split() {
+        // Multibyte in plain text, inside emphasis, inside a code fence, and
+        // inside a table cell — every construct this buffer tracks, with
+        // codepoints of varying byte width (2, 3, and 4 bytes).
+        assert_every_split_reassembles(
+            "héllo 世界! **太字** and `código` 🎉\n\n```rust\nlet 名前 = \"🦀\";\n```\n\n| A | 值 |\n|---|---|\n| 1 | 二 |\n",
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::markdown_render::render_markdown_lines_with_width_and_cwd;
+    use ratatui::text::Line;
+
+    /// Plain (non-agent) rendering into styled lines, as the old `append_markdown` produced.
+    fn append_markdown(
+        src: &str,
+        width: Option<usize>,
+        cwd: Option<&Path>,
+        out: &mut Vec<Line<'static>>,
+    ) {
+        out.extend(
+            render_markdown_lines_with_width_and_cwd(src, width, cwd)
+                .into_iter()
+                .map(|line| line.line),
+        );
+    }
+
+    /// Agent rendering (fenced markdown tables unwrapped), as the old `append_markdown_agent` produced.
+    fn append_markdown_agent(src: &str, width: Option<usize>, out: &mut Vec<Line<'static>>) {
+        out.extend(
+            render_markdown_agent_with_list_spacing(src, width, None, None, ListSpacing::Uniform)
+                .into_iter()
+                .map(|line| line.line),
+        );
+    }
+
+    #[test]
+    fn copy_targets_preserve_fenced_code_language_and_exact_content() {
+        let markdown =
+            "```python title=example\nprint('hi')\n```\n\n    ignored()\n\n~~~\nplain()\n~~~";
+        assert_eq!(
+            extract_copy_targets(markdown),
+            vec![
+                CopyTarget::Code {
+                    language: Some("python".to_string()),
+                    content: Arc::from("print('hi')\n"),
+                },
+                CopyTarget::Code {
+                    language: None,
+                    content: Arc::from("plain()\n"),
+                },
+            ]
+        );
+        assert_eq!(
+            extract_copy_targets("```powershell\r\nGet-Item .\r\nWrite-Output ok\r\n```\r\n"),
+            vec![CopyTarget::Code {
+                language: Some("powershell".to_string()),
+                content: Arc::from("Get-Item .\r\nWrite-Output ok\r\n"),
+            }]
+        );
+    }
+
+    #[test]
+    fn copy_targets_preserve_nested_quote_markdown_and_source_order() {
+        let markdown = "> outer **bold**\n> > inner *quote*\n> ```sh\n> nested()\n> ```\n";
+        assert_eq!(
+            extract_copy_targets(markdown),
+            vec![
+                CopyTarget::Quote(Arc::from(
+                    "outer **bold**\n> inner *quote*\n```sh\nnested()\n```\n"
+                )),
+                CopyTarget::Code {
+                    language: Some("sh".to_string()),
+                    content: Arc::from("nested()\n"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn copy_targets_exclude_blockquotes_without_prose() {
+        let markdown = concat!(
+            "> > ::git-stage{cwd=\"/repo\"}\n\n",
+            "> ::git-stage{cwd=\"/repo\"}\n> ```sh\n> code()\n> ```\n\n",
+            "> quoted prose\n"
+        );
+        assert_eq!(
+            extract_copy_targets(markdown),
+            vec![
+                CopyTarget::Code {
+                    language: Some("sh".to_string()),
+                    content: Arc::from("code()\n"),
+                },
+                CopyTarget::Quote(Arc::from("quoted prose\n")),
+            ]
+        );
+    }
+
+    fn lines_to_strings(lines: &[Line<'static>]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.clone())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn citations_render_as_plain_text() {
+        let src = "Before 【F:/x.rs†L1】\nAfter 【F:/x.rs†L3】\n";
+        let mut out = Vec::new();
+        append_markdown(src, /*width*/ None, /*cwd*/ None, &mut out);
+        let rendered = lines_to_strings(&out);
+        assert_eq!(
+            rendered,
+            vec![
+                "Before 【F:/x.rs†L1】".to_string(),
+                "After 【F:/x.rs†L3】".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn indented_code_blocks_preserve_leading_whitespace() {
+        // Basic sanity: indented code with surrounding blank lines should produce the indented line.
+        let src = "Before\n\n    code 1\n\nAfter\n";
+        let mut out = Vec::new();
+        append_markdown(src, /*width*/ None, /*cwd*/ None, &mut out);
+        let lines = lines_to_strings(&out);
+        assert_eq!(lines, vec!["Before", "", "    code 1", "", "After"]);
+    }
+
+    #[test]
+    fn append_markdown_preserves_full_text_line() {
+        let src = "Hi! How can I help with codex-rs today? Want me to explore the repo, run tests, or work on a specific change?\n";
+        let mut out = Vec::new();
+        append_markdown(src, /*width*/ None, /*cwd*/ None, &mut out);
+        assert_eq!(
+            out.len(),
+            1,
+            "expected a single rendered line for plain text"
+        );
+        let rendered: String = out
+            .iter()
+            .flat_map(|l| l.spans.iter())
+            .map(|s| s.content.clone())
+            .collect::<Vec<_>>()
+            .join("");
+        assert_eq!(
+            rendered,
+            "Hi! How can I help with codex-rs today? Want me to explore the repo, run tests, or work on a specific change?"
+        );
+    }
+
+    #[test]
+    fn append_markdown_keeps_ordered_list_line_unsplit_in_context() {
+        let src = "Loose vs. tight list items:\n1. Tight item\n";
+        let mut out = Vec::new();
+        append_markdown(src, /*width*/ None, /*cwd*/ None, &mut out);
+
+        let lines = lines_to_strings(&out);
+
+        // Expect to find the ordered list line rendered as a single line,
+        // not split into a marker-only line followed by the text.
+        assert!(
+            lines.iter().any(|s| s == "1. Tight item"),
+            "expected '1. Tight item' rendered as a single line; got: {lines:?}"
+        );
+        assert!(
+            !lines
+                .windows(2)
+                .any(|w| w[0].trim_end() == "1." && w[1] == "Tight item"),
+            "did not expect a split into ['1.', 'Tight item']; got: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn append_markdown_agent_unwraps_markdown_fences_for_table_rendering() {
+        let src = "```markdown\n| A | B |\n|---|---|\n| 1 | 2 |\n```\n";
+        let mut out = Vec::new();
+        append_markdown_agent(src, /*width*/ None, &mut out);
+        let rendered = lines_to_strings(&out);
+        assert!(rendered.iter().any(|line| line.contains('━')));
+        assert!(rendered.iter().any(|line| line.contains(" 1      2")));
+    }
+
+    #[test]
+    fn append_markdown_agent_unwraps_markdown_fences_for_no_outer_table_rendering() {
+        let src = "```md\nCol A | Col B | Col C\n--- | --- | ---\nx | y | z\n10 | 20 | 30\n```\n";
+        let mut out = Vec::new();
+        append_markdown_agent(src, /*width*/ None, &mut out);
+        let rendered = lines_to_strings(&out);
+        assert!(rendered.iter().any(|line| line.contains('━')));
+        assert!(
+            rendered
+                .iter()
+                .any(|line| line.contains(" Col A    Col B    Col C"))
+        );
+        assert!(
+            !rendered
+                .iter()
+                .any(|line| line.trim() == "Col A | Col B | Col C")
+        );
+    }
+
+    #[test]
+    fn append_markdown_agent_unwraps_markdown_fences_for_single_column_table() {
+        let src = "```md\n| Only |\n|---|\n| value |\n```\n";
+        let mut out = Vec::new();
+        append_markdown_agent(src, /*width*/ None, &mut out);
+        let rendered = lines_to_strings(&out);
+        assert!(rendered.iter().any(|line| line.contains('━')));
+        assert!(!rendered.iter().any(|line| line.trim() == "| Only |"));
+    }
+
+    #[test]
+    fn append_markdown_agent_keeps_non_markdown_fences_as_code() {
+        let src = "```rust\n| A | B |\n|---|---|\n| 1 | 2 |\n```\n";
+        let mut out = Vec::new();
+        append_markdown_agent(src, /*width*/ None, &mut out);
+        let rendered = lines_to_strings(&out);
+        assert_eq!(
+            rendered,
+            vec![
+                "| A | B |".to_string(),
+                "|---|---|".to_string(),
+                "| 1 | 2 |".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn append_markdown_agent_unwraps_blockquoted_markdown_fence_table() {
+        let src = "> ```markdown\n> | A | B |\n> |---|---|\n> | 1 | 2 |\n> ```\n";
+        let rendered = unwrap_markdown_fences(src);
+        assert!(
+            !rendered.contains("```"),
+            "expected markdown fence markers to be removed: {rendered:?}"
+        );
+    }
+
+    #[test]
+    fn append_markdown_agent_keeps_non_blockquoted_markdown_fence_with_blockquote_table_example() {
+        let src = "```markdown\n> | A | B |\n> |---|---|\n> | 1 | 2 |\n```\n";
+        let normalized = unwrap_markdown_fences(src);
+        assert_eq!(normalized, src);
+    }
+
+    #[test]
+    fn append_markdown_agent_keeps_markdown_fence_when_content_is_not_table() {
+        let src = "```markdown\n**bold**\n```\n";
+        let mut out = Vec::new();
+        append_markdown_agent(src, /*width*/ None, &mut out);
+        let rendered = lines_to_strings(&out);
+        assert_eq!(rendered, vec!["**bold**".to_string()]);
+    }
+
+    #[test]
+    fn unwrap_markdown_fences_repro_keeps_fence_without_header_delimiter_pair() {
+        let src = "```markdown\n| A | B |\nnot a delimiter row\n| --- | --- |\n# Heading\n```\n";
+        let normalized = unwrap_markdown_fences(src);
+        assert_eq!(normalized, src);
+    }
+
+    #[test]
+    fn append_markdown_agent_keeps_markdown_fence_with_blank_line_between_header_and_delimiter() {
+        let src = "```markdown\n| A | B |\n\n|---|---|\n| 1 | 2 |\n```\n";
+        let rendered = unwrap_markdown_fences(src);
+        assert_eq!(rendered, src);
+    }
+}

@@ -130,3 +130,132 @@ where
     }
     Ok(rows)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cloud_sync_schema::{QueueRequestMode, QueueRequestStatus};
+    use rightkit_ingest_protocol::{MediaAction, VideoQuality};
+
+    fn request(mode: QueueRequestMode, quality: Option<&str>) -> QueueRequestPayload {
+        QueueRequestPayload {
+            id: "r1".into(),
+            url: "https://example.com/a".into(),
+            mode,
+            quality: quality.map(str::to_string),
+            created_at_ms: 1,
+            requesting_device: "phone".into(),
+            status: QueueRequestStatus::Queued,
+            status_detail: None,
+            item_id: None,
+            executing_device: None,
+            updated_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn job_for_request_carries_the_engine_mapped_media() {
+        let plain = job_for_request(&request(QueueRequestMode::Transcribe, None)).unwrap();
+        assert_eq!(plain.id, "qr-r1");
+        assert_eq!(plain.stage, Stage::Queued);
+        assert!(plain.media.is_none());
+
+        let video =
+            job_for_request(&request(QueueRequestMode::DownloadVideo, Some("p720"))).unwrap();
+        let media = video.media.expect("video media");
+        assert_eq!(media.action, MediaAction::Download);
+        assert_eq!(media.video, Some(VideoQuality::P720));
+    }
+
+    #[test]
+    fn job_for_request_fails_on_an_unknown_quality() {
+        let err =
+            job_for_request(&request(QueueRequestMode::DownloadAudio, Some("loud"))).unwrap_err();
+        assert!(err.contains("loud"), "{err}");
+    }
+
+    #[test]
+    fn ids_keep_mac_and_phone_namespaces_apart() {
+        assert_eq!(engine_job_id("abc"), "qr-abc");
+        assert_eq!(transcript_item_id("qr-abc"), "mac-qr-abc");
+    }
+
+    #[test]
+    fn status_detail_shows_progress_only_while_working() {
+        assert_eq!(status_detail(Stage::Queued, 0), "Queued on this Mac");
+        assert_eq!(status_detail(Stage::Transcribing, 40), "Transcribing — 40%");
+        assert_eq!(status_detail(Stage::Transcribing, 0), "Transcribing");
+        assert_eq!(status_detail(Stage::Done, 100), "Done");
+    }
+
+    #[test]
+    fn import_for_keeps_the_item_id_and_origin() {
+        let payload = TranscriptPayload {
+            id: "item-1".into(),
+            title: Some("T".into()),
+            text: "body".into(),
+            markdown: Some("# body".into()),
+            timed_json: None,
+            source: "https://example.com".into(),
+            kind: Some("video".into()),
+            duration_s: Some(2.5),
+            created_at_ms: 99,
+            updated_at_ms: 100,
+            origin_device_id: "phone".into(),
+            request_id: Some("r1".into()),
+        };
+        let import = import_for(&payload);
+        assert_eq!(import.item_id, "item-1");
+        assert_eq!(import.origin_device_id.as_deref(), Some("phone"));
+        assert_eq!(import.request_id.as_deref(), Some("r1"));
+        assert_eq!(import.created_at_ms, 99);
+    }
+
+    fn row(id: &str) -> HistoryRow {
+        crate::test_bridge::history_row(id, "1")
+    }
+
+    #[test]
+    fn all_history_pages_until_the_cursor_ends() {
+        let mut calls = Vec::new();
+        let rows = all_history(|cursor| {
+            calls.push(cursor.clone());
+            Ok(match cursor.as_deref() {
+                None => HistoryPage {
+                    rows: vec![row("a"), row("b")],
+                    next_cursor: Some("c1".into()),
+                    ..Default::default()
+                },
+                Some("c1") => HistoryPage {
+                    rows: vec![row("c")],
+                    next_cursor: Some(String::new()),
+                    ..Default::default()
+                },
+                Some(other) => panic!("unexpected cursor {other}"),
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(calls, vec![None, Some("c1".to_string())]);
+    }
+
+    #[test]
+    fn all_history_fails_when_a_page_fails() {
+        let mut first = true;
+        let result = all_history(|_| {
+            if std::mem::take(&mut first) {
+                Ok(HistoryPage {
+                    rows: vec![row("a")],
+                    next_cursor: Some("c1".into()),
+                    ..Default::default()
+                })
+            } else {
+                Err("db busy".to_string())
+            }
+        });
+        assert_eq!(result.unwrap_err(), "db busy");
+    }
+}

@@ -1415,6 +1415,7 @@ pub(crate) fn run(root: &Path, opts: &Options) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     fn corpus() -> Corpus {
         parse(include_bytes!("../data/capsules/core.json")).unwrap()
     }

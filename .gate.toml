@@ -160,7 +160,9 @@ features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
 [workspace.rightkit-mcp]
-features = "agent_mcp,advanced-http"
+features = "agent_mcp,advanced-http,agent_mcp-host-env"
+# The keyring set replaces the loader the trust-gate tests use, so its sign-in tests run by themselves.
+extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib agent_mcp::oauth::"]
 
 [workspace.rightkit-agent-coding-tools]
 features = "host"
@@ -218,8 +220,31 @@ features = "files"
 [workspace.rightkit-document-workspace]
 features = "docs-backend,remote-images"
 
+[workspace.rightkit-github]
+features = "observer"
+
 [workspace.rightkit-license]
 features = "update-auth,engine-gate"
+
+[workspace.rightkit-playback]
+features = "tauri"
+
+[workspace.rightkit-review]
+features = "code,minimize,render-qa"
+[workspace.rightkit-workflow]
+features = "sequence,control_plane"
+[workspace.rightkit-logs]
+features = "tracing"
+# Only these tests: with the feature on, the service tests would announce themselves on the real network.
+[workspace.rightkit-send]
+extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib bonjour::" }]
+# The application picks the SQLite library; Windows has none of its own to link.
+[workspace.rightkit-bench]
+extra_tests = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib sqlite::" }]
+
+[workspace.rightkit-video-project]
+features = "channel-recipe"
+
 [workspace.rightkit-ocr]
 features = "page"
 
@@ -578,7 +603,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-license.tgz\"", outputs = ["rightkit-license.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-license.tgz\"", outputs = ["rightkit-license.tgz"] },
@@ -602,7 +627,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-logs.tgz\"", outputs = ["rightkit-logs.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-logs.tgz\"", outputs = ["rightkit-logs.tgz"] },
@@ -662,11 +687,18 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-theme.tgz\"", outputs = ["rightkit-theme.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-theme.tgz\"", outputs = ["rightkit-theme.tgz"] },
 ]
+
+[workspace.media-gen-ui]
+dir = "packages/media-gen-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+tests = ["node --import tsx --test \"src/tests/*.test.mjs\""]
 
 [workspace.waitlist-worker]
 dir = "packages/waitlist-worker"

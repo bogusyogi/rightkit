@@ -684,7 +684,7 @@ mod tests {
         let a = Selector::Path("a b".into());
         assert_eq!(
             definition_digest(&[a.clone(), a.clone()]).unwrap(),
-            definition_digest(&[a.clone()]).unwrap()
+            definition_digest(std::slice::from_ref(&a)).unwrap()
         );
         assert_ne!(
             definition_digest(&[a]).unwrap(),

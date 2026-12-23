@@ -389,3 +389,19 @@ fn log_stderr_line(line: &str) {
 fn rpc_timeout() -> Duration {
     DEFAULT_RPC_TIMEOUT
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_call_inactivity_is_the_old_ten_minutes() {
+        // `call_long` hands `ProgressDeadline::new(LONG_CALL_INACTIVITY)` to
+        // RightKit: it fails after that much silence from its own request.
+        assert_eq!(
+            ProgressDeadline::new(LONG_CALL_INACTIVITY).idle,
+            Duration::from_secs(600)
+        );
+        assert_eq!(ProgressDeadline::new(LONG_CALL_INACTIVITY).max_total, None);
+    }
+}

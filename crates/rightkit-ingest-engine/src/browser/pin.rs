@@ -100,3 +100,6 @@ pub(crate) fn resolve_browser_host_pin(url: &str) -> Result<Option<HostPin>, Str
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

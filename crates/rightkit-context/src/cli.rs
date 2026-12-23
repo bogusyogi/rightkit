@@ -697,3 +697,63 @@ pub struct RawArgs {
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub words: Vec<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(args: &[&str]) -> Cli {
+        parse(args.iter().copied()).expect("parse")
+    }
+
+    #[test]
+    fn memory_push_needs_text_or_stdin() {
+        assert!(parse(["membrane", "memory", "push"]).is_err());
+        assert!(parse(["membrane", "memory", "push", "text", "--stdin"]).is_err());
+        assert!(parse(["membrane", "memory", "push", "--stdin"]).is_ok());
+        assert!(parse(["membrane", "memory", "push", "remember this"]).is_ok());
+    }
+
+    #[test]
+    fn other_memory_commands_pass_through() {
+        let Command::Memory {
+            command: MemoryCommand::Durable(rest),
+        } = parsed(&["membrane", "memory", "list", "--limit", "5"]).command
+        else {
+            panic!("not a durable passthrough");
+        };
+        assert_eq!(rest, ["list", "--limit", "5"]);
+    }
+
+    #[test]
+    fn blueprint_takes_the_whole_query() {
+        let Command::Blueprint(args) =
+            parsed(&["membrane", "blueprint", "search", "--limit", "3", "foo"]).command
+        else {
+            panic!("not blueprint");
+        };
+        assert_eq!(args.query, ["search", "--limit", "3", "foo"]);
+    }
+
+    #[test]
+    fn hook_and_serve_arguments() {
+        let Command::Hook(hook) = parsed(&[
+            "membrane",
+            "hook",
+            "--wire",
+            "codex",
+            "--event",
+            "SessionStart",
+        ])
+        .command
+        else {
+            panic!("not hook");
+        };
+        assert_eq!(hook.wire, WireArg::Codex);
+        assert_eq!(hook.event, "SessionStart");
+        assert!(matches!(
+            parsed(&["membrane", "serve"]).command,
+            Command::Serve
+        ));
+    }
+}
