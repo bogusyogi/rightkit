@@ -216,8 +216,6 @@ pub struct SyncEngine<M: RecordMapper> {
     hooks: Arc<dyn PassHooks>,
     config: SyncConfig,
     store: LedgerStore,
-    /// Ids the local store took from the zone in this pass.
-    arrived: BTreeSet<String>,
     replay_flags: Vec<String>,
     counters: Counters,
     /// Set by `bind_account` for the pass in flight when it stopped on a consent gate.
@@ -323,7 +321,6 @@ impl<M: RecordMapper + 'static> SyncEngineBuilder<M> {
             hooks: self.hooks,
             config: self.config,
             store,
-            arrived: BTreeSet::new(),
             replay_flags: Vec::new(),
             counters: Counters::default(),
             gate: None,
@@ -628,7 +625,6 @@ where
         }
         let generation = self.auth.generation();
         self.gate = None;
-        self.arrived.clear();
         let result = self.pass_inner(generation, &mut rep);
         if let Some(req) = self.gate.take() {
             if result.is_ok() {
@@ -682,6 +678,22 @@ where
             SyncError::Unavailable(d) => PassOutcome::Unavailable(d),
             other => PassOutcome::Failed(other.to_string()),
         };
+    }
+
+    /// Takes ids off `listed` before the zone's version is written over them. An item that is there
+    /// afterwards then proves nothing about the others, however the pass ends.
+    fn unlist(&mut self, ids: &[&str]) -> SyncResult<()> {
+        if ids
+            .iter()
+            .any(|id| self.store.ledger().listed.contains(*id))
+        {
+            self.store.mutate(|l| {
+                for id in ids {
+                    l.listed.remove(*id);
+                }
+            })?;
+        }
+        Ok(())
     }
 
     /// A conditional save lost a race. Read the server record, decide with
@@ -750,6 +762,7 @@ where
             };
             if self.policy.accept_remote_over_local(header, &rh) {
                 self.check_current(generation)?;
+                self.unlist(&[header.id.as_str()])?;
                 match self.local.apply_remote(&[remote_item])?.into_iter().next() {
                     Some(ApplyOutcome::Deferred(_)) => {
                         let id = header.id.clone();
@@ -757,10 +770,7 @@ where
                             l.pending_apply.insert(id, server_rec);
                         })?;
                     }
-                    _ => {
-                        rep.downloaded += 1;
-                        self.arrived.insert(header.id.clone());
-                    }
+                    _ => rep.downloaded += 1,
                 }
             }
             let id = header.id.clone();
@@ -1442,6 +1452,8 @@ where
             if items.is_empty() {
                 continue;
             }
+            let ids: Vec<&str> = decoded_at.iter().map(|i| chunk[*i].id.as_str()).collect();
+            self.unlist(&ids)?;
             let outcomes = self.local.apply_remote(&items)?;
             if outcomes.len() != items.len() {
                 return Err(SyncError::Persistence(
@@ -1457,7 +1469,6 @@ where
                     ApplyOutcome::Applied => {
                         rep.downloaded += 1;
                         applied_ids.push(p.id.clone());
-                        self.arrived.insert(p.id.clone());
                     }
                     ApplyOutcome::Deferred(why) => {
                         deferred += 1;
@@ -1495,7 +1506,7 @@ where
         // List what has just landed, so that its deletion before the next pass is seen too. Without
         // this second listing (an error) the next pass lists it.
         let mut landed: Vec<String> = Vec::new();
-        if infer && rep.downloaded > 0 {
+        if infer && (rep.downloaded > 0 || deferred > 0) {
             let listing = self.scan_local(|item| {
                 landed.push(self.mapper.header(&item).id);
                 Ok(())
@@ -1512,7 +1523,6 @@ where
         // I/O must not advance the cursor or mark the ledger synced.
         self.check_current(generation)?;
         let flags = std::mem::take(&mut self.replay_flags);
-        let arrived = std::mem::take(&mut self.arrived);
         let token = fetched.token;
         self.store.mutate(|l| {
             for e in canonical.values() {
@@ -1537,8 +1547,7 @@ where
             l.has_synced = true;
             // Only what this pass brought is there: the store was lost during it, and what it listed
             // before was not deleted.
-            let kept = |id: &String| l.listed.contains(id) && !arrived.contains(id);
-            if !landed.is_empty() && !landed.iter().any(kept) {
+            if !landed.is_empty() && !landed.iter().any(|id| l.listed.contains(id)) {
                 l.listed.clear();
             }
             for id in landed {

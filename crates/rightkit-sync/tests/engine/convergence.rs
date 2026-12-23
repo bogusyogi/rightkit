@@ -2,7 +2,7 @@
 //! the offline / partial-failure / replay paths resume without loss.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::memory::{MemoryBackend, MemoryStorage};
@@ -292,22 +292,30 @@ fn a_store_that_lost_every_item_deletes_nothing_elsewhere() {
 }
 
 /// A store that loses everything it held just before downloaded items are written to it.
-struct LostWhileApplying(Local);
+/// With `fail_next`, the first listing after that fails.
+struct LostWhileApplying {
+    held: Local,
+    fail_next: bool,
+    lost: AtomicBool,
+}
 impl LocalStore<Note> for LostWhileApplying {
     fn all(&self) -> SyncResult<Vec<Note>> {
-        self.0.all()
+        if self.fail_next && self.lost.swap(false, Ordering::SeqCst) {
+            return Err(SyncError::Persistence("not readable now".into()));
+        }
+        self.held.all()
     }
     fn remove(&self, id: &str) -> SyncResult<()> {
-        LocalStore::remove(&self.0, id)
+        LocalStore::remove(&self.held, id)
     }
     fn apply_remote(&self, items: &[Note]) -> SyncResult<Vec<ApplyOutcome>> {
-        self.0 .0.lock().unwrap().clear();
-        self.0.apply_remote(items)
+        self.held.0.lock().unwrap().clear();
+        self.lost.store(true, Ordering::SeqCst);
+        self.held.apply_remote(items)
     }
 }
 
-#[test]
-fn a_store_lost_while_a_known_item_arrives_deletes_nothing_elsewhere() {
+fn store_lost_while_a_known_item_arrives(fail_next: bool) {
     let zone = MemoryBackend::new();
     let (mut a, mut b) = (device(&zone, true), device(&zone, true));
     for id in ["x", "y"] {
@@ -319,7 +327,11 @@ fn a_store_lost_while_a_known_item_arrives_deletes_nothing_elsewhere() {
     a.engine = SyncEngineBuilder::new(
         Arc::new(NoteMapper),
         Arc::new(zone.clone()),
-        Arc::new(LostWhileApplying(a.local.clone())),
+        Arc::new(LostWhileApplying {
+            held: a.local.clone(),
+            fail_next,
+            lost: AtomicBool::new(false),
+        }),
         Box::new(a.storage.clone()),
     )
     .clock(a.clock.clone())
@@ -336,6 +348,12 @@ fn a_store_lost_while_a_known_item_arrives_deletes_nothing_elsewhere() {
     assert_eq!(a.pass().tombstones_written, 0);
     b.pass();
     assert_eq!(b.local.len(), 2);
+}
+
+#[test]
+fn a_store_lost_while_a_known_item_arrives_deletes_nothing_elsewhere() {
+    store_lost_while_a_known_item_arrives(false);
+    store_lost_while_a_known_item_arrives(true);
 }
 
 #[test]
