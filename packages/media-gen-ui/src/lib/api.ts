@@ -267,8 +267,8 @@ async function engine<T>(method: string, params: Record<string, unknown> = {}): 
 export type ApprovalKind = 'recipes' | 'video_templates' | 'recipe_templates' | 'character_training' | 'eyes' | 'blender_finish' | EngineApprovalKind;
 
 /** Kinds the engine itself asks for: it refuses the action and names the approval in `details.approval`. */
-export type EngineApprovalKind = 'fal_upload' | 'character_upload' | 'avatar_twin' | 'avatar_photo' | 'avatar_prompt';
-const ENGINE_APPROVALS: readonly string[] = ['fal_upload', 'character_upload', 'avatar_twin', 'avatar_photo', 'avatar_prompt'] satisfies EngineApprovalKind[];
+export type EngineApprovalKind = 'fal_upload' | 'character_upload' | 'avatar_twin' | 'avatar_photo' | 'avatar_prompt' | 'voice_clone';
+const ENGINE_APPROVALS: readonly string[] = ['fal_upload', 'character_upload', 'avatar_twin', 'avatar_photo', 'avatar_prompt', 'voice_clone'] satisfies EngineApprovalKind[];
 
 /**
  * Approve a preflight draft as the user. Call it only from the approve button's click handler: the
