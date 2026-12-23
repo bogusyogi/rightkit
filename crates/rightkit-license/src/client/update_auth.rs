@@ -170,6 +170,8 @@ impl UpdateAuthConfig {
     /// `check_hosts` serve the update metadata, `artifact_hosts` the artifacts; both are exact
     /// lowercase DNS names (no scheme, port or path) and only `https` is ever authorized.
     /// `artifact_path_prefix` is the app's path on the artifact host, such as `/downloads/heardright`.
+    /// A host in both lists is [`UpdateAuthError::BadConfig`]: a check carries the activation
+    /// token, which no artifact host may see.
     pub fn new(
         check_hosts: Vec<String>,
         artifact_hosts: Vec<String>,
@@ -181,6 +183,7 @@ impl UpdateAuthConfig {
                 .iter()
                 .chain(&artifact_hosts)
                 .all(|h| valid_host(h))
+            || check_hosts.iter().any(|h| artifact_hosts.contains(h))
         {
             return Err(UpdateAuthError::BadConfig);
         }
@@ -285,7 +288,6 @@ impl UpdateAuthConfig {
             .host_str()
             .map(str::to_ascii_lowercase)
             .ok_or(UpdateAuthError::HostNotAllowed)?;
-        // A host in both lists is read as the more restrictive purpose: a check.
         if self.check_hosts.contains(&host) {
             return Ok(Purpose::Metadata);
         }
@@ -696,6 +698,26 @@ mod tests {
         assert!(ok(&["a.example.com"], &["b.example.com"], "x").is_err());
         assert!(ok(&["a.example.com"], &["b.example.com"], "/").is_err());
         assert!(ok(&["a.example.com"], &["b.example.com"], "/a/../b").is_err());
+    }
+
+    #[test]
+    fn a_host_that_serves_artifacts_can_never_be_sent_the_activation_token() {
+        let owned = |hosts: &[&str]| hosts.iter().map(|h| (*h).to_owned()).collect();
+        assert_eq!(
+            UpdateAuthConfig::new(
+                owned(&["api.example", "dl.example"]),
+                owned(&["cdn.example", "dl.example"]),
+                "/downloads/app",
+            )
+            .unwrap_err(),
+            UpdateAuthError::BadConfig
+        );
+        for app in crate::suite_api::APP_KEYS {
+            // An app without artifact hosts has no configuration at all.
+            if crate::suite_api::artifact_hosts(app).is_ok() {
+                UpdateAuthConfig::right_suite(app).unwrap();
+            }
+        }
     }
 
     #[test]

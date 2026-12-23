@@ -139,6 +139,9 @@ func (s *Session) Restart() {
 	}
 }
 
+// leftOver is how right-ctl refuses a close whose restore is verified while the app's helpers still run.
+var leftOver = regexp.MustCompile(`the restore is verified, but .* still running: ([^;"]+)`)
+
 // Close closes the app, puts the owner's data back and returns right-ctl's report, whose restore says
 // "verified": true. Anything else fails the test, which goes on. The test's end calls it if the
 // journey did not.
@@ -147,6 +150,10 @@ func (s *Session) Close() json.RawMessage {
 	s.open = false
 	report, err := qa(s.config, "close", nil, nil)
 	if err != nil {
+		if left := leftOver.FindStringSubmatch(err.Error()); left != nil {
+			s.t.Errorf("restored, but still running: %s; end them, then close the session again", left[1])
+			return nil
+		}
 		s.t.Errorf("NOT RESTORED: %v", err)
 		return nil
 	}

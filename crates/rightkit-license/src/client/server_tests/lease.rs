@@ -1,13 +1,14 @@
 //! Device leases: issue, renew, removal, and the checks that run before anything is stored.
 
 use std::sync::atomic::Ordering::SeqCst;
+use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
 use super::support::*;
 use crate::{
-    LicenseError, MessageCode, RefreshViewOutcome, RejectReason, RevisionState, SecretString,
-    ViewStatus,
+    LicenseError, MessageCode, PendingLicenseRelease, PendingReleaseEntry, PendingReleaseId,
+    PendingReleaseQueue, RefreshViewOutcome, RejectReason, RevisionState, SecretString, ViewStatus,
 };
 
 fn key() -> SecretString {
@@ -176,6 +177,96 @@ fn import_binding_only(f: &Fixture, activation: bool) {
         .import_legacy_json(SecretString::new(raw.to_string()))
         .unwrap();
     assert!(f.envelope()["record"].get("lease").is_none());
+}
+
+/// An app's queue that holds one lease row at most.
+#[derive(Default)]
+struct OneRow(Mutex<Option<(String, String)>>);
+
+impl PendingReleaseQueue for OneRow {
+    fn enqueue(&self, release: &PendingLicenseRelease) -> Result<PendingReleaseId, ()> {
+        let PendingLicenseRelease::Lease {
+            lease_id,
+            device_id_hash,
+        } = release
+        else {
+            return Err(());
+        };
+        let before = self
+            .0
+            .lock()
+            .unwrap()
+            .replace((lease_id.clone(), device_id_hash.clone()));
+        assert!(before.is_none(), "one removal queues one row");
+        Ok(PendingReleaseId::new("row"))
+    }
+
+    fn pending(&self) -> Result<Vec<PendingReleaseEntry>, ()> {
+        let row = self.0.lock().unwrap().clone();
+        Ok(row
+            .into_iter()
+            .map(|(lease_id, device_id_hash)| PendingReleaseEntry {
+                id: PendingReleaseId::new("row"),
+                release: PendingLicenseRelease::Lease {
+                    lease_id,
+                    device_id_hash,
+                },
+            })
+            .collect())
+    }
+
+    fn acknowledge(&self, _: &PendingReleaseId) -> Result<(), ()> {
+        self.0.lock().unwrap().take();
+        Ok(())
+    }
+}
+
+/// The lease ids the server was asked to free, in order. Every request names this device.
+fn freed(f: &Fixture) -> Vec<String> {
+    f.bodies(REMOVE)
+        .iter()
+        .map(|body| {
+            assert_eq!(body["deviceIdHash"], DEVICE_HASH);
+            body["leaseId"].as_str().unwrap().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn removing_an_imported_lease_id_frees_its_seat_once() {
+    // With an activation token too, the lease still names the seat, as in the queued removal.
+    for activation in [false, true] {
+        let f = fixture();
+        import_binding_only(&f, activation);
+        let client = f.client();
+        for _ in 0..2 {
+            let gone = client.deactivate().unwrap();
+            assert_eq!(gone.revision_state, RevisionState::Tombstone);
+        }
+        assert_eq!(freed(&f), ["legacy-incomplete-lease"], "{activation}");
+        assert!(f.sent(DEACTIVATE).is_empty(), "{activation}");
+    }
+}
+
+#[test]
+fn an_imported_lease_id_removed_offline_is_freed_once_by_the_queue() {
+    let f = fixture();
+    import_binding_only(&f, false);
+    let client = f.client();
+    let queue = OneRow::default();
+    f.service.fail(REMOVE, 503);
+    let gone = client.deactivate_with_queue(&queue).unwrap();
+    assert_eq!(gone.revision_state, RevisionState::Tombstone);
+    assert_eq!(client.drain_pending_releases(&queue).unwrap().kept, 1);
+
+    f.service.restore(REMOVE);
+    let refused = freed(&f).len();
+    assert_eq!(client.drain_pending_releases(&queue).unwrap().settled, 1);
+    // Later drains and a second removal of the same licence ask for nothing more.
+    assert_eq!(client.drain_pending_releases(&queue).unwrap().attempted, 0);
+    client.deactivate_with_queue(&queue).unwrap();
+    client.deactivate().unwrap();
+    assert_eq!(freed(&f)[refused..], ["legacy-incomplete-lease"]);
 }
 
 #[test]
