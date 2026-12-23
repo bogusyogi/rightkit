@@ -95,8 +95,13 @@ func TestEnvironmentIsScrubbed(t *testing.T) {
 		echo, _ := structured["echo"].(string)
 		return echo
 	}
-	if echo := probe(open(t, "env")); !strings.Contains(echo, "visible=false") || !strings.Contains(echo, "homeEntries=0") {
-		t.Fatalf("the parent environment or home leaked: %q", echo)
+	// On Windows the home holds the AppData folder childenv creates for APPDATA and LOCALAPPDATA, and nothing else.
+	home := "homeEntries=0[]"
+	if runtime.GOOS == "windows" {
+		home = "homeEntries=1[AppData]"
+	}
+	if echo := probe(open(t, "env")); !strings.Contains(echo, "visible=false") || !strings.HasSuffix(echo, home) {
+		t.Fatalf("the parent environment or home leaked: got %q, want a home of %s", echo, home)
 	}
 	if echo := probe(open(t, "env", "RIGHT_AX_TEST_SECRET")); !strings.Contains(echo, "visible=true value=s3cret") {
 		t.Fatalf("passEnv did not pass the variable: %q", echo)
