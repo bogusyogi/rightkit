@@ -144,7 +144,7 @@ fn is_busy(error: &str) -> bool {
 
 /// Index one enrolled root now, waiting out a concurrent writer for a bounded time.
 pub fn register_source(root: &Path) -> Result<doc_spine::DocSyncReport, String> {
-    let canonical_id = membrane_federation::root::canonical_repository_id(root);
+    let canonical_id = rightkit_context_federation::root::canonical_repository_id(root);
     let caller = Caller::enrolled(root, &canonical_id)?;
     let budget = WorkBudget::new(
         std::time::Instant::now() + REGISTER_WORK_BUDGET,
