@@ -107,6 +107,22 @@ public final class LocalFlyioConnector {
         defaults.set(trimmedOrg, forKey: orgSlugKey)
     }
 
+    /// Connects, runs `connected` (clear the typed token there), then lists the apps.
+    public func connect(
+        apiToken: String, orgSlug: String, gate: AppLockGate, connected: @MainActor () -> Void
+    ) async throws {
+        try await connect(apiToken: apiToken, orgSlug: orgSlug)
+        connected()
+        await loadApps(gate: gate)
+    }
+
+    /// Apps first, then the selected app's machines; nothing when signed out.
+    public func reloadIfConnected(gate: AppLockGate) async {
+        guard isConnected else { return }
+        await loadApps(gate: gate)
+        await loadMachineState(gate: gate)
+    }
+
     public func disconnect() {
         try? secrets.remove(kind: .toolAPIKey, id: Self.tokenSecretId)
         isConnected = false

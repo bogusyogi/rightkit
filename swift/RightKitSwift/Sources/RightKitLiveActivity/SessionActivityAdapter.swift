@@ -63,5 +63,79 @@ public final class SessionActivityAdapter: AgentActivityEventAdapter {
         guard threadId == sessionID else { return }
         await responder(requestId, choice)
     }
+
+    /// Clears this source's activity.
+    public func end() {
+        subject.send(.init())
+    }
+}
+
+/// What a waiting conversation is asking for.
+public enum SessionActivityRequest: Sendable {
+    case toolApproval
+    case plan
+    case question
+}
+
+public struct SessionActivityLabels: Sendable {
+    public let approve: String
+    public let deny: String
+    public let reject: String
+    public let working: String
+
+    public init(approve: String, deny: String, reject: String, working: String) {
+        self.approve = approve
+        self.deny = deny
+        self.reject = reject
+        self.working = working
+    }
+}
+
+extension SessionActivityStatus {
+    /// The waiting status with the choices its request takes; only a tool approval is a permission.
+    public static func pending(
+        requestID: String, title: String, detail: String,
+        request: SessionActivityRequest, labels: SessionActivityLabels
+    ) -> Self {
+        let options: [String]
+        switch request {
+        case .toolApproval: options = [labels.deny, labels.approve]
+        case .plan: options = [labels.reject, labels.approve]
+        case .question: options = []
+        }
+        return .waiting(
+            requestId: requestID, title: title, detail: detail,
+            options: options, isPermission: request == .toolApproval)
+    }
+
+    public static func busy(_ lastText: String?, labels: SessionActivityLabels) -> Self {
+        .working(line: lastText ?? labels.working)
+    }
+}
+
+/// The Live Activity source of whichever conversation is open; switching ends the previous one first.
+@MainActor
+public final class SessionActivitySlot {
+    public private(set) var adapter: SessionActivityAdapter?
+    private var coordinator: AnyObject?
+
+    public init() {}
+
+    /// `attach` returns the coordinator observing the new adapter, which the slot keeps alive.
+    public func rebind(
+        to sessionID: String?,
+        responder: @escaping @MainActor (String, String) async -> Void,
+        attach: (SessionActivityAdapter) -> AnyObject
+    ) {
+        adapter?.end()
+        guard let sessionID else {
+            adapter = nil
+            coordinator = nil
+            return
+        }
+        let next = SessionActivityAdapter(sessionID: sessionID, responder: responder)
+        coordinator = attach(next)
+        adapter = next
+    }
 }
 #endif

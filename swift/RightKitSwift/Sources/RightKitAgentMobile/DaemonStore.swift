@@ -105,6 +105,21 @@ public final class DaemonStore {
         }
     }
 
+    /// The active runtime when it is of this kind, else the first paired one that is.
+    public func preferred(_ kind: DaemonConfig.TargetKind) -> DaemonConfig? {
+        if let active, active.targetKind == kind { return active }
+        return daemons.first { $0.targetKind == kind }
+    }
+
+    /// Switches to the runtime paired under this device-link peer; nothing when unknown or already active.
+    public func activate(linkPeerID: String?) {
+        guard let linkPeerID,
+              let match = daemons.first(where: { $0.linkPeerID == linkPeerID }),
+              match.base != active?.base
+        else { return }
+        setActive(match)
+    }
+
     public func client() -> (any DaemonClienting)? {
         guard let active else { return nil }
         return DaemonClientFactory.client(for: active)

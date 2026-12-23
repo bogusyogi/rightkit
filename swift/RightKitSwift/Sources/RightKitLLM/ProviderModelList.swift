@@ -10,11 +10,12 @@ public enum ProviderModelList {
         case unreadable
     }
 
-    /// The ids containing `query`, ignoring case; a blank query keeps them all.
-    public static func matching(_ models: [String], query: String) -> [String] {
+    /// The ids containing `query`, ignoring case; a blank query keeps them all. `excluded` is never listed.
+    public static func matching(_ models: [String], query: String, excluding excluded: String? = nil) -> [String] {
+        let listed = models.filter { $0 != excluded }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return models }
-        return models.filter { $0.localizedCaseInsensitiveContains(needle) }
+        guard !needle.isEmpty else { return listed }
+        return listed.filter { $0.localizedCaseInsensitiveContains(needle) }
     }
 
     public static func fetch(
