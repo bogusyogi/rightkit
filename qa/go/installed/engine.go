@@ -141,11 +141,16 @@ func (e *Engine) capture() error {
 		return err
 	}
 	pid := e.child.ID()
-	if err := CaptureRoot(rows, pid, e.known); err != nil {
-		return err
+	// Not CaptureRoot: an exited, unreaped leader shows another command line
+	// ("<defunct>" on macOS), and nothing else can hold its id yet.
+	if row, ok := byPID(rows)[pid]; ok {
+		if _, had := e.known[pid]; !had {
+			e.known[pid] = row
+		}
 	}
+	ExtendTree(rows, []uint32{pid}, e.known)
 	for _, row := range rows {
-		if row.PGID == pid {
+		if row.PGID == pid && row.PID != pid {
 			e.known[row.PID] = row
 		}
 	}
