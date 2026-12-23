@@ -54,6 +54,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 sha2 = "0.11"
 
+[dev-dependencies]
+serde_json = "1.0.154"
+
 [package.metadata.rightkit]
 continuous = false
 continuous_reason = "pure computation bounded per call: parse or rewrite one caller-supplied file under explicit size, entry, ratio and cell caps; no thread-spawn, task-spawn, sleep, timer, listener or watcher in non-test src; the only process-wide state is rightkit-pdf's shared font catalog, built once on first PDF text replace or add"

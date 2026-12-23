@@ -1176,3 +1176,7 @@ impl Drop for AncestorLease {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "windows_ancestor_tests.rs"]
+mod tests;

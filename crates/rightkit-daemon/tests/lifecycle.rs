@@ -1,6 +1,7 @@
-//! The daemon client lifecycle against real hosts: an in-process host for the attach side, and the
-//! compiled example `svc_resident` as a launched, owned host. The deterministic cases (fake
-//! backend: stale replies, restart budget, claim contention) are unit tests in `src/lifecycle.rs`.
+//! The daemon client lifecycle against real hosts: an in-process host for the
+//! attach side, and the compiled example `svc_resident` as a launched, owned host. The
+//! deterministic cases (fake backend: stale replies, restart budget, claim contention) are unit
+//! tests in `src/lifecycle.rs`.
 
 use rightkit_child_process::{
     AdoptedIdentity, AdoptedSignal, OwnedCommand, RestartMode, RestartPolicy,
