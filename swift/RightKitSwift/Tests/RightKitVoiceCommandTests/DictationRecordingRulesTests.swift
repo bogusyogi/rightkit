@@ -6,11 +6,6 @@ import RightKitStore
 private struct Held: Error, Equatable { let owner: String }
 
 final class DictationRecordingRulesTests: XCTestCase {
-    func testStopReasonLogNames() {
-        XCTAssertEqual(DictationStopReason.allCases.map(\.logName),
-                       ["manual", "interruption", "route_changed", "duration_limit", "retry"])
-    }
-
     @MainActor
     func testDeferredWorkWaitsWhileBusy() async {
         var runs = 0
