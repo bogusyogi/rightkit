@@ -105,6 +105,12 @@ mod tests {
 
         let req = PolicyRequest::new("Bash");
         assert_eq!(pdp.evaluate(&req), PermissionDecision::Deny);
+
+        // The same effects in the other order: order decides, not the effect.
+        let mut reversed = PolicyDecisionPoint::new();
+        reversed.add_rule(PolicyRule::new("r1", PermissionDecision::Allow, "Bash"));
+        reversed.add_rule(PolicyRule::new("r2", PermissionDecision::Deny, "Bash"));
+        assert_eq!(reversed.evaluate(&req), PermissionDecision::Allow);
     }
 
     #[test]

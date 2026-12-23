@@ -176,3 +176,17 @@ pub fn copy_text(text: &str) -> Result<(), DeliveryError> {
 pub fn paste_text(text: &str) -> Result<(), DeliveryError> {
     insert_transcript(text, &snapshot_target(), false).map(|_| ())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_transaction_failure_never_gets_destructive_fallback() {
+        let error = DeliveryError::new("E_CLIPBOARD", "clipboard changed during staging");
+        assert!(should_leave_clipboard_untouched(&error));
+
+        let paste_error = DeliveryError::new("E_CGEVENT", "paste dispatch failed");
+        assert!(!should_leave_clipboard_untouched(&paste_error));
+    }
+}

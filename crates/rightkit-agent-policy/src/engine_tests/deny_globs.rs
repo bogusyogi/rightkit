@@ -124,4 +124,21 @@ fn empty_target_path_skips_deny_globs() {
         ),
         PermissionDecision::Allow
     );
+
+    // `**` matches the empty string, so only the skip lets an empty path through.
+    let everything =
+        DenyGlobSet::with_patterns(Vec::<String>::new(), vec!["**".to_string()]).unwrap();
+    let e = PermissionEngine::with_deny_globs(everything);
+    let write = |path| {
+        d(
+            &e,
+            CapabilityClass::WriteFile,
+            PermissionMode::AcceptEdits,
+            WorkspaceTrust::Trusted,
+            Some(path),
+            false,
+        )
+    };
+    assert_eq!(write("notes.txt"), PermissionDecision::Deny);
+    assert_eq!(write(""), PermissionDecision::Allow);
 }

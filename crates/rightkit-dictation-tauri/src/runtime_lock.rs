@@ -278,3 +278,63 @@ pub fn watchdog_tick(since: &mut TranscribeWatchdogSince, emit_observed: impl Fn
     );
     *since = None;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine_process::EngineEvent;
+
+    fn transcribing(session: &str) -> AppState {
+        AppState::Transcribing {
+            session_id: session.to_string(),
+        }
+    }
+
+    #[test]
+    fn transcribe_watchdog_timer_is_per_session() {
+        let now = Instant::now();
+        let mut since = None;
+        let old_session = transcribing("session-old");
+        let new_session = transcribing("session-new");
+
+        assert!(transcribe_watchdog_due(&old_session, &mut since, now).is_none());
+        assert_eq!(
+            transcribe_watchdog_due(&old_session, &mut since, now + Duration::from_secs(30))
+                .as_deref(),
+            Some("session-old")
+        );
+
+        let new_started = now + Duration::from_secs(31);
+        assert!(transcribe_watchdog_due(&new_session, &mut since, new_started).is_none());
+        assert_eq!(
+            transcribe_watchdog_due(
+                &new_session,
+                &mut since,
+                new_started + Duration::from_secs(30)
+            )
+            .as_deref(),
+            Some("session-new")
+        );
+    }
+
+    /// Recording levels and stale sessions must not postpone recovery of a stuck session.
+    #[test]
+    fn only_tracked_session_events_count_as_watchdog_progress() {
+        let since = Some(("session-7".to_string(), Instant::now()));
+        let error = |session: &str| EngineEvent::EngineError {
+            session_id: session.to_string(),
+            message: "boom".to_string(),
+        };
+
+        assert!(watchdog_progress_event(&since, &error("session-7")));
+        assert!(!watchdog_progress_event(&since, &error("session-6")));
+        assert!(!watchdog_progress_event(
+            &since,
+            &EngineEvent::RecordingLevel {
+                session_id: "session-7".to_string(),
+                level: 0.5,
+            }
+        ));
+        assert!(!watchdog_progress_event(&None, &error("session-7")));
+    }
+}

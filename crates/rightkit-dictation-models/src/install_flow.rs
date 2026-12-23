@@ -357,3 +357,34 @@ pub fn reclaim_retired_store_logged(sink: EventSink) {
         Err(error) => sink("retired_store_entries_reclaim_failed", &error),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MISSING: &str = "the model is not installed";
+
+    #[test]
+    fn ultra_ready_after_clean_prepare_is_silent_ok() {
+        assert_eq!(post_prepare_decision(true, Ok(true), MISSING), Ok(None));
+    }
+
+    #[test]
+    fn retired_only_install_stays_usable_even_when_prepare_fails() {
+        let note = post_prepare_decision(true, Err("no newer model to activate".into()), MISSING)
+            .unwrap()
+            .expect("failed prepare is logged");
+        assert!(note.contains("no newer model to activate"));
+        assert_eq!(post_prepare_decision(true, Ok(false), MISSING), Ok(None));
+    }
+
+    #[test]
+    fn nothing_installed_is_model_unavailable() {
+        let error = post_prepare_decision(false, Ok(false), MISSING).unwrap_err();
+        assert!(error.contains("not installed"));
+        assert_eq!(
+            post_prepare_decision(false, Err("lease busy".into()), MISSING),
+            Err("lease busy".to_string())
+        );
+    }
+}

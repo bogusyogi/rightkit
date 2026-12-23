@@ -1824,3 +1824,229 @@ pub fn ctrl_cancel_transition(
     let should_swallow = recording_active && vk_code == VK_ESCAPE as u32 && next_ctrl_down;
     (next_ctrl_down, should_cancel, should_swallow)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
+
+    const LALT: u32 = VK_LMENU as u32;
+    const RALT: u32 = VK_RMENU as u32;
+    const RCTRL: u32 = VK_RCONTROL as u32;
+    const LCTRL: u32 = VK_LCONTROL as u32;
+    const ESCAPE: u32 = VK_ESCAPE as u32;
+
+    fn state() -> KeyboardState {
+        KeyboardState::new(
+            |_, _| {},
+            KeyboardTiming {
+                arm_delay_ms: 100,
+                cancel_debounce_ms: 100,
+            },
+        )
+    }
+
+    const KEYS: [(&str, u32); 3] = [("lalt", LALT), ("ralt", RALT), ("rctrl", RCTRL)];
+
+    #[test]
+    fn ptt_arms_only_on_chosen_key_alone() {
+        let state = state();
+        for (name, vk) in KEYS {
+            state.set_ptt_key(name);
+            assert_eq!(
+                state.ptt_transition(vk, true, true, false, false, false, true),
+                PttAction::Arm,
+                "{name}: down alone should arm"
+            );
+            let other = if vk == RCTRL { RALT } else { RCTRL };
+            assert_eq!(
+                state.ptt_transition(other, true, true, false, false, false, true),
+                PttAction::None,
+                "{name}: other-side modifier alone should not arm"
+            );
+            assert_eq!(
+                state.ptt_transition(VK_LWIN as u32, true, false, false, false, false, true),
+                PttAction::None,
+                "{name}: win alone should not arm"
+            );
+            assert_eq!(
+                state.ptt_transition(vk, true, true, true, false, false, true),
+                PttAction::None,
+                "{name}: down while disqualified should not arm"
+            );
+            assert_eq!(
+                state.ptt_transition(vk, true, true, false, true, false, true),
+                PttAction::None,
+                "{name}: down while already armed should not re-arm"
+            );
+        }
+    }
+
+    #[test]
+    fn ptt_release_stops_or_disarms() {
+        let state = state();
+        for (name, vk) in KEYS {
+            state.set_ptt_key(name);
+            assert_eq!(
+                state.ptt_transition(vk, false, false, false, false, true, true),
+                PttAction::Stop,
+                "{name}: up while recording should stop"
+            );
+            assert_eq!(
+                state.ptt_transition(vk, false, false, false, true, false, true),
+                PttAction::Disarm,
+                "{name}: up while armed should disarm"
+            );
+        }
+    }
+
+    #[test]
+    fn ptt_chord_aborts() {
+        let state = state();
+        state.set_ptt_key("ralt");
+        assert_eq!(
+            state.ptt_transition(0x44, true, true, false, false, true, true),
+            PttAction::Cancel
+        );
+        assert_eq!(
+            state.ptt_transition(0x44, true, true, false, true, false, true),
+            PttAction::Disarm
+        );
+        assert_eq!(
+            state.ptt_transition(0x41, true, false, false, false, false, true),
+            PttAction::None
+        );
+        // After the chord window passes it is ordinary input; recording stays live.
+        assert_eq!(
+            state.ptt_transition(0x44, true, true, false, false, true, false),
+            PttAction::None
+        );
+    }
+
+    #[test]
+    fn tab_and_the_other_alt_cancel_instead_of_stopping() {
+        let state = state();
+        state.set_ptt_key("ralt");
+        assert_eq!(
+            state.ptt_transition(VK_TAB as u32, true, true, false, false, true, true),
+            PttAction::Cancel
+        );
+        state.set_ptt_key("rctrl");
+        assert_eq!(
+            state.ptt_transition(RALT, true, true, false, false, true, true),
+            PttAction::Cancel
+        );
+    }
+
+    #[test]
+    fn ralt_ptt_companion_lctrl_is_not_a_cancel_chord() {
+        let state = state();
+        state.set_ptt_key("ralt");
+        state.ptt_key_down.store(true, Ordering::Relaxed);
+        assert!(state.is_ralt_companion_ctrl(LCTRL));
+        assert!(state.is_ralt_companion_ctrl(VK_CONTROL as u32));
+
+        state.set_ptt_key("rctrl");
+        state.ptt_key_down.store(true, Ordering::Relaxed);
+        assert!(!state.is_ralt_companion_ctrl(LCTRL));
+    }
+
+    #[test]
+    fn opposite_right_modifier_is_send_key_for_each_windows_ptt_choice() {
+        let state = state();
+        state.set_ptt_key("ralt");
+        assert!(state.is_ptt_send_vk(RCTRL));
+        assert!(!state.is_ptt_send_vk(RALT));
+        state.set_ptt_key("rctrl");
+        assert!(state.is_ptt_send_vk(RALT));
+        assert!(!state.is_ptt_send_vk(RCTRL));
+        state.set_ptt_key("lalt");
+        assert!(state.is_ptt_send_vk(RCTRL));
+        assert!(!state.is_ptt_send_vk(RALT));
+    }
+
+    #[test]
+    fn set_ptt_key_switches_active_vk() {
+        let state = state();
+        for (name, vk) in KEYS {
+            state.set_ptt_key(name);
+            assert_eq!(state.ptt_key_vk.load(Ordering::Relaxed), vk);
+            assert!(state.is_ptt_vk(vk));
+            let other = if vk == RALT { RCTRL } else { RALT };
+            assert!(!state.is_ptt_vk(other));
+        }
+        // Unknown names fall back to ralt, so a bypassed validator cannot disable PTT.
+        state.set_ptt_key("invalid");
+        assert_eq!(state.ptt_key_vk.load(Ordering::Relaxed), RALT);
+    }
+
+    /// Bare Escape once killed a live recording: the hook fires before the OS updates async key
+    /// state, so Ctrl's own key-up still read as held and left Ctrl stuck down.
+    #[test]
+    fn bare_escape_after_a_ctrl_chord_never_cancels() {
+        let (after_down, _, _) = ctrl_cancel_transition(false, LCTRL, true, true);
+        assert!(resolve_ctrl_down(LCTRL, after_down, true));
+
+        let (after_up, _, _) = ctrl_cancel_transition(true, LCTRL, false, true);
+        let ctrl_now = resolve_ctrl_down(LCTRL, after_up, true);
+        assert!(!ctrl_now, "Ctrl must clear on its own key-up");
+
+        let (_, cancel, swallow) = ctrl_cancel_transition(ctrl_now, ESCAPE, true, true);
+        assert!(!cancel, "bare Escape must never cancel a recording");
+        assert!(!swallow, "bare Escape must reach the focused app");
+    }
+
+    #[test]
+    fn ctrl_keyup_clears_even_when_async_state_is_stale() {
+        for vk in [VK_CONTROL as u32, LCTRL, RCTRL] {
+            assert!(!resolve_ctrl_down(vk, false, true), "vk {vk:#x}");
+        }
+    }
+
+    #[test]
+    fn ctrl_escape_still_cancels_while_recording() {
+        assert!(resolve_ctrl_down(ESCAPE, true, true));
+        let (_, cancel, swallow) = ctrl_cancel_transition(true, ESCAPE, true, true);
+        assert!(cancel, "Ctrl+Escape is the cancel gesture");
+        assert!(swallow, "Ctrl+Escape must not leak to the focused app");
+    }
+
+    #[test]
+    fn ctrl_held_before_hook_attached_is_still_detected() {
+        assert!(resolve_ctrl_down(ESCAPE, false, true));
+    }
+
+    #[test]
+    fn escape_does_nothing_when_not_recording() {
+        let (_, cancel, swallow) = ctrl_cancel_transition(true, ESCAPE, true, false);
+        assert!(!cancel);
+        assert!(!swallow);
+    }
+
+    #[test]
+    fn ctrl_escape_keyup_is_swallowed_while_recording() {
+        let (_, cancel, swallow) = ctrl_cancel_transition(true, ESCAPE, false, true);
+        assert!(!cancel);
+        assert!(swallow);
+    }
+
+    #[test]
+    fn ptt_preview_emits_only_real_selected_key_edges() {
+        assert_eq!(ptt_preview_event(true, true, true, false), Some(true));
+        assert_eq!(
+            ptt_preview_event(true, true, true, true),
+            None,
+            "key repeat"
+        );
+        assert_eq!(ptt_preview_event(true, true, false, true), Some(false));
+        assert_eq!(ptt_preview_event(false, true, true, false), None);
+        assert_eq!(ptt_preview_event(true, false, true, false), None);
+    }
+
+    #[test]
+    fn onboarding_preview_does_not_depend_on_normal_ptt_setting() {
+        assert!(ptt_input_active(false, true));
+        assert!(ptt_input_active(true, false));
+        assert!(!ptt_input_active(false, false));
+    }
+}

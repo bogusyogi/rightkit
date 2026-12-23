@@ -43,3 +43,46 @@ pub struct HealthResponse {
     pub contract_version: u32,
     pub protocol_version: u16,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_response_is_exactly_five_camel_case_fields() {
+        let response = HealthResponse {
+            ok: true,
+            service: "engine".into(),
+            version: "1.2.3".into(),
+            contract_version: CONTRACT_VERSION,
+            protocol_version: PROTOCOL_VERSION,
+        };
+        let value = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "ok": true,
+                "service": "engine",
+                "version": "1.2.3",
+                "contractVersion": CONTRACT_VERSION,
+                "protocolVersion": PROTOCOL_VERSION,
+            })
+        );
+        let back: HealthResponse = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(back.contract_version, CONTRACT_VERSION);
+
+        // The unauthenticated body carries nothing else; a wider one is refused.
+        let mut wide = value;
+        wide["databasePath"] = serde_json::json!("/tmp/db");
+        assert!(serde_json::from_value::<HealthResponse>(wide).is_err());
+    }
+
+    #[test]
+    fn provider_key_storage_status_serialises_camel_case() {
+        let value = serde_json::to_value(ProviderKeyStorageStatus {
+            keychain_failure_observed: false,
+        })
+        .unwrap();
+        assert_eq!(value["keychainFailureObserved"], false);
+    }
+}

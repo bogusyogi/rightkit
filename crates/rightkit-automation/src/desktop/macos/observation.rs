@@ -708,3 +708,6 @@ mod tests {
         assert!(state.activate(10).wake_seq.is_some());
     }
 }
+
+#[cfg(test)]
+mod app_restored_tests;

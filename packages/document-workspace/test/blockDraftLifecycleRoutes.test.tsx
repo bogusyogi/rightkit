@@ -39,6 +39,7 @@ vi.mock("@rightkit/document-core/state/tauriBridge", () => ({
   saveSetupRecovery: vi.fn(async () => {}),
   loadSetupRecovery: vi.fn(async () => null),
   clearSetupRecovery: vi.fn(async () => {}),
+  parseHostError: (error: unknown) => ({ code: "unknown", message: String(error) }),
 }));
 
 vi.mock("../src/state/library.js", () => ({
@@ -64,6 +65,9 @@ vi.mock("@rightkit/document-core/state/diagnostics", () => ({
   logPerf: vi.fn(),
   logError: vi.fn(),
 }));
+
+// Node's own `localStorage` hides the page's.
+vi.stubGlobal("localStorage", (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage);
 
 // --- helpers
 function beginModifiedDraft(

@@ -124,3 +124,42 @@ impl Default for OrderedWriteQueue {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    #[test]
+    fn sequenced_writes_run_in_ticket_order_when_finishers_race() {
+        const N: u64 = 16;
+        let queue = OrderedWriteQueue::new();
+        let order = Mutex::new(Vec::new());
+        let barrier = Barrier::new(N as usize);
+        // Tickets are taken in order, then the highest is spawned first, so scheduling pressure
+        // fights the ordering.
+        let mut tickets: Vec<_> = (0..N)
+            .map(|sequence| (sequence, queue.take_ticket()))
+            .collect();
+        tickets.reverse();
+        std::thread::scope(|scope| {
+            for (sequence, ticket) in tickets {
+                let (queue, order, barrier) = (&queue, &order, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    queue
+                        .write_in_turn(ticket, || {
+                            order.lock().unwrap().push(sequence);
+                            Ok::<(), ()>(())
+                        })
+                        .unwrap();
+                });
+            }
+        });
+        assert_eq!(
+            *order.lock().unwrap(),
+            (0..N).collect::<Vec<u64>>(),
+            "writes must land in ticket order even when finishers race"
+        );
+    }
+}

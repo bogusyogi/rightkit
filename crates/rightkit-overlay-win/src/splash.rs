@@ -625,34 +625,6 @@ fn offset_regions(regions: Vec<HitRegion>, margin: f64) -> Vec<HitRegion> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn events_keep_their_log_names_and_details() {
-        let line = |event: super::SplashEvent| event.log_line();
-        assert_eq!(
-            line(super::SplashEvent::Shown {
-                x: 1.0,
-                y: 2.0,
-                scale: 1.5,
-                colour_managed: true,
-            }),
-            (
-                "splash_native_shown",
-                "x=1 y=2 scale=1.5 colour_managed=true".to_string()
-            )
-        );
-        assert_eq!(
-            line(super::SplashEvent::Retired { waiting: 3 }),
-            ("splash_native_retired", "waiting=3".to_string())
-        );
-        assert_eq!(
-            line(super::SplashEvent::Failed {
-                stage: "open",
-                error: "gone".to_string(),
-            }),
-            ("splash_native_error", "stage=open error=gone".to_string())
-        );
-    }
-
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

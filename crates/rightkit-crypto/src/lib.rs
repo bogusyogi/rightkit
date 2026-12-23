@@ -384,3 +384,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod app_restored_tests;

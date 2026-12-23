@@ -63,3 +63,7 @@ static_note = "fn detect's two OnceLock statics hold a bounded value: one snapsh
 [target."cfg(unix)"]
 [target."cfg(unix)".dependencies]
 libc = {version = "0.2", optional = true}
+
+[dev-dependencies]
+futures = { version = "0.3" }
+tempfile = { version = "3" }

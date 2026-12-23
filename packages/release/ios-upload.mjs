@@ -9,7 +9,7 @@ import {
 } from "./ios-asc-credentials.mjs";
 import { buildUploadPlan, fileSource, uploadIpaToAppStoreConnect } from "./ios-build-upload.mjs";
 import { IOS_SIGNING_CONTRACT } from "./ios-package-recipe.mjs";
-import { ASC_API, createAscClient, createTokenProvider, distributeToTestFlight, normalizeGroupSelection, TestFlightError, testflightPlan } from "./ios-testflight.mjs";
+import { ASC_API, createAscClient, createTokenProvider, distributeToTestFlight, makeTestFlightInternalOnly, normalizeGroupSelection, TestFlightError, testflightPlan, verifyTestFlightInternalOnly } from "./ios-testflight.mjs";
 import { iosOwnershipScope } from "./ownership-scope.mjs";
 import { assertArtifactUnchanged, digestBytes, verifyPublicationRelease } from "./publication-artifacts.mjs";
 import { assertBindsSource, assertInsideSource, assertReleaseSource, gitRootOf, isSnapshotSource, resolveReleaseSource } from "./release-source-identity.mjs";
@@ -55,6 +55,8 @@ export function validateIosDistribution(distribution) {
     if (!Number.isInteger(value) || value < min || value > max) refuse("IOS_UPLOAD_CONFIG_INVALID", `distribution.${label} must be an integer ${min}..${max}`);
     return value;
   };
+  const refusedEnv = distribution.refusedEnv ?? [];
+  if (!Array.isArray(refusedEnv) || refusedEnv.some((name) => typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) refuse("IOS_UPLOAD_CONFIG_INVALID", "distribution.refusedEnv must be a list of environment variable names");
   let credentials;
   try { credentials = resolveAscCredentialSource(distribution.credentials, { label: "distribution.credentials" }); } catch (error) {
     if (error instanceof IosCredentialsError) refuse(error.code, error.message);
@@ -65,6 +67,7 @@ export function validateIosDistribution(distribution) {
     submitExternalBetaReview: distribution.submitExternalBetaReview ?? false,
     waitTimeoutSeconds: int(distribution.waitTimeoutSeconds, "waitTimeoutSeconds", 60, 7200, 1800),
     pollIntervalSeconds: int(distribution.pollIntervalSeconds, "pollIntervalSeconds", 5, 300, 20),
+    refusedEnv,
     credentials: distribution.credentials,
     credentialServices: credentials,
   };
@@ -99,8 +102,7 @@ export function iosUploadPlan({ distribution, ipa, receipt }) {
   };
 }
 
-export async function authorizeIosUpload({ releaseId, cwd = process.cwd(), configName = defaultReleaseConfigFile(cwd), env = process.env }) {
-  if (!RELEASE_ID.test(releaseId ?? "")) refuse("IOS_UPLOAD_RELEASE_REQUIRED", "--release <sealed-id> is required");
+export async function loadIosDistribution({ cwd = process.cwd(), configName = defaultReleaseConfigFile(cwd), env = process.env } = {}) {
   const release = resolveReleaseSource({ cwd, env });
   assertReleaseSource(release, { commandId: "right-release upload", env });
   const split = isSnapshotSource(release);
@@ -111,6 +113,12 @@ export async function authorizeIosUpload({ releaseId, cwd = process.cwd(), confi
   if (!existsSync(configPath)) refuse("IOS_UPLOAD_CONFIG_INVALID", `release config is required: ${configName}`);
   const config = await importReleaseConfig(configPath, { query: `upload=${Date.now()}` });
   const distribution = validateIosDistribution(targetDistribution(config, "ios"));
+  return { release, split, repoRoot, commit, configPath, config, distribution };
+}
+
+export async function authorizeIosUpload({ releaseId, cwd = process.cwd(), configName = defaultReleaseConfigFile(cwd), env = process.env }) {
+  if (!RELEASE_ID.test(releaseId ?? "")) refuse("IOS_UPLOAD_RELEASE_REQUIRED", "--release <sealed-id> is required");
+  const { release, split, repoRoot, commit, configPath, config, distribution } = await loadIosDistribution({ cwd, configName, env });
   const sealedDir = path.join(repoRoot, ".right-release", "sealed", releaseId, "ios");
   const appRoot = split ? release.checkoutAppRoot : path.dirname(configPath);
   const scopeRepoRoot = split ? release.snapshot : repoRoot;
@@ -174,6 +182,58 @@ function readMarker(file, expected, label) {
   return marker;
 }
 
+// The one credentials route: GUI session, then the login Keychain.
+function openAscClient({ distribution, env, platform, run, detectSession, readCredentials, fetchImpl, sleep }) {
+  try { assertGuiSigningSession({ operation: "right-release upload --apply (login Keychain)", env, run, detect: detectSession }); } catch (error) {
+    if (error instanceof IosHostError) refuse(error.code, error.message);
+    throw error;
+  }
+  const { keyId, issuer, privateKey } = readCredentials({ credentials: distribution.credentials, env, platform });
+  return createAscClient({ tokenProvider: createTokenProvider({ privateKey, keyId, issuer }), fetchImpl, ...(sleep ? { sleep } : {}) });
+}
+
+export const IOS_EXISTING_MODES = Object.freeze({ distribute: distributeToTestFlight, "internal-only": verifyTestFlightInternalOnly, "make-internal-only": makeTestFlightInternalOnly });
+const VERSION_NUMBER = /^\d+(?:\.\d+){0,3}$/;
+
+// A build App Store Connect already holds, named by version and build number. No IPA and no sealed release.
+export async function runIosExistingBuild({
+  marketingVersion, buildNumber, mode = "distribute", configName, cwd = process.cwd(), apply = false, env = process.env, platform = process.platform, log = console.log,
+  fetchImpl = globalThis.fetch, loadDistribution = loadIosDistribution, readCredentials = readAscCredentials, run = spawnSync, detectSession,
+  acquireLock = acquireFileLock, sleep, monotonic, now = () => new Date(),
+}) {
+  refuseIosAscEnv(env);
+  if (!Object.hasOwn(IOS_EXISTING_MODES, mode)) refuse("IOS_UPLOAD_CONFIG_INVALID", `unknown mode ${mode}`);
+  if (!VERSION_NUMBER.test(marketingVersion ?? "") || !VERSION_NUMBER.test(buildNumber ?? "")) refuse("IOS_UPLOAD_BUILD_REQUIRED", "--marketing-version <x.y.z> and --build-number <n> are both required");
+  const { repoRoot, distribution } = await loadDistribution({ cwd, configName, env });
+  refuseIosAscEnv(env, distribution.refusedEnv);
+  const plan = { mode, appId: distribution.appId ?? APP_ID_PENDING, bundleId: distribution.bundleId, marketingVersion, buildNumber, ...(mode === "distribute" ? { groups: distribution.groups, submitExternalBetaReview: distribution.submitExternalBetaReview } : {}) };
+  if (!apply) {
+    log(`right-release upload: dry-run (default; pass --apply) ${mode} ${marketingVersion} (${buildNumber}) of ${distribution.bundleId}`);
+    log(JSON.stringify(plan, null, 2));
+    return { applied: false, plan };
+  }
+  try { assertIosHost({ operation: "right-release upload --apply", platform }); } catch (error) {
+    if (error instanceof IosHostError) refuse(error.code, error.message);
+    throw error;
+  }
+  const lock = acquireLock(path.join(repoRoot, ".right-release", "locks", `ios-testflight-${marketingVersion}-${buildNumber}.lock.json`), `right-release upload --platform ios ${marketingVersion} (${buildNumber})`);
+  try {
+    const client = openAscClient({ distribution, env, platform, run, detectSession, readCredentials, fetchImpl, sleep });
+    if (!distribution.appId) plan.appId = await resolveAscAppId({ client, bundleId: distribution.bundleId });
+    const testflight = await IOS_EXISTING_MODES[mode]({
+      client, appId: plan.appId, marketingVersion, buildNumber,
+      ...(mode === "distribute" ? { groups: distribution.groups, submitExternalBetaReview: distribution.submitExternalBetaReview } : {}),
+      pollIntervalMs: distribution.pollIntervalSeconds * 1000, timeoutMs: distribution.waitTimeoutSeconds * 1000,
+      ...(sleep ? { sleep } : {}), ...(monotonic ? { monotonic } : {}),
+      log: (line) => log(`right-release upload: ${line}`),
+    });
+    const evidence = { schema: 1, releaseId: null, platform: "ios", provider: IOS_PROVIDER, api: ASC_API, mode, completedAt: now().toISOString(), testflight };
+    writeJsonAtomic(path.join(repoRoot, ".right-release", "receipts", IOS_EVIDENCE_NAME), evidence);
+    log(JSON.stringify(testflight, null, 2));
+    return { applied: true, plan, evidence };
+  } finally { lock.release(); }
+}
+
 export async function runIosUpload({
   releaseId, configName, cwd = process.cwd(), apply = false, env = process.env, platform = process.platform, log = console.log,
   fetchImpl = globalThis.fetch, authorize = authorizeIosUpload, readCredentials = readAscCredentials, run = spawnSync, detectSession,
@@ -181,6 +241,7 @@ export async function runIosUpload({
 }) {
   refuseIosAscEnv(env);
   const auth = await authorize({ releaseId, configName, cwd, env });
+  refuseIosAscEnv(env, auth.distribution.refusedEnv);
   const ipaEvidence = { name: auth.entry.name, sha256: auth.entry.sha256, sizeBytes: auth.entry.sizeBytes };
   const plan = iosUploadPlan({ distribution: auth.distribution, ipa: ipaEvidence, receipt: auth.receipt });
   const stateRoot = path.join(auth.repoRoot, ".right-release", "state", releaseId, "ios");
@@ -198,16 +259,7 @@ export async function runIosUpload({
   const lock = acquireLock(path.join(auth.repoRoot, ".right-release", "locks", `ios-upload-${releaseId}.lock.json`), `right-release upload --platform ios ${releaseId}`);
   try {
     let ascClient;
-    const client = () => {
-      if (ascClient) return ascClient;
-      try { assertGuiSigningSession({ operation: "right-release upload --apply (login Keychain)", env, run, detect: detectSession }); } catch (error) {
-        if (error instanceof IosHostError) refuse(error.code, error.message);
-        throw error;
-      }
-      const { keyId, issuer, privateKey } = readCredentials({ credentials: auth.distribution.credentials, env, platform });
-      ascClient = createAscClient({ tokenProvider: createTokenProvider({ privateKey, keyId, issuer }), fetchImpl, ...(sleep ? { sleep } : {}) });
-      return ascClient;
-    };
+    const client = () => (ascClient ??= openAscClient({ distribution: auth.distribution, env, platform, run, detectSession, readCredentials, fetchImpl, sleep }));
     if (!auth.distribution.appId) {
       plan.appId = await resolveAscAppId({ client: client(), bundleId: plan.bundleId });
       log(`right-release upload: App Store Connect app ${plan.appId} resolved from bundle id ${plan.bundleId}`);
@@ -252,10 +304,14 @@ export async function runIosUpload({
   } finally { lock.release(); }
 }
 
-export async function main({ releaseId, configName, apply, dryRun }) {
+export async function main({ releaseId, configName, apply, dryRun, marketingVersion, buildNumber, internalOnly, makeInternalOnly }) {
   if (apply && dryRun) { console.error("right-release upload: --apply and --dry-run are mutually exclusive"); return 2; }
+  const existing = marketingVersion !== undefined || buildNumber !== undefined || internalOnly || makeInternalOnly;
+  if (existing && releaseId) { console.error("right-release upload: --release uploads a sealed IPA; it cannot be combined with --marketing-version, --build-number or an internal-only mode"); return 2; }
+  if (internalOnly && makeInternalOnly) { console.error("right-release upload: --internal-only and --make-internal-only are mutually exclusive"); return 2; }
   try {
-    await runIosUpload({ releaseId, configName, apply: apply === true });
+    if (existing) await runIosExistingBuild({ marketingVersion, buildNumber, mode: makeInternalOnly ? "make-internal-only" : internalOnly ? "internal-only" : "distribute", configName, apply: apply === true });
+    else await runIosUpload({ releaseId, configName, apply: apply === true });
     return 0;
   } catch (error) {
     console.error(`right-release upload: ${error instanceof TestFlightError ? `[${error.code}] ` : ""}${error.message}`);

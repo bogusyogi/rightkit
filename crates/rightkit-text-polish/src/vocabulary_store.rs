@@ -187,3 +187,107 @@ fn now_ms() -> i64 {
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Barrier;
+
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "rightkit-vocabulary-{name}-{}.json",
+            std::process::id()
+        ))
+    }
+
+    fn saved(path: &Path) -> VocabularyStore {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn concurrent_mutations_persist_in_mutation_order() {
+        static WRITTEN: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+        static VOCABULARY: PersistedVocabulary = PersistedVocabulary::new(VocabularyHost {
+            path: || scratch("order"),
+            write: |path, bytes| {
+                let store: VocabularyStore = serde_json::from_slice(bytes)?;
+                WRITTEN.lock().unwrap().push(store.entries.len());
+                std::fs::write(path, bytes)
+            },
+        });
+        let _ = std::fs::remove_file(scratch("order"));
+
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                scope.spawn(move || VOCABULARY.add(&format!("term {index}")).unwrap());
+            }
+        });
+
+        assert_eq!(*WRITTEN.lock().unwrap(), (1..=8).collect::<Vec<usize>>());
+        assert_eq!(saved(&scratch("order")).entries.len(), 8);
+        std::fs::remove_file(scratch("order")).unwrap();
+    }
+
+    #[test]
+    fn reader_progresses_while_disk_write_is_pending() {
+        static ENTERED: Barrier = Barrier::new(2);
+        static RELEASE: Barrier = Barrier::new(2);
+        static VOCABULARY: PersistedVocabulary = PersistedVocabulary::new(VocabularyHost {
+            path: || scratch("reader"),
+            write: |path, bytes| {
+                ENTERED.wait();
+                RELEASE.wait();
+                std::fs::write(path, bytes)
+            },
+        });
+        let _ = std::fs::remove_file(scratch("reader"));
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| VOCABULARY.add("pending").unwrap());
+            ENTERED.wait();
+            assert_eq!(VOCABULARY.list().len(), 1);
+            RELEASE.wait();
+        });
+        std::fs::remove_file(scratch("reader")).unwrap();
+    }
+
+    #[test]
+    fn persistence_failure_is_reported_and_later_writes_still_land() {
+        static FAIL: AtomicBool = AtomicBool::new(true);
+        static VOCABULARY: PersistedVocabulary = PersistedVocabulary::new(VocabularyHost {
+            path: || scratch("failure"),
+            write: |path, bytes| {
+                if FAIL.load(Ordering::SeqCst) {
+                    return Err(std::io::Error::other("injected replace failure"));
+                }
+                std::fs::write(path, bytes)
+            },
+        });
+        let _ = std::fs::remove_file(scratch("failure"));
+
+        assert!(VOCABULARY.add("first").is_err());
+        FAIL.store(false, Ordering::SeqCst);
+        VOCABULARY.add("second").unwrap();
+
+        assert_eq!(saved(&scratch("failure")).entries.len(), 2);
+        std::fs::remove_file(scratch("failure")).unwrap();
+    }
+
+    #[test]
+    fn noop_remove_and_dismiss_skip_disk() {
+        static WRITES: AtomicUsize = AtomicUsize::new(0);
+        static VOCABULARY: PersistedVocabulary = PersistedVocabulary::new(VocabularyHost {
+            path: || scratch("noop"),
+            write: |_, _| {
+                WRITES.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        });
+        let _ = std::fs::remove_file(scratch("noop"));
+
+        assert_eq!(VOCABULARY.remove(999), Ok(false));
+        assert_eq!(VOCABULARY.dismiss_suggestion("absent"), Ok(false));
+        assert_eq!(WRITES.load(Ordering::SeqCst), 0);
+    }
+}

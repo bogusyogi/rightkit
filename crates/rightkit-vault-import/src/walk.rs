@@ -174,3 +174,42 @@ impl<'a> Walk<'a> {
             .collect()
     }
 }
+
+/// The reader keeps only the last of several entries with one name, so the others would be left
+/// out of the import without a word.
+pub(crate) fn refuse_same_names<R>(archive: &zip::ZipArchive<R>) -> Result<()>
+where
+    R: std::io::Read + std::io::Seek,
+{
+    if archive.has_duplicate_names() {
+        return Err(Error::format(
+            "archive",
+            "two entries have the same name; export it again",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn zip_with_two_entries_of_one_name(name: &str) -> Vec<u8> {
+    use std::io::Write;
+    let other = "#".repeat(name.len());
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for entry in [name, other.as_str()] {
+        writer
+            .start_file(entry, zip::write::SimpleFileOptions::default())
+            .unwrap_or_default();
+        writer.write_all(b"{}").unwrap_or_default();
+    }
+    let mut bytes = writer
+        .finish()
+        .map(std::io::Cursor::into_inner)
+        .unwrap_or_default();
+    // The writer refuses a second equal name, so the name is changed in the finished file.
+    for at in 0..bytes.len().saturating_sub(name.len()) {
+        if bytes[at..].starts_with(other.as_bytes()) {
+            bytes[at..at + name.len()].copy_from_slice(name.as_bytes());
+        }
+    }
+    bytes
+}

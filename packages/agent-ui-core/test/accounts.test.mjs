@@ -1,7 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ACCOUNT_HOME_MISMATCH,
   AccountsRequestError,
   accountForRateLimit,
   accountHomeConflict,
@@ -147,7 +146,7 @@ test("the engine's same-home refusal is a typed conflict", async () => {
   serve(
     {
       error: "different config home",
-      code: ACCOUNT_HOME_MISMATCH,
+      code: "account_home_mismatch",
       action: "new_session",
       currentAccountId: "subscription/claude/work",
       requestedAccountId: "subscription/claude/personal",

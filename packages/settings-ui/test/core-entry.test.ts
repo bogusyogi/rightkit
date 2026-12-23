@@ -49,8 +49,30 @@ describe("public entries", () => {
 
 describe("package.json", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { exports: Record<string, unknown>; peerDependencies: Record<string, string>; peerDependenciesMeta: Record<string, { optional?: boolean }> };
-  it("exposes ., ./core, ./appearance (0.5.0), ./standard and ./headless (added in 0.4.2) and keeps the existing subpaths", () => {
-    expect(Object.keys(pkg.exports).sort()).toEqual([".", "./appearance", "./core", "./headless", "./settings.css", "./shell-adapter", "./standard"]);
+  it("exposes exactly these subpaths", () => {
+    expect(Object.keys(pkg.exports).sort()).toEqual([
+      ".",
+      "./account-logins",
+      "./appearance",
+      "./core",
+      "./headless",
+      "./launcher-lists",
+      "./nearby-share",
+      "./order-rows",
+      "./owner-pin",
+      "./path-lists",
+      "./permissions",
+      "./pin-rows",
+      "./remote-approvals",
+      "./rows",
+      "./secure-box",
+      "./service-rows",
+      "./service-updates",
+      "./settings.css",
+      "./shell-adapter",
+      "./standard",
+      "./window-shortcuts",
+    ]);
   });
   it("marks feature peers optional so the core entry can load without them", () => {
     for (const peer of ["@rightkit/license", "@rightkit/logs", "@rightkit/theme", "@rightkit/app-update"]) expect(pkg.peerDependencies[peer]).toBeDefined();

@@ -9,16 +9,16 @@ const core = vi.hoisted(() => ({
 
 vi.mock("@tauri-apps/api/core", () => core);
 
+// What the webview offers: the shell client sends every command through it.
+const internals = { invoke: core.invoke };
+
 import { readDocument, writeDocument } from "@rightkit/document-core/state/tauriBridge";
 import { commitPdfSave } from "../src/documents/pdf/pdfBridge.js";
 
 describe("readDocument binary stream URLs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: internals });
   });
 
   it("uses the opaque stream token instead of the file path for binary asset URLs", async () => {
@@ -42,10 +42,7 @@ describe("readDocument binary stream URLs", () => {
 describe("writeDocument source identity", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: internals });
   });
 
   it("forwards expected source SHA for guarded in-place saves", async () => {
@@ -69,7 +66,7 @@ describe("writeDocument source identity", () => {
 describe("commitPdfSave", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: internals });
   });
 
   it("propagates a WriteConflict rejection (expired/replayed/mismatched token) unmodified", async () => {

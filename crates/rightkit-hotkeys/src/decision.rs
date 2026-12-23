@@ -14,3 +14,19 @@ pub fn other_mouse_down_is_middle(button: i64) -> bool {
 pub fn should_accept_fn_chord(event_has_fn: bool, cached_fn_down: bool, enabled: bool) -> bool {
     event_has_fn && cached_fn_down && enabled
 }
+
+#[cfg(test)]
+mod wheel_button_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_wheel_button_dispatches_the_toggle() {
+        assert!(other_mouse_down_is_middle(2), "wheel button must toggle");
+        for button in [0i64, 1, 3, 4, 5, 6, 7, 8, 15, 16, 31, 64, -1] {
+            assert!(
+                !other_mouse_down_is_middle(button),
+                "button {button} must pass through untouched"
+            );
+        }
+    }
+}

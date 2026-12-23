@@ -1231,3 +1231,115 @@ pub(crate) fn finalize_phase2_process(
         ),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::selected_text_matches_live;
+
+    #[test]
+    fn selected_text_live_guard_accepts_same_nonempty_selection() {
+        assert!(selected_text_matches_live(
+            Some("  selected "),
+            Some("selected")
+        ));
+    }
+
+    #[test]
+    fn selected_text_live_guard_rejects_replaced_selection() {
+        assert!(!selected_text_matches_live(Some("first"), Some("second")));
+    }
+
+    #[test]
+    fn selected_text_live_guard_rejects_empty_or_missing_selection() {
+        assert!(!selected_text_matches_live(Some("  "), Some("value")));
+        assert!(!selected_text_matches_live(Some("value"), Some("  ")));
+        assert!(!selected_text_matches_live(None, Some("value")));
+        assert!(!selected_text_matches_live(Some("value"), None));
+    }
+}
+
+#[cfg(test)]
+mod last_delivery_capture_tests {
+    use super::*;
+
+    fn target() -> rightkit_transcript_library::delivery::TargetSnapshot {
+        rightkit_transcript_library::delivery::TargetSnapshot::empty()
+    }
+
+    fn capture_for(runtime: &mut EngineRuntime, transcript: &str) -> FinalizeCapture {
+        runtime.begin_recording("s1", None, None).unwrap();
+        runtime.begin_stop("s1", false, false).unwrap();
+        let result = Ok(crate::worker::FinalTranscript {
+            text: transcript.to_string(),
+            tokens: Vec::new(),
+            stop_evidence: crate::worker::StopEvidence::Manual,
+            addressed: false,
+        });
+        match runtime.finalize_phase1_capture_typed("s1", result, None, None) {
+            FinalizePhase1::Continue { capture, .. } => capture,
+            _ => panic!("phase 1 should continue"),
+        }
+    }
+
+    /// "delete that" and the casing commands read the last delivery's text from this snapshot.
+    #[test]
+    fn the_snapshot_carries_the_text_the_shell_last_pasted() {
+        let mut runtime = EngineRuntime::new(std::path::PathBuf::from("."));
+        runtime.set_last_delivery(DeliveryRecord::new(
+            "d1",
+            "hello world",
+            rightkit_transcript_library::delivery::DeliveryOutcome::Pasted,
+            target(),
+        ));
+        let capture = capture_for(&mut runtime, "delete that");
+        assert_eq!(capture.last_delivery_text.as_deref(), Some("hello world"));
+    }
+
+    #[test]
+    fn a_fresh_engine_has_no_last_delivery_text() {
+        let mut runtime = EngineRuntime::new(std::path::PathBuf::from("."));
+        let capture = capture_for(&mut runtime, "delete that");
+        assert_eq!(capture.last_delivery_text, None);
+    }
+}
+
+#[cfg(test)]
+mod deterministic_final_ai_transform_tests {
+    use super::*;
+    use rightkit_text_polish::text_pipeline::AiTransformIntent;
+
+    #[test]
+    fn trailing_prompt_always_routes_l2_and_is_removed_once() {
+        let mut transcript = "Use the word prompt".to_string();
+        assert_eq!(
+            take_final_ai_transform(&mut transcript),
+            Some(AiTransformIntent::Prompt)
+        );
+        assert_eq!(transcript, "Use the word");
+        assert_eq!(take_final_ai_transform(&mut transcript), None);
+    }
+
+    #[test]
+    fn trailing_summarize_always_routes_l3_and_is_removed_once() {
+        let mut transcript = "Check recent recordings summarize".to_string();
+        assert_eq!(
+            take_final_ai_transform(&mut transcript),
+            Some(AiTransformIntent::Summarize)
+        );
+        assert_eq!(transcript, "Check recent recordings");
+        assert_eq!(take_final_ai_transform(&mut transcript), None);
+    }
+
+    #[test]
+    fn ordinary_final_text_stays_l1_and_is_unchanged() {
+        let mut transcript = "Prompt appears mid sentence then work continues".to_string();
+        assert_eq!(take_final_ai_transform(&mut transcript), None);
+        assert_eq!(
+            transcript,
+            "Prompt appears mid sentence then work continues"
+        );
+    }
+}
+
+#[cfg(test)]
+mod stale_selection_fallback_tests;
