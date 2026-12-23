@@ -204,28 +204,6 @@ pub async fn plan_goal(
     // that has to use a key from the goal still can.
     let redactor = SecretRedactor::new();
     let resp = llm.complete(&redactor.redact_messages(&messages)).await?;
-    parse_plan(&restore_plan(&redactor, &resp.text), registry)
-}
-
-/// Restore inside the parsed plan: a multi-line key put into the raw text would break its JSON.
-fn restore_plan(redactor: &SecretRedactor, raw: &str) -> String {
-    fn walk(redactor: &SecretRedactor, value: &mut serde_json::Value) {
-        match value {
-            serde_json::Value::String(text) => *text = redactor.restore(text),
-            serde_json::Value::Array(items) => {
-                items.iter_mut().for_each(|item| walk(redactor, item))
-            }
-            serde_json::Value::Object(members) => {
-                members.values_mut().for_each(|item| walk(redactor, item))
-            }
-            _ => {}
-        }
-    }
-    match extract_json_object(raw).and_then(|json| serde_json::from_str(json).ok()) {
-        Some(mut plan) => {
-            walk(redactor, &mut plan);
-            plan.to_string()
-        }
-        None => raw.to_string(),
-    }
+    let plan = extract_json_object(&resp.text).unwrap_or(&resp.text);
+    parse_plan(&redactor.restore_json(plan), registry)
 }

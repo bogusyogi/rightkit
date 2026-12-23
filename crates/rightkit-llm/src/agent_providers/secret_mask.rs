@@ -10,11 +10,8 @@
 //!
 //! Tool definitions are not touched: they are code and schemas, not conversation.
 
-use rightkit_agent_engine_protocol::secret_scan::{is_secret_value, redact_irreversible};
+use rightkit_agent_engine_protocol::secret_scan::{redacted_placeholder, replace_json_secrets};
 use serde_json::Value;
-use std::borrow::Cow;
-
-const NAMED_VALUE_REDACTED: &str = "[[CR_SECRET_ASSIGNED_REDACTED]]";
 
 /// Body members that carry conversation text, across chat completions, Responses and Messages.
 const CONVERSATION: [&str; 4] = ["system", "instructions", "messages", "input"];
@@ -25,11 +22,7 @@ pub fn mask_request_secrets(body: &mut Value) -> bool {
     let mut changed = false;
     for slot in CONVERSATION {
         match body.get_mut(slot) {
-            Some(Value::Array(items)) => {
-                for item in items {
-                    changed |= mask_turn(item);
-                }
-            }
+            Some(Value::Array(items)) => changed |= mask_message_secrets(items),
             Some(other) => changed |= mask_value("", other),
             None => {}
         }
@@ -37,8 +30,20 @@ pub fn mask_request_secrets(body: &mut Value) -> bool {
     changed
 }
 
+/// [`mask_request_secrets`] for messages that are not in a body yet: tool emulation writes a
+/// call's arguments into text, where a value is harder to find than in the call.
+pub(crate) fn mask_message_secrets(messages: &mut [Value]) -> bool {
+    messages
+        .iter_mut()
+        .fold(false, |changed, message| mask_turn(message) | changed)
+}
+
 fn mask_turn(turn: &mut Value) -> bool {
-    if is_kind(turn, &["reasoning"]) && turn.get("encrypted_content").is_some() {
+    let sealed = turn
+        .get("encrypted_content")
+        .and_then(Value::as_str)
+        .is_some_and(|content| !content.is_empty());
+    if sealed && is_kind(turn, &["reasoning"]) {
         return false;
     }
     let assistant = turn.get("role").and_then(Value::as_str) == Some("assistant");
@@ -71,61 +76,15 @@ fn is_kind(value: &Value, kinds: &[&str]) -> bool {
 }
 
 fn mask_value(name: &str, value: &mut Value) -> bool {
-    match value {
-        Value::String(text) => match mask_text(name, text) {
-            Some(masked) => {
-                *text = masked;
-                true
-            }
-            None => false,
-        },
-        Value::Array(items) => items
-            .iter_mut()
-            .fold(false, |changed, item| mask_value(name, item) | changed),
-        Value::Object(members) => members.iter_mut().fold(false, |changed, (name, item)| {
-            mask_value(name, item) | changed
-        }),
-        _ => false,
-    }
-}
-
-fn mask_text(name: &str, text: &str) -> Option<String> {
-    if is_inline_image(text) {
-        return None;
-    }
-    if is_secret_value(name, text) {
-        return Some(NAMED_VALUE_REDACTED.to_string());
-    }
-    // A tool call's arguments are JSON inside a string: mask the values, so that the result is
-    // still JSON.
-    if name == "arguments" {
-        if let Ok(mut arguments @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str(text)
-        {
-            return mask_value("", &mut arguments).then(|| arguments.to_string());
-        }
-    }
-    match redact_irreversible(text) {
-        Cow::Owned(masked) => Some(masked),
-        Cow::Borrowed(_) => None,
-    }
-}
-
-/// A `data:image/...;base64,` URL holding nothing but base64: no text to mask, and large.
-fn is_inline_image(text: &str) -> bool {
-    text.strip_prefix("data:image/")
-        .and_then(|rest| rest.split_once(";base64,"))
-        .is_some_and(|(kind, data)| {
-            kind.len() <= 16
-                && data
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
-        })
+    replace_json_secrets(name, value, &mut |kind, _| redacted_placeholder(kind))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    const NAMED_VALUE_REDACTED: &str = "[[CR_SECRET_ASSIGNED_REDACTED]]";
 
     fn fake_key() -> String {
         format!("sk-{}", "FAKE".repeat(8))
@@ -143,6 +102,7 @@ mod tests {
             json!({"system": key, "messages": []}),
             json!({"instructions": key, "input": []}),
             json!({"input": [{"type": "function_call_output", "call_id": "c", "output": key}]}),
+            json!({"input": [{"type": "reasoning", "encrypted_content": null, "summary": [{"type": "summary_text", "text": key}]}]}),
         ] {
             assert!(mask_request_secrets(&mut body), "{body}");
             assert!(!body.to_string().contains("FAKE"), "{body}");

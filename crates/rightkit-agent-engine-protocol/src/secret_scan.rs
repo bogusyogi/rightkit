@@ -151,15 +151,22 @@ fn ends_with_bearer(prefix: &str) -> bool {
     b.len() >= 7 && b[b.len() - 7..].eq_ignore_ascii_case(b"bearer ")
 }
 
+/// The index after a quote at `i`, also one that is escaped, once or more (text inside JSON inside
+/// a string).
+fn after_quote(b: &[u8], mut i: usize) -> Option<usize> {
+    while i < b.len() && b[i] == b'\\' {
+        i += 1;
+    }
+    (i < b.len() && matches!(b[i], b'"' | b'\'')).then_some(i + 1)
+}
+
 /// Byte span of the value in `NAME=value`, `NAME: value`, `"name": "value"`
 /// style assignments, where `name_end` is the end of the name token.
 fn assigned_value_span(s: &str, name_end: usize) -> Option<(usize, usize)> {
     let b = s.as_bytes();
     let n = b.len();
     let mut i = name_end;
-    if i < n && (b[i] == b'"' || b[i] == b'\'') {
-        i += 1;
-    }
+    i = after_quote(b, i).unwrap_or(i);
     while i < n && b[i] == b' ' {
         i += 1;
     }
@@ -170,15 +177,22 @@ fn assigned_value_span(s: &str, name_end: usize) -> Option<(usize, usize)> {
     while i < n && b[i] == b' ' {
         i += 1;
     }
-    if i < n && (b[i] == b'"' || b[i] == b'\'') {
-        i += 1;
-    }
+    i = after_quote(b, i).unwrap_or(i);
     let vs = i;
     while i < n
         && !b[i].is_ascii_whitespace()
         && !matches!(b[i], b'"' | b'\'' | b',' | b';' | b'}' | b']')
     {
-        i += 1;
+        if b[i] == b'\\' {
+            if after_quote(b, i).is_some() {
+                break;
+            }
+            while i < n && b[i] == b'\\' {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
     }
     if i > vs {
         Some((vs, i))
@@ -304,25 +318,103 @@ pub fn is_secret_value(name: &str, value: &str) -> bool {
     }
 }
 
-/// Irreversibly replace every secret with `[[CR_SECRET_<KIND>_REDACTED]]`.
-/// Returns the input unchanged (borrowed) when nothing matched.
-pub fn redact_irreversible(text: &str) -> Cow<'_, str> {
+/// Replaces one secret, given its kind and value, with the text that stands for it.
+pub type Replace<'a> = dyn FnMut(&'static str, &str) -> String + 'a;
+
+/// Replace every secret in `text`. `None` when there is none.
+pub fn replace_secrets(text: &str, replace: &mut Replace<'_>) -> Option<String> {
     let spans = find_secrets(text);
     if spans.is_empty() {
-        return Cow::Borrowed(text);
+        return None;
     }
     let mut out = String::with_capacity(text.len());
     let mut copied = 0usize;
     for s in spans {
         out.push_str(&text[copied..s.start]);
-        out.push_str(SECRET_PLACEHOLDER_OPEN);
-        out.push_str(s.kind);
-        out.push_str("_REDACTED");
-        out.push_str(SECRET_PLACEHOLDER_CLOSE);
+        out.push_str(&replace(s.kind, &text[s.start..s.end]));
         copied = s.end;
     }
     out.push_str(&text[copied..]);
-    Cow::Owned(out)
+    Some(out)
+}
+
+/// Replace every secret in structured data: values under a secret name as a whole (see
+/// [`is_secret_value`]), the rest as text. `name` is the member `value` sits under, or empty.
+/// Returns whether anything changed.
+pub fn replace_json_secrets(
+    name: &str,
+    value: &mut serde_json::Value,
+    replace: &mut Replace<'_>,
+) -> bool {
+    match value {
+        serde_json::Value::String(text) => {
+            let replaced = if is_inline_image(text) {
+                None
+            } else if is_secret_value(name, text) {
+                Some(replace("ASSIGNED", text))
+            } else if name == "arguments" {
+                replace_argument_secrets(text, replace)
+            } else {
+                replace_secrets(text, replace)
+            };
+            match replaced {
+                Some(replaced) => {
+                    *text = replaced;
+                    true
+                }
+                None => false,
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
+            replace_json_secrets(name, item, replace) | changed
+        }),
+        serde_json::Value::Object(members) => {
+            members.iter_mut().fold(false, |changed, (name, item)| {
+                replace_json_secrets(name, item, replace) | changed
+            })
+        }
+        _ => false,
+    }
+}
+
+/// Replace every secret in a tool call's arguments, which are JSON in a string: the result is
+/// still JSON. Arguments that do not parse are treated as text. `None` when nothing changed.
+///
+/// A session's reversible mask and the one-way mask at the provider boundary both use this. If
+/// the second found more than the first, it would leave a placeholder nobody can restore.
+pub fn replace_argument_secrets(arguments: &str, replace: &mut Replace<'_>) -> Option<String> {
+    match serde_json::from_str::<serde_json::Value>(arguments) {
+        Ok(mut parsed) if parsed.is_object() || parsed.is_array() => {
+            replace_json_secrets("", &mut parsed, replace).then(|| parsed.to_string())
+        }
+        _ => replace_secrets(arguments, replace),
+    }
+}
+
+/// A `data:image/...;base64,` URL holding nothing but base64: no text to mask, and large.
+fn is_inline_image(text: &str) -> bool {
+    text.strip_prefix("data:image/")
+        .and_then(|rest| rest.split_once(";base64,"))
+        .is_some_and(|(kind, data)| {
+            kind.len() <= 16
+                && data
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+        })
+}
+
+/// The one-way placeholder for a secret of `kind`.
+pub fn redacted_placeholder(kind: &str) -> String {
+    format!("{SECRET_PLACEHOLDER_OPEN}{kind}_REDACTED{SECRET_PLACEHOLDER_CLOSE}")
+}
+
+/// Irreversibly replace every secret with `[[CR_SECRET_<KIND>_REDACTED]]`.
+/// Returns the input unchanged (borrowed) when nothing matched.
+pub fn redact_irreversible(text: &str) -> Cow<'_, str> {
+    match replace_secrets(text, &mut |kind, _| redacted_placeholder(kind)) {
+        Some(redacted) => Cow::Owned(redacted),
+        None => Cow::Borrowed(text),
+    }
 }
 
 fn walk(v: &mut serde_json::Value, changed: &mut bool) {
@@ -426,6 +518,31 @@ mod tests {
             let out = redact_irreversible(&text);
             assert!(!out.contains("FAKEBODY"), "{out}");
             assert!(!out.contains("PRIVATE KEY-----"), "{out}");
+        }
+    }
+
+    #[test]
+    fn an_escaped_quote_opens_and_closes_a_value() {
+        for (text, want) in [
+            (
+                r#"export TOKEN=\"fakevalue1\"\nls"#,
+                r#"export TOKEN=\"[[CR_SECRET_ASSIGNED_REDACTED]]\"\nls"#,
+            ),
+            (
+                r#"{\"password\":\"hunter2hunter2\"}"#,
+                r#"{\"password\":\"[[CR_SECRET_ASSIGNED_REDACTED]]\"}"#,
+            ),
+            (
+                r#"TOKEN=\\\"fakevalue1\\\" x"#,
+                r#"TOKEN=\\\"[[CR_SECRET_ASSIGNED_REDACTED]]\\\" x"#,
+            ),
+            (
+                r#"{"cmd":"API_KEY=fakevalue1\" x"}"#,
+                r#"{"cmd":"API_KEY=[[CR_SECRET_ASSIGNED_REDACTED]]\" x"}"#,
+            ),
+        ] {
+            assert_eq!(redact_irreversible(text), want);
+            assert_eq!(redact_irreversible(want), want);
         }
     }
 

@@ -640,6 +640,8 @@ impl OpenAiCompatClient {
     ) -> Result<CompletedTurn, ProviderError> {
         if self.compat.emulate_tool_calls && !tools.is_empty() {
             let emulation = crate::agent_providers::tool_emulation::Emulation::new(&tools);
+            let mut wire_messages = wire_messages;
+            crate::agent_providers::secret_mask::mask_message_secrets(&mut wire_messages);
             let messages = emulation.rewrite_messages(wire_messages);
             let mut plain = self.clone();
             plain.compat.emulate_tool_calls = false;
@@ -745,6 +747,8 @@ impl OpenAiCompatClient {
     ) -> Result<ProviderResponseStream, ProviderError> {
         if self.compat.emulate_tool_calls && !tools.is_empty() {
             let emulation = crate::agent_providers::tool_emulation::Emulation::new(&tools);
+            let mut wire_messages = wire_messages;
+            crate::agent_providers::secret_mask::mask_message_secrets(&mut wire_messages);
             let messages = emulation.rewrite_messages(wire_messages);
             let mut plain = self.clone();
             plain.compat.emulate_tool_calls = false;
@@ -2450,6 +2454,61 @@ mod parser_effect_tests {
             .lines()
             .any(|line| line.eq_ignore_ascii_case("content-type: application/json")));
         assert_eq!(&request[headers_end + 4..], expected.as_slice());
+    }
+
+    #[tokio::test]
+    async fn a_key_in_an_emulated_call_does_not_reach_the_provider() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            .to_string();
+        let (endpoint, captured) = serve_sse_capturing_request(sse).await;
+        let mut client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
+        client.compat.emulate_tool_calls = true;
+        let arguments = serde_json::json!({
+            "password": "correct horse battery",
+            "command": "export TOKEN=\"fakevalue1\"\nls",
+        });
+        let messages = vec![
+            serde_json::json!({"role":"user","content":"go"}),
+            serde_json::json!({"role":"assistant","content":"","tool_calls":[{"id":"c","type":"function",
+                "function":{"name":"bash","arguments":arguments.to_string()}}]}),
+            serde_json::json!({"role":"tool","tool_call_id":"c","content":"done"}),
+        ];
+        let tools = vec![
+            serde_json::json!({"type":"function","function":{"name":"bash",
+            "description":"Run a command.","parameters":{"type":"object"}}}),
+        ];
+        client
+            .complete_with_tools_metadata(messages, tools, &Default::default())
+            .await
+            .unwrap();
+        let request = String::from_utf8(captured.await.unwrap()).unwrap();
+        assert!(!request.contains("fakevalue1"), "{request}");
+        assert!(!request.contains("correct horse"), "{request}");
+    }
+
+    #[test]
+    fn a_key_in_a_codex_request_is_not_in_the_prepared_body() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let client =
+            OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", "http://127.0.0.1:9");
+        let key = format!("sk-{}", "FAKE".repeat(8));
+        let body = client.build_codex_request_body(
+            vec![
+                serde_json::json!({"role":"system","content":format!("system {key}")}),
+                serde_json::json!({"role":"user","content":format!("user {key}")}),
+            ],
+            vec![],
+            &Default::default(),
+        );
+        let prepared =
+            prepare_actual_chat_request(&client, &body, &Default::default(), false).unwrap();
+        let sent = String::from_utf8(prepared.bytes.to_vec()).unwrap();
+        assert!(!sent.contains("FAKE"), "{sent}");
+        assert!(
+            sent.contains("user [[CR_SECRET_APIKEY_REDACTED]]"),
+            "{sent}"
+        );
     }
 
     #[tokio::test]

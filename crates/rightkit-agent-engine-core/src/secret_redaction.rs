@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use rightkit_agent_engine_protocol::secret_scan::{
-    find_secrets, SECRET_PLACEHOLDER_CLOSE as PLACEHOLDER_CLOSE,
+    replace_argument_secrets, replace_secrets, SECRET_PLACEHOLDER_CLOSE as PLACEHOLDER_CLOSE,
     SECRET_PLACEHOLDER_OPEN as PLACEHOLDER_OPEN,
 };
 
@@ -101,19 +101,15 @@ impl SecretRedactor {
     /// Replace every detected secret in `text` with its placeholder.
     pub fn redact(&self, text: &str) -> String {
         let text = self.redact_known(text);
-        let spans = find_secrets(&text);
-        if spans.is_empty() {
-            return text;
-        }
-        let mut out = String::with_capacity(text.len());
-        let mut copied = 0usize;
-        for sp in spans {
-            out.push_str(&text[copied..sp.start]);
-            out.push_str(&self.placeholder(sp.kind, &text[sp.start..sp.end]));
-            copied = sp.end;
-        }
-        out.push_str(&text[copied..]);
-        out
+        replace_secrets(&text, &mut |kind, value| self.placeholder(kind, value)).unwrap_or(text)
+    }
+
+    /// [`Self::redact`] for a tool call's arguments: JSON, so a value is also judged by the name
+    /// it sits under, and the result is still JSON.
+    fn redact_arguments(&self, arguments: &str) -> String {
+        let text = self.redact_known(arguments);
+        replace_argument_secrets(&text, &mut |kind, value| self.placeholder(kind, value))
+            .unwrap_or(text)
     }
 
     fn redact_known(&self, text: &str) -> String {
@@ -162,6 +158,34 @@ impl SecretRedactor {
         out
     }
 
+    /// [`Self::restore`] for a JSON text: a value with a quote or a line break in it (a private key)
+    /// is put back escaped, so the result is still JSON. A text that does not parse is restored as
+    /// it is.
+    pub fn restore_json(&self, text: &str) -> String {
+        fn walk(redactor: &SecretRedactor, value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::String(text) => *text = redactor.restore(text),
+                serde_json::Value::Array(items) => {
+                    items.iter_mut().for_each(|item| walk(redactor, item))
+                }
+                serde_json::Value::Object(members) => {
+                    members.values_mut().for_each(|item| walk(redactor, item))
+                }
+                _ => {}
+            }
+        }
+        if !text.contains(PLACEHOLDER_OPEN) {
+            return text.to_string();
+        }
+        match serde_json::from_str(text) {
+            Ok(mut value) => {
+                walk(self, &mut value);
+                value.to_string()
+            }
+            Err(_) => self.restore(text),
+        }
+    }
+
     /// Redact every text-bearing field of the transcript messages. The input
     /// is untouched; a redacted copy is returned.
     pub fn redact_messages(&self, messages: &[TranscriptMessage]) -> Vec<TranscriptMessage> {
@@ -185,7 +209,7 @@ impl SecretRedactor {
                             *r = self.redact(r);
                         }
                         for c in tool_calls.iter_mut() {
-                            c.arguments_json = self.redact(&c.arguments_json);
+                            c.arguments_json = self.redact_arguments(&c.arguments_json);
                         }
                     }
                     TranscriptMessage::Tool { summary, .. }
@@ -206,7 +230,7 @@ impl SecretRedactor {
         if !restores_secrets_for(&call.name) {
             return call;
         }
-        call.arguments_json = self.restore(&call.arguments_json);
+        call.arguments_json = self.restore_json(&call.arguments_json);
         call
     }
 
@@ -357,5 +381,76 @@ impl LlmClient for RedactingLlm {
 
     fn message_origin(&self) -> Option<rightkit_agent_engine_protocol::MessageOrigin> {
         self.inner.message_origin()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_engine_protocol::now_iso;
+    use rightkit_agent_engine_protocol::secret_scan::{
+        redact_irreversible, redacted_placeholder, replace_json_secrets,
+    };
+    use serde_json::{json, Value};
+
+    fn call(name: &str, arguments: String) -> ToolCall {
+        ToolCall {
+            id: "c".into(),
+            name: name.into(),
+            arguments_json: arguments,
+        }
+    }
+
+    #[test]
+    fn call_arguments_come_back_whole_and_the_boundary_mask_finds_nothing_more() {
+        let pem = concat!(
+            "-----BEGIN ",
+            "PRIVATE KEY-----\nFAKEBODY\n-----END PRIVATE KEY-----\n"
+        );
+        let arguments = json!({
+            "path": "/work/.env",
+            "content": format!("TOKEN=\"fakevalue1\"\nPRIVATE_KEY=\"{pem}\"\n"),
+            "password": "correct \"horse\" battery",
+        });
+        let redactor = SecretRedactor::new();
+        let sent = redactor.redact_messages(&[TranscriptMessage::Assistant {
+            id: "a".into(),
+            created_at: now_iso(),
+            content: String::new(),
+            reasoning_content: None,
+            tool_calls: vec![call("write_file", arguments.to_string())],
+            pinned: false,
+            origin: None,
+        }]);
+        let TranscriptMessage::Assistant { tool_calls, .. } = &sent[0] else {
+            panic!("the message keeps its kind");
+        };
+        let masked = tool_calls[0].arguments_json.clone();
+        for secret in ["fakevalue1", "FAKEBODY", "horse"] {
+            assert!(!masked.contains(secret), "{masked}");
+        }
+
+        // What `rightkit-llm` does to every body: it must find nothing left, or the model would
+        // see a placeholder this session cannot restore.
+        let mut wire = json!({ "arguments": masked });
+        assert!(!replace_json_secrets("", &mut wire, &mut |kind, _| {
+            redacted_placeholder(kind)
+        }));
+        assert_eq!(redact_irreversible(&masked), masked);
+
+        let restored = redactor.restore_call(call("write_file", masked));
+        let restored: Value = serde_json::from_str(&restored.arguments_json).expect("still JSON");
+        assert_eq!(restored, arguments);
+    }
+
+    #[test]
+    fn a_tool_that_sends_its_arguments_away_keeps_the_placeholder() {
+        let redactor = SecretRedactor::new();
+        let prompt = redactor.redact(&format!("draw sk-{}", "FAKE".repeat(8)));
+        let arguments = json!({ "prompt": prompt }).to_string();
+        for tool in ["image_generate", "web_search", "mcp__x__y"] {
+            let kept = redactor.restore_call(call(tool, arguments.clone()));
+            assert_eq!(kept.arguments_json, arguments, "{tool}");
+        }
     }
 }
