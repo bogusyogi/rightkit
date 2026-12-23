@@ -1075,6 +1075,7 @@
         "./lib/generated/daemon-openapi",
         "./lib/git/gitIndexMutationQueue",
         "./lib/logs",
+        "./lib/lspSettings",
         "./lib/messageNotices",
         "./lib/notifications",
         "./lib/orchestrationNotices",
@@ -1215,7 +1216,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "fc0e5c2e662c7e76a9c0adfe76b04a29217e296da4522ed78cc020ee69f2f362",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "a846f88bb80ce740a39a787a39be8a9fc372a29244015089ae53d26bc87e59c7",
-        "ci/consumers/npm/agent-ui-core/entries.mjs": "f56099ff6308555e3e026246dacd0cccb940821b57895812bb0daf49f6b13e01",
+        "ci/consumers/npm/agent-ui-core/entries.mjs": "9230bc49d1dd5edb5cbd4bd5805a2356d0baa45198d8c8b8a9558ecdb28c5606",
         "ci/consumers/npm/agent-ui-core/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-core/package.json": "5f2fb0e4aa7f0208d2f3eefcacf6bcd076991698e73a8c17b63462f03599b129",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
