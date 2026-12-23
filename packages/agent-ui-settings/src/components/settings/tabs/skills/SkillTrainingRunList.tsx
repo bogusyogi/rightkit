@@ -7,13 +7,19 @@ export default function SkillTrainingRunList({
   runs,
   selectedRun,
   onSelectRun,
+  frameClassName = "flex min-h-0 flex-col overflow-hidden rounded-xl border border-line",
+  idleClassName = "bg-transparent text-text-2 hover:bg-panel hover:text-text",
+  Offline = OfflinePanel,
 }: {
   runs: SkillOptimizationRun[];
   selectedRun: SkillOptimizationRun | null;
   onSelectRun: (id: string) => void;
+  frameClassName?: string;
+  idleClassName?: string;
+  Offline?: typeof OfflinePanel;
 }) {
   return (
-    <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-line">
+    <div className={frameClassName}>
       <div className="grid grid-cols-3 gap-2 border-b border-line bg-panel p-3">
         <SkillTrainingStat label="Runs" value={runs.length} />
         <SkillTrainingStat
@@ -34,7 +40,7 @@ export default function SkillTrainingRunList({
               className={`grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-0 px-4 py-3 text-left cursor-pointer ${
                 selectedRun?.id === run.id
                   ? "bg-panel-2 text-text"
-                  : "bg-transparent text-text-2 hover:bg-panel hover:text-text"
+                  : idleClassName
               }`}
               onClick={() => onSelectRun(run.id)}
             >
@@ -58,7 +64,7 @@ export default function SkillTrainingRunList({
             </button>
           ))
         ) : (
-          <OfflinePanel
+          <Offline
             title="No training runs."
             action="Create one below to start validation-gated skill optimization."
           />

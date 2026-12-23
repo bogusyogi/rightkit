@@ -5,7 +5,6 @@
 // remains authoritative for reads, fingerprints, and writes. This component
 // only presents the buffer and the explicit conflict choices.
 
-import { useMemo } from "react";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
 import { useWorkspaceFileViewer } from "./useWorkspaceFileViewer.js";
 import type {
@@ -50,6 +49,7 @@ export default function WorkspaceFileViewer({
     handleSave,
     handleReread,
     handleKeepLocal,
+    statusLabel,
   } = useWorkspaceFileViewer({
     config,
     workspaceRoot,
@@ -60,30 +60,6 @@ export default function WorkspaceFileViewer({
     onResolvedConflict,
   });
 
-  const statusLabel = useMemo(() => {
-    switch (status) {
-      case "idle":
-        return "Not loaded";
-      case "loading":
-        return "Loading…";
-      case "ready":
-        return dirty ? "Modified" : "Saved";
-      case "stale":
-        return "Stale buffer — choice required";
-      case "unsupported":
-        return response?.kind === "binary"
-          ? "Binary file (preview disabled)"
-          : response?.kind === "tooLarge"
-            ? "File too large to preview"
-            : response?.kind === "directory"
-              ? "Directory"
-              : "Unsupported";
-      case "error":
-        return reason ?? "Failed to read";
-      default:
-        return "—";
-    }
-  }, [dirty, reason, response?.kind, status]);
 
   return (
     <section

@@ -51,7 +51,7 @@ function quitHost() {
   void import("@tauri-apps/api/window")
     .then(({ getCurrentWindow }) => getCurrentWindow().close())
     .catch(() => {
-      // Outside Tauri (browser QA) there is no window to close; the gate stays on screen.
+      // Outside Tauri there is no window to close; the gate stays on screen.
     });
 }
 

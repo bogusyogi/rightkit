@@ -3,14 +3,17 @@ import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
 import {
   getDeliveryStatus,
   getSessionAgentRoster,
+  killExecutionProcess,
   listExecutionProcesses,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import { reportFailure } from "@rightkit/agent-ui-core/lib/failures";
+import { formatCost } from "@rightkit/agent-ui-core/lib/usage/usageProjection";
 import type {
   DaemonConfig,
   DeliveryPushState,
   GoalSnapshotV1,
   SessionAgentRoster,
+  SessionGoal,
   TaskNode,
 } from "@rightkit/agent-ui-core/lib/types";
 import type { ExecutionProcessRow } from "@rightkit/agent-ui-core/lib/types/execution";
@@ -200,4 +203,71 @@ export function useDeliveryPush(
 export function agentElapsed(agent: SubAgentState, now: number): number {
   if (agent.status === "running") return Math.max(agent.elapsedMs ?? 0, now - agent.startedAt);
   return agent.elapsedMs ?? 0;
+}
+
+export function useProcessStop(config: DaemonConfig | null, refresh: () => Promise<void>) {
+  const [stopNote, setStopNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!stopNote) return;
+    const timer = window.setTimeout(() => setStopNote(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [stopNote]);
+  const kill = async (id: string) => {
+    if (!config) return;
+    try {
+      const response = await killExecutionProcess(config, id);
+      setStopNote(response.detail?.trim() || null);
+    } catch {
+      reportFailure("session_rail_process_stop");
+    }
+    await refresh();
+  };
+  return { stopNote, kill };
+}
+
+export interface SessionRailSummaryInput {
+  tasks: TaskNode[];
+  goal: GoalSnapshotV1 | null;
+  sessionGoal: SessionGoal | null;
+  goalStatus?: string;
+  firstRequest?: string | null;
+  contextPercent: number;
+  roster: SessionAgentRoster | null;
+  costUsd?: number;
+  title?: string | null;
+  workspaceRoot: string;
+  changes: readonly { additions: number; deletions: number }[];
+}
+
+export function projectSessionRail(input: SessionRailSummaryInput) {
+  const { goal, sessionGoal, roster, costUsd, changes } = input;
+  const checks = doneRows(input.tasks.filter((task) => task.category === "todo"), goal);
+  return {
+    percent: Math.round(Math.max(0, Math.min(1, input.contextPercent)) * 100),
+    goalText: sessionGoal?.text ?? goal?.objective ?? input.goalStatus ?? (input.firstRequest?.trim() || null),
+    checks,
+    doneChecks: checks.filter((check) => check.done).length,
+    goalStatusLine: [
+      sessionGoal?.status ?? goal?.status,
+      sessionGoal?.phase,
+      sessionGoal && sessionGoal.stepsTotal > 0
+        ? `${sessionGoal.stepsDone} of ${sessionGoal.stepsTotal} steps`
+        : null,
+      goal && goal.completionPercent !== null ? `${Math.round(goal.completionPercent)}%` : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    goalNow: sessionGoal?.now ?? goal?.now ?? null,
+    goalNext: sessionGoal?.next ?? goal?.next ?? null,
+    spent:
+      roster && roster.totalCostUsd !== null
+        ? `${formatCost(roster.totalCostUsd)}${roster.costKnown ? "" : "+"}`
+        : costUsd !== undefined && costUsd > 0
+          ? `$${costUsd.toFixed(2)}`
+          : null,
+    title: input.title?.trim() || projectName(input.workspaceRoot),
+    additions: changes.reduce((total, entry) => total + entry.additions, 0),
+    deletions: changes.reduce((total, entry) => total + entry.deletions, 0),
+    rosterById: new Map((roster?.agents ?? []).map((row) => [row.subSessionId, row])),
+  };
 }

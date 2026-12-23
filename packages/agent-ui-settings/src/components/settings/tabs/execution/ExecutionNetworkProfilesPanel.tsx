@@ -28,14 +28,18 @@ export function ExecutionNetworkProfilesPanel({
   workspaceRoot,
   onSaveDefinition,
   onDeleteDefinition,
-}: ExecutionNetworkProfilesPanelProps) {
+  frameClassName = "grid gap-4 rounded-xl border border-line bg-panel p-4 max-w-[1100px]",
+  titleClassName = "text-[13px] font-semibold text-text",
+  deleteClassName = "inline-flex items-center justify-center gap-2 h-8 px-3 rounded-lg border border-line bg-transparent text-text-2 text-[13px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40 whitespace-nowrap",
+  fieldClassName,
+}: ExecutionNetworkProfilesPanelProps & { frameClassName?: string; titleClassName?: string; deleteClassName?: string; fieldClassName?: string }) {
   const { draft, setDraft, draftId, saving, deleting, saveDisabled, deleteDisabled, save, confirmDeleteOpen, setConfirmDeleteOpen } =
     useNetworkProfileDraft(pendingId, onSaveDefinition);
   return (
-    <section className="grid gap-4 rounded-xl border border-line bg-panel p-4 max-w-[1100px]">
+    <section className={frameClassName}>
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h4 className="text-[13px] font-semibold text-text">Workspace network profile</h4>
+          <h4 className={titleClassName}>Workspace network profile</h4>
           <p className="mt-1 text-[12px] text-text-3 truncate">
             {workspaceRoot || "workspace not selected"}
           </p>
@@ -43,7 +47,7 @@ export function ExecutionNetworkProfilesPanel({
         <div className="flex gap-2">
           <button
             type="button"
-            className="inline-flex items-center justify-center gap-2 h-8 px-3 rounded-lg border border-line bg-transparent text-text-2 text-[13px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40 whitespace-nowrap"
+            className={deleteClassName}
             disabled={saveDisabled}
             onClick={save}
           >
@@ -62,12 +66,12 @@ export function ExecutionNetworkProfilesPanel({
         </div>
       </div>
       <div className="grid gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1.2fr)]">
-        <TextSettingInput
+        <TextSettingInput fieldClassName={fieldClassName}
           label="Profile ID"
           value={draft.id}
           onChange={(id) => setDraft((current) => ({ ...current, id }))}
         />
-        <TextSettingInput
+        <TextSettingInput fieldClassName={fieldClassName}
           label="Name"
           value={draft.name}
           onChange={(name) => setDraft((current) => ({ ...current, name }))}

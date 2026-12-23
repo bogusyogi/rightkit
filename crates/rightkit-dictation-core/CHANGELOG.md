@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.3.15
+## 0.4.0 (unpublished)
 
+- **Breaking:** `EnginePayload` and `EngineSchemaName` gain a `VadStatus` variant, so a `match` that lists every variant must add it. The new field `verbatim` is under 0.3.14 below, which was never published.
 - Pins `rightkit-speech-client` 0.5.5.
 
 ## 0.3.14

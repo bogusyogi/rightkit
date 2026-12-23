@@ -213,9 +213,8 @@ export function buildThemeFromMarketplace(result: MarketplaceThemeResult): Impor
 export async function installVscodeThemeFromMarketplace(id: string, fetcher?: (id: string) => Promise<MarketplaceThemeResult>): Promise<ImportedTheme> {
   const trimmed = id.trim();
   if (!MARKETPLACE_ID_RE.test(trimmed)) throw new Error('Expected a Marketplace id like "publisher.extension".');
-  const bridge = fetcher ?? (globalThis as typeof globalThis & { hermesDesktop?: { themes?: { fetchMarketplace?: (id: string) => Promise<MarketplaceThemeResult> } } }).hermesDesktop?.themes?.fetchMarketplace;
-  if (!bridge) throw new Error("Marketplace install is only available through a desktop theme bridge.");
-  const theme = buildThemeFromMarketplace(await bridge(trimmed));
+  if (!fetcher) throw new Error("Marketplace install is only available through a desktop theme bridge.");
+  const theme = buildThemeFromMarketplace(await fetcher(trimmed));
   useImportedThemeStore.getState().install(theme);
   return theme;
 }

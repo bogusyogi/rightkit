@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSidebarCollapsed } from "../../hooks/app/useFrameState.js";
 import { openUtilityTarget } from "../../lib/shellLayout.js";
 import CommandPalette, { type UtilityTarget } from "@rightkit/agent-ui-core/components/CommandPalette";
-import TitleBar, { type TitleBarPane } from "../TitleBar.js";
+import type { TitleBarPane } from "../TitleBar.js";
 import {
   AppFrame as RightKitAppFrame,
   ShellProvider,
@@ -25,13 +25,10 @@ import { dismissUpdateStatus } from "@rightkit/agent-ui-core/state/updates";
 
 type AppBodyProps = Parameters<typeof AppBody>[0];
 type CommandPaletteProps = Parameters<typeof CommandPalette>[0];
-// AppFrame's setPane accepts the broader workbench Pane union. TitleBar's
-// legacy onPane is the same string union, but TypeScript can't see that
-// without the explicit intersection.
 type Pane = WorkbenchPane & TitleBarPane;
 
 /**
- * The palette chord is a binding on the shell's registry, not a private window listener. the host app own
+ * The palette chord is a binding on the shell's registry, not a private window listener. The app's own
  * registry holds the `mod+k` sequences; both see every keydown, and its bindings accept an event this one
  * already claimed (`allowDefaultPrevented`), so `mod+k` opens the palette and still starts a sequence.
  */
@@ -79,8 +76,6 @@ export default function AppFrame(props: {
   runSlashCommand: (input: string) => void;
   onRetryEngine: () => void;
   onCancelSubAgent: (id: string) => void;
-  projectLabel: string | null;
-  projectBrand: string | null;
 }) {
   const {
     settingsOpen,
@@ -88,7 +83,6 @@ export default function AppFrame(props: {
     sidebarSessions,
     setPane,
     setSelectedId,
-    pane,
     updateActions,
     status,
     providerKeyStatuses,
@@ -103,8 +97,6 @@ export default function AppFrame(props: {
     runSlashCommand,
     onRetryEngine,
     onCancelSubAgent,
-    projectLabel,
-    projectBrand,
   } = props;
 
   // Persisted under the historical key; the stored values stay "1" / "0".
@@ -160,7 +152,7 @@ export default function AppFrame(props: {
 
   // ShellProvider mounts RightKit's toast viewport on the default bus that toast() writes to.
   // Its palette, help and sidebar chords stay disabled: the palette chord is owned by the
-  // Ctrl/Cmd+K listener below (B11), and help is AppBody's "?" registration.
+  // `PaletteShortcut` binding, and help is AppBody's "?" registration.
   return (
     <ShellProvider
       themeStore={shellThemeStore}
@@ -182,26 +174,6 @@ export default function AppFrame(props: {
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenUtility={openUtility}
         />
-        <TitleBar
-          activePane={pane}
-          onPane={setPane}
-          onOpenPalette={() => paletteOpenStore("global")}
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={toggleSidebar}
-          settingsOpen={settingsOpen}
-          onOpenSettings={() => setSettingsOpen(true)}
-          projectLabel={surfaces.headerProps.headerTitle ?? projectLabel}
-          projectBrand={surfaces.headerProps.headerSubtitle ?? projectBrand}
-        />
-        <div className="px-4 pt-2 text-[13px] text-text-2">
-          <UpdateOverlay
-            model={deriveUpdateOverlay(updateStatus)}
-            onCheck={updateActions.onCheck}
-            onDownload={updateActions.onDownload}
-            onInstall={updateActions.onInstall}
-            onDismiss={dismissUpdateStatus}
-          />
-        </div>
         <AppBody
           status={status}
           providerKeyStatuses={providerKeyStatuses}
@@ -223,6 +195,16 @@ export default function AppFrame(props: {
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenPalette={() => paletteOpenStore("global")}
+          banner={
+            <UpdateOverlay
+              model={deriveUpdateOverlay(updateStatus)}
+              onCheck={updateActions.onCheck}
+              onDownload={updateActions.onDownload}
+              onInstall={updateActions.onInstall}
+              onDismiss={dismissUpdateStatus}
+            />
+          }
           onOpenPane={setPane}
           onRetryEngine={onRetryEngine}
           onCancelSubAgent={onCancelSubAgent}

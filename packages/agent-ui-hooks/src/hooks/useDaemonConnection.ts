@@ -22,6 +22,7 @@ import { classifyStatusForToast } from "@rightkit/agent-ui-core/lib/statusToast"
 import { toast } from "@rightkit/react-shell";
 import { writeStored } from "@rightkit/agent-ui-core/lib/failures";
 import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
+import { hostAppSlug } from "../appSlug.js";
 
 export const PROVIDER_OPTIONS = [
   {
@@ -46,8 +47,12 @@ export const PROVIDER_OPTIONS = [
 
 export const FIRST_RUN_PROVIDER_IDS = new Set(["openrouter", "minimax"]);
 
-export const ONBOARDING_MODEL_KEY = "coderight.onboarding.preferredModel";
-export const CONDUCTOR_MODEL_KEY = "coderight.conductorModel";
+export function onboardingModelKey(): string {
+  return `${hostAppSlug()}.onboarding.preferredModel`;
+}
+export function conductorModelKey(): string {
+  return `${hostAppSlug()}.conductorModel`;
+}
 
 const LOCAL_HEALTH_POLL_MS = 10_000;
 const LOCAL_HEALTH_TIMEOUT_MS = 5_000;
@@ -95,7 +100,7 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
   >({});
   const [onboardingModelDraft, setOnboardingModelDraft] = useState(() => {
     try {
-      return localStorage.getItem(ONBOARDING_MODEL_KEY) ?? "";
+      return localStorage.getItem(onboardingModelKey()) ?? "";
     } catch {
       return "";
     }
@@ -349,8 +354,8 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
 
   const setOnboardingModel = useCallback((modelId: string) => {
     setOnboardingModelDraft(modelId);
-    writeStored(ONBOARDING_MODEL_KEY, modelId);
-    writeStored(CONDUCTOR_MODEL_KEY, modelId);
+    writeStored(onboardingModelKey(), modelId);
+    writeStored(conductorModelKey(), modelId);
   }, []);
 
   async function saveProviderKeysAndContinue(): Promise<boolean> {

@@ -33,7 +33,6 @@ export * from "./hooks/useGitStatusProjection.js";
 export * from "./hooks/useMemoryFiles.js";
 export * from "./hooks/usePersistentTerminal.js";
 export * from "./hooks/useQueuedMessages.js";
-export * from "./hooks/useRecoverableFileOperations.js";
 export * from "./hooks/useRuntimeAggregates.js";
 export * from "./hooks/useRuntimePanels.js";
 export * from "./hooks/useSessionBranching.js";

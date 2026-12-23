@@ -6,7 +6,7 @@
 // the same hook's field (indexed access) or their concrete declaration type.
 //
 // This is plain data forwarding — no effects, no async, no daemon calls, no
-// canonical state ownership lives here (plan §"Lane C — Hard rule").
+// canonical state ownership lives here.
 
 import type { Dispatch, SetStateAction } from "react";
 import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
@@ -69,7 +69,7 @@ type AdminActions = ReturnType<typeof useAppAdminActions>;
 type ShellActions = ReturnType<typeof useAppShellActions>;
 type InteractionActions = ReturnType<typeof useAppInteractionActions>;
 
-// Lane C-2: narrow per-slice selectors are forwarded from App.tsx via
+// Narrow per-slice selectors are forwarded from App.tsx via
 // storeSelectors WHERE THEY HELP. Composer is the only store where the
 // surface reads a small slice (typing/composer state) — the others
 // (diagnostics/localModel/execution/telegram/permissions/mcp) feed
@@ -78,7 +78,10 @@ type InteractionActions = ReturnType<typeof useAppInteractionActions>;
 import type { useComposerState } from "../../../state/storeSelectors.js";
 type ComposerSel = ReturnType<typeof useComposerState>;
 
-export interface AppSurfaceInputs {
+export interface AppSurfaceInputs<
+  Runtime extends RuntimeTab = RuntimeTab,
+  Settings extends string = SettingsTab,
+> {
   // Forwarded whole (object-shaped hook returns; fields read inside helpers).
   goalState: ReturnType<typeof useGoalManagement>;
   runtimePanels: ReturnType<typeof useRuntimePanels>;
@@ -108,10 +111,10 @@ export interface AppSurfaceInputs {
   // Shell UI menu + pane state.
   pane: ShellUi["pane"];
   setPane: ShellUi["setPane"];
-  openSettings: (tab?: SettingsTab) => void;
+  openSettings: (tab?: Settings) => void;
   runTarget: ShellUi["runTarget"];
   setRunTarget: ShellUi["setRunTarget"];
-  settingsTab: SettingsTab;
+  settingsTab: Settings;
   setSettingsTab: ShellUi["setSettingsTab"];
   showWorkspaceMenu: boolean;
   setShowWorkspaceMenu: ShellUi["setShowWorkspaceMenu"];
@@ -188,7 +191,7 @@ export interface AppSurfaceInputs {
   cancelAllSubAgents: SubAgentsRuntime["cancelAllSubAgents"];
   messages: SessionEvents["messages"];
   // streamingText/streamingReasoning/reasoningExpanded live in useStreamingStore
-  // and are read directly by WorkbenchContent (Lane C-2 perf isolation).
+  // and are read directly by WorkbenchContent.
   setReasoningExpanded: SessionEvents["setReasoningExpanded"];
   dispatchDecision: SessionEvents["dispatchDecision"];
   pendingQuestion: SessionEvents["pendingQuestion"];
@@ -237,8 +240,8 @@ export interface AppSurfaceInputs {
   // Loose useState values owned by App.tsx.
   permissionMode: PermissionMode;
   commands: CommandInfo[];
-  runtimeTab: RuntimeTab;
-  setRuntimeTab: Dispatch<SetStateAction<RuntimeTab>>;
+  runtimeTab: Runtime;
+  setRuntimeTab: Dispatch<SetStateAction<Runtime>>;
   systemUser: string | null;
   gitInfo: { current: string; branches: string[] } | null;
   branchSwitchPending: string | null;
@@ -250,6 +253,7 @@ export interface AppSurfaceInputs {
   usageContextTokens: number;
   cacheReadTokens: number;
   usageCacheCreationTokens: number;
+  usageNote?: string;
   awaySummary: AwaySummary | null;
   awaySummaryPending: boolean;
   awaySummaryCursor: number;

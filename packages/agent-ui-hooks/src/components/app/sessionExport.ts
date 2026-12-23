@@ -2,6 +2,7 @@ import type { SessionRow, TranscriptMessage } from "@rightkit/agent-ui-core/lib/
 import { assistantToolCalls } from "@rightkit/agent-ui-core/lib/transcriptMessages";
 import { projectName } from "@rightkit/agent-ui-core/lib/utils";
 import { hostAppName, hostOption } from "../../appName.js";
+import { hostAppSlug } from "../../appSlug.js";
 
 export interface SessionExportOptions {
   exportedAt?: string;
@@ -9,7 +10,7 @@ export interface SessionExportOptions {
 }
 
 export interface StructuredSessionExport {
-  schemaVersion: "coderight.session-export.v1";
+  schemaVersion: `${string}.session-export.v1`;
   exportedAt: string;
   session: {
     id: string;
@@ -62,7 +63,7 @@ export function renderStructuredSessionExport(
       message.$kind === "assistant",
   );
   return {
-    schemaVersion: "coderight.session-export.v1",
+    schemaVersion: `${hostAppSlug()}.session-export.v1`,
     exportedAt: options.exportedAt ?? new Date().toISOString(),
     session: {
       id: session.id,
@@ -216,12 +217,12 @@ export function renderTranscriptMarkdown(session: SessionRow, transcript: Transc
 
 export function markdownExportFilename(session: SessionRow) {
   const title = safeFilenamePart(session.title || projectName(session.workspaceRoot) || "session");
-  return `coderight-${title}-${session.id.slice(0, 8)}.md`;
+  return `${hostAppSlug()}-${title}-${session.id.slice(0, 8)}.md`;
 }
 
 export function jsonExportFilename(session: SessionRow) {
   const title = safeFilenamePart(session.title || projectName(session.workspaceRoot) || "session");
-  return `coderight-${title}-${session.id.slice(0, 8)}.json`;
+  return `${hostAppSlug()}-${title}-${session.id.slice(0, 8)}.json`;
 }
 
 export function downloadTextFile(filename: string, content: string, mimeType: string) {

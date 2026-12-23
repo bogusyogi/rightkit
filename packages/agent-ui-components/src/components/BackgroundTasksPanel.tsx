@@ -1,4 +1,3 @@
-import { useMemo, useState } from "react";
 import {
   agentElapsedSeconds,
   agentNeedsAttention,
@@ -12,12 +11,7 @@ import {
 import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { hostAppName } from "../appName.js";
-
-function hasRunningDescendant(node: AgentTreeNode): boolean {
-  return node.children.some(
-    (child) => child.agent.status === "running" || hasRunningDescendant(child),
-  );
-}
+import { hostAppSlug } from "../appSlug.js";
 
 const STATUS_LABELS: Record<AgentOutcome, string> = {
   running: "Running",
@@ -34,41 +28,6 @@ const STATUS_DOTS: Record<AgentOutcome, string> = {
   failed: "bg-danger",
   finished: "bg-line-2",
 };
-
-interface AgentTreeNode {
-  agent: SubAgentState;
-  children: AgentTreeNode[];
-}
-
-// Builds the conductor → agent → subagent forest from `parentSubSessionId`.
-// Today no event populates that field (see useSubAgents.ts), so every agent
-// is parentless and this returns one flat level per root — the documented
-// "defaults to flat when absent" behavior, not a special case.
-function buildAgentForest(agents: SubAgentState[]): AgentTreeNode[] {
-  const ids = new Set(agents.map((agent) => agent.subSessionId));
-  const childrenByParent = new Map<string, SubAgentState[]>();
-  const roots: SubAgentState[] = [];
-  for (const agent of agents) {
-    const parentId = agent.parentSubSessionId;
-    if (parentId && parentId !== agent.subSessionId && ids.has(parentId)) {
-      const siblings = childrenByParent.get(parentId) ?? [];
-      siblings.push(agent);
-      childrenByParent.set(parentId, siblings);
-    } else {
-      roots.push(agent);
-    }
-  }
-  const build = (agent: SubAgentState, ancestors: Set<string>): AgentTreeNode => {
-    const nextAncestors = new Set(ancestors).add(agent.subSessionId);
-    const children = (childrenByParent.get(agent.subSessionId) ?? []).filter(
-      (child) => !ancestors.has(child.subSessionId),
-    );
-    return { agent, children: children.map((child) => build(child, nextAncestors)) };
-  };
-  return roots.map((agent) => build(agent, new Set()));
-}
-
-const COLLAPSE_CHILDREN_THRESHOLD = 3;
 
 export interface BackgroundTasksPanelProps {
   agents: SubAgentState[];
@@ -94,35 +53,15 @@ export default function BackgroundTasksPanel({
 }: BackgroundTasksPanelProps) {
   const { running, finished, showFinished, setShowFinished, expandedAgents, toggleAgent, now } =
     useBackgroundTasks(agents);
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
-  const forest = useMemo(() => buildAgentForest(agents), [agents]);
-  const runningRoots = useMemo(
-    () =>
-      forest.filter(
-        (node) => node.agent.status === "running" || hasRunningDescendant(node),
-      ),
-    [forest],
-  );
-  const finishedRoots = useMemo(
-    () => forest.filter((node) => !hasRunningDescendant(node) && node.agent.status !== "running"),
-    [forest],
-  );
-  const toggleGroup = (parentId: string) => {
-    setExpandedGroups((current) => {
-      const next = new Set(current);
-      if (next.has(parentId)) next.delete(parentId);
-      else next.add(parentId);
-      return next;
-    });
-  };
 
   const renderAgentRow = (agent: SubAgentState) => {
     const expanded = expandedAgents.has(agent.subSessionId);
     const title = agent.taskTitle || agent.role;
     const stale = isAgentStale(agent, now);
     return (
-      <div
-        className="overflow-hidden rounded-md border border-line/80 bg-panel-2"
+      <li
+        key={agent.subSessionId}
+        className="min-w-0 overflow-hidden rounded-md border border-line/80 bg-panel-2"
         data-liveness={stale ? "stale" : agent.status === "running" ? "live" : "terminal"}
       >
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-2.5 py-2">
@@ -173,7 +112,7 @@ export default function BackgroundTasksPanel({
                 {agent.model ?? "model unavailable"}
                 {agent.vendorSessionId ? ` · session ${agent.vendorSessionId}` : ""}
                 {agent.isolationMode
-                  ? ` · ${agent.isolationMode === "exclusive_coderight_gateway" ? `${hostAppName()} gateway` : "Read-only compatibility"}`
+                  ? ` · ${agent.isolationMode === `exclusive_${hostAppSlug()}_gateway` ? `${hostAppName()} gateway` : "Read-only compatibility"}`
                   : ""}
               </span>
             ) : null}
@@ -215,40 +154,6 @@ export default function BackgroundTasksPanel({
             >
               View transcript
             </button>
-          </div>
-        ) : null}
-      </div>
-    );
-  };
-
-  const renderAgentNode = (node: AgentTreeNode) => {
-    const { agent, children } = node;
-    const title = agent.taskTitle || agent.role;
-    const collapsible = children.length > COLLAPSE_CHILDREN_THRESHOLD;
-    const groupExpanded = !collapsible || expandedGroups.has(agent.subSessionId);
-    const groupId = `agent-children-${agent.subSessionId}`;
-    return (
-      <li key={agent.subSessionId} className="min-w-0">
-        {renderAgentRow(agent)}
-        {children.length > 0 ? (
-          <div className="ml-3 mt-1.5 min-w-0 border-l border-line/60 pl-2">
-            {collapsible ? (
-              <button
-                type="button"
-                aria-expanded={groupExpanded}
-                aria-controls={groupId}
-                onClick={() => toggleGroup(agent.subSessionId)}
-                className="cr-control-pill mb-1.5 inline-flex cursor-pointer items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[10px] font-medium text-text-3 hover:text-text focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-              >
-                <Icon name="chevron" size={9} />
-                {groupExpanded ? "Hide" : "Show"} {children.length} sub-agents of {title}
-              </button>
-            ) : null}
-            {groupExpanded ? (
-              <ul id={groupId} className="flex flex-col gap-1.5">
-                {children.map((child) => renderAgentNode(child))}
-              </ul>
-            ) : null}
           </div>
         ) : null}
       </li>
@@ -321,7 +226,7 @@ export default function BackgroundTasksPanel({
             </div>
           ) : (
             <ul className="flex flex-col gap-1.5">
-              {runningRoots.map((node) => renderAgentNode(node))}
+              {running.map((agent) => renderAgentRow(agent))}
             </ul>
           )}
         </section>
@@ -349,7 +254,7 @@ export default function BackgroundTasksPanel({
             </button>
             {showFinished ? (
               <ul className="mt-2 flex flex-col gap-1.5">
-                {finishedRoots.map((node) => renderAgentNode(node))}
+                {finished.map((agent) => renderAgentRow(agent))}
               </ul>
             ) : null}
           </section>

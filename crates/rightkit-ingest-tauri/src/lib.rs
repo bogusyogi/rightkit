@@ -21,9 +21,6 @@ mod legal_host;
 pub mod license;
 pub mod logging;
 pub mod playback;
-// Pro continuity across Apple devices: the iCloud Keychain bridge exists only on macOS.
-#[cfg(target_os = "macos")]
-pub mod pro_bridge;
 pub mod queue;
 pub mod runtime_paths;
 pub mod shell_config;

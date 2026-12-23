@@ -104,7 +104,8 @@ export interface CliDelegationPolicy {
   maxParallelPerProvider: Record<string, number>;
 }
 
-export type HarnessIsolationMode = "exclusive_coderight_gateway" | "native_read_only_compatibility";
+/** The gateway mode is `exclusive_<host slug>_gateway`. */
+export type HarnessIsolationMode = `exclusive_${string}_gateway` | "native_read_only_compatibility";
 
 export type CliProviderEligibility =
   | { kind: "ready" }

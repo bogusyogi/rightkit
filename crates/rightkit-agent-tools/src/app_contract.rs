@@ -194,41 +194,6 @@ impl AppTool {
     }
 }
 
-#[cfg(test)]
-mod for_use_tests {
-    use super::*;
-
-    #[test]
-    fn each_use_settles_approval_availability_and_repeats() {
-        for (usage, effect, approval, availability, idempotent) in [
-            (ToolUse::Read, "read", "none", "engine", true),
-            (ToolUse::Lock, "write", "none", "engine", true),
-            (ToolUse::Generate, "read", "none", "engine", false),
-            (
-                ToolUse::Secret(AppEffect::Read),
-                "read",
-                "in_app",
-                "approval",
-                false,
-            ),
-            (
-                ToolUse::Secret(AppEffect::Write),
-                "write",
-                "in_app",
-                "approval",
-                false,
-            ),
-        ] {
-            let tool = AppTool::for_use("a", "b", Value::Null, Value::Null, usage);
-            let wire = serde_json::to_value(&tool).unwrap_or_default();
-            assert_eq!(wire["effect"], effect);
-            assert_eq!(wire["approval"], approval);
-            assert_eq!(wire["availability"], availability);
-            assert_eq!(wire["idempotent"], idempotent);
-        }
-    }
-}
-
 impl AppContract {
     /// Parse a size-bounded declaration and enforce its structural and policy rules.
     pub fn parse(json: &str) -> Result<Self, String> {
@@ -361,5 +326,40 @@ impl<'de> Deserialize<'de> for CheckedValue {
             }
         }
         deserializer.deserialize_any(CheckedVisitor)
+    }
+}
+
+#[cfg(test)]
+mod for_use_tests {
+    use super::*;
+
+    #[test]
+    fn each_use_settles_approval_availability_and_repeats() {
+        for (usage, effect, approval, availability, idempotent) in [
+            (ToolUse::Read, "read", "none", "engine", true),
+            (ToolUse::Lock, "write", "none", "engine", true),
+            (ToolUse::Generate, "read", "none", "engine", false),
+            (
+                ToolUse::Secret(AppEffect::Read),
+                "read",
+                "in_app",
+                "approval",
+                false,
+            ),
+            (
+                ToolUse::Secret(AppEffect::Write),
+                "write",
+                "in_app",
+                "approval",
+                false,
+            ),
+        ] {
+            let tool = AppTool::for_use("a", "b", Value::Null, Value::Null, usage);
+            let wire = serde_json::to_value(&tool).unwrap_or_default();
+            assert_eq!(wire["effect"], effect);
+            assert_eq!(wire["approval"], approval);
+            assert_eq!(wire["availability"], availability);
+            assert_eq!(wire["idempotent"], idempotent);
+        }
     }
 }

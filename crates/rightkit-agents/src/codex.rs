@@ -238,7 +238,11 @@ fn notification_events(method: &str, params: &Value, raw: &Value) -> Vec<AgentEv
                 },
             ];
             // A usage-limit failure is the ordinary turn failure plus a rejected rate limit.
-            events.extend(failure.and_then(usage_limit).map(AgentEvent::RateLimit));
+            events.extend(
+                failure
+                    .and_then(usage_limit)
+                    .map(|info| AgentEvent::RateLimit(Box::new(info))),
+            );
             events
         }
         "turn/failed" => {
@@ -259,7 +263,7 @@ fn notification_events(method: &str, params: &Value, raw: &Value) -> Vec<AgentEv
                     subtype: "failed".to_string(),
                 },
             ];
-            events.extend(usage_limit(carrier).map(AgentEvent::RateLimit));
+            events.extend(usage_limit(carrier).map(|info| AgentEvent::RateLimit(Box::new(info))));
             events
         }
         "account/rateLimits/updated" => {

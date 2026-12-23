@@ -3,13 +3,21 @@ import { EmptyState } from "@rightkit/react-shell/react";
 import type { MessageHistoryRow } from "@rightkit/agent-ui-core/lib/types";
 import { formatIsoTime } from "./runtimeUtils.js";
 
+const defaultClassNames = {
+  error: "text-[11px] text-danger truncate",
+  meta: "block text-[11px] text-text-3 truncate",
+};
+
 export default function MessagesRuntimePanel({
   messages,
   messageStorePath,
+  classNames,
 }: {
   messages: MessageHistoryRow[];
   messageStorePath: string;
+  classNames?: Partial<typeof defaultClassNames>;
 }) {
+  const look = { ...defaultClassNames, ...classNames };
   if (messages.length === 0) {
     return (
       <EmptyState icon={<Icon name="send" size={18} />} title="No messages yet">{"Inter-session messages appear here after `send_message` runs. Use the tool to coordinate between parallel sessions."}</EmptyState>
@@ -36,7 +44,7 @@ export default function MessagesRuntimePanel({
               </strong>
               <p className="text-[12px] text-text-2 truncate">{message.message}</p>
               {message.error ? (
-                <p className="text-[11px] text-danger truncate">{message.error}</p>
+                <p className={look.error}>{message.error}</p>
               ) : null}
             </div>
 
@@ -44,10 +52,10 @@ export default function MessagesRuntimePanel({
               <code className="block text-[12px] font-mono text-text-2 truncate">
                 {message.channel}
               </code>
-              <span className="block text-[11px] text-text-3 truncate">
+              <span className={look.meta}>
                 {message.deliveryStatus} - {message.deliveredSessionIds.length} delivered
               </span>
-              <span className="block text-[11px] text-text-3 truncate">
+              <span className={look.meta}>
                 {formatIsoTime(message.createdAt)}
               </span>
             </div>

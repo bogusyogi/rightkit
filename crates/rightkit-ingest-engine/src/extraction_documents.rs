@@ -8,7 +8,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Load the OCR engine. A test process gets the isolated suite root injected, so the Windows
+/// Load the OCR engine. An isolated process gets its own suite root injected, so the Windows
 /// fallback's model store and lease never touch the real per-user folders.
 fn load_ocr_engine() -> Result<OcrEngine, String> {
     match rightkit_ingest_protocol::suite_root_override() {

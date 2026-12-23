@@ -22,17 +22,6 @@ declare module "*?url" {
   export default src;
 }
 
-// Build-time switches a host may define (Vite `define`); every read is typeof-guarded.
-declare const __RIGHTKIT_QA__: boolean | undefined;
-declare const __RIGHTKIT_DEMO__: boolean | undefined;
-declare const __RIGHTKIT_MOCK__: boolean | undefined;
-declare const __APP_VERSION__: string | undefined;
-
-interface Window {
-  /** UI QA only: the data source a QA shell selects. */
-  __RIGHTKIT_QA_DATA_SOURCE__?: "engine";
-}
-
 declare module "@rightkit-host/legal/legal-manifest.json" {
   const manifest: {
     documents: Array<{ id: string; role: string; title: string; publicUrl: string; version?: string; sha256?: string; [key: string]: unknown }>;

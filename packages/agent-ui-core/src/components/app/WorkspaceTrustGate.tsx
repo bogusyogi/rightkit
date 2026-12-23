@@ -1,11 +1,14 @@
 import { displayPath } from "../../lib/utils.js";
 import type { WorkspaceTrustLevel, WorkspaceTrustStatus } from "../../lib/types.js";
 
+/** The levels a person can choose; "untrusted" is the state before a choice. */
+export type WorkspaceTrustChoice = Exclude<WorkspaceTrustLevel, "untrusted">;
+
 export interface WorkspaceTrustGateLabels {
   region: string;
   question: string;
   saving: string;
-  choices: Record<WorkspaceTrustLevel, { label: string; title: string }>;
+  choices: Record<WorkspaceTrustChoice, { label: string; title: string }>;
 }
 
 const DEFAULT_LABELS: WorkspaceTrustGateLabels = {
@@ -19,7 +22,7 @@ const DEFAULT_LABELS: WorkspaceTrustGateLabels = {
   },
 };
 
-const LEVELS: ReadonlyArray<WorkspaceTrustLevel> = ["trusted", "sandboxed", "locked"];
+const LEVELS: ReadonlyArray<WorkspaceTrustChoice> = ["trusted", "sandboxed", "locked"];
 
 export default function WorkspaceTrustGate({
   workspaceRoot,

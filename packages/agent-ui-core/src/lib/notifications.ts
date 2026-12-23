@@ -1,3 +1,4 @@
+import { hostAppSlug } from "../appSlug.js";
 import { setBadgeCount as setNativeBadgeCount } from "../host/tauriHost.js";
 import { reportFailure } from "./failures.js";
 
@@ -32,7 +33,7 @@ function webNotify(title: string, body: string): boolean {
 }
 
 export function buildSessionDeepLink(sessionId: string): string {
-  return `coderight://session/${encodeURIComponent(sessionId)}`;
+  return `${hostAppSlug()}://session/${encodeURIComponent(sessionId)}`;
 }
 
 export async function notifyOs(title: string, body: string, _deepLink?: string): Promise<void> {
@@ -57,11 +58,4 @@ export function setBadgeCount(count: number): void {
       reportFailure("badge_native_failed");
     }
   })();
-  try {
-    if (typeof window !== "undefined") {
-      (window as unknown as Record<string, unknown>).__coderight_badge = n;
-    }
-  } catch {
-    reportFailure("badge_window_failed");
-  }
 }

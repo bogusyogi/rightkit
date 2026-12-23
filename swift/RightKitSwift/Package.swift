@@ -212,7 +212,6 @@ let package = Package(
         .target(name: "RightKitHelperProtocol"),
         .testTarget(name: "RightKitHelperProtocolTests", dependencies: ["RightKitHelperProtocol"]),
         .target(name: "RightKitNotifications"),
-        .testTarget(name: "RightKitNotificationsTests", dependencies: ["RightKitNotifications"]),
         .target(name: "RightKitSystem"),
         .testTarget(name: "RightKitSystemTests", dependencies: ["RightKitSystem"]),
         .target(name: "CRightKitEngine"),

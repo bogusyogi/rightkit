@@ -1,5 +1,5 @@
 // storeSelectors — narrow per-field selectors for the Zustand stores used at
-// the App.tsx layer. Lane C-2 render isolation: subscribing to whole stores
+// the App.tsx layer. Render isolation: subscribing to whole stores
 // re-renders the entire tree whenever ANY field changes. These selectors
 // return a stable object reference (via useShallow) and only notify on the
 // fields App.tsx actually threads through useAppSurfaces.

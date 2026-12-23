@@ -1,4 +1,4 @@
-import type { RunAgent } from "@rightkit/agent-ui-core/lib/runRoles";
+import type { RunAgent, RunVerdict } from "@rightkit/agent-ui-core/lib/runRoles";
 import { formatSpan } from "@rightkit/agent-ui-core/lib/turnSummary";
 import { formatCost } from "@rightkit/agent-ui-core/lib/usage/usageProjection";
 import type { RunRoster } from "./useRunRoster.js";
@@ -28,7 +28,16 @@ export function agentsCost(agents: RunAgent[], roster: RunRoster): string | null
 }
 
 const VERDICT_LINE = /^\W*VERDICT:\W*(\w+).*$/im;
-const CONFIDENCE_LINE = /^\W*CONFIDENCE:\W*([\d.]+).*$/im;
+const CONFIDENCE_LINE = /^\W*CONFIDENCE:\W*?(\d*\.?\d+)[ \t]*(%|percent\b|\/[ \t]*(\d+))?.*$/im;
+
+/** A bare value up to 1 is a fraction; `%`, "percent" or a larger bare value is a percentage; `9/10` is out of 10. */
+function confidencePercent(summary: string): number | null {
+  const [, value, unit, outOf] = CONFIDENCE_LINE.exec(summary) ?? [];
+  if (value === undefined) return null;
+  const stated = Number(value);
+  const percent = outOf ? (stated / Number(outOf)) * 100 : unit || stated > 1 ? stated : stated * 100;
+  return percent > 0 && percent <= 100 ? Math.round(percent) : null;
+}
 
 /** Splits an agent's reply into its verdict, stated confidence (percent) and remaining text. */
 export function readReply(summary: string): {
@@ -37,7 +46,6 @@ export function readReply(summary: string): {
   text: string;
 } {
   const word = VERDICT_LINE.exec(summary)?.[1]?.toUpperCase();
-  const confidence = Number(CONFIDENCE_LINE.exec(summary)?.[1]);
   return {
     verdict:
       word === "APPROVE" || word === "PASS"
@@ -45,7 +53,16 @@ export function readReply(summary: string): {
         : word === "REJECT" || word === "FAIL"
           ? "rejected"
           : null,
-    confidencePercent: confidence > 0 ? Math.round(confidence * 100) : null,
+    confidencePercent: confidencePercent(summary),
     text: summary.replace(VERDICT_LINE, "").replace(CONFIDENCE_LINE, "").trim(),
   };
+}
+
+export function sendBackText(verdict: RunVerdict, lead: string): string {
+  const issues = verdict.issues.map((issue) =>
+    issue.filePath
+      ? `- ${issue.filePath}${issue.line ? `:${issue.line}` : ""} ${issue.message}`
+      : `- ${issue.message}`,
+  );
+  return [lead, verdict.detail, ...issues].filter(Boolean).join("\n");
 }

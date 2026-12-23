@@ -7,10 +7,16 @@ export default function InstalledPluginsList({
   plugins,
   pendingId,
   onToggle,
+  frameClassName = "flex flex-col divide-y divide-line border border-line rounded-xl overflow-hidden",
+  idleClassName = "border-line bg-transparent text-text-2 hover:bg-panel hover:text-text disabled:opacity-40",
+  primaryClassName = "border-0 bg-accent text-on-accent font-semibold hover:opacity-90 disabled:border disabled:border-line disabled:bg-panel-2 disabled:text-text-3",
 }: {
   plugins: PluginManifest[];
   pendingId: string | null;
   onToggle: (plugin: PluginManifest) => void;
+  frameClassName?: string;
+  idleClassName?: string;
+  primaryClassName?: string;
 }) {
   if (!plugins.length) {
     return (
@@ -19,7 +25,7 @@ export default function InstalledPluginsList({
   }
 
   return (
-    <div className="flex flex-col divide-y divide-line border border-line rounded-xl overflow-hidden">
+    <div className={frameClassName}>
       {plugins.map((plugin) => {
         const {
           contributionCount,
@@ -95,8 +101,8 @@ export default function InstalledPluginsList({
               type="button"
               className={`inline-flex items-center gap-2 h-8 px-3 rounded-lg border text-[12px] cursor-pointer ${
                 plugin.enabled
-                  ? "border-line bg-transparent text-text-2 hover:bg-panel hover:text-text disabled:opacity-40"
-                  : "border-0 bg-accent text-on-accent font-semibold hover:opacity-90 disabled:border disabled:border-line disabled:bg-panel-2 disabled:text-text-3"
+                  ? idleClassName
+                  : primaryClassName
               }`}
               disabled={pendingId === plugin.id}
               onClick={() => onToggle(plugin)}

@@ -1,4 +1,4 @@
-// D1 — Live workspace files store.
+// Live workspace files store.
 //
 // Holds the locally-known state of the file tree: which directories are
 // expanded, the last-known entries for each expanded path, the currently

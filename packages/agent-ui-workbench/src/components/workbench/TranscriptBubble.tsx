@@ -422,9 +422,8 @@ export function TranscriptBubbleInner({
 }
 
 // Actions live in a row *under* the message and stay hidden until the message
-// is hovered or a control inside it takes focus (keyboard access). This is the
-// Claude/Codex placement — Adrian asked for the side-mounted buttons to move
-// here — and it keeps the transcript quiet at rest.
+// is hovered or a control inside it takes focus (keyboard access), which keeps
+// the transcript quiet at rest.
 const MESSAGE_ACTION_ROW =
   "flex items-center gap-0.5 mt-1 opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100";
 const MESSAGE_ACTION_BUTTON =

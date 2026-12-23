@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.1
+## 0.2.0 (unpublished)
 
+- **Breaking:** requires `rightkit-mcp` 0.11; its `ToolDescriptor`, `ToolResult`, `ClientOptions` and `ServerHost` are in the public API.
 - Additive. The host flag of an MCP server is read here, so a server program no longer parses it.
 - Additive. `run_program` is the whole server program: the app passes its names and suite. With the new `broker` feature, `--broker` serves through a workload machine's broker.
 

@@ -7,11 +7,9 @@
 - Added: `test/installed-harness.test.mjs`, run by the package test script, covering a process id that now names another process.
 
 - Added `@rightkit/qa/scenario`: `runScenarios({ repo, parse, app, engineEnv, rootPrefix, argv? })` runs scenario files against an installed app through its owner door and a step plugin; also `check`, `interpolate`, `Session`, `StepsHost`, `Ui`, `UserActive`.
-- Fixed: the package's test script runs the browser-journey cases again; a second script key of the same name had replaced them with the iOS cases only.
 - `rightkit-qa-mac-associations`: a macOS file association matrix driven by `--config`.
 - Added: `runBrowserJourneys({ journeys, filter, startServer, launchBrowser, pageUrl, viewport?, outDir, coverage, label, log? })` returns `{ ok, results, chromeReceipt, devLeftover, outDir }`. It is the run loop of an app's journeys script, moved here unchanged in behaviour: one page per journey, console errors and uncaught exceptions fail a journey, failure state capture, page, session, browser and server teardown each reported, leftover processes fail the run, `results.json` written in every case including setup failure, and an unknown filter throws before anything starts. The caller passes the server and browser starters and sets the exit code from `ok`; this module does not import `@rightkit/qa-chrome`.
 - Added: `viteDevServerOptions({ root, env?, portFloor?, readinessPaths, totalTimeoutMs, ...extra })`, the `startDevServer` options for a Vite bin on loopback with a strict port.
-- Added: `test/browser-journeys.test.mjs`, run by `pnpm test`. The browser and server are fakes; the per-journey page path needs a live Chrome and is not covered.
 ## 0.7.1
 
 - Added `@rightkit/qa/ui-checks`: source-level UI checks an app runs with its own paths and data: `checkA11yContract`, `checkMarkupContract`, `checkTargetSize`, `checkMotion`, `checkContrast` and `checkOrphanModules`. Each prints its findings and returns the exit code.

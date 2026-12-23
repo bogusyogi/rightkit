@@ -223,7 +223,7 @@ pub fn prepare_layout(
     let in_order = order
         .iter()
         .enumerate()
-        .all(|(index, page)| usize::try_from(*page).map_or(false, |page| page == index + 1));
+        .all(|(index, page)| usize::try_from(*page).is_ok_and(|page| page == index + 1));
     if !in_order {
         current = reorder_pages(&current, &order)?;
     }

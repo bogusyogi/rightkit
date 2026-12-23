@@ -81,7 +81,7 @@ export function modelChoiceBody(
   const baseline = roleSelectionsFromSettings(settings);
   const overrides: Record<string, string> = {};
   for (const agent of settings.agents) {
-    if (!draft.roleSelections || !(agent.id in draft.roleSelections)) continue;
+    if (!draft.roleSelections || !Object.hasOwn(draft.roleSelections, agent.id)) continue;
     const selection = draft.roleSelections[agent.id];
     if (selection === null) {
       overrides[agent.id] = "";

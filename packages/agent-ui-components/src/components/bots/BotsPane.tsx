@@ -1,11 +1,4 @@
 import { Select } from "@rightkit/react-shell/react";
-import {
-  deleteBot,
-  exportBot,
-  importBot,
-  runBot,
-  updateBot,
-} from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 import { blankBot, splitTrigger, useBotsPane, type BotsPaneLabels, type TriggerKind } from "./useBotsPane.js";
 
@@ -18,6 +11,18 @@ const LABELS: BotsPaneLabels = {
   create: "Create bot",
   saved: "Bot profile & trigger schedules saved",
   created: "Bot created with isolated runs",
+  run: "Run",
+  pause: "Pause",
+  enable: "Enable",
+  export: "Export",
+  remove: "Delete bot",
+  import: "Import",
+  submitted: (scheduleId) => `Submitted ${scheduleId}`,
+  enabled: "Bot enabled",
+  paused: "Bot paused",
+  exported: "Authority-free package copied",
+  removed: "Bot & its trigger schedules deleted",
+  imported: "Imported paused for review",
 };
 
 export function BotsPane({
@@ -46,11 +51,13 @@ export function BotsPane({
     triggerValue,
     setTriggerValue,
     refresh,
-    perform,
     saveDraft,
     addTrigger,
-    setProfile,
-    setNotice,
+    runNow,
+    toggleEnabled,
+    copyExport,
+    remove,
+    importPaused,
   } = useBotsPane({ config, workspaceRoot, labels: LABELS });
 
   return (
@@ -166,12 +173,7 @@ export function BotsPane({
                 <button
                   type="button"
                   disabled={!profile.enabled || Boolean(busy)}
-                  onClick={() =>
-                    void perform("Run", async () => {
-                      const result = await runBot(config, profile.id, workspaceRoot);
-                      setNotice(`Submitted ${result.scheduleId}`);
-                    })
-                  }
+                  onClick={() => runNow(profile)}
                   className="rounded bg-accent px-3 py-1.5 text-[11px] font-semibold text-bg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-40"
                 >
                   Run now
@@ -179,17 +181,7 @@ export function BotsPane({
                 <button
                   type="button"
                   disabled={Boolean(busy)}
-                  onClick={() =>
-                    void perform(profile.enabled ? "Pause" : "Enable", async () => {
-                      const next = await updateBot(
-                        config,
-                        { ...profile, enabled: !profile.enabled },
-                        workspaceRoot,
-                      );
-                      setProfile(next);
-                      setNotice(next.enabled ? "Bot enabled" : "Bot paused");
-                    })
-                  }
+                  onClick={() => toggleEnabled(profile)}
                   className="rounded border border-line px-3 py-1.5 text-[11px] text-text-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40"
                 >
                   {profile.enabled ? "Pause" : "Enable"}
@@ -197,13 +189,7 @@ export function BotsPane({
                 <button
                   type="button"
                   disabled={Boolean(busy)}
-                  onClick={() =>
-                    void perform("Export", async () => {
-                      const value = await exportBot(config, profile.id);
-                      await navigator.clipboard.writeText(JSON.stringify(value, null, 2));
-                      setNotice("Authority-free package copied");
-                    })
-                  }
+                  onClick={() => copyExport(profile)}
                   className="rounded border border-line px-3 py-1.5 text-[11px] text-text-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40"
                 >
                   Copy export
@@ -223,15 +209,7 @@ export function BotsPane({
                 <button
                   type="button"
                   disabled={Boolean(busy)}
-                  onClick={() =>
-                    void perform("Delete bot", async () => {
-                      await deleteBot(config, profile.id, workspaceRoot);
-                      setProfile(null);
-                      setSelectedId(null);
-                      await refresh();
-                      setNotice("Bot & its trigger schedules deleted");
-                    })
-                  }
+                  onClick={() => remove(profile)}
                   className="rounded border border-danger/50 px-3 py-1.5 text-[11px] text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40"
                 >
                   Delete bot
@@ -403,15 +381,7 @@ export function BotsPane({
             <button
               type="button"
               disabled={!importText.trim() || Boolean(busy)}
-              onClick={() =>
-                void perform("Import", async () => {
-                  const imported = await importBot(config, importText);
-                  setImportText("");
-                  await refresh();
-                  setSelectedId(imported.id);
-                  setNotice("Imported paused for review");
-                })
-              }
+              onClick={importPaused}
               className="mt-2 rounded border border-line px-3 py-1.5 text-[11px] text-text-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40"
             >
               Import paused

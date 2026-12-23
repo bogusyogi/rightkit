@@ -1,3 +1,4 @@
+import { hostAppSlug } from "../../appSlug.js";
 import type {
   CoreSandboxSettings,
   CoreSandboxTier,
@@ -44,7 +45,7 @@ export async function searchWorkspaceMentions(
 
 export async function getHealth(config: DaemonConfig): Promise<HealthResponse> {
   const health = await requestDaemonApi<HealthResponse>(config, "getHealth");
-  if (health.service !== "coderight-daemon") {
+  if (health.service !== `${hostAppSlug()}-daemon`) {
     throw new Error(`unexpected daemon service: ${health.service}`);
   }
   if (!isCompatibleDaemon(health)) {

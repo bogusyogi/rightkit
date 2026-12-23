@@ -332,7 +332,7 @@ impl<H: ResidentHost> ResidentAttach<H> {
         Begin::Resident
     }
 
-    fn from_probe(&self, found: Probe) -> Begin {
+    fn begin_with(&self, found: Probe) -> Begin {
         match found {
             Probe::Ready(client) => self.enter(Some(*client)),
             Probe::Starting => self.enter(None),
@@ -351,7 +351,7 @@ impl<H: ResidentHost> ResidentAttach<H> {
 
     /// Look for an engine once.
     pub fn begin(&self) -> Begin {
-        self.from_probe(self.probe())
+        self.begin_with(self.probe())
     }
 
     /// Look for the engine that holds the instance claim while it publishes its endpoint.
@@ -362,7 +362,7 @@ impl<H: ResidentHost> ResidentAttach<H> {
             Duration::from_millis(100),
             || match self.probe() {
                 Probe::Absent => None,
-                other => Some(self.from_probe(other)),
+                other => Some(self.begin_with(other)),
             },
         );
         found.unwrap_or_else(|| {

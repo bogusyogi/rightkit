@@ -1,10 +1,4 @@
-// I1 — Run-scoped changes daemon client.
-//
-// Talks to the `/run-changes/*` daemon surface that `api_run_changes.rs`
-// exposes. The integration lead wires those routes into
-// `api_router.rs`; the frontend client mirrors the schema fragment in
-// `engine/bins/coderight/src/api_contract/run_changes_components.rs`
-// and is validated by the protocol-mirror check on test-shake-out.
+// Run-scoped changes daemon client: talks to the daemon's `/run-changes/*` routes.
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
 
 export type ChangeClassification =

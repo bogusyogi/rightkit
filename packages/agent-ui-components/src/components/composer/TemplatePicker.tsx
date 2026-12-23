@@ -22,7 +22,7 @@ export interface TemplatePickerProps {
 
 const buttonClass = "rounded border border-line px-2 py-1 text-xs text-text-2 hover:bg-panel-2";
 
-/** Port of Hermes IDE's grouped template browser, adapted to the host app token classes. */
+/** Grouped template browser. */
 export function TemplatePicker({
   builtInTemplates,
   userTemplates,

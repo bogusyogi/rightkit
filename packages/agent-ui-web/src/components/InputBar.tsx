@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { daemonHeaders, useDaemon } from '../contexts/DaemonContext.js'
+import { daemonFetch, daemonHeaders, useDaemon } from '../contexts/DaemonContext.js'
 import { useSession, type Attachment } from '../contexts/SessionContext.js'
 import { hostAppName } from "../appName.js";
 
@@ -64,7 +64,7 @@ export function InputBar({ onClear }: InputBarProps) {
 
   useEffect(() => {
     let cancelled = false
-    fetch(`${base}/commands`, { headers: daemonHeaders(token) })
+    daemonFetch(`${base}/commands`, { headers: daemonHeaders(token) })
       .then(res => (res.ok ? res.json() : []))
       .then((rows: CommandInfo[]) => {
         if (!cancelled) setCommands(rows)
@@ -97,7 +97,7 @@ export function InputBar({ onClear }: InputBarProps) {
   }
 
   async function executeSlashCommand(text: string) {
-    const res = await fetch(`${base}/commands/execute`, {
+    const res = await daemonFetch(`${base}/commands/execute`, {
       method: 'POST',
       headers: daemonHeaders(token),
       body: JSON.stringify({ input: text, sessionId: session }),
@@ -107,7 +107,7 @@ export function InputBar({ onClear }: InputBarProps) {
     const kind = commandActionKind(result.action)
     if (kind === 'clear_chat') onClear()
     if (kind === 'compact_context') {
-      await fetch(`${base}/sessions/${session}/compact`, {
+      await daemonFetch(`${base}/sessions/${session}/compact`, {
         method: 'POST',
         headers: daemonHeaders(token),
       })
@@ -116,7 +116,7 @@ export function InputBar({ onClear }: InputBarProps) {
       await send(result.action.submit_message)
     }
     if (kind === 'conduct_goal' && typeof result.action === 'object' && 'conduct_goal' in result.action) {
-      await fetch(`${base}/sessions/${session}/orchestrate`, {
+      await daemonFetch(`${base}/sessions/${session}/orchestrate`, {
         method: 'POST',
         headers: daemonHeaders(token),
         body: JSON.stringify({ goal: result.action.conduct_goal, dryRun: false }),

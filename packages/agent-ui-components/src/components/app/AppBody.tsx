@@ -26,6 +26,8 @@ import AttentionPanel from "../attention/AttentionPanel.js";
 import Icon, { type IconName } from "@rightkit/agent-ui-core/components/Icon";
 import PaneErrorBoundary from "@rightkit/agent-ui-core/components/PaneErrorBoundary";
 import Sidebar from "../Sidebar.js";
+import { captionAdapter, captionLabels, WindowHeader } from "../TitleBar.js";
+import { usePlatform } from "@rightkit/platform-ui/react";
 import {
   ConfirmDialog,
   ContextMenu,
@@ -37,7 +39,6 @@ import WorkbenchContent from "../WorkbenchContent.js";
 import DriverLifecycleStrip from "@rightkit/agent-ui-workbench/components/workbench/DriverLifecycleStrip";
 import ComposerIsland from "./ComposerIsland.js";
 import { WorkspaceToolRail } from "./WorkspaceToolRail.js";
-import TitleBarSlotPortal from "./TitleBarSlotPortal.js";
 import OnboardingPanel from "./OnboardingPanel.js";
 import WorkspaceTrustGate from "@rightkit/agent-ui-core/components/app/WorkspaceTrustGate";
 import AppShellHeader from "@rightkit/agent-ui-core/components/app/AppShellHeader";
@@ -116,6 +117,9 @@ interface AppBodyProps {
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   onOpenSettings: () => void;
+  onOpenPalette?: () => void;
+  /** Host notices, between the title bar and the workspace. */
+  banner?: ReactNode;
   onOpenPane: (pane: Parameters<typeof WorkbenchContent>[0]["pane"]) => void;
   onRetryEngine: () => void;
   onCancelSubAgent: (id: string) => void;
@@ -136,13 +140,13 @@ export default function AppBody({
   sidebarCollapsed,
   onToggleSidebar,
   onOpenSettings,
+  onOpenPalette,
+  banner,
   onOpenPane,
   onRetryEngine,
   onCancelSubAgent,
 }: AppBodyProps) {
-  // Agents is a stable title-bar destination, including before the first
-  // sub-agent starts. Gating it on railProps made "0 Agents" a dead button.
-  const hasAgentRail = true;
+  const platform = usePlatform();
   const closeSidePanel = useSidePanelStore((s) => s.setOpen);
   const rightPanelTab = useRightPanelStore((s) => s.tab);
   const setRightPanelTab = useRightPanelStore((s) => s.setTab);
@@ -514,8 +518,65 @@ export default function AppBody({
     window.addEventListener("pointerup", onUp, { once: true });
   };
 
+  const agentCount = railProps?.agents.length ?? 0;
   return (
-    <main className="relative flex min-h-0 flex-1 overflow-hidden">
+    <>
+    <AppShellHeader
+      headerTitle={headerProps.headerTitle}
+      headerSubtitle={headerProps.headerSubtitle}
+      status={status}
+      health={health}
+      selected={headerProps.selected}
+      messagesLength={headerProps.messagesLength}
+      isWorking={headerProps.isWorking}
+      onCompact={headerProps.onCompact}
+      onRetryEngine={onRetryEngine}
+      windowHeader={
+        <WindowHeader
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={onToggleSidebar}
+          onOpenPalette={onOpenPalette}
+        />
+      }
+      headerWidth={sidebarCollapsed ? "auto" : sidebarWidth}
+      flush={!sidebarCollapsed}
+      windowControls={platform === "macos" ? undefined : captionAdapter}
+      windowControlLabels={captionLabels}
+      headerActions={
+        <ConnectionSwitcher
+          config={workbenchProps.config}
+          activeSelection={composerProps.activeSelection}
+          disabled={!health}
+          onSelectionChange={composerProps.onSelectionChange}
+          onOpenConnectionSettings={onOpenSettings}
+        />
+      }
+      tools={
+        // Always present, so Agents can be opened before the first sub-agent starts.
+        <button
+          type="button"
+          aria-pressed={agentsOpen}
+          aria-label={agentCount === 0 ? "Agents: none" : `Agents: ${runningAgentCount} of ${agentCount} running`}
+          onClick={toggleAgents}
+          className={`cr-control-pill inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium cursor-pointer hover:bg-panel hover:text-text-2 ${
+            agentsOpen ? "border-accent/40 text-accent" : "border-line bg-transparent text-text-3"
+          }`}
+        >
+          <span className="tabular-nums text-text-2">{runningAgentCount || agentCount}</span>
+          <span className="max-[900px]:hidden">Agents</span>
+        </button>
+      }
+      tabActions={
+        workbenchProps.selected && workbenchProps.messages.length > 0 ? (
+          <KebabMenu
+            activeTab={showRightPanel ? effectiveRightPanelTab : null}
+            onSelect={handleKebabAction}
+          />
+        ) : null
+      }
+    />
+    {banner ? <div className="px-4 pt-2 text-[13px] text-text-2 empty:hidden">{banner}</div> : null}
+    <main className="rk-body relative flex min-h-0 flex-1 overflow-hidden">
       <div
         className={`relative min-h-0 shrink-0 overflow-hidden ${
           showRightPanel ? "flex max-[1100px]:hidden" : "flex"
@@ -572,43 +633,6 @@ export default function AppBody({
         data-layout-project={currentProjectId}
         data-maximized-pane={maximizedPane ?? undefined}
       >
-        <TitleBarSlotPortal>
-          <AppShellHeader
-            headerTitle={headerProps.headerTitle}
-            headerSubtitle={headerProps.headerSubtitle}
-            status={status}
-            health={health}
-            selected={headerProps.selected}
-            messagesLength={headerProps.messagesLength}
-            isWorking={headerProps.isWorking}
-            onCompact={headerProps.onCompact}
-            hasAgents={hasAgentRail}
-            agentCount={railProps?.agents.length ?? 0}
-            runningAgentCount={runningAgentCount}
-            agentsOpen={agentsOpen}
-            onToggleAgents={toggleAgents}
-            onRetryEngine={onRetryEngine}
-            tasks={workbenchProps.taskGraph ?? []}
-            headerActions={
-              <>
-                <ConnectionSwitcher
-                  config={workbenchProps.config}
-                  activeSelection={composerProps.activeSelection}
-                  disabled={!health}
-                  onSelectionChange={composerProps.onSelectionChange}
-                  onOpenConnectionSettings={onOpenSettings}
-                />
-                {workbenchProps.selected && workbenchProps.messages.length > 0 ? (
-                  <KebabMenu
-                    activeTab={showRightPanel ? effectiveRightPanelTab : null}
-                    onSelect={handleKebabAction}
-                  />
-                ) : null}
-              </>
-            }
-          />
-        </TitleBarSlotPortal>
-
         {trustGateProps ? <WorkspaceTrustGate {...trustGateProps} /> : null}
         <ExtensionSlot name="header" />
         {searchOpen ? (
@@ -656,9 +680,6 @@ export default function AppBody({
 
         {showNewChatState && !showOnboardingPanel ? <EmptyState /> : null}
 
-        {/* The checklist moved to the title-bar task indicator (Adrian,
-            2026-08-04). It lived here for one build; two places showing one
-            truth is how they drift, so this slot is intentionally empty. */}
         {showOnboardingPanel ? null : (
           <>
           {sessionRateLimit ? (
@@ -967,6 +988,7 @@ export default function AppBody({
       />
       ) : null}
     </main>
+    </>
   );
 }
 

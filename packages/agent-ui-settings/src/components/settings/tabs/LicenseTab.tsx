@@ -9,7 +9,7 @@ import LinkComputerPanel from "./LinkComputerPanel.js";
 /**
  * The licence section (status, activate, deactivate, verify) is `@rightkit/settings-ui`'s
  * `licenseSection` over the licence client (`state/license`); `SettingsModal` renders it above this
- * tab. What stays here is the host app own: the Apple link and sync panels, the update controls with
+ * tab. What stays in this tab: the Apple link and sync panels, the update controls with
  * the install-consent card, and the unlocked-feature list. A change the section makes reaches the
  * app through the owner's change event (`useLicenseState` restarts the daemon for it).
  */

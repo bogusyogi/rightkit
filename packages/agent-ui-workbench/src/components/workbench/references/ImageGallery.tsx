@@ -9,12 +9,20 @@ import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/referenc
 // thumbnails; opens the `ImageZoomViewer` on click. Useful for transcripts
 // where multiple image references appear together.
 
+const defaultClassNames = {
+  tile: "h-full w-full overflow-hidden rounded-lg border border-line bg-bg focus:outline focus:outline-2 focus:outline-accent",
+  fallback: "flex h-full w-full items-center justify-center bg-panel-2 text-text-3",
+  more: "grid h-16 w-16 place-items-center rounded-lg border border-line bg-panel text-[12px] text-text-3",
+};
+
 export interface ImageGalleryProps {
   references: ReferenceObject[];
   onRemove?: (id: string) => void;
+  classNames?: Partial<typeof defaultClassNames>;
 }
 
-function ImageGalleryImpl({ references, onRemove }: ImageGalleryProps) {
+function ImageGalleryImpl({ references, onRemove, classNames }: ImageGalleryProps) {
+  const look = { ...defaultClassNames, ...classNames };
   const { images, visible, overflow, zoomImage, openZoom, closeZoom } = useImageGallery(references);
   if (images.length === 0) return null;
 
@@ -27,7 +35,7 @@ function ImageGalleryImpl({ references, onRemove }: ImageGalleryProps) {
             type="button"
             onClick={() => openZoom(index)}
             aria-label={`Open ${ref.filename ?? ref.destination}`}
-            className="h-full w-full overflow-hidden rounded-lg border border-line bg-bg focus:outline focus:outline-2 focus:outline-accent"
+            className={look.tile}
           >
             {ref.previewUrl ? (
               <img
@@ -37,7 +45,7 @@ function ImageGalleryImpl({ references, onRemove }: ImageGalleryProps) {
                 loading="lazy"
               />
             ) : (
-              <span className="flex h-full w-full items-center justify-center bg-panel-2 text-text-3">
+              <span className={look.fallback}>
                 <Icon name="image" size={18} />
               </span>
             )}
@@ -62,7 +70,7 @@ function ImageGalleryImpl({ references, onRemove }: ImageGalleryProps) {
           role="status"
           aria-label={`${overflow} more image references`}
           title={`${overflow} more image references`}
-          className="grid h-16 w-16 place-items-center rounded-lg border border-line bg-panel text-[12px] text-text-3"
+          className={look.more}
         >
           +{overflow}
         </span>

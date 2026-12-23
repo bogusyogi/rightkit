@@ -1,10 +1,10 @@
 import { diagnosticsCardStatusClass } from "../shared.js";
 import type { RemoteStatusCardProps } from "./types.js";
 
-export function RemoteStatusCard({ title, value, status, detail }: RemoteStatusCardProps) {
+export function RemoteStatusCard({ title, value, status, detail, className = "rounded-lg", statusClass = diagnosticsCardStatusClass }: RemoteStatusCardProps & { className?: string; statusClass?: typeof diagnosticsCardStatusClass }) {
   return (
     <div
-      className={`flex flex-col gap-1 rounded-lg border px-3 py-2 ${diagnosticsCardStatusClass(status)}`}
+      className={`flex flex-col gap-1 ${className} border px-3 py-2 ${statusClass(status)}`}
     >
       <span className="text-[11px] uppercase text-text-3">{title}</span>
       <strong className="text-[14px] font-semibold text-text">{value}</strong>

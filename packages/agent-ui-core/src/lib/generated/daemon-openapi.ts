@@ -107,6 +107,11 @@ export type DaemonApiOperationId =
   | "postSessionsByIdSteer"
   | "postSessionsByIdGoal"
   | "deleteSessionsByIdGoal"
+  | "postAttachmentUploads"
+  | "getAttachmentUploadsById"
+  | "putAttachmentUploadsById"
+  | "deleteAttachmentUploadsById"
+  | "postAttachmentUploadsByIdCommit"
   | "postSessionsByIdGoalPause"
   | "postSessionsByIdGoalResume"
   | "postSessionsByIdGoalEdit"
@@ -317,6 +322,8 @@ export type DaemonApiOperationId =
   | "postSessionsByIdDriverCapabilitiesCall"
   | "postSessionsByIdDriverStart"
   | "postSessionsByIdDriverPrompt"
+  | "postSessionsByIdDriverModel"
+  | "postSessionsByIdDriverQuery"
   | "postSessionsByIdDriverInterrupt"
   | "postSessionsByIdDriverResume"
   | "postSessionsByIdDriverStop"
@@ -373,6 +380,10 @@ export type DaemonApiOperationId =
   | "postWorkspaceTreeExpand"
   | "getWorkspaceFile"
   | "putWorkspaceFile"
+  | "postWorkspaceEntries"
+  | "postWorkspaceEntriesRename"
+  | "postWorkspaceTrash"
+  | "postWorkspaceTrashRestore"
   | "postWorkspaceSearch"
   | "getWorkspaceArtifacts"
   | "getWorkspaceRecent"
@@ -549,9 +560,9 @@ export type DaemonApiOperationId =
   | "getOpenapiJson";
 
 export const DAEMON_OPENAPI_GENERATED_AT = "source:rightkit-agent-server/src/api_contract.rs" as const;
-export const DAEMON_OPENAPI_OPERATION_COUNT = 513 as const;
-export const DAEMON_OPENAPI_REQUEST_SCHEMA_COUNT = 111 as const;
-export const DAEMON_OPENAPI_RESPONSE_SCHEMA_COUNT = 233 as const;
+export const DAEMON_OPENAPI_OPERATION_COUNT = 528 as const;
+export const DAEMON_OPENAPI_REQUEST_SCHEMA_COUNT = 113 as const;
+export const DAEMON_OPENAPI_RESPONSE_SCHEMA_COUNT = 238 as const;
 
 export const DAEMON_OPENAPI_OPERATIONS = [
   {
@@ -1246,6 +1257,51 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "operationId": "deleteSessionsByIdGoal",
     "requestSchema": null,
     "responseSchema": "ClearGoalResponse"
+  },
+  {
+    "method": "POST",
+    "path": "/attachment-uploads",
+    "summary": "Start a resumable attachment upload",
+    "openapiPath": "/attachment-uploads",
+    "operationId": "postAttachmentUploads",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
+    "method": "GET",
+    "path": "/attachment-uploads/{id}",
+    "summary": "Read how much of an upload the daemon holds",
+    "openapiPath": "/attachment-uploads/{id}",
+    "operationId": "getAttachmentUploadsById",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
+    "method": "PUT",
+    "path": "/attachment-uploads/{id}",
+    "summary": "Append a chunk to an upload",
+    "openapiPath": "/attachment-uploads/{id}",
+    "operationId": "putAttachmentUploadsById",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
+    "method": "DELETE",
+    "path": "/attachment-uploads/{id}",
+    "summary": "Abort an upload",
+    "openapiPath": "/attachment-uploads/{id}",
+    "operationId": "deleteAttachmentUploadsById",
+    "requestSchema": null,
+    "responseSchema": null
+  },
+  {
+    "method": "POST",
+    "path": "/attachment-uploads/{id}/commit",
+    "summary": "Check an upload against its digest",
+    "openapiPath": "/attachment-uploads/{id}/commit",
+    "operationId": "postAttachmentUploadsByIdCommit",
+    "requestSchema": null,
+    "responseSchema": null
   },
   {
     "method": "POST",
@@ -3103,6 +3159,24 @@ export const DAEMON_OPENAPI_OPERATIONS = [
   },
   {
     "method": "POST",
+    "path": "/sessions/{id}/driver/model",
+    "summary": "Change the model of a running Claude Code session (owner only)",
+    "openapiPath": "/sessions/{id}/driver/model",
+    "operationId": "postSessionsByIdDriverModel",
+    "requestSchema": "DriverModelRequest",
+    "responseSchema": "DriverModelResponse"
+  },
+  {
+    "method": "POST",
+    "path": "/sessions/{id}/driver/query",
+    "summary": "Read a running Claude Code session's context usage, cost, models, tool-server status or initialize answer (owner only)",
+    "openapiPath": "/sessions/{id}/driver/query",
+    "operationId": "postSessionsByIdDriverQuery",
+    "requestSchema": "DriverQueryRequest",
+    "responseSchema": "DriverQueryResponse"
+  },
+  {
+    "method": "POST",
     "path": "/sessions/{id}/driver/interrupt",
     "summary": "Interrupt the active driver turn",
     "openapiPath": "/sessions/{id}/driver/interrupt",
@@ -3604,6 +3678,42 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "operationId": "putWorkspaceFile",
     "requestSchema": "WorkspaceFileSaveRequest",
     "responseSchema": "WorkspaceFileResponse"
+  },
+  {
+    "method": "POST",
+    "path": "/workspace/entries",
+    "summary": "Create a workspace file or directory",
+    "openapiPath": "/workspace/entries",
+    "operationId": "postWorkspaceEntries",
+    "requestSchema": null,
+    "responseSchema": "WorkspaceEntry"
+  },
+  {
+    "method": "POST",
+    "path": "/workspace/entries/rename",
+    "summary": "Rename a workspace file or directory",
+    "openapiPath": "/workspace/entries/rename",
+    "operationId": "postWorkspaceEntriesRename",
+    "requestSchema": null,
+    "responseSchema": "WorkspaceEntry"
+  },
+  {
+    "method": "POST",
+    "path": "/workspace/trash",
+    "summary": "Move a workspace entry to the workspace trash",
+    "openapiPath": "/workspace/trash",
+    "operationId": "postWorkspaceTrash",
+    "requestSchema": null,
+    "responseSchema": "WorkspaceDeletedEntry"
+  },
+  {
+    "method": "POST",
+    "path": "/workspace/trash/restore",
+    "summary": "Restore entries from the workspace trash",
+    "openapiPath": "/workspace/trash/restore",
+    "operationId": "postWorkspaceTrashRestore",
+    "requestSchema": null,
+    "responseSchema": null
   },
   {
     "method": "POST",

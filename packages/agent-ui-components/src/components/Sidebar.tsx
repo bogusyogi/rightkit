@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { executionBackendSelection } from "./useSidebarSessions.js";
 import { ConfirmDialog, useTheme } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { IconName } from "@rightkit/agent-ui-core/components/Icon";
@@ -10,7 +11,7 @@ import type {
   SessionRow,
 } from "@rightkit/agent-ui-core/lib/types";
 import type { DriverKind } from "@rightkit/agent-ui-core/lib/types";
-import { hostOption } from "../appName.js";
+import { hostAppName, hostOption } from "../appName.js";
 import EditedFilesSection from "./EditedFilesSection.js";
 import { encodeSessionShareCode } from "@rightkit/agent-ui-core/lib/sessionShareCode";
 import type { SessionShareStatus } from "@rightkit/agent-ui-core/lib/sessionShareCode";
@@ -55,6 +56,7 @@ export default function Sidebar({
   searchPending,
   searchSnippets,
   onSearch,
+  brand,
   // connectionLabel is still accepted in the type (buildSidebarProps supplies
   // it) but is no longer destructured — the footer dropped the status dot;
   // connection status lives in the title bar.
@@ -82,12 +84,14 @@ export default function Sidebar({
   // Provided at the render site (AppBody), not by buildSidebarProps — optional
   // so the built prop bag stays valid without threading it through.
   onOpenSettings?: () => void;
+  /** Wordmark in the footer. Default: the host's name. */
+  brand?: React.ReactNode;
 }) {
   const showSessionOptions = hostOption("newSessionOptionsPanel");
-  const defaultBackend = executionBackendRegistry?.defaultBackend ?? "local";
-  const selectedBackend = newSessionControls.executionBackend || defaultBackend;
-  const matchingExecutionWorkspaces = executionWorkspaces.filter(
-    (workspace) => workspace.backendId === selectedBackend,
+  const { defaultBackend, selectedBackend, matchingExecutionWorkspaces } = executionBackendSelection(
+    executionBackendRegistry,
+    newSessionControls.executionBackend,
+    executionWorkspaces,
   );
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
   const { resolved: theme, setChoice } = useTheme();
@@ -115,24 +119,24 @@ export default function Sidebar({
   const [shareStatus, setShareStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   async function copySessionShareCode() {
-    const code = encodeSessionShareCode({
-      clusters: [],
-      edges: [],
-      nodes: sessions.map((row) => {
-        const attention = attentionStateForSession(row.id, row.status);
-        const status: SessionShareStatus = attention === "draft" ? "idle" : attention;
-        return {
-          id: row.id,
-          label: row.title || "Untitled session",
-          category: row.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) || "workspace",
-          model: row.model,
-          status,
-          timestamp: Date.parse(row.updatedAt) || null,
-        };
-      }),
-      stats: {},
-    });
     try {
+      const code = await encodeSessionShareCode({
+        clusters: [],
+        edges: [],
+        nodes: sessions.map((row) => {
+          const attention = attentionStateForSession(row.id, row.status);
+          const status: SessionShareStatus = attention === "draft" ? "idle" : attention;
+          return {
+            id: row.id,
+            label: row.title || "Untitled session",
+            category: row.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) || "workspace",
+            model: row.model,
+            status,
+            timestamp: Date.parse(row.updatedAt) || null,
+          };
+        }),
+        stats: {},
+      });
       await navigator.clipboard.writeText(code);
       setShareStatus("copied");
     } catch {
@@ -402,7 +406,7 @@ export default function Sidebar({
       <div className="flex-none border-t border-line px-2.5 py-2">
         <div className="flex items-center gap-1">
           <span className="font-display text-[14px] leading-none text-text">
-            Code<span className="text-accent">Right</span>
+            {brand ?? hostAppName()}
           </span>
           <span className="flex-1" />
           <button
@@ -555,8 +559,4 @@ function groupSessions(rows: SessionRow[]) {
   return [...map.entries()].map(([workspace, rows]) => ({ workspace, rows }));
 }
 
-function shortModel(model: string) {
-  return model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model;
-}
-
-export { groupSessions, shortModel };
+export { groupSessions };

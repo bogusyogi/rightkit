@@ -2,6 +2,7 @@ import { listen, type UnlistenFn } from "@rightkit/agent-ui-core/host/tauriHost"
 import { invoke as tauriInvoke } from "@rightkit/agent-ui-core/host/tauriHost";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
+import { hostAppSlug } from "../appSlug.js";
 import {
   getSessionEventHistory,
   getTranscript,
@@ -36,7 +37,6 @@ import {
   shouldFlushBeforeEvent,
   type StreamScope,
 } from "@rightkit/agent-ui-core/lib/daemon/streamReconcile";
-import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 import { createStreamDeltaBatcher, type StreamDeltaBatcher } from "@rightkit/agent-ui-core/lib/streamDeltaBatcher";
 import { parseRateLimitEvent } from "@rightkit/agent-ui-core/lib/accounts/accounts";
 import { useRateLimitStore } from "@rightkit/agent-ui-core/state/rateLimitStore";
@@ -567,7 +567,7 @@ export function useSessionEvents({
       });
       transportConnectionId = connectionId;
       const subscriptionId = `${connectionId}:${activeSessionId}:`;
-      statusUnlisten = await listen<NativeStreamStatus>("coderight-stream-status", (event) => {
+      statusUnlisten = await listen<NativeStreamStatus>(`${hostAppSlug()}-stream-status`, (event) => {
         const status = event.payload;
         if (cancelled || status.sessionId !== activeSessionId) return;
         const previous = nativeStreamState;
@@ -581,7 +581,7 @@ export function useSessionEvents({
           catchUpOnce();
         }
       });
-      transportUnlisten = await listen<TransportDelivery>("coderight-stream-event", (event) => {
+      transportUnlisten = await listen<TransportDelivery>(`${hostAppSlug()}-stream-event`, (event) => {
         const delivery = event.payload;
         if (
           cancelled ||

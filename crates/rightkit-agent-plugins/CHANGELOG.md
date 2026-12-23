@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.5
+## 0.2.0 (unpublished)
 
+- **Breaking:** requires `rightkit-agent-config` 0.2. The names a host sets are read from that copy; a host that sets them on 0.1 gets the defaults.
 - Requires `rightkit-agent-config` 0.2.0.
 
 ## 0.1.4

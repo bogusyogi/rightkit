@@ -1,6 +1,0 @@
-{
-  "name": "pulse",
-  "version": "0.1.0",
-  "description": "Message AI chats on paired machines through Pulse chat; use when the user mentions another machine, the Dell/Mac, a chat elsewhere, or asks to tell/ask a session on another computer.",
-  "skills": "./skills/"
-}

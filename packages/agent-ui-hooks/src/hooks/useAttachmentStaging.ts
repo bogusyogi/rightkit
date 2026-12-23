@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type React from "react";
 import type { Attachment } from "@rightkit/agent-ui-core/lib/daemon";
 
-export const HERMES_PATHS_MIME = "application/x-hermes-paths";
+export const WORKSPACE_PATHS_MIME = "application/x-rightkit-paths";
 export const MAX_STAGED_ATTACHMENTS = 8;
 export const MAX_STAGED_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
@@ -181,7 +181,7 @@ export function extractDroppedFiles(transfer: DataTransfer): DroppedFile[] {
   const seenFiles = new Set<File>();
   let internal: unknown;
   try {
-    internal = JSON.parse(transfer.getData(HERMES_PATHS_MIME) || "null");
+    internal = JSON.parse(transfer.getData(WORKSPACE_PATHS_MIME) || "null");
   } catch {
     internal = null;
   }
@@ -346,7 +346,7 @@ export function useAttachmentStaging({
   }, []);
 
   const handleDragEnter = useCallback((event: React.DragEvent<HTMLElement>) => {
-    if (!event.dataTransfer.types.includes(HERMES_PATHS_MIME) && !event.dataTransfer.types.includes("Files")) return;
+    if (!event.dataTransfer.types.includes(WORKSPACE_PATHS_MIME) && !event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     dragDepthRef.current += 1;
     setDragActive(true);
@@ -357,7 +357,7 @@ export function useAttachmentStaging({
     if (!dragDepthRef.current) setDragActive(false);
   }, []);
   const handleDragOver = useCallback((event: React.DragEvent<HTMLElement>) => {
-    if (!event.dataTransfer.types.includes(HERMES_PATHS_MIME) && !event.dataTransfer.types.includes("Files")) return;
+    if (!event.dataTransfer.types.includes(WORKSPACE_PATHS_MIME) && !event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
   }, []);
@@ -368,13 +368,13 @@ export function useAttachmentStaging({
     if (candidates.length) void attachDroppedItems(candidates);
   }, [attachDroppedItems, resetDragState]);
   const handleInputDragOver = useCallback((event: React.DragEvent<HTMLElement>) => {
-    if (!event.dataTransfer.types.includes(HERMES_PATHS_MIME) && !event.dataTransfer.types.includes("Files")) return;
+    if (!event.dataTransfer.types.includes(WORKSPACE_PATHS_MIME) && !event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer.dropEffect = "copy";
   }, []);
   const handleInputDrop = useCallback((event: React.DragEvent<HTMLElement>) => {
-    if (!event.dataTransfer.types.includes(HERMES_PATHS_MIME) && !event.dataTransfer.types.includes("Files")) return;
+    if (!event.dataTransfer.types.includes(WORKSPACE_PATHS_MIME) && !event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     event.stopPropagation();
     resetDragState();

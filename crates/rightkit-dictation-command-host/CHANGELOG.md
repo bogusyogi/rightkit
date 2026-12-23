@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.3.9
+## 0.4.0 (unpublished)
 
+- **Breaking:** requires `rightkit-dictation-core` 0.4; its `RecordingContext` and `LastPasteCase` are in the public API.
 - Dependency requirements raised to the versions published with this release.
 
 ## 0.3.8

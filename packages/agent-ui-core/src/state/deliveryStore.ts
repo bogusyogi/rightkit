@@ -1,9 +1,7 @@
-// D4 — Delivery store: typed branch / worktree / stage / commit / push / PR /
+// Delivery store: typed branch / worktree / stage / commit / push / PR /
 // checks / failing-logs state with visible commands and errors.
 //
-// This store is owned by Agent 3 (desktop capabilities, Wave 5) and reuses
-// the existing worktree / git / notification seams. It does NOT touch
-// the generated client, or `AppBody`.
+// Reuses the existing worktree / git / notification seams.
 
 import { create } from "zustand";
 

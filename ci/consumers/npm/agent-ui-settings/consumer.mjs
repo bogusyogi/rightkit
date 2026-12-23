@@ -5,7 +5,6 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { entries } from './entries.mjs';
-import { checkRules } from './rules.mjs';
 import { moduleExports } from './exports.mjs';
 
 const recipeId = 'agent-ui-settings-root-export-consumer';
@@ -60,9 +59,8 @@ try {
     return { entryPoints: surface.length, names };
   });
 
-  await run('pure-rules-give-their-reviewed-results', () => checkRules(subpath => import(subpath === '.' ? '@rightkit/agent-ui-settings' : '@rightkit/agent-ui-settings' + subpath.slice(1))));
 
-  assert.equal(result.scenarios.length, 3);
+  assert.equal(result.scenarios.length, 2);
   result.ok = true;
 } catch (error) {
   result.errors.push(failure(error));

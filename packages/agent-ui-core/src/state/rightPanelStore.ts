@@ -1,5 +1,7 @@
 import { create } from "zustand";
 
+import type { RightPanelTab } from "./layoutStore.js";
+
 // Right-panel tab union. The store mirrors `useSidePanelStore` semantics so
 // the existing toggle (cmd+.) keeps working, and adds an explicit
 // "files" + "artifacts" tab set behind the same open/toggle. The Files
@@ -10,17 +12,7 @@ import { create } from "zustand";
 
 const STORAGE_KEY = "cr.rightPanel.tab.v1";
 
-export type RightPanelTab =
-  | "background-tasks"
-  | "files"
-  | "artifacts"
-  | "review"
-  | "execution"
-  | "bots"
-  | "browser"
-  | "delivery"
-  | "environments"
-  | "attention";
+export type { RightPanelTab };
 
 type PersistedState = { tab: RightPanelTab };
 

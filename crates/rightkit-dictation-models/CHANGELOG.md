@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.8
+## 0.4.0 (unpublished)
 
 - `local_model_status::{AsrRelease, AsrInstallSpec, current_release, install_spec}`: the backend-to-release mapping of an install. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
 

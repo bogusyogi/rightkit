@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-web",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Browser client for a coding-agent daemon: transcript, input bar, diff, model and usage panels.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -11,6 +11,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./App": {
+      "types": "./dist/App.d.ts",
+      "import": "./dist/App.js"
+    },
+    "./appName": {
+      "types": "./dist/appName.d.ts",
+      "import": "./dist/appName.js"
+    },
+    "./App.css": "./dist/App.css",
+    "./Markdown.css": "./dist/Markdown.css",
     "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json"
   },

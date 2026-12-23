@@ -31,15 +31,11 @@ export interface DriverVersion {
   schemaHash: string | null;
 }
 
-export interface DriverCapability {
-  id: string;
-  requiresApproval: boolean;
-}
-
 export interface DriverCapabilities {
-  transport: "coderight-mcp";
+  /** `<host slug>-mcp`. */
+  transport: `${string}-mcp`;
   requiresLease: true;
-  tools: DriverCapability[];
+  tools: { id: string; requiresApproval: boolean }[];
 }
 
 export interface DriverDiscovery {

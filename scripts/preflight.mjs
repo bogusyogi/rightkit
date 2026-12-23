@@ -36,6 +36,8 @@
 //                         ci/class-a-coverage.json naming its Class A coverage, its residual and, for an expensive one, the probe first
 //   consumer-copies  G38  every byte copy rightkit-sync.mjs syncConsumerCopies keeps under packages/build-control-policy/src equals its
 //                         source in packages/release (three were about 1,000 lines stale, rightkit#2122)
+//   breaking-version G39  scripts/ci/breaking-version.mjs: a changelog section newer than the published version that says Breaking needs a
+//                         version a caret requirement on the published one does not take (0.y.z: a new y; x.y.z: a new x)
 //   tmpdir-realpath  G26  a test that passes its temp directory to realpath and also compares the unresolved directory: macOS answers
 //                         /private/var/... for /var/... (outdated-command.test.mjs before #1187)
 //
@@ -79,6 +81,7 @@ import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
+import { breakingVersionProblems } from "./ci/breaking-version.mjs";
 import { parseYaml } from "./ci/workflow-yaml.mjs";
 import { PUBLISH_ROUTE_CHECKS } from "./ci/publish-preflight.mjs";
 import { syncConsumerCopies } from "../packages/release/rightkit-sync.mjs";
@@ -832,6 +835,19 @@ function classACoverage({ root, files }) {
   return classACoverageProblems({ scansText: readText(root, "packages/release/deterministic-scans.mjs") ?? "", coverage: readJson(root, "ci/class-a-coverage.json") ?? {}, ruleIds: RULES.map((rule) => rule.id) });
 }
 
+// G39: a changelog that says Breaking under a number that says compatible (scripts/ci/breaking-version.mjs). The registry record is the
+// last published version; the tree's version and changelog are this commit's.
+function breakingVersion({ root }) {
+  const feed = readJson(root, "packages/release/rightkit-versions.json");
+  if (!feed) return [];
+  const unit = (name, version, dir) => ({ name, version, file: `${dir}/CHANGELOG.md`, changelog: readText(root, `${dir}/CHANGELOG.md`) });
+  const units = [
+    ...[...workspaceCrates(root)].map(([name, crate]) => unit(name, crate.version, crate.dir)),
+    ...[...workspacePackages(root)].map(([name, pkg]) => unit(name, pkg.manifest.version, pkg.dir)),
+  ];
+  return breakingVersionProblems({ units, published: { ...feed.registry?.cargo, ...feed.registry?.npm } });
+}
+
 const appRule = (id) => APP_RULES.find((rule) => rule.id === id) ?? (() => { throw new Error(`packages/release/app-check.mjs has no rule ${id}`); })();
 const APP_RULES_FIRST = ["eol-policy", "file-url", "retired-alias"];
 
@@ -941,6 +957,7 @@ export const RULES = Object.freeze([
   { id: "class-a-coverage", gap: "G36", run: classACoverage },
   { id: "publish-route-contract", gap: "G37", run: (o) => publishRouteContract(o) },
   { id: "consumer-copies", gap: "G38", run: (o) => consumerCopies(o) },
+  { id: "breaking-version", gap: "G39", run: breakingVersion },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),
@@ -992,13 +1009,18 @@ export function ofAnotherUnit(failure, folders) {
 // out by silence. Push, CI and publish name nothing and run every rule over every file.
 export const RULE_UNITS = Object.freeze({ "consumer-recipe": ["crates"], "npm-recipe": ["packages"], "npm-surface": ["packages"] });
 export const FILE_SCANNERS = Object.freeze(new Set(["retired-alias", "file-url", "suite-updater-key", "engine-record-store", "suite-key-literal", "qa-platform", "scenario-skip", "ffmpeg-release-escape", "doc-comment-bare-cr"]));
+// A rule here judges every unit from the repository's records, so it cannot be narrowed to folders. A build that names its workspaces runs
+// it only when the commit changed a file in a named folder or under one of the rule's own inputs; otherwise nothing it reads for this build
+// moved. Without a list of changed files it runs. Push, CI and publish name nothing and always run it.
+export const RULE_INPUTS = Object.freeze({ "version-pins": ["ci", "packages/release"], "consumer-recipe": ["ci", "packages/release"] });
 const within = (folder, root) => folder === root || folder.startsWith(`${root}/`);
 const unitOf = (file) => /^(?:crates|packages)\/[^/]+(?=\/)/.exec(file)?.[0] ?? null;
 
 /** The rules a build that named `folders` runs, and the ids it skips. No folders: every rule, as given. */
-export function rulesFor(rules, folders) {
+export function rulesFor(rules, folders, changed = null) {
   if (!folders) return { rules, skipped: [], narrowed: [] };
-  const skipped = rules.filter((rule) => RULE_UNITS[rule.id] && !folders.some((folder) => RULE_UNITS[rule.id].some((root) => within(folder, root)))).map((rule) => rule.id);
+  const untouched = (rule) => changed !== null && RULE_INPUTS[rule.id] && !changed.some((file) => [...folders, ...RULE_INPUTS[rule.id]].some((root) => within(file, root)));
+  const skipped = rules.filter((rule) => untouched(rule) || (RULE_UNITS[rule.id] && !folders.some((folder) => RULE_UNITS[rule.id].some((root) => within(folder, root))))).map((rule) => rule.id);
   const mine = (file) => { const unit = unitOf(file); return unit === null || folders.some((folder) => within(unit, folder) || within(folder, unit)); };
   const narrowed = rules.filter((rule) => FILE_SCANNERS.has(rule.id)).map((rule) => rule.id);
   return {
@@ -1011,12 +1033,12 @@ export function rulesFor(rules, folders) {
 export function main(argv, io = {}) {
   // RightKit checks itself with every rule: the compile/release tiers (app-check.mjs TIERS) exist for the apps, not for the owner.
   const args = argv.includes("--rule-tier") ? argv : [...argv, "--rule-tier", "release"];
-  const { folders = null, ...rest } = io;
+  const { folders = null, changed = null, ...rest } = io;
   const options = { defaultRepo: REPO, rules: RULES, label: "preflight", central: REPO, ...rest };
   // A build that names its workspaces is stopped only by what is about them or about no unit at all (OD-31). Publish and push name none.
   let elsewhere = 0;
   if (folders) {
-    const selected = rulesFor(options.rules, folders);
+    const selected = rulesFor(options.rules, folders, changed);
     console.log(`preflight: named build: ${selected.skipped.length} rule(s) not run (${selected.skipped.join(", ") || "none"}); ${selected.narrowed.length} read only the named folders and files of no unit (${selected.narrowed.join(", ") || "none"})`);
     options.rules = selected.rules.map((rule) => ({ ...rule, run: (...values) => rule.run(...values).filter((f) => !(ofAnotherUnit(f, folders) && ++elsewhere)) }));
     process.on("exit", () => { if (elsewhere) console.log(`preflight: ${elsewhere} problem(s) in units this build did not name were left out (${folders.join(", ")} named); they still stop those units' publish`); });

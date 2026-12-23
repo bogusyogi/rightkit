@@ -13,16 +13,19 @@ export interface SkillItem {
   compatibility?: string[];
   platforms?: string[];
   requiredEnvironmentVariables?: string[];
-  metadata?: {
-    coderight?: {
-      category?: "tool" | "behavioral" | null;
-      requiresToolsets?: string[];
-      fallbackForToolsets?: string[];
-      config?: unknown;
-      gateMode?: "hard" | "soft" | "mixed" | null;
-      benchmarkIds?: string[];
-    };
-  };
+  /** Skill metadata by host slug: the key is the host app's own name in the skill file. */
+  metadata?: Record<
+    string,
+    | {
+        category?: "tool" | "behavioral" | null;
+        requiresToolsets?: string[];
+        fallbackForToolsets?: string[];
+        config?: unknown;
+        gateMode?: "hard" | "soft" | "mixed" | null;
+        benchmarkIds?: string[];
+      }
+    | undefined
+  >;
   category: "tool" | "behavioral";
   priority: number;
   disableModelInvocation?: boolean;

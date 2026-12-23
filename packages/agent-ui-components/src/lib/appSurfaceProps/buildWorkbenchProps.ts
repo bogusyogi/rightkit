@@ -1,3 +1,4 @@
+import type { QuestionAnswers } from "@rightkit/agent-ui-core/lib/questionAnswers";
 import type WorkbenchContent from "../../components/WorkbenchContent.js";
 import type { Pane } from "../../components/WorkbenchContent.js";
 import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
@@ -137,9 +138,10 @@ export function buildWorkbenchProps(params: {
   compareModels: ModelCatalogEntry[];
   onToggleReasoning: () => void;
   onApprove: () => void;
+  onApproveRemember: WorkbenchProps["onApproveRemember"];
   onDeny: () => void;
   onStageHunk: WorkbenchProps["onStageHunk"];
-  submitQuestionAnswers: (answers: Record<string, string | string[]>) => void;
+  submitQuestionAnswers: (answers: QuestionAnswers) => void;
   submitPlanDecision: (approved: boolean) => void;
   exportSessionJson: () => void;
   exportSessionMarkdown: () => void;
@@ -335,6 +337,7 @@ export function buildWorkbenchProps(params: {
     config: params.config,
     compareModels: params.compareModels,
     onApprove: params.onApprove,
+    onApproveRemember: params.onApproveRemember,
     onDeny: params.onDeny,
     onStageHunk: params.onStageHunk,
     pendingQuestion: params.pendingQuestion,
@@ -359,6 +362,7 @@ export function buildWorkbenchProps(params: {
     onClearGoal: params.clearActiveGoal,
     onEditMessage: params.editMessage,
     canRollbackMessages: !params.isWorking && messages.some((m) => m.$kind === "user"),
+    isWorking: params.isWorking,
     onPrefillComposer: params.prefillComposer,
     workspaceRoot: selected?.workspaceRoot || params.workspaceRoot,
     onOpenWorkspace: params.pickWorkspace,

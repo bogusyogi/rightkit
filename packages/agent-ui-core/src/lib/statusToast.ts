@@ -1,4 +1,5 @@
 import type { ToastKind } from "@rightkit/react-shell";
+import { hostAppName } from "../appName.js";
 
 export type StatusToastKind = Extract<ToastKind, "info" | "success" | "error">;
 
@@ -10,7 +11,6 @@ const SUCCESS_ALLOWLIST = [
   "session deleted",
   "settings saved",
   "session created",
-  "configuring coderight",
 ];
 
 export function classifyStatusForToast(message: string): StatusToastKind | null {
@@ -19,6 +19,7 @@ export function classifyStatusForToast(message: string): StatusToastKind | null 
   const lower = trimmed.toLowerCase();
   if (STEADY_LABELS.has(lower)) return null;
   if (FAILURE_KEYWORDS.some((kw) => lower.includes(kw))) return "error";
+  if (lower.startsWith(`configuring ${hostAppName().toLowerCase()}`)) return "success";
   if (SUCCESS_ALLOWLIST.some((kw) => lower.startsWith(kw))) return "success";
   return null;
 }

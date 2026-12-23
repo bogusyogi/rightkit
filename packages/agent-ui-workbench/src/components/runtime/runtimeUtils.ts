@@ -1,7 +1,6 @@
 import type {
   ArtifactRow,
   RecipeParameter,
-  RecipeValidationRun,
   ScheduleAdminAuditEvent,
   ScheduleRunEvent,
 } from "@rightkit/agent-ui-core/lib/types";
@@ -43,15 +42,6 @@ export function recipeParamsDraftWithValue(draft: string, key: string, value: st
   const next = parseRecipeParamsDraft(draft);
   next[key] = value;
   return JSON.stringify(next, null, 2);
-}
-
-// NOTE: unused duplicate of ./recipeVerdictClass.ts — RecipesRuntimePanel imports
-// from the standalone module, not this export. Flagged, not removed (pre-existing
-// dead code, out of scope for a visual-only pass); kept token-consistent regardless.
-export function recipeVerdictClass(verdict: RecipeValidationRun["verdict"] | "warn") {
-  if (verdict === "pass") return "border-accent-2/40 text-accent-2";
-  if (verdict === "block") return "border-danger/40 text-danger";
-  return "border-warning/40 text-warning";
 }
 
 export function phaseLabel(phase: string) {

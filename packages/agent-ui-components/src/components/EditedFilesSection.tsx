@@ -6,10 +6,7 @@ import { useSidePanelStore } from "@rightkit/agent-ui-core/state/sidePanelStore"
 /**
  * "Edited files" section in the sidebar.
  *
- * The run's edits used to be a card pinned under every transcript — permanent
- * chrome that described the session rather than the turn, and sat there even on
- * turns that changed nothing. Adrian's call (2026-08-04): the strip goes, the
- * sidebar carries the list. This reads the same `useRunChangesState` inventory
+ * The sidebar carries the list of the run's edits. This reads the same `useRunChangesState` inventory
  * the review pane opens, so there is still exactly one source of truth.
  *
  * Renders nothing until a run actually edits something.

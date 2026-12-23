@@ -1,6 +1,7 @@
 import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import { workspaceMenuLabel } from "@rightkit/agent-ui-core/lib/utils";
 import type { CommandInfo } from "@rightkit/agent-ui-core/lib/daemon";
+import { hostSkillMetadata } from "../../lib/hostSkillMetadata.js";
 import type { PopoverItem } from "./composerIsland/MentionPopover.js";
 import type { RunTarget } from "../../hooks/useShellUiState.js";
 import type { WorkspaceMention } from "@rightkit/agent-ui-core/lib/daemon";
@@ -60,9 +61,8 @@ export function skillToolLabel(skill: SkillItem) {
   const denied = skill.effects?.disallowedTools ?? [];
   if (allowed.length > 0) return `Allows ${allowed.slice(0, 3).join(", ")}`;
   if (denied.length > 0) return `Blocks ${denied.slice(0, 3).join(", ")}`;
-  return skill.metadata?.coderight?.requiresToolsets?.length
-    ? `Needs ${skill.metadata.coderight.requiresToolsets.slice(0, 3).join(", ")}`
-    : "No tool constraints";
+  const required = hostSkillMetadata(skill)?.requiresToolsets ?? [];
+  return required.length > 0 ? `Needs ${required.slice(0, 3).join(", ")}` : "No tool constraints";
 }
 
 export type ComposerMentionKind = "file" | "symbol" | "skill";
@@ -77,8 +77,7 @@ export interface ComposerMentionTrigger {
 
 function mentionQuery(value: string): string {
   const query = value.trim();
-  // Hermes' path references allow quoted paths, and the the host app drop path
-  // formatter uses backticks when a path contains whitespace. Keep the token
+  // Path references may be quoted, and the drop path formatter uses backticks when a path contains whitespace. Keep the token
   // bounds intact for replacement, but do not send the quote delimiter to the
   // daemon search endpoint.
   if (query.length >= 2) {

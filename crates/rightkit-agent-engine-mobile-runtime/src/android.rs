@@ -33,6 +33,8 @@
 
 #![cfg(all(feature = "android", target_os = "android"))]
 
+pub mod host;
+
 use crate::ffi::{self, RuntimeHandle};
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JClass, JString, Reference};
@@ -306,7 +308,7 @@ pub extern "system" fn Java_com_orthiclabs_rightkit_android_RightKitMobileRuntim
     native!(env, |env| {
         let id = c_string(env, &tool_call_id)?;
         // SAFETY: a live handle and a NUL-terminated string.
-        Ok(unsafe { ffi::runtime_resolve_approval(handle(runtime), id.as_ptr(), approved != 0) })
+        Ok(unsafe { ffi::runtime_resolve_approval(handle(runtime), id.as_ptr(), approved) })
     })
 }
 
@@ -348,7 +350,7 @@ pub extern "system" fn Java_com_orthiclabs_rightkit_android_RightKitMobileRuntim
     native!(env, |env| {
         let id = c_string(env, &plan_id)?;
         // SAFETY: a live handle and a NUL-terminated string.
-        Ok(unsafe { ffi::runtime_resolve_plan(handle(runtime), id.as_ptr(), approved != 0) })
+        Ok(unsafe { ffi::runtime_resolve_plan(handle(runtime), id.as_ptr(), approved) })
     })
 }
 

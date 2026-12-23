@@ -16,7 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-ingest-protocol = { version = "0.1.0", path = "../rightkit-ingest-protocol" }
-rightkit-tauri-shell = { version = "0.8.23", default-features = false, features = ["license", "crash", "wv2-0_39"], path = "../rightkit-tauri-shell" }
+rightkit-tauri-shell = { version = "0.8.23", default-features = false, features = ["license", "pro-bridge", "crash", "wv2-0_39"], path = "../rightkit-tauri-shell" }
 rightkit-roots = { version = "0.3.4", path = "../rightkit-roots" }
 rightkit-crash = { version = "0.4.5", path = "../rightkit-crash" }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
@@ -32,7 +32,6 @@ rightkit-logs = { version = "0.4.8", default-features = false, features = ["trac
 rightkit-license = { version = "0.3.6", features = ["update-auth"], path = "../rightkit-license" }
 rightkit-http = { version = "0.4.2", default-features = false, features = ["gzip"], path = "../rightkit-http" }
 rightkit-device = { version = "0.5.3", features = ["credentials"], path = "../rightkit-device" }
-rightkit-credentials = { version = "0.5.17", path = "../rightkit-credentials" }
 rightkit-app-settings = { version = "0.4.6", path = "../rightkit-app-settings" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 tauri = { version = "2.12.5", features = ["protocol-asset"] }
@@ -49,11 +48,15 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 
 [dev-dependencies]
-# The recovery tests run the real engine: `examples/recovery_engine_host.rs` is `engine_main`. No
-# cycle: the engine crate does not depend on this one.
+# The recovery tests run the real engine, `engine_main`. No cycle: the engine crate does not depend on this one.
 rightkit-ingest-engine = { version = "0.1.0", path = "../rightkit-ingest-engine" }
 rightkit-speech-client = { version = "0.5.5", path = "../rightkit-speech-client" }
 tempfile = "3"
+
+# The program is also the engine it starts, so it has its own `main`.
+[[test]]
+name = "engine_recovery"
+harness = false
 
 [package.metadata.rightkit]
 continuous = true

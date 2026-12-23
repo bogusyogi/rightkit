@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.2.7
+## 0.3.0 (unpublished)
 
+- **Breaking:** requires `rightkit-dictation-core` 0.4; its `EngineTimeline` is in the public API.
 - `diagnostics::Diagnostics` adds the dictation runtime's and its framework's thread names and crates to the report allow list, so an application lists only its own. Moved from a host app. (bogusyogi/heardright#349)
 - `diagnostics::settings_projection`: the non-secret dictation settings a report carries. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
 - Content already written to the diagnostics log is stripped once.

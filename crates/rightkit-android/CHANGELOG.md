@@ -1,7 +1,10 @@
 # Changelog
 
 ## 0.3.9
+- New public `KeystoreStringVault`: one string in `SharedPreferences`, sealed by an `AndroidKeyStore` AES-256-GCM key; the host names the file, alias and keys. It shares key creation with `RightKitKeystore`. Not compiled or run yet.
 
+- New Gradle module `android-agent-client` (`com.orthiclabs.rightkit.android.agent`, no third-party runtime dependency): `DaemonClient`, `DaemonConfig`, `TranscriptReducer`, `loadSessionListing`, `followTranscript`, `OfflineCache`, `PairingStore` and `OnDeviceRuntime` over a host `NativeRuntime`; storage names and wording come from the app. Not compiled or run yet.
+- Follows `rightkit-models` 0.7.10.
 - Fixed: `DictationController.onStop` while the model loads cancels that recording; the microphone opened once loading ended.
 - `dictation`: `DictationController` now owns the microphone permission gate, launch record requests, resume/stop rules and the self-ended capture stop, and ignores a second tap while the model loads; `ProcessDictationEngine` and `pcmCapture` are new. Not compiled or run yet.
 - New Kotlin: `autofill.LoginAutofillService`, `LoginAutofillAuthActivity` and `ConfirmSaveLoginActivity`; `unlock.VerifiedActivity` and `PromptFailure`; `provider.VaultEngine`, `PasskeyCeremony`, `RevealedLogin`, `CredentialEntryIds` and `PrivilegedAllowlist`; `NativeCall.linked`, `guarded` and `abiMatches`; `CallerPreparation.decideFromAnswers`; `AutofillRules.loginLabel`. `OperationThreads.background` and `foreground` are public.

@@ -299,6 +299,127 @@ func TestMissingListFieldsAreNamed(t *testing.T) {
 	}
 }
 
+// A legacy server that ignores server/discover is started again, so initialize
+// is the first thing it sees. TestMCPLegacyServer answers discover with an error,
+// which never exercises the relaunch.
+func TestMCPSilentLegacyServerIsRelaunched(t *testing.T) {
+	p := newProject(t)
+	p.manifest(t, p.mcp("silent-legacy", nil), object{})
+	code, report := runJSON(t, "ax", "conformance", p.repo, "--artifact-root", p.artifact)
+	wantExit(t, code, 3, report)
+	if at(report, "mcp", "initialize", "era") != "legacy" || at(report, "mcp", "toolCount") != float64(3) {
+		t.Fatalf("want a relaunched legacy server with three tools\n%s", dump(report))
+	}
+}
+
+// The server floods 2000 notifications before every tools/list page. The run
+// must still read both pages and finish; the flood is bounded, not fatal.
+func TestMCPFloodingServerIsBounded(t *testing.T) {
+	p := newProject(t)
+	p.manifest(t, p.mcp("flood", nil), object{})
+	code, report := runJSON(t, "ax", "conformance", p.repo, "--artifact-root", p.artifact)
+	wantExit(t, code, 3, report)
+	if at(report, "mcp", "toolCount") != float64(3) || at(report, "mcp", "probedCount") != float64(2) {
+		t.Fatalf("want both pages read through the flood\n%s", dump(report))
+	}
+}
+
+// A server that is alive but answers nothing is abandoned: the discover probe
+// times out after 10s, the server is started again, and the initialize request
+// times out after the 60s request timeout. The finding is server_unreachable.
+func TestMCPSilentServerFailsInBoundedTime(t *testing.T) {
+	p := newProject(t)
+	p.manifest(t, p.mcp("hang", nil), object{})
+	code, report := runJSON(t, "ax", "conformance", p.repo, "--artifact-root", p.artifact)
+	wantExit(t, code, 1, report)
+	if at(report, "mcp", "fatal", "code") != "server_unreachable" {
+		t.Fatalf("want a server_unreachable finding\n%s", dump(report))
+	}
+}
+
+// ---- isolation and secrets ----
+
+// homeEntries is what the server's empty home holds: childenv gives Windows
+// an AppData directory and nothing else.
+func homeEntries() string {
+	if runtime.GOOS == "windows" {
+		return "1[AppData]"
+	}
+	return "0[]"
+}
+
+// envEcho runs conformance against the env server with the given passEnv and
+// returns the echo of its env_probe call for name.
+func envEcho(t *testing.T, passEnv []string, name string) string {
+	t.Helper()
+	p := newProject(t)
+	extra := object{}
+	if len(passEnv) > 0 {
+		extra["passEnv"] = passEnv
+	}
+	p.manifest(t, p.mcp("env", extra), object{"conformanceExamples": object{"env_probe": object{"text": name}}})
+	_, report := runJSON(t, "ax", "conformance", p.repo, "--artifact-root", p.artifact, "--profile", "mcp")
+	echo, _ := at(probeOf(report, "env_probe", "valid-args"), "structuredContent", "echo").(string)
+	if echo == "" {
+		t.Fatalf("env_probe returned no echo for %s\n%s", name, dump(report))
+	}
+	return echo
+}
+
+// probeOf returns one probe of a tool's row by kind: valid-args,
+// missing-required or unknown-field.
+func probeOf(report object, tool, kind string) object {
+	probes, _ := at(row(report, tool), "probes").([]any)
+	for _, item := range probes {
+		if probe, _ := item.(object); probe["kind"] == kind {
+			return probe
+		}
+	}
+	return nil
+}
+
+// The server sees a variable only when the manifest's passEnv names it, and
+// its home is the fresh empty one childenv makes.
+func TestServerSeesOnlyThePassEnvNames(t *testing.T) {
+	const secretName, secretValue = "RIGHT_AX_TEST_SECRET", "made-up-secret-value"
+	const passedName, passedValue = "RIGHT_AX_TEST_PASSED", "made-up-passed-value"
+	t.Setenv(secretName, secretValue)
+	t.Setenv(passedName, passedValue)
+	home := homeEntries()
+	if echo := envEcho(t, nil, secretName); echo != "visible=false value= homeEntries="+home {
+		t.Fatalf("an unnamed variable reached the server: %q", echo)
+	}
+	if echo := envEcho(t, []string{passedName}, secretName); echo != "visible=false value= homeEntries="+home {
+		t.Fatalf("a variable passEnv does not name reached the server: %q", echo)
+	}
+	if echo := envEcho(t, []string{passedName}, passedName); echo != "visible=true value="+passedValue+" homeEntries="+home {
+		t.Fatalf("a variable passEnv names did not reach the server: %q", echo)
+	}
+}
+
+// A source URL with a password is refused by name, and the password does not
+// reach the output: the host stays, the userinfo is masked.
+func TestSourceURLPasswordIsMasked(t *testing.T) {
+	const password = "made-up-pass"
+	p := newProject(t)
+	p.write(t, "marketplace/plugins.json", object{
+		"schemaVersion": 1, "name": "right-suite", "owner": object{"name": "Example Labs"},
+		"plugins": []object{{
+			"name": "pulse", "description": "Message AI chats on paired machines through Pulse chat.",
+			"url": "https://user:" + password + "@example.invalid/x.git", "ref": "main",
+			"hosts": object{"claude": object{"path": "."}},
+		}},
+	})
+	code, stdout, stderr := run(t, "marketplace", "build", "--sources", filepath.Join(p.repo, "marketplace", "plugins.json"), "--out", p.repo)
+	output := stdout + stderr
+	if code != 1 || !strings.Contains(output, "must be a public https git URL") || !strings.Contains(output, "***@example.invalid") {
+		t.Fatalf("exit %d, want 1 with the refused URL named and masked\n%s", code, output)
+	}
+	if strings.Contains(output, password) || strings.Contains(output, "user:"+password) {
+		t.Fatalf("the password reached the output\n%s", output)
+	}
+}
+
 // ---- CLI conformance ----
 
 func TestCLIProfile(t *testing.T) {

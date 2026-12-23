@@ -33,6 +33,7 @@ pub mod ids;
 pub mod install;
 mod legacy_layout;
 pub mod lock;
+pub mod network;
 pub mod platform;
 pub mod probe;
 pub mod spec;
