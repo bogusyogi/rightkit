@@ -24,6 +24,7 @@
 
 pub mod caps;
 pub mod circle;
+pub mod circle_ledger;
 pub mod endpoint;
 pub mod error;
 pub mod frame;
