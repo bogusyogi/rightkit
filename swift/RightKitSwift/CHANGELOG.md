@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- RightKitAgentMobile, moved from a host app: `AgentHandoffBridge` with `AgentHandoffLabels` (quiesce, export, cloud checkout, session import and resume). The host supplies the paired endpoint, source id and wording. The target now depends on RightKitFS and RightKitGitHub. Written, not compiled. Additive.
 - RightKitAgentMobile, moved from a host app: `AgentConversationModel` (session start, turns, steering, queue, pending interactions, transcript feed, persistence and engine lifecycle) with `AgentConversationHost`, `AgentConversationLabels`, `AgentConversationStart` and `AgentContinuedProcessing`, and the `LocalAskUser*`/`LocalPending*` values. The host supplies wording, haptics, analytics, notifications and the engine. The target now depends on RightKitAgentClient and RightKitCredentials, and carries the `TranscriptMessage` and `UsageState` session-store conformances. Written, not compiled.
 - RightKitAccount: `AccountSessionStatus(session:)` reads the status of a stored session without the actor. Written, not compiled. Additive.
 - RightKitAgentMobile, moved from a host app: `AgentSessionStore`, `AgentSessionRecord`, `AgentSessionUsage`, `QueuedInstruction`, `AgentInstructionQueue` and `AgentInstructionOrigin`, generic over the host's `AgentSessionMessage` and `AgentSessionUsageTotals`, in the same stored JSON form. The host supplies the wording. Written, not compiled. Additive.
