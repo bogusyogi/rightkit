@@ -234,8 +234,5 @@ fn a_block_cut_at_its_start_is_masked_up_to_its_end() {
     let block = pem(3);
     let cut = &block[block.len() - 160..];
     let (clean, count) = redact::redact(&format!("a line of prose\n{cut}next"));
-    assert_eq!(
-        (clean.as_str(), count),
-        ("a line of [redacted]\nnext", 1)
-    );
+    assert_eq!((clean.as_str(), count), ("a line of [redacted]\nnext", 1));
 }
