@@ -31,6 +31,10 @@
       "types": "./dist/components/settings/lsp/lspServers.d.ts",
       "import": "./dist/components/settings/lsp/lspServers.js"
     },
+    "./components/settings/marketplace/useSkillMarketplaceSearch": {
+      "types": "./dist/components/settings/marketplace/useSkillMarketplaceSearch.d.ts",
+      "import": "./dist/components/settings/marketplace/useSkillMarketplaceSearch.js"
+    },
     "./components/settings/tools/toolsetDraft": {
       "types": "./dist/components/settings/tools/toolsetDraft.d.ts",
       "import": "./dist/components/settings/tools/toolsetDraft.js"
