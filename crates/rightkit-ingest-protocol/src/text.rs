@@ -61,6 +61,8 @@ sentences! {
         unavailable,
         /// A build without CloudKit.
         mac_only,
+        /// A Mac build without the signed sync helper.
+        helper_missing,
         answer_not_relayed ["error"],
         off,
         no_answer,
@@ -187,8 +189,11 @@ sentences! {
         stage_transcribing,
         stage_saving,
         stage_saving_download,
-        /// The heading above one slide's text in the saved Markdown.
+        /// The headings above the caption and above one slide's text in the saved Markdown.
+        caption_heading,
         slide_heading ["slide"],
+        /// What the library shows under the title of saved images.
+        images_saved ["images"],
         /// A job without an output folder.
         article_needs_output_folder,
         threads_needs_output_folder,

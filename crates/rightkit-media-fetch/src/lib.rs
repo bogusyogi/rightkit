@@ -17,7 +17,7 @@
 //!
 //! ```no_run
 //! use std::path::PathBuf;
-//! use rightkit_media_fetch::{FetchOpts, FetchPlan, Tools, fetch_media_cancelable};
+//! use rightkit_media_fetch::{FetchOpts, FetchPlan, Tools, fetch_media_cancelable, text::FetchText};
 //!
 //! let tools = Tools {
 //!     ffmpeg:    PathBuf::from(r"D:\Claude\bin\ffmpeg.exe"),
@@ -37,6 +37,7 @@
 //!     &opts,
 //!     &tools,
 //!     &FetchPlan::transcribe(),
+//!     &FetchText::FIELD_NAMES, // your own sentences
 //!     |stage, pct, msg| eprintln!("[{stage} {pct}%] {msg}"),
 //!     || false,
 //! ).expect("fetch failed");

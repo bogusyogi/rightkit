@@ -175,7 +175,7 @@ fn audio_job_needs_an_output_directory() {
         &job("a2", "clip.wav", Kind::LocalFile),
         false,
     ));
-    assert!(err.error.contains("output directory"), "{}", err.error);
+    assert_eq!(err.error, "audio_needs_output_folder");
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn carousel_needs_an_output_directory() {
         &job("c2", CAROUSEL_URL, Kind::Carousel),
         false,
     ));
-    assert!(err.error.contains("output directory"), "{}", err.error);
+    assert_eq!(err.error, "carousel_needs_output_folder");
     assert!(!sink.finished_ok());
 }
 

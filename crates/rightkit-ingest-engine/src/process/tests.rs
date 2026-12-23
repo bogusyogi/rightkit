@@ -24,10 +24,7 @@ fn second_engine_is_refused_while_first_holds_the_queue() {
     let second = acquire_queue_lock(&state);
     let err = second.expect_err("second engine must be refused");
     assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
-    assert!(
-        err.to_string().contains("in use by another engine"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("in_use: "), "{err}");
     drop(first);
 }
 

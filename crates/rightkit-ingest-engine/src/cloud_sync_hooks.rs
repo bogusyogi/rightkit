@@ -800,7 +800,7 @@ mod tests {
             .status_detail
             .as_deref()
             .unwrap()
-            .contains("transcript could not be read"));
+            .contains("phone_transcript_unreadable"));
     }
 
     #[test]
@@ -837,7 +837,7 @@ mod tests {
             .status_detail
             .as_deref()
             .unwrap()
-            .contains("vanished"));
+            .contains("phone_job_vanished"));
     }
 
     #[test]
@@ -879,7 +879,7 @@ mod tests {
             .status_detail
             .as_deref()
             .unwrap()
-            .contains("restarted"));
+            .contains("phone_job_interrupted"));
     }
 
     #[test]

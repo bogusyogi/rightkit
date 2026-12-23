@@ -210,7 +210,12 @@ pub(crate) fn write_image_outputs(
             srt_path: None,
             slide_dir: Some(path_to_string(dir)),
             tags: None,
-            snippet: Some(format!("{} image(s)", files.len())),
+            snippet: Some(
+                crate::text()
+                    .jobs
+                    .images_saved
+                    .replace("{images}", &files.len().to_string()),
+            ),
             media_path: files.first().map(|file| path_to_string(file)),
             media_meta: Some(meta_json),
             media_action: Some(MEDIA_ACTION_DOWNLOAD_IMAGES.to_string()),
