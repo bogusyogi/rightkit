@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use membrane_blueprint::diagnostic_problem::{normalize_message, Problem};
+use rightkit_repo_graph::diagnostic_problem::{normalize_message, Problem};
 use serde_json::{json, Value};
 
 const ANSWER_DEADLINE: Duration = Duration::from_secs(90);

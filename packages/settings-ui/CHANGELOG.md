@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.8.3
+- `./headless`: `createPatchedSettings`, accelerator capture, `useMicrophoneAccess`, `useDownloadProgress`, `useKeyRows`, `useHistoryKey`, `useImportPreview` and `isMissingCommand`. Moved from an app. Additive.
+- `./headless`: `useHostRead`, `useHostAction`, `useReviewQueue`, `useDeviceKeySync` and `useFactProfile`: the logic of a context engine's review, key sync and profile pages. The host supplies the client and the wording. Moved from an app. Additive.
 - `./remote-approvals`: `RemoteApprovals`, the list of requests remote tools wait on, with PIN approval and unlock; the host passes `client`, `labels` and `classNames`. Moved from an app. Additive.
 - `./headless`: `useDraftCommit`, a field draft that is saved on the host's commit. Additive.
 - `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.

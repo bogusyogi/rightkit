@@ -39,6 +39,26 @@ impl PendingRoute {
         inner.pending.take()
     }
 
+    /// Shows `route` in the window: an open one keeps it for a page not ready and is told through
+    /// `emit`; a missing one is made by `create` to open on it.
+    pub fn open<E>(
+        &self,
+        exists: bool,
+        route: Option<String>,
+        create: impl FnOnce() -> Result<(), E>,
+        emit: impl FnOnce(String),
+    ) -> Result<(), E> {
+        if exists {
+            if let Some(route) = route {
+                self.requested(route.clone());
+                emit(route);
+            }
+            return Ok(());
+        }
+        self.created(route);
+        create().inspect_err(|_| self.gone())
+    }
+
     pub fn gone(&self) {
         let mut inner = self.lock();
         inner.ready = false;

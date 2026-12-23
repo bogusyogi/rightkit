@@ -202,8 +202,32 @@ pub fn root_status(root: &str, graph: Option<&Value>, resident: Option<&Value>) 
             }
         }
     };
+    let published = resident
+        .and_then(|resident| resident.pointer("/blueprint/coverageReport/roots"))
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item.get("root")
+                    .and_then(Value::as_str)
+                    .is_some_and(|candidate| same_root(candidate, root))
+            })
+        })
+        .cloned();
+    let entry = published.unwrap_or_else(|| {
+        crate::blueprint_wire::root_entry(
+            root,
+            graph.and_then(|graph| graph.get("generationId")),
+            graph
+                .and_then(|graph| graph.get("complete"))
+                .and_then(Value::as_bool),
+            freshness_state,
+        )
+    });
     json!({
         "root": root,
+        "answerLabel": entry.get("answerLabel"),
+        "sensors": entry.get("sensors"),
+        "conditions": entry.get("conditions"),
         "freshness": freshness_state,
         "staleness": staleness_line(graph, true),
         "generationId": field("generationId"),

@@ -11332,7 +11332,7 @@ version = "0.1.1"
 
 [[package]]
 name = "rightkit-context"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "clap",
  "rightkit-child-process",
@@ -12530,12 +12530,16 @@ dependencies = [
 name = "rightkit-launcher-win"
 version = "0.2.2"
 dependencies = [
+ "rightkit-a11y-win",
  "rightkit-automation",
  "rightkit-child-process",
  "rightkit-clipboard-history",
  "rightkit-fs",
  "rightkit-hotkeys",
  "rightkit-launcher",
+ "rightkit-notch-ui",
+ "rightkit-overlay",
+ "rightkit-overlay-win",
  "rightkit-win-ui",
  "serde_json",
  "windows 0.62.2",
@@ -13059,6 +13063,10 @@ dependencies = [
 name = "rightkit-notch-ui"
 version = "0.2.7"
 dependencies = [
+ "rightkit-a11y-win",
+ "rightkit-automation",
+ "rightkit-hotkeys",
+ "rightkit-overlay",
  "rightkit-theme",
  "rightkit-win-ui",
  "windows 0.62.2",
@@ -13387,6 +13395,7 @@ dependencies = [
  "rightkit-control",
  "rightkit-credentials",
  "rightkit-daemon",
+ "rightkit-env",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-roots",
@@ -13492,6 +13501,7 @@ dependencies = [
  "rightkit-owner-approvals",
  "rightkit-system-monitor",
  "rightkit-time",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "sysinfo",
@@ -13872,6 +13882,7 @@ dependencies = [
  "rightkit-daemon",
  "rightkit-deep-link",
  "rightkit-device",
+ "rightkit-env",
  "rightkit-fs",
  "rightkit-hotkeys",
  "rightkit-http",
@@ -13886,6 +13897,7 @@ dependencies = [
  "rightkit-presence",
  "rightkit-sidecar",
  "rightkit-signal",
+ "rightkit-sys",
  "rightkit-wait",
  "rustls",
  "serde",

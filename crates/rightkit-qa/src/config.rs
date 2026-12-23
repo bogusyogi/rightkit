@@ -865,7 +865,10 @@ mod tests {
         assert_eq!(subdir_or_self(dir.clone(), "data"), dir.join("data"));
         assert_eq!(read_if_present(&dir.join("absent")).unwrap(), None);
         std::fs::write(dir.join("here"), "text").unwrap();
-        assert_eq!(read_if_present(&dir.join("here")).unwrap().as_deref(), Some("text"));
+        assert_eq!(
+            read_if_present(&dir.join("here")).unwrap().as_deref(),
+            Some("text")
+        );
         assert!(read_if_present(&dir).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

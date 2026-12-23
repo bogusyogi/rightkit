@@ -5,15 +5,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The problem type this hub reports, from the graph crate it is built against.
-pub use membrane_blueprint::diagnostic_problem::Problem;
-use membrane_blueprint::diagnostic_store::{
+pub use rightkit_repo_graph::diagnostic_problem::Problem;
+use rightkit_repo_graph::diagnostic_store::{
     DiagnosticKey, DiagnosticStore, PutOutcome, StoredResult,
 };
-use membrane_blueprint::sensor_adapters::{
+use rightkit_repo_graph::sensor_adapters::{
     adapter_for, CompletionContract, SensorTool, ToolAuthority,
 };
-use membrane_blueprint::sensor_key::{digest_parts, SensorKey, SensorLanguage, SensorTier};
-use membrane_blueprint::sensor_scheduler::{
+use rightkit_repo_graph::sensor_key::{digest_parts, SensorKey, SensorLanguage, SensorTier};
+use rightkit_repo_graph::sensor_scheduler::{
     tiers_for, Admission, ChangeType, CheckRequest, Coalescer, CompletionVerdict, Scheduler,
     COALESCE_WINDOW_MS,
 };

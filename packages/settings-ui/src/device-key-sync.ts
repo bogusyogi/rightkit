@@ -1,0 +1,120 @@
+// A sync key shared between a person's computers: make it, ask another computer for it, approve a computer that asks, and
+// revoke one. Every check is the host command's; this only carries the typed code to it. The wording is the host's.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { errText } from "./errors.js";
+
+export interface KeyRequest {
+  label: string | null;
+  device: string;
+  code: string;
+}
+
+export type KeySyncNotice = "keyMade" | "keyHeld" | "notTyped" | "approved" | "revoked" | "revokeNoAnswer";
+
+export interface DeviceKeySyncClient<S, D> {
+  status(): Promise<S>;
+  /** The computers that can hold or receive the key. */
+  peers(): Promise<D[]>;
+  consent(family: string, to: string): Promise<unknown>;
+  createKey(): Promise<unknown>;
+  requestKey(device: string): Promise<{ code: string }>;
+  acceptKey(typedCode: string): Promise<{ installed?: boolean; pending?: boolean }>;
+  showRequest(): Promise<KeyRequest>;
+  approveKey(typedCode: string): Promise<unknown>;
+  revoke(device: string): Promise<{ notified: boolean }>;
+}
+
+export function useDeviceKeySync<S, D>(client: DeviceKeySyncClient<S, D>) {
+  const latest = useRef(client);
+  latest.current = client;
+  const [status, setStatus] = useState<S | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<KeySyncNotice | null>(null);
+  const [devices, setDevices] = useState<D[]>([]);
+  const [device, setDevice] = useState("");
+  const [myCode, setMyCode] = useState<string | null>(null);
+  const [typed, setTyped] = useState("");
+  const [asking, setAsking] = useState<KeyRequest | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setStatus(await latest.current.status());
+      setError(null);
+    } catch (reason) {
+      setError(errText(reason));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    latest.current.peers().then(setDevices).catch(() => {});
+  }, [load]);
+
+  const run = useCallback(async <T,>(work: () => Promise<T>, done: (value: T) => void) => {
+    setBusy(true);
+    try {
+      done(await work());
+      setError(null);
+    } catch (reason) {
+      setError(errText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  return {
+    status,
+    error,
+    notice,
+    devices,
+    device,
+    setDevice,
+    myCode,
+    typed,
+    setTyped,
+    asking,
+    busy,
+    load,
+    consent: (family: string, to: string) => void run(() => latest.current.consent(family, to), () => void load()),
+    createKey: () =>
+      void run(
+        () => latest.current.createKey(),
+        () => {
+          setNotice("keyMade");
+          void load();
+        },
+      ),
+    requestKey: () => void run(() => latest.current.requestKey(device), (r) => setMyCode(r.code)),
+    acceptKey: () =>
+      void run(
+        () => latest.current.acceptKey(typed),
+        (r) => {
+          setNotice(r.installed ? "keyHeld" : "notTyped");
+          if (r.installed) {
+            setMyCode(null);
+            setTyped("");
+            void load();
+          }
+        },
+      ),
+    showRequest: () => void run(() => latest.current.showRequest(), setAsking),
+    approveKey: () =>
+      void run(
+        () => latest.current.approveKey(typed),
+        () => {
+          setNotice("approved");
+          setAsking(null);
+          setTyped("");
+        },
+      ),
+    revoke: () =>
+      void run(
+        () => latest.current.revoke(device),
+        (r) => {
+          setNotice(r.notified ? "revoked" : "revokeNoAnswer");
+          void load();
+        },
+      ),
+  };
+}

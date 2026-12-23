@@ -2,6 +2,8 @@
 
 ## 0.7.1 — unpublished
 
+- Added `@rightkit/qa/scenario`: `runScenarios({ repo, parse, app, engineEnv, rootPrefix, argv? })` runs scenario files against an installed app through its owner door and a step plugin; also `check`, `interpolate`, `Session`, `StepsHost`, `Ui`, `UserActive`.
+- Fixed: the package's test script runs the browser-journey cases again; a second script key of the same name had replaced them with the iOS cases only.
 - `rightkit-qa-mac-associations`: a macOS file association matrix driven by `--config`.
 - Added: `runBrowserJourneys({ journeys, filter, startServer, launchBrowser, pageUrl, viewport?, outDir, coverage, label, log? })` returns `{ ok, results, chromeReceipt, devLeftover, outDir }`. It is the run loop of an app's journeys script, moved here unchanged in behaviour: one page per journey, console errors and uncaught exceptions fail a journey, failure state capture, page, session, browser and server teardown each reported, leftover processes fail the run, `results.json` written in every case including setup failure, and an unknown filter throws before anything starts. The caller passes the server and browser starters and sets the exit code from `ok`; this module does not import `@rightkit/qa-chrome`.
 - Added: `viteDevServerOptions({ root, env?, portFloor?, readinessPaths, totalTimeoutMs, ...extra })`, the `startDevServer` options for a Vite bin on loopback with a strict port.

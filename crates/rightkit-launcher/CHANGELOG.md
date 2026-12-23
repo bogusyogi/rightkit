@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.4
+- Added `picks`: the computed answer, matching quicklinks, snippets and shell commands, `ranked` names and `recent` entries for a launcher result list.
 - Added `editor::Editor`, a wrapped multiline text model, and `input` (`utf16_typed`, `backspace`, `typed_target`): the text handling of a launcher panel.
 
 - Added `rank`: `score` (ordered-letter match score), `keyword_argument` and `matches_item`.

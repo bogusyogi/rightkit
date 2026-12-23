@@ -1396,7 +1396,8 @@ mod tests {
 
     #[test]
     fn the_tab_walk_checks_before_the_first_press_and_after_the_last() {
-        for (target, stops, found, presses) in [(0, 2, true, 0), (2, 2, true, 2), (3, 2, false, 2)] {
+        for (target, stops, found, presses) in [(0, 2, true, 0), (2, 2, true, 2), (3, 2, false, 2)]
+        {
             let pressed = std::cell::Cell::new(0);
             let reached = walk_focus(
                 stops,
@@ -1407,7 +1408,11 @@ mod tests {
                 },
             )
             .unwrap();
-            assert_eq!((reached, pressed.get()), (found, presses), "target {target}");
+            assert_eq!(
+                (reached, pressed.get()),
+                (found, presses),
+                "target {target}"
+            );
         }
         assert!(walk_focus(1, || Ok(false), || err("no key")).is_err());
     }

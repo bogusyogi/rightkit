@@ -313,6 +313,7 @@
         ".",
         "./chrome",
         "./journeys",
+        "./scenario",
         "./ts-hooks",
         "./ts-register",
         "./ui-checks"
@@ -1545,6 +1546,7 @@
       "scenarios": 1,
       "surface": [
         ".",
+        "./delivery",
         "./host",
         "./package.json",
         "./queue",
@@ -1571,7 +1573,7 @@
       },
       "files": {
         "ci/consumers/npm/library-ui/README.md": "3ba58ef3d084af9c401a1cf333eaa8cb84bf6fe7bbb672b2dfa4f94c7eaa24f9",
-        "ci/consumers/npm/library-ui/consumer.mjs": "9c3421ad31bf85c65178686b246af182a2b8ae2ed7bbc2f14c20a9bf7d3d0d1f",
+        "ci/consumers/npm/library-ui/consumer.mjs": "1da8d594ef515244433b2ec24ffd70f534e2816544e048a4fe56bedf2021d65f",
         "ci/consumers/npm/library-ui/package.json": "ff3b6abe29db69b4028d4ef4bb527be886a1e910cee490c41606d03c16fdcd7a",
         "ci/consumers/npm/library-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -3965,7 +3967,7 @@
       "pkId": "PK162",
       "id": "ci/consumers/rightkit-context/src/main.rs",
       "files": {
-        "Cargo.toml": "799cc3ffc297b53ada90a19e44657d05a37f5fc825be95b93f7bfd6f154c6c0f",
+        "Cargo.toml": "3d0732000d7f4b7bc48dd3a6e61a8d700ef7ca5f57b2c2e4a67defe496902bac",
         "README.md": "42f61f38971e8bdf2e717fef6846757537bcc5f0d557f4c649369bf9a84f06a1",
         "src/main.rs": "74dd286928481f41495ac9fddc300227b70fb7430885464079b1fdf2af5ca514"
       }

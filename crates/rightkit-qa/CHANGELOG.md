@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.10.31
+- Added `step_plugin`, the plugin side of the step protocol, moved out of an app: `serve` with the `Plugin` trait, spawn requests (`Link`, `run`, `run_ok`), installed-app reads (`os_read`), an MCP request (`mcp`), the clipboard text kind, the scratch files, windows, browser, input and chooser kinds (`objects_step`) and the screen kinds (`screen_step`). The app names itself in a `Product`. New dependency `rightkit-env`.
 - Journey pieces moved out of an app, additive (bogusyogi/rightkit#2521). The app passes every selector, word, path and environment key:
   - `app_driver`: `AppDriver` over an owner-door app (reads, press, type, waits, health, checked stop, first-run legal gate; page text stays out of errors unless asked for), `Step`, `must`, `check` and a `wait_until` that returns the error.
   - `vault_screen::VaultScreen`: create, lock, save a login and import a file.
