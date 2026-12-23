@@ -483,7 +483,7 @@ fn prepare_actual_chat_request(
         &client.model_id,
         &client.base_url,
     )?;
-    let draft_body = serde_json::to_value(body).map_err(|error| {
+    let mut draft_body = serde_json::to_value(body).map_err(|error| {
         super::RequestAuthorityErrorV1::InvalidResponse {
             reason: error.to_string(),
         }
@@ -494,25 +494,45 @@ fn prepare_actual_chat_request(
         } else {
             PreparedModalityV1::TextOnly
         };
-        let (mut prepared, measured) = prepare_and_admit_chat_request(
-            body,
-            "application/json",
-            client.base_url.clone(),
-            client.model_id.clone(),
-            metadata.tool_catalog_generation,
-            modality,
-            profile,
-        )?;
+        let (route, model) = (client.base_url.clone(), client.model_id.clone());
+        let generation = metadata.tool_catalog_generation;
+        // Nothing to mask: the typed body is sent, so its bytes stay as they were.
+        let (mut prepared, measured) =
+            if crate::agent_providers::secret_mask::mask_unrendered_secrets(
+                &mut draft_body,
+                &client.rendered,
+            ) {
+                prepare_and_admit_chat_request(
+                    &draft_body,
+                    "application/json",
+                    route,
+                    model,
+                    generation,
+                    modality,
+                    profile,
+                )?
+            } else {
+                prepare_and_admit_chat_request(
+                    body,
+                    "application/json",
+                    route,
+                    model,
+                    generation,
+                    modality,
+                    profile,
+                )?
+            };
         prepared.measured_tokens = Some(measured);
         return Ok(prepared);
     }
-    super::prepare_authorized_request(
+    super::prepare_rendered_request(
         draft_body,
         profile,
         CHAT_REQUEST_SERIALIZER_GENERATION_V1,
         metadata.tool_catalog_generation,
         client.request_authority.as_ref(),
         continuation,
+        &client.rendered,
     )
 }
 
@@ -624,9 +644,14 @@ impl OpenAiCompatClient {
     ) -> Result<CompletedTurn, ProviderError> {
         if self.compat.emulate_tool_calls && !tools.is_empty() {
             let emulation = crate::agent_providers::tool_emulation::Emulation::new(&tools);
+            let mut wire_messages = wire_messages;
+            crate::agent_providers::secret_mask::mask_message_secrets(&mut wire_messages);
             let messages = emulation.rewrite_messages(wire_messages);
             let mut plain = self.clone();
             plain.compat.emulate_tool_calls = false;
+            plain.rendered = std::sync::Arc::new(
+                crate::agent_providers::secret_mask::rendered_texts(&messages),
+            );
             let mut turn =
                 Box::pin(plain.complete_with_tools_metadata(messages, Vec::new(), metadata))
                     .await?;
@@ -729,9 +754,14 @@ impl OpenAiCompatClient {
     ) -> Result<ProviderResponseStream, ProviderError> {
         if self.compat.emulate_tool_calls && !tools.is_empty() {
             let emulation = crate::agent_providers::tool_emulation::Emulation::new(&tools);
+            let mut wire_messages = wire_messages;
+            crate::agent_providers::secret_mask::mask_message_secrets(&mut wire_messages);
             let messages = emulation.rewrite_messages(wire_messages);
             let mut plain = self.clone();
             plain.compat.emulate_tool_calls = false;
+            plain.rendered = std::sync::Arc::new(
+                crate::agent_providers::secret_mask::rendered_texts(&messages),
+            );
             let mut inner =
                 Box::pin(plain.stream_with_tools_metadata(messages, Vec::new(), metadata)).await?;
             // The reply is read whole: a `$ command` line is only a call once the line is complete,
@@ -2434,6 +2464,97 @@ mod parser_effect_tests {
             .lines()
             .any(|line| line.eq_ignore_ascii_case("content-type: application/json")));
         assert_eq!(&request[headers_end + 4..], expected.as_slice());
+    }
+
+    #[tokio::test]
+    async fn a_key_in_an_emulated_call_does_not_reach_the_provider() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            .to_string();
+        let (endpoint, captured) = serve_sse_capturing_request(sse).await;
+        let mut client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
+        client.compat.emulate_tool_calls = true;
+        let arguments = serde_json::json!({
+            "password": "correct horse battery",
+            "command": "export TOKEN=\"fakevalue1\"\nls",
+            "content": "API_KEY=\nDATABASE_URL=postgres",
+        });
+        let messages = vec![
+            serde_json::json!({"role":"user","content":"go"}),
+            serde_json::json!({"role":"assistant","content":"","tool_calls":[{"id":"c","type":"function",
+                "function":{"name":"bash","arguments":arguments.to_string()}}]}),
+            serde_json::json!({"role":"tool","tool_call_id":"c","content":"done"}),
+        ];
+        let tools = vec![
+            serde_json::json!({"type":"function","function":{"name":"bash",
+            "description":"Run a command.","parameters":{"type":"object"}}}),
+        ];
+        client
+            .complete_with_tools_metadata(messages, tools, &Default::default())
+            .await
+            .unwrap();
+        let request = String::from_utf8(captured.await.unwrap()).unwrap();
+        assert!(!request.contains("fakevalue1"), "{request}");
+        assert!(!request.contains("correct horse"), "{request}");
+        assert!(
+            request.contains("DATABASE_URL=postgres"),
+            "an empty value does not take the next line with it: {request}"
+        );
+    }
+
+    #[test]
+    fn a_key_in_a_codex_request_is_not_in_the_prepared_body() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let client =
+            OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", "http://127.0.0.1:9");
+        let key = format!("sk-{}", "FAKE".repeat(8));
+        let body = client.build_codex_request_body(
+            vec![
+                serde_json::json!({"role":"system","content":format!("system {key}")}),
+                serde_json::json!({"role":"user","content":format!("user {key}")}),
+            ],
+            vec![],
+            &Default::default(),
+        );
+        let prepared =
+            prepare_actual_chat_request(&client, &body, &Default::default(), false).unwrap();
+        let sent = String::from_utf8(prepared.bytes.to_vec()).unwrap();
+        assert!(!sent.contains("FAKE"), "{sent}");
+        assert!(
+            sent.contains("user [[CR_SECRET_APIKEY_REDACTED]]"),
+            "{sent}"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_key_in_the_transcript_reaches_the_provider() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let key = format!("sk-{}", "FAKE".repeat(8));
+        let messages = vec![
+            serde_json::json!({"role":"system","content":"Summarize."}),
+            serde_json::json!({"role":"user","content":format!("my key is {key}, thanks")}),
+        ];
+        for stream in [false, true] {
+            let sse =
+                "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+                    .to_string();
+            let (endpoint, captured) = serve_sse_capturing_request(sse).await;
+            let client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
+            if stream {
+                let mut events = client
+                    .stream_with_tools_metadata(messages.clone(), vec![], &Default::default())
+                    .await
+                    .unwrap();
+                while let Some(event) = events.next().await {
+                    event.unwrap();
+                }
+            } else {
+                client.complete(messages.clone()).await.unwrap();
+            }
+            let request = String::from_utf8(captured.await.unwrap()).unwrap();
+            assert!(!request.contains("FAKE"), "{request}");
+            assert!(request.contains("my key is [[CR_SECRET_APIKEY_REDACTED]], thanks"));
+        }
     }
 
     #[tokio::test]

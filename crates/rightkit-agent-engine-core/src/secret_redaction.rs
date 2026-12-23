@@ -26,11 +26,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use rightkit_agent_engine_protocol::secret_scan::{
-    find_secrets, SECRET_PLACEHOLDER_CLOSE as PLACEHOLDER_CLOSE,
-    SECRET_PLACEHOLDER_OPEN as PLACEHOLDER_OPEN,
+    is_secret_value, rename_members, replace_argument_secrets, replace_secrets,
+    SECRET_PLACEHOLDER_CLOSE as PLACEHOLDER_CLOSE, SECRET_PLACEHOLDER_OPEN as PLACEHOLDER_OPEN,
 };
 
 const MAX_PLACEHOLDER_LEN: usize = 64;
+/// The kind of a masked JSON number (see `secret_scan::replace_json_secrets`).
+const NUMBER: &str = "NUMBER";
 
 #[derive(Default)]
 struct State {
@@ -87,13 +89,19 @@ impl SecretRedactor {
     }
 
     fn placeholder(&self, kind: &str, value: &str) -> String {
+        // The same digits as a number and as a text are two placeholders: each comes back as it was.
+        let key = if kind == NUMBER {
+            format!("{NUMBER}\0{value}")
+        } else {
+            value.to_string()
+        };
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(p) = st.by_value.get(value) {
+        if let Some(p) = st.by_value.get(&key) {
             return p.clone();
         }
         st.counter += 1;
         let p = format!("{PLACEHOLDER_OPEN}{kind}_{}{PLACEHOLDER_CLOSE}", st.counter);
-        st.by_value.insert(value.to_string(), p.clone());
+        st.by_value.insert(key, p.clone());
         st.by_placeholder.insert(p.clone(), value.to_string());
         p
     }
@@ -101,19 +109,15 @@ impl SecretRedactor {
     /// Replace every detected secret in `text` with its placeholder.
     pub fn redact(&self, text: &str) -> String {
         let text = self.redact_known(text);
-        let spans = find_secrets(&text);
-        if spans.is_empty() {
-            return text;
-        }
-        let mut out = String::with_capacity(text.len());
-        let mut copied = 0usize;
-        for sp in spans {
-            out.push_str(&text[copied..sp.start]);
-            out.push_str(&self.placeholder(sp.kind, &text[sp.start..sp.end]));
-            copied = sp.end;
-        }
-        out.push_str(&text[copied..]);
-        out
+        replace_secrets(&text, &mut |kind, value| self.placeholder(kind, value)).unwrap_or(text)
+    }
+
+    /// [`Self::redact`] for a tool call's arguments: JSON, so a value is also judged by the name
+    /// it sits under, and the result is still JSON.
+    fn redact_arguments(&self, arguments: &str) -> String {
+        let text = self.redact_known(arguments);
+        replace_argument_secrets(&text, &mut |kind, value| self.placeholder(kind, value))
+            .unwrap_or(text)
     }
 
     fn redact_known(&self, text: &str) -> String {
@@ -162,6 +166,53 @@ impl SecretRedactor {
         out
     }
 
+    /// [`Self::restore`] for a JSON text: a value with a quote or a line break in it (a private key)
+    /// is put back escaped, so the result is still JSON. A text that does not parse is restored as
+    /// it is.
+    pub fn restore_json(&self, text: &str) -> String {
+        fn walk(redactor: &SecretRedactor, name: &str, value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::String(text) => {
+                    let restored = redactor.restore(text);
+                    // Only under a secret name was a number masked; elsewhere the model wrote a text.
+                    let number = (text
+                        .strip_prefix(PLACEHOLDER_OPEN)
+                        .is_some_and(|rest| rest.starts_with(NUMBER))
+                        && is_secret_value(name, &restored))
+                    .then(|| serde_json::from_str::<serde_json::Number>(&restored).ok())
+                    .flatten();
+                    *value = match number {
+                        Some(number) => serde_json::Value::Number(number),
+                        None => serde_json::Value::String(restored),
+                    };
+                }
+                serde_json::Value::Array(items) => {
+                    items.iter_mut().for_each(|item| walk(redactor, name, item))
+                }
+                serde_json::Value::Object(members) => {
+                    for (name, item) in members.iter_mut() {
+                        walk(redactor, name, item);
+                    }
+                    rename_members(members, &mut |name| {
+                        name.contains(PLACEHOLDER_OPEN)
+                            .then(|| redactor.restore(name))
+                    });
+                }
+                _ => {}
+            }
+        }
+        if !text.contains(PLACEHOLDER_OPEN) {
+            return text.to_string();
+        }
+        match serde_json::from_str(text) {
+            Ok(mut value) => {
+                walk(self, "", &mut value);
+                value.to_string()
+            }
+            Err(_) => self.restore(text),
+        }
+    }
+
     /// Redact every text-bearing field of the transcript messages. The input
     /// is untouched; a redacted copy is returned.
     pub fn redact_messages(&self, messages: &[TranscriptMessage]) -> Vec<TranscriptMessage> {
@@ -185,7 +236,7 @@ impl SecretRedactor {
                             *r = self.redact(r);
                         }
                         for c in tool_calls.iter_mut() {
-                            c.arguments_json = self.redact(&c.arguments_json);
+                            c.arguments_json = self.redact_arguments(&c.arguments_json);
                         }
                     }
                     TranscriptMessage::Tool { summary, .. }
@@ -206,7 +257,7 @@ impl SecretRedactor {
         if !restores_secrets_for(&call.name) {
             return call;
         }
-        call.arguments_json = self.restore(&call.arguments_json);
+        call.arguments_json = self.restore_json(&call.arguments_json);
         call
     }
 
@@ -228,7 +279,10 @@ fn restores_secrets_for(tool: &str) -> bool {
         || name.starts_with("list_mcp_")
         || name.starts_with("read_mcp_")
         || name.starts_with("browser_")
-        || matches!(name.as_str(), "web_search" | "recursive_fetch"))
+        || matches!(
+            name.as_str(),
+            "web_search" | "recursive_fetch" | "image_generate"
+        ))
 }
 
 fn flush(r: &SecretRedactor, carry: &mut String, out: &mut Vec<Result<LlmStreamEvent, String>>) {
@@ -354,5 +408,88 @@ impl LlmClient for RedactingLlm {
 
     fn message_origin(&self) -> Option<rightkit_agent_engine_protocol::MessageOrigin> {
         self.inner.message_origin()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_engine_protocol::now_iso;
+    use rightkit_agent_engine_protocol::secret_scan::{
+        redact_irreversible, redacted_placeholder, replace_json_secrets,
+    };
+    use serde_json::{json, Value};
+
+    fn call(name: &str, arguments: String) -> ToolCall {
+        ToolCall {
+            id: "c".into(),
+            name: name.into(),
+            arguments_json: arguments,
+        }
+    }
+
+    #[test]
+    fn call_arguments_come_back_whole_and_the_boundary_mask_finds_nothing_more() {
+        let pem = concat!(
+            "-----BEGIN ",
+            "PRIVATE KEY-----\nFAKEBODY\n-----END PRIVATE KEY-----\n"
+        );
+        let arguments = json!({
+            "path": "/work/.env",
+            "content": format!("TOKEN=\"fakevalue1\"\nPRIVATE_KEY=\"{pem}\"\n"),
+            "password": "correct \"horse\" battery",
+            "pin_token": 84729384,
+            "same_token": "84729384",
+            "env": { (format!("sk-{}", "FAKE".repeat(8))): "a long plain value" },
+        });
+        let redactor = SecretRedactor::new();
+        let sent = redactor.redact_messages(&[TranscriptMessage::Assistant {
+            id: "a".into(),
+            created_at: now_iso(),
+            content: String::new(),
+            reasoning_content: None,
+            tool_calls: vec![call("write_file", arguments.to_string())],
+            pinned: false,
+            origin: None,
+        }]);
+        let TranscriptMessage::Assistant { tool_calls, .. } = &sent[0] else {
+            panic!("the message keeps its kind");
+        };
+        let masked = tool_calls[0].arguments_json.clone();
+        for secret in ["fakevalue1", "FAKE", "horse", "84729384"] {
+            assert!(!masked.contains(secret), "{masked}");
+        }
+
+        // What `rightkit-llm` does to every body: it must find nothing left, or the model would
+        // see a placeholder this session cannot restore.
+        let mut wire = json!({ "arguments": masked });
+        assert!(!replace_json_secrets("", &mut wire, &mut |kind, _| {
+            redacted_placeholder(kind)
+        }));
+        assert_eq!(redact_irreversible(&masked), masked);
+
+        let restored = redactor.restore_call(call("write_file", masked));
+        let restored: Value = serde_json::from_str(&restored.arguments_json).expect("still JSON");
+        assert_eq!(restored, arguments);
+
+        // The same number in a text the model writes stays a text.
+        let number = redactor.placeholder(NUMBER, "84729384");
+        let written = json!({ "content": number }).to_string();
+        let restored = redactor.restore_call(call("write_file", written));
+        assert_eq!(
+            restored.arguments_json,
+            json!({ "content": "84729384" }).to_string()
+        );
+    }
+
+    #[test]
+    fn a_tool_that_sends_its_arguments_away_keeps_the_placeholder() {
+        let redactor = SecretRedactor::new();
+        let prompt = redactor.redact(&format!("draw sk-{}", "FAKE".repeat(8)));
+        let arguments = json!({ "prompt": prompt }).to_string();
+        for tool in ["image_generate", "web_search", "mcp__x__y"] {
+            let kept = redactor.restore_call(call(tool, arguments.clone()));
+            assert_eq!(kept.arguments_json, arguments, "{tool}");
+        }
     }
 }
