@@ -164,6 +164,13 @@ impl<'a> Package<'a> {
             });
         }
         let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(map_zip)?;
+        // The reader keeps only the last of several entries with one name, so the check on names
+        // below sees only those that differ in case.
+        if zip.has_duplicate_names() {
+            return Err(DocsError::Malformed(
+                "two entries have the same name".into(),
+            ));
+        }
         if zip.len() > limits.max_entries {
             return Err(DocsError::ArchiveLimit(format!(
                 "{} entries, limit {}",

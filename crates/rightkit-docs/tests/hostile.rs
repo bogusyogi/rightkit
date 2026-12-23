@@ -20,6 +20,27 @@ fn docx_with(part_name: &str, part: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn two_entries_of_one_name_are_refused() {
+    let (first, second) = ("word/same-1.xml", "word/same-2.xml");
+    let mut parts = unzip(&rich_docx());
+    parts.insert(first.into(), b"<a/>".to_vec());
+    parts.insert(second.into(), b"<b/>".to_vec());
+    let files: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    // The writer refuses a second equal name, so the name is changed in the finished file.
+    let mut bytes = zip_of(&files);
+    for at in 0..=bytes.len() - second.len() {
+        if bytes[at..].starts_with(second.as_bytes()) {
+            bytes[at..at + first.len()].copy_from_slice(first.as_bytes());
+        }
+    }
+    let e = read_bytes_err(&bytes);
+    assert!(matches!(e, DocsError::Malformed(_)), "{e}");
+}
+
+#[test]
 fn zip_bomb_by_ratio_is_refused_before_any_parser_runs() {
     // 12 MiB of zeros compresses to a few KiB: far past the 200:1 ratio.
     let bomb = docx_with("word/bomb.xml", &vec![b' '; 12 << 20]);
