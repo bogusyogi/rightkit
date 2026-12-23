@@ -61,10 +61,11 @@ pub(super) fn fetch_audio_media(
     // history lifecycle lock, which is the authoritative race window.
     if let Some(target_id) = job.attach_to.as_deref() {
         if !entitlements.combined_media {
-            return Err(ExtractionError::other(format!(
-                "Transcribing a saved download needs {} Pro. Upgrade in Settings.",
-                rightkit_ingest_protocol::host::host().product
-            )));
+            return Err(ExtractionError::other(
+                rightkit_ingest_protocol::host::host()
+                    .text
+                    .transcribe_saved_needs_pro,
+            ));
         }
         if !crate::history::attach_target_exists(&out_dir, target_id) {
             return Err(ExtractionError::cancelled());
@@ -348,7 +349,7 @@ pub(super) fn compute_audio_transcript(
         Some("transcribing"),
         EmitOpts::default(),
     );
-    // Speech runs only in HeardRight; with no service the job fails "HeardRight required".
+    // Speech runs only in HeardRight; with no service the job fails with the host's `speech_unavailable`.
     let out = crate::asr::transcribe(wav_path.as_path(), cancel_token, &|pct, msg| {
         emit(
             sink,
@@ -438,9 +439,6 @@ fn restore_backup(backup: &Path, destination: &Path) {
 const WINDOWS_ERROR_SHARING_VIOLATION: i32 = 32;
 const WINDOWS_ERROR_LOCK_VIOLATION: i32 = 33;
 
-const EXISTING_FILE_IN_USE: &str =
-    "The existing file is open in another app. Close it and try again.";
-
 /// A rename refused because the file is held open elsewhere.
 fn is_file_in_use_error(error: &std::io::Error) -> bool {
     // Windows only: elsewhere these raw codes mean other things and a denied
@@ -528,7 +526,11 @@ fn publish_staged_media(
                 published.rollback();
                 if matches!(&e, rightkit_fs::FsError::Io { source, .. } if is_file_in_use_error(source))
                 {
-                    return Err(ExtractionError::other(EXISTING_FILE_IN_USE));
+                    return Err(ExtractionError::other(
+                        rightkit_ingest_protocol::host::host()
+                            .text
+                            .existing_file_in_use,
+                    ));
                 }
                 return Err(ExtractionError::other(format!(
                     "save downloaded media: {e}"

@@ -58,6 +58,7 @@ export function matchesSourceFilter(
       : category === filter;
 }
 
+/** The app's words for the list groups and item types. */
 export interface WorkspaceLabels {
   inProgress: string;
   today: string;
@@ -72,21 +73,6 @@ export interface WorkspaceLabels {
   article: string;
   transcript: string;
 }
-
-export const DEFAULT_WORKSPACE_LABELS: WorkspaceLabels = {
-  inProgress: "In Progress",
-  today: "Today",
-  yesterday: "Yesterday",
-  previousWeek: "Previous 7 Days",
-  recent: "Recent",
-  audio: "Audio",
-  video: "Video",
-  audioTranscript: "Audio + transcript",
-  videoTranscript: "Video + transcript",
-  carousel: "Carousel",
-  article: "Article",
-  transcript: "Transcript",
-};
 
 function parseDate(raw: string | undefined): Date | null {
   return raw ? parseTimestamp(raw) : null;
@@ -112,7 +98,7 @@ export function rowDate(source: WorkspaceSource, history: HistoryRow[]): string 
 export function typeLabelForSource(
   source: WorkspaceSource,
   history: HistoryRow[],
-  labels: WorkspaceLabels = DEFAULT_WORKSPACE_LABELS,
+  labels: WorkspaceLabels,
 ): string {
   const spec = source.type === "queue" ? source.job.media : undefined;
   const action =
@@ -148,7 +134,7 @@ export function typeLabelForSource(
 export function sourceSubtitle(
   source: WorkspaceSource,
   history: HistoryRow[],
-  labels: WorkspaceLabels = DEFAULT_WORKSPACE_LABELS,
+  labels: WorkspaceLabels,
 ): string {
   const row = historyOf(source, history);
   const duration = row?.duration_s;
@@ -166,7 +152,7 @@ export function sourceSubtitle(
 export function sourceRowLine(
   source: WorkspaceSource,
   history: HistoryRow[],
-  labels: WorkspaceLabels = DEFAULT_WORKSPACE_LABELS,
+  labels: WorkspaceLabels,
 ): string {
   return source.type === "queue" && source.job.stage !== "done"
     ? statusText(source.job)
@@ -176,7 +162,7 @@ export function sourceRowLine(
 export function sourceSections<S extends WorkspaceSource>(
   sources: S[],
   history: HistoryRow[],
-  labels: WorkspaceLabels = DEFAULT_WORKSPACE_LABELS,
+  labels: WorkspaceLabels,
 ): [string, S[]][] {
   const groups = new Map<string, S[]>();
   const active = sources.filter((source) => source.type === "queue" && source.job.stage !== "done");

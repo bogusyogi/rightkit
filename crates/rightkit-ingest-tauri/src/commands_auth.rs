@@ -2,7 +2,7 @@ use super::*;
 
 #[tauri::command]
 pub fn sign_in(app: tauri::AppHandle, platform: String, url: Option<String>) -> Result<(), String> {
-    crate::license::require_pro("Source sign-in")?;
+    crate::license::require_pro(|text| text.sign_in_needs_pro)?;
     let (login_url, sub) = match platform.to_ascii_lowercase().as_str() {
         "instagram" => ("https://www.instagram.com/accounts/login/", "instagram"),
         "threads" => ("https://www.threads.com/login/", "threads"),
@@ -132,7 +132,7 @@ fn import_auth_cookies_blocking(
     cookies_text: String,
     queue: &Queue,
 ) -> Result<AuthStatus, String> {
-    crate::license::require_pro("Source cookie import")?;
+    crate::license::require_pro(|text| text.cookie_import_needs_pro)?;
     let sub = auth_subdir(&platform)?;
     if sub != "instagram" {
         return Err("cookie import is currently supported for Instagram".to_string());
@@ -186,7 +186,7 @@ fn import_auth_from_browser_blocking(
     browser: String,
     queue: &Queue,
 ) -> Result<AuthStatus, String> {
-    crate::license::require_pro("Source cookie import")?;
+    crate::license::require_pro(|text| text.cookie_import_needs_pro)?;
     let sub = auth_subdir(&platform)?;
     if sub != "instagram" {
         return Err("browser cookie import is currently supported for Instagram".to_string());

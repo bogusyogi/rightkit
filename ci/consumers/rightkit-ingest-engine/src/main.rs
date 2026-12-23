@@ -1,7 +1,9 @@
 //! Offline proof for `rightkit-ingest-engine` 0.1.0: the public API only.
 
 use rightkit_ingest_engine::cloud_sync_settings::SyncSettings;
-use rightkit_ingest_protocol::host::{install, CloudNames, IngestHostConfig, LicenceNames};
+use rightkit_ingest_protocol::host::{
+    install, CloudNames, IngestHostConfig, IngestText, LicenceNames,
+};
 
 fn config() -> IngestHostConfig {
     IngestHostConfig {
@@ -29,6 +31,7 @@ fn config() -> IngestHostConfig {
             requests_extras_key: "example.requests",
             default_device_name: "Example Mac",
         },
+        text: IngestText::FIELD_NAMES,
     }
 }
 

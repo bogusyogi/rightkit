@@ -58,7 +58,10 @@ pub fn open_profile_browser(
     #[cfg(windows)]
     close_profile_browser_processes(profile_dir);
     let browser = default_browser_executable().ok_or_else(|| {
-        "No Chromium-family browser (Chrome, Edge, or Brave) found for sign-in".to_string()
+        rightkit_ingest_protocol::host::host()
+            .text
+            .no_sign_in_browser
+            .to_string()
     })?;
     // Record which browser created this profile so the engine passes the matching
     // `--cookies-from-browser <kind>:` keyword (the decryption scheme differs by

@@ -80,8 +80,4 @@ export function RuntimeEmpty({ title, body, look }: { title: string; body: strin
 
 export const panelWrap = "flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-3";
 
-export function formatPanelTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
-}
+export { formatPanelTime } from "./formatPanelTime.js";

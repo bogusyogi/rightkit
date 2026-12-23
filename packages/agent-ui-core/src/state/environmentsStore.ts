@@ -85,6 +85,11 @@ function firstRuntimeSupportedEnvironment(
   );
 }
 
+/** The environment the list marks as selected, if any. */
+export function selectedEnvironment(state: EnvironmentsStoreState) {
+  return state.list?.environments.find((entry) => entry.id === state.selectedId);
+}
+
 export const useEnvironmentsStore = create<EnvironmentsStoreState>((set, get) => {
   let listRequest = 0;
   let scriptsRequest = 0;

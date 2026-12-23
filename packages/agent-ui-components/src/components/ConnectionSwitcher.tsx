@@ -9,6 +9,7 @@ import type {
   ConnectionProfileKind,
 } from "@rightkit/agent-ui-core/state/connectionProfiles";
 import { useConnectionSwitcher, type ConnectionEditorState as EditorState } from "../hooks/useConnectionSwitcher.js";
+import { canSubmitConnectionEditor } from "../hooks/connectionEditorSubmit.js";
 
 export interface ConnectionSwitcherProps {
   config: DaemonConfig | null;
@@ -213,12 +214,7 @@ export function ConnectionSwitcher({
                 </button>
                 <button
                   type="submit"
-                  disabled={
-                    Boolean(pendingAction) ||
-                    !editor.name.trim() ||
-                    !editor.normalizedBaseUrl.trim() ||
-                    (editor.authKind === "api_key_header" && !editor.authHeaderName.trim())
-                  }
+                  disabled={Boolean(pendingAction) || !canSubmitConnectionEditor(editor)}
                   className="rounded bg-accent px-2 py-1 text-[11px] font-semibold text-on-accent disabled:opacity-40"
                 >
                   {pendingAction ? "Saving…" : "Save connection"}

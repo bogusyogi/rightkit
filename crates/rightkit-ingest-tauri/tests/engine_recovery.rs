@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rightkit_ingest_engine::engine_main;
-use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, LicenceNames};
+use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, IngestText, LicenceNames};
 use rightkit_ingest_tauri::shell_config::{ShellConfig, WindowSurface};
 use rightkit_roots::mode::AppId;
 use rightkit_speech_client::HostRole;
@@ -38,6 +38,7 @@ fn host() -> IngestHostConfig {
             requests_extras_key: "rightkit.test.requests",
             default_device_name: "Rightkit Test Device",
         },
+        text: IngestText::FIELD_NAMES,
     }
 }
 

@@ -76,3 +76,13 @@ export async function performReferenceAction(
     openDock("files", "files");
   }
 }
+
+/** Runs an action on the queued or transcript reference with this id, when it is still present. */
+export function performReferenceActionById(
+  references: readonly ReferenceMeta[] | null | undefined,
+  id: string,
+  action: ActionableReferenceAction,
+): Promise<void> | undefined {
+  const reference = references?.find((item) => item.id === id);
+  return reference ? performReferenceAction(reference, action) : undefined;
+}

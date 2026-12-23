@@ -6,13 +6,11 @@ import { countDiffStats } from "./transcriptParsing.js";
 import { resolveToolApproval } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig, ProtocolEvent, TranscriptDensity } from "@rightkit/agent-ui-core/lib/types";
 import { normalizeTranscriptDensity } from "@rightkit/agent-ui-core/lib/transcriptGroups";
+import { looksLikeDiff } from "./transcriptParsing.js";
+import { sortEventsBySeq, withOccurrenceIndex } from "./transcriptEvents.js";
+import { diffDisplayPath, truncateOutput } from "./transcriptDisplay.js";
 
 const FILE_EDIT_TOOL_NAMES = new Set(["edit_file", "multi_edit", "write_file", "apply_patch"]);
-const DIFF_SHAPE_PATTERN = /^@@|\n@@|\n[+-]|\n```diff/m;
-
-function looksLikeDiff(text: string): boolean {
-  return DIFF_SHAPE_PATTERN.test(text);
-}
 
 function parseEditedFilePath(argumentsJson: string): string | null {
   try {
@@ -122,12 +120,10 @@ export function ToolCallCard({
   const parsedArgs = useMemo(() => parseArgs(args ?? ""), [args]);
   const stdout = useMemo(() => extractStdout(summary ?? ""), [summary]);
   const exitCode = useMemo(() => extractExitCode(summary ?? ""), [summary]);
-  const stdoutTruncated = stdout.length > STDOUT_TRUNCATE_LIMIT;
-  const stdoutShown = stdoutTruncated
-    ? `${stdout.slice(0, STDOUT_TRUNCATE_LIMIT)}\n… (truncated)`
-    : stdout;
+  const limited = truncateOutput(stdout, STDOUT_TRUNCATE_LIMIT);
+  const stdoutShown = limited.truncated ? `${limited.head}\n… (truncated)` : stdout;
   const [expanded, setExpanded] = useState(open);
-  const preview = stdout.slice(0, STDOUT_PREVIEW_LIMIT);
+  const preview = truncateOutput(stdout, STDOUT_PREVIEW_LIMIT);
   const d = resolveStreamDensity(density);
   const dens = STREAM_DENSITY[d];
 
@@ -187,8 +183,8 @@ export function ToolCallCard({
         </details>
       ) : (
         <div className="border-t border-line bg-bg px-3 py-1.5 text-[11px] text-text-3 font-mono truncate">
-          {preview}
-          {stdout.length > STDOUT_PREVIEW_LIMIT ? "…" : ""}
+          {preview.head}
+          {preview.truncated ? "…" : ""}
         </div>
       )}
     </article>
@@ -314,7 +310,7 @@ export function DiffCard({
   density?: StreamDensity | null;
 }) {
   const [expanded, setExpanded] = useState(true);
-  const trimmedPath = filePath.replace(/^(a|b)\//, "");
+  const trimmedPath = diffDisplayPath(filePath);
   const d = resolveStreamDensity(density);
   const dens = STREAM_DENSITY[d];
 
@@ -476,7 +472,7 @@ export default function TranscriptStream({
 }: TranscriptStreamProps) {
   const d = resolveStreamDensity(density);
   const dens = STREAM_DENSITY[d];
-  const sorted = useMemo(() => [...events].sort((a, b) => a.seq - b.seq), [events]);
+  const sorted = useMemo(() => sortEventsBySeq(events), [events]);
   if (sorted.length === 0) {
     return (
       <>
@@ -508,25 +504,18 @@ export default function TranscriptStream({
         onReview={handleReviewEditedFiles}
         onUndo={onUndoEditedFiles}
       >
-        {(() => {
-          // The same file can be edited more than once in a turn; key by
-          // occurrence per path instead of array position.
-          const occurrences = new Map<string, number>();
-          return files.map((file) => {
-            const occurrence = occurrences.get(file.filePath) ?? 0;
-            occurrences.set(file.filePath, occurrence + 1);
-            return (
-              <DiffCard
-                key={`${file.filePath}#${occurrence}`}
-                filePath={file.filePath}
-                additions={file.additions}
-                deletions={file.deletions}
-                diff={file.diff}
-                density={d}
-              />
-            );
-          });
-        })()}
+        {/* The same file can be edited more than once in a turn; key by
+            occurrence per path instead of array position. */}
+        {withOccurrenceIndex(files, (file) => file.filePath).map(({ item: file, occurrence }) => (
+          <DiffCard
+            key={`${file.filePath}#${occurrence}`}
+            filePath={file.filePath}
+            additions={file.additions}
+            deletions={file.deletions}
+            diff={file.diff}
+            density={d}
+          />
+        ))}
       </EditedFilesSummary>,
     );
   };

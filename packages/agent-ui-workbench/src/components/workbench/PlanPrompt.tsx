@@ -1,5 +1,6 @@
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { usePlanDraft } from "./usePlanDraft.js";
+import { planStepRows } from "./planEditing.js";
 
 export default function PlanPrompt({
   plan,
@@ -42,7 +43,7 @@ export default function PlanPrompt({
               onChange={(event) =>
                 update(step.id, event.target.value)
               }
-              rows={Math.max(1, Math.min(4, Math.ceil(step.text.length / 64)))}
+              rows={planStepRows(step.text)}
               aria-label={`Plan step ${index + 1}`}
               className="min-h-9 resize-y rounded-lg border border-line bg-panel px-3 py-2 text-[13px] leading-relaxed text-text outline-none focus:border-accent"
             />
