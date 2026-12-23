@@ -399,6 +399,14 @@
       "types": "./dist/lib/types/triggers.d.ts",
       "import": "./dist/lib/types/triggers.js"
     },
+    "./lib/bootProbation": {
+      "types": "./dist/lib/bootProbation.d.ts",
+      "import": "./dist/lib/bootProbation.js"
+    },
+    "./lib/logs": {
+      "types": "./dist/lib/logs.d.ts",
+      "import": "./dist/lib/logs.js"
+    },
     "./lib/types/references": {
       "types": "./dist/lib/types/references.d.ts",
       "import": "./dist/lib/types/references.js"

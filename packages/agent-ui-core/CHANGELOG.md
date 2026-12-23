@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- `lib/bootProbation` and `lib/logs` are exported under their own subpaths.
 - Each `lib/types/*` module is exported under its own subpath.
 - Daemon client, types, stores and helpers resynced from the CodeRight desktop app, with new subpaths for the modules it added and a new dependency on `@rightkit/tauri`.
 - The command palette lists sessions first and eight recent ones until a query is typed; it takes `labels` and `paletteWidth`.
