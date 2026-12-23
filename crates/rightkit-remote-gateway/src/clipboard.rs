@@ -53,16 +53,7 @@ pub fn read(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> 
             "bytes": 0,
         }));
     };
-    #[cfg(any(target_os = "macos", windows))]
-    if super::sensitive::sensitive_value(&text).is_some() {
-        return Err(Refusal::new(
-            "sensitive_content",
-            format!(
-                "the clipboard holds what looks like a card number, bank detail or government ID; {app} does not hand that to an agent",
-                app = crate::config::product()
-            ),
-        ));
-    }
+    refuse_sensitive(&text)?;
     let chars = text.chars().count();
     let digest = rightkit_fs::digest::sha256_bytes(text.as_bytes());
     let bind = approvals::bind_of(&[
@@ -101,4 +92,37 @@ pub fn read(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> 
         "returned": end,
         "bytes": end,
     }))
+}
+
+/// Refuses clipboard text that holds a card number, bank detail or government ID.
+fn refuse_sensitive(text: &str) -> Result<()> {
+    if super::sensitive::sensitive_value(text).is_some() {
+        return Err(Refusal::new(
+            "sensitive_content",
+            format!(
+                "the clipboard holds what looks like a card number, bank detail or government ID; {app} does not hand that to an agent",
+                app = crate::config::product()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refuse_sensitive;
+
+    // The read path's screen, on given text: the computer's clipboard is not touched.
+    #[test]
+    fn unspaced_government_ids_are_not_handed_over() {
+        for text in ["123456789", "234123412346"] {
+            let refusal = refuse_sensitive(text).expect_err("a government ID");
+            assert_eq!(refusal.code, "sensitive_content");
+        }
+    }
+
+    #[test]
+    fn a_meeting_time_is_handed_over() {
+        assert!(refuse_sensitive("Meeting at 10:30 on Friday").is_ok());
+    }
 }

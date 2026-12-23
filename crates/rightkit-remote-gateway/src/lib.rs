@@ -112,9 +112,8 @@ pub mod procs;
 pub mod protected_store;
 pub mod push_key;
 pub mod screen;
-// Pure text rules; browser_tools uses them on every platform, screen control only on macOS and Windows.
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
-mod sensitive;
+// What is never typed or handed over for the user: rightkit-automation's rules, the one copy.
+use rightkit_automation::sensitive;
 pub mod settings;
 pub mod term;
 pub mod unlock;

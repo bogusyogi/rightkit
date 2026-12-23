@@ -1,3 +1,4 @@
+use rightkit_remote_gateway::browser_tools::{Control, Decision, Intent, decide};
 use rightkit_remote_gateway::config::{GatewayConfig, config};
 use rightkit_remote_gateway::{Origin, manifest, redact};
 
@@ -31,4 +32,28 @@ fn redaction_is_re_exported_from_the_approvals_crate() {
     let token = format!("gh{}{}", "p_", "c".repeat(36));
     let (clean, count) = redact::redact(&format!("a {token} b"));
     assert_eq!((clean.as_str(), count), ("a [redacted] b", 1));
+}
+
+/// The decision on typing `text` into an ordinary field of a web page.
+fn typing(text: &str) -> Decision {
+    let control = Control {
+        name: "Notes",
+        sensitive: false,
+    };
+    let intent = Intent::Fill {
+        control: &control,
+        text,
+    };
+    decide(&intent, || false)
+}
+
+#[test]
+fn unspaced_government_ids_are_not_typed() {
+    assert_eq!(typing("123456789"), Decision::SensitiveInput);
+    assert_eq!(typing("234123412346"), Decision::SensitiveInput);
+}
+
+#[test]
+fn a_meeting_time_is_typed() {
+    assert_eq!(typing("Meeting at 10:30 on Friday"), Decision::Go);
 }

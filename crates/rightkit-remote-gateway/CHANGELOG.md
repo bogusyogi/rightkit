@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Security: the never-typed and never-read rules are now `rightkit_automation::sensitive`, replacing a stale copy. Unspaced Social Security, Social Insurance and Aadhaar numbers are refused; so is any other nine-digit number that could be a Social Security number. "Meeting at 10:30 on Friday" is no longer read as a tax ID. Now allowed: a 4-4-4 number that fails the Aadhaar checksum, and a PAN split apart or joined to other letters.
 - **Breaking:** the public API carries `rightkit-google-identity` 0.4 (`Home`) and `rightkit-google-apis` 0.3 (`WritePolicy::limits`). The gateway reads the name a host sets on `rightkit-chat-bridge` 0.3; a name set on 0.2 is not seen.
 - Additive: `owner_settings` carries the hub's end of the owner channel, moved from an app: `hub_route`, `OwnerChannel`, `queued_hub_command`, `hub_result_wait` and `take_hub_result`. Requires `rightkit-wait`. Not compiled.
 - `safetyRecheck` and `workLinks` are owner-only settings (`PROTECTED_KEYS`).
