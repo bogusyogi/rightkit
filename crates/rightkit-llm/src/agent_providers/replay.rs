@@ -1874,7 +1874,7 @@ mod tests {
             }
         }
         for scenario in ["retry_then_succeed", "policy_exhausted"] {
-            let events: Vec<FailoverEvent> = lines_on_disk(scenario);
+            let events: Vec<StoredFailoverEvent> = lines_on_disk(scenario);
             assert!(!events.is_empty());
         }
         let rollups: Vec<UsageRollup> = lines_on_disk("two_turns");
