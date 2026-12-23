@@ -4,13 +4,12 @@ import {
   type CliProviderId,
   type CliProviderEligibility,
   type CliProviderCardSnapshot,
-  type CliAccountProfile,
-  type CliAuthMode,
-  type CliTransportKind,
-  type HarnessAttestation,
   type HarnessAttestationRow,
   type HarnessIsolationMode,
+  type CliAccountProfile,
   type CliDelegationPolicy,
+  type CliHarnessAttestation,
+  type CliProviderCard,
 } from "./types/cliProviders.js";
 import type { CliAccountProfileView } from "./daemon/config-host.js";
 import type { DaemonCliProvider } from "./daemon/cli-providers.js";
@@ -28,7 +27,7 @@ export interface CliProviderDisplay {
   displayName: string;
   shortLabel: string;
   loginCommand: string;
-  transport: CliTransportKind;
+  transport: CliProviderCard["transport"];
   isolationMode: HarnessIsolationMode;
 }
 
@@ -165,7 +164,7 @@ export interface ProviderActivationView {
   id: CliProviderId;
   signedIn: boolean;
   status: ProviderActivationStatus;
-  authMode: CliAuthMode;
+  authMode: CliAccountProfile["auth_mode"];
   profileLabel: string | null;
   accountFingerprint: string | null;
   lastVerifiedAt: string | null;
@@ -190,7 +189,7 @@ export function buildProviderActivationViews(
       id,
       signedIn: profile?.signedIn ?? false,
       status: activationStatusFor(profile),
-      authMode: (profile?.authMode ?? "unknown") as CliAuthMode,
+      authMode: (profile?.authMode ?? "unknown") as CliAccountProfile["auth_mode"],
       profileLabel: profile?.label ?? null,
       accountFingerprint: profile?.accountFingerprint ?? null,
       lastVerifiedAt: profile?.lastVerifiedAt ?? null,
@@ -199,22 +198,7 @@ export function buildProviderActivationViews(
   return map;
 }
 
-export interface CliHarnessAttestationRowWire {
-  attestationId: string;
-  providerId: CliProviderId;
-  executableSha256: string;
-  binaryVersion: string;
-  protocolVersion: string;
-  profileHash: string;
-  policyHash: string;
-  toolSchemaHash: string;
-  operatingSystem: string;
-  architecture: string;
-  isolationMode: HarnessIsolationMode;
-  passedProbes: string[];
-  failedProbes: string[];
-  verifiedAt: string;
-}
+export type CliHarnessAttestationRowWire = CliHarnessAttestation & { attestationId: string };
 
 export function renderHarnessAttestation(
   row: CliHarnessAttestationRowWire,
@@ -222,7 +206,7 @@ export function renderHarnessAttestation(
 ): HarnessAttestationRow {
   const ageMs = Date.parse(row.verifiedAt) ? now.getTime() - Date.parse(row.verifiedAt) : 0;
   return {
-    attestation: row as unknown as HarnessAttestation,
+    attestation: row,
     ageLabel: formatAgeLabel(ageMs),
     qualified: row.failedProbes.length === 0,
   };
@@ -334,7 +318,7 @@ function eligibilityFromDaemon(provider: DaemonCliProvider): CliProviderEligibil
         : provider.auth.state === "unqualified"
           ? { kind: "harness_verification_required" }
           : { kind: "login_required" };
-    case "login_required":
+    default:
       return { kind: "login_required" };
   }
 }
@@ -347,17 +331,6 @@ export function buildProviderCardSnapshots(input: BuildSnapshotInput): CliProvid
   return ids.map((id) => {
     const display = getProviderDisplay(id);
     const provider = providers.get(id);
-    const profile: CliAccountProfile | null = provider?.auth.launchReady
-      ? {
-          id: `${id}/${provider.auth.accountLabel ?? "default"}`,
-          providerId: id,
-          label: provider.auth.accountLabel ?? "default",
-          authMode: provider.auth.mode,
-          signedIn: true,
-          accountFingerprint: null,
-          lastVerifiedAt: null,
-        }
-      : null;
     return {
       providerId: id,
       displayName: display.displayName,
@@ -370,16 +343,11 @@ export function buildProviderCardSnapshots(input: BuildSnapshotInput): CliProvid
         source: provider?.auth.source ?? "managed_cli",
         state: provider?.auth.state ?? "unavailable",
       },
-      profile,
       attestation: null,
       eligibility: provider
         ? eligibilityFromDaemon(provider)
         : { kind: "harness_verification_required" },
-      models: (provider?.models.items ?? []).map((model) => ({
-        id: model,
-        label: model,
-        description: provider?.models.source ?? "Native CLI discovery",
-      })),
+      models: provider?.models.items ?? [],
     };
   });
 }
@@ -391,6 +359,7 @@ export function defaultDelegationPolicy(
   return {
     allowedChildProviders,
     defaultChildProvider,
+    roleRoutes: {},
     permitModelProviderHints: true,
     maxDepth: 2,
     maxParallelChildren: 4,

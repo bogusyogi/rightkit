@@ -167,6 +167,10 @@
       "types": "./dist/hooks/useDirectConnections.d.ts",
       "import": "./dist/hooks/useDirectConnections.js"
     },
+    "./hooks/useProvidersTab": {
+      "types": "./dist/hooks/useProvidersTab.d.ts",
+      "import": "./dist/hooks/useProvidersTab.js"
+    },
     "./hooks/useApiKeyAccounts": {
       "types": "./dist/hooks/useApiKeyAccounts.d.ts",
       "import": "./dist/hooks/useApiKeyAccounts.js"

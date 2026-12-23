@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- Changed: `lib/cliProviders`, `lib/daemon/cli-providers` and `lib/types/cliProviders` use the server's `/cli-providers` wire shapes. `CliAccountProfile` is snake_case, `CliDelegationPolicy` has `roleRoutes`, card snapshots drop `profile` and list model ids, and `CliProvidersSnapshot`, `DaemonCliAttestation`, `HarnessAttestation`, `CliModelEntry`, `SpawnRuntimeKind`, `isAuthenticatedCli`, `CliBindingStatus` and `ResumeStrategy` are gone.
 - `lib/bootProbation` and `lib/logs` are exported under their own subpaths.
 - New `lib/runRoles` (run steps, phases and verdict; all wording through `RunWording`) and `lib/sessionGroups` (sessions by folder, forks nested under their parent).
 - Each `lib/types/*` module is exported under its own subpath.

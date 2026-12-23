@@ -1,22 +1,14 @@
 import { useDirectConnections } from "../../../hooks/useDirectConnections.js";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import {
-  buildProviderCardSnapshots,
   getProviderDisplay,
-  readyOnlyChildPolicy,
   shortLabelForProvider,
   type CliProviderCardSnapshot,
 } from "@rightkit/agent-ui-core/lib/cliProviders";
 import type { DaemonConfig, OrchestrationSettings } from "@rightkit/agent-ui-core/lib/types";
-import type { CliDelegationPolicy } from "@rightkit/agent-ui-core/lib/types/cliProviders";
-import {
-  getCliDelegationPolicy,
-  listCliProviders,
-  mutateCliProvider,
-  setCliDelegationPolicy,
-  type CliProviderMutation,
-} from "@rightkit/agent-ui-core/lib/daemon/cli-providers";
+import type { CliProviderMutation } from "@rightkit/agent-ui-core/lib/daemon/cli-providers";
+import { providerCardAction, useProvidersTab } from "../../../hooks/useProvidersTab.js";
 import ChildProviderPolicy from "./ChildProviderPolicy.js";
 import ApiKeyAccounts from "./ApiKeyAccounts.js";
 import { hostAppName } from "../../../appName.js";
@@ -99,103 +91,29 @@ export default function ProvidersTab({
   sessionId,
   onLoginCliProvider,
 }: ProvidersTabProps) {
-  const [providers, setProviders] = useState<
-    Awaited<ReturnType<typeof listCliProviders>>["providers"]
-  >([]);
-  const [attestationError, setAttestationError] = useState<string | null>(null);
-  const [pendingProvider, setPendingProvider] = useState<string | null>(null);
-  const [delegationPolicy, setDelegationPolicyState] = useState<CliDelegationPolicy | null>(null);
+  const {
+    snapshots,
+    error: attestationError,
+    setError,
+    pendingProvider,
+    delegationPolicy,
+    updateDelegationPolicy,
+    runProviderAction,
+    providerCounts,
+    configuredCount,
+    detectedCount,
+    unconfiguredCount,
+  } = useProvidersTab({ config, sessionId, settings, onLoginCliProvider });
   const { connections, catalogGroups, load, addConnection, probeConnection, deleteConnection } =
-    useDirectConnections({ config, onError: setAttestationError, withCatalog: true });
+    useDirectConnections({ config, onError: setError, withCatalog: true });
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      if (!config) return;
-      try {
-        const snapshot = await listCliProviders(config);
-        if (!cancelled) {
-          setProviders(snapshot.providers);
-          setAttestationError(null);
-        }
-        if (!sessionId) {
-          if (!cancelled) setDelegationPolicyState(null);
-          return;
-        }
-        try {
-          const policy = await getCliDelegationPolicy(config, sessionId);
-          if (!cancelled) setDelegationPolicyState(policy);
-        } catch (error) {
-          if (!cancelled) {
-            setDelegationPolicyState(null);
-            setAttestationError(
-              error instanceof Error ? error.message : "Delegation policy unavailable",
-            );
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setAttestationError(err instanceof Error ? err.message : "unavailable");
-        }
-      }
-    };
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [config, sessionId]);
-
-  const updateDelegationPolicy = async (policy: CliDelegationPolicy) => {
-    if (!config || !sessionId) return;
-    policy = readyOnlyChildPolicy(policy, providers);
-    const previous = delegationPolicy;
-    setDelegationPolicyState(policy);
-    try {
-      setDelegationPolicyState(await setCliDelegationPolicy(config, sessionId, policy));
-      setAttestationError(null);
-    } catch (error) {
-      setDelegationPolicyState(previous);
-      setAttestationError(
-        error instanceof Error ? error.message : "Delegation policy update failed",
-      );
-    }
-  };
-
-  const runProviderAction = async (
-    provider: CliProviderCardSnapshot["providerId"],
-    action: CliProviderMutation,
-  ) => {
-    if (!config) return;
-    setPendingProvider(provider);
-    setAttestationError(null);
-    try {
-      const snapshot = await mutateCliProvider(config, provider, action);
-      setProviders(snapshot.providers);
-      if (action === "login") onLoginCliProvider?.(provider);
-    } catch (error) {
-      setAttestationError(error instanceof Error ? error.message : "Provider action failed");
-    } finally {
-      setPendingProvider(null);
-    }
-  };
-
-  const snapshots = buildProviderCardSnapshots({ providers });
-  const configuredCount = snapshots.filter((s) => s.auth.launchReady).length;
-  const detectedCount = snapshots.filter((s) => s.auth.detectedSignedIn).length;
   const summaryParts = [`${configuredCount} of ${snapshots.length} launch-ready`];
   if (detectedCount > 0)
     summaryParts.push(`${detectedCount} ambient sign-in${detectedCount === 1 ? "" : "s"} detected`);
-  if (snapshots.length - configuredCount > 0) {
+  if (unconfiguredCount > 0) {
     summaryParts.push(
-      `${snapshots.length - configuredCount} need${snapshots.length - configuredCount === 1 ? "s" : ""} routing or verification`,
+      `${unconfiguredCount} need${unconfiguredCount === 1 ? "s" : ""} routing or verification`,
     );
-  }
-
-  const providerCounts = new Map<string, number>();
-  if (settings) {
-    for (const model of settings.models) {
-      providerCounts.set(model.provider, (providerCounts.get(model.provider) ?? 0) + 1);
-    }
   }
 
   return (
@@ -345,11 +263,6 @@ function ProviderCard({
         <div className="min-w-0">
           <strong className="text-[13px] font-semibold text-text">{display.displayName}</strong>
           <p className="mt-0.5 truncate text-[12px] text-text-3">{status}</p>
-          {snapshot.profile?.accountFingerprint ? (
-            <p className="mt-0.5 text-[11px] font-mono text-text-3">
-              fingerprint · {snapshot.profile.accountFingerprint}
-            </p>
-          ) : null}
         </div>
         <div className="flex flex-col items-end gap-1">
           <span
@@ -387,12 +300,7 @@ function ProviderCard({
             : "rounded-lg border border-line px-3 py-2 text-[12px] font-semibold text-text-2 hover:bg-panel hover:text-text disabled:opacity-40"
         }
         disabled={pending || !snapshot.binaryInstalled}
-        onClick={() =>
-          onAction(
-            snapshot.providerId,
-            snapshot.auth.state === "unqualified" ? "verify-harness" : "login",
-          )
-        }
+        onClick={() => onAction(snapshot.providerId, providerCardAction(snapshot))}
         type="button"
         data-testid={`provider-card-${snapshot.providerId}-sign-in`}
       >
