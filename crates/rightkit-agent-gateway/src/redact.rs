@@ -245,21 +245,27 @@ fn matches_at(bytes: &[u8], at: usize) -> Option<usize> {
     assignment(bytes, at).map(|value_at| value_at + value_len(&bytes[value_at..]))
 }
 
-/// Whether a terminal colour code (`[32m`, with or without its escape character) ends at `at`: its
-/// `m` is no part of the word that follows.
+/// Whether a terminal control sequence ends at `at`, such as `[32m`, `[K` (with or without the
+/// escape character) or `ESC ( B`: its last letter is no part of the word that follows.
 fn after_colour(bytes: &[u8], at: usize) -> bool {
-    let Some(codes) = bytes[..at].strip_suffix(b"m") else {
+    let Some((last, codes)) = bytes[..at].split_last() else {
         return false;
     };
+    if codes.len() >= 2 && codes[codes.len() - 2] == 0x1b {
+        return matches!(codes[codes.len() - 1], b'('..=b'/' | b'[');
+    }
+    if !last.is_ascii_alphabetic() {
+        return false;
+    }
     let digits = codes
         .iter()
         .rev()
-        .take(16)
-        .take_while(|b| b.is_ascii_digit() || matches!(**b, b';' | b':'))
+        .take(64)
+        .take_while(|b| b.is_ascii_digit() || matches!(**b, b';' | b':' | b'?'))
         .count();
     let before = &codes[..codes.len() - digits];
     // A read may begin inside the code, after its bracket.
-    before.last() == Some(&b'[') || (before.is_empty() && digits > 0)
+    before.last() == Some(&b'[') || (*last == b'm' && before.is_empty() && digits > 0)
 }
 
 fn is_word(b: u8) -> bool {

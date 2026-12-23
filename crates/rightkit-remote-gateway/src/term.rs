@@ -212,8 +212,18 @@ fn strip_ansi<const N: usize>(text: &str, cuts: [usize; N]) -> (String, [usize; 
                     if escaped || n == '\u{7}' {
                         break;
                     }
+                    // No title holds a line break: an unfinished sequence ends there.
+                    if n == '\n' {
+                        out.push(n);
+                        break;
+                    }
                     escaped = n == '\u{1b}';
                 }
+            }
+            // `ESC ( B` and the like: one or more of these, then a last character.
+            Some((_, ' '..='/')) => {
+                while chars.next_if(|(_, n)| (' '..='/').contains(n)).is_some() {}
+                chars.next();
             }
             Some(_) => {
                 chars.next();
@@ -1206,5 +1216,7 @@ mod tests {
         let (plain, [start, end]) = strip_ansi(&text, [0, text.len()]);
         assert_eq!((start, end), (0, plain.len()));
         assert!(!plain.contains('\u{1b}'));
+        let (plain, []) = strip_ansi("\u{1b}(B\u{1b}[mword \u{1b}]0;title\nnext", []);
+        assert_eq!(plain, "word \nnext");
     }
 }

@@ -253,7 +253,14 @@ fn many_markers_on_one_line_are_looked_at_once() {
 #[test]
 fn a_key_after_a_colour_code_is_masked() {
     let key = token();
-    for before in ["\u{1b}[32m", "[1;32m", "32m"] {
+    for before in [
+        "\u{1b}[32m",
+        "[1;32m",
+        "32m",
+        "\u{1b}[1;38;2;255;255;255m",
+        "\u{1b}[01;31m\u{1b}[K",
+        "\u{1b}(B",
+    ] {
         let (clean, count) = redact::redact(&format!("{before}{key} end"));
         assert_eq!((clean, count), (format!("{before}[redacted] end"), 1));
     }
