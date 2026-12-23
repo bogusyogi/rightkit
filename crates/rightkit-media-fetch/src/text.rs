@@ -35,6 +35,31 @@ pub struct FetchText {
     /// The profile shows no posts with images; TikTok calls them photo posts.
     pub profile_no_images: &'static str,
     pub profile_no_photos: &'static str,
+    /// The download's stage lines.
+    pub stage_starting: &'static str,
+    pub stage_download_started: &'static str,
+    /// `{progress}` is the percentage, then the size and speed.
+    pub stage_progress: &'static str,
+    pub stage_retrying: &'static str,
+    pub stage_locating: &'static str,
+    pub stage_converting_file: &'static str,
+    pub stage_converting: &'static str,
+    pub stage_converted: &'static str,
+    /// The carousel's stage lines.
+    pub stage_carousel_opened: &'static str,
+    pub stage_carousel_checking: &'static str,
+    pub stage_carousel_capturing: &'static str,
+    pub stage_carousel_advanced: &'static str,
+    pub stage_carousel_caption: &'static str,
+    pub stage_carousel_originals: &'static str,
+    /// `{path}` is the local file.
+    pub file_missing: &'static str,
+    pub no_media_downloaded: &'static str,
+    /// `{seconds}` is the limit.
+    pub carousel_timed_out: &'static str,
+    pub playlist_timed_out: &'static str,
+    /// `{error}` is the end of the downloader's output.
+    pub playlist_not_listed: &'static str,
 }
 
 impl FetchText {
@@ -57,5 +82,24 @@ impl FetchText {
         profile_unavailable: "profile_unavailable",
         profile_no_images: "profile_no_images",
         profile_no_photos: "profile_no_photos",
+        stage_starting: "stage_starting",
+        stage_download_started: "stage_download_started",
+        stage_progress: "stage_progress: {progress}",
+        stage_retrying: "stage_retrying",
+        stage_locating: "stage_locating",
+        stage_converting_file: "stage_converting_file",
+        stage_converting: "stage_converting",
+        stage_converted: "stage_converted",
+        stage_carousel_opened: "stage_carousel_opened",
+        stage_carousel_checking: "stage_carousel_checking",
+        stage_carousel_capturing: "stage_carousel_capturing",
+        stage_carousel_advanced: "stage_carousel_advanced",
+        stage_carousel_caption: "stage_carousel_caption",
+        stage_carousel_originals: "stage_carousel_originals",
+        file_missing: "file_missing: {path}",
+        no_media_downloaded: "no_media_downloaded",
+        carousel_timed_out: "carousel_timed_out: {seconds}",
+        playlist_timed_out: "playlist_timed_out",
+        playlist_not_listed: "playlist_not_listed: {error}",
     };
 }

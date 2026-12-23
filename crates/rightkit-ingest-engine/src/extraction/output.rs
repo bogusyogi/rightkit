@@ -503,7 +503,8 @@ pub(crate) fn build_markdown(text: &str, title: Option<&str>, is_carousel: bool)
                 .or_else(|| trimmed.strip_prefix("[Slide "))
                 .and_then(|s| s.strip_suffix(']'))
             {
-                md.push_str(&format!("### Slide {}\n\n", num));
+                md.push_str(&crate::text().jobs.slide_heading.replace("{slide}", num));
+                md.push_str("\n\n");
                 continue;
             }
             md.push_str(line);

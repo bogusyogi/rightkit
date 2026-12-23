@@ -79,7 +79,7 @@ impl StagedHandler for QueueHandler {
                 &info.id,
                 Stage::Detecting,
                 1,
-                Some("detecting"),
+                Some(crate::text().jobs.stage_detecting),
                 EmitOpts::default(),
             )
         });
@@ -103,9 +103,9 @@ impl StagedHandler for QueueHandler {
                 panic = %msg,
                 "fetch stage panicked; marking job failed, queue continues"
             );
-            Err(ExtractionError::other(format!(
-                "internal error during extraction: {msg}"
-            )))
+            Err(ExtractionError::other(
+                crate::text().jobs.internal_error.replace("{error}", &msg),
+            ))
         });
 
         drop(persist_gate);
@@ -149,7 +149,7 @@ impl StagedHandler for QueueHandler {
                         &info.id,
                         Stage::Fetched,
                         55,
-                        Some("queued for transcription"),
+                        Some(crate::text().jobs.stage_fetched),
                         EmitOpts::default(),
                     )
                 });
@@ -225,9 +225,9 @@ impl StagedHandler for QueueHandler {
                 panic = %msg,
                 "compute stage panicked; marking job failed, worker continues"
             );
-            Err(ExtractionError::other(format!(
-                "internal error during extraction: {msg}"
-            )))
+            Err(ExtractionError::other(
+                crate::text().jobs.internal_error.replace("{error}", &msg),
+            ))
         });
         drop(persist_gate);
         if let Ok(Some(kind)) = &result {

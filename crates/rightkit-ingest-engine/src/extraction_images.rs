@@ -60,7 +60,7 @@ fn process_x_images(
     }
     if settings.output_dir.trim().is_empty() {
         return Err(ExtractionError::other(
-            "sidecar image download requires an output directory",
+            crate::text().jobs.images_need_output_folder,
         ));
     }
     let out_dir = PathBuf::from(&settings.output_dir);
@@ -69,7 +69,7 @@ fn process_x_images(
         &job.id,
         Stage::Downloading,
         20,
-        Some("fetching post"),
+        Some(crate::text().jobs.stage_fetching_post),
         EmitOpts::default(),
     );
     let extract = fetch_article_with_fallbacks(
@@ -93,12 +93,10 @@ fn process_x_images(
     let html = extract
         .html
         .as_deref()
-        .ok_or_else(|| ExtractionError::other("x post: page fetch produced no HTML to parse"))?;
+        .ok_or_else(|| ExtractionError::other(crate::text().jobs.x_page_empty))?;
     let urls = parse_x_post_images(html);
     if urls.is_empty() {
-        return Err(ExtractionError::other(
-            "x post: no images found in the post",
-        ));
+        return Err(ExtractionError::other(crate::text().jobs.x_no_images));
     }
     let dir = out_dir.join(format!(
         "x-{}",
@@ -114,7 +112,7 @@ fn process_x_images(
         &job.id,
         Stage::Downloading,
         40,
-        Some("downloading images"),
+        Some(crate::text().jobs.stage_downloading_images),
         EmitOpts::default(),
     );
     let mut files = Vec::new();
@@ -129,7 +127,16 @@ fn process_x_images(
             &base,
             "https://x.com/",
         )
-        .map_err(|e| ExtractionError::other(format!("x image {} of {}: {e}", i + 1, urls.len())))?;
+        .map_err(|e| {
+            ExtractionError::other(
+                crate::text()
+                    .jobs
+                    .x_image_failed
+                    .replace("{image}", &(i + 1).to_string())
+                    .replace("{images}", &urls.len().to_string())
+                    .replace("{error}", &e.to_string()),
+            )
+        })?;
         let path = base.with_extension(ext);
         rightkit_fs::publish_replacing(&base, &path)
             .map_err(|e| ExtractionError::other(e.to_string()))?;
@@ -140,7 +147,7 @@ fn process_x_images(
         &job.id,
         Stage::Writing,
         90,
-        Some("saving"),
+        Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
     let written = write_image_outputs(&out_dir, job, extract.title.as_deref(), &dir, &files, &[]);
@@ -166,7 +173,7 @@ pub(crate) fn write_image_outputs(
         return Err(ExtractionError::cancelled());
     }
     if files.is_empty() {
-        return Err(ExtractionError::other("no images were saved"));
+        return Err(ExtractionError::other(crate::text().jobs.no_images_saved));
     }
     let row_job = JobInfo {
         kind: Kind::Carousel,

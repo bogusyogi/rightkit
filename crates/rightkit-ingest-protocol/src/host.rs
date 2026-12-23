@@ -6,7 +6,10 @@
 
 use std::sync::OnceLock;
 
-pub use crate::text::{CliText, DocumentText, EngineText, FileText, SyncText};
+pub use crate::text::{
+    AccountText, AddText, CliText, DocumentText, EngineText, FileText, JobText, LicenceText,
+    QueueText, SyncText,
+};
 pub use rightkit_media_fetch::text::FetchText;
 
 /// The CloudKit names both ends of the sync share. The phone app declares the same ones.
@@ -88,6 +91,11 @@ pub struct IngestText {
     pub files: FileText,
     pub documents: DocumentText,
     pub cli: CliText,
+    pub jobs: JobText,
+    pub queue: QueueText,
+    pub accounts: AccountText,
+    pub add: AddText,
+    pub licence: LicenceText,
 }
 
 impl IngestText {
@@ -127,6 +135,11 @@ impl IngestText {
         files: FileText::FIELD_NAMES,
         documents: DocumentText::FIELD_NAMES,
         cli: CliText::FIELD_NAMES,
+        jobs: JobText::FIELD_NAMES,
+        queue: QueueText::FIELD_NAMES,
+        accounts: AccountText::FIELD_NAMES,
+        add: AddText::FIELD_NAMES,
+        licence: LicenceText::FIELD_NAMES,
     };
 }
 

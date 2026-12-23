@@ -81,7 +81,7 @@ pub fn open(app: &tauri::AppHandle, login_url: &str) -> Result<(), String> {
                 NewWindowResponse::Deny
             }
         })
-        .title("Sign in")
+        .title(crate::text().accounts.window_title)
         .inner_size(960.0, 720.0)
         .center()
         .build()
@@ -101,7 +101,7 @@ pub fn export(app: &tauri::AppHandle, sub: &str, cookies_path: PathBuf) -> Resul
 
     let window = app
         .get_webview_window(SIGN_IN_LABEL)
-        .ok_or_else(|| "sign-in window is not open".to_string())?;
+        .ok_or_else(|| crate::text().accounts.window_closed.to_string())?;
     let all = window
         .cookies()
         .map_err(|e| format!("read sign-in cookies: {e}"))?;
@@ -128,7 +128,7 @@ pub fn export(app: &tauri::AppHandle, sub: &str, cookies_path: PathBuf) -> Resul
                 .ok()
         })
         .collect();
-    let no_cookies = || "no session cookies yet: finish signing in, then confirm again".to_string();
+    let no_cookies = || crate::text().accounts.not_signed_in_yet.to_string();
     let export = CookieExport::new(cookie_domains(sub).iter().copied())
         .map_err(|_| no_cookies())?
         .skip_invalid(true);

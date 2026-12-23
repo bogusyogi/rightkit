@@ -64,6 +64,13 @@ pub fn browser_lister(
     profile_batch::BrowserLister::from_auth(auth, &auth_layout(), &extraction::EngineBrowsers)
 }
 
+/// The app's sentences.
+pub(crate) fn text() -> &'static rightkit_ingest_protocol::host::IngestText {
+    #[cfg(test)]
+    test_host::install_test_host();
+    &rightkit_ingest_protocol::host::host().text
+}
+
 /// Where the shell keeps sign-in state on disk: `<app_data>/auth/<platform>` profiles, with the
 /// browser kind recorded in the host's marker file inside each profile.
 pub(crate) fn auth_layout() -> rightkit_media_fetch::source_auth::AuthLayout {

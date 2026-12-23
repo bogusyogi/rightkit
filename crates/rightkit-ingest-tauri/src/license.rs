@@ -280,7 +280,8 @@ pub fn entitlements_snapshot() -> EntitlementsSnapshot {
 
 /// The device id of this install.
 pub fn device_id() -> Result<String, String> {
-    let licensing = licensing().ok_or_else(|| "device identity is unavailable".to_string())?;
+    let licensing =
+        licensing().ok_or_else(|| crate::text().licence.device_unavailable.to_string())?;
     licensing
         .device
         .device_id()
@@ -297,7 +298,7 @@ pub(crate) fn signed_entitlement_token() -> Result<Option<SecretValue>, String> 
     if !pro_granted() {
         return Ok(None);
     }
-    let licensing = licensing().ok_or_else(|| "licensing is unavailable".to_string())?;
+    let licensing = licensing().ok_or_else(|| crate::text().licence.unavailable.to_string())?;
     let source = licensing
         .client
         .native_entitlement_source()
@@ -305,7 +306,7 @@ pub(crate) fn signed_entitlement_token() -> Result<Option<SecretValue>, String> 
     match source.read() {
         Ok(NativeCredential::Signed(credential)) => Ok(Some(SecretValue::new(credential.token))),
         Ok(_) => Ok(None),
-        Err(_) => Err("the stored licence could not be read".to_string()),
+        Err(_) => Err(crate::text().licence.unreadable.to_string()),
     }
 }
 

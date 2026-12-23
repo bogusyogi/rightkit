@@ -760,6 +760,13 @@ pub fn carousel_err(err: ScrapeErr, text: &FetchText) -> ExtractionError {
     match err {
         ScrapeErr::NeedsAuth(platform) => ExtractionError::needs_auth(platform, text),
         ScrapeErr::Unavailable(page) => instagram_unavailable(&page, text),
+        ScrapeErr::TimedOut(limit) => ExtractionError {
+            error: text
+                .carousel_timed_out
+                .replace("{seconds}", &limit.as_secs().to_string()),
+            error_kind: ErrorKind::Timeout,
+            needs_auth: None,
+        },
         ScrapeErr::Other(message) => ExtractionError::other(message),
     }
 }

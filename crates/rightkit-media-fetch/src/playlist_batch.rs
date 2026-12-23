@@ -33,8 +33,11 @@ pub struct BatchContext<'a> {
 pub enum PlaylistErr {
     /// The link names no playlist or channel.
     NotAPlaylist,
-    /// yt-dlp could not list the playlist (message for the user).
+    /// yt-dlp did not start or broke off; the value is the reason.
     Failed(String),
+    /// yt-dlp could not list the playlist; the value is the end of its output.
+    NotListed(String),
+    TimedOut,
     /// The user cancelled the listing.
     Cancelled,
 }
@@ -148,6 +151,11 @@ pub fn run_playlist_batch(
         enumerate_entries(lister, url.trim(), limit, should_cancel).map_err(|err| match err {
             PlaylistErr::NotAPlaylist => EngineError::new("playlist_list", ctx.text.not_a_playlist),
             PlaylistErr::Failed(message) => EngineError::new("playlist_list", message),
+            PlaylistErr::NotListed(output) => EngineError::new(
+                "playlist_list",
+                ctx.text.playlist_not_listed.replace("{error}", &output),
+            ),
+            PlaylistErr::TimedOut => EngineError::new("playlist_list", ctx.text.playlist_timed_out),
             PlaylistErr::Cancelled => {
                 EngineError::new("playlist_list", ctx.text.playlist_cancelled)
             }
@@ -218,11 +226,11 @@ impl PlaylistLister for YtDlpLister {
         crate::playlist::list_playlist_entries(&self.ytdlp_cmd, listing_url, limit, &|| {
             should_cancel()
         })
-        .map_err(|message| {
+        .map_err(|error| {
             if should_cancel() {
                 PlaylistErr::Cancelled
             } else {
-                PlaylistErr::Failed(message)
+                error
             }
         })
     }
@@ -278,6 +286,8 @@ mod tests {
                 Some(PlaylistErr::NotAPlaylist) => Err(PlaylistErr::NotAPlaylist),
                 Some(PlaylistErr::Cancelled) => Err(PlaylistErr::Cancelled),
                 Some(PlaylistErr::Failed(m)) => Err(PlaylistErr::Failed(m.clone())),
+                Some(PlaylistErr::NotListed(m)) => Err(PlaylistErr::NotListed(m.clone())),
+                Some(PlaylistErr::TimedOut) => Err(PlaylistErr::TimedOut),
                 None => Ok(self.links.clone()),
             }
         }

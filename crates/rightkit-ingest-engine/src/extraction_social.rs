@@ -49,7 +49,7 @@ pub(super) fn process_social_media(
     }
     if settings.output_dir.trim().is_empty() {
         return Err(ExtractionError::other(
-            "sidecar social extraction requires an output directory",
+            crate::text().jobs.social_needs_output_folder,
         ));
     }
 
@@ -66,7 +66,7 @@ pub(super) fn process_social_media(
         id,
         Stage::Downloading,
         10,
-        Some("downloading"),
+        Some(crate::text().jobs.stage_downloading),
         EmitOpts::default(),
     );
 
@@ -118,6 +118,7 @@ pub(super) fn process_social_media(
         &opts,
         &tools,
         &plan,
+        &crate::text().fetch,
         |_stage, pct, msg| {
             let stage_pct = 10 + (pct as u32 * 39 / 100) as u8;
             emit(
@@ -149,7 +150,7 @@ pub(super) fn process_social_media(
         let source = fetch
             .media_path
             .as_deref()
-            .ok_or_else(|| ExtractionError::other("download completed without a media file"))?;
+            .ok_or_else(|| ExtractionError::other(crate::text().jobs.download_without_media))?;
         Some(persist_social_media(
             &crate::history::history_settings(settings).media_download_dir(&out_dir),
             source,
@@ -166,12 +167,12 @@ pub(super) fn process_social_media(
             id,
             Stage::Writing,
             95,
-            Some("saving download"),
+            Some(crate::text().jobs.stage_saving_download),
             EmitOpts::default(),
         );
         let media = persisted_media
             .as_ref()
-            .ok_or_else(|| ExtractionError::other("download artifact was not retained"))?;
+            .ok_or_else(|| ExtractionError::other(crate::text().jobs.download_not_kept))?;
         persist_social_media_history(
             &out_dir,
             job,
@@ -191,7 +192,7 @@ pub(super) fn process_social_media(
     let mut wav_path = fetch
         .wav_path
         .as_deref()
-        .ok_or_else(|| ExtractionError::other("transcribe plan produced no WAV"))?
+        .ok_or_else(|| ExtractionError::other(crate::text().jobs.no_speech_audio))?
         .to_path_buf();
     let mut truncated_at_s = None;
     if let Some(cap_s) = entitlements.max_transcript_seconds {
@@ -211,7 +212,7 @@ pub(super) fn process_social_media(
         id,
         Stage::Transcribing,
         60,
-        Some("transcribing"),
+        Some(crate::text().jobs.stage_transcribing),
         EmitOpts::default(),
     );
     // Same HeardRight-only route as `process_audio`.
@@ -235,7 +236,7 @@ pub(super) fn process_social_media(
         id,
         Stage::Writing,
         90,
-        Some("saving"),
+        Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
     write_asr_outputs(
@@ -523,7 +524,7 @@ fn process_tiktok_slideshow(
 ) -> Result<(), ExtractionError> {
     if settings.output_dir.trim().is_empty() {
         return Err(ExtractionError::other(
-            "sidecar TikTok slideshow extraction requires an output directory",
+            crate::text().jobs.slideshow_needs_output_folder,
         ));
     }
     let out_dir = PathBuf::from(&settings.output_dir);
@@ -533,7 +534,7 @@ fn process_tiktok_slideshow(
         &job.id,
         Stage::Downloading,
         20,
-        Some("fetching slideshow"),
+        Some(crate::text().jobs.stage_fetching_slideshow),
         EmitOpts::default(),
     );
     let extract = fetch_article_with_fallbacks(
@@ -555,12 +556,12 @@ fn process_tiktok_slideshow(
         return Err(ExtractionError::cancelled());
     }
 
-    let html = extract.html.as_deref().ok_or_else(|| {
-        ExtractionError::other("tiktok slideshow: page fetch produced no HTML to parse")
-    })?;
-    let show = parse_tiktok_slideshow(html).ok_or_else(|| {
-        ExtractionError::other("tiktok slideshow: no image list found in page data")
-    })?;
+    let html = extract
+        .html
+        .as_deref()
+        .ok_or_else(|| ExtractionError::other(crate::text().jobs.slideshow_page_empty))?;
+    let show = parse_tiktok_slideshow(html)
+        .ok_or_else(|| ExtractionError::other(crate::text().jobs.slideshow_no_images))?;
 
     let slide_dir = out_dir.join(format!(
         "tiktok-{}",
@@ -578,7 +579,7 @@ fn process_tiktok_slideshow(
         &job.id,
         Stage::Downloading,
         35,
-        Some("downloading slides"),
+        Some(crate::text().jobs.stage_downloading_slides),
         EmitOpts::default(),
     );
     let mut slides = Vec::new();
@@ -620,7 +621,7 @@ fn process_tiktok_slideshow(
     }
     if slides.is_empty() {
         return Err(ExtractionError::other(
-            "tiktok slideshow: every slide image download failed",
+            crate::text().jobs.slideshow_downloads_failed,
         ));
     }
     // #248: an images job saves the files and stops: no OCR. It must hold
@@ -628,18 +629,20 @@ fn process_tiktok_slideshow(
     if wants_images(job) {
         let expected = show.images.len().min(MAX_SLIDES);
         if slides.len() < expected {
-            return Err(ExtractionError::other(format!(
-                "tiktok slideshow: saved {} of {} images",
-                slides.len(),
-                expected
-            )));
+            return Err(ExtractionError::other(
+                crate::text()
+                    .jobs
+                    .slideshow_incomplete
+                    .replace("{saved}", &slides.len().to_string())
+                    .replace("{images}", &expected.to_string()),
+            ));
         }
         emit(
             sink,
             &job.id,
             Stage::Writing,
             90,
-            Some("saving"),
+            Some(crate::text().jobs.stage_saving),
             EmitOpts::default(),
         );
         let written = write_image_outputs(
@@ -661,7 +664,7 @@ fn process_tiktok_slideshow(
         &job.id,
         Stage::Transcribing,
         60,
-        Some("reading slides (ocr)"),
+        Some(crate::text().jobs.stage_reading_slides),
         EmitOpts::default(),
     );
     // Load the lane engine up front so a missing OCR fails the job, as before.
@@ -689,9 +692,7 @@ fn process_tiktok_slideshow(
     }
     let text = parts.join("\n\n");
     if text.trim().is_empty() {
-        return Err(ExtractionError::other(
-            "tiktok slideshow: no caption or slide text extracted",
-        ));
+        return Err(ExtractionError::other(crate::text().jobs.slideshow_no_text));
     }
 
     emit(
@@ -699,7 +700,7 @@ fn process_tiktok_slideshow(
         &job.id,
         Stage::Writing,
         90,
-        Some("saving"),
+        Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
     let written = write_carousel_outputs(
@@ -759,7 +760,7 @@ pub(super) fn process_x_post_extract(
                     return Ok(extract);
                 }
             }
-            "x post: page fetched but no post text found".to_string()
+            crate::text().jobs.x_no_text.to_string()
         }
         Err(e) => e,
     };
@@ -778,7 +779,11 @@ pub(super) fn process_x_post_extract(
                 if e.needs_auth.is_some() {
                     return Err(e);
                 }
-                last_error = format!("{last_error}; signed-in retry: {}", e.error);
+                last_error = crate::text()
+                    .jobs
+                    .x_retry_failed
+                    .replace("{error}", &last_error)
+                    .replace("{retry}", &e.error);
             }
         }
     }
@@ -840,7 +845,7 @@ fn scrape_x_post_with_profile(
         .to_string();
     if text.is_empty() {
         return Err(ExtractionError::other(
-            "x post: signed-in page rendered no post text",
+            crate::text().jobs.x_signed_in_no_text,
         ));
     }
     let title = parsed
