@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.37
+- Added: the QA adoption check takes Go journeys as a QA lane: a journey in the root `journeys.toml` whose named test exists in a module that requires the published Go kit.
 - Added `templates/nsis-own-scheme.nsh`: `RK_REMOVE_OWN_SCHEME` removes a URL scheme the app registered at run time, on uninstall and only while it still opens that install. Moved from MailRight (bogusyogi/mailright#81). An installer build with it: not run.
 - Fixed: `ci`, `qualification` and `swift-check` may hold the private Swift credential on a hand start only when `expected_sha` and `expected_tree` are required inputs, as the gate starts them.
 - Removed: `dev` from the list of checked commands; the command no longer exists.
