@@ -393,7 +393,7 @@ pub enum AgentEvent {
         permission_mode: Option<String>,
     },
     /// The full session start payload (Claude). Follows [`AgentEvent::Init`].
-    SessionInit(SessionInit),
+    SessionInit(Box<SessionInit>),
     TextDelta {
         text: String,
     },
@@ -463,7 +463,7 @@ pub enum AgentEvent {
         blocked_path: Option<String>,
         /// The CLI's own wording, reason and suggested rules.
         #[serde(default, skip_serializing_if = "ApprovalDetails::is_empty")]
-        details: ApprovalDetails,
+        details: Box<ApprovalDetails>,
     },
     ApprovalResolved {
         id: String,
@@ -515,9 +515,9 @@ pub enum AgentEvent {
         subtype: String,
     },
     /// Failure text, usage and per-model usage of the turn. Precedes [`AgentEvent::Result`].
-    ResultDetail(ResultSummary),
+    ResultDetail(Box<ResultSummary>),
     /// A rate-limit report from the vendor, or a rejected usage limit.
-    RateLimit(RateLimitInfo),
+    RateLimit(Box<RateLimitInfo>),
     /// A retry, a lost transcript write, a model refusal or a progress report.
     Notice(SessionNotice),
     /// Codex `account/rateLimits/updated`: the primary and secondary windows.

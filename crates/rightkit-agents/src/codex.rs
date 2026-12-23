@@ -281,7 +281,7 @@ fn notification_events(method: &str, params: &Value, raw: &Value) -> Vec<AgentEv
         "error" => {
             let carrier = params.get("error").unwrap_or(params);
             match usage_limit(carrier) {
-                Some(info) => vec![AgentEvent::RateLimit(info)],
+                Some(info) => vec![AgentEvent::RateLimit(Box::new(info))],
                 None => vec![AgentEvent::Unknown { raw: raw.clone() }],
             }
         }
@@ -332,7 +332,7 @@ fn error_message(carrier: &Value) -> Option<String> {
 /// The turn outcome that precedes the matching [`AgentEvent::Result`]: the failure text and the
 /// subtype. Usage is reported by `thread/tokenUsage/updated`, so it stays empty here.
 fn turn_detail(status: &str, failure_message: Option<String>) -> AgentEvent {
-    AgentEvent::ResultDetail(ResultSummary {
+    AgentEvent::ResultDetail(Box::new(ResultSummary {
         subtype: status.to_string(),
         is_error: status == "failed",
         interrupted: status == "interrupted",
@@ -344,7 +344,7 @@ fn turn_detail(status: &str, failure_message: Option<String>) -> AgentEvent {
         api_error_status: None,
         assistant_error: None,
         structured_output: None,
-    })
+    }))
 }
 
 /// One rate-limit window of `account/rateLimits/updated`. `None` when `usedPercent` is absent.

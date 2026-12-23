@@ -1519,7 +1519,7 @@ impl StreamParser {
             "result" => {
                 let mut summary = parse_result_summary(&value);
                 summary.assistant_error = self.reply_error.take();
-                events.push(AgentEvent::ResultDetail(summary));
+                events.push(AgentEvent::ResultDetail(Box::new(summary)));
                 events.push(result_event(&value));
             }
             "control_request" => {
@@ -1533,7 +1533,9 @@ impl StreamParser {
             "control_response" => {
                 events.extend(parse_control_response(&value).map(AgentEvent::ControlResponse));
             }
-            "rate_limit_event" => events.push(AgentEvent::RateLimit(parse_rate_limit(&value))),
+            "rate_limit_event" => {
+                events.push(AgentEvent::RateLimit(Box::new(parse_rate_limit(&value))))
+            }
             // A withdrawal of a request this parser never saw is ignored.
             "control_cancel_request" => {
                 if let Some(request_id) = str_field(&value, "request_id") {
@@ -1575,7 +1577,7 @@ impl StreamParser {
                     tools: tools.clone(),
                     permission_mode: permission_mode.clone(),
                 });
-                events.push(AgentEvent::SessionInit(SessionInit {
+                events.push(AgentEvent::SessionInit(Box::new(SessionInit {
                     session_id,
                     model,
                     cwd: str_field(value, "cwd"),
@@ -1586,7 +1588,7 @@ impl StreamParser {
                     claude_code_version: str_field(value, "claude_code_version"),
                     api_key_source: str_field(value, "apiKeySource"),
                     effort: str_field(value, "effort"),
-                }));
+                })));
             }
             Some("compact_boundary") => {
                 events.push(AgentEvent::Compacted);
@@ -1809,7 +1811,7 @@ fn control_request(value: &Value, events: &mut Vec<AgentEvent>) {
             tool_use_id: text("tool_use_id"),
             agent_id: text("agent_id"),
             blocked_path: text("blocked_path"),
-            details: request.map(approval_details).unwrap_or_default(),
+            details: Box::new(request.map(approval_details).unwrap_or_default()),
         });
     } else if let Some((request_id, subtype)) = parse_unhandled_control_request(value) {
         events.push(AgentEvent::UnhandledControlRequest {
@@ -2365,7 +2367,9 @@ mod tests {
             assert!(permission_allow_with_updates_frame("r", &json!({}), &[update]).is_err());
         }
         let rule = json!({"type": "addRules", "rules": [{"toolName": "Read"}], "behavior": "allow", "destination": "session"});
-        let frame = permission_allow_with_updates_frame("r", &json!({}), &[rule.clone()]).unwrap();
+        let frame =
+            permission_allow_with_updates_frame("r", &json!({}), std::slice::from_ref(&rule))
+                .unwrap();
         let frame: Value = serde_json::from_str(&frame).unwrap();
         assert_eq!(
             frame["response"]["response"]["updatedPermissions"],

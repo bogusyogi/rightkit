@@ -374,7 +374,7 @@ pub fn parse_codex_usage_limit_event(
         return Ok(None);
     };
     let Some(limit) = events.iter().find_map(|event| match event {
-        crate::event::AgentEvent::RateLimit(limit) => Some(limit),
+        crate::event::AgentEvent::RateLimit(limit) => Some(limit.as_ref()),
         _ => None,
     }) else {
         return Ok(None);

@@ -409,7 +409,7 @@ fn normalize(
     let kind = match message_type {
         "system" => {
             let init = events.iter().find_map(|event| match event {
-                AgentEvent::SessionInit(init) => Some(init),
+                AgentEvent::SessionInit(init) => Some(init.as_ref()),
                 _ => None,
             });
             match init {
@@ -513,7 +513,7 @@ fn normalize(
             let info = events
                 .iter()
                 .find_map(|event| match event {
-                    AgentEvent::RateLimit(info) => Some(info),
+                    AgentEvent::RateLimit(info) => Some(info.as_ref()),
                     _ => None,
                 })
                 .ok_or_else(|| invalid(DriverKind::Claude, "rate_limit_event carried no info"))?;
@@ -637,7 +637,7 @@ fn notice_of(events: &[AgentEvent]) -> Option<SessionNotice> {
 
 fn result_summary(events: &[AgentEvent]) -> Option<&ResultSummary> {
     events.iter().find_map(|event| match event {
-        AgentEvent::ResultDetail(summary) => Some(summary),
+        AgentEvent::ResultDetail(summary) => Some(summary.as_ref()),
         _ => None,
     })
 }

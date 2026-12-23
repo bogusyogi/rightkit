@@ -844,13 +844,13 @@ pub(super) async fn answer_can_use_tool_request(
         state, session_id, &call_id, params,
     );
     tokio::pin!(answer);
-    let answer = tokio::select! {
+    let outcome = tokio::select! {
         biased;
         // A closed channel means the process was replaced: the request has expired too.
         _ = async { let _ = withdrawn.wait_for(|gone| *gone).await; } => None,
-        answer = &mut answer => Some(answer),
+        given = &mut answer => Some(given),
     };
-    let Some(answer) = answer else {
+    let Some(answer) = outcome else {
         // The card may not be raised yet, so keep closing it until the wait ends. Dropping its
         // sender makes the engine resolve the card as cancelled.
         loop {
