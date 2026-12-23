@@ -36,6 +36,7 @@ ref = "main"
 
 [[check]]
 id = "repository-preflight"
+named = true
 reads_commit = true
 kind = "node"
 cmd = "node scripts/ci/gate-preflight.mjs"
