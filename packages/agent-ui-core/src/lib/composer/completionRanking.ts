@@ -23,7 +23,6 @@ export interface SkillUsage {
 export interface CompletionRankingOptions {
   limit?: number;
   skillUsage?: Readonly<Record<string, SkillUsage>>;
-  /** Bare-slash browsing may omit untouched bundled skills; search never does. */
   pruneUnusedBuiltins?: boolean;
 }
 
@@ -31,7 +30,6 @@ export function normalizeCompletionText(value: string): string {
   return value.toLowerCase().replace(/^\//, "").trim();
 }
 
-/** Fuzzy ranking copied from the Hermes slash-command completion contract. */
 export function fuzzyCompletionScore(value: string, query: string): number {
   const haystack = normalizeCompletionText(value);
   const needle = normalizeCompletionText(query);
@@ -162,7 +160,6 @@ export function rankMentionCompletions(
     }));
 }
 
-/** Build the single list rendered by the composer completion menu. */
 export function rankComposerCompletions(
   commands: readonly CommandInfo[],
   skills: readonly SkillItem[],
@@ -175,8 +172,5 @@ export function rankComposerCompletions(
     ...options,
     limit: options.limit ?? 12,
   }).filter((item) => !commandNames.has(normalizeCompletionText(item.skill?.slug ?? "")));
-  // Hermes keeps command and skill groups contiguous so a single menu header
-  // does not split while results are re-ranked. Preserve that contract here;
-  // ranking remains within each group.
   return [...commandItems, ...skillItems].slice(0, options.limit ?? 12);
 }

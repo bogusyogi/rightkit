@@ -1,8 +1,3 @@
-// BrowserWorkspace hook — owned by the D15 shared-browser lease surface.
-// Loads the workspace summary, drives the annotation flow, and exposes
-// the pause/take-control actions. Intentionally narrow: it composes the
-// daemon client + the store; it does not own the daemon URL.
-
 import { useCallback, useMemo, useRef } from "react";
 import {
   createBrowserWorkspaceClient,
@@ -44,7 +39,6 @@ export interface UseBrowserWorkspace {
   sendAnnotation: (annId: string) => Promise<void>;
   refreshAnnotations: () => Promise<void>;
   refreshSignals: (browserSessionId: string) => Promise<void>;
-  /** Refreshes daemon-owned visual frame plus current daemon signals. */
   refreshLive: (browserSessionId: string) => Promise<void>;
 }
 
@@ -64,12 +58,16 @@ export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowse
   const setSummary = useBrowserWorkspaceStore((s) => s.setSummary);
   const setLoading = useBrowserWorkspaceStore((s) => s.setLoading);
   const setError = useBrowserWorkspaceStore((s) => s.setError);
-  // Background loads (summary, screenshot, annotations, signals) of a session the daemon has not loaded yet
-  // answer "session not found": that is the empty state, not a fault (screen audit 2026-11-11, fault 10).
   const reportLoadError = useCallback(
     (e: unknown) => {
       const message = e instanceof Error ? e.message : String(e);
       if (/session not found/i.test(message)) return;
+      if (/needs the user's approval in this permission mode/i.test(message)) {
+        setError(
+          "This session's permission mode asks before each browser action, and this panel cannot ask yet. Only Full access lets this panel use the browser today.",
+        );
+        return;
+      }
       setError(message);
     },
     [setError],
@@ -98,18 +96,13 @@ export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowse
       if (activeSessionId.current !== requestedSessionId || summaryRequest.current !== requestId) {
         return;
       }
-      const message = e instanceof Error ? e.message : String(e);
-      // A session that is not loaded in the daemon (restored from storage, never run since a restart) has no
-      // browser yet: that is the empty state, not a fault. It used to open the panel on "Browser needs
-      // attention: Session not found" (screen audit 2026-11-11, fault 10).
-      if (/session not found/i.test(message)) return;
-      setError(message);
+      reportLoadError(e);
     } finally {
       if (activeSessionId.current === requestedSessionId && summaryRequest.current === requestId) {
         setLoading(false);
       }
     }
-  }, [client, opts.sessionId, setSummary, setLoading, setError]);
+  }, [client, opts.sessionId, setSummary, setLoading, setError, reportLoadError]);
 
   const open = useCallback(
     async (url: string, name?: string) => {
@@ -187,8 +180,6 @@ export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowse
       setError(null);
       try {
         const env = await client.screenshot(requestedSessionId, browserSessionId);
-        // A late frame from a previously selected browser session must not
-        // replace the frame for the current selection.
         if (
           activeSessionId.current !== requestedSessionId ||
           screenshotRequest.current !== requestId
@@ -299,8 +290,6 @@ export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowse
             client.devServers(requestedSessionId),
             client.actionLog(requestedSessionId),
           ]);
-        // Signals are selected-session state too; discard a late poll after a
-        // session switch just as we discard late screenshot frames.
         if (
           activeSessionId.current !== requestedSessionId ||
           signalsRequest.current !== requestId
@@ -342,8 +331,6 @@ export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowse
 
   const refreshLive = useCallback(
     async (browserSessionId: string) => {
-      // BrowserSession remains daemon-owned. This only refreshes its rendered
-      // frame plus current diagnostics; it never constructs browser state.
       const key = `${opts.sessionId}:${browserSessionId}`;
       const previous = liveRefreshInFlight.current;
       if (previous?.key === key) {
@@ -359,8 +346,6 @@ export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowse
             refresh(),
           ]);
         } catch (e) {
-          // Live polling is background work. Surface the daemon error in the
-          // pane, but do not create an unhandled rejection every 750 ms.
           if (activeSessionId.current === opts.sessionId) {
             reportLoadError(e);
           }

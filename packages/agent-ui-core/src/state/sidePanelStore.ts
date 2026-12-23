@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { reportFailure, writeStored } from "../lib/failures.js";
 
 const STORAGE_KEY = "cr.sidePanel.open.v1";
 
@@ -7,17 +8,14 @@ function readOpen(): boolean {
   try {
     return localStorage.getItem(STORAGE_KEY) === "1";
   } catch {
+    reportFailure("side_panel_read", "storage");
     return false;
   }
 }
 
 function persistOpen(open: boolean) {
   if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_KEY, open ? "1" : "0");
-  } catch {
-    // ignore
-  }
+  writeStored(STORAGE_KEY, open ? "1" : "0");
 }
 
 export type SidePanelTab = "background-tasks" | "files";

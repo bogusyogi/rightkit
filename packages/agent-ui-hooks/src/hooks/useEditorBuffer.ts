@@ -1,9 +1,3 @@
-// Renderer editor-buffer hook.
-//
-// This ports the Aethon EditorCanvas buffer lifecycle to the host app existing
-// daemon workspace-file contract. The hook owns no file system state: reads,
-// writes, fingerprints, and conflict responses come from the daemon client.
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getWorkspaceFile,
@@ -27,11 +21,9 @@ export type EditorBufferStatus = "idle" | "loading" | "ready" | "stale" | "unsup
 
 export interface UseEditorBufferOptions {
   config: DaemonConfig | null;
-  /** Stable editor-tab identity. A path fallback is used when omitted. */
   bufferId?: string;
   workspaceRoot: string;
   path: string;
-  /** Bumped by the workspace watcher to re-stat the active file. */
   reloadToken?: number;
 }
 
@@ -50,11 +42,8 @@ export interface UseEditorBufferResult {
   setContent: (content: string) => void;
   setViewState: (viewState: EditorViewState | null) => void;
   refresh: () => Promise<void>;
-  /** Re-read the daemon file and intentionally replace the local draft. */
   reloadExternal: () => Promise<void>;
-  /** Keep the local draft while dismissing the current external warning. */
   keepLocal: () => void;
-  /** Restore the last loaded local baseline without touching the daemon. */
   revert: () => void;
   save: (content?: string) => Promise<WorkspaceFileSaveOutcome>;
 }
@@ -105,9 +94,6 @@ export function useEditorBuffer({
   const requestRef = useRef<{ controller: AbortController; serial: number } | null>(null);
   const serialRef = useRef(0);
 
-  // Register before the load effect runs. Existing buffers are deliberately
-  // not reset: that is what preserves unsaved content and view state across
-  // an editor canvas unmount/remount and across tab switches.
   useEffect(() => {
     if (!stableBufferId) return;
     ensureBuffer(stableBufferId, workspaceRoot, path);
@@ -221,7 +207,7 @@ export function useEditorBuffer({
       if (nextContent !== undefined) updateContent(stableBufferId, nextContent);
       const current = getEditorBuffer(stableBufferId);
       if (!config) return { kind: "unsupported", reason: "daemon offline" };
-      if (!current?.response || current.response.kind !== "file" || !current.fingerprint) {
+      if (current?.response?.kind !== "file" || !current.fingerprint) {
         return { kind: "unsupported", reason: "file not loaded" };
       }
 
@@ -242,8 +228,6 @@ export function useEditorBuffer({
           hydrate(stableBufferId, refreshed);
           setStatus(mapKind(refreshed.kind));
         } catch (error) {
-          // The write succeeded. Keep the new fingerprint/baseline even when
-          // the follow-up read is temporarily unavailable.
           markSaved(stableBufferId, saved);
           setStatus("error");
           setReason(errorMessage(error, "post-save refresh failed"));
@@ -288,7 +272,4 @@ export function useEditorBuffer({
   };
 }
 
-// Keep the registration helper import live in this leaf's public seam: hub
-// integrations that create a tab before mounting the hook can use the same
-// donor-compatible lifecycle operation without importing Zustand internals.
 export { registerEditorBuffer };

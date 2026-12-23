@@ -2,6 +2,12 @@
 
 ## 0.1.5
 
+- Daemon client, types, stores and helpers resynced from the CodeRight desktop app, with new subpaths for the modules it added and a new dependency on `@rightkit/tauri`.
+- The command palette lists sessions first and eight recent ones until a query is typed; it takes `labels` and `paletteWidth`.
+- `WorkspaceTrustGate` is the compact prompt and takes optional `labels`. The host defines `--cr-column`.
+- `Icon` draws suite glyphs, some of them Lucide shapes (ISC licence), and has new `IconName` values.
+- Behaviour: analytics consent is off by default; the default pane sizes changed and old saved defaults are migrated.
+- New exports: `firstRequestText`, `stripInterjectionEnvelope`.
 - `ProtocolEvent` gains `hookError` (`hookEvent`, optional `hook` and `toolCallId`, `error`): a hook failed without blocking and the turn went on. Matches `rightkit-agent-engine-protocol` 0.4.2.
 
 ## 0.1.4

@@ -265,20 +265,26 @@ export const useConnectionProfilesStore = create<ConnectionProfilesState>((set, 
     if (!config || !profile) return false;
     set({ pendingAction: `probe:${profileId}`, error: null });
     try {
-      const group = await probeInferenceConnection(config, profile.authority, profile.connectionId);
-      const groups = [
-        ...get().catalogGroups.filter(
-          (item) =>
-            item.authority !== group.authority || item.connectionId !== group.connectionId,
-        ),
-        group,
-      ];
+      const result = await probeInferenceConnection(
+        config,
+        profile.authority,
+        profile.connectionId,
+      );
+      const matches = (item: { authority: InferenceAuthority; connectionId: string }) =>
+        item.authority === result.authority && item.connectionId === result.connectionId;
+      const existing = get().catalogGroups.find(matches);
+      const group: CatalogGroup = {
+        authority: result.authority,
+        connectionId: result.connectionId,
+        name: existing?.name ?? profile.label,
+        protocol: existing?.protocol ?? profile.protocol,
+        state: result.state,
+        models: result.models,
+      };
       set({
-        catalogGroups: groups,
+        catalogGroups: [...get().catalogGroups.filter((item) => !matches(item)), group],
         profiles: get().profiles.map((item) =>
-          item.authority === group.authority && item.connectionId === group.connectionId
-            ? { ...item, state: group.state, models: group.models, protocol: group.protocol }
-            : item,
+          matches(item) ? { ...item, state: result.state, models: result.models } : item,
         ),
       });
       return true;

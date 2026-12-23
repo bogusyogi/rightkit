@@ -8,7 +8,7 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 0.
+Flagged mismatches: 1.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
@@ -288,7 +288,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/agent-ui-approvals` | npm | 0.3.0 | 0.3.0 | 0.3.0 | ok |  | agent-ui-approvals | Headless agent approval queue, approval card model and agent settings model. Screens belong to the app. |
 | `@rightkit/agent-ui-components` | npm | 0.1.2 | 0.1.2 | 0.1.2 | ok |  | agent-ui-components | Coding-agent UI components: app frame, chat, composer, review, panels, delivery, remote and usage. |
 | `@rightkit/agent-ui-core` | npm | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
-| `@rightkit/agent-ui-hooks` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | agent-ui-hooks | React hooks for coding-agent UIs: sessions, composer, workspace files, approvals and runtime. |
+| `@rightkit/agent-ui-hooks` | npm | 0.1.2 | 0.1.1 | 0.1.1 | **MISMATCH staged 0.1.1 != source 0.1.2** |  | agent-ui-hooks | React hooks for coding-agent UIs: sessions, composer, workspace files, approvals and runtime. |
 | `@rightkit/agent-ui-settings` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | agent-ui-settings | Settings panes for coding-agent UIs. |
 | `@rightkit/agent-ui-web` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | agent-ui-web | Browser client for a coding-agent daemon: transcript, input bar, diff, model and usage panels. |
 | `@rightkit/agent-ui-workbench` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | agent-ui-workbench | Workbench and runtime panels for coding-agent UIs. |

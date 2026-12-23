@@ -1,17 +1,3 @@
-// D1 — useWorkspaceFile hook.
-//
-// Loads a single file's content + metadata and exposes a typed `save`
-// function that performs the fingerprint-guarded PUT. The hook tracks the
-// last-seen fingerprint so callers can render a "stale buffer" warning
-// when a watcher rescan invalidates the in-memory text.
-//
-// Draft-preserve contract (D1 fix):
-//   When the owning viewer marks the file as dirty, the hook does NOT
-//   overwrite the local content on a background reload (a watcher event
-//   that bumps `reloadToken`). Instead the response is stored as the
-//   `remoteConflict` source so the viewer can offer "Re-read" / "Keep
-//   my draft" without ever silently clobbering the user's work.
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getWorkspaceFile, putWorkspaceFile } from "@rightkit/agent-ui-core/lib/daemon/workspace-files";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
@@ -27,13 +13,7 @@ export interface UseWorkspaceFileOptions {
   config: DaemonConfig | null;
   workspaceRoot: string;
   path: string;
-  /** Bumped when an external change is observed; forces a reload. */
   reloadToken?: number;
-  /**
-   * Provided by the owning viewer. While true, the hook will not let a
-   * background reload overwrite the local content; the reload is kept
-   * as a "remote conflict" source for the conflict resolver.
-   */
   isDirty?: () => boolean;
 }
 
@@ -68,10 +48,6 @@ export function useWorkspaceFile({
   remoteConflictRef.current = remoteConflict;
   isDirtyRef.current = isDirty;
 
-  // A watcher reload preserves a dirty draft. An explicit refresh (the
-  // viewer's Re-read action) is authoritative and may replace that draft;
-  // keeping those paths separate prevents Re-read from merely creating a
-  // second conflict instead of resolving the first one.
   const load = useCallback(
     async (preserveDirty: boolean) => {
       if (!config || !workspaceRoot.trim() || !path.trim()) {
@@ -91,9 +67,6 @@ export function useWorkspaceFile({
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
-        // Draft-preserve: watcher responses are held as the conflict source
-        // rather than overwriting the local response. The live ref avoids
-        // capturing a stale dirty value in the reload callback.
         if (preserveDirty && isDirtyRef.current?.()) {
           const prev = responseRef.current;
           const fingerprintChanged =
@@ -115,8 +88,6 @@ export function useWorkspaceFile({
       } catch (error) {
         if (controller.signal.aborted) return;
         const message = (error as Error).message || "read failed";
-        // Never erase an already loaded response on a transient read error;
-        // the viewer can still preserve the draft and retry the read.
         setStatus("error");
         setReason(message);
       }
@@ -126,11 +97,9 @@ export function useWorkspaceFile({
 
   const refresh = useCallback(() => load(false), [load]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadToken is external refresh signal.
   useEffect(() => {
+    void reloadToken;
     void load(true);
-    // reloadToken is intentionally a dependency: watcher events request a
-    // fresh read while the preserveDirty branch protects an active draft.
   }, [load, reloadToken]);
 
   useEffect(
@@ -162,8 +131,6 @@ export function useWorkspaceFile({
           },
           { signal: undefined },
         );
-        // Successful save → re-read so the response fingerprint and metadata
-        // are the daemon's post-write values, not an optimistic local copy.
         try {
           const refreshed = await getWorkspaceFile(config, workspaceRoot, path);
           setRemoteConflict(null);
@@ -180,14 +147,10 @@ export function useWorkspaceFile({
         const statusCode = (error as { status?: number }).status ?? 0;
         if (statusCode === 409) {
           setStatus("stale");
-          // Fetch the authoritative remote version so the conflict UI can
-          // offer a real re-read/keep-local choice after a rejected write.
           try {
             const remote = await getWorkspaceFile(config, workspaceRoot, path);
             if (remote.fingerprint !== current.fingerprint) setRemoteConflict(remote);
           } catch {
-            // The stale outcome remains actionable even if the follow-up read
-            // is temporarily unavailable; the next explicit refresh retries.
           }
           return { kind: "stale" };
         }

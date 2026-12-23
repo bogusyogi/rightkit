@@ -1,6 +1,7 @@
 import type React from "react";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  attachmentRefusal,
   createExecutionProcess,
   executeCommand,
   getTranscript,
@@ -9,14 +10,16 @@ import {
   orchestrate,
   rewindSession,
   sendMessage,
+  setPermissionMode,
   writeExecutionProcessStdin,
   type Attachment,
+  type PermissionMode,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import { sanitizeError } from "../../components/sanitizeError.js";
 import { useStreamingStore } from "@rightkit/agent-ui-core/state/streamingStore";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
-import type { DaemonConfig, SessionRow, TranscriptMessage } from "@rightkit/agent-ui-core/lib/types";
+import type { DaemonConfig, DriverKind, SessionRow, TranscriptMessage } from "@rightkit/agent-ui-core/lib/types";
 import type { ReferenceMeta } from "@rightkit/agent-ui-core/lib/types/references";
 import { fromReferenceMeta } from "@rightkit/agent-ui-core/lib/types/references";
 
@@ -29,12 +32,36 @@ interface ComposerState {
   clear: () => void;
 }
 
+const TEXT_ONLY_CONDUCTOR =
+  "This conductor takes text only — remove attachments or switch to Native";
+const CLAUDE_FILES_ONLY = "Claude Code takes images and PDFs here. Remove the other references.";
+
+function fileRefusal(
+  kind: DriverKind | undefined,
+  attachments: Attachment[],
+  references: ReferenceMeta[],
+): string | null {
+  if (attachments.length === 0 && references.length === 0) return null;
+  if (kind !== "claude") return TEXT_ONLY_CONDUCTOR;
+  const sendable = references.every((reference) =>
+    attachments.some((attachment) => attachment.id === reference.id),
+  );
+  return sendable ? null : CLAUDE_FILES_ONLY;
+}
+
+interface Prompt {
+  text: string;
+  attachments: Attachment[];
+  references: ReferenceMeta[];
+}
+
 interface UseAppInteractionActionsParams {
   config: DaemonConfig | null;
   selected: SessionRow | null;
   workspaceRoot: string;
   providerKeyMissing: boolean;
   isWorking: boolean;
+  permissionMode: PermissionMode;
   messages: TranscriptMessage[];
   terminalInput: string;
   selectedTerminalProcessId: string | null;
@@ -58,8 +85,16 @@ interface UseAppInteractionActionsParams {
   compact: () => Promise<void>;
   messageOf: (error: unknown, fallback: string) => string;
   isEditableUserMessage: (content: string) => boolean;
-  /** Present only while an external conductor owns the session. */
-  driverSend?: ((text: string) => Promise<void>) | null;
+  driverSend?:
+    | ((text: string, requestLabel?: string, attachments?: Attachment[]) => Promise<void>)
+    | null;
+  newSession: (
+    workspaceOverride?: string,
+    activeSkillsOverride?: string[],
+    driverKindOverride?: DriverKind,
+  ) => Promise<string | null>;
+  newSessionDriverKind: DriverKind;
+  readySessionId: string | null;
 }
 
 export function useAppInteractionActions({
@@ -68,6 +103,7 @@ export function useAppInteractionActions({
   workspaceRoot,
   providerKeyMissing,
   isWorking,
+  permissionMode,
   messages,
   terminalInput,
   selectedTerminalProcessId,
@@ -92,9 +128,14 @@ export function useAppInteractionActions({
   messageOf,
   isEditableUserMessage,
   driverSend,
+  newSession,
+  newSessionDriverKind,
+  readySessionId,
 }: UseAppInteractionActionsParams) {
   const selectedIdRef = useRef<string | null>(selected?.id ?? null);
   selectedIdRef.current = selected?.id ?? null;
+  const creatingSessionRef = useRef(false);
+  const [firstPrompt, setFirstPrompt] = useState<(Prompt & { sessionId: string }) | null>(null);
 
   async function sendSessionMessage(
     text: string,
@@ -134,6 +175,7 @@ export function useAppInteractionActions({
     setIsWorking(true);
     setStatus("Sending...");
     try {
+      await setPermissionMode(config, selected.id, permissionMode);
       await sendMessage(
         config,
         selected.id,
@@ -146,25 +188,28 @@ export function useAppInteractionActions({
       void reconcileTranscriptAfterSend(config, selected.id, messageText);
     } catch (err) {
       setMessages((rows) => rows.filter((row) => row.id !== localMessageId));
-      const currentComposer = useComposerStore.getState();
-      if (!currentComposer.composer && currentComposer.attachments.length === 0) {
-        composerState.setComposer(messageText);
-        composerState.setAttachments(attachments);
-        useReferenceStore.getState().addReferences(
-          references.map((reference) => {
-            const attachment = attachments.find((item) => item.id === reference.id);
-            return {
-              ...reference,
-              ...(attachment
-                ? { previewUrl: `data:${attachment.mimeType};base64,${attachment.data}` }
-                : {}),
-            };
-          }),
-        );
-      }
+      restorePrompt({ text: messageText, attachments, references });
       setIsWorking(false);
       setStatus(messageOf(err, "Send failed"));
     }
+  }
+
+  function restorePrompt({ text, attachments, references }: Prompt, keepNewer = false) {
+    const current = useComposerStore.getState();
+    if (!keepNewer && (current.composer || current.attachments.length > 0)) return;
+    composerState.setComposer([text, current.composer].filter(Boolean).join("\n"));
+    composerState.setAttachments([...attachments, ...current.attachments]);
+    useReferenceStore.getState().addReferences(
+      references.map((reference) => {
+        const attachment = attachments.find((item) => item.id === reference.id);
+        return {
+          ...reference,
+          ...(attachment
+            ? { previewUrl: `data:${attachment.mimeType};base64,${attachment.data}` }
+            : {}),
+        };
+      }),
+    );
   }
 
   async function reconcileTranscriptAfterSend(
@@ -218,10 +263,6 @@ export function useAppInteractionActions({
     ]);
   }
 
-  /// Echo the command the user actually typed. Slash commands never round-trip
-  /// through the transcript, so without this the pane showed only the response
-  /// ("Starting whole-repo auditor pass…") with no record of the request —
-  /// leaving the human unable to see their own raw instruction.
   function appendLocalUser(content: string) {
     setMessages((rows) => [
       ...rows,
@@ -275,18 +316,9 @@ export function useAppInteractionActions({
         break;
       }
       case "conduct_goal": {
-        // /audit, /blueprint and /commit resolve to a conductor goal. Without
-        // this case the switch fell through silently: the command printed
-        // "Starting whole-repo auditor pass…" and then nothing ran — no task
-        // graph, no agents, no error. The orchestrator was never reached from
-        // the UI at all.
         const goal = (action as { conduct_goal?: string }).conduct_goal;
         if (goal?.trim()) {
           setStatus("Orchestrating…");
-          // Mark the session busy for the whole dispatch. Without this the
-          // window sat completely static while the conductor planned — no
-          // spinner, no thinking state — so a running audit and a hung one
-          // looked identical.
           setIsWorking(true);
           try {
             await orchestrate(config, selected.id, goal.trim(), false, requestLabel);
@@ -322,36 +354,60 @@ export function useAppInteractionActions({
   }
 
   async function submit() {
-    if (!config || !selected) return;
-    const text = composerState.composer.trim();
-    const attachments = [...composerState.attachments];
+    if (!config) return;
+    const composer = useComposerStore.getState();
+    const text = composer.composer.trim();
+    const attachments = [...composer.attachments];
     const references = useReferenceStore.getState().toWireMeta();
     if (!text && attachments.length === 0 && references.length === 0) return;
+    if (selected) {
+      await dispatchPrompt({ text, attachments, references });
+      return;
+    }
+    const hasFiles = attachments.length > 0 || references.length > 0;
+    const refusal = fileRefusal(newSessionDriverKind, attachments, references);
+    const isCommand = text.startsWith("/") && !hasFiles;
+    if (newSessionDriverKind !== "native" && refusal) {
+      setStatus(refusal);
+      return;
+    }
+    if (newSessionDriverKind === "native" && !isCommand && providerKeyMissing) {
+      setStatus("Add a provider key first");
+      return;
+    }
+    if (creatingSessionRef.current || firstPrompt) return;
+    creatingSessionRef.current = true;
+    try {
+      const sessionId = await newSession(workspaceRoot);
+      if (sessionId) setFirstPrompt({ sessionId, text, attachments, references });
+    } finally {
+      creatingSessionRef.current = false;
+    }
+  }
+
+  async function dispatchPrompt({ text, attachments, references }: Prompt) {
     if (text.startsWith("/") && attachments.length === 0 && references.length === 0) {
       composerState.rememberPrompt(text);
       composerState.setComposer("");
       await runSlashCommand(text);
       return;
     }
-    // An external conductor owns the whole turn. Without this branch the
-    // composer posts to the native /messages route no matter which conductor
-    // the session names, so a Codex session answers as the native engine on
-    // whatever worker model is configured — while the composer still says
-    // "Codex via the host app".
     if (driverSend) {
-      if (attachments.length > 0 || references.length > 0) {
-        // Refuse before clearing: the driver prompt carries text only, and
-        // silently dropping an attachment the user attached is worse than
-        // not sending.
-        setStatus("This conductor takes text only — remove attachments or switch to Native");
+      const refusal = fileRefusal(selected?.driverKind, attachments, references);
+      if (refusal) {
+        setStatus(refusal);
         return;
       }
       composerState.rememberPrompt(text);
       composerState.clear();
       try {
-        await driverSend(text);
+        await driverSend(text, undefined, attachments.length ? attachments : undefined);
       } catch (err) {
-        setStatus(messageOf(err, "Conductor could not accept the prompt"));
+        restorePrompt({ text, attachments, references }, attachments.length > 0);
+        setStatus(
+          (attachments.length ? attachmentRefusal(err) : null) ??
+            messageOf(err, "Conductor could not accept the prompt"),
+        );
       }
       return;
     }
@@ -363,6 +419,20 @@ export function useAppInteractionActions({
     composerState.clear();
     await sendSessionMessage(text, attachments, references);
   }
+
+  const dispatchPromptRef = useRef(dispatchPrompt);
+  dispatchPromptRef.current = dispatchPrompt;
+  const selectedId = selected?.id ?? null;
+  useEffect(() => {
+    if (!firstPrompt) return;
+    if (firstPrompt.sessionId !== selectedId) {
+      if (selectedId) setFirstPrompt(null);
+      return;
+    }
+    if (readySessionId !== selectedId) return;
+    setFirstPrompt(null);
+    void dispatchPromptRef.current(firstPrompt);
+  }, [firstPrompt, readySessionId, selectedId]);
 
   async function createTerminalSession() {
     if (!config || !selected) return;

@@ -1,5 +1,5 @@
-import type { MiddlewareEffect, MiddlewarePhase } from "./middleware-runtime.js";
 import type { InferenceSelection } from "./inference.js";
+import type { MiddlewareEffect, MiddlewarePhase } from "./middleware-runtime.js";
 
 export interface DaemonConfig {
   url: string;
@@ -11,10 +11,6 @@ export interface BudgetConfig {
   perGoalMaxUsd: number;
   perSessionMaxUsd: number;
   perAgentCallMaxUsd: number;
-  globalMonthlyMaxUsd: number;
-  warningAt: number;
-  maxJuryCallsPerRun: number;
-  maxEscalationDepth: number;
   maxRetriesPerRole: number;
   maxWallClockMinutes: number;
   maxIterations: number;
@@ -34,15 +30,8 @@ export interface RemoteSettings {
   webEnabledSource?: string | null;
 }
 
-/** Aggressiveness preset name for the capability/cost router (ADR §D3). */
 export type RoutingAggressiveness = "conservative" | "balanced" | "aggressive";
 
-/**
- * Capability/cost router settings (Lane R1a-L3/L4, ADR
- * `docs/canon/daemon-master-canon-atoms.md` §D5). Mirrors
- * `engine/crates/config::types::RoutingConfig`. Backend-only until this
- * lane; the Settings > Models toggle is R1a-L4's.
- */
 export interface RoutingSettings {
   capabilityRouter: boolean;
   aggressiveness: RoutingAggressiveness;
@@ -92,9 +81,7 @@ export interface OrchestrationSettings {
   workspaceRoot: string;
   defaultModel: string;
   primaryOrchestratorModelId: string;
-  /** V6 authority-bound replacement for the legacy scalar model id. */
   primarySelection?: InferenceSelection | null;
-  /** Per-role authority-bound overrides keyed by agent id. */
   roleSelections?: Record<string, InferenceSelection>;
   roleModelMode: "single" | "split";
   roleModelSplitAvailable: boolean;
@@ -109,8 +96,6 @@ export interface OrchestrationSettings {
     conductorRoutingConfigured?: boolean | null;
     conductorRoutingSource?: string | null;
   } | null;
-  /** Keep the engine running after the desktop app closes so headless
-   * schedules (Telegram delivery, cron, recipe schedules) keep firing. */
   keepDaemonResident: boolean;
 }
 
@@ -178,11 +163,8 @@ export interface PluginManifest {
     stripNetworkEnv?: boolean;
   };
   enabled: boolean;
-  rollbackVersions?: string[];
   hasSessionOverrides?: boolean;
   activeForSession?: boolean;
-  signatureStatus?: string;
-  signatureSignedBy?: string;
 }
 
 export interface PluginListResponse {
@@ -195,11 +177,6 @@ export interface PluginInstallResponse {
   overwritten: boolean;
   pluginDir: string;
   installedPath: string;
-  marketplacePath?: string;
-  sourceUrl?: string;
-  checksumSha256?: string;
-  packageSha256?: string;
-  signedBy?: string;
   plugin: PluginManifest;
 }
 
@@ -217,39 +194,17 @@ export interface PluginMarketplaceEntry extends PluginManifest {
   tags?: string[];
 }
 
-export interface PluginMarketplaceListResponse {
-  marketplacePath: string;
-  plugins: PluginMarketplaceEntry[];
-  categories?: { category: string; count: number }[];
-}
-
-export interface PluginMarketplaceCategoriesResponse {
-  marketplacePath: string;
-  categories: { category: string; count: number }[];
-  tags: { tag: string; count: number }[];
-}
-
-export interface PluginRollbackResponse {
-  rolledBack: boolean;
-  id: string;
-  targetVersion: string;
-  middlewareCount: number;
-  plugin: PluginManifest;
-}
-
-export interface PluginVersionsResponse {
-  id: string;
-  currentVersion?: string | null;
-  rollbackVersions: string[];
-  marketplaceVersions: string[];
-  allVersions: string[];
-}
-
 export interface SessionPluginListResponse {
   sessionId: string;
   plugins: PluginManifest[];
   enabledOverrides: string[];
   disabledOverrides: string[];
+}
+
+export interface PluginMarketplaceListResponse {
+  marketplacePath: string;
+  plugins: PluginMarketplaceEntry[];
+  categories?: { category: string; count: number }[];
 }
 
 export interface PluginMarketplaceSyncResponse {
