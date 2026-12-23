@@ -724,3 +724,185 @@ pub(crate) fn semantic_progress_error(limit: std::time::Duration) -> ProviderErr
         limit.as_secs_f32()
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_error_rate_limited_display() {
+        let err = ProviderError::RateLimited {
+            retry_after_secs: 30,
+        };
+        assert_eq!(err.to_string(), "rate limited — retry after 30s");
+    }
+
+    #[test]
+    fn provider_error_http_display() {
+        let err = ProviderError::Http {
+            status: 500,
+            body: "Internal Server Error".to_string(),
+        };
+        assert_eq!(err.to_string(), "HTTP error 500: Internal Server Error");
+    }
+
+    #[test]
+    fn classify_auth_failures() {
+        assert_eq!(
+            classify_provider_error(&ProviderError::Auth),
+            FailureClass::Auth
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Http {
+                status: 401,
+                body: String::new()
+            }),
+            FailureClass::Auth
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Http {
+                status: 403,
+                body: String::new()
+            }),
+            FailureClass::Auth
+        );
+    }
+
+    #[test]
+    fn classify_rate_limit_failures() {
+        assert_eq!(
+            classify_provider_error(&ProviderError::RateLimited {
+                retry_after_secs: 5
+            }),
+            FailureClass::RateLimit
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Http {
+                status: 429,
+                body: String::new()
+            }),
+            FailureClass::RateLimit
+        );
+    }
+
+    #[test]
+    fn classify_network_failures() {
+        // Only a request that provably never left may be failed over; a post-send error or a 5xx may have been
+        // delivered and billed.
+        assert_eq!(
+            classify_provider_error(&ProviderError::NotDelivered("refused".into())),
+            FailureClass::Network
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Network("timeout".into())),
+            FailureClass::Uncertain
+        );
+        for status in [408u16, 425, 500, 503, 529] {
+            assert_eq!(
+                classify_provider_error(&ProviderError::Http {
+                    status,
+                    body: String::new()
+                }),
+                FailureClass::Uncertain,
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn classify_other_failures_do_not_masquerade_as_recoverable() {
+        assert_eq!(
+            classify_provider_error(&ProviderError::Provider("weird".into())),
+            FailureClass::Other
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Http {
+                status: 400,
+                body: String::new()
+            }),
+            FailureClass::Other
+        );
+    }
+
+    #[test]
+    fn retry_after_hint_only_present_on_rate_limited() {
+        assert_eq!(
+            retry_after_hint(&ProviderError::RateLimited {
+                retry_after_secs: 30
+            }),
+            Some(30)
+        );
+        assert_eq!(retry_after_hint(&ProviderError::Auth), None);
+    }
+
+    #[test]
+    fn s_m2_protocol_family_variants_are_distinct() {
+        assert_ne!(
+            ProtocolFamily::OpenAiCompatible,
+            ProtocolFamily::AnthropicNative
+        );
+    }
+
+    #[test]
+    fn s_m2_rate_limit_metadata_default_is_empty() {
+        assert!(RateLimitMetadata::default().is_empty());
+        let populated = RateLimitMetadata {
+            remaining_requests: Some(10),
+            ..Default::default()
+        };
+        assert!(!populated.is_empty());
+    }
+
+    #[test]
+    fn s_m3_retry_after_hint_covers_transient_5xx_and_network() {
+        // An uncertain outcome carries no retry hint, so no caller resends the paid request.
+        assert_eq!(
+            retry_after_hint(&ProviderError::Http {
+                status: 503,
+                body: String::new()
+            }),
+            None
+        );
+        assert_eq!(
+            retry_after_hint(&ProviderError::Network("reset".into())),
+            None
+        );
+        assert_eq!(
+            retry_after_hint(&ProviderError::NotDelivered("refused".into())),
+            Some(2)
+        );
+        assert_eq!(
+            retry_after_hint(&ProviderError::Http {
+                status: 400,
+                body: String::new()
+            }),
+            None
+        );
+    }
+
+    #[test]
+    fn s_m3_classify_context_overflow_matches_documented_shapes() {
+        assert!(classify_context_overflow(&ProviderError::Http {
+            status: 413,
+            body: "payload too large".into()
+        }));
+        assert!(classify_context_overflow(&ProviderError::Provider(
+            "this model's maximum context length is 8192 tokens".into()
+        )));
+        assert!(!classify_context_overflow(&ProviderError::Auth));
+        assert!(!classify_context_overflow(&ProviderError::Http {
+            status: 500,
+            body: "internal error".into()
+        }));
+    }
+
+    #[test]
+    fn request_shaping_default_is_empty() {
+        assert!(RequestShaping::default().is_empty());
+        let shaping = RequestShaping {
+            cache_breakpoints: vec![1],
+            ..Default::default()
+        };
+        assert!(!shaping.is_empty());
+    }
+}
