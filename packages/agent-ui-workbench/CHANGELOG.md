@@ -7,6 +7,7 @@
 - `renderInlineReference` takes the host's own link component as an optional third argument, and the reference registry, actions, store bootstrap and zoom viewer are exported as subpaths.
 - `ApprovalKeyHandler` answers `y` and `n` only while focus is in an element marked `data-approval-card`, ignores repeat and composing keys, and denies on Escape through the escape-owner stack. `PermissionCard` carries the mark and takes focus when nothing else has it.
 - Add `components/workbench/stepBuckets`: group a turn's tool calls by kind with failures, edited files and duration.
+- Add `useDriverLifecycle`, the polling and state behind the driver lifecycle strip.
 - The runtime pane types and tab labels are exported as subpaths.
 
 ## 0.1.1

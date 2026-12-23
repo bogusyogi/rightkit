@@ -191,6 +191,10 @@
     "./components/workbench/stepBuckets": {
       "types": "./dist/components/workbench/stepBuckets.d.ts",
       "import": "./dist/components/workbench/stepBuckets.js"
+    },
+    "./components/workbench/useDriverLifecycle": {
+      "types": "./dist/components/workbench/useDriverLifecycle.d.ts",
+      "import": "./dist/components/workbench/useDriverLifecycle.js"
     }
   },
   "files": [
