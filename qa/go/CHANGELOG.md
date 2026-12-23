@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `uichecks`: the Go form of `@rightkit/qa/ui-checks` (accessible names, target sizes, reduced motion, contrast, unreachable modules, required markup) and its run over the `agent-ui-*` packages.
 - Fix `owner`: a control token file that cannot be removed is an error of `Quit` and of a failed launch, with its path; a scratch folder that stays fails the test (`TestHarness`).
 - Add to `owner`: `App.QuitAtEnd`, which quits at the end of a journey and fails it when that did not go clean.
 - Add `vaultscreen`: create, save, lock and import in a vault app's window in a `rightctl` session, type a secret without waiting on its value, reach controls by Tab and check that they are named.
