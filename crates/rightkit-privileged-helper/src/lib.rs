@@ -216,9 +216,8 @@ pub fn complete(_params: &serde_json::Value) -> Result<serde_json::Value, String
     Err("not available on Windows".into())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(unix)))]
 mod non_unix_tests {
-    #![cfg(not(unix))]
     use super::*;
 
     #[test]
@@ -229,9 +228,8 @@ mod non_unix_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    #![cfg(unix)]
     use std::path::PathBuf;
 
     use serde_json::json;

@@ -2285,9 +2285,8 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "viewer"))]
 mod inspector_tests {
-    #![cfg(feature = "viewer")]
     use super::*;
 
     fn store() -> (PreviewStore, String) {

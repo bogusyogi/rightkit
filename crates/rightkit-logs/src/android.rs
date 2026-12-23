@@ -170,9 +170,8 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tracing"))]
 mod layer_tests {
-    #![cfg(feature = "tracing")]
     use super::*;
     use std::sync::{Arc, Mutex};
     use tracing::Level;

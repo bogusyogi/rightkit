@@ -2385,9 +2385,8 @@ pub fn scan_gaps(report: &ScanReport) -> ScanGaps {
     gaps
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    #![cfg(unix)]
     use super::*;
 
     #[test]

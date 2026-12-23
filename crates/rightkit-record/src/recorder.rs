@@ -870,9 +870,8 @@ fn capture_json(request: &StartRequest, info: &StartInfo, border: Option<Capture
     capture
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    #![cfg(unix)]
     use super::*;
 
     #[test]

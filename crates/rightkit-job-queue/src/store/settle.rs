@@ -1083,9 +1083,8 @@ impl JobStore {
 /// runner's held outcome finishes first, and the owner is then told the truth (the row is already
 /// terminal) instead of a held write for an outcome the flush would drop. The flush is paused
 /// inside its commit with a `StoreHook`.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_settle_flush_order_tests {
-    #![cfg(feature = "store")]
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
@@ -1226,9 +1225,8 @@ mod restored_settle_flush_order_tests {
 /// later store activity and on an explicit flush, journaled for a restart, and reported at
 /// shutdown. Storage failures are injected through a `StoreHook` that fails terminal transitions
 /// with a `db` error, which rolls the transaction back exactly as a busy or failing database would.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_settle_later_tests {
-    #![cfg(feature = "store")]
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1685,9 +1683,8 @@ mod restored_settle_later_tests {
 /// An explicit owner settle is not discarded in favour of an earlier held outcome, and a journal
 /// replay inside a run hands back the restored row. Storage failure is injected with a
 /// `StoreHook` that fails terminal transitions with a `db` error.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_settle_owner_tests {
-    #![cfg(feature = "store")]
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1979,9 +1976,8 @@ mod restored_settle_owner_tests {
 /// parse is set aside. A directory at `<job>.json` makes the read fail with an error that is not
 /// `NotFound` (`IsADirectory` on Unix, `PermissionDenied` on Windows). Files live in a temporary
 /// directory.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_settle_unreadable_journal_tests {
-    #![cfg(feature = "store")]
     use std::path::{Path, PathBuf};
 
     use crate::{JobStore, NewJob, StoreConfig, COMPLETE, RUNNING};
