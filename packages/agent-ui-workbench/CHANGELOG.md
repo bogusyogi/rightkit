@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/workbench/sessionRules`.
+- Add `components/workbench/useRunAnnouncement`.
+- Add `components/workbench/taskState`.
 - Add `components/workbench/useApprovalCardFocus`.
 - Add `components/workbench/useQuestionSelections`.
 - Add `components/workbench/usePlanDraft`.

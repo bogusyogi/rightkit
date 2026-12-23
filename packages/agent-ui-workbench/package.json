@@ -212,6 +212,18 @@
       "types": "./dist/components/workbench/planEditing.d.ts",
       "import": "./dist/components/workbench/planEditing.js"
     },
+    "./components/workbench/sessionRules": {
+      "types": "./dist/components/workbench/sessionRules.d.ts",
+      "import": "./dist/components/workbench/sessionRules.js"
+    },
+    "./components/workbench/useRunAnnouncement": {
+      "types": "./dist/components/workbench/useRunAnnouncement.d.ts",
+      "import": "./dist/components/workbench/useRunAnnouncement.js"
+    },
+    "./components/workbench/taskState": {
+      "types": "./dist/components/workbench/taskState.d.ts",
+      "import": "./dist/components/workbench/taskState.js"
+    },
     "./components/workbench/usePlanDraft": {
       "types": "./dist/components/workbench/usePlanDraft.d.ts",
       "import": "./dist/components/workbench/usePlanDraft.js"
