@@ -13,13 +13,13 @@
     "@rightkit/updates": "0.2.3"
   },
   "stagedNpm": {
-    "@rightkit/agent-ui-approvals": "0.3.0",
-    "@rightkit/agent-ui-components": "0.1.2",
+    "@rightkit/agent-ui-approvals": "0.3.1",
+    "@rightkit/agent-ui-components": "0.1.3",
     "@rightkit/agent-ui-core": "0.1.5",
     "@rightkit/agent-ui-hooks": "0.1.2",
-    "@rightkit/agent-ui-settings": "0.1.1",
+    "@rightkit/agent-ui-settings": "0.1.2",
     "@rightkit/agent-ui-web": "0.1.0",
-    "@rightkit/agent-ui-workbench": "0.1.1",
+    "@rightkit/agent-ui-workbench": "0.1.2",
     "@rightkit/app-update": "0.4.12",
     "@rightkit/ax": "0.3.2",
     "@rightkit/blender-worker": "0.1.1",
@@ -57,7 +57,7 @@
     "@rightkit/system-ui": "0.3.0",
     "@rightkit/tauri": "0.4.9",
     "@rightkit/tauri-shell": "0.1.5",
-    "@rightkit/terminal-ui": "0.1.0",
+    "@rightkit/terminal-ui": "0.1.1",
     "@rightkit/theme": "0.3.6",
     "@rightkit/vault-extension-core": "0.3.0",
     "@rightkit/vault-ui": "0.2.0",
@@ -69,7 +69,8 @@
   "legacyNpm": {
     "@rightkit/agent-ui-approvals": [
       "0.2.1",
-      "0.2.2"
+      "0.2.2",
+      "0.3.0"
     ],
     "@rightkit/agent-ui-core": [
       "0.1.4"
@@ -726,6 +727,18 @@
     ],
     "@rightkit/agent-ui-hooks": [
       "0.1.1"
+    ],
+    "@rightkit/agent-ui-components": [
+      "0.1.2"
+    ],
+    "@rightkit/agent-ui-settings": [
+      "0.1.1"
+    ],
+    "@rightkit/agent-ui-workbench": [
+      "0.1.1"
+    ],
+    "@rightkit/terminal-ui": [
+      "0.1.0"
     ]
   },
   "cargo": {

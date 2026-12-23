@@ -13713,7 +13713,10 @@ dependencies = [
 name = "rightkit-speech-client"
 version = "0.5.4"
 dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-audio",
  "rightkit-daemon",
+ "rightkit-roots",
  "rightkit-sidecar",
  "rightkit-transcript",
  "serde",
@@ -13800,6 +13803,7 @@ name = "rightkit-tauri-shell"
 version = "0.8.23"
 dependencies = [
  "block2",
+ "futures-util",
  "image",
  "libc 0.2.191",
  "objc2",
