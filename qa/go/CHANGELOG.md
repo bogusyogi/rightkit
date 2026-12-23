@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add to `rightctl`: `Config.Never`, what no order or command of a journey may name, refused before it is sent.
 - Add `programs`: tests of a crate's own built program, run by that crate's gate workspace.
 - Add `desktopinput` and the command `cmd/paste-target` (Windows and macOS, amd64 and arm64): focus-guarded keys, an own window that takes a paste, speaker playback, pointer parking, the desktop focused, user idle time and screen frames of a region.
 - Add `uichecks`: the Go form of `@rightkit/qa/ui-checks` (accessible names, target sizes, reduced motion, contrast, unreachable modules, required markup) and its run over the `agent-ui-*` packages.
