@@ -1,5 +1,5 @@
 // Package gateoutput resolves an adapter reference "<workspace-id>/<output-name>" against the
-// gate's stored-output record (the reply of `gate stored --json`) for one exact commit, and
+// gate's stored-output record (the reply of `gate stored`) for one exact commit, and
 // verifies the stored file by re-hashing it. It never builds anything: a missing, unstored,
 // ambiguous or mismatching output is a typed error that names the reference.
 //
@@ -114,11 +114,13 @@ type Stored struct {
 
 // Workspace is what the gate stored for one workspace. Both lists must be present.
 type Workspace struct {
-	NotStored []string `json:"not_stored"`
-	Stored    []Stored `json:"stored"`
+	// BuildStatus is empty in a reply of an older gate.
+	BuildStatus string   `json:"build_status,omitempty"`
+	NotStored   []string `json:"not_stored"`
+	Stored      []Stored `json:"stored"`
 }
 
-// Record is the `gate stored --json` reply.
+// Record is the `gate stored` reply.
 type Record struct {
 	Commit     string               `json:"commit"`
 	To         string               `json:"to"`
@@ -128,8 +130,9 @@ type Record struct {
 
 const maxRecordBytes = 64 << 20
 
-// ParseRecord reads one JSON document strictly: unknown fields, duplicate object keys, a second
-// document or trailing bytes are all refused.
+// ParseRecord reads one JSON document: duplicate object keys, a second document or trailing bytes
+// are refused. A field this reader does not know is let through, since the gate adds fields to its
+// reply; Resolve checks every field that it relies on.
 func ParseRecord(r io.Reader) (Record, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxRecordBytes+1))
 	if err != nil {
@@ -142,7 +145,6 @@ func ParseRecord(r io.Reader) (Record, error) {
 		return Record{}, fail(CodeBadRecord, "", "%v", err)
 	}
 	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
 	var rec Record
 	if err := dec.Decode(&rec); err != nil {
 		return Record{}, fail(CodeBadRecord, "", "not the expected JSON document: %v", err)
@@ -258,6 +260,9 @@ func Resolve(record Record, commit, ref string, open func(string) (io.ReadCloser
 	space, ok := record.Workspaces[r.Workspace]
 	if !ok {
 		return Resolved{}, fail(CodeMissing, ref, "the gate stored nothing for workspace %q at %s", r.Workspace, commit)
+	}
+	if space.BuildStatus != "" && space.BuildStatus != "pass" {
+		return Resolved{}, fail(CodeUnverified, ref, "workspace %q: its build at %s is %q, not \"pass\"", r.Workspace, commit, space.BuildStatus)
 	}
 	if space.NotStored == nil || space.Stored == nil {
 		return Resolved{}, fail(CodeUnverified, ref, "workspace %q: the gate gave no stored and not_stored lists", r.Workspace)

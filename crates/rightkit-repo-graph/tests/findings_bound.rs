@@ -105,7 +105,9 @@ fn findings_child_step() {
     ));
     match operation.as_str() {
         "build" => {
-            let response = cli::run_one_shot("findings-build", Operation::Build, root, None);
+            // The default of 2 s is for an interactive read; a cold build on a busy machine needs more.
+            let response =
+                cli::run_one_shot("findings-build", Operation::Build, root, Some(60_000));
             assert!(
                 response.ok,
                 "build failed: {}",

@@ -238,3 +238,6 @@ pub fn classify_tapped(
     });
     classification
 }
+
+#[cfg(test)]
+mod tests;

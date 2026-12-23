@@ -106,3 +106,23 @@ pub fn install(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_64_digit_hex_secret_is_a_key() {
+        let key = decode(&Secret::from_string("0a".repeat(32))).unwrap();
+        assert_eq!(key, [10u8; 32]);
+        assert!(decode(&Secret::from_string("0a".repeat(31))).is_none());
+        assert!(decode(&Secret::from_string("zz".repeat(32))).is_none());
+    }
+
+    #[test]
+    fn one_state_root_has_one_account() {
+        let root = Path::new("a-state-root-that-does-not-exist");
+        assert_eq!(account(root), account(root));
+        assert!(account(root).starts_with("cortex-main-"));
+    }
+}

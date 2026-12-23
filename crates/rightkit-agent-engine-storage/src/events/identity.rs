@@ -817,12 +817,20 @@ mod tests {
 
         let mut updated = initial.clone();
         updated.last_persisted_seq = 5;
+        // The wait starts before the update, so only a notification ends it early.
+        let waiter = {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                let started = std::time::Instant::now();
+                let next = state.wait_for_change(initial, std::time::Duration::from_secs(10));
+                (next, started.elapsed())
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(100));
         state.update(updated.clone());
 
-        // Short wait — the notifier fires immediately, but the wait
-        // itself is bounded so a test failure (notify lost) doesn't
-        // hang the suite.
-        let next = state.wait_for_change(initial, std::time::Duration::from_millis(100));
+        let (next, waited) = waiter.join().unwrap();
+        assert!(waited < std::time::Duration::from_secs(5), "notify lost");
         assert_eq!(next.last_persisted_seq, 5);
     }
 

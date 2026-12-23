@@ -212,3 +212,6 @@ mod undo_verdict_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod app_restored_tests;

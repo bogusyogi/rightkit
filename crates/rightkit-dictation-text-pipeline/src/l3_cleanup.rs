@@ -28,3 +28,6 @@ pub use transport::{configure_wire_identity, wire_identity, WireIdentity};
 
 // Crate-internal surface: `guardrail_replay` resolves acceptance's pub(crate) fns through this glob.
 pub(crate) use acceptance::*;
+
+#[cfg(test)]
+mod tests;

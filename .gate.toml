@@ -137,6 +137,7 @@ build = [
 ]
 
 [workspace.rightkit-qa]
+features = "in-app-shot"
 extra_build = [
   { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
 ]
@@ -200,7 +201,7 @@ features = "legion"
 features = "llmlingua-onnx"
 
 [workspace.rightkit-agents]
-features = "driver_host,session"
+features = "driver_host,session,agent_acp"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"
@@ -291,6 +292,8 @@ features = "sql"
 
 [workspace.rightkit-asr]
 features = "cohere,onnx-tdt"
+extra_b = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib xnnpack"]
 
 [workspace.rightkit-browser]
 features = "host-env,cookie-export,install"
@@ -331,6 +334,14 @@ features = "rightapps"
 extra_b = ["cargo test -p rightkit-models --locked --release --features dev-worker-override,rightapps --test dev_worker_override --no-run"]
 extra_tests = ["cargo test -p rightkit-models --locked --release --features dev-worker-override,rightapps --test dev_worker_override"]
 
+[workspace.rightkit-text-polish]
+features = "store"
+
+# These features change what the crate does, so their tests have a step of their own.
+[workspace.rightkit-dictation-models]
+extra_b = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib model_download_grant"]
+
 # Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
@@ -339,7 +350,7 @@ extra_b = ["cargo test -p rightkit-db --locked --release --features bundled --te
 extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled --test contract"]
 
 [workspace.rightkit-device]
-features = "credentials"
+features = "license-client"
 
 [workspace.rightkit-memory-client]
 features = "agent_host"
@@ -355,7 +366,7 @@ features = "broker"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
-features = "transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
+features = "cipher,drive,http,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-transcript-library]
 features = "store"
@@ -641,7 +652,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "node --test test/snapshot.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
@@ -1013,6 +1024,7 @@ dir = "packages/release"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ci"]
 b = ["node --check bin/rightkit-gate.mjs"]
+tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },

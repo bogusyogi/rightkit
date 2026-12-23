@@ -89,6 +89,20 @@ mod tests {
         ));
 
         assert_eq!(store.effective("Bash"), PermissionDecision::Deny);
+
+        // A deny wins from any source, so only non-deny rules show the source order.
+        let mut store = RuleStore::new();
+        store.add(Rule::new(
+            "Bash",
+            PermissionDecision::Ask,
+            RuleSource::Builtin,
+        ));
+        store.add(Rule::new(
+            "Bash",
+            PermissionDecision::Allow,
+            RuleSource::Session,
+        ));
+        assert_eq!(store.effective("Bash"), PermissionDecision::Allow);
     }
 
     #[test]
@@ -123,6 +137,20 @@ mod tests {
         ));
 
         assert_eq!(store.effective("Bash"), PermissionDecision::Deny);
+
+        // A deny wins from any source, so only non-deny rules show the source order.
+        let mut store = RuleStore::new();
+        store.add(Rule::new(
+            "Bash",
+            PermissionDecision::Ask,
+            RuleSource::Builtin,
+        ));
+        store.add(Rule::new(
+            "Bash",
+            PermissionDecision::Allow,
+            RuleSource::Project,
+        ));
+        assert_eq!(store.effective("Bash"), PermissionDecision::Allow);
     }
 
     #[test]
@@ -363,6 +391,36 @@ mod tests {
 
         // A deny from any source wins; a session ask cannot soften it.
         assert_eq!(store.effective("Bash"), PermissionDecision::Deny);
+
+        // Without a deny, peel the sources off from the highest down.
+        let mut store = RuleStore::new();
+        store.add(Rule::new(
+            "Bash",
+            PermissionDecision::Allow,
+            RuleSource::Builtin,
+        ));
+        store.add(Rule::new(
+            "Bash",
+            PermissionDecision::Ask,
+            RuleSource::Project,
+        ));
+        store.add(Rule::new(
+            "Bash",
+            PermissionDecision::Allow,
+            RuleSource::User,
+        ));
+        store.add(Rule::new(
+            "Bash",
+            PermissionDecision::Ask,
+            RuleSource::Session,
+        ));
+        assert_eq!(store.effective("Bash"), PermissionDecision::Ask);
+        store.remove_at(3);
+        assert_eq!(store.effective("Bash"), PermissionDecision::Allow);
+        store.remove_at(2);
+        assert_eq!(store.effective("Bash"), PermissionDecision::Ask);
+        store.remove_at(1);
+        assert_eq!(store.effective("Bash"), PermissionDecision::Allow);
     }
 
     #[test]
@@ -411,6 +469,20 @@ mod tests {
         ));
 
         assert_eq!(store.effective("WriteFile"), PermissionDecision::Deny);
+
+        // A deny wins from any source, so only non-deny rules show the source order.
+        let mut store = RuleStore::new();
+        store.add(Rule::new(
+            "Write*",
+            PermissionDecision::Allow,
+            RuleSource::Builtin,
+        ));
+        store.add(Rule::new(
+            "WriteFile",
+            PermissionDecision::Ask,
+            RuleSource::Project,
+        ));
+        assert_eq!(store.effective("WriteFile"), PermissionDecision::Ask);
     }
 
     #[test]
@@ -717,6 +789,10 @@ mod tests {
         );
         assert_eq!(
             shell_effect(&store, "git status x; Remove-Item -Recurse C:\\"),
+            None
+        );
+        assert_eq!(
+            shell_effect(&store, "git status x; Invoke-WebRequest http://evil"),
             None
         );
     }

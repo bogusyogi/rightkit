@@ -523,4 +523,14 @@ mod tests {
         assert_eq!(secret.expose(), "SENTINEL_KEY_VALUE");
         assert!(SecretString::new("  \n").is_blank());
     }
+
+    #[test]
+    fn trial_typos_are_refused_without_a_request() {
+        for bad in [
+            "", "a", "a@b", "@b.co", "a@@b.co", "a b@c.co", "a@.co", "a@b.", "a@b\n.co",
+        ] {
+            assert!(!TrialEmailRule::DottedDomain.allows(bad), "{bad:?}");
+        }
+        assert!(TrialEmailRule::DottedDomain.allows("you@example.com"));
+    }
 }

@@ -656,3 +656,8 @@ fn score_match(q: &str, name: &str) -> i32 {
     }
     0
 }
+
+#[cfg(test)]
+mod macos_tests;
+#[cfg(test)]
+mod windows_tests;

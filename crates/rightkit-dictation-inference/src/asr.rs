@@ -20,3 +20,6 @@ pub use windowing::{confident_static15_terminal_cut, Static15TerminalCut};
 
 #[cfg(target_os = "macos")]
 pub(crate) use windowing::transcribe_padded_window_text;
+
+#[cfg(test)]
+mod tests;

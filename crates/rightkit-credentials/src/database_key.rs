@@ -161,6 +161,16 @@ mod tests {
         assert_ne!(first, KEY.mint().expect("a second key"));
     }
 
+    #[test]
+    fn new_db_key_is_32_byte_base64_and_unique() {
+        let first = KEY.mint().expect("a key");
+        let second = KEY.mint().expect("a second key");
+        assert_ne!(first, second);
+        // Standard base64 of 32 bytes: 44 characters with one padding character.
+        assert_eq!(first.len(), 44);
+        assert!(first.ends_with('='));
+    }
+
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     #[test]
     fn a_platform_without_a_store_says_so() {

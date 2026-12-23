@@ -4,7 +4,7 @@ import { COMMAND_TABLE, POLICY_TIERS } from "./command-table.mjs";
 
 // Options that name one value. Given twice with two values, the command line says two things; the CLI refuses it rather than let a reader take the first
 // and a parser the last.
-export const SINGLE_VALUE_FLAGS = Object.freeze(["--platform", "--stage", "--tier", "--config", "--release", "--commit", "--target", "--workspace", "--app", "--app-root", "--repo"]);
+export const SINGLE_VALUE_FLAGS = Object.freeze(["--platform", "--stage", "--tier", "--config", "--release", "--commit", "--target", "--workspace", "--app", "--app-root", "--repo", "--marketing-version", "--build-number"]);
 
 export function flagValues(argv, name) {
   const values = [];
@@ -36,8 +36,15 @@ export function desktopPublication(argv) {
     && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,150}-[a-f0-9]{8}$/.test(release ?? "");
 }
 
+// TestFlight groups of a build App Store Connect already holds: no artifact is uploaded and no sealed release is named.
+export function iosExistingBuild(argv) {
+  return argv[0] === "upload" && platformOf(argv) === "ios"
+    && flagValues(argv, "--release").length === 0
+    && flagValues(argv, "--marketing-version").length > 0 && flagValues(argv, "--build-number").length > 0;
+}
+
 // Options that never take a value, so a help word after one of them is not that value.
-const BOOLEAN_OPTIONS = new Set(["--dry-run", "--json", "--no-upload", "--no-sign", "--sign", "--notarize", "--apply", "--delete", "--force", "--check", "--all", "--skip-checks", "--web", "--list"]);
+const BOOLEAN_OPTIONS = new Set(["--dry-run", "--json", "--no-upload", "--no-sign", "--sign", "--notarize", "--apply", "--delete", "--force", "--check", "--all", "--skip-checks", "--web", "--list", "--internal-only", "--make-internal-only"]);
 /**
  * Whether -h / --help asks right-release for help: first, directly after the command or its subcommand, or last and not an option's value.
  * Anywhere else it belongs to the command or to the suite after "--", and every guard still applies.
@@ -64,6 +71,7 @@ export function classifyCommand(argv) {
   const tier = entry[1];
   const hold = (t, reason) => ({ command: first, tier: t, reason });
   if (desktopPublication(argv)) return hold(POLICY_TIERS.hostAdmitted, "selected desktop seal requires gate, signing and installed QA verification");
+  if (iosExistingBuild(argv)) return hold(POLICY_TIERS.hostAdmitted, "TestFlight groups of an existing build require the gate");
   switch (first) {
     case "ship":
       if (!argv.includes("--no-upload") && !argv.includes("--dry-run")) return hold(POLICY_TIERS.hostRefusedLiveUpload, "ship --no-upload first, then upload the selected desktop seal with an explicit tier");

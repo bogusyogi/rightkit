@@ -827,4 +827,31 @@ mod tests {
         );
         assert!(picker.committed());
     }
+
+    #[test]
+    fn picking_provider_model_and_effort_emits_the_new_route() {
+        let mut providers = providers();
+        providers[1].models[0].choice = ModelChoice::new("MiniMax-M3", "MiniMax-M3").efforts(vec![
+            EffortChoice::new("low", "Low"),
+            EffortChoice::new("high", "High"),
+        ]);
+        let mut picker = ModelPicker::provider_first(1, providers);
+        picker.handle(&key(KeyCode::Down)); // the second provider
+        picker.handle(&key(KeyCode::Enter)); // its models
+        picker.handle(&key(KeyCode::Enter)); // its model
+        assert!(
+            picker.drain_intents().is_empty(),
+            "the effort is still open"
+        );
+        picker.handle(&key(KeyCode::Down));
+        picker.handle(&key(KeyCode::Enter));
+        assert_eq!(
+            picker.drain_intents(),
+            vec![
+                NavIntent::SelectModel("MiniMax-M3".into()),
+                NavIntent::SelectEffort("high".into()),
+            ]
+        );
+        assert!(picker.committed());
+    }
 }

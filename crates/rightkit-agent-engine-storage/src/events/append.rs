@@ -417,5 +417,15 @@ mod oversized_payload_tests {
         let payload = format!(r#"{{"b":"{}"}}"#, "q".repeat(1000));
         storage.append_event("s-ok", "k", &payload).expect("append");
         assert_eq!(storage.all_events("s-ok").unwrap()[0].payload_json, payload);
+        // A reader gets a spilled payload back whole, so look at the stored row.
+        let live: String = storage
+            .conn
+            .query_row(
+                "SELECT payload_json FROM events WHERE session_id='s-ok'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("live row");
+        assert_eq!(live, payload);
     }
 }

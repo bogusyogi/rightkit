@@ -100,6 +100,7 @@ pub fn refresh_after_visibility_change(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rightkit_transcript_library::delivery::CopyFallbackReason;
 
     #[test]
     fn a_visibility_change_hides_a_pill_with_no_session_in_progress() {
@@ -146,6 +147,94 @@ mod tests {
         assert_eq!(
             format!("{:?}", event_for_state(&AppState::Armed, &LABELS)),
             format!("{:?}", PillEvent::Idle)
+        );
+    }
+
+    fn label(event: PillEvent) -> String {
+        format!("{event:?}")
+    }
+
+    fn copied(transcript: &str, reason: CopyFallbackReason) -> AppState {
+        AppState::CopiedFallback {
+            delivery_id: "delivery-3".to_string(),
+            transcript: transcript.to_string(),
+            reason,
+            send_enter: false,
+        }
+    }
+
+    #[test]
+    fn app_state_routes_to_typed_pill_events() {
+        let pasted = |send_enter| AppState::Pasted {
+            delivery_id: "delivery-1".to_string(),
+            transcript: "hello".to_string(),
+            send_enter,
+        };
+        for (state, expected) in [
+            (
+                AppState::Recording {
+                    session_id: "session-1".to_string(),
+                },
+                PillEvent::Recording,
+            ),
+            (
+                AppState::Transcribing {
+                    session_id: "session-1".to_string(),
+                },
+                PillEvent::Processing { cancellable: false },
+            ),
+            (
+                AppState::Pasting {
+                    session_id: "session-1".to_string(),
+                    transcript: "hello".to_string(),
+                    send_enter: false,
+                },
+                PillEvent::Processing { cancellable: false },
+            ),
+            (pasted(false), status("pasted")),
+            (pasted(true), status("sent")),
+            (
+                copied("hello", CopyFallbackReason::PasteFailed),
+                status("copied"),
+            ),
+            (
+                copied("", CopyFallbackReason::EmptyTranscript),
+                status("cancelled"),
+            ),
+            (
+                AppState::Error {
+                    message: "engine returned error: E_QUALITY_GATE: empty_output".to_string(),
+                    last_transcript: None,
+                },
+                error("No clear speech"),
+            ),
+        ] {
+            assert_eq!(
+                label(event_for_state(&state, &LABELS)),
+                label(expected),
+                "{}",
+                crate::state_decisions::state_tag(&state)
+            );
+        }
+    }
+
+    /// A lossy clipboard snapshot leaves the user's clipboard untouched, so the pill must not
+    /// claim the transcript was copied.
+    #[test]
+    fn lossy_snapshot_fallback_says_ready_to_copy_not_copied() {
+        let state = copied("hello", CopyFallbackReason::ClipboardLossySnapshot);
+        assert_eq!(
+            label(event_for_state(&state, &LABELS)),
+            label(status("ready"))
+        );
+    }
+
+    #[test]
+    fn written_fallback_still_says_copied() {
+        let state = copied("hello", CopyFallbackReason::FocusChanged);
+        assert_eq!(
+            label(event_for_state(&state, &LABELS)),
+            label(status("copied"))
         );
     }
 }

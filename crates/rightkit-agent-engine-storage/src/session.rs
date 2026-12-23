@@ -1964,6 +1964,8 @@ mod compaction_epoch_tests {
     #[test]
     fn unknown_session_is_not_found_not_a_silent_zero() {
         let s = Storage::open_in_memory().unwrap();
+        // Another session reads 0, which an unfiltered query would hand back.
+        s.create_session(&row("s")).unwrap();
         let err = s.compaction_epoch("does-not-exist").unwrap_err();
         assert!(matches!(err, StorageError::NotFound(_)));
     }

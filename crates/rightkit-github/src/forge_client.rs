@@ -790,4 +790,16 @@ mod branch_ci_tests {
             Err(ForgeClientError::MissingCredential { .. })
         ));
     }
+
+    #[test]
+    fn an_empty_credential_fails_the_ci_status_request() {
+        assert_eq!(
+            GitHubForgeClient::new("")
+                .ci_status_request(&ci_status())
+                .unwrap_err(),
+            ForgeClientError::MissingCredential {
+                forge: Forge::GitHub
+            }
+        );
+    }
 }

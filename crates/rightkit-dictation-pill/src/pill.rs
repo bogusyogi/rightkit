@@ -861,3 +861,6 @@ fn finite_or_zero(value: f32) -> f32 {
 fn bounded_label(label: &str) -> String {
     crate::text::cut_bytes(label, limits().max_label_bytes).to_string()
 }
+
+#[cfg(test)]
+mod model_tests;

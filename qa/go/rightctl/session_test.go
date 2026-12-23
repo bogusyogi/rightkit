@@ -270,3 +270,31 @@ func TestTheEndClosesWhatWasOpenedAndNothingElse(t *testing.T) {
 		})
 	}
 }
+
+func TestLogIsTheFileThatOpenNamed(t *testing.T) {
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(log, []byte("started\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for reply, want := range map[string]string{
+		fmt.Sprintf(`{"open":true,"log":%q}`, log): "started\n",
+		`{"open":true}`: "",
+	} {
+		t.Setenv(answer, reply)
+		run := &journey{TB: t}
+		config := Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: t.TempDir()}
+		got, done := "", make(chan struct{})
+		go func() {
+			defer close(done)
+			got = Open(run, config, "journey").Log()
+		}()
+		<-done
+		if got != want || run.failed != (want == "") {
+			t.Errorf("Log() after %s: %q, failed: %t, said: %s", reply, got, run.failed, &run.said)
+		}
+	}
+}

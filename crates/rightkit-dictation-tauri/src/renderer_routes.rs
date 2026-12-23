@@ -142,3 +142,84 @@ pub fn drag_drop_paths(paths: &[std::path::PathBuf]) -> Vec<String> {
         .map(|path| path.to_string_lossy().into_owned())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest() -> RouteManifest {
+        RouteManifest::parse(
+            r#"{"schema_version":1,"routes":{"delivery-recorded":["main","overlay"]}}"#,
+            1,
+            &["main", "overlay"],
+        )
+        .expect("valid manifest")
+    }
+
+    #[test]
+    fn router_rejects_unknown_events_instead_of_broadcasting() {
+        let error = manifest()
+            .targets("not-a-renderer-event")
+            .expect_err("unknown renderer events must fail closed");
+        assert!(error.contains("unknown renderer event"));
+    }
+
+    #[test]
+    fn failed_first_delivery_does_not_suppress_the_second_target() {
+        let manifest = manifest();
+        let mut attempted = Vec::new();
+        let error = deliver_to_targets(manifest.targets("delivery-recorded").unwrap(), |target| {
+            attempted.push(target.to_string());
+            if target == "main" {
+                Err("main delivery failed".to_string())
+            } else {
+                Ok(())
+            }
+        })
+        .expect_err("the first delivery error is returned after all targets are attempted");
+
+        assert_eq!(attempted, ["main", "overlay"]);
+        assert_eq!(error, "main delivery failed");
+    }
+
+    #[test]
+    fn encoded_eval_envelope_round_trips_adversarial_unicode_without_script_injection() {
+        let adversarial = "</script>');window.__pwned=true;// \u{96ea} \u{1f525}";
+        let script = eval_script(
+            "example://renderer-event",
+            "main://navigate",
+            &serde_json::json!({ "text": adversarial }),
+        )
+        .expect("script");
+
+        assert!(!script.contains(adversarial));
+        assert!(!script.contains("main://navigate"));
+        assert!(!script.contains('\u{96ea}'));
+        let marker = "atob(\"";
+        let start = script.find(marker).expect("base64 decoder marker") + marker.len();
+        let end = script[start..]
+            .find("\")")
+            .map(|offset| start + offset)
+            .expect("base64 decoder boundary");
+        let encoded = &script[start..end];
+        assert!(
+            encoded
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c)),
+            "dynamic envelope must contain only standard base64 characters"
+        );
+        assert_eq!(
+            script,
+            format!(
+                "window.dispatchEvent(new CustomEvent(\"example://renderer-event\",{{detail:JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(\"{encoded}\"),char=>char.charCodeAt(0))))}}));"
+            )
+        );
+
+        let envelope: serde_json::Value = serde_json::from_slice(
+            &rightkit_crypto::base64_decode(encoded).expect("valid encoded event envelope"),
+        )
+        .expect("valid JSON event envelope");
+        assert_eq!(envelope["event"], "main://navigate");
+        assert_eq!(envelope["payload"]["text"], adversarial);
+    }
+}

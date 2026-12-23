@@ -1025,7 +1025,7 @@
     "rightkit-vault-connectors": "0.2.0",
     "rightkit-vault-engine": "0.2.1",
     "rightkit-vault-health": "0.2.0",
-    "rightkit-vault-import": "0.2.1",
+    "rightkit-vault-import": "0.2.2",
     "rightkit-vault-mcp": "0.2.0",
     "rightkit-vault-native-host": "0.1.6",
     "rightkit-vault-provider": "0.1.0",
@@ -2901,7 +2901,8 @@
     "rightkit-vault-import": [
       "0.1.0",
       "0.1.1",
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-vault-mcp": [
       "0.1.0"

@@ -586,8 +586,11 @@ fn checkpoint_is_complete(status: &rightkit_db::CheckpointStatus) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::clear_mirror_then_checkpoint;
-    use crate::delivery::DeliveryRecord;
+    use super::{
+        checkpoint_is_complete, clear_mirror_then_checkpoint, outcome_kind_str, sql_filter_values,
+    };
+    use crate::delivery::{CopyFallbackReason, DeliveryOutcome, DeliveryRecord};
+    use crate::history::HistoryFilter;
 
     #[test]
     fn clear_drops_mirror_before_a_failed_checkpoint() {
@@ -597,5 +600,90 @@ mod tests {
 
         assert!(result.is_err());
         assert!(records.is_empty());
+    }
+
+    #[test]
+    fn a_blocked_or_partial_truncate_checkpoint_is_incomplete() {
+        let status = |busy, log_frames, checkpointed_frames| rightkit_db::CheckpointStatus {
+            busy,
+            log_frames,
+            checkpointed_frames,
+        };
+        assert!(!checkpoint_is_complete(&status(1, 0, 0)));
+        assert!(!checkpoint_is_complete(&status(0, 5, 3)));
+        assert!(checkpoint_is_complete(&status(0, 0, 0)));
+        assert!(checkpoint_is_complete(&status(0, 4, 4)));
+    }
+
+    #[test]
+    fn sql_filter_values_trims_and_escapes_like_wildcards_for_search() {
+        let filter = HistoryFilter {
+            search: "  50%_off  ".to_string(),
+            app: "  Notes  ".to_string(),
+            cancelled_only: true,
+            ..HistoryFilter::default()
+        };
+        let (search, pattern, from_ms, until_ms, app, cancelled) =
+            sql_filter_values(&filter).expect("valid filter");
+        assert_eq!(search, "50%_off", "search field is trimmed, not escaped");
+        assert!(pattern.starts_with('%') && pattern.ends_with('%'));
+        assert!(
+            pattern.contains("\\%"),
+            "literal % must be escaped: {pattern}"
+        );
+        assert!(
+            pattern.contains("\\_"),
+            "literal _ must be escaped: {pattern}"
+        );
+        assert_eq!(app, "Notes", "app is trimmed; case-folding happens in SQL");
+        assert_eq!(cancelled, 1);
+        assert!(from_ms.is_none());
+        assert!(until_ms.is_none());
+    }
+
+    #[test]
+    fn sql_filter_values_defaults_to_dictations_scope_flag() {
+        let (.., cancelled) = sql_filter_values(&HistoryFilter::default()).unwrap();
+        assert_eq!(cancelled, 0, "cancelled_only=false must bind 0");
+    }
+
+    #[test]
+    fn sql_filter_values_converts_timestamps_to_sqlite_i64() {
+        let filter = HistoryFilter {
+            from_ms: Some(1_000),
+            until_ms: Some(2_000),
+            ..HistoryFilter::default()
+        };
+        let (_, _, from_ms, until_ms, _, _) = sql_filter_values(&filter).unwrap();
+        assert_eq!(from_ms, Some(1_000));
+        assert_eq!(until_ms, Some(2_000));
+    }
+
+    /// `push` writes `outcome_kind` from a hand-written match; a drift from the serde tag lands
+    /// rows in the wrong history tab.
+    #[test]
+    fn outcome_kind_str_matches_the_serde_tag_for_every_variant() {
+        let samples = [
+            DeliveryOutcome::Pasted,
+            DeliveryOutcome::PasteSentUnconfirmed {
+                reason: "unconfirmed".into(),
+            },
+            DeliveryOutcome::CopiedFallback {
+                reason: CopyFallbackReason::NoTextField,
+            },
+            DeliveryOutcome::Error {
+                code: "x".into(),
+                message: "y".into(),
+            },
+            DeliveryOutcome::Cancelled,
+            DeliveryOutcome::Draft,
+        ];
+        for outcome in &samples {
+            let value = serde_json::to_value(outcome).expect("serialize outcome");
+            let tag = value["kind"]
+                .as_str()
+                .expect("outcome json carries a kind tag");
+            assert_eq!(outcome_kind_str(outcome), tag, "drifted for {outcome:?}");
+        }
     }
 }

@@ -422,6 +422,9 @@ func platformProcessTable() ([]ProcessEntry, error) {
 				if counters, err := memoryCounters(h); err == nil {
 					entry.WorkingSetBytes = SomeU64(uint64(counters.WorkingSetSize))
 				}
+				if created, err := CreationTicks(h); err == nil {
+					entry.Created = created
+				}
 				_ = syscall.CloseHandle(h)
 			}
 		}

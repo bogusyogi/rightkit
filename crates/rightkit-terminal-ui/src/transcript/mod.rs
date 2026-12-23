@@ -926,6 +926,8 @@ impl Component for Transcript {
 }
 
 #[cfg(test)]
+mod journey_tests;
+#[cfg(test)]
 mod line_truncation_tests;
 #[cfg(test)]
 mod wrapping_reuse_tests;
