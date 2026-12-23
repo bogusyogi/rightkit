@@ -283,10 +283,14 @@ features = "agent_providers"
 
 [workspace.rightkit-models]
 features = "rightapps"
+# The loopback allowance of a debug worker is a development-only feature: its tests run in a step of their own, the others without it.
+extra_tests = ["cargo test -p rightkit-models --locked --release --features rightapps,dev-worker-override --test dev_worker_override"]
 
 # Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
+# A plain build must refuse a key (tests/contract.rs): that test exists only without cipher.
+extra_tests = ["cargo test -p rightkit-db --locked --release --test contract"]
 
 [workspace.rightkit-device]
 features = "credentials"
