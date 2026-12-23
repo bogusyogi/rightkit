@@ -1547,6 +1547,7 @@ fn state_default_workspace_root(state: &DaemonState) -> String {
 fn enforce_workspace_root(root: &str) -> bool {
     let path = std::path::Path::new(root);
     !root.trim().is_empty()
+        && !crate::api_stores::is_unknown_network_root(root)
         && path.is_absolute()
         && !path
             .components()

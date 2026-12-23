@@ -368,7 +368,10 @@ fn workspace_stdio_servers(
     workspace_root: &str,
 ) -> Result<std::collections::HashMap<String, rightkit_mcp::agent_mcp::StdioConfig>, StatusCode> {
     let root = std::path::PathBuf::from(workspace_root.trim());
-    if workspace_root.trim().is_empty() || !root.is_dir() {
+    if workspace_root.trim().is_empty()
+        || crate::api_stores::is_unknown_network_root(workspace_root)
+        || !root.is_dir()
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut servers = std::collections::HashMap::new();

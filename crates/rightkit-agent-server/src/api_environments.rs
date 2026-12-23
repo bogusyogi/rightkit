@@ -1276,6 +1276,7 @@ fn state_workspace_trust(state: &DaemonState, workspace_root: &str) -> Environme
 fn enforce_workspace_root(root: &str) -> bool {
     let path = std::path::Path::new(root);
     !root.trim().is_empty()
+        && !crate::api_stores::is_unknown_network_root(root)
         && path.is_absolute()
         && !path
             .components()
@@ -1286,6 +1287,13 @@ fn enforce_workspace_root(root: &str) -> bool {
 }
 
 fn path_is_within_workspace(workspace_root: &str, candidate: &str) -> bool {
+    if crate::api_stores::is_unknown_network_root(workspace_root)
+        || (cfg!(windows)
+            && rightkit_agent_policy::names_other_computer(candidate)
+            && !std::path::Path::new(candidate).starts_with(workspace_root))
+    {
+        return false;
+    }
     let Ok(root) = std::path::Path::new(workspace_root).canonicalize() else {
         return false;
     };
