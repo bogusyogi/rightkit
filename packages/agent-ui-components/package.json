@@ -108,6 +108,14 @@
       "types": "./dist/state/storeSelectors.d.ts",
       "import": "./dist/state/storeSelectors.js"
     },
+    "./hooks/app/useSettingsSurfaceLoaders": {
+      "types": "./dist/hooks/app/useSettingsSurfaceLoaders.d.ts",
+      "import": "./dist/hooks/app/useSettingsSurfaceLoaders.js"
+    },
+    "./hooks/app/useToolsetSettingsState": {
+      "types": "./dist/hooks/app/useToolsetSettingsState.d.ts",
+      "import": "./dist/hooks/app/useToolsetSettingsState.js"
+    },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"

@@ -31,6 +31,42 @@
       "types": "./dist/hooks/app/useAppInteractionActions.d.ts",
       "import": "./dist/hooks/app/useAppInteractionActions.js"
     },
+    "./hooks/app/useSessionAttentionSync": {
+      "types": "./dist/hooks/app/useSessionAttentionSync.d.ts",
+      "import": "./dist/hooks/app/useSessionAttentionSync.js"
+    },
+    "./hooks/app/useSessionUsageCounters": {
+      "types": "./dist/hooks/app/useSessionUsageCounters.d.ts",
+      "import": "./dist/hooks/app/useSessionUsageCounters.js"
+    },
+    "./hooks/app/useTerminalPanelState": {
+      "types": "./dist/hooks/app/useTerminalPanelState.d.ts",
+      "import": "./dist/hooks/app/useTerminalPanelState.js"
+    },
+    "./hooks/app/useAwaySummaryState": {
+      "types": "./dist/hooks/app/useAwaySummaryState.d.ts",
+      "import": "./dist/hooks/app/useAwaySummaryState.js"
+    },
+    "./hooks/app/useSessionSpecBinding": {
+      "types": "./dist/hooks/app/useSessionSpecBinding.d.ts",
+      "import": "./dist/hooks/app/useSessionSpecBinding.js"
+    },
+    "./hooks/app/useWorkspaceRoot": {
+      "types": "./dist/hooks/app/useWorkspaceRoot.d.ts",
+      "import": "./dist/hooks/app/useWorkspaceRoot.js"
+    },
+    "./hooks/app/useProviderKeyMissing": {
+      "types": "./dist/hooks/app/useProviderKeyMissing.d.ts",
+      "import": "./dist/hooks/app/useProviderKeyMissing.js"
+    },
+    "./hooks/app/restoreQueuedMessage": {
+      "types": "./dist/hooks/app/restoreQueuedMessage.d.ts",
+      "import": "./dist/hooks/app/restoreQueuedMessage.js"
+    },
+    "./hooks/app/useConductorSelection": {
+      "types": "./dist/hooks/app/useConductorSelection.d.ts",
+      "import": "./dist/hooks/app/useConductorSelection.js"
+    },
     "./hooks/app/useAppSessionActions": {
       "types": "./dist/hooks/app/useAppSessionActions.d.ts",
       "import": "./dist/hooks/app/useAppSessionActions.js"
