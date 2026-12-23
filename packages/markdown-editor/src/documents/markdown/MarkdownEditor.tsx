@@ -731,7 +731,7 @@ export function MarkdownEditor({
         if (slashMenuOpenRef.current && (transaction.docChanged || transaction.selectionSet)) {
           closeSlashMenu(false);
         }
-        const before = view.state.doc;
+        const { doc: before, selection: selectionBefore } = view.state;
         const nextState = view.state.apply(transaction);
         view.updateState(nextState);
         emitTableContext(view);
@@ -765,8 +765,10 @@ export function MarkdownEditor({
               // one user action lands as one history entry; typing/delete coalesce.
               const intent = classifyMarkdownTransaction(transaction);
               const options = commitOptionsForIntent(intent);
+              const stood = pmSelectionToLogicalRange(before, selectionBefore, core.snapshot());
               commitHybridProjection(before, nextState.doc, {
                 origin: "hybrid",
+                selectionBefore: { anchor: stood.anchor, head: stood.head },
                 label: findReplace?.label ?? options.label,
                 coalesceKey: findReplace ? undefined : options.coalesceKey,
                 isolateHistory: findReplace ? true : options.isolateHistory,
