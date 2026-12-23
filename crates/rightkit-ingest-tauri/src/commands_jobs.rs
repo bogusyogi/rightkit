@@ -60,10 +60,21 @@ fn add_jobs_blocking(
         media.as_ref(),
         &crate::license::entitlements_snapshot(),
     )?;
-    let base = now_millis();
-    let mut jobs_out: Vec<JobInfo> = Vec::with_capacity(normalized.len());
-    let mut duplicates: Vec<DuplicateSubmission> = Vec::new();
-    for (i, input) in normalized.into_iter().enumerate() {
+    submit_batch(normalized, media, now_millis(), |job| {
+        queue.submit_outcome(job)
+    })
+}
+
+/// Submit one job per input. Every input is checked before the first is submitted: a refused
+/// batch queues nothing, so the page's "not added" is true for all of it.
+fn submit_batch(
+    inputs: Vec<String>,
+    media: Option<MediaSpec>,
+    base: impl std::fmt::Display,
+    mut submit: impl FnMut(JobInfo) -> Result<SubmitOutcome, String>,
+) -> Result<Vec<JobInfo>, AddJobsError> {
+    let mut jobs: Vec<JobInfo> = Vec::with_capacity(inputs.len());
+    for (i, input) in inputs.into_iter().enumerate() {
         let kind: Kind = classify(&input).into();
         if media.is_some()
             && !matches!(
@@ -79,7 +90,7 @@ fn add_jobs_blocking(
         {
             return Err(crate::text().add.media_links_only.into());
         }
-        let job = JobInfo {
+        jobs.push(JobInfo {
             id: format!("job-{base}-{i}"),
             kind,
             input,
@@ -92,12 +103,16 @@ fn add_jobs_blocking(
             media,
             attach_to: None,
             prepared: None,
-        };
+        });
+    }
+    let mut jobs_out: Vec<JobInfo> = Vec::with_capacity(jobs.len());
+    let mut duplicates: Vec<DuplicateSubmission> = Vec::new();
+    for job in jobs {
         // S-6: propagate the engine's submit error to the UI instead of
         // swallowing it. If the engine is down/mid-restart, every submitted
         // job would otherwise vanish silently. A duplicate (#109) is skipped
         // and the rest of the batch still queues.
-        match queue.submit_outcome(job.clone()) {
+        match submit(job.clone()) {
             Ok(SubmitOutcome::Queued) => jobs_out.push(job),
             Ok(SubmitOutcome::Duplicate(duplicate)) => duplicates.push(duplicate),
             Err(error) => {
@@ -305,6 +320,36 @@ pub(super) fn image_magic_matches(bytes: &[u8], ext: &str) -> bool {
         "bmp" => bytes.starts_with(b"BM"),
         "tif" | "tiff" => bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*"),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod submit_batch_tests {
+    use super::{submit_batch, AddJobsError, MediaSpec, SubmitOutcome};
+
+    #[test]
+    fn a_batch_with_one_unsupported_link_queues_nothing() {
+        let batch = |inputs: &[&str]| {
+            let mut submitted = Vec::new();
+            let inputs = inputs.iter().map(|s| s.to_string()).collect();
+            let result = submit_batch(inputs, Some(MediaSpec::default()), 1, |job| {
+                submitted.push(job.input);
+                Ok(SubmitOutcome::Queued)
+            });
+            (result, submitted)
+        };
+        let video = "https://www.youtube.com/watch?v=aaaaaaaaaaa";
+
+        let (result, submitted) = batch(&[video, "https://example.com/an-article"]);
+        assert!(
+            matches!(&result, Err(AddJobsError::Text(said)) if said == crate::text().add.media_links_only),
+            "{result:?}"
+        );
+        assert!(submitted.is_empty(), "already queued: {submitted:?}");
+
+        let (result, submitted) = batch(&[video]);
+        assert_eq!(result.expect("a supported link").len(), 1);
+        assert_eq!(submitted, [video]);
     }
 }
 
