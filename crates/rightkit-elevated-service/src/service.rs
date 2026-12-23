@@ -1046,3 +1046,172 @@ pub fn uninstall() -> Result<(), String> {
     log("install", "uninstalled");
     leftover.map_or(Ok(()), Err)
 }
+
+#[cfg(test)]
+mod tests {
+    // Only paths that refuse before any disk write, log line, event-log entry or elevated logon
+    // are exercised here. Anything that would reach `log`, `consume`, `run::execute` or a
+    // machine-changing call (install, uninstall, enrol, revoke) is out of reach by design.
+    use super::*;
+
+    fn request(id: &str, issued: u64, hash: &str) -> Value {
+        json!({
+            "id": id,
+            "machine": "machine-1",
+            "program": "prog-1",
+            "hash": hash,
+            "argv": ["cmd", "/c", "x"],
+            "cwd": r"C:\Windows\System32",
+            "issuedMs": issued,
+        })
+    }
+
+    #[test]
+    fn a_line_that_is_not_json_is_refused() {
+        crate::install_test_config();
+        let reply = handle_line(b"ping", 1);
+        assert_eq!(reply["code"], "invalid");
+        assert_eq!(reply["message"], "the request is not JSON");
+    }
+
+    #[test]
+    fn unknown_and_missing_operations_are_refused() {
+        crate::install_test_config();
+        assert_eq!(handle_line(br#"{"op":"reboot"}"#, 1)["message"], "unknown request");
+        assert_eq!(handle_line(br#"{"argv":["cmd"]}"#, 1)["message"], "unknown request");
+    }
+
+    #[test]
+    fn ping_answers_with_the_protocol_version() {
+        assert_eq!(handle_line(br#"{"op":"ping"}"#, 1), json!({ "ok": true, "v": 1 }));
+    }
+
+    #[test]
+    fn a_verify_request_without_its_signed_fields_is_refused() {
+        crate::install_test_config();
+        let reply = handle_line(br#"{"op":"verify","keyId":"k1"}"#, 1);
+        assert_eq!(reply["code"], "sig_invalid");
+        assert_eq!(reply["message"], "the signed answer is incomplete");
+    }
+
+    #[test]
+    fn a_run_without_a_usable_password_is_refused_before_anything_else() {
+        crate::install_test_config();
+        let no_password = handle_line(br#"{"op":"run","argv":["cmd","/c","x"]}"#, 1);
+        assert_eq!(no_password["code"], "password_required");
+        let not_text = handle_line(br#"{"op":"run","password":5,"argv":["cmd"]}"#, 1);
+        assert_eq!(not_text["code"], "password_required");
+        let empty = handle_line(br#"{"op":"run","password":""}"#, 1);
+        assert_eq!(empty["code"], "password_required");
+        let two_lines = handle_line(br#"{"op":"run","password":"two\nlines"}"#, 1);
+        assert_eq!(two_lines["code"], "password_required");
+        let too_long = format!(r#"{{"op":"run","password":"{}"}}"#, "x".repeat(513));
+        assert_eq!(handle_line(too_long.as_bytes(), 1)["code"], "password_required");
+    }
+
+    #[test]
+    fn a_run_with_a_password_but_no_request_fields_is_incomplete() {
+        crate::install_test_config();
+        let reply = handle_line(br#"{"op":"run","password":"x"}"#, 1);
+        assert_eq!(reply["code"], "invalid");
+        assert_eq!(reply["message"], "the request is incomplete");
+    }
+
+    #[test]
+    fn a_check_without_a_usable_command_list_is_refused() {
+        crate::install_test_config();
+        assert_eq!(handle_line(br#"{"op":"check"}"#, 1)["message"], "the command is missing");
+        assert_eq!(
+            handle_line(br#"{"op":"check","argv":[]}"#, 1)["message"],
+            "the command is missing"
+        );
+        assert_eq!(
+            handle_line(br#"{"op":"check","argv":["cmd", 4]}"#, 1)["message"],
+            "the command is missing"
+        );
+        let too_many = format!(r#"{{"op":"check","argv":[{}]}}"#, vec!["\"x\""; 65].join(","));
+        assert_eq!(handle_line(too_many.as_bytes(), 1)["message"], "the command is missing");
+    }
+
+    #[test]
+    fn a_command_list_has_between_one_and_sixty_four_text_items() {
+        assert_eq!(string_list(None), None);
+        assert_eq!(string_list(Some(&json!("cmd"))), None);
+        assert_eq!(string_list(Some(&json!([]))), None);
+        assert_eq!(string_list(Some(&json!(["cmd", 1]))), None);
+        assert_eq!(
+            string_list(Some(&json!(["cmd", "/c"]))),
+            Some(vec!["cmd".to_string(), "/c".to_string()])
+        );
+        let full: Vec<Value> = (0..64).map(|i| json!(format!("a{i}"))).collect();
+        assert_eq!(string_list(Some(&Value::Array(full))).map(|v| v.len()), Some(64));
+        let over: Vec<Value> = (0..65).map(|i| json!(format!("a{i}"))).collect();
+        assert_eq!(string_list(Some(&Value::Array(over))), None);
+    }
+
+    #[test]
+    fn plain_text_is_non_empty_bounded_and_free_of_control_characters() {
+        assert!(plain_text("abc", 3));
+        assert!(!plain_text("abcd", 3));
+        assert!(!plain_text("", 3));
+        assert!(!plain_text("a\tb", 3));
+        assert!(!plain_text("a\0b", 3));
+    }
+
+    #[test]
+    fn the_state_folder_sits_under_the_base_folder_named_by_the_config() {
+        crate::install_test_config();
+        assert_eq!(
+            app_dir(PathBuf::from(r"C:\ProgramData")),
+            PathBuf::from(r"C:\ProgramData\Testapp")
+        );
+    }
+
+    #[test]
+    fn run_refuses_a_request_id_that_is_not_one_the_app_made() {
+        crate::install_test_config();
+        let now = now_ms();
+        let hash = "0".repeat(64);
+        assert_eq!(run_checked(&request("other-0001", now, &hash), "pw", 1)["code"], "invalid");
+        assert_eq!(run_checked(&request("req-0001_x", now, &hash), "pw", 1)["code"], "invalid");
+    }
+
+    #[test]
+    fn run_refuses_a_request_that_is_too_old_or_from_the_future() {
+        crate::install_test_config();
+        let now = now_ms();
+        let hash = "0".repeat(64);
+        let old = request("req-0001", now - ISSUED_MAX_MS - 1_000, &hash);
+        assert_eq!(run_checked(&old, "pw", 1)["code"], "expired");
+        let future = request("req-0001", now + 120_000, &hash);
+        assert_eq!(run_checked(&future, "pw", 1)["code"], "expired");
+    }
+
+    #[test]
+    fn run_refuses_a_request_with_a_missing_field() {
+        crate::install_test_config();
+        let mut missing = request("req-0001", now_ms(), &"0".repeat(64));
+        missing.as_object_mut().unwrap().remove("issuedMs");
+        assert_eq!(run_checked(&missing, "pw", 1)["code"], "invalid");
+    }
+
+    #[test]
+    fn run_refuses_a_command_that_is_not_the_approved_hash() {
+        crate::install_test_config();
+        let reply = run_checked(&request("req-0001", now_ms(), &"0".repeat(64)), "pw", 1);
+        assert_eq!(reply["code"], "hash_mismatch");
+    }
+
+    #[test]
+    fn install_refuses_an_owner_that_is_not_a_user_account_before_changing_anything() {
+        crate::install_test_config();
+        for owner in ["S-1-5-32-544", "not-a-sid", "S-1-5-21-1-2-3 x"] {
+            let err = install(owner).unwrap_err();
+            assert!(
+                err == "install must run elevated"
+                    || err == "the owner is not a user account on this computer",
+                "{owner}: {err}"
+            );
+        }
+    }
+}

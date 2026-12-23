@@ -227,17 +227,33 @@ pub fn enrol(computer: &str, device: &str, public_hex: &str) -> Result<(), Strin
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    keys.retain(|k| k.get("keyId").and_then(Value::as_str) != Some(id.as_str()));
-    keys.push(json!({
-        "keyId": id, "deviceId": device, "publicKey": hex_encode(&public),
-        "enrolledMs": now_ms(), "revoked": false,
-    }));
+    let keys = with_enrolled(keys, &id, device, &hex_encode(&public), now_ms());
     file["version"] = json!(1);
     file["computerId"] = json!(computer);
     file["keys"] = Value::Array(keys);
     write(&file)?;
     log("enrolled", &format!("key={id} device={device}"));
     Ok(())
+}
+
+/// The key list after a device enrols: its new key replaces every earlier key of that device,
+/// as `ownerkeys::enrol` does, so a phone that enrols again leaves no older key that still approves.
+fn with_enrolled(
+    mut keys: Vec<Value>,
+    id: &str,
+    device: &str,
+    public_hex: &str,
+    enrolled_ms: u64,
+) -> Vec<Value> {
+    keys.retain(|k| {
+        k.get("keyId").and_then(Value::as_str) != Some(id)
+            && k.get("deviceId").and_then(Value::as_str) != Some(device)
+    });
+    keys.push(json!({
+        "keyId": id, "deviceId": device, "publicKey": public_hex,
+        "enrolledMs": enrolled_ms, "revoked": false,
+    }));
+    keys
 }
 
 pub fn revoke(target: &str) -> Result<(), String> {
@@ -262,4 +278,174 @@ pub fn revoke(target: &str) -> Result<(), String> {
     write(&file)?;
     log("revoked", &format!("key={key}"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_that_enrols_again_leaves_no_earlier_key() {
+        let key = |id: &str, device: &str| json!({ "keyId": id, "deviceId": device, "publicKey": "04aa", "enrolledMs": 1, "revoked": false });
+        let before = vec![key("old", "dev_phone"), key("other", "dev_tablet")];
+        let after = with_enrolled(before, "new", "dev_phone", "04bb", 2);
+        let ids: Vec<&str> = after
+            .iter()
+            .filter_map(|k| k.get("keyId").and_then(Value::as_str))
+            .collect();
+        assert_eq!(
+            ids,
+            ["other", "new"],
+            "the phone's old key is gone, another device's key stays"
+        );
+        assert!(
+            !after
+                .iter()
+                .any(|k| k.get("keyId").and_then(Value::as_str) == Some("old"))
+        );
+        // Meant: enrol runs elevated, so an administrator who enrols a device whose key was revoked trusts it anew.
+        // The revoked entry goes with the device's other keys; only the key enrolled now approves.
+        let mut revoked = key("gone", "dev_watch");
+        revoked["revoked"] = json!(true);
+        let trusted_anew = with_enrolled(vec![revoked], "fresh", "dev_watch", "04cc", 4);
+        assert_eq!(trusted_anew.len(), 1);
+        assert_eq!(trusted_anew[0]["keyId"], "fresh");
+        assert_eq!(trusted_anew[0]["revoked"], false);
+        // The same key enrolled again is kept once, under its new time.
+        let again = with_enrolled(after, "new", "dev_phone", "04bb", 3);
+        assert_eq!(
+            again
+                .iter()
+                .filter(|k| k.get("keyId").and_then(Value::as_str) == Some("new"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            again
+                .last()
+                .and_then(|k| k.get("enrolledMs"))
+                .and_then(Value::as_u64),
+            Some(3)
+        );
+    }
+
+    fn nonce() -> String {
+        "ab".repeat(32)
+    }
+
+    fn approval_request(nonce: &str, expires: u64) -> Value {
+        json!({
+            "sig": "3044",
+            "keyId": "k1",
+            "nonce": nonce,
+            "phoneId": "dev_phone",
+            "computerId": "computer-1",
+            "expiresMs": expires,
+        })
+    }
+
+    #[test]
+    fn field_takes_only_non_empty_bounded_text_without_control_characters() {
+        let request = json!({ "ok": "abc", "empty": "", "num": 7, "ctl": "a\nb" });
+        assert_eq!(field(&request, "ok", 3), Some("abc"));
+        assert_eq!(field(&request, "ok", 2), None);
+        assert_eq!(field(&request, "empty", 3), None);
+        assert_eq!(field(&request, "num", 3), None);
+        assert_eq!(field(&request, "ctl", 3), None);
+        assert_eq!(field(&request, "missing", 3), None);
+    }
+
+    #[test]
+    fn plain_id_needs_the_device_prefix_and_plain_characters() {
+        crate::install_test_config();
+        assert!(plain_id("dev_phone1"));
+        assert!(!plain_id("phone1"));
+        assert!(!plain_id("dev_phone 1"));
+        assert!(!plain_id("dev_phone-1"));
+        assert!(!plain_id("dev_phone/../x"));
+        assert!(plain_id(&format!("dev_{}", "a".repeat(60))));
+        assert!(!plain_id(&format!("dev_{}", "a".repeat(61))));
+    }
+
+    #[test]
+    fn key_id_is_a_hex_digest_of_the_public_key() {
+        let key_a = [4u8; 65];
+        let key_b = [5u8; 65];
+        assert_eq!(key_id(&key_a).len(), 32);
+        assert!(key_id(&key_a).bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(key_id(&key_a), key_id(&key_b));
+    }
+
+    #[test]
+    fn verify_needs_every_signed_field() {
+        crate::install_test_config();
+        let mut request = approval_request(&nonce(), 10_000);
+        request.as_object_mut().unwrap().remove("sig");
+        let (code, message) = verify(&request, "req-1", "hash", 1_000).unwrap_err();
+        assert_eq!(code, "sig_invalid");
+        assert_eq!(message, "the phone's signed approval is missing");
+    }
+
+    #[test]
+    fn verify_refuses_a_nonce_that_is_not_64_hex_digits() {
+        crate::install_test_config();
+        let short = approval_request("abcd", 10_000);
+        let not_hex = approval_request(&"zz".repeat(32), 10_000);
+        for request in [short, not_hex] {
+            let (code, message) = verify(&request, "req-1", "hash", 1_000).unwrap_err();
+            assert_eq!(code, "sig_invalid");
+            assert_eq!(message, "the phone's signed approval is missing");
+        }
+    }
+
+    #[test]
+    fn verify_refuses_an_expired_approval() {
+        crate::install_test_config();
+        let (code, _) =
+            verify(&approval_request(&nonce(), 999), "req-1", "hash", 1_000).unwrap_err();
+        assert_eq!(code, "sig_expired");
+    }
+
+    #[test]
+    fn verify_refuses_an_expiry_further_ahead_than_the_limit() {
+        crate::install_test_config();
+        let far = 1_000 + EXPIRY_AHEAD_MAX_MS + 1;
+        let (code, _) =
+            verify(&approval_request(&nonce(), far), "req-1", "hash", 1_000).unwrap_err();
+        assert_eq!(code, "sig_invalid");
+    }
+
+    #[test]
+    fn verify_message_refuses_an_incomplete_answer() {
+        crate::install_test_config();
+        let reply = verify_message(&json!({}));
+        assert_eq!(reply["code"], "sig_invalid");
+        assert_eq!(reply["message"], "the signed answer is incomplete");
+    }
+
+    #[test]
+    fn verify_message_refuses_a_signature_or_message_that_is_not_hex() {
+        crate::install_test_config();
+        let reply = verify_message(&json!({
+            "sig": "zz",
+            "keyId": "k1",
+            "deviceId": "dev_phone",
+            "computerId": "computer-1",
+            "message": "00",
+        }));
+        assert_eq!(reply["message"], "the signed answer is not hex");
+    }
+
+    #[test]
+    fn verify_message_refuses_an_answer_over_its_size_bound() {
+        crate::install_test_config();
+        let reply = verify_message(&json!({
+            "sig": "3044",
+            "keyId": "k1",
+            "deviceId": "dev_phone",
+            "computerId": "computer-1",
+            "message": "a".repeat(MESSAGE_MAX * 2 + 1),
+        }));
+        assert_eq!(reply["message"], "the signed answer is incomplete");
+    }
 }

@@ -433,3 +433,86 @@ pub fn temp_dir(data: &Path) -> std::path::PathBuf {
     }
     temp
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn logon_failure(code: u32) -> windows::core::Error {
+        windows::core::Error::from(windows::core::HRESULT::from_win32(code))
+    }
+
+    /// The refusal code for a logon failure, or `None` when it is a wrong password.
+    fn mapped(code: u32) -> Option<&'static str> {
+        match map_logon(logon_failure(code)) {
+            RunError::Refused(code, _) => Some(code),
+            RunError::WrongPassword => None,
+        }
+    }
+
+    #[test]
+    fn a_wrong_password_is_told_apart_from_a_refused_logon() {
+        assert!(matches!(map_logon(logon_failure(1326)), RunError::WrongPassword));
+        assert_eq!(mapped(1327), Some("account_restricted"));
+    }
+
+    #[test]
+    fn each_logon_failure_maps_to_its_own_refusal_code() {
+        assert_eq!(mapped(1909), Some("account_locked"));
+        assert_eq!(mapped(1331), Some("account_disabled"));
+        assert_eq!(mapped(1330), Some("password_expired"));
+        assert_eq!(mapped(1907), Some("password_expired"));
+        assert_eq!(mapped(1385), Some("logon_not_granted"));
+        assert_eq!(mapped(1328), Some("account_restricted"));
+        assert_eq!(mapped(5), Some("logon_failed"));
+    }
+
+    #[test]
+    fn owner_account_refuses_text_that_is_not_a_sid_and_groups_that_are_not_users() {
+        assert_eq!(owner_account("not a sid"), None);
+        assert_eq!(owner_account(""), None);
+        // Administrators is an alias (a group), not a user account.
+        assert_eq!(owner_account("S-1-5-32-544"), None);
+    }
+
+    #[test]
+    fn wide_is_nul_terminated_utf16() {
+        assert_eq!(wide("a\u{e9}"), vec![0x61u16, 0xE9, 0]);
+    }
+
+    #[test]
+    fn wipe_wide_zeroes_every_unit_of_the_password_buffer() {
+        let mut units = wide("secret");
+        wipe_wide(&mut units);
+        assert_eq!(units, vec![0u16; 7]);
+    }
+
+    #[test]
+    fn scrub_hides_every_copy_of_the_secret_in_output() {
+        let mut out = b"pw and pw".to_vec();
+        scrub(&mut out, b"pw");
+        assert_eq!(out, b"[hidden] and [hidden]".to_vec());
+        let mut joined = b"pwpw".to_vec();
+        scrub(&mut joined, b"pw");
+        assert_eq!(joined, b"[hidden][hidden]".to_vec());
+    }
+
+    #[test]
+    fn scrub_leaves_output_alone_without_a_secret_or_a_match() {
+        let mut out = b"plain output".to_vec();
+        scrub(&mut out, b"");
+        assert_eq!(out, b"plain output".to_vec());
+        scrub(&mut out, b"absent");
+        assert_eq!(out, b"plain output".to_vec());
+    }
+
+    #[test]
+    fn scrub_does_not_rescan_its_own_replacement() {
+        let mut out = b"hid".to_vec();
+        scrub(&mut out, b"hid");
+        assert_eq!(out, b"[hidden]".to_vec());
+        let mut partial = b"ppp".to_vec();
+        scrub(&mut partial, b"pp");
+        assert_eq!(partial, b"[hidden]p".to_vec());
+    }
+}
