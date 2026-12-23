@@ -168,6 +168,42 @@
     "./hooks/useRecoveryScreen": {
       "types": "./dist/hooks/useRecoveryScreen.d.ts",
       "import": "./dist/hooks/useRecoveryScreen.js"
+    },
+    "./state/mcpStore": {
+      "types": "./dist/state/mcpStore.d.ts",
+      "import": "./dist/state/mcpStore.js"
+    },
+    "./state/permissionsStore": {
+      "types": "./dist/state/permissionsStore.d.ts",
+      "import": "./dist/state/permissionsStore.js"
+    },
+    "./state/storeSelectors": {
+      "types": "./dist/state/storeSelectors.d.ts",
+      "import": "./dist/state/storeSelectors.js"
+    },
+    "./hooks/app/useSettingsSurfaceLoaders": {
+      "types": "./dist/hooks/app/useSettingsSurfaceLoaders.d.ts",
+      "import": "./dist/hooks/app/useSettingsSurfaceLoaders.js"
+    },
+    "./hooks/app/useToolsetSettingsState": {
+      "types": "./dist/hooks/app/useToolsetSettingsState.d.ts",
+      "import": "./dist/hooks/app/useToolsetSettingsState.js"
+    },
+    "./hooks/useOrchestrationSettings": {
+      "types": "./dist/hooks/useOrchestrationSettings.d.ts",
+      "import": "./dist/hooks/useOrchestrationSettings.js"
+    },
+    "./hooks/usePluginsRuntime": {
+      "types": "./dist/hooks/usePluginsRuntime.d.ts",
+      "import": "./dist/hooks/usePluginsRuntime.js"
+    },
+    "./hooks/useShellUiState": {
+      "types": "./dist/hooks/useShellUiState.d.ts",
+      "import": "./dist/hooks/useShellUiState.js"
+    },
+    "./hooks/useTemplateLibrary": {
+      "types": "./dist/hooks/useTemplateLibrary.d.ts",
+      "import": "./dist/hooks/useTemplateLibrary.js"
     }
   },
   "files": [

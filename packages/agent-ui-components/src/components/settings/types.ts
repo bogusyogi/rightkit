@@ -13,6 +13,7 @@ import type { IconName } from "@rightkit/agent-ui-core/components/Icon";
 
 export type SettingsTab =
   | "appearance"
+  | "shortcuts"
   | "memory"
   | "models"
   | "providers"
@@ -237,7 +238,7 @@ export interface ToolsetDraft {
 export interface SettingsDraft {
   primaryOrchestratorModelId: string;
   primarySelection?: InferenceSelection | null;
-  roleSelections?: Record<string, InferenceSelection>;
+  roleSelections?: Record<string, InferenceSelection | null>;
   roleModelMode: OrchestrationSettings["roleModelMode"];
   roleModelSplitAvailable: boolean;
   /** Per-role model overrides keyed by agent id (e.g. `{ coder: "qwen/..." }`).

@@ -47,6 +47,7 @@ function toRunTarget(value: string | null): RunTarget | null {
 
 function toSettingsTab(value: string | null): SettingsTab | null {
   return value === "appearance" ||
+    value === "shortcuts" ||
     value === "models" ||
     value === "providers" ||
     value === "mcp" ||

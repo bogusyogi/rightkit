@@ -14,6 +14,11 @@
 - New: `hooks/useBlindCompare` (blind model comparison state; the run and judge calls are passed in).
 - New: `hooks/useHarnessStatus` (attestation load and re-verify; the daemon calls are passed in).
 - New: `hooks/useTemplatePicker` (prompt-template picker state, filtering, grouping, dismissal and group editing).
+- New entry point `hooks/useTemplateLibrary`: the prompt template library with pins, groups and bundle import, and `downloadJson`.
+- New entry point `hooks/useShellUiState`; `SettingsTab` gains `shortcuts`.
+- New entry points `hooks/useOrchestrationSettings`, `hooks/usePluginsRuntime` and `hooks/useSkillsRuntime`. Settings save sends only changed model choices and reloads; skills gain `runSelectedSkillProposalBenchmark`; the plugin marketplace is skipped when the host declares no route for it.
+- New app-shell hooks under `hooks/app/`: `useSettingsSurfaceLoaders`, `useToolsetSettingsState`.
+- New entry points `state/mcpStore`, `state/permissionsStore` and `state/storeSelectors`. The MCP store takes CodeRight's approval and sign-in actions and reads server-mode status only when the host declares that route; the permissions store ignores a 404 from the rule list.
 - New entry points: `components/app/composerBarHelpers`, `components/app/composerIsland/format`, `hooks/app/useAppAdminActions`, `hooks/app/useAppEffects`, `hooks/useComposerCompletions`.
 - `useAppEffects` loads tasks when the engine becomes healthy, owns Escape through `useEscapeOwner` at the lowest priority, takes an optional `permissions` store, and no longer requires `loadPluginMarketplace` or `clearQueuedMessages`.
 - `useComposerCompletions` keeps the active option until the trigger changes.

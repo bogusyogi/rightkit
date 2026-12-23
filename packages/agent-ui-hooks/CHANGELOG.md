@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- New app-shell hooks under `hooks/app/`: `useSessionAttentionSync`, `useSessionUsageCounters`, `useTerminalPanelState`, `useAwaySummaryState`, `useSessionSpecBinding`, `useWorkspaceRoot`, `useProviderKeyMissing`, `restoreQueuedMessage`, `useConductorSelection`.
 - New entry points `hooks/useSessionBranching`, `hooks/useAttentionNotifications`, `hooks/useConductorDiscovery` and `hooks/useDriverConductor`.
 - New `hooks/useSessionRail`: running-process, agent-roster and delivery-push polling, done rows, elapsed time and engine host.
 - Hooks and helpers follow CodeRight's current desktop; adds `useClaudeSessionUsage`, `useDictation`, `usePersistentTerminal` and `useTranscriptSteps`.
