@@ -75,6 +75,7 @@ export function useQueueController(args: {
   return {
     jobs: store.jobs,
     announcement: store.announcement,
+    insertJobs,
     ...intake,
     ...actions,
     engineLifecycle,

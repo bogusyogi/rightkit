@@ -29,7 +29,8 @@ type Report struct {
 	Profiles []ProfileOperation `json:"profiles,omitempty"`
 }
 
-const usage = `Usage: right-plugin install|refresh|repair|uninstall|status --product FILE --current DIR
+const usage = `Usage: right-plugin assemble --spec FILE --source DIR --out DIR [--version VER] [--platform OS]
+       right-plugin install|refresh|repair|uninstall|status --product FILE --current DIR
          [--client ID[,ID]] [--profile DIR]... [--find-profiles] [--home DIR] [--confirm]
 Without --confirm nothing is run or written.
 `
@@ -39,6 +40,9 @@ func RunCLI(args []string, out, errOut io.Writer, newEnv func(p Product, home, c
 	refuse := func(why any) int {
 		fmt.Fprintf(errOut, "right-plugin: %v\n%s", why, usage)
 		return ExitUsage
+	}
+	if len(args) > 0 && args[0] == "assemble" {
+		return runAssembleCLI(args[1:], out, errOut)
 	}
 	if len(args) == 0 || !slices.Contains([]string{OpInstall, OpRefresh, OpRepair, OpUninstall, "status"}, args[0]) {
 		return refuse("name an operation")
