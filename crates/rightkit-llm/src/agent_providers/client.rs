@@ -2090,6 +2090,7 @@ mod tests {
 
     #[test]
     fn effort_serializes_as_reasoning_object_not_legacy_top_level_effort() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client =
             OpenAiCompatClient::new("key", "model", "http://127.0.0.1").with_effort("HIGH");
 
@@ -2101,6 +2102,7 @@ mod tests {
 
     #[test]
     fn explicit_reasoning_budget_overrides_effort() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "model", "http://127.0.0.1")
             .with_effort("high")
             .with_reasoning_budget_tokens(2048);
@@ -2113,6 +2115,7 @@ mod tests {
 
     #[test]
     fn disable_thinking_serializes_reasoning_none() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "model", "http://127.0.0.1")
             .with_effort("high")
             .with_reasoning_disabled();
@@ -2125,6 +2128,7 @@ mod tests {
 
     #[test]
     fn completion_tokens_are_uncapped_by_default() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "model", "https://openrouter.ai/api/v1");
 
         let body = chat_body(&client, vec![user_message()], Vec::new());
@@ -2184,6 +2188,7 @@ mod tests {
 
     #[test]
     fn request_byte_accounting_matches_exact_wire_serializer() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "model", "https://openrouter.ai/api/v1");
         let messages = vec![user_message()];
         let metadata = ProviderRequestMetadata::default();
@@ -2202,6 +2207,7 @@ mod tests {
 
     #[test]
     fn codex_route_uses_responses_shape_not_chat_completions_shape() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("token", "gpt-5.6", "https://chatgpt.com/backend-api");
         assert!(client.is_codex_responses_route());
         let body = codex_body(
@@ -2237,6 +2243,7 @@ mod tests {
     /// tools are present on a capability-compatible route.
     #[test]
     fn parallel_tool_calls_true_is_sent_when_tools_are_present() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "model", "https://openrouter.ai/api/v1");
         let body = chat_body(&client, vec![user_message()], vec![tool_def()]);
         assert_eq!(
@@ -2248,6 +2255,7 @@ mod tests {
     /// CR-10: the field must be omitted (not `false`) on a turn with no tools.
     #[test]
     fn parallel_tool_calls_is_omitted_when_no_tools_are_offered() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "model", "https://openrouter.ai/api/v1");
         let body = chat_body(&client, vec![user_message()], Vec::new());
         assert!(
@@ -2258,6 +2266,7 @@ mod tests {
 
     #[test]
     fn prompt_cache_control_is_added_by_default() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "model", "https://openrouter.ai/api/v1");
         let body = chat_body(
             &client,
@@ -2274,6 +2283,7 @@ mod tests {
 
     #[test]
     fn official_openai_request_receives_stable_prompt_cache_key() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "gpt-5", "https://api.openai.com/v1");
         let metadata = ProviderRequestMetadata {
             stable_prefix_key: Some("session-prefix-v1".to_string()),
@@ -2296,6 +2306,7 @@ mod tests {
 
     #[test]
     fn codex_late_system_message_stays_in_place_and_keeps_instructions_stable() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client =
             OpenAiCompatClient::new("key", "gpt-6.1-sol", "https://chatgpt.com/backend-api");
         let metadata = ProviderRequestMetadata::default();
@@ -2329,6 +2340,7 @@ mod tests {
 
     #[test]
     fn chat_request_prefix_is_identical_across_turns() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         // Cacheability: the leading system+tools bytes must not change when
         // only the conversation grows.
         let client = OpenAiCompatClient::new("key", "gpt-5", "https://api.openai.com/v1");
@@ -2354,6 +2366,7 @@ mod tests {
 
     #[test]
     fn compatible_provider_does_not_receive_openai_only_cache_key() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "model", "https://openrouter.ai/api/v1");
         let metadata = ProviderRequestMetadata {
             stable_prefix_key: Some("session-prefix-v1".to_string()),
@@ -2373,6 +2386,7 @@ mod tests {
 
     #[test]
     fn request_metadata_enforces_per_call_output_ceiling() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = OpenAiCompatClient::new("key", "model", "https://openrouter.ai/api/v1");
         let metadata = ProviderRequestMetadata {
             stable_prefix_key: None,

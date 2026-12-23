@@ -1826,6 +1826,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn a_stream_that_ends_after_output_is_uncertain_and_never_resent() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         // One text chunk, then the connection closes with no finish_reason and no [DONE].
         let body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n"
             .to_string();
@@ -1854,6 +1855,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn a_stream_that_ends_with_no_output_is_uncertain_and_never_resent() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let (endpoint, served) = serve_sse_counting(String::new()).await;
         let client = OpenAiCompatClient::new("test-key", "test-model", endpoint);
         let error = client
@@ -2272,6 +2274,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_stream_text_output_limit_continues_once_keeping_partial() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let first = sse(&[
             r#"{"choices":[{"delta":{"content":"part"},"finish_reason":null}]}"#,
             r#"{"choices":[{"delta":{},"finish_reason":"length"}]}"#,
@@ -2309,6 +2312,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_stream_repeated_output_limit_is_bounded_to_one_continuation() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let limited = |text: &str| {
             sse(&[
                 &format!(
@@ -2344,6 +2348,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_stream_output_limit_with_tool_call_does_not_continue() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let (endpoint, seen) = serve_sse_sequence(vec![openai_tool_stream("length")]).await;
         let client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
         let outcome = fixture_outcome(
@@ -2363,6 +2368,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_keepalive_only_stream_hits_semantic_progress_deadline() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move {
@@ -2399,6 +2405,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn stream_sends_the_admitted_serialized_bytes_and_content_type() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let sse =
             "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
                 .to_string();
@@ -2430,6 +2437,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn federated_stream_sends_only_authority_body_with_matching_observation() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         use crate::agent_providers::client::{
             ProviderRequestIdentityV1, RequestAuthorityBindingV1, RequestAuthorityErrorV1,
             RequestAuthorityInputV1, RequestAuthorityResponseV1, RequestAuthorityV1,
@@ -2515,6 +2523,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_real_parser_marks_incomplete_tool_generation() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         for reason in [
             "length",
             "max_tokens",
@@ -2549,6 +2558,7 @@ mod parser_effect_tests {
     /// decoder error, never a clean completion.
     #[tokio::test]
     async fn openai_real_parser_errors_on_truncated_mid_frame_stream() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let endpoint =
             serve_sse(r#"data: {"choices":[{"delta":{"content":"partial ans"#.to_string()).await;
         let client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
@@ -2609,6 +2619,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_valid_completion_emits_tool_call_once_with_complete_arguments() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome = fixture_outcome(
             openai_chat_fixture(sse(&[
                 OA_TOOL_START,
@@ -2637,6 +2648,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_bare_done_terminator_is_incomplete_not_success() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome = fixture_outcome(openai_chat_fixture(sse(&["[DONE]"])).await).await;
         assert!(outcome.text.is_empty() && outcome.calls.is_empty());
         assert_sse_error(&outcome, "before completion");
@@ -2645,6 +2657,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_eof_without_terminator_is_incomplete_not_completed() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome = fixture_outcome(openai_chat_fixture(sse(&[OA_TEXT_PARTIAL])).await).await;
         assert_eq!(outcome.text, "partial");
         assert_sse_error(&outcome, "before completion");
@@ -2656,6 +2669,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_truncated_tool_arguments_never_surface_a_call() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let cases: Vec<(&str, String)> = vec![
             ("eof_after_partial_arguments", sse(&[OA_TOOL_TRUNCATED])),
             (
@@ -2682,6 +2696,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_malformed_event_json_uses_rejection_path() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let cases: Vec<(&str, String)> = vec![
             ("non_json_payload", sse(&["not-json"])),
             (
@@ -2704,6 +2719,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_tool_call_is_held_until_terminal_signal() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         // Complete arguments then EOF: the call must never be surfaced.
         let outcome =
             fixture_outcome(openai_chat_fixture(sse(&[OA_TOOL_START, OA_TOOL_TAIL])).await).await;
@@ -2717,6 +2733,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_tool_call_released_on_bare_done_after_output() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome = fixture_outcome(
             openai_chat_fixture(sse(&[OA_TOOL_START, OA_TOOL_TAIL, "[DONE]"])).await,
         )
@@ -2732,6 +2749,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_done_with_only_usage_is_empty_not_success() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let usage =
             r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":0,"total_tokens":3}}"#;
         let outcome = fixture_outcome(openai_chat_fixture(sse(&[usage, "[DONE]"])).await).await;
@@ -2742,6 +2760,7 @@ mod parser_effect_tests {
 
     #[tokio::test]
     async fn openai_chat_non_stream_bare_done_is_incomplete_not_success() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let endpoint = serve_sse(sse(&["[DONE]"])).await;
         let client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
         let result = client

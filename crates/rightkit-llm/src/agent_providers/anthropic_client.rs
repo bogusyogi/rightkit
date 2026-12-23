@@ -2642,6 +2642,7 @@ mod tests {
 
     #[test]
     fn anthropic_authority_final_body_is_prepared_once_with_native_profile() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         use crate::agent_providers::client::{
             ProviderRequestIdentityV1, RequestAuthorityBindingV1, RequestAuthorityErrorV1,
             RequestAuthorityInputV1, RequestAuthorityResponseV1, RequestAuthorityV1,
@@ -2711,6 +2712,7 @@ mod tests {
 
     #[test]
     fn anthropic_changed_continuation_without_authority_is_public_typed_denial() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let client = AnthropicCompatClient::new(
             "key",
             "anthropic/claude-sonnet-4.5",
@@ -3005,6 +3007,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_real_parser_marks_incomplete_tool_generation() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         for reason in [
             "length",
             "max_tokens",
@@ -3039,6 +3042,7 @@ mod tests {
     /// This must surface a decoder error, never a clean completion.
     #[tokio::test]
     async fn anthropic_real_parser_errors_on_truncated_mid_frame_stream() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let endpoint = serve_sse("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"partial ans".to_string()).await;
         let client =
             AnthropicCompatClient::new("test-key", "anthropic/claude-sonnet-4.5", endpoint);
@@ -3145,6 +3149,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_messages_valid_completion_emits_tool_call_once_with_complete_arguments() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome = fixture_outcome(
             anthropic_fixture(sse(&[
                 AN_START,
@@ -3176,6 +3181,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_messages_bare_message_stop_is_incomplete_not_success() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome = fixture_outcome(anthropic_fixture(sse(&[AN_MESSAGE_STOP])).await).await;
         assert!(outcome.text.is_empty() && outcome.calls.is_empty());
         assert_sse_error(&outcome, "before completion");
@@ -3187,6 +3193,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_messages_eof_without_completion_is_incomplete_not_completed() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome =
             fixture_outcome(anthropic_fixture(sse(&[AN_START, AN_TEXT_PARTIAL])).await).await;
         assert_eq!(outcome.text, "partial");
@@ -3199,6 +3206,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_messages_truncated_tool_arguments_never_surface_a_call() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let cases: Vec<(&str, String)> = vec![
             (
                 "eof_after_partial_arguments",
@@ -3238,6 +3246,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_messages_malformed_event_json_uses_rejection_path() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let cases: Vec<(&str, String)> = vec![
             ("non_json_payload", sse(&["nope"])),
             (
@@ -3260,6 +3269,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_messages_stop_reason_then_eof_without_message_stop_is_incomplete() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome = fixture_outcome(
             anthropic_fixture(sse(&[AN_START, AN_TEXT_PARTIAL, AN_DELTA_END_TURN])).await,
         )
@@ -3273,6 +3283,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_tool_call_is_not_yielded_at_content_block_stop() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         // Complete tool block, then a stream cut: no call may surface.
         let outcome = fixture_outcome(
             anthropic_fixture(sse(&[
@@ -3295,6 +3306,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_tool_call_with_stop_reason_but_no_message_stop_is_typed_error() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome = fixture_outcome(
             anthropic_fixture(sse(&[
                 AN_START,
@@ -3317,6 +3329,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_text_only_turn_completes_only_with_message_stop() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let ok = fixture_outcome(
             anthropic_fixture(sse(&[
                 AN_START,
@@ -3385,6 +3398,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_stream_text_max_tokens_continues_once_keeping_partial() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let first = sse(&[
             AN_START,
             AN_TEXT_PARTIAL,
@@ -3415,6 +3429,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_stream_repeated_max_tokens_is_bounded_to_one_continuation() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let limited = || {
             sse(&[
                 AN_START,
@@ -3445,6 +3460,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_stream_max_tokens_mid_tool_arguments_is_not_executed_or_continued() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let body = sse(&[
             AN_START,
             AN_TEXT_PARTIAL,
@@ -3490,6 +3506,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_aggregate_text_turn_requires_message_stop() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let turn = aggregate_result(sse(&[
             AN_START,
             AN_TEXT_PARTIAL,
@@ -3511,6 +3528,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_aggregate_tool_turn_requires_message_stop() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let tool_events = [
             AN_START,
             AN_TOOL_START,
@@ -3533,6 +3551,7 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_ping_only_stream_hits_semantic_progress_deadline() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -3626,6 +3645,7 @@ mod tests {
 
     #[tokio::test]
     async fn signed_thinking_streamed_via_sse_is_replayed_verbatim_before_tool_use() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let frames = [
             r#"{"type":"message_start","message":{"usage":{"input_tokens":1}}}"#,
             r#"{"type":"content_block_start","content_block":{"type":"thinking","thinking":""}}"#,

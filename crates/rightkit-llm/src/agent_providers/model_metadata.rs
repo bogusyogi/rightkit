@@ -708,3 +708,18 @@ mod tests {
         assert!(loaded.degraded);
     }
 }
+
+/// The lookup opens the user's real state folder once per process. A test that reaches it calls
+/// [`CatalogSource::use_embedded_for_tests`] first, so the bundled catalog is in place instead.
+#[cfg(test)]
+mod embedded_catalog {
+    use super::*;
+
+    impl CatalogSource {
+        pub(crate) fn use_embedded_for_tests() {
+            let scratch = tempfile::tempdir().unwrap();
+            TABLE.get_or_init(|| load_signed_catalog(scratch.path(), &RejectUnsignedRefresh));
+            assert_eq!(catalog().source, CatalogSource::Embedded);
+        }
+    }
+}

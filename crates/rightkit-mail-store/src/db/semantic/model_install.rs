@@ -239,6 +239,8 @@ pub fn install(
 #[cfg(test)]
 pub(crate) mod scratch {
     pub(crate) fn scratch_dir(label: &str) -> std::path::PathBuf {
+        // A store carries the host's name, so the host comes first.
+        crate::test_host::register();
         use std::sync::atomic::{AtomicU32, Ordering};
         static N: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
