@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Moved from a host app: RightKitStore `SessionInboxGroup`, `WidgetSession`, `WidgetSnapshot`, `WidgetSnapshotRecord` and `SessionWidgetSnapshotStore` (the host names the app group, keys and timeline reload); RightKitLiveActivity (iOS) `AgentActivityCoordinator`, `AgentActivityHub`, `AgentActivityEventAdapter` and their value types (the host owns the attributes type, wording and answer intent); RightKitAgentClient `PushWakePayload`, `PushWakeCoordinator` and `TranscriptActivity` (the host supplies keys, URL scheme and UIKit). Stored formats are unchanged. Written, not compiled. Additive.
 - RightKitLLM, moved from a host app: `ProviderAccount`, `OpenCodeService`, `ProviderAccountStore`, `MobileProviderSessionAuthentication`, `ProviderModelList`, `ModelReference`, `RoleModelRoutingStore` (generic over the host's roles) and `WebSearchCredentialStore`. The host supplies defaults keys, unlock prompts, roles and error wording. Stored formats and Keychain kinds are unchanged. Written, not compiled. Additive.
 - RightKitAccount: `AccountSessionStatus(session:)` reads the status of a stored session without the actor. Written, not compiled. Additive.
 - RightKitAgentMobile, moved from a host app: `AgentSessionStore`, `AgentSessionRecord`, `AgentSessionUsage`, `QueuedInstruction`, `AgentInstructionQueue` and `AgentInstructionOrigin`, generic over the host's `AgentSessionMessage` and `AgentSessionUsageTotals`, in the same stored JSON form. The host supplies the wording. Written, not compiled. Additive.
