@@ -51,7 +51,9 @@ type Engine struct {
 
 	child    *proc.Child
 	stdin    *os.File
+	stdout   *os.File
 	stderr   *tailBuffer
+	logged   chan struct{} // closed once the log is read to its end
 	shutdown func(context.Context, *Client) error
 
 	mu       sync.Mutex
@@ -85,16 +87,27 @@ func setEnv(command *proc.Command, env []string) {
 	}
 }
 
-// StartEngine starts the engine contained; its tree is killed at the latest when
-// the test ends. Call Stop for the proof that it is gone.
-func StartEngine(t testing.TB, o EngineOptions) (*Engine, error) {
+// StartTestEngine is StartEngine for a test: the engine's tree is killed at the
+// latest when the test ends.
+func StartTestEngine(t testing.TB, o EngineOptions) (*Engine, error) {
 	t.Helper()
+	e, err := StartEngine(o)
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(e.kill)
+	return e, nil
+}
+
+// StartEngine starts the engine contained. The caller must call Stop, which also
+// proves it gone.
+func StartEngine(o EngineOptions) (*Engine, error) {
 	command := proc.NewCommand(o.Program).Args(o.Args...).CurrentDir(o.Dir).
 		Stdin(proc.StdioPiped).Stdout(proc.StdioPiped).Stderr(proc.StdioPiped)
 	if o.Env != nil {
 		setEnv(command, o.Env)
 	}
-	child, err := proc.Owned(command).Spawn(t)
+	child, _, err := proc.Owned(command).Start()
 	if err != nil {
 		return nil, fmt.Errorf("start engine: %w", err)
 	}
@@ -102,7 +115,9 @@ func StartEngine(t testing.TB, o EngineOptions) (*Engine, error) {
 	e := &Engine{
 		child:    child,
 		stdin:    stdin,
+		stdout:   stdout,
 		stderr:   &tailBuffer{},
+		logged:   make(chan struct{}),
 		shutdown: o.Shutdown,
 		known:    Tree{},
 		browsers: Tree{},
@@ -113,7 +128,11 @@ func StartEngine(t testing.TB, o EngineOptions) (*Engine, error) {
 			return err
 		}
 	}
-	go func() { _, _ = io.Copy(e.stderr, stderr) }()
+	go func() {
+		defer close(e.logged)
+		_, _ = io.Copy(e.stderr, stderr)
+		_ = stderr.Close()
+	}()
 	e.Client = NewClient(stdout, stdin)
 	// Best effort: Stop captures again and fails if it never could.
 	_ = e.capture()
@@ -122,6 +141,26 @@ func StartEngine(t testing.TB, o EngineOptions) (*Engine, error) {
 
 // PID is the engine's process id.
 func (e *Engine) PID() uint32 { return e.child.ID() }
+
+// CloseOutput closes this side of the engine's stdout, so the engine's next
+// write fails. The client then counts as closed; Send still writes. On Windows
+// the pipe closes only once the read under way returns.
+func (e *Engine) CloseOutput() error { return e.stdout.Close() }
+
+// WaitExited waits up to limit for the engine to exit by itself. It does not reap it.
+func (e *Engine) WaitExited(limit time.Duration) (bool, error) {
+	return e.child.WaitExitedTimeout(limit)
+}
+
+// kill ends the tree without proof, for a test that never reached Stop.
+func (e *Engine) kill() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, err := e.child.TerminateTree(); err == nil {
+		e.reaped = true
+		_ = e.stdin.Close()
+	}
+}
 
 // Stderr is the last of what the engine logged, at most 1 MiB.
 func (e *Engine) Stderr() string {
@@ -141,8 +180,8 @@ func (e *Engine) capture() error {
 		return err
 	}
 	pid := e.child.ID()
-	// Not CaptureRoot: an exited, unreaped leader shows another command line
-	// ("<defunct>" on macOS), and nothing else can hold its id yet.
+	// The leader's first identity is kept: once exited it shows another command
+	// line ("<defunct>" on macOS), and nothing else can hold its id yet.
 	if row, ok := byPID(rows)[pid]; ok {
 		if _, had := e.known[pid]; !had {
 			e.known[pid] = row
@@ -211,7 +250,8 @@ type StopRecord struct {
 	Requested        bool     `json:"requested"`
 	ShutdownError    string   `json:"shutdown_error,omitempty"`
 	ExitCode         *int32   `json:"exit_code"`
-	Steps            []Step   `json:"steps"`
+	Signal           string   `json:"signal,omitempty"` // what ended it, when no exit code
+	Steps           []Step   `json:"steps"`
 	Cleaned          bool     `json:"cleaned"`
 	LeftBehind       []Row    `json:"left_behind,omitempty"`
 	TreeGone         bool     `json:"tree_confirmed_gone"`
@@ -250,11 +290,7 @@ func (e *Engine) Stop(o StopOptions) (StopRecord, error) {
 			note(err)
 			return false
 		}
-		if err := CaptureBrowser(e.browsers, rows, anchors); err != nil {
-			return false
-		}
-		delete(e.browsers, uint32(os.Getpid()))
-		return true
+		return CaptureBrowser(e.browsers, rows, anchors) == nil
 	}
 	exited := func(limit time.Duration) bool {
 		done, err := e.child.WaitExitedTimeout(limit)
@@ -300,12 +336,19 @@ func (e *Engine) Stop(o StopOptions) (StopRecord, error) {
 		note(e.capture())
 	}
 
-	// An engine that exited must have taken its tree with it.
+	// An engine that exited must have taken its tree with it. KILL removes the
+	// evidence, so a check that could not be made fails the stop.
+	blind := false
 	if gone {
-		if left, ok := e.settle(time.Second, pid); ok && len(left) > 0 {
-			r.LeftBehind = left
+		left, ok := e.settle(time.Second, pid)
+		if !ok {
+			blind = true
+			note(errors.New("leftover check not made: the process table could not be read"))
 		}
+		r.LeftBehind = left
 	}
+	// The last look at the group while its id is still the leader's.
+	note(e.capture())
 
 	status, err := e.child.TerminateTree()
 	if err != nil {
@@ -317,6 +360,7 @@ func (e *Engine) Stop(o StopOptions) (StopRecord, error) {
 		if code, ok := status.Code().Get(); ok {
 			r.ExitCode = &code
 		}
+		r.Signal = e.child.EndSignal()
 		step("KILL", "group or job killed and engine reaped")
 		_ = e.stdin.Close()
 	}
@@ -351,38 +395,47 @@ func (e *Engine) Stop(o StopOptions) (StopRecord, error) {
 	if !r.Cleaned {
 		leader = pid
 	}
-	var left []Row
+	// mine are captured identities; left adds rows that only share the group id,
+	// which after the reap may be another program's: reported, never signalled.
+	var left, mine []Row
 	ok := false
 	for deadline := time.Now().Add(time.Second); ; time.Sleep(50 * time.Millisecond) {
 		rows, err := readTable()
 		ok = err == nil
 		if ok {
-			left = survivors(e.known, rows)
+			mine = slices.DeleteFunc(survivors(e.known, rows), func(r Row) bool { return leader != 0 && r.PID == leader })
+			left = slices.Clone(mine)
 			for _, row := range engineLeft(e.known, rows, pid) {
 				if !slices.ContainsFunc(left, func(r Row) bool { return r.PID == row.PID }) {
 					left = append(left, row)
 				}
 			}
-			left = slices.DeleteFunc(left, func(r Row) bool { return leader != 0 && r.PID == leader })
 		}
 		if (ok && len(left) == 0) || !time.Now().Before(deadline) {
 			note(err)
 			break
 		}
 	}
-	r.TreeGone = e.captured && ok && len(left) == 0 && r.Cleaned
+	r.TreeGone = e.captured && !blind && ok && len(left) == 0 && r.Cleaned
 	step("engine tree", fmt.Sprintf("gone: %t", r.TreeGone))
-	if len(left) > 0 {
-		// Still a failure, but not left running.
-		stray := Tree{}
-		for _, row := range left {
-			stray[row.PID] = row
-			if !slices.ContainsFunc(r.LeftBehind, func(r Row) bool { return r.PID == row.PID }) {
-				r.LeftBehind = append(r.LeftBehind, row)
-			}
+	for _, row := range left {
+		if !slices.ContainsFunc(r.LeftBehind, func(r Row) bool { return r.PID == row.PID }) {
+			r.LeftBehind = append(r.LeftBehind, row)
 		}
-		_, problems := StopKnown(stray)
-		r.Errors = append(r.Errors, problems...)
+	}
+	// Still a failure, but not left running.
+	stray := Tree{}
+	for _, row := range mine {
+		stray[row.PID] = row
+	}
+	_, problems := StopKnown(stray)
+	r.Errors = append(r.Errors, problems...)
+
+	// The last lines of the log may still be on their way.
+	select {
+	case <-e.logged:
+	case <-time.After(2 * time.Second):
+		note(errors.New("the engine's log was not read to its end"))
 	}
 
 	if !r.Clean() {

@@ -112,7 +112,7 @@ func start(t *testing.T, role string, env ...string) (*Engine, uint32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine, err := StartEngine(t, EngineOptions{
+	engine, err := StartTestEngine(t, EngineOptions{
 		Program: program,
 		Dir:     t.TempDir(),
 		Env:     append(append(os.Environ(), standIn+"="+role), env...),

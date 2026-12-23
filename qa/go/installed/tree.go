@@ -5,6 +5,7 @@ package installed
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -29,11 +30,17 @@ const (
 	other                   // a reused id: neither
 )
 
-// compare says whether now, which holds prior's id, is still that process.
+// compare says whether now, which holds prior's id, is still that process. Two
+// creation times settle it; else the command line must.
 func compare(prior, now Row) sameness {
+	if prior.Created != 0 && now.Created != 0 {
+		if prior.Created == now.Created {
+			return ours
+		}
+		return other
+	}
 	switch {
-	case prior.Created != 0 && now.Created != 0 && prior.Created != now.Created,
-		prior.CommandLine != "" && now.CommandLine != "" && prior.CommandLine != now.CommandLine:
+	case prior.CommandLine != "" && now.CommandLine != "" && prior.CommandLine != now.CommandLine:
 		return other
 	case prior.Created != 0 && now.Created == 0,
 		prior.CommandLine != "" && now.CommandLine == "",
@@ -98,21 +105,6 @@ func ExtendTree(rows []Row, roots []uint32, known Tree) {
 	}
 }
 
-// CaptureRoot records the root's identity, refusing an id that another process
-// now holds, then extends the tree from it. A root that has exited still extends
-// from its id.
-func CaptureRoot(rows []Row, root uint32, known Tree) error {
-	row, present := byPID(rows)[root]
-	if prior, ok := known[root]; ok && present && compare(prior, row) == other {
-		return fmt.Errorf("engine PID %d was reused", root)
-	}
-	if _, ok := known[root]; present && !ok {
-		known[root] = row
-	}
-	ExtendTree(rows, []uint32{root}, known)
-	return nil
-}
-
 // BrowserAnchors says which browser processes are the run's: those whose command
 // line names one of its folders or a marker.
 type BrowserAnchors struct {
@@ -169,16 +161,26 @@ func (a BrowserAnchors) clean() (BrowserAnchors, error) {
 }
 
 // CaptureBrowser adds the run's browser processes and their descendants to
-// known. A row without a command line is never taken, so never stopped.
+// known. A row without a command line is never taken, so never stopped. This
+// process and its ancestors are left out, and so is what hangs only from them.
 func CaptureBrowser(known Tree, rows []Row, anchors BrowserAnchors) error {
+	return captureBrowser(known, rows, anchors, uint32(os.Getpid()))
+}
+
+func captureBrowser(known Tree, rows []Row, anchors BrowserAnchors, self uint32) error {
 	a, err := anchors.clean()
 	if err != nil {
 		return err
 	}
+	parents := byPID(rows)
+	mine := map[uint32]bool{}
+	for pid := self; pid != 0 && !mine[pid]; pid = parents[pid].ParentPID {
+		mine[pid] = true
+	}
 	var readable []Row
 	var found []uint32
 	for _, row := range rows {
-		if row.CommandLine == "" {
+		if row.CommandLine == "" || mine[row.PID] {
 			continue
 		}
 		readable = append(readable, row)

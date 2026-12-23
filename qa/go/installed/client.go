@@ -71,6 +71,7 @@ type Client struct {
 	hello     *Hello
 	bye       *string
 	bad       []BadLine
+	badCount  int
 	closed    error
 	changed   chan struct{}
 }
@@ -118,6 +119,7 @@ func (c *Client) read(in io.Reader) {
 
 // keep records an unusable line; c.mu is held. The first 100 are kept.
 func (c *Client) keep(line []byte, reason string) {
+	c.badCount++
 	if len(c.bad) < 100 {
 		c.bad = append(c.bad, BadLine{Line: string(line[:min(len(line), 2000)]), Reason: reason})
 	}
@@ -195,8 +197,9 @@ func (c *Client) end(cause error) {
 	if cause != io.EOF {
 		detail = cause.Error()
 	}
+	// Never the lines themselves: they may hold paths or tokens.
 	if n := len(c.bad); n > 0 {
-		detail += fmt.Sprintf("; %d unreadable lines, last: %s", n, c.bad[n-1].Line)
+		detail += fmt.Sprintf("; %d unreadable lines, see Unreadable; the last kept: %s", c.badCount, c.bad[n-1].Reason)
 	}
 	c.closed = fmt.Errorf("%w (%s)", ErrClosed, detail)
 	for id, waiter := range c.pending {
@@ -228,24 +231,12 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 	c.pending[id] = waiter
 	c.mu.Unlock()
 
-	frame := struct {
-		Type   string `json:"type"`
-		ID     uint64 `json:"id"`
-		Method string `json:"method"`
-		Params any    `json:"params,omitempty"`
-	}{"request", id, method, params}
-	line, err := json.Marshal(frame)
+	line, err := requestLine(id, method, params)
 	if err != nil {
 		c.drop(id)
 		return nil, err
 	}
-	written := make(chan error, 1)
-	go func() {
-		c.write.Lock()
-		defer c.write.Unlock()
-		_, err := c.out.Write(append(line, '\n'))
-		written <- err
-	}()
+	written := c.post(ctx, line)
 	for {
 		select {
 		case r := <-waiter:
@@ -253,6 +244,9 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 		case err := <-written:
 			if err != nil {
 				c.drop(id)
+				if ctx.Err() != nil {
+					return nil, fmt.Errorf("waiting for the response to %s: %w", method, ctx.Err())
+				}
 				return nil, fmt.Errorf("%w: writing %s: %v", ErrClosed, method, err)
 			}
 			written = nil
@@ -261,6 +255,53 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 			return nil, fmt.Errorf("waiting for the response to %s: %w", method, ctx.Err())
 		}
 	}
+}
+
+// Send writes one request without waiting for its response, which is dropped. It
+// writes even after the engine's output has ended.
+func (c *Client) Send(ctx context.Context, method string, params any) error {
+	c.mu.Lock()
+	c.nextID++
+	id := c.nextID
+	c.abandoned[id] = true
+	c.mu.Unlock()
+	line, err := requestLine(id, method, params)
+	if err != nil {
+		return err
+	}
+	select {
+	case err := <-c.post(ctx, line):
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("sending %s: %w", method, ctx.Err())
+	}
+}
+
+func requestLine(id uint64, method string, params any) ([]byte, error) {
+	line, err := json.Marshal(struct {
+		Type   string `json:"type"`
+		ID     uint64 `json:"id"`
+		Method string `json:"method"`
+		Params any    `json:"params,omitempty"`
+	}{"request", id, method, params})
+	return append(line, '\n'), err
+}
+
+// post writes line in the background and reports how that went. A line whose ctx
+// ended while another write held the pipe is not sent.
+func (c *Client) post(ctx context.Context, line []byte) <-chan error {
+	written := make(chan error, 1)
+	go func() {
+		c.write.Lock()
+		defer c.write.Unlock()
+		if err := ctx.Err(); err != nil {
+			written <- err
+			return
+		}
+		_, err := c.out.Write(line)
+		written <- err
+	}()
+	return written
 }
 
 // await returns when ready, run under the lock, is true.

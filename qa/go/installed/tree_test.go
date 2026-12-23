@@ -4,6 +4,7 @@ package installed
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -36,14 +37,43 @@ func TestExtendTreeSkipsReusedID(t *testing.T) {
 	}
 }
 
-func TestCaptureRootRefusesReusedID(t *testing.T) {
-	known := Tree{20: row(20, 1, 1, "engine")}
-	if err := CaptureRoot([]Row{row(20, 1, 2, "engine")}, 20, known); err == nil {
-		t.Fatal("another creation time was accepted")
+func TestEqualCreationTimeOutweighsTheCommandLine(t *testing.T) {
+	for _, command := range []string{"retitled", ""} {
+		known := Tree{20: row(20, 1, 7, "engine")}
+		live := []Row{row(20, 1, 7, command)}
+		sent := 0
+		stopKnown(known,
+			func() ([]Row, error) { return live, nil },
+			func(Row, bool) error { sent++; live = nil; return nil }, 0)
+		if sent != 1 {
+			t.Fatalf("command %q: signalled %d times", command, sent)
+		}
 	}
-	posix := Tree{20: row(20, 1, 0, "engine")}
-	if err := CaptureRoot([]Row{row(20, 1, 0, "other")}, 20, posix); err == nil {
-		t.Fatal("another command line was accepted")
+}
+
+func TestBrowserAnchorFolders(t *testing.T) {
+	volumeRoot := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	for _, dir := range []string{"relative/profile", volumeRoot} {
+		if err := CaptureBrowser(Tree{}, nil, BrowserAnchors{Dirs: []string{dir}, Markers: []string{"m"}}); err == nil {
+			t.Fatalf("%q was accepted", dir)
+		}
+	}
+}
+
+func TestBrowserCaptureLeavesOutItsOwnLine(t *testing.T) {
+	rows := []Row{
+		row(99, 1, 0, "/x/chrome-shell --mark"),
+		row(100, 99, 0, "/x/chrome.test --mark"),
+		row(101, 99, 0, "/x/sibling"),
+		row(102, 100, 0, "/x/own-child"),
+		row(103, 100, 0, "/x/chrome --mark"),
+	}
+	known := Tree{}
+	if err := captureBrowser(known, rows, BrowserAnchors{Markers: []string{"--mark"}}, 100); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(known); !slices.Equal(got, []uint32{103}) {
+		t.Fatal(got)
 	}
 }
 

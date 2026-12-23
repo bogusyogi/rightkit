@@ -117,6 +117,27 @@ func TestStageAppCopy(t *testing.T) {
 	}
 }
 
+func TestStageRefusesAChangedCandidate(t *testing.T) {
+	root := t.TempDir()
+	runtimeDir := filepath.Join(root, "runtime")
+	put(t, filepath.Join(runtimeDir, "tool"), "installed")
+	_, err := StageAppCopy(StageOptions{
+		GOOS:                "darwin",
+		Out:                 filepath.Join(root, "out"),
+		InstalledRuntimeDir: runtimeDir,
+		EngineSource:        put(t, filepath.Join(root, "engine"), "engine"),
+		EngineName:          "engine",
+		Candidates: []Candidate{{
+			As:     "tool",
+			Path:   put(t, filepath.Join(root, "candidate"), "changed since it was read"),
+			SHA256: digest("candidate"),
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatal(err)
+	}
+}
+
 func TestCandidateTools(t *testing.T) {
 	dir := t.TempDir()
 	table := map[string]string{"up": "down"}
