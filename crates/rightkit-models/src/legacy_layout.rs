@@ -184,63 +184,88 @@ pub(crate) fn migrate_locked(store: &Store, id: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Move every real file and folder of `from` that the store does not own into `to`. The old
-/// layout's names ([`LEGACY_NAMES`]), `manifest.json`, the files `owned` lists (paths relative to
-/// `from`, `/`-separated) and links (old aliases) stay behind; in a folder that holds owned files,
-/// only the others move. What `to` already has under the same name wins: the old one stays behind,
-/// or, with `keep_both`, moves in as `<name>.previous` unless the bytes are the same.
+/// Move every file and folder of `from` that is not the store's into `to`. `manifest.json` and the
+/// files `owned` lists (paths relative to `from`, `/`-separated) stay behind, and in an entry of
+/// the old layout its names ([`LEGACY_NAMES`]) and links (old aliases) too. In a folder that holds
+/// owned files, only the others move.
+///
+/// What `to` already has under the same name wins. The old one stays behind, or, with
+/// `keep_both`, folders are merged and a file moves in as `<name>.previous` unless the bytes are
+/// the same.
 pub(crate) fn carry_foreign(
     from: &Path,
     to: &Path,
     owned: &[String],
     keep_both: bool,
 ) -> Result<()> {
-    let reserved = |name: &str| name == "manifest.json" || LEGACY_NAMES.contains(&name);
-    carry_level(from, to, owned, keep_both, &reserved)
+    let old_layout = is_legacy(from);
+    let mut reserved = vec!["manifest.json"];
+    if old_layout {
+        reserved.extend(LEGACY_NAMES);
+    }
+    let rules = Carry {
+        links: !old_layout,
+        keep_both,
+    };
+    rules.level(from, to, owned, &reserved)
 }
 
-fn carry_level(
-    from: &Path,
-    to: &Path,
-    owned: &[String],
+struct Carry {
+    links: bool,
     keep_both: bool,
-    reserved: &dyn Fn(&str) -> bool,
-) -> Result<()> {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    // Listed in full first: moving entries out while reading the folder can skip some.
-    let entries = match fs::read_dir(from).and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>())
-    {
-        Ok(entries) => entries,
-        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => return Ok(()),
-        Err(e) => return Err(Error::io(from.display(), e)),
-    };
-    for entry in entries {
-        let (name, path) = (entry.file_name(), entry.path());
-        // A name that is not UTF-8 is in no manifest: it is the app's.
-        let text = name.to_str().unwrap_or_default();
-        if is_link(&path) || reserved(text) || owned.iter().any(|o| o == text) {
-            continue;
-        }
-        let mut target = to.join(&name);
-        let inside: Vec<String> = owned
-            .iter()
-            .filter_map(|o| o.strip_prefix(text)?.strip_prefix('/'))
-            .map(String::from)
-            .collect();
-        if !inside.is_empty() {
-            carry_level(&path, &target, &inside, keep_both, &|_| false)?;
-            continue;
-        }
-        if exists(&target) {
-            if !keep_both || same_bytes(&path, &target) {
+}
+
+impl Carry {
+    fn level(&self, from: &Path, to: &Path, owned: &[String], reserved: &[&str]) -> Result<()> {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
+        let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+        // Listed in full first: moving entries out while reading the folder can skip some.
+        let listed = fs::read_dir(from).and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>());
+        let entries = match listed {
+            Ok(entries) => entries,
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => return Ok(()),
+            Err(e) => return Err(Error::io(from.display(), e)),
+        };
+        for entry in entries {
+            let (name, path) = (entry.file_name(), entry.path());
+            // A name that is not UTF-8 is in no manifest: it is the app's.
+            let text = name.to_str().unwrap_or_default();
+            if reserved.contains(&text)
+                || owned.iter().any(|o| o == text)
+                || (is_link(&path) && !self.links)
+            {
                 continue;
             }
-            target = free_name(to, &name);
+            let inside: Vec<String> = owned
+                .iter()
+                .filter_map(|o| o.strip_prefix(text)?.strip_prefix('/'))
+                .map(String::from)
+                .collect();
+            let mut target = to.join(&name);
+            let clash = exists(&target);
+            if real_dir(&path) && (!inside.is_empty() || (self.keep_both && real_dir(&target))) {
+                // The replacement may have a file where the old entry had this folder.
+                if clash && !real_dir(&target) {
+                    target = free_name(to, &name);
+                }
+                self.level(&path, &target, &inside, &[])?;
+                continue;
+            }
+            if !inside.is_empty() {
+                continue; // A link the model's own files were reached through.
+            }
+            if clash {
+                if !self.keep_both || same_bytes(&path, &target) {
+                    continue;
+                }
+                target = free_name(to, &name);
+            }
+            fs::create_dir_all(to).map_err(|e| Error::io(to.display(), e))?;
+            fs::rename(&path, &target)
+                .map_err(|e| Error::io(format!("keep {}", path.display()), e))?;
         }
-        fs::create_dir_all(to).map_err(|e| Error::io(to.display(), e))?;
-        fs::rename(&path, &target).map_err(|e| Error::io(format!("keep {}", path.display()), e))?;
+        Ok(())
     }
-    Ok(())
 }
 
 /// `<name>.previous` in `dir`, or `<name>.previous.<n>` with the first free `n`.

@@ -483,6 +483,41 @@ fn gated_download_without_device_id_or_token_fails_before_network() {
     assert!(server.requests("GET").is_empty());
 }
 
+/// An archive replaces the whole entry. What an app kept in it goes along, also when a kill
+/// before the manifest was written left an entry without one.
+#[test]
+fn an_archive_repair_keeps_the_apps_own_files() {
+    let lay = layout();
+    let archive = tar_gz(
+        "wrap",
+        &[("weights.bin", WEIGHTS), ("sub/vocab.txt", VOCAB)],
+    );
+    let server = serve(Config::new(vec![("/m/k.tar.gz", archive.clone())]));
+    let spec = archive_spec(
+        "kept-model",
+        Some(leak(format!("{}/m/k.tar.gz", server.base))),
+        &archive,
+        false,
+    );
+    let ensure = || store::ensure_ready(&http(), &lay.models, &spec, &opts("a"), |_| {}).unwrap();
+    ensure();
+    let dir = lay.models.join("kept-model");
+    fs::write(dir.join("notes.txt"), b"mine").unwrap();
+    fs::write(dir.join("sub/notes.txt"), b"mine").unwrap();
+    for with_manifest in [true, false] {
+        fs::write(dir.join("weights.bin"), b"damaged").unwrap();
+        if !with_manifest {
+            fs::remove_file(dir.join("manifest.json")).unwrap();
+        }
+        assert_eq!(ensure().state, EntryState::Ready);
+        assert_eq!(read(&dir.join("weights.bin")), WEIGHTS);
+        assert_eq!(read(&dir.join("notes.txt")), b"mine", "{with_manifest}");
+        assert_eq!(read(&dir.join("sub/notes.txt")), b"mine", "{with_manifest}");
+        assert!(!dir.join("weights.bin.previous").exists());
+        assert!(!lay.models.join(".kept-model.previous-aside").exists());
+    }
+}
+
 #[test]
 fn corrupted_archive_fails_integrity_and_leaves_no_entry() {
     let lay = layout();

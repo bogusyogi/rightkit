@@ -987,7 +987,7 @@ impl Store {
         crash(CrashPoint::AfterSwap)?;
         crash(CrashPoint::AfterState)?;
         if had_previous {
-            crate::suite::archive::carry_own_files(&aside, &dest).map_err(io)?;
+            crate::suite::archive::carry_own_files(&aside, &dest, None).map_err(io)?;
             crate::suite::archive::drop_aside(&aside).map_err(io)?;
         }
         self.tidy_incoming(&id);

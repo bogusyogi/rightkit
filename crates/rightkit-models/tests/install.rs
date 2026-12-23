@@ -740,6 +740,70 @@ fn recovery_moves_the_apps_files_over_and_drops_the_old_model() {
     assert!(!aside.exists());
 }
 
+/// What an app may keep is not limited to plain new names: a folder the new model has a file
+/// for, a link, and a file called like one of the old layout's.
+#[cfg(unix)]
+#[test]
+fn recovery_moves_over_whatever_the_app_kept() {
+    use rightkit_models::suite::archive::recover_orphaned_install;
+    let tmp = tempfile::tempdir().unwrap();
+    let (aside, dest) = (
+        tmp.path().join(".demo.previous-aside"),
+        tmp.path().join("demo"),
+    );
+    entry(
+        &aside,
+        &[
+            ("onnx/part.bin", "old"),
+            ("onnx/notes.txt", "mine"),
+            ("state.json", "mine"),
+        ],
+        &["onnx/part.bin"],
+    );
+    std::os::unix::fs::symlink("state.json", aside.join("link")).unwrap();
+    entry(&dest, &[("onnx", "new")], &["onnx"]);
+
+    recover_orphaned_install(tmp.path(), "demo").unwrap();
+    let read = |path: &str| std::fs::read_to_string(dest.join(path)).ok();
+    assert_eq!(read("onnx").as_deref(), Some("new"));
+    assert_eq!(read("onnx.previous/notes.txt").as_deref(), Some("mine"));
+    assert_eq!(read("onnx.previous/part.bin"), None);
+    assert_eq!(read("state.json").as_deref(), Some("mine"));
+    assert_eq!(read("link").as_deref(), Some("mine"));
+    assert!(!aside.exists());
+}
+
+/// Whose files are whose is never guessed from a manifest that is there but cannot be read.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_manifest_stops_the_recovery_and_loses_nothing() {
+    use rightkit_models::suite::archive::recover_orphaned_install;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (aside, dest) = (
+        tmp.path().join(".demo.previous-aside"),
+        tmp.path().join("demo"),
+    );
+    entry(
+        &aside,
+        &[("model.bin", "old"), ("notes.txt", "mine")],
+        &["model.bin"],
+    );
+    entry(&dest, &[("other.bin", "new")], &["other.bin"]);
+    let manifest = aside.join("manifest.json");
+    let mode =
+        |mode| std::fs::set_permissions(&manifest, std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o000);
+    let err = recover_orphaned_install(tmp.path(), "demo").unwrap_err();
+    assert!(err.contains(&aside.display().to_string()), "{err}");
+    assert!(aside.join("notes.txt").is_file());
+
+    mode(0o644);
+    recover_orphaned_install(tmp.path(), "demo").unwrap();
+    assert!(dest.join("notes.txt").is_file());
+    assert!(!dest.join("model.bin").exists(), "a file of the old model");
+}
+
 /// Deleting the replaced entry can be cut short too. What is left must still say which files were
 /// the model's, or the next recovery would take them for the app's.
 #[cfg(unix)]
