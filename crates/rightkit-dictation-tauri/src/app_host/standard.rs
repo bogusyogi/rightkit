@@ -50,8 +50,11 @@ pub struct HostPill {
     /// Native overlay windows delivery must not treat as the destination.
     pub overlay_handles: Option<fn() -> Vec<isize>>,
     /// Told the process name and window title of a delivered destination, for a tip.
-    pub delivery_tip: Option<fn(Option<&str>, Option<&str>)>,
+    pub delivery_tip: Option<DeliveryTip>,
 }
+
+/// Told a delivered destination: its process name and its window title.
+pub type DeliveryTip = fn(Option<&str>, Option<&str>);
 
 /// Cross-device sync of history, on the platforms that have it.
 #[derive(Clone, Copy)]
