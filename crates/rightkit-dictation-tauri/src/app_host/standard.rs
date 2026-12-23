@@ -56,6 +56,9 @@ pub struct HostPill {
     pub delivery_tip: Option<DeliveryTip>,
 }
 
+/// Told a delivered destination: its process name and its window title.
+pub type DeliveryTip = fn(Option<&str>, Option<&str>);
+
 /// Cross-device sync of history, on the platforms that have it.
 #[derive(Clone, Copy)]
 pub struct HostSync {

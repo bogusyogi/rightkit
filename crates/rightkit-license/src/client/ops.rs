@@ -1052,18 +1052,7 @@ impl Core {
         let pending_release = if queued {
             match &record {
                 Some(record) => {
-                    let lease_id = record
-                        .lease
-                        .as_ref()
-                        .map(|lease| lease.lease_id.as_str())
-                        .filter(|id| !id.trim().is_empty())
-                        .or_else(|| {
-                            record
-                                .binding_lease_id
-                                .as_deref()
-                                .filter(|id| !id.trim().is_empty())
-                        });
-                    if let Some(lease_id) = lease_id {
+                    if let Some(lease_id) = held_lease_id(record) {
                         Some(PendingLicenseRelease::Lease {
                             lease_id: lease_id.to_owned(),
                             device_id_hash: self
@@ -1102,8 +1091,8 @@ impl Core {
         }
         // What the server call below needs, taken before the record goes.
         let release = match &record {
-            Some(record) => match &record.lease {
-                Some(lease) => Release::Lease(lease.lease_id.clone()),
+            Some(record) => match held_lease_id(record) {
+                Some(lease_id) => Release::Lease(lease_id.to_owned()),
                 None => record
                     .activation_token()
                     .map(|token| Release::Activation(Zeroizing::new(token.to_owned())))
@@ -1649,6 +1638,16 @@ fn selected_lease_id(record: &StoredRecord) -> Option<&str> {
         .as_ref()
         .map(|lease| lease.lease_id.as_str())
         .or(record.binding_lease_id.as_deref())
+}
+
+/// The lease whose seat a removal frees: the stored one, or the id an imported record kept without its
+/// lease. Every removal uses this, so the direct release and the queued one name the same seat.
+fn held_lease_id(record: &StoredRecord) -> Option<&str> {
+    let stored = record.lease.as_ref().map(|lease| lease.lease_id.as_str());
+    [stored, record.binding_lease_id.as_deref()]
+        .into_iter()
+        .flatten()
+        .find(|id| !id.trim().is_empty())
 }
 
 /// The record after the server said the licence is no longer active: no token of any kind.

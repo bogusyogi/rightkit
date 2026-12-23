@@ -2,6 +2,8 @@
 
 ## 0.4.11
 
+- `right-ctl qa`: the session's `app.log` holds the dev app's standard output too, not only its errors, and a restart adds to it. `open` and `close` answer its path as `log`.
+- `right-ctl qa close` fails while a process the dev app started is still running, and names it. The restore is done and verified before that check.
 - Added to the `right-ctl` CLI: `qa restart --app <name>` quits the dev app and starts it again on the session's data. It needs `rightkit-qa-host` 0.1.1 in the dev app; an app that does not accept is not stopped. The library is unchanged.
 - Compatible number kept on purpose: `ToolboxProvider` (feature `mcp-provider`, off by default) implements the trait of `rightkit-mcp` 0.11 instead of 0.10. No app and no other RightKit crate uses it; 0.5.0 would move every app that pins the crate.
 - Additive, from Prana. `ToolSpec::object`: a tool whose input is a closed JSON object, with a reversible consequence.
