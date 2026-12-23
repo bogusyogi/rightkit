@@ -6,7 +6,8 @@
   "packageManager": "pnpm@12.29.0",
   "type": "module",
   "bin": {
-    "rightkit-qa-journeys": "dist/journeys/cli.js"
+    "rightkit-qa-journeys": "dist/journeys/cli.js",
+    "rightkit-qa-mac-associations": "dist/mac-associations/cli.js"
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -61,6 +62,9 @@
     "publishCheck": {
       "binSmoke": {
         "rightkit-qa-journeys": [
+          "--help"
+        ],
+        "rightkit-qa-mac-associations": [
           "--help"
         ]
       }

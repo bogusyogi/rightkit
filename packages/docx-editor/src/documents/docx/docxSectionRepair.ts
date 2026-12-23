@@ -3,6 +3,8 @@
 // layout engine then paints no line boxes: the page frame appears and the text does not. This
 // only rewrites section geometry that cannot hold text; well-formed documents are returned as-is.
 
+import JSZip from "jszip";
+
 const DEFAULT_PAGE_W = 12240;
 const DEFAULT_PAGE_H = 15840;
 const DEFAULT_MARGIN = 1440;
@@ -65,7 +67,6 @@ export function repairSectionGeometryXml(xml: string): { xml: string; changed: b
  */
 export async function repairDocxSectionGeometry(buffer: ArrayBuffer): Promise<ArrayBuffer> {
   try {
-    const { default: JSZip } = await import("jszip");
     const zip = await JSZip.loadAsync(buffer);
     const part = zip.file("word/document.xml");
     if (!part) return buffer;

@@ -384,6 +384,64 @@ pub struct EmbeddedPdfFontSubset {
     pub glyph_count: u16,
 }
 
+/// Family names of the installed system fonts in `entries` (bundled fonts are left out):
+/// trimmed, blank names dropped, deduplicated ignoring case (the first spelling wins) and sorted
+/// by lowercase name.
+pub fn system_font_families(entries: &[PdfFontCatalogEntry]) -> Vec<String> {
+    let mut families = std::collections::BTreeMap::<String, String>::new();
+    for entry in entries {
+        if !matches!(entry.source, PdfFontSource::System) {
+            continue;
+        }
+        let family = entry.family.trim();
+        if family.is_empty() {
+            continue;
+        }
+        families
+            .entry(family.to_lowercase())
+            .or_insert_with(|| family.to_string());
+    }
+    families.into_values().collect()
+}
+
+/// Loads [`FontCatalog::shared`] on a background thread, so the first real font listing does not
+/// pay for the font directory walk.
+pub fn warm_shared_catalog() {
+    std::thread::spawn(|| {
+        let _ = FontCatalog::shared();
+    });
+}
+
+#[cfg(test)]
+mod system_family_tests {
+    use super::*;
+
+    fn entry(family: &str, source: PdfFontSource) -> PdfFontCatalogEntry {
+        PdfFontCatalogEntry {
+            id: family.to_string(),
+            family: family.to_string(),
+            postscript_name: None,
+            styles: Vec::new(),
+            embeddable: true,
+            subsettable: true,
+            source,
+        }
+    }
+
+    #[test]
+    fn families_are_deduplicated_sorted_and_system_only() {
+        let entries = [
+            entry("zeta", PdfFontSource::System),
+            entry("  Alpha  ", PdfFontSource::System),
+            entry("ALPHA", PdfFontSource::System),
+            entry("Beta", PdfFontSource::System),
+            entry("   ", PdfFontSource::System),
+            entry("Bundled Only", PdfFontSource::Bundled),
+        ];
+        assert_eq!(system_font_families(&entries), ["Alpha", "Beta", "zeta"]);
+    }
+}
+
 /// Subsets `bytes` (a resolved catalog font's program, `face_index` `0` for a single-face file) to
 /// exactly the glyphs `text` needs, per §7.4's `subset_for_pdf`. Rejects up front (before touching
 /// the subsetter) when the font's OS/2 `fsType` forbids outline embedding or subsetting — §7.3

@@ -106,7 +106,7 @@ API summary: `src/devtools.rs` (`OWNER_DECISION`). Its text is a general policy 
 
 - `DevToolsPolicy::Denied` (the default) and `DevToolsPolicy::ContentOnly` (exactly two values). `Shell::builder(id).devtools_policy(..)`.
 - `ContentWebview::new(label, window_label).capability(json)...app_acl_manifest(true)` and `Shell::builder(id).content_webview(..)` register a webview that renders opened content. Registration is refused (typed `DevToolsError`, startup fails, loud stderr line) when: the policy is `Denied`; the `content-devtools` feature is not compiled; the label is the main webview (never allowed); a supplied capability document applies to the content webview by webview label or by the label of its parent window and grants permissions; a capability document cannot be parsed; the app did not attest an application ACL manifest.
-- `devtools::guard_process_start()` runs when the plugin is built and may be called first in `main`. `devtools::open_content_devtools(app, label)` is the only path to an open inspector and refuses anything but a registered content webview.
+- `devtools::guard_process_start()` runs when the plugin is built and may be called first in `main`. `devtools::open_content_devtools(app, label)` is the only path to an open inspector and refuses anything but a registered content webview. `devtools::ContentInspector` (feature `viewer`) shows one registered preview document at a time in such a window and opens its inspector.
 - The old `Devtools` enum and `Hardening::devtools` are removed: there is no "on" and no "debug builds" any more.
 - The policy is not a `Module`: opting out of `Module::JsHardening` does not opt out of it.
 
@@ -312,6 +312,11 @@ service still takes the report behind the central caller policy; it wins over a 
 subresources beneath a site root. The app grants it for a document it already holds with
 `rk_shell_site_grant` (which returns `{token, root, baseUrl}`) and ends it with
 `rk_shell_site_revoke`. Denied names and the MIME allowlist are part of `SitePolicy`.
+
+For an app's own commands: `site::authorize_relative_document` checks a document's grant and picks the
+directory a relative reference must stay inside, `resolve_relative_in_root` folds `..` below that
+directory, `resolve_link_in_root` also follows a folder to its index, `is_safe_document_link` refuses
+protected names, and `validate_site_root_for_document` checks a folder the person picked.
 
 ### Typed clipboard, recovery, idle and single instance
 

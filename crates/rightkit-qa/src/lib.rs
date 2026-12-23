@@ -92,6 +92,7 @@ pub mod inplace;
 pub mod installed;
 /// Run a journey in the logged-on user's interactive session from a session-0 (SSH) process.
 pub mod interactive;
+pub mod journey;
 /// End-to-end journeys: `journeys.toml`, adapter protocol v1 and the `rightkit.journeys.receipt/1` validator.
 pub mod journeys;
 /// A journey session against the owner's real installed app: snapshot arming, run lock, state seeding, launch, relaunch and JS driving.

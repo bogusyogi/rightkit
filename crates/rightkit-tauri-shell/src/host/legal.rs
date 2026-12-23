@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rightkit_app_settings::{Document, Error as StoreError};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tauri::{Manager, Webview, Wry};
 
 use super::policy::ServiceId;
@@ -398,6 +398,31 @@ impl LegalRecord {
         !self.version.trim().is_empty()
             && !self.documents_hash.trim().is_empty()
             && parse_canonical_utc(&self.accepted_at).is_some()
+    }
+}
+
+/// The names under which an older build kept its receipt as four flat fields of a settings object,
+/// for [`LegalReceiptService::with_legacy_import`].
+#[derive(Debug, Clone, Copy)]
+pub struct LegacyReceiptKeys {
+    pub version: &'static str,
+    pub documents_hash: &'static str,
+    pub accepted_at: &'static str,
+    pub eligibility_basis: &'static str,
+}
+
+impl LegacyReceiptKeys {
+    /// The older receipt in `settings`. `None` unless all four fields are present and shaped like a
+    /// record (the service then checks version, hash and time against the manifest). `settings` is
+    /// only read.
+    pub fn record_in(&self, settings: &Map<String, Value>) -> Option<LegalRecord> {
+        serde_json::from_value(json!({
+            "version": settings.get(self.version)?.as_str()?,
+            "documentsHash": settings.get(self.documents_hash)?.as_str()?,
+            "acceptedAt": settings.get(self.accepted_at)?.as_str()?,
+            "eligibilityBasis": settings.get(self.eligibility_basis)?,
+        }))
+        .ok()
     }
 }
 
@@ -771,4 +796,93 @@ pub async fn rightkit_legal_receipt_create(
 pub async fn rightkit_legal_receipt_reset(webview: Webview<Wry>) -> Result<(), HostError> {
     let service = legal_service(&webview, "reset")?;
     blocking(move || service.reset()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEYS: LegacyReceiptKeys = LegacyReceiptKeys {
+        version: "oldVersion",
+        documents_hash: "oldHash",
+        accepted_at: "oldAt",
+        eligibility_basis: "oldBasis",
+    };
+
+    fn settings() -> Map<String, Value> {
+        json!({
+            "oldVersion": "3",
+            "oldHash": "abc",
+            "oldAt": "2025-02-03T04:05:06.007Z",
+            "oldBasis": "individual",
+            "theme": "dark",
+        })
+        .as_object()
+        .expect("object")
+        .clone()
+    }
+
+    fn launch(path: &std::path::Path, old: Map<String, Value>) -> LegalReceiptService {
+        let manifest = LegalManifest::new("3", "abc", Vec::new()).expect("manifest");
+        let document = Document::open_path(path, "example").expect("open");
+        LegalReceiptService::new(manifest, DocumentReceiptStore::new(document))
+            .with_legacy_import(move || KEYS.record_in(&old))
+    }
+
+    #[test]
+    fn all_four_fields_make_a_record() {
+        let record = KEYS.record_in(&settings()).expect("record");
+        assert_eq!(record.version, "3");
+        assert_eq!(record.documents_hash, "abc");
+        assert_eq!(record.accepted_at, "2025-02-03T04:05:06.007Z");
+        assert_eq!(record.eligibility_basis, EligibilityBasis::Individual);
+    }
+
+    #[test]
+    fn a_missing_or_misshapen_field_makes_none() {
+        for key in ["oldVersion", "oldHash", "oldAt", "oldBasis"] {
+            let mut missing = settings();
+            missing.remove(key);
+            assert!(KEYS.record_in(&missing).is_none(), "{key} missing");
+            let mut wrong = settings();
+            wrong.insert(key.into(), json!(7));
+            assert!(KEYS.record_in(&wrong).is_none(), "{key} not text");
+        }
+        let mut unknown = settings();
+        unknown.insert("oldBasis".into(), json!("other"));
+        assert!(KEYS.record_in(&unknown).is_none());
+    }
+
+    #[test]
+    fn an_older_acceptance_survives_the_import_and_a_relaunch() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("receipt.json");
+        let first = launch(&path, settings())
+            .read()
+            .expect("read")
+            .expect("imported");
+        assert_eq!(first.accepted_at, "2025-02-03T04:05:06.007Z");
+        // The stored receipt is what answers now, whatever the older fields say.
+        let mut changed = settings();
+        changed.insert("oldAt".into(), json!("2026-02-03T04:05:06.007Z"));
+        assert_eq!(launch(&path, changed).read().expect("read"), Some(first));
+    }
+
+    #[test]
+    fn a_reset_receipt_is_not_imported_again() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("receipt.json");
+        let service = launch(&path, settings());
+        assert!(service.read().expect("read").is_some());
+        service.reset().expect("reset");
+        assert_eq!(launch(&path, settings()).read().expect("read"), None);
+    }
+
+    #[test]
+    fn older_fields_that_could_not_be_read_are_tried_on_the_next_launch() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("receipt.json");
+        assert_eq!(launch(&path, Map::new()).read().expect("read"), None);
+        assert!(launch(&path, settings()).read().expect("read").is_some());
+    }
 }

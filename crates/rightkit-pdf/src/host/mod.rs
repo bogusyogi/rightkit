@@ -54,6 +54,8 @@ pub mod forms_fill;
 pub mod pages;
 #[cfg(feature = "redact")]
 pub mod redact_apply;
+#[cfg(feature = "edit")]
+pub mod save_flow;
 pub mod searchable_layer;
 
 use std::collections::{HashMap, VecDeque};

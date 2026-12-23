@@ -18,10 +18,12 @@
 //! Results arrive in batches through the `emit` callback, which returns `false` to stop. `cancel`
 //! stops the search from another thread. Budgets are constants in this file.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -126,6 +128,68 @@ pub struct FolderSearchBatch {
     pub hits: Vec<FolderFileHit>,
     pub stats: FolderSearchStats,
     pub end: Option<FolderSearchEnd>,
+}
+
+/// One batch tagged with the search it belongs to, the payload a host emits to the window that
+/// started the search.
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSearchBatchEvent {
+    pub search_id: u32,
+    pub batch: FolderSearchBatch,
+}
+
+struct Running {
+    search_id: u32,
+    cancel: Arc<AtomicBool>,
+}
+
+/// The running search of each window, keyed by window label: one search at a time per window.
+#[derive(Default)]
+pub struct FolderSearches(Mutex<HashMap<String, Running>>);
+
+impl FolderSearches {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Running>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Record a new search for the window, cancel the window's previous one and return the flag
+    /// to hand to [`run_folder_search`].
+    pub fn begin(&self, label: &str, search_id: u32) -> Arc<AtomicBool> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let running = Running {
+            search_id,
+            cancel: Arc::clone(&cancel),
+        };
+        if let Some(previous) = self.lock().insert(label.to_string(), running) {
+            previous.cancel.store(true, Ordering::Relaxed);
+        }
+        cancel
+    }
+
+    /// Stop the window's search if it is `search_id`.
+    pub fn cancel(&self, label: &str, search_id: u32) {
+        if let Some(running) = self.lock().get(label) {
+            if running.search_id == search_id {
+                running.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Forget the search when it ends, unless the window has already started a newer one.
+    pub fn finish(&self, label: &str, search_id: u32) {
+        let mut map = self.lock();
+        if map.get(label).is_some_and(|r| r.search_id == search_id) {
+            map.remove(label);
+        }
+    }
+
+    /// The id of the window's search that is still registered, if any.
+    pub fn running(&self, label: &str) -> Option<u32> {
+        self.lock().get(label).map(|r| r.search_id)
+    }
 }
 
 /// Search one folder. Blocking: the host runs it on its blocking pool.
@@ -507,4 +571,52 @@ fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     Ok(Some(bytes))
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_search_cancels_only_the_same_windows_previous_one() {
+        let searches = FolderSearches::default();
+        let first = searches.begin("main", 1);
+        let other = searches.begin("second", 1);
+        let next = searches.begin("main", 2);
+        assert!(first.load(Ordering::Relaxed));
+        assert!(!next.load(Ordering::Relaxed));
+        assert!(!other.load(Ordering::Relaxed));
+        assert_eq!(searches.running("main"), Some(2));
+    }
+
+    #[test]
+    fn cancel_and_finish_ignore_a_stale_id() {
+        let searches = FolderSearches::default();
+        searches.begin("main", 1);
+        let current = searches.begin("main", 2);
+        searches.cancel("main", 1);
+        searches.finish("main", 1);
+        assert!(!current.load(Ordering::Relaxed));
+        assert_eq!(searches.running("main"), Some(2));
+        searches.cancel("main", 2);
+        assert!(current.load(Ordering::Relaxed));
+        searches.finish("main", 2);
+        assert_eq!(searches.running("main"), None);
+        searches.cancel("main", 2);
+    }
+
+    #[test]
+    fn a_batch_event_serializes_in_camel_case() {
+        let value = serde_json::to_value(FolderSearchBatchEvent {
+            search_id: 7,
+            batch: FolderSearchBatch {
+                hits: Vec::new(),
+                stats: FolderSearchStats::default(),
+                end: None,
+            },
+        })
+        .unwrap();
+        assert_eq!(value["searchId"], 7);
+        assert!(value.get("batch").is_some());
+    }
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.11
+
+- `file_open`: the command-line client that asks a running app to open a file, and the check of the service path it talks to.
+
 ## 0.4.10
 
 - `model_commands`: `ModelCommands` and `CommandHostSlot`, the model-facing command list and the slot that hosts its service. Moved from HeardRight. (bogusyogi/heardright#349)
