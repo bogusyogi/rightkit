@@ -946,7 +946,7 @@
     "rightkit-memory-core": "0.2.2",
     "rightkit-memory-store": "0.3.0",
     "rightkit-mesh": "0.3.0",
-    "rightkit-models": "0.7.9",
+    "rightkit-models": "0.7.10",
     "rightkit-motion": "0.4.2",
     "rightkit-notch-ui": "0.2.7",
     "rightkit-notifications": "0.1.4",
@@ -2381,7 +2381,8 @@
       "0.7.5",
       "0.7.6",
       "0.7.7",
-      "0.7.8"
+      "0.7.8",
+      "0.7.9"
     ],
     "rightkit-motion": [
       "0.1.0",

@@ -2764,7 +2764,7 @@
       "pkId": "PK12",
       "id": "ci/consumers/rightkit-models/src/main.rs",
       "files": {
-        "Cargo.toml": "2334db5b4c06f8f7b437e3d3ff3399c6a5c99e085e34379696c38aad6d82e574",
+        "Cargo.toml": "9c1d6a9e127d7c46a93cf0eb02ebb8fd8b343f5df898828046b33bd3fdf9d056",
         "README.md": "724628f98df342af4288b5eeae1edd8faab410c12c5aebbee63aa27868698c10",
         "src/main.rs": "898a0003b7cb92ef926a691d954b7b531166587723c9cca4f47574cdb881d8c5"
       }

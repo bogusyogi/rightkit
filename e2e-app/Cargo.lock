@@ -6589,8 +6589,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.9"
+version = "0.7.10"
 dependencies = [
+ "block2",
  "dirs",
  "flate2",
  "getrandom 0.4.3",
@@ -6601,6 +6602,7 @@ dependencies = [
  "serde_json",
  "tar",
  "ureq",
+ "windows 0.62.2",
  "zip",
 ]
 
