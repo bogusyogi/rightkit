@@ -31,6 +31,8 @@ Everything is exported from `@rightkit/vault-extension-core`.
 | `page` | `visibleToPerson`, `originOf`, `submitTargetOf`, `capturedPassword`, `PAGE_MESSAGES`, and `startPageAgent`: the content script's side (describe, write, login fill, submit capture, lock notice). No runtime import, so it can be built into a classic script |
 | `wire` | The native host's request bodies and non-secret replies, and `fillLogin`, `fillCard`, `fillAddress` through the fill transaction |
 | `background` | `startBackground(api, options)`: the host port, the lockdown state on the toolbar and pages, popup and page messages, capture and save |
+| `popup` | `startPopup(api, options)`: the popup's views as data, one request per click, and `POPUP_MESSAGES` |
+| `./build` | Node only: `buildExtension`, `checkExtensionDist` and `extensionPolicy` for an app's compiled extension |
 
 ## Rules that hold everywhere
 

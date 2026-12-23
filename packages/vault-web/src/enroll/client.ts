@@ -20,6 +20,8 @@ export interface EnrollClientOptions {
   readonly createWorker: () => Worker;
   /** The wording for the two failures this side reports itself. */
   readonly copy: Pick<EnrollCopy, "codes" | "workerUnavailable">;
+  /** Whose `pagehide` ends every session. Defaults to the window, when there is one. */
+  readonly page?: { addEventListener(type: "pagehide", listener: () => void): void };
 }
 
 interface Waiting {
@@ -35,7 +37,11 @@ export class EnrollClient {
   private seq = 0;
   private readonly waiting = new Map<number, Waiting>();
 
-  constructor(private readonly options: EnrollClientOptions) {}
+  constructor(private readonly options: EnrollClientOptions) {
+    // A hidden or unloaded page ends every pairing, recovery and passkey session. They are short and restartable.
+    const page = options.page ?? (typeof window !== "undefined" ? window : undefined);
+    page?.addEventListener("pagehide", () => this.stop());
+  }
 
   private start(): Promise<Worker> {
     this.ready ??= new Promise<Worker>((resolve, reject) => {

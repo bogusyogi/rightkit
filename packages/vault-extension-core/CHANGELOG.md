@@ -2,6 +2,9 @@
 
 ## 0.3.0
 
+- New `startPopup` with `POPUP_MESSAGES`: the popup's state, actions and refusals as data.
+- New `pageNotice` (the lock notice mount, in `page.js`) and the `PageRules` type.
+- New `./build` export (Node only): `buildExtension`, `checkExtensionDist` and `extensionPolicy`, from the RightPass extension's build script and checks.
 - New `startBackground` (the background controller over the browser's ports), `wire` (host requests and the three fills) and `startPageAgent` in the page module.
 - A restarted worker announces its first lock state, so the toolbar and pages never keep the state of an earlier worker.
 - Page message names no longer carry a product prefix.

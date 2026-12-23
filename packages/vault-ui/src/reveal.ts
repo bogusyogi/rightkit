@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 /** How long a revealed secret stays on screen. */
 export const REVEAL_MS = 20_000;
@@ -54,4 +54,68 @@ export function useTimedSecret(ms: number = REVEAL_MS) {
   }, [hide, stop]);
 
   return { value, secondsLeft, show, hide } as const;
+}
+
+export interface SecretFieldSources {
+  /** Reads the value, once for each reveal and each copy. */
+  load: () => Promise<string>;
+  /** `copySecret` of `createSecretClipboard`, which reads through `load` so a lock during the read stops the copy. */
+  copySecret: (load: () => Promise<string>) => Promise<void>;
+  /** The app's wording for a refused read. */
+  describe: (error: unknown) => string;
+  /** The app's wording for a browser that refused the copy. */
+  copyFailed: string;
+}
+
+export interface SecretFieldState {
+  copied: boolean;
+  error: string;
+}
+
+/** The reveal and copy sequence of one secret field. The value itself is only ever held by `show`. */
+export function createSecretField(sources: SecretFieldSources) {
+  let state: SecretFieldState = { copied: false, error: "" };
+  const listeners = new Set<() => void>();
+  const set = (patch: Partial<SecretFieldState>) => {
+    state = { ...state, ...patch };
+    for (const listener of listeners) listener();
+  };
+  return {
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    reveal: async (show: (load: () => Promise<string>) => Promise<void>): Promise<void> => {
+      set({ error: "" });
+      try {
+        await show(sources.load);
+      } catch (e) {
+        set({ error: sources.describe(e) });
+      }
+    },
+    copy: async (): Promise<void> => {
+      set({ error: "", copied: false });
+      try {
+        await sources.copySecret(sources.load);
+        set({ copied: true });
+      } catch (e) {
+        set({ error: e instanceof DOMException ? sources.copyFailed : sources.describe(e) });
+      }
+    },
+  };
+}
+
+/**
+ * `createSecretField` for a React view, with the value on a timer. A new `key` (another item or field) starts masked.
+ * `sources` is read when `key` changes.
+ */
+export function useSecretField(key: string, sources: SecretFieldSources) {
+  const { value, secondsLeft, show, hide } = useTimedSecret();
+  const [held, setHeld] = useState(() => ({ key, field: createSecretField(sources) }));
+  if (held.key !== key) setHeld({ key, field: createSecretField(sources) });
+  useEffect(() => hide, [key, hide]);
+  const { field } = held;
+  const state = useSyncExternalStore(field.subscribe, field.getState);
+  return { ...state, value, secondsLeft, hide, reveal: () => void field.reveal(show), copy: () => void field.copy() };
 }
