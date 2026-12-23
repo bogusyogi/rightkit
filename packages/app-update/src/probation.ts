@@ -17,10 +17,10 @@ export function previousInstallPath(installPath: string): string {
   return `${trimmed}${PREVIOUS_SUFFIX}`;
 }
 
-/** A version is 1 to 256 characters with no control characters, as the native owner requires. */
-function versionText(what: string, value: string): void {
-  if (typeof value !== 'string' || value === '' || value.length > 256 || /\p{Cc}/u.test(value)) {
-    throw new Error(`boot probation: ${what} is 1 to 256 characters with no control characters`);
+/** The native owner's rule for a version and an install path: 1 to 256 bytes of UTF-8, no control characters. */
+function recordText(what: string, value: string): void {
+  if (typeof value !== 'string' || value === '' || new TextEncoder().encode(value).length > 256 || /\p{Cc}/u.test(value)) {
+    throw new Error(`boot probation: ${what} is 1 to 256 bytes with no control characters`);
   }
 }
 
@@ -120,10 +120,13 @@ export function createBootProbation(config: BootProbationConfig): BootProbation 
   });
   return {
     async begin(fromVersion, toVersion, options) {
-      versionText('from version', fromVersion);
-      versionText('to version', toVersion);
+      recordText('from version', fromVersion);
+      recordText('to version', toVersion);
       // Same fixed-path validation the old rollback path enforced; the path is sentinel context only.
-      if (options?.installPath !== undefined) previousInstallPath(options.installPath);
+      if (options?.installPath !== undefined) {
+        recordText('install path', options.installPath);
+        previousInstallPath(options.installPath);
+      }
       await config.storage.write(sentinel({
         fromVersion,
         toVersion,
