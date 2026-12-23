@@ -4,7 +4,8 @@ import { derivePublicationObligations, publicationObligationsVerdict } from "./p
 import { TEST_COMMAND } from "./test-results.mjs";
 
 const sha = "a".repeat(40);
-const manifest = (name) => ({ dir: `crates/${name}`, text: `[package]\nname = "${name}"\nversion = "1.0.0"\n` });
+// A crate of its own workspace keeps its own command rows; a crate of the root workspace owes one shared `gate build` row (9c88550e9).
+const manifest = (name) => ({ dir: `crates/${name}`, text: `[package]\nname = "${name}"\nversion = "1.0.0"\n\n[workspace]\n` });
 const crateInput = () => ({ registry: "crates", units: ["leaf"], host: "windows", config: { rust: { leaf: { featureSets: [[], ["--features", "x"]], alsoSerial: true }, consumer: { checkFeatureSets: [["--features", "use-leaf"]] } } }, memberManifests: [manifest("leaf"), manifest("consumer")], crateLocks: { "crates/leaf": '[[package]]\nname = "leaf"\nversion = "1.0.0"\n', "crates/consumer": '[[package]]\nname = "leaf"\nversion = "1.0.0"\n\n[[package]]\nname = "consumer"\nversion = "1.0.0"\ndependencies = [\n "leaf",\n]\n' } });
 
 function proof(plan) {
@@ -17,13 +18,12 @@ function proof(plan) {
   return { summary: { host: plan.host, sha, selection: null, steps: plan.steps, rows, results }, unitEvidence: { schema: 2, host: plan.host, registry: plan.registry, sha, ok: true, units } };
 }
 
-test("source-derived feature, serial, lint & docs rows qualify without reverse dependents", () => {
+test("source-derived build, lint & test rows qualify without reverse dependents", () => {
   const plan = derivePublicationObligations(crateInput());
-  assert.equal(plan.commands.filter((row) => row.command.startsWith("cargo test ")).length, 4);
-  assert.equal(plan.commands.filter((row) => row.command.startsWith("cargo clippy ")).length, 2);
+  // One build, lint and test per crate: the per-feature, serial and docs rows went with 9c88550e9.
+  assert.deepEqual(plan.commands.filter((row) => row.unit === "rust:leaf").map((row) => row.command.split(" ").slice(0, 2).join(" ")), ["cargo build", "cargo clippy", "cargo test"]);
   assert.deepEqual(plan.selection.rust.check, []);
   assert.ok(!plan.commands.some((row) => row.unit === "rust:consumer"));
-  assert.ok(plan.commands.some((row) => row.command.startsWith("cargo doc -p leaf ")));
   assert.equal(publicationObligationsVerdict(plan, proof(plan), sha).ok, true);
 });
 
@@ -31,7 +31,7 @@ for (const damage of ["missing", "duplicate", "substituted", "failed", "timed-ou
   test(`selected crate ${damage} proof refuses`, () => {
     const plan = derivePublicationObligations(crateInput());
     const data = proof(plan);
-    const index = data.summary.results.findIndex((row) => row.command.startsWith("cargo clippy -p leaf "));
+    const index = data.summary.results.findIndex((row) => row.unit === "rust:leaf" && row.command.startsWith("cargo clippy "));
     if (damage === "missing") data.summary.results.splice(index, 1);
     if (damage === "duplicate") data.summary.results.push({ ...data.summary.results[index] });
     if (damage === "substituted") data.summary.results[index].command += " --features other";
@@ -52,12 +52,12 @@ test("npm build closure is independently required", () => {
   assert.equal(publicationObligationsVerdict(plan, data, sha).ok, false);
 });
 
-test("positive tests cannot hide missing feature rows or zero-test feature runs", () => {
+test("a missing test row or a test run of zero tests refuses", () => {
   const plan = derivePublicationObligations(crateInput());
-  for (const damage of ["missing-feature", "zero-count"]) {
+  for (const damage of ["missing-test", "zero-count"]) {
     const data = proof(plan);
-    const index = data.summary.results.findIndex((row) => row.command.startsWith("cargo test") && row.command.includes("--features"));
-    if (damage === "missing-feature") data.summary.results.splice(index, 1);
+    const index = data.summary.results.findIndex((row) => row.command.startsWith("cargo test"));
+    if (damage === "missing-test") data.summary.results.splice(index, 1);
     else data.summary.results[index].executed = 0;
     assert.equal(publicationObligationsVerdict(plan, data, sha).ok, false);
   }
@@ -102,7 +102,7 @@ test("producer expected commands & green flags cannot replace command data", () 
   const plan = derivePublicationObligations(crateInput());
   const data = proof(plan);
   data.unitEvidence.dependentClosure = { ok: true, expected: [], results: [] };
-  data.summary.results = data.summary.results.filter((row) => !row.command.startsWith("cargo doc -p leaf "));
+  data.summary.results = data.summary.results.filter((row) => !(row.unit === "rust:leaf" && row.command.startsWith("cargo clippy ")));
   assert.equal(publicationObligationsVerdict(plan, data, sha).ok, false);
 });
 

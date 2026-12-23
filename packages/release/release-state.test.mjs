@@ -17,6 +17,7 @@ import {
   verifySealedRelease,
 } from "./release-state.mjs";
 import { registryEvidenceFixture } from "./test-support/admission.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 const expectedPnpmVersion = JSON.parse(readFileSync(new URL("./rightkit-versions.json", import.meta.url), "utf8")).packageManager.replace(/^pnpm@/, "");
 
@@ -77,7 +78,7 @@ async function waitForEvent(event, message) {
   }
 }
 
-test("portable command capture resolves Windows command shims", { skip: process.platform !== "win32" }, () => {
+test("portable command capture resolves Windows command shims", { skip: process.platform !== "win32" || needsRealHost("runs the installed pnpm, which may download the pinned version") }, () => {
   assert.equal(commandOutputPortable("pnpm", ["--version"]), expectedPnpmVersion);
 });
 

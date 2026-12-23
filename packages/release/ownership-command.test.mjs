@@ -70,7 +70,7 @@ test("ownership CLI --advisory-when-pending is accepted and ignored: only real f
   assert.equal(await run({ ok: false }), 1);
 });
 
-test("published ownership command runs without development sibling packages & refuses pending trust with a warning", NATIVE_GIT, () => {
+test("published ownership command runs without development sibling packages & refuses pending trust with a warning", { skip: needsRealHost("the command reads this host's protected ownership trust") }, () => {
   const temp = mkdtempSync(path.join(os.tmpdir(), "right-release-ownership-pack-"));
   try {
     const packageRoot = path.join(temp, "package");

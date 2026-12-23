@@ -10,6 +10,7 @@ import { sha256 } from "./ownership-approval.mjs";
 import { ownershipVerdict } from "./ownership-verdict.mjs";
 import { ownershipScanInputsForTest, scanOwnershipForTest } from "./ownership-scan-worker.mjs";
 import { runScanWorker } from "./ownership-admission.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 const identity = "https://github.com/test/repo";
 const trust = { schema: 1, revokedKeyIds: [], verifiedTrackingEvidence: [], minimumScannerVersion: "2.0.0", minimumCatalogVersion: "1", repositories: [{ repositoryIdentity: identity, roots: ["."], visibility: "private" }] };
@@ -133,7 +134,7 @@ test("worker refuses mutated inputs across evidence scan", () => {
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
 
-test("real broker worker transport returns structured fail-closed verdict or diagnostic", async () => {
+test("real broker worker transport returns structured fail-closed verdict or diagnostic", { skip: needsRealHost("the worker reads this host's protected ownership trust") }, async () => {
   const f = fixture();
   try {
     const checked = await runScanWorker({ scannerRoot: path.dirname(fileURLToPath(import.meta.url)), scanRoot: f.root, timeoutMs: 10_000 });

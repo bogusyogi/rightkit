@@ -491,7 +491,7 @@ test("runCanary: a lost Dell leg is incomplete (code 11), never green; the Mac l
 });
 test("runCanary: an unresolvable blocking app commit or a registry outage is incomplete before any leg runs", async (t) => {
   const a = canaryDeps(t, { cells: matrixCells() });
-  a.deps.resolveAppShas = async (apps) => Object.fromEntries(apps.map((x) => [x.repoDir, x.repoDir === "pulse" ? { error: "ls-remote failed" } : { origin: "o", sha: "a".repeat(40) }]));
+  a.deps.resolveAppShas = async (apps) => Object.fromEntries(apps.map((x) => [x.repoDir, x.id === "pulse" ? { error: "ls-remote failed" } : { origin: "o", sha: "a".repeat(40) }]));
   const ra = await runCanary({ root: REPO, out: a.out, deps: a.deps });
   assert.equal(ra.code, EXIT.incomplete);
   assert.deepEqual(a.legCalls, []);

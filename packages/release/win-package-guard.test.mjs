@@ -6,12 +6,13 @@ import path from "node:path";
 import test from "node:test";
 import { WinPackageConfigError, defaultWinPackageDeps, runWinPackageRecipe } from "./win-package-recipe.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 const RAW = "target/x86_64-pc-windows-msvc/release/demo.exe";
 const INSTALLER = "target/x86_64-pc-windows-msvc/release/bundle/nsis/Demo_1.0.0_x64-setup.exe";
 const target = () => ({ signingContract: "windows-raw-exe-authenticode-before-nsis-v1", sign: { prePackageFiles: [RAW], files: [INSTALLER] }, updater: { artifacts: [] }, winPackage: { installer: "nsis", productName: "Demo", updater: true, sidecars: [] } });
 
-test("[GB-28] the helper with real effects refuses before any compile when no live door run launched it; the fakes a test injects and a dry run start nothing real", () => {
+test("[GB-28] the helper with real effects refuses before any compile when no live door run launched it; the fakes a test injects and a dry run start nothing real", { skip: process.platform === "win32" && needsRealHost("tries the installed pnpm in an empty folder") }, () => {
   const appRoot = tempRoot("rk-gb28-");
   const started = [];
   assert.throws(() => runWinPackageRecipe({ appRoot, config: {}, target: target(), deps: { env: { PATH: "x" } } }), (e) => e instanceof WinPackageConfigError && /win-package-recipe runs only in a git checkout with a commit, once the gate has stored that commit at stage compile/.test(e.message));

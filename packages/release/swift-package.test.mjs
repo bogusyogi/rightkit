@@ -195,11 +195,13 @@ test("app assembly lays out bundle and finds nested code deepest-first", { skip:
   rmSync(root, { recursive: true });
 });
 
-test("mac signing is inside-out via sign-macos (entitlements only on bundle) and notarization staples the app", () => {
+test("mac signing is inside-out via sign-macos (entitlements only on bundle) and notarization staples the app", (t) => {
+  const receiptDir = mkdtempSync(path.join(os.tmpdir(), "rk-swift-receipts-"));
+  t.after(() => rmSync(receiptDir, { recursive: true, force: true }));
   const calls = [];
   const run = (cmd, args) => { calls.push([path.win32.basename(cmd), ...args]); return { status: 0 }; };
   const app = "/tmp/Out/SwiftRight.app";
-  const r = signAndNotarizeMacApp({ app, nested: ["/tmp/Out/SwiftRight.app/Contents/Frameworks/libx.dylib"], entitlements: "/e.plist", receiptDir: "/tmp/rcpt", notarize: true, profile: "rk" },
+  const r = signAndNotarizeMacApp({ app, nested: ["/tmp/Out/SwiftRight.app/Contents/Frameworks/libx.dylib"], entitlements: "/e.plist", receiptDir, notarize: true, profile: "rk" },
     { platform: "darwin", run, log: () => {} });
   const scripts = calls.map((c) => (c[0] === "ditto" ? "ditto" : path.basename(c[1])));
   assert.deepEqual(scripts, ["sign-macos.mjs", "sign-macos.mjs", "ditto", "notarize-macos.mjs"]);
@@ -207,8 +209,8 @@ test("mac signing is inside-out via sign-macos (entitlements only on bundle) and
   assert.ok(calls[1].includes("--entitlements"));
   assert.ok(calls[3].includes("--app") && calls[3].includes("rk"));
   assert.equal(r.zip, `${app}.zip`);
-  assert.throws(() => signAndNotarizeMacApp({ app, nested: [], receiptDir: "/tmp/r" }, { platform: "linux", run }), { code: "MAC_APP_NATIVE_HOST_REQUIRED" });
-  const dry = signAndNotarizeMacApp({ app, nested: [], receiptDir: "/tmp/r", notarize: true, dryRun: true }, { platform: "linux", run: (cmd) => { if (/ditto/.test(cmd)) throw new Error("must not run ditto"); return { status: 0 }; }, log: () => {} });
+  assert.throws(() => signAndNotarizeMacApp({ app, nested: [], receiptDir }, { platform: "linux", run }), { code: "MAC_APP_NATIVE_HOST_REQUIRED" });
+  const dry = signAndNotarizeMacApp({ app, nested: [], receiptDir, notarize: true, dryRun: true }, { platform: "linux", run: (cmd) => { if (/ditto/.test(cmd)) throw new Error("must not run ditto"); return { status: 0 }; }, log: () => {} });
   assert.equal(dry.plan.length, 3);
 });
 

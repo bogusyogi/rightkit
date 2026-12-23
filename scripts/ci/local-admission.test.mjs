@@ -236,7 +236,7 @@ function receiptRow(host, name, crate) {
 function admissionFixture(t, name = "rightkit-a", mutate = () => {}) {
   const temp = fs.mkdtempSync(path.join(process.env.RIGHTKIT_TEST_SCRATCH ?? os.tmpdir(), "rk-adm-")); t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const root = path.join(temp, "source"); fs.mkdirSync(path.join(root, "crates", name), { recursive: true });
-  const toml = Buffer.from(`[package]\nname = "${name}"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1"\n`); fs.writeFileSync(path.join(root, "crates", name, "Cargo.toml"), toml);
+  const toml = Buffer.from(`[package]\nname = "${name}"\nversion = "0.1.0"\n\n[workspace]\n\n[dependencies]\nserde = "1"\n`); fs.writeFileSync(path.join(root, "crates", name, "Cargo.toml"), toml);
   const lib = Buffer.from("pub fn a() {}\n");
   const files = { ".cargo_vcs_info.json": JSON.stringify({ git: { sha1: SOURCE }, path_in_vcs: `crates/${name}` }), "Cargo.toml": generatedToml(name), "Cargo.toml.orig": toml, "src/lib.rs": lib };
   const crate = tarGz(`${name}-0.1.0`, files);

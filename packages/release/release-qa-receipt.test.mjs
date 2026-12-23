@@ -166,6 +166,8 @@ test("right-release qa writes the receipt through the runner path and fails clos
       return runQa({ stage: "installed", platform: "mac", releaseIdArg: "demo-1.0.0-abcd1234", configPath: path.join(root, "right-release.config.mjs"), deps: {
         verifySealedRelease: () => ({ sealedDir: root, manifest: { commit: sourceIdentity(root).commit, files: [{ name: "demo.dmg", sha256: SHA("a"), sizeBytes: 3 }] } }),
         skipPrimaryCheckout: true, quiet: true, credentialStore: store, policyBundleDigest: BUNDLE, runnerFile: path.join(root, "rightkit-qa"),
+        // No probe of this host's login session or keychain: the runner is a stand-in either way.
+        shouldUseAquaQaRunner: () => false, shouldUseWindowsDesktopQaRunner: () => false,
         // The sealed DMG is three bytes of nothing: what mounting it would have found is handed in.
         prepareInstalled: () => ({ kind: "dmg", artifact: "demo.dmg", artifactSha256: SHA("a"), sealed: APP_EXECUTABLES, env: {}, cleanup: () => {} }),
         spawnRunner: () => ({ status, stdout: `[qa] 3 passed, 0 failed, 0 skipped; evidence ${evidenceFile}\n`, stderr: "" }),
