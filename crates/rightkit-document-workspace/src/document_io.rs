@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::documents::{DocumentBackend, FileFingerprint, RawDocument, WriteDocumentResult};
 use crate::error::{broker_error, WorkspaceError};
 use crate::grants::{authorize_existing_for_read, PathGrants};
+use crate::path_text::{read_text, recorded_form, text_below};
 use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
 
@@ -131,55 +132,6 @@ pub fn refuse_opaque_origin(origin: Option<&str>) -> Result<(), WorkspaceError> 
         ));
     }
     Ok(())
-}
-
-/// `path` by its text alone: whether it names a network or device location (two leading slashes
-/// in any mix), and its components with the Windows long-form prefix folded away.
-fn read_text(path: &str) -> (bool, Vec<String>) {
-    let mut text = path.replace('/', "\\");
-    if let Some(rest) = text.strip_prefix(r"\\?\") {
-        if rest
-            .get(..4)
-            .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
-        {
-            text = format!(r"\\{}", &rest[4..]);
-        // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
-        } else if path.starts_with(r"\\?\") && rest.as_bytes().get(1) == Some(&b':') {
-            text = rest.to_string();
-        }
-    }
-    let network = text.starts_with(r"\\") || text.starts_with(r"\??\");
-    let parts = text.trim_end_matches('\\').split('\\').map(str::to_string);
-    (network, parts.collect())
-}
-
-/// What follows the folder `root` in `path`, by text only; `None` when `path` is elsewhere or
-/// holds a `..` that could climb back out.
-fn text_below(root: &str, path: &str) -> Option<String> {
-    let (_, root) = read_text(root);
-    let (_, path) = read_text(path);
-    let fold = cfg!(any(windows, target_os = "macos"));
-    let same = |(a, b): (&String, &String)| a == b || fold && a.to_lowercase() == b.to_lowercase();
-    if path.len() <= root.len()
-        || path.iter().any(|c| c.trim_end_matches(' ') == "..")
-        || !root.iter().zip(&path).all(same)
-    {
-        return None;
-    }
-    Some(path[root.len()..].join("/"))
-}
-
-/// The form a grant records for a network path's display text (Windows canonical paths are long
-/// form), so the grant can be looked up without resolving the path.
-fn recorded_form(display: &str) -> PathBuf {
-    if cfg!(windows) {
-        if let Some(rest) = display.strip_prefix(r"\\") {
-            if !rest.starts_with(['?', '.']) {
-                return PathBuf::from(format!(r"\\?\UNC\{rest}"));
-            }
-        }
-    }
-    PathBuf::from(display)
 }
 
 /// Grant a document the user referenced from inside the app, without offering a general "grant any
@@ -452,6 +404,9 @@ mod network_link_tests {
         }
         fn revoke_path(&self, _: &str) -> Result<(), String> {
             Ok(())
+        }
+        fn granted_at_or_above_by_text(&self, _: &str) -> bool {
+            false
         }
     }
 

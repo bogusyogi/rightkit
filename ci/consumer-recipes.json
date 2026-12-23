@@ -3862,7 +3862,7 @@
       "pkId": "PK93",
       "id": "ci/consumers/rightkit-document-workspace/src/main.rs",
       "files": {
-        "Cargo.toml": "645a65ed3fbd3f84d1503651cf3d3fe94ccc5f6efddf70aece0b1561436ab523",
+        "Cargo.toml": "82ebce13a9d6ce56a32ab2685276d0869a9690f646c3a1669936d554e6c5f98b",
         "README.md": "5ede4146ed109cea16010d109b35430fbd8ca3b34e90e5539d78372f956c7fa8",
         "src/main.rs": "3d2631f7ac19447109b6ee3b58534719431df2d862f6585e0afd180728a65182"
       },

@@ -1,6 +1,9 @@
 # Changelog
-## 0.3.4
+## 0.4.0
 
+- **Breaking**, security: the explorer refuses a network folder the user has not opened anything in, before the disk is asked. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. A network folder passes at or above a granted file, or in the user's own Desktop, Documents and Downloads. Local folders and mapped drives work as before.
+  - `explorer_list_dir`, `explorer_watch_dir`, `explorer_unwatch_dir` and `explorer_reveal` take the app's `&dyn PathGrants`.
+  - `PathGrants` gains `granted_at_or_above_by_text`, without a default. A host on `rightkit-tauri-shell` 0.8.23 returns `PathBroker::granted_at_or_above_by_text(path)`.
 - Security: `open_linked_document` with a source document judges a network path by its text, before the disk is asked: the source must be granted and the target must lie below its site root. On Windows, looking at such a path contacts that server.
 - `inline_assets`: capped reads of images, styles and scripts for an inlined page; scripts need their own consent.
 - `remote_images` (feature `remote-images`): fetches a remote image only after consent for that document.

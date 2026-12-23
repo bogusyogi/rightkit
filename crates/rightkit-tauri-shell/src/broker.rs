@@ -183,6 +183,20 @@ impl PathBroker {
         Self::default()
     }
 
+    /// Whether `path`, by its text alone, is a granted file or a folder at or above one. It never
+    /// looks at the disk, so it can be asked about a network path before anything contacts the
+    /// server.
+    pub fn granted_at_or_above_by_text(&self, path: &str) -> bool {
+        let wanted = text_form(path);
+        let wanted = wanted.trim_end_matches('\\');
+        let holds = |granted: &PathBuf| {
+            text_form(&path_to_string(granted))
+                .strip_prefix(wanted)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+        };
+        !wanted.is_empty() && self.allowed.lock().is_ok_and(|a| a.iter().any(holds))
+    }
+
     /// A broker whose denial text names the app ("open it through {app_name} first"), taken from
     /// the shell's `app_name` config. An empty name reads as "the app".
     pub fn with_app_name(app_name: &str) -> Self {
@@ -451,6 +465,33 @@ impl PathBroker {
 #[cfg(test)]
 mod network_path_tests {
     use super::*;
+
+    #[test]
+    fn a_folder_at_or_above_an_opened_file_is_known_by_text() {
+        let broker = PathBroker::new();
+        assert!(!broker.granted_at_or_above_by_text(r"\\server"));
+        broker
+            .allowed
+            .lock()
+            .unwrap()
+            .insert(PathBuf::from(r"\\server\share\docs\a.md"));
+        for path in [
+            r"\\server\share\docs\a.md",
+            "//server/share/docs/",
+            r"\\?\UNC\server\share",
+        ] {
+            assert!(broker.granted_at_or_above_by_text(path), "{path}");
+        }
+        for path in [
+            r"\\server\share\doc",
+            r"\\server\share\docs\sub",
+            r"\\evil\share",
+            r"\\",
+            "",
+        ] {
+            assert!(!broker.granted_at_or_above_by_text(path), "{path}");
+        }
+    }
 
     #[test]
     fn unopened_network_paths_are_refused_by_text() {

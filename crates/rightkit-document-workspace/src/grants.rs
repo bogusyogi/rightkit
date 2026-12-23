@@ -33,6 +33,12 @@ pub trait PathGrants {
     fn grant_stream_token(&self, display: &str) -> Result<String, String>;
     /// Revoke a previously granted path.
     fn revoke_path(&self, display: &str) -> Result<(), String>;
+    /// Whether `path`, by its text alone, is a granted file or a folder at or above one. It is
+    /// asked about network paths before anything looks at them, so it must not touch the disk (no
+    /// canonicalize, no metadata): either would contact the server the check is there to protect
+    /// against. Compare whole components, treat both slashes and the `\\?\UNC\` form as one
+    /// spelling, and answer `false` for a path that names no server.
+    fn granted_at_or_above_by_text(&self, path: &str) -> bool;
 }
 
 /// Authorize an existing file for reading: canonicalize it, require a live grant, and answer its
