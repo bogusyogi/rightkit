@@ -33,7 +33,6 @@
       "import": "./dist/process-tree.js"
     },
     "./ui-checks": "./ui-checks.mjs",
-    "./scenario": "./scenario/index.mjs",
     "./ts-register": "./ts-register.mjs",
     "./ts-hooks": "./ts-hooks.mjs"
   },
@@ -42,7 +41,6 @@
     "ts-register.mjs",
     "ts-hooks.mjs",
     "ui-checks.mjs",
-    "scenario",
     "README.md",
     "LICENSE-MIT",
     "LICENSE-APACHE"

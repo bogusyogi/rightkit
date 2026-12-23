@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add to `stepplugin`: `HostedLink`, a `Link` whose other end is the test itself, for a journey that calls the shared steps without a runner.
+- Add to `owner`: `UIDom` (the `ui_dom` step, in the webview or a native window), `Pick` and `PickOf`, `CSSOf`, `NativeHits` and `NativeTarget`, over a `PageReader` such as `*OwnerApp`.
 - Fix `owner`: a control token file that cannot be removed is an error of `Quit` and of a failed launch, with its path; a scratch folder that stays fails the test (`TestHarness`).
 - Add to `owner`: `App.QuitAtEnd`, which quits at the end of a journey and fails it when that did not go clean.
 - Add `vaultscreen`: create, save, lock and import in a vault app's window in a `rightctl` session, type a secret without waiting on its value, reach controls by Tab and check that they are named.
