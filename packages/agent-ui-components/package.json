@@ -136,6 +136,14 @@
       "types": "./dist/components/environments/useEnvironmentsPanel.d.ts",
       "import": "./dist/components/environments/useEnvironmentsPanel.js"
     },
+    "./components/useSidebarSessions": {
+      "types": "./dist/components/useSidebarSessions.d.ts",
+      "import": "./dist/components/useSidebarSessions.js"
+    },
+    "./components/review/useEditedFiles": {
+      "types": "./dist/components/review/useEditedFiles.d.ts",
+      "import": "./dist/components/review/useEditedFiles.js"
+    },
     "./components/panels/useSearchPanel": {
       "types": "./dist/components/panels/useSearchPanel.d.ts",
       "import": "./dist/components/panels/useSearchPanel.js"
