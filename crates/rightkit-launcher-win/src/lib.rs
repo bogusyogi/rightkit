@@ -2,6 +2,10 @@
 //! Install the application's services through `host` and its translation and logging through
 //! rightkit-launcher. The application composes and styles its launcher.
 
+/// Per-program global shortcuts.
+#[cfg(windows)]
+pub mod app_keys;
+
 #[cfg(windows)]
 pub mod apps;
 

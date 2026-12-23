@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
@@ -3036,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-deep-link"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
 ]
@@ -3075,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-notifications"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "block2",
  "notify-rust",

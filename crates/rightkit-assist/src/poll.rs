@@ -150,6 +150,17 @@ pub struct PollState {
     pub last_recovery_at: i64,
 }
 
+impl PollState {
+    /// Model calls made on the UTC day of `now`.
+    pub fn calls_on(&self, now: i64) -> u32 {
+        if self.model_day == now.div_euclid(86_400) {
+            self.model_calls
+        } else {
+            0
+        }
+    }
+}
+
 /// The poll record in `<dir>/poll.json`. A file that cannot be read is an error.
 pub fn poll_read(dir: &Path) -> Result<PollState, String> {
     let _guard = file_store::lock();

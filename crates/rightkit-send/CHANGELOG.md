@@ -2,6 +2,14 @@
 
 ## 0.5.1
 
+- From a host with its own send path, taken over with the same order, limits and file formats. Written, not compiled.
+  - `resend`: `SendRecord`, `Records` (one JSON file per batch), `SendPlan`, `same_files`, `content_hashes`, `SentHash` and `Claims`.
+  - `lan_first`: `Waiting` (local sends awaiting an outcome), `error_code`, `pre_accept_code` and `start_refusal`.
+  - `peer_gate`: `PeerHello` and `gate`, what a sender does about an older peer.
+  - `inbound`: `InboundSession` with `expire` and `claim`, `Receipts` and `LegacySenders`.
+  - `headless`: the verdict of a computer with no screen, and `shared_inbox_sound` on Unix.
+- `ManifestStore::announced` checks an announce's file list for `Receiver` and for hosts; `Receiver::announce_only_from` allows list-less announces per peer (phones).
+- New dependency `rightkit-fs` (`fs`, `digest`).
 - `transport::manifest_parts` is public, for a host that sends a manifest itself.
 - Added `manifest_store::ManifestStore<K>` and `Kept`: the bounded store of manifest chunks (entries per chunk and per batch, batches per peer, ten-minute life) that `transport::Receiver` held privately, public so a host with its own receive rules applies the same bounds. `Receiver` uses it; its verdicts are unchanged. Written, not compiled.
 - Added `quota`: `RollingQuota` (sends and bytes in a rolling window), `fits_with_reserve` (free space left after a take) and `real_folder` (a destination that is never a symlink), with the limits passed in by the host.

@@ -9,6 +9,8 @@
 //! body field, so message text can never reach Apple's servers through this crate.
 
 mod alert;
+#[cfg(feature = "apns-http")]
+mod apns_sender;
 mod approvals_alert;
 mod file_store;
 #[cfg(feature = "apns-http")]
@@ -21,12 +23,14 @@ mod token;
 mod transport;
 
 pub use alert::{PhoneAlert, MAX_ITEM_ID_BYTES, MAX_TITLE_CHARS};
+#[cfg(feature = "apns-http")]
+pub use apns_sender::{apns_key_changed, ApnsHost, ApnsKey, ApnsSender};
 pub use approvals_alert::{ApprovalsAlerts, APPROVAL_ESCALATE_SECS};
 pub use file_store::{valid_token, Environment, FileTokenStore, Registration};
 #[cfg(feature = "apns-http")]
 pub use http::HttpPushTransport;
 pub use registry::{DeviceTokenStore, MemoryTokenStore};
-pub use reply_watch::{ReplyWatch, ReplyWatches};
+pub use reply_watch::{ChatSource, ReplyWatch, ReplyWatches, Unreadable};
 pub use request::{
     build_request, ApnsEnvironment, DeviceToken, Priority, PushRequest, MAX_DEVICE_TOKEN_BYTES,
     MIN_DEVICE_TOKEN_BYTES,

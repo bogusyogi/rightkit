@@ -25,6 +25,8 @@ process-usage = ["dep:rightkit-child-process"]
 # `cipher` module: `RecordCipher` and `EncryptingBackend`, end-to-end encryption of record
 # payloads (ChaCha20-Poly1305 and HKDF-SHA256 from `ring`).
 cipher = ["dep:ring", "dep:zeroize"]
+# `memory_rows` module: Membrane memories as one sync family, over the Membrane CLI and git.
+memory-rows = ["cipher", "dep:rightkit-child-process", "dep:rightkit-time"]
 # `http` module: blocking `HttpBackend` and `HttpAuth` for the `rightkit-sync-http/1` protocol,
 # over `rightkit-http`'s blocking client (ureq, platform verifier).
 # Supported (rightkit#967 ruling): `packages/sync-worker` is deployed for HeardRight and serves this protocol,
@@ -57,6 +59,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1", features = ["sync", "time", "rt"], optional = true }
 rightkit-child-process = { version = "0.5.12", path = "../rightkit-child-process", optional = true }
+rightkit-time = { version = "0.1.4", path = "../rightkit-time", optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock"] }
 rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false, optional = true }
 rightkit-db = { version = "0.5.11", path = "../rightkit-db", default-features = false, optional = true }

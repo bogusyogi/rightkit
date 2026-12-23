@@ -2,6 +2,7 @@
 
 ## 0.1.7
 
+- Added: `usage_live`, the live Claude and Codex usage poll loop (backoff, saved readings, command-line profiles, other accounts' last readings, the usage endpoints, the Claude sign-in file and `claude /usage`). The host passes its words (`Wording`), switches, log, account book, Desktop cache and Codex tokens (`UsageHost`) and its file names and intervals (`UsageConfig`). Moved from Pulse's `windows/src/usage.rs`. Adds `rightkit-env`, `rightkit-http` and, on Windows, `windows`. Not compiled here.
 - Added: `publisher_process`, finding the current user's publisher by program path or name; the host passes the names and layout. Not compiled here.
 - Added: `published_usage`, the projection of a published usage snapshot into one record per provider and account. The host passes the file name, the publisher's name and whether it is running. Not compiled here.
 - Added: `account_match`, whether two readings can belong to one account: `plans_differ` (by plan family) and `weekly_differs` (by weekly reset, ten minutes of tolerance). Reads no credential.

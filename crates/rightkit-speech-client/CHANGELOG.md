@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.5
+
+- Additive, moved from a host: `watch_sessions` with `SessionWatch`, `SessionSignal` and `SessionWatcher`, the standing subscription to a host's session events. Written, not compiled.
+
 ## 0.5.4
 
 - New opt-in `dictation` feature and module: `Dictation` (push-to-talk session), `CpalRecorder`, `RecordingFolder`, `VoiceCode`, `VoiceEvent`, availability and microphone privacy settings targets. The app supplies the recording folder name, capture thread name and request id prefix. Additive; the default build is unchanged. Not compiled here.

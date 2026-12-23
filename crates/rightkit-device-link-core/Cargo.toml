@@ -16,6 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
+rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
 rightkit-owner-approvals = { version = "0.1.6", path = "../rightkit-owner-approvals" }
 # Device identity seed in the OS credential store.
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }

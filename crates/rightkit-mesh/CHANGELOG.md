@@ -1,7 +1,16 @@
 # Changelog
 
+## 0.2.7
+
+- Additive, moved from a host (feature `devicelink`): `RegistryTrust`, `PeerTrust` over the paired-device registry. Not compiled.
+
 ## 0.2.6
 
+- Feature `circle-keys`: `circle_keys::CircleKeys` seals record bodies with the circle's data key and rotates and erases it. Sealing format unchanged.
+- `circle_pull::Puller`: paced, cursor-keeping pulls of a peer's records.
+- `circle_ledger`: `LedgerFile::retry`, one pass over the due wipes, and `wipe_self`, this device carrying out a wipe.
+- `circle_ledger::{LedgerFile, PlanFailure, RevocationHost, RevocationStore}`: the wipe ledger on disk and the record store that serves and applies revocations, taken over from the app that kept them, with the same check order and file format. The host supplies the path, the lock, the seal, the local id and the self-wipe. Written, not compiled.
+- `circle_household::HouseholdFile`: household links and capability leases. The serialised shape is unchanged; the host stores it and names the longest windows. Written, not compiled.
 - `circle_ledger::{WipeLedger, WipeRow}`: the held revocations and the state of each ordered wipe, taken over from the app that kept them. The serialised shape is unchanged; storage and retry timing stay with the host. Written, not compiled.
 - New module `queue`: `MailQueue`, the host side of the mailbox (sequence numbers, seen items, receipts, key exchange), from Prana. The host passes its trust store, members, eligibility rule and log. Not compiled.
 - `SealedKeyStore`: pair keys in one sealed private file, from Prana. The host passes the path, key domain and record id. Not compiled.

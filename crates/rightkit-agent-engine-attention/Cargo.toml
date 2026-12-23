@@ -14,12 +14,15 @@ name = "rightkit_agent_engine_attention"
 path = "src/lib.rs"
 
 [features]
+# `synced`: these records as `rightkit-sync` families.
+sync = ["dep:rightkit-sync"]
 default = []
 # The axum routes (`attention_routes`, `AttentionRouterState`). Off by default so a host that wants only the
 # inbox, routing and store logic does not pull axum.
 server = ["dep:axum"]
 
 [dependencies]
+rightkit-sync = { version = "0.4.6", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
 rightkit-fs = { version = ">=0.4.15, <0.6", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }

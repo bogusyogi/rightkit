@@ -32,6 +32,37 @@ pub const PUSH_SESSION_ENV: &str = match option_env!("RIGHTKIT_CONTEXT_PUSH_SESS
     None => "RIGHTKIT_CONTEXT_PUSH_SESSION",
 };
 
+/// Prefix of the environment variables a caller sets on a running host. A host with its own names
+/// sets `RIGHTKIT_CONTEXT_ENV_PREFIX` when it builds.
+pub const ENV_PREFIX: &str = match option_env!("RIGHTKIT_CONTEXT_ENV_PREFIX") {
+    Some(prefix) => prefix,
+    None => "RIGHTKIT_CONTEXT",
+};
+
+/// The host app's name as it appears in text shown to the user (`RIGHTKIT_CONTEXT_HOST_NAME`).
+pub const HOST_NAME: &str = env!("RIGHTKIT_CONTEXT_HOST_TITLE");
+
+/// Name this runtime takes a model lease under (`RIGHTKIT_CONTEXT_MODEL_LEASE_NAME`).
+pub const MODEL_LEASE_NAME: &str = match option_env!("RIGHTKIT_CONTEXT_MODEL_LEASE_NAME") {
+    Some(name) => name,
+    None => "rightkit-context",
+};
+
+/// App name recorded in the shared model store (`RIGHTKIT_CONTEXT_MODEL_STORE_APP`). Changing it
+/// moves the installed model registration.
+pub const MODEL_STORE_APP: &str = match option_env!("RIGHTKIT_CONTEXT_MODEL_STORE_APP") {
+    Some(name) => name,
+    None => "rightkit-context",
+};
+
+pub fn host_env_name(suffix: &str) -> String {
+    format!("{ENV_PREFIX}_{suffix}")
+}
+
+pub(crate) fn host_env(suffix: &str) -> Result<String, std::env::VarError> {
+    std::env::var(host_env_name(suffix))
+}
+
 pub const SKILL_LIBRARY_KIND: &str = "skill-library";
 
 static RESIDENT_WORKSPACE: OnceLock<PathBuf> = OnceLock::new();

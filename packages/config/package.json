@@ -19,6 +19,10 @@
       "types": "./dist/eslint.d.ts",
       "import": "./dist/eslint.js"
     },
+    "./settings-manifest": {
+      "types": "./settings-manifest/index.d.mts",
+      "import": "./settings-manifest/index.mjs"
+    },
     "./tsconfig/base.json": "./tsconfig/base.json",
     "./tsconfig/react-app.json": "./tsconfig/react-app.json",
     "./tsconfig/library.json": "./tsconfig/library.json",
@@ -27,6 +31,7 @@
   "files": [
     "dist",
     "tsconfig",
+    "settings-manifest",
     "rust",
     "README.md",
     "CHANGELOG.md",

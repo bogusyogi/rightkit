@@ -779,13 +779,13 @@ pub fn list_memories_in_process(
         let remaining = limit - ids.len();
         if remaining == 0 {
             // The limit is spent: one probe says whether a later scope held anything more.
-            if !store.try_list_bounded(target, 1)?.items.is_empty() {
+            if !store.try_list_bounded(target, None, 1)?.items.is_empty() {
                 truncated = true;
                 break;
             }
             continue;
         }
-        let page = store.try_list_bounded(target, remaining)?;
+        let page = store.try_list_bounded(target, None, remaining)?;
         if !page.completeness.is_exact() {
             truncated = true;
         }
@@ -2123,13 +2123,17 @@ fn record_cli_external(
     store.record_external_lifecycle(
         context,
         operation,
-        stage,
-        status,
-        reason_code,
-        memory_id,
-        scope_id,
-        artifact_family,
-        producer,
+        crate::store::ExternalOutcome {
+            stage,
+            status,
+            reason_code,
+        },
+        crate::store::ExternalRecord {
+            memory_id,
+            scope_id,
+            artifact_family,
+            producer,
+        },
         quantity,
     )
 }
@@ -3553,10 +3557,12 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                 influence_class: Some(influence_class),
             };
             let id = match store.try_put_attributed_lifecycle_observed(
-                &name,
-                content.trim(),
-                &scope,
-                tier,
+                crate::store::PutRecord {
+                    name: &name,
+                    content: content.trim(),
+                    scope: &scope,
+                    tier,
+                },
                 &artifact_family,
                 &producer,
                 &record_type,
@@ -3635,7 +3641,7 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
         Cmd::List { scope, limit } => {
             let store = open(&db)?;
             let context = cli_event_context();
-            let page = match store.try_list_bounded(scope.as_deref(), limit) {
+            let page = match store.try_list_bounded(scope.as_deref(), None, limit) {
                 Ok(page) => page,
                 Err(error) => {
                     record_cli_external(

@@ -27,6 +27,8 @@ mod names;
 pub mod policy;
 mod query;
 mod store;
+#[cfg(feature = "supervisor")]
+pub mod supervisor;
 mod walk;
 pub mod watchdog;
 

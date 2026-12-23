@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.8
+- Additive, moved from a host: `volumes::share_of` and `volumes::capacity` on unix, which run `mount` and `df`. Not compiled.
+
 ## 0.2.7
 
 - New module `storage_index`, from Prana: one held storage scan (walk, publish, live re-read, save, idle unload, search) with its lock order in one struct; files, labels, settings, events and log come from the host's `Host` and `Config`. `LiveRefresh::start` takes any `FnOnce(&str)` for its failure log. Not compiled.

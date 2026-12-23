@@ -3,6 +3,7 @@
 ## 0.1.2
 
 - `@rightkit/config/vite`: `katexWoff2Only` (ships only KaTeX's woff2 fonts) and `nodeStreamAlias` (a browser stand-in for Node's `stream`).
+- `@rightkit/config/settings-manifest`: `generateSettings` turns one TOML settings manifest into Swift defaults, a name list, Rust constants, a TypeScript table and a docs table, and checks owner-only keys against the Rust protected lists. The host passes every path and its wording. Moved from an app.
 
 ## 0.1.1 (unpublished)
 

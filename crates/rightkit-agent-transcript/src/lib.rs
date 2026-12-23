@@ -21,6 +21,7 @@ pub mod error;
 pub mod event;
 pub mod evidence;
 pub mod parser;
+pub mod peer_mirror;
 pub mod redact;
 pub mod source;
 

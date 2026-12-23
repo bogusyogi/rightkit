@@ -25,3 +25,8 @@ rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 rightkit-launcher = { version = "0.2.2", path = "../rightkit-launcher" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 zstd = { version = "0.14", default-features = false }
+rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
+rightkit-http = { version = "0.4.2", default-features = false, path = "../rightkit-http" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Time"] }

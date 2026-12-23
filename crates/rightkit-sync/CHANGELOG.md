@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.7
+- New feature `memory-rows`, module `memory_rows` (`MemoryRows`, `MemoryHost`): Membrane memories as a sync family, with the same book file and row ids. The host gives its state folder, the Membrane locator, its secret detector and its log. Additive. Written, not compiled.
 
 - `copy_zone` and `ZoneCopy`: copy every record of one `Backend` zone into another, for a move between sync providers. Records are matched by record name, so a repeat adds nothing; where both sides hold a record, the later `updatedAt` stays. Tombstones travel. The source is not changed. Additive.
 

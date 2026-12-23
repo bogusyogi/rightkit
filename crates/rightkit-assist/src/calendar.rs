@@ -102,3 +102,14 @@ pub fn extract(event: &InboundEvent) -> Option<CalendarEntry> {
         declined: event.my_response == "declined",
     })
 }
+
+/// Whether an event is the owner's own: they organise it, or nobody was invited and no answer is owed.
+pub fn organizer_is_self(
+    organizer: &str,
+    my_response: &str,
+    attendees: usize,
+    owner: &[String],
+) -> bool {
+    owner.contains(&organizer.trim().to_ascii_lowercase())
+        || (my_response.is_empty() && attendees == 0)
+}

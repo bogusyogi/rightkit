@@ -24,3 +24,5 @@ pub mod render;
 pub mod swell;
 pub mod text;
 pub mod wheel;
+#[cfg(windows)]
+pub mod wheel_face;

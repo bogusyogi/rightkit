@@ -1,0 +1,179 @@
+import Foundation
+
+public struct RightKitLauncherAppHotkey: Codable, Equatable, Sendable {
+    public var path: String
+    public var hotkey: String
+
+    public init(path: String, hotkey: String) {
+        self.path = path
+        self.hotkey = hotkey
+    }
+}
+
+public struct RightKitLauncherQuicklink: Codable, Equatable, Sendable {
+    public var name: String
+    public var keyword: String
+    public var template: String
+
+    public init(name: String, keyword: String, template: String) {
+        self.name = name
+        self.keyword = keyword
+        self.template = template
+    }
+}
+
+public struct RightKitLauncherSnippet: Codable, Equatable, Sendable {
+    public var name: String
+    public var keyword: String
+    public var body: String
+
+    public init(name: String, keyword: String, body: String) {
+        self.name = name
+        self.keyword = keyword
+        self.body = body
+    }
+}
+
+public struct RightKitLauncherCommand: Codable, Equatable, Sendable {
+    public var name: String
+    public var keyword: String
+    public var command: String
+    public var hotkey: String
+
+    public init(name: String, keyword: String, command: String, hotkey: String) {
+        self.name = name
+        self.keyword = keyword
+        self.command = command
+        self.hotkey = hotkey
+    }
+}
+
+public struct RightKitLauncherShortcutAlias: Codable, Equatable, Sendable {
+    public var shortcut: String
+    public var alias: String
+
+    public init(shortcut: String, alias: String) {
+        self.shortcut = shortcut
+        self.alias = alias
+    }
+
+    public static func isValidAlias(_ alias: String) -> Bool {
+        (1...16).contains(alias.count) && alias.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
+    public static func usable(_ list: [RightKitLauncherShortcutAlias]) -> [RightKitLauncherShortcutAlias] {
+        var seen = Set<String>()
+        var out: [RightKitLauncherShortcutAlias] = []
+        for entry in list {
+            let name = entry.shortcut.trimmingCharacters(in: .whitespaces)
+            let alias = entry.alias.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, isValidAlias(alias), !seen.contains(alias.lowercased()) else { continue }
+            seen.insert(alias.lowercased())
+            out.append(RightKitLauncherShortcutAlias(shortcut: name, alias: alias))
+        }
+        return out
+    }
+}
+
+public struct RightKitLauncherShortcutHotkey: Codable, Equatable, Sendable {
+    public var shortcut: String
+    public var hotkey: String
+
+    public init(shortcut: String, hotkey: String) {
+        self.shortcut = shortcut
+        self.hotkey = hotkey
+    }
+}
+
+public struct RightKitLauncherConfig: Codable, Equatable, Sendable {
+    public var pinnedApps: [String]
+    public var fileFolders: [String]
+    public var appHotkeys: [RightKitLauncherAppHotkey]
+    public var quicklinks: [RightKitLauncherQuicklink]
+    public var snippets: [RightKitLauncherSnippet]
+    public var commands: [RightKitLauncherCommand]
+    public var notesEnabled: Bool
+    public var shortcutAliases: [RightKitLauncherShortcutAlias]
+    public var shortcutHotkeys: [RightKitLauncherShortcutHotkey]
+
+    public init() {
+        notesEnabled = true
+        pinnedApps = []
+        fileFolders = []
+        appHotkeys = []
+        quicklinks = []
+        snippets = []
+        commands = []
+        shortcutAliases = []
+        shortcutHotkeys = []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case pinnedApps, fileFolders, appHotkeys, quicklinks, snippets, commands, notesEnabled
+        case shortcutAliases, shortcutHotkeys
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pinnedApps = try container.decodeIfPresent([String].self, forKey: .pinnedApps) ?? []
+        fileFolders = try container.decodeIfPresent([String].self, forKey: .fileFolders) ?? []
+        appHotkeys = try container.decodeIfPresent([RightKitLauncherAppHotkey].self, forKey: .appHotkeys) ?? []
+        quicklinks = try container.decodeIfPresent([RightKitLauncherQuicklink].self, forKey: .quicklinks) ?? []
+        snippets = try container.decodeIfPresent([RightKitLauncherSnippet].self, forKey: .snippets) ?? []
+        commands = try container.decodeIfPresent([RightKitLauncherCommand].self, forKey: .commands) ?? []
+        notesEnabled = try container.decodeIfPresent(Bool.self, forKey: .notesEnabled) ?? true
+        let aliases = try container.decodeIfPresent(
+            [RightKitLauncherShortcutAlias].self, forKey: .shortcutAliases) ?? []
+        shortcutAliases = RightKitLauncherShortcutAlias.usable(aliases)
+        shortcutHotkeys = try container.decodeIfPresent(
+            [RightKitLauncherShortcutHotkey].self, forKey: .shortcutHotkeys) ?? []
+    }
+
+    public static func decode(_ json: String) -> RightKitLauncherConfig {
+        guard !json.isEmpty, let data = json.data(using: .utf8),
+              let config = try? JSONDecoder().decode(RightKitLauncherConfig.self, from: data)
+        else { return RightKitLauncherConfig() }
+        return config
+    }
+
+    public func encoded() -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(self) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+/// Expands `{snippet:name}` references, eight deep at most and never into itself.
+public enum RightKitSnippetNesting {
+    public static func expand(_ body: String, snippets: [RightKitLauncherSnippet],
+                              visiting: [String] = []) -> String {
+        guard visiting.count < 8 else { return body }
+        var output = ""
+        var rest = Substring(body)
+        let marker = "{snippet:"
+        while let start = rest.range(of: marker) {
+            output += rest[..<start.lowerBound]
+            let afterMarker = rest[start.upperBound...]
+            guard let close = afterMarker.firstIndex(of: "}") else {
+                output += rest[start.lowerBound...]
+                rest = ""
+                break
+            }
+            let name = afterMarker[..<close].trimmingCharacters(in: .whitespaces)
+            let key = name.lowercased()
+            let reference = String(rest[start.lowerBound...close])
+            if !key.isEmpty, !visiting.contains(key),
+               let target = snippets.first(where: {
+                   $0.name.lowercased() == key || $0.keyword.lowercased() == key
+               }) {
+                output += expand(target.body, snippets: snippets, visiting: visiting + [key])
+            } else {
+                output += reference
+            }
+            rest = afterMarker[afterMarker.index(after: close)...]
+        }
+        output += rest
+        return output
+    }
+}

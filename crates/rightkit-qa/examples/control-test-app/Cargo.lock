@@ -3022,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",

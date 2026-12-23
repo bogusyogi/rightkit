@@ -2,6 +2,9 @@
 
 ## 0.1.6
 
+- `circle_outbox`: the circle's outbox file, its delivery loop (`pump`, `PumpHost`), `pushable` and who is told of a change.
+- `circle_place`: `offers`, what each computer of the circle offers a placement. New dependency `rightkit-agent-task-contract`.
+- `join_request::record_failure` takes a callback that runs before the lock-out state changes.
 - `phone_service` (`Phone`, `PhoneHost`, `PhoneNames`), `phone_admin` (`Elevator`, `SudoElevator`, the privileged-request queue) and, on Windows, `admin_win` (`WindowsService`, `WinElevator`): the service paired phones call, taken over from the app. Chats, settings, browser and screen tools and every name come from the host. Written, not compiled.
 - `relay_admit`: `EnrolSlot`, `slot_for`, `bind_guest`, `register`, `prune_admitted` and `admit_entries`, the deciding computer's rules for guest registrations and the admit list, taken over from the app. Who may register, the lock and the storage stay with the host. Written, not compiled.
 - Additive. `phone_attachment::HeldAttachment`: the JPEG held beside a pending approval, checked against the operation's size and sha256 and read in chunks. Not compiled here.

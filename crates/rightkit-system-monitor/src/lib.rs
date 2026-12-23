@@ -6,11 +6,13 @@
 //! listing is then remembered there so a fresh launch whose first listing hangs still knows its
 //! drives. Without one nothing is written.
 
+pub mod child_cap;
 pub mod drive_health;
 #[cfg(windows)]
 pub mod drive_health_windows;
 pub mod drive_watch;
 pub mod gpu_temp;
+pub mod history_worker;
 pub mod machine_gauges;
 pub mod memory_guard;
 pub mod monitor;

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Additive: `ticker::spawn`, the thread that runs a host schedule tick; feature `sync`, module `synced` (`ScheduleRows`). New dependency `rightkit-wait`. Written, not compiled.
 
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 

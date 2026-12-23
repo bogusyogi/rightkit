@@ -7,9 +7,9 @@
     "qualify": "node consumer.mjs"
   },
   "dependencies": {
-    "@rightkit/react-shell": "0.7.2",
-    "@rightkit/license": "0.3.0",
-    "@rightkit/theme": "0.3.1",
+    "@rightkit/react-shell": "0.9.4",
+    "@rightkit/license": "0.3.7",
+    "@rightkit/theme": "0.3.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "@testing-library/react": "16.3.3",

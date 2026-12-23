@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.1.12
+- Pull memory candidates are filtered to what the session caller may see. `authorization` gains `session_memory_caller_for`, `mint_caller_scope`, `memory_visibility` and the named-caller rules; the host's `<PREFIX>_CALLER` names the caller and `<PREFIX>_MEMORY_SCOPE=off` turns the filter off.
+- `MemoryStore` gains memory purge and its replay, `erase_source`, `.vectors.sqlite3` vector files, skill library ingest and read, `remember_with_provenance`, `remember_placed`, `fact_status`, guarded consolidation and the `Off`, `Loading`, `FetchFailed` and `InUse` model states.
+- New modules `resident_model`, `memory_provenance` and `review_guard`; `freshness` records committed writes.
+- A host sets `RIGHTKIT_CONTEXT_ENV_PREFIX`, `RIGHTKIT_CONTEXT_HOST_NAME`, `RIGHTKIT_CONTEXT_MODEL_LEASE_NAME` and `RIGHTKIT_CONTEXT_MODEL_STORE_APP` when it builds.
+- **Breaking:** `record_external_lifecycle` takes `ExternalOutcome` and `ExternalRecord`; `try_put_attributed_lifecycle_observed` takes `PutRecord`; `try_list_bounded` takes a caller scope; `remember_consolidated` takes a scope; `try_put_with_metadata_observed` takes `PutRecord`; `MemoryStore::db` is public. `ModelReadiness` gains `Off`, `Loading`, `FetchFailed` and `InUse`; `MemoryHealth` gains `model`, `AgentPushInputV1` gains `row_scope`, `producer` and `name`, `AdmissionDispositionV1` gains `id` and `existing_id`.
+- `POST /remember_consolidated` reads `scope`.
 - `sensor_hub` (the resident code sensors over a `SensorHost`, with its language-server client) and `sensor_parse` (analyser output to problems) are new.
 - `markdown` and `lifecycle_log` are public.
 - `push::compress::install_token_counter` lets a host name the token counter for Push budgets and the basis recorded beside its counts (`compress::token_basis`, `PrepEntry.token_basis`); the default stays the word count, `lexical_whitespace_v1`.

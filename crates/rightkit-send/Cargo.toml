@@ -25,6 +25,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rcgen = "0.14"
 sha2 = "0.11"
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+# Atomic record and receipt writes and content hashes (src/resend.rs, src/inbound.rs).
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sysinfo = { version = "0.40", optional = true }
