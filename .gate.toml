@@ -182,6 +182,21 @@ features = "files"
 [workspace.rightkit-document-workspace]
 features = "docs-backend,remote-images"
 
+[workspace.rightkit-github]
+features = "observer"
+
+[workspace.rightkit-license]
+features = "update-auth,engine-gate"
+
+[workspace.rightkit-media-pipeline]
+features = "motion"
+
+[workspace.rightkit-playback]
+features = "tauri"
+
+[workspace.rightkit-review]
+features = "code,minimize,render-qa"
+
 [workspace.rightkit-ocr]
 features = "page"
 
