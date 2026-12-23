@@ -93,7 +93,7 @@ kind = "node"
 cmd = "node --test scripts/ci/planted-key.test.mjs"
 reads = [
   "scripts/ci/planted-key.test.mjs", "scripts/ci/gate-preflight.mjs", "scripts/ci/secret-scan.mjs",
-  "packages/release/secret-scan.mjs", ".rightkit/secret-scan-records.json",
+  "packages/release/secret-scan.mjs", "scripts/preflight.mjs",
 ]
 
 [[check]]
