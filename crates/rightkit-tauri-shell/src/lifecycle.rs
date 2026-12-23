@@ -939,11 +939,18 @@ mod lifecycle_host_tests {
     }
 
     #[test]
-    fn lifecycle_plugin_injects_no_script_and_the_full_plugin_keeps_its_script() {
+    fn lifecycle_plugin_injects_no_hardening_script_and_the_full_plugin_keeps_its_script() {
         let lifecycle = Shell::builder("test-lifecycle").build().lifecycle_plugin();
         assert_eq!(lifecycle.name(), "rightkit-shell");
-        assert!(lifecycle.initialization_script_2().is_none());
-        assert!(lifecycle.initialization_script().is_none());
+        // Platform scripts only: every profile gets those, the lifecycle one no hardening.
+        let script = lifecycle
+            .initialization_script_2()
+            .map(|script| script.script)
+            .unwrap_or_default();
+        assert!(!script.contains("root.__rkShell"));
+        if let Some(platform) = crate::platform_init_script() {
+            assert!(script.contains(&platform));
+        }
 
         let full = Shell::builder("test-lifecycle").build().plugin();
         assert!(full

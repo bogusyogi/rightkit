@@ -1170,7 +1170,7 @@ mod runtime_tests {
     }
 
     #[test]
-    fn bad_records_are_counted_not_stored() {
+    fn bad_records_are_counted_and_a_named_one_that_fails_to_parse_is_kept_as_a_warning() {
         let rt_dir = tempfile::tempdir().unwrap();
         let rt = runtime(rt_dir.path(), 500);
         let huge = json!({
@@ -1189,11 +1189,15 @@ mod runtime_tests {
             event(6, "info", "ok_two"),
         ]);
         assert_eq!(report.received, 8);
-        assert_eq!(report.invalid, 5);
+        // Refused: the non-object, the empty name and the forged marker.
+        assert_eq!(report.invalid, 3);
         assert_eq!(report.oversize, 1);
-        assert_eq!(report.queued, 2);
+        assert_eq!(report.queued, 4);
         assert!(rt.flush(Duration::from_secs(5)));
-        assert_eq!(names(&rt), ["ok_one", "ok_two"]);
+        assert_eq!(names(&rt), ["ok_one", "bad_level", "unknown", "ok_two"]);
+        let stored = lines(&rt);
+        assert_eq!(stored[1]["level"], "warn");
+        assert_eq!(stored[2]["level"], "warn");
     }
 
     #[test]
