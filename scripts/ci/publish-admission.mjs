@@ -59,7 +59,7 @@ export function admissionArtifactName(runAttempt) {
 }
 
 /** Whether the registry already holds `unit@version`. Only a 404 counts as absent; anything else unreadable refuses. */
-async function published(registry, unit, version, fetchImpl) {
+export async function published(registry, unit, version, fetchImpl) {
   const url = registry === "npm" ? `https://registry.npmjs.org/${unit.replace("/", "%2f")}` : `https://crates.io/api/v1/crates/${unit}/${version}`;
   const response = await fetchImpl(url, { headers: { accept: "application/json", "user-agent": "rightkit-publish-admission (github.com/bogusyogi/rightkit)" }, redirect: "error", signal: AbortSignal.timeout(60_000) });
   if (response.status === 404) return false;
@@ -159,10 +159,10 @@ export async function admit({ env, git, runGate, fetchImpl = fetch, policy, pinP
   // The gate covers the requested units' closure only (unitScopeDirs); a red lock or advisory of an unrelated workspace refuses nothing here.
   const scope = unitScopeDirs(registry, units);
   const gate = gateVerdict(runGate(sha, scope), sha, scope);
-  // A unit whose reviewed closure pins a sibling outside its own range is not published, a sibling still unpublished included.
+  // A unit whose reviewed closure pins a sibling outside its own range, or one that npm does not hold yet, is not published.
   // Loaded here, by admit alone: publish-direct's upload step loads this file from a sparse checkout that has no preflight.mjs.
   pinProblems ??= (await import("./publish-pins.mjs")).refusedPins;
-  if (registry === "npm") { const pins = pinProblems(units); requireThat(pins.length === 0, pins.map((p) => `${p.problem} (${p.fix})`).join("; ")); }
+  if (registry === "npm") { const pins = await pinProblems(units, { fetchImpl }); requireThat(pins.length === 0, pins.map((p) => `${p.problem} (${p.fix})`).join("; ")); }
   const versions = {};
   const granted = { hostExclusion: new Set(), noTest: new Set(), ignored: new Set(), missingAssets: new Set() };
   for (const unit of units) {

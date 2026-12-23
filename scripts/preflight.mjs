@@ -108,7 +108,7 @@ function workspaceCrates(root) {
 }
 
 /** packages/<dir>/package.json manifests by package name. */
-function workspacePackages(root) {
+export function workspacePackages(root) {
   const packages = new Map();
   for (const dir of listDirs(root, "packages")) {
     const manifest = readJson(root, `packages/${dir}/package.json`);
@@ -229,7 +229,7 @@ export function closurePinsOutsideRanges(manifest, entry, packages, pending = ne
     let range = String(spec);
     const workspace = /^workspace:(.*)$/.exec(range);
     // waiting: the range starts at the sibling's own version in this tree, and that version is not published yet, so no
-    // published version is inside it. The pin cannot be fixed until the sibling goes out; it is no fault of this commit's build.
+    // published version is inside it. It stops no build; the pin may name the tree's version already (scripts/ci/recipe-pins.mjs).
     const waiting = Boolean(workspace) && ["^", "~", "*", ""].includes(workspace[1]) && pending.has(dep);
     if (workspace) {
       const local = packages.get(dep)?.manifest?.version;
@@ -274,7 +274,7 @@ export function closurePinProblems(unit, pkg, entry, packages, pending = new Set
   return closurePinsOutsideRanges(pkg.manifest, entry, packages, pending).map(({ dep, pin, range, waiting }) => ({
     problem: `${unit}: reviewed closure pins ${dep} ${pin}, outside the ${range} that ${pkg.file} declares`,
     fix: waiting
-      ? `publish ${dep} ${packages.get(dep).manifest.version} first, then pin it in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json`
+      ? `pin ${dep} ${packages.get(dep).manifest.version}, the version in this tree (node scripts/ci/recipe-pins.mjs raises every such pin; ${dep} must still be on npm before ${unit} is published)`
       : `pin ${dep} in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json to a published version inside ${range}`,
     waiting,
   }));
@@ -986,6 +986,28 @@ export function ofAnotherUnit(failure, folders) {
   return ![...units].some((unit) => folders.some((folder) => unit === folder || unit.startsWith(`${folder}/`) || folder.startsWith(`${unit}/`)));
 }
 
+// What a rule is about, for a build that names its workspaces (OD-31). A rule listed in RULE_UNITS reads only the records of units under
+// those roots, so a build that names none of them does not run it. A rule in FILE_SCANNERS judges each file it is handed on its own, so
+// such a build hands it the named folders and the files of no unit. A rule in neither list always runs with every file: nothing is left
+// out by silence. Push, CI and publish name nothing and run every rule over every file.
+export const RULE_UNITS = Object.freeze({ "consumer-recipe": ["crates"], "npm-recipe": ["packages"], "npm-surface": ["packages"] });
+export const FILE_SCANNERS = Object.freeze(new Set(["retired-alias", "file-url", "suite-updater-key", "engine-record-store"]));
+const within = (folder, root) => folder === root || folder.startsWith(`${root}/`);
+const unitOf = (file) => /^(?:crates|packages)\/[^/]+(?=\/)/.exec(file)?.[0] ?? null;
+
+/** The rules a build that named `folders` runs, and the ids it skips. No folders: every rule, as given. */
+export function rulesFor(rules, folders) {
+  if (!folders) return { rules, skipped: [], narrowed: [] };
+  const skipped = rules.filter((rule) => RULE_UNITS[rule.id] && !folders.some((folder) => RULE_UNITS[rule.id].some((root) => within(folder, root)))).map((rule) => rule.id);
+  const mine = (file) => { const unit = unitOf(file); return unit === null || folders.some((folder) => within(unit, folder) || within(folder, unit)); };
+  const narrowed = rules.filter((rule) => FILE_SCANNERS.has(rule.id)).map((rule) => rule.id);
+  return {
+    skipped, narrowed,
+    rules: rules.filter((rule) => !skipped.includes(rule.id)).map((rule) => (FILE_SCANNERS.has(rule.id)
+      ? { ...rule, run: (input, ...rest) => rule.run({ ...input, files: (input.files ?? []).filter(mine) }, ...rest) } : rule)),
+  };
+}
+
 export function main(argv, io = {}) {
   // RightKit checks itself with every rule: the compile/release tiers (app-check.mjs TIERS) exist for the apps, not for the owner.
   const args = argv.includes("--rule-tier") ? argv : [...argv, "--rule-tier", "release"];
@@ -994,7 +1016,9 @@ export function main(argv, io = {}) {
   // A build that names its workspaces is stopped only by what is about them or about no unit at all (OD-31). Publish and push name none.
   let elsewhere = 0;
   if (folders) {
-    options.rules = options.rules.map((rule) => ({ ...rule, run: (...values) => rule.run(...values).filter((f) => !(ofAnotherUnit(f, folders) && ++elsewhere)) }));
+    const selected = rulesFor(options.rules, folders);
+    console.log(`preflight: named build: ${selected.skipped.length} rule(s) not run (${selected.skipped.join(", ") || "none"}); ${selected.narrowed.length} read only the named folders and files of no unit (${selected.narrowed.join(", ") || "none"})`);
+    options.rules = selected.rules.map((rule) => ({ ...rule, run: (...values) => rule.run(...values).filter((f) => !(ofAnotherUnit(f, folders) && ++elsewhere)) }));
     process.on("exit", () => { if (elsewhere) console.log(`preflight: ${elsewhere} problem(s) in units this build did not name were left out (${folders.join(", ")} named); they still stop those units' publish`); });
   }
   // The gate has just passed the compile-tier rules on this exact commit (it names it in RK_PREFLIGHT_COMPILE_TIER_PASSED); running them again
