@@ -185,3 +185,77 @@ pub fn run_ffmpeg(
         elapsed_ms: run.elapsed_ms,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    // Every worker test drives a shell-script stand-in for ffmpeg.
+    #![cfg(unix)]
+    use super::*;
+    use std::path::PathBuf;
+
+    mod unix {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        /// A shell-script stand-in for ffmpeg so the worker is testable without ffmpeg.
+        fn fake(body: &str) -> (tempfile::TempDir, PathBuf) {
+            let d = tempfile::tempdir().unwrap();
+            let p = d.path().join("fake-ffmpeg");
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            (d, p)
+        }
+
+        fn run(
+            p: &Path,
+            timeout: Duration,
+            cancel: Arc<AtomicBool>,
+            seen: &mut Vec<ProgressEvent>,
+        ) -> Result<RunReport, ProjectError> {
+            let mut cmd = FfmpegCommand::new();
+            cmd.text("-x");
+            run_ffmpeg(
+                p,
+                &cmd,
+                RunOptions {
+                    timeout,
+                    cancel,
+                    on_progress: &mut |e| seen.push(e.clone()),
+                },
+            )
+        }
+
+        #[test]
+        fn success_reports_progress() {
+            let (_d, p) = fake(
+                "echo frame=5; echo out_time_us=500000; echo progress=continue; echo frame=9; echo out_time_us=900000; echo progress=end",
+            );
+            let mut seen = Vec::new();
+            let r = run(
+                &p,
+                Duration::from_secs(10),
+                Arc::new(AtomicBool::new(false)),
+                &mut seen,
+            )
+            .unwrap();
+            assert_eq!(seen.len(), 2);
+            assert!(seen[1].end);
+            assert_eq!((r.frames, r.out_time_ms), (9, 900));
+        }
+
+        #[test]
+        fn failure_carries_stderr_tail() {
+            let (_d, p) = fake("echo 'boom: bad filter' >&2; exit 3");
+            let mut seen = Vec::new();
+            let e = run(
+                &p,
+                Duration::from_secs(10),
+                Arc::new(AtomicBool::new(false)),
+                &mut seen,
+            )
+            .unwrap_err();
+            assert_eq!(e.code(), "render_failed");
+            assert!(e.to_string().contains("boom: bad filter"));
+        }
+    }
+}

@@ -335,12 +335,12 @@ impl RecoveryStore {
         }
         let path = self.directory.join("push-artifacts.sqlite");
         // Admission before SQLite touches the name: the directory is pinned without following a link
-        // (`StateDir::open`) and the entry is looked at without following it (`stat`), so a symlink
+        // (only its parents may be links, as macOS `/var` is) and the entry is looked at without following it (`stat`), so a symlink
         // (a dangling one included, which would make SQLite create the file through it) or anything
         // that is not a regular file is refused. This is an admission check, not an atomic open: the
         // name can still change between this look and the open below.
-        let pinned =
-            rightkit_fs::StateDir::open(&self.directory).map_err(|_| RecoveryError::Unavailable)?;
+        let pinned = rightkit_fs::StateDir::create_in_resolved_parent(&self.directory)
+            .map_err(|_| RecoveryError::Unavailable)?;
         match pinned.stat("push-artifacts.sqlite") {
             Ok(None) => {}
             Ok(Some(entry)) if entry.kind == rightkit_fs::EntryKind::File => {}

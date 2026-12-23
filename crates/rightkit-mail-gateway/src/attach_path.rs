@@ -26,7 +26,7 @@ use super::outcome::AgentError;
 use rightkit_fs::digest::Sha256Hasher;
 use serde::Serialize;
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 /// Longest path accepted, in characters.
 pub const PATH_MAX: usize = 1024;
@@ -98,7 +98,9 @@ pub trait AttachFiles: Send + Sync {
     fn store(&self, agent_id: &str, path: &str, bytes: &[u8]) -> Result<Imported, ImportError>;
 }
 
-/// Check a requested path as text. Pure: no file is touched.
+/// Check a requested path as text. Pure: no file is touched. Windows reads `/` as `\` and opens a
+/// path that starts with any two of them as a network or device path, which can send the user's
+/// login to that server, so on Windows only a plain drive path passes.
 pub fn validate_path(raw: &str) -> Result<(), AgentError> {
     let bad = |m: &str| AgentError::BadRequest(m.into());
     if raw.is_empty() || raw.chars().count() > PATH_MAX || raw.chars().any(|c| c.is_control()) {
@@ -106,10 +108,14 @@ pub fn validate_path(raw: &str) -> Result<(), AgentError> {
             "`path` is required (an absolute file path of 1 to 1024 characters)",
         ));
     }
-    if raw.starts_with("\\\\") || raw.starts_with("//") {
+    let p = Path::new(raw);
+    let drive = matches!(p.components().next(), Some(Component::Prefix(d)) if matches!(d.kind(), Prefix::Disk(_)));
+    let slash = |c: char| c == '/' || c == '\\';
+    if raw.chars().take_while(|c| slash(*c)).count() > 1
+        || (cfg!(windows) && p.is_absolute() && !drive)
+    {
         return Err(bad("network and device paths are not accepted"));
     }
-    let p = Path::new(raw);
     if !p.is_absolute() {
         return Err(bad("`path` must be an absolute path"));
     }
@@ -198,5 +204,64 @@ impl AttachFiles for FsFiles {
             bytes,
             &import_file::defender_scan,
         )
+    }
+}
+
+#[cfg(test)]
+mod validate_path_tests {
+    use super::*;
+
+    fn refusal(path: &str) -> String {
+        match validate_path(path) {
+            Err(AgentError::BadRequest(why)) => why.to_string(),
+            other => panic!("{path}: {other:?}"),
+        }
+    }
+
+    /// Windows opens each of these as a network or device path, whichever slashes are used.
+    #[test]
+    fn a_network_or_device_path_is_refused_in_every_slash_form() {
+        for path in [
+            r"\\server\share\a.txt",
+            "//server/share/a.txt",
+            r"\/server\share\a.txt",
+            r"/\server\share\a.txt",
+            r"\\?\C:\Users\a.txt",
+            r"\\?\UNC\server\share\a.txt",
+            r"\/?\UNC\server\share\a.txt",
+            r"\\.\C:\Users\a.txt",
+            r"/\.\pipe\a",
+        ] {
+            assert_eq!(
+                refusal(path),
+                "network and device paths are not accepted",
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_that_is_not_from_a_drive_or_root_is_refused() {
+        for path in [
+            r"\??\C:\Users\a.txt",
+            r"\??\UNC\server\share\a.txt",
+            r"C:a.txt",
+            r"C:..\a.txt",
+            "a.txt",
+        ] {
+            assert_eq!(refusal(path), "`path` must be an absolute path", "{path}");
+        }
+    }
+
+    #[test]
+    fn a_plain_absolute_path_is_accepted() {
+        let plain: &[&str] = if cfg!(windows) {
+            &[r"C:\Users\a.txt", "C:/Users/a.txt", r"c:\a.txt"]
+        } else {
+            &["/Users/me/a.txt", "/a.txt"]
+        };
+        for path in plain {
+            assert!(validate_path(path).is_ok(), "{path}");
+        }
     }
 }

@@ -616,3 +616,49 @@ impl SelfUpdater {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(version: &str) -> Release {
+        Release {
+            version: version.into(),
+            notes: String::new(),
+            size: 0,
+            sha256: String::new(),
+            path: "/a".into(),
+        }
+    }
+
+    #[test]
+    fn a_scheduled_check_offers_each_version_once_and_a_requested_one_again() {
+        let mut state = State::new();
+        assert!(state.take(Ok(Some(release("1.0.1"))), false, str::to_string));
+        state.prompt = None;
+        assert!(!state.take(Ok(Some(release("1.0.1"))), false, str::to_string));
+        assert!(state.take(Ok(Some(release("1.0.1"))), true, str::to_string));
+    }
+
+    #[test]
+    fn losing_the_source_drops_the_offer_but_not_a_restart() {
+        let mut state = State::new();
+        state.prompt = Some(Phase::Available);
+        state.take(Err("not_configured"), false, str::to_string);
+        assert_eq!(state.prompt, None);
+        state.prompt = Some(Phase::Restart);
+        state.take(Err("not_configured"), false, str::to_string);
+        assert_eq!(state.prompt, Some(Phase::Restart));
+    }
+
+    #[test]
+    fn a_phase_moves_the_offer_only_while_one_is_up() {
+        let mut state = State::new();
+        state.enter(Phase::Preparing);
+        assert_eq!(state.prompt, None);
+        assert_eq!(state.stage, Status::Downloading(Some(1.0)));
+        state.prompt = Some(Phase::Available);
+        state.enter(Phase::Installing);
+        assert_eq!(state.prompt, Some(Phase::Installing));
+    }
+}

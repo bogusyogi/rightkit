@@ -34,6 +34,7 @@ pub mod legacy_import;
 pub mod library;
 pub mod markdown_index;
 pub mod markdown_resources;
+mod path_text;
 #[cfg(feature = "remote-images")]
 pub mod remote_images;
 pub mod settings;

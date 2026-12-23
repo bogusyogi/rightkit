@@ -953,11 +953,11 @@ fn normalize_references(refs: Option<&Value>) -> RecipeResult<Vec<String>> {
         let Some(s) = r.as_str().filter(|s| !s.trim().is_empty()) else {
             return Err(bad("Image references must be non-empty path strings".into()));
         };
-        let p = Path::new(s);
+        let p = rightkit_media_gen::caller_path::caller_path(s)?;
         if !p.exists() {
             return Err(bad(format!("Image reference does not exist: {s}")));
         }
-        if !image_ext(p) {
+        if !image_ext(&p) {
             return Err(bad(format!("Image reference must be an image file: {s}")));
         }
         out.push(s.to_string());

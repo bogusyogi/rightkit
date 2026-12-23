@@ -539,3 +539,6 @@ pub(crate) fn now_epoch_secs() -> i64 {
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests;

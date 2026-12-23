@@ -73,3 +73,91 @@ pub fn settings_from_values(
     }
     serde_json::from_value(Value::Object(merged)).unwrap_or_else(|_| defaults.clone())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn scratch_dir() -> std::path::PathBuf {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ingest-persisted-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn defaults() -> Settings {
+        Settings {
+            output_dir: "/default/out".into(),
+            keep_media: true,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn values_decode_like_the_file_reader_without_a_second_read() {
+        let values = match serde_json::json!({
+            "output_dir": "/mine",
+            "keep_media": "yes",
+            "unknown_key": 1
+        }) {
+            Value::Object(map) => map,
+            _ => unreachable!(),
+        };
+        let got = settings_from_values(&values, &defaults());
+        assert_eq!(got.output_dir, "/mine", "a valid field is kept");
+        assert!(
+            got.keep_media,
+            "an invalid required field takes the default"
+        );
+        assert_eq!(
+            got.downloads_dir, None,
+            "an omitted optional field stays unset"
+        );
+
+        let empty = serde_json::Map::new();
+        let got = settings_from_values(&empty, &defaults());
+        assert_eq!(
+            got.output_dir, "/default/out",
+            "a missing required field takes the default"
+        );
+    }
+
+    #[test]
+    fn reads_repair_fields_keep_the_file_untouched_and_default_when_missing() {
+        // One invalid field falls back; the file is read without writing.
+        {
+            let dir = scratch_dir();
+            let path = dir.join("settings.json");
+            let body = r#"{"output_dir":"/mine","keep_media":"yes"}"#;
+            std::fs::write(&path, body).unwrap();
+
+            let got = read_persisted_settings(&path, &defaults());
+
+            assert_eq!(got.output_dir, "/mine", "valid field is kept");
+            assert!(got.keep_media, "invalid field takes the caller default");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+            let mut names: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["settings.json"], "a read leaves no lock or backup");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        // A missing file yields the caller defaults and writes nothing.
+        {
+            let dir = scratch_dir();
+            let path = dir.join("settings.json");
+            let got = read_persisted_settings(&path, &defaults());
+            assert_eq!(got.output_dir, "/default/out");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}

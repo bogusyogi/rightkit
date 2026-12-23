@@ -294,3 +294,29 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 }
+
+#[cfg(test)]
+mod save_target_grant_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_granted_pdf_save_target_is_accepted() {
+        let folder = tempfile::tempdir().expect("folder");
+        let broker = PathBroker::with_app_name("Example");
+        let pdf = folder.path().join("a.PDF");
+        let other = folder.path().join("a.txt");
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+
+        assert!(matches!(
+            require_pdf_target(&broker, &text(&pdf)),
+            Err(ShellError::BrokerDenied(_))
+        ));
+        broker.grant_save_target(&pdf).expect("grant");
+        broker.grant_save_target(&other).expect("grant");
+        assert!(require_pdf_target(&broker, &text(&pdf)).is_ok());
+        assert!(matches!(
+            require_pdf_target(&broker, &text(&other)),
+            Err(ShellError::Invalid(_))
+        ));
+    }
+}

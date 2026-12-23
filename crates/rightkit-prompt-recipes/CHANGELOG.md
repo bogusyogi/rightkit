@@ -2,6 +2,7 @@
 
 ## 0.2.2 (2026-11-16)
 
+- Security: character images, image references, template base files, swap slots and `content_root` refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.
 - Added `register_approval_kinds()` (feature `commands`): registers the `recipes`, `recipe_templates` and `video_templates` approval kinds, so `studio.approvals.challenge` resolves a stored draft's inputs (#1516).
 
 ## 0.2.1 (2026-11-16)

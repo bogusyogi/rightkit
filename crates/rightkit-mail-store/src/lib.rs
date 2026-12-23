@@ -17,4 +17,6 @@ pub mod db_schema;
 pub mod db_schema_v21;
 pub mod host;
 pub mod safety;
+#[cfg(test)]
+mod test_host;
 mod utc_stamp;

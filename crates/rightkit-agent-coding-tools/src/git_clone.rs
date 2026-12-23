@@ -216,3 +216,53 @@ fn clone(
         "headBranch": repo.head().ok().and_then(|head| head.shorthand().ok().map(str::to_string))
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::WorkspaceTrust;
+
+    fn ctx(root: &std::path::Path, mode: PermissionMode) -> ToolContext {
+        ToolContext::new("git-clone-test", root, mode, WorkspaceTrust::Trusted)
+    }
+
+    #[tokio::test]
+    async fn clone_refuses_non_https_remote() {
+        let workspace = tempfile::tempdir().unwrap();
+        let result = GitCloneTool
+            .execute(
+                json!({"remote_url": "file:///nonexistent/source.git", "repo_path": "clone"}),
+                &ctx(workspace.path(), PermissionMode::Bypass),
+            )
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("HTTPS"));
+    }
+
+    #[tokio::test]
+    async fn clone_rejects_non_empty_destination() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(workspace.path().join("existing.txt"), "x").unwrap();
+        let result = GitCloneTool
+            .execute(
+                json!({"remote_url": "https://github.com/example/example.git"}),
+                &ctx(workspace.path(), PermissionMode::Bypass),
+            )
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("not empty"));
+    }
+
+    #[tokio::test]
+    async fn clone_requires_approval_outside_bypass() {
+        let workspace = tempfile::tempdir().unwrap();
+        let result = GitCloneTool
+            .execute(
+                json!({"remote_url": "https://github.com/example/example.git"}),
+                &ctx(workspace.path(), PermissionMode::AutoSafe),
+            )
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("requires approval"));
+    }
+}

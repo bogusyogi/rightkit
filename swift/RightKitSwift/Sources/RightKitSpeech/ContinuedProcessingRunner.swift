@@ -74,7 +74,7 @@ public final class ContinuedProcessingRunner<Outcome: Sendable> {
                 return
             }
             nonisolated(unsafe) let launched = task
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self else {
                     launched.setTaskCompleted(success: false)
                     return
@@ -190,7 +190,7 @@ public final class ContinuedProcessingRunner<Outcome: Sendable> {
         }
         let expiring = ExpiringTask(task)
         task.expirationHandler = { @Sendable [weak self] in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.trace("continued_processing_expired", [
                     "identifier": expiring.task?.identifier ?? "unknown",

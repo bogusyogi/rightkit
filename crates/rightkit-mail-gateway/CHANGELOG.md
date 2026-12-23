@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- **Security:** pairing an agent with an account the app does not have is refused again, before anything is created, and `registry::set_accounts` refuses to add one. The rule was a foreign key of the `agent_accounts` table and went when accounts became grants in 0.2.0; such a grant would have opened the mailbox to the agent once the account was connected.
+- **Security:** `attach_file` refuses a network or device path in every slash form. `\/server\share` and `/\server\share` passed, and Windows opens both as a network path, which could offer the user's login to that server when the approval card was made. On Windows only a plain drive path (`C:\...`) is accepted.
+
 ## 0.2.0
 
 - Breaking: on `rightkit-agent-gateway` 0.4.0 (bogusyogi/rightkit#2126). An agent's profile and accounts are views of its grant in `rightkit-agent-tools`. Added `registry::migrate_to_grants(conn)` and `GrantMigration`: the host (MailRight) runs it once at start-up, after the mail store's schema, before any agent call. The registry functions keep their signatures.

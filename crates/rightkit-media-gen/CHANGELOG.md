@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5
+
+- Security: a path named by a caller is refused from its text when it is a network or device path (two leading slashes in any mix), before the disk is asked. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. Covers `asset.import`, `asset.delete`, the avatar and lip-sync inputs, the voice clone, import, batch and export paths, the local Blender and local image inputs, and every upload to fal storage. A drive path in its long form (`\\?\C:\..`), as this crate itself returns on Windows, stays accepted.
+- New `caller_path`: the check, for crates that take paths for this one.
+
 ## 0.2.4
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.2.3 requires 0.4.9; `rightkit-roots` 0.3.0, which the published 0.2.3 does not declare. The 0.2.3 manifest on crates.io stays as published; this version carries the new requirements.

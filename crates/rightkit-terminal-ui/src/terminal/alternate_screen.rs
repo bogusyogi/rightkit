@@ -205,3 +205,6 @@ impl AlternateScreen {
         screen_result
     }
 }
+
+#[cfg(test)]
+mod tests;

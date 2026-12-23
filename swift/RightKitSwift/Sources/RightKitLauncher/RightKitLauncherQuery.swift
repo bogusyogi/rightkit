@@ -112,7 +112,7 @@ public final class RightKitLookupCache {
             let lookup = self.lookup
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let value = lookup(word) ?? ""
-                DispatchQueue.main.async {
+                DispatchQueue.main.async { [weak self] in
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         self.pending.remove(key)

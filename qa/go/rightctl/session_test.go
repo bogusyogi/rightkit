@@ -205,17 +205,22 @@ func TestATimedOutWaitLeavesNoPictureWhileItIsOff(t *testing.T) {
 func TestOnlyAVerifiedRestoreIsAGoodClose(t *testing.T) {
 	for name, end := range map[string]struct {
 		how, reply string
-		good       bool
+		says       string
 	}{
-		"verified":     {answer, `{"restore":{"verified":true}}`, true},
-		"not verified": {answer, `{"restore":{"verified":false}}`, false},
-		"no word":      {answer, `{}`, false},
-		"not JSON":     {answer, "restored", false},
-		"failed":       {failure, "no session is open", false},
+		"verified":     {answer, `{"restore":{"verified":true}}`, "closed: "},
+		"not verified": {answer, `{"restore":{"verified":false}}`, "NOT RESTORED: "},
+		"no word":      {answer, `{}`, "NOT RESTORED: "},
+		"not JSON":     {answer, "restored", "NOT RESTORED: "},
+		"failed":       {failure, "no session is open", "NOT RESTORED: "},
+		"refused": {failure, `{"error":{"code":"failed","message":"the restore is not verified: {\"error\":\"still running: app\"}"}}`,
+			"NOT RESTORED: "},
+		"helpers left": {failure, `{"error":{"code":"failed","message":"the restore is verified, but processes the dev app started ` +
+			`are still running: helper (12), worker (13); end them, then close again"}}`,
+			"restored, but still running: helper (12), worker (13); "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run, _ := play(t, end.how, end.reply, func(s *Session) { s.Close() })
-			if run.failed == end.good || strings.Contains(run.said.String(), "NOT RESTORED") == end.good {
+			if run.failed != (name != "verified") || !strings.HasPrefix(run.said.String(), end.says) {
 				t.Fatalf("failed: %t, said: %s", run.failed, &run.said)
 			}
 		})

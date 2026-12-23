@@ -398,3 +398,26 @@ pub(crate) fn account_unlock_key(
         .map_err(|_| Error::Format("key derivation failed"))?;
     Ok(Key::from_bytes(out))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kdf_parameters_are_bounded_both_ways() {
+        let weak = KdfParams {
+            memory_kib: 1024,
+            iterations: 3,
+            lanes: 1,
+        };
+        let huge = KdfParams {
+            memory_kib: u32::MAX,
+            iterations: 3,
+            lanes: 4,
+        };
+        assert!(weak.validate().is_err());
+        assert!(huge.validate().is_err());
+        assert!(KdfParams::recommended().validate().is_ok());
+        assert!(KdfParams::minimum().validate().is_ok());
+    }
+}

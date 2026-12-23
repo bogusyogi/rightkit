@@ -17,7 +17,7 @@ path = "src/lib.rs"
 # SQLCipher on LibTomCrypt. Existing mailboxes are read through this provider; do not drop it.
 rightkit-db = { version = "0.5.13", default-features = false, features = ["sqlcipher-libtomcrypt"], path = "../rightkit-db" }
 rightkit-mail-store = { version = "0.4.0", path = "../rightkit-mail-store" }
-rightkit-mail-gateway = { version = "0.2.0", path = "../rightkit-mail-gateway" }
+rightkit-mail-gateway = { version = "0.2.1", path = "../rightkit-mail-gateway" }
 rightkit-mail = { version = "0.1.3", path = "../rightkit-mail" }
 rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis" }
 rightkit-ai-keys = { version = "0.1.1", path = "../rightkit-ai-keys" }

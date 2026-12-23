@@ -75,3 +75,34 @@ pub fn real_folder(folder: &Path) -> Result<(), FolderProblem> {
         _ => Err(FolderProblem::NotAFolder),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_stops_at_the_count_and_at_the_bytes() {
+        let mut quota = RollingQuota::new(2, 10, Duration::from_secs(3600));
+        assert!(!quota.take(11));
+        assert!(quota.take(10));
+        assert!(!quota.take(1));
+        assert!(quota.take(0));
+        assert!(!quota.take(0));
+    }
+
+    #[test]
+    fn an_old_send_leaves_the_window() {
+        let mut quota = RollingQuota::new(1, 10, Duration::ZERO);
+        assert!(quota.take(10));
+        assert!(quota.take(10));
+    }
+
+    #[test]
+    fn the_reserve_is_the_larger_of_the_floor_and_a_twentieth() {
+        assert!(fits_with_reserve(100, 15, 5, 10));
+        assert!(!fits_with_reserve(100, 14, 5, 10));
+        assert!(fits_with_reserve(1000, 55, 5, 10));
+        assert!(!fits_with_reserve(1000, 54, 5, 10));
+        assert!(!fits_with_reserve(100, u64::MAX - 1, u64::MAX, 10));
+    }
+}

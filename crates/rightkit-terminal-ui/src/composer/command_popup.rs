@@ -764,3 +764,115 @@ impl WidgetRef for CompletionPopup {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn popup(filter: &str) -> CompletionPopup {
+        let mut p = CompletionPopup::new();
+        p.set_catalog(vec![
+            CompletionCandidate::new("help", "Show available commands, grouped.")
+                .with_aliases(["?"]),
+            CompletionCandidate::new(
+                "providers",
+                "Providers & account \u{2014} sign in, API keys, models",
+            )
+            .with_aliases(["account"]),
+            CompletionCandidate::new("quit", "Quit").with_aliases(["exit", "q"]),
+            CompletionCandidate::new("logs", "Show recent log output."),
+        ]);
+        p.on_composer_text_change(&format!("/{filter}"));
+        p
+    }
+
+    fn names(p: &CompletionPopup) -> Vec<String> {
+        p.visible().iter().map(|c| c.name.clone()).collect()
+    }
+
+    /// `/agents` is a real catalog row: typing its prefix surfaces it, and
+    /// its summary is the one the help listing renders.
+    #[test]
+    fn agents_row_surfaces_in_the_popup_by_name() {
+        let mut p = CompletionPopup::new();
+        p.set_catalog(vec![
+            CompletionCandidate::new(
+                "agents",
+                "Open the subagent picker: live status, read-only transcript, stop.",
+            ),
+            CompletionCandidate::new("logs", "Show recent log output."),
+        ]);
+        p.on_composer_text_change("/age");
+        assert_eq!(names(&p), vec!["agents"]);
+        p.on_composer_text_change("/agents");
+        assert_eq!(names(&p), vec!["agents"]);
+        assert_eq!(
+            p.selected_candidate().map(|c| c.name.as_str()),
+            Some("agents")
+        );
+    }
+
+    #[test]
+    fn login_surfaces_providers_via_description() {
+        assert_eq!(names(&popup("login")), vec!["providers"]);
+    }
+
+    #[test]
+    fn exit_alias_surfaces_quit() {
+        assert_eq!(names(&popup("exit")), vec!["quit"]);
+    }
+
+    #[test]
+    fn account_alias_surfaces_providers() {
+        assert_eq!(names(&popup("account")), vec!["providers"]);
+    }
+
+    #[test]
+    fn name_and_alias_matches_rank_above_description_matches() {
+        // "log" prefixes `logs` by name; "login"-style description matches
+        // for other rows must come after it.
+        let mut p = CompletionPopup::new();
+        p.set_catalog(vec![
+            CompletionCandidate::new("providers", "Providers \u{2014} log in here"),
+            CompletionCandidate::new("logs", "Show output."),
+        ]);
+        p.on_composer_text_change("/log");
+        assert_eq!(names(&p), vec!["logs", "providers"]);
+    }
+
+    #[test]
+    fn description_match_requires_word_boundary_and_min_length() {
+        // short filter "ke" would prefix "keys"; ignored (too noisy)
+        assert!(!names(&popup("ke")).contains(&"providers".to_string()));
+        // mid-word "ign" (inside "sign") must not match
+        assert!(!names(&popup("ign")).contains(&"providers".to_string()));
+    }
+
+    #[test]
+    fn filter_narrows_as_you_type() {
+        let all = names(&popup(""));
+        assert_eq!(all.len(), 4);
+        assert_eq!(names(&popup("q")), vec!["quit".to_string()]);
+        assert_eq!(names(&popup("he")), vec!["help".to_string()]);
+        assert!(names(&popup("zzz")).is_empty());
+    }
+
+    #[test]
+    fn selection_wraps_and_selected_candidate_follows_it() {
+        let mut p = popup("");
+        assert_eq!(
+            p.selected_candidate().map(|c| c.name.as_str()),
+            Some("help")
+        );
+        p.move_up();
+        assert_eq!(
+            p.selected_candidate().map(|c| c.name.as_str()),
+            Some("logs")
+        );
+        p.move_down();
+        assert_eq!(
+            p.selected_candidate().map(|c| c.name.as_str()),
+            Some("help")
+        );
+    }
+}

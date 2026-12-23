@@ -1124,3 +1124,208 @@ fn spawn_in_background(
     let status = if queued { "queued" } else { "running" };
     ToolResult::ok(json!({"agentId": child_id, "status": status}).to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+
+    #[test]
+    fn parse_spawn_options_honors_explicit_visible_true() {
+        let options =
+            parse_spawn_options(&json!({"role": "coder", "task": "fix", "visible": true})).unwrap();
+        assert!(options.visible);
+    }
+
+    #[test]
+    fn parse_spawn_options_rejects_non_boolean_visible() {
+        let err = parse_spawn_options(&json!({"role": "coder", "task": "fix", "visible": "yes"}))
+            .unwrap_err();
+        assert!(err.contains("'visible' must be a boolean"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_spawn_options_carries_worktree_branch_path_and_cleanup() {
+        let options = parse_spawn_options(&json!({
+            "role": "coder",
+            "task": "fix the bug",
+            "worktree": {
+                "branch": "codex/fix-bug",
+                "path": "D:/tmp/rightkit-agent-wt",
+                "cleanup": true
+            }
+        }))
+        .unwrap();
+        let worktree = options.worktree.unwrap();
+        assert_eq!(worktree.branch.as_deref(), Some("codex/fix-bug"));
+        assert_eq!(worktree.path.as_deref(), Some("D:/tmp/rightkit-agent-wt"));
+        assert!(worktree.cleanup);
+    }
+
+    #[test]
+    fn parse_spawn_options_carries_max_turns() {
+        let options =
+            parse_spawn_options(&json!({"role": "coder", "task": "fix", "maxTurns": 7})).unwrap();
+        assert_eq!(options.max_iterations, Some(7));
+        assert!(options.worktree.is_none());
+    }
+
+    #[test]
+    fn parse_spawn_options_carries_authenticated_cli_runtime() {
+        let options = parse_spawn_options(&json!({
+            "role": "reviewer",
+            "task": "audit",
+            "runtime": {
+                "kind": "authenticated_cli",
+                "providerId": "codex",
+                "modelId": "o3",
+                "accountProfileId": "codex/default"
+            }
+        }))
+        .unwrap();
+        match options.runtime {
+            Some(SpawnRuntimeKind::AuthenticatedCli {
+                provider_id,
+                model_id,
+                account_profile_id,
+            }) => {
+                assert_eq!(provider_id, "codex");
+                assert_eq!(model_id.as_deref(), Some("o3"));
+                assert_eq!(account_profile_id, "codex/default");
+            }
+            other => panic!("expected authenticated_cli runtime, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_spawn_options_rejects_unknown_runtime_kind() {
+        let err = parse_spawn_options(&json!({
+            "role": "coder",
+            "task": "fix",
+            "runtime": {"kind": "kiro"}
+        }))
+        .unwrap_err();
+        assert!(err.contains("runtime.kind"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_spawn_options_carries_continue_agent_continuity() {
+        let options = parse_spawn_options(&json!({
+            "role": "coder",
+            "task": "follow up",
+            "continuity": {
+                "kind": "continue_agent",
+                "continueAgentId": "child-abc"
+            }
+        }))
+        .unwrap();
+        match options.continuity {
+            Some(SubagentContinuity::ContinueAgent { continue_agent_id }) => {
+                assert_eq!(continue_agent_id, "child-abc")
+            }
+            other => panic!("expected ContinueAgent, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn agent_path_parses_bare_child_id() {
+        let path = AgentPath::parse("cli-agent-abc123").unwrap();
+        assert_eq!(path.parent_agent_id, None);
+        assert_eq!(path.agent_id, "cli-agent-abc123");
+    }
+
+    #[test]
+    fn agent_path_parses_parent_child_path() {
+        let path = AgentPath::parse("root-agent/child-agent").unwrap();
+        assert_eq!(path.parent_agent_id.as_deref(), Some("root-agent"));
+        assert_eq!(path.agent_id, "child-agent");
+    }
+
+    #[test]
+    fn agent_path_rejects_empty_input() {
+        assert!(AgentPath::parse("   ").is_err());
+    }
+
+    #[test]
+    fn aggregate_wait_outcomes_requires_all_targets() {
+        assert_eq!(aggregate_wait_outcomes(&[]), None);
+    }
+
+    #[test]
+    fn aggregate_wait_outcomes_prioritizes_failed_over_cancelled_and_completed() {
+        let a = AgentPath::parse("a").unwrap();
+        let b = AgentPath::parse("b").unwrap();
+        let c = AgentPath::parse("c").unwrap();
+        let statuses = vec![
+            (a, SubagentTerminalStatus::Completed),
+            (b, SubagentTerminalStatus::Cancelled),
+            (c, SubagentTerminalStatus::Failed),
+        ];
+        assert_eq!(
+            aggregate_wait_outcomes(&statuses),
+            Some(SubagentTerminalStatus::Failed)
+        );
+    }
+
+    #[test]
+    fn aggregate_wait_outcomes_all_completed_resolves_completed() {
+        let a = AgentPath::parse("a").unwrap();
+        let b = AgentPath::parse("b").unwrap();
+        let statuses = vec![
+            (a, SubagentTerminalStatus::Completed),
+            (b, SubagentTerminalStatus::Completed),
+        ];
+        assert_eq!(
+            aggregate_wait_outcomes(&statuses),
+            Some(SubagentTerminalStatus::Completed)
+        );
+    }
+
+    fn parent_ctx() -> ToolContext {
+        ToolContext::new(
+            "parent",
+            std::env::temp_dir(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    #[tokio::test]
+    async fn wait_for_subagents_rejects_empty_agent_paths() {
+        let result = WaitForSubagentTool
+            .execute(json!({"agentPaths": []}), &parent_ctx())
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("agentPaths"));
+    }
+
+    #[tokio::test]
+    async fn wait_for_subagents_fails_closed_without_supervisor() {
+        let result = WaitForSubagentTool
+            .execute(
+                json!({"agentPaths": ["root/child-1", "child-2"], "timeoutMs": 5000}),
+                &parent_ctx(),
+            )
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("SubagentSupervisor"));
+    }
+
+    #[tokio::test]
+    async fn interrupt_subagent_requires_agent_path() {
+        let result = InterruptSubagentTool
+            .execute(json!({}), &parent_ctx())
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("agentPath"));
+    }
+
+    #[tokio::test]
+    async fn interrupt_subagent_fails_closed_without_supervisor() {
+        let result = InterruptSubagentTool
+            .execute(json!({"agentPath": "root/child-1"}), &parent_ctx())
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("SubagentSupervisor"));
+    }
+}
