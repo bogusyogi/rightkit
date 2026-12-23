@@ -9,6 +9,7 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - macOS: `RightKitPasteKeystroke` (RightKitAccessibility; activate the target, then send Command V, refused under secure input; the host handles both refusals) and `RightKitTextInputCapture` (RightKitUI; a marked-text aware key capture view). Additive.
 - RightKitSystem (macOS): `RightKitPermissionProbes.notifications()`, the silent notification grant status. Additive.
 - macOS: `RightKitClaudeAccountWatcher` (RightKitAgentSessions, now depends on RightKitWatch) and `RightKitAccountHome` (RightKitSystem; the host names its profiles folder and the variables to drop). Additive.
+- New target and product `RightKitLauncher`: `RightKitAppIndex` and `RightKitLauncherApp` (application scan and fuzzy ranking; the host passes the folders). RightKitSystem: `RightKitProcesses.firstArgument(of:)`. Additive.
 - RightKitCredentials: `AppLockCoordinator.approve(reason:)` passes only for an owner verified now, through `OwnerAuthenticating.authenticateFresh` (biometric reuse zero; an authenticator without it approves nothing). `SystemOwnerAuthentication(passesWhenPasscodeVanishes:)`.
 - RightKitHotkeys: `RightKitWatchedEventTap` (the tap is created again after wake, session return and unlock; handler latency is reported) and `RightKitSystemReturn`.
 - RightKitSystem: `RightKitProcesses.isVerifiedAlive`, which trusts no pid it cannot match by start time or working directory. `startTime` falls back to the kernel process table when `proc_pidinfo` is refused.

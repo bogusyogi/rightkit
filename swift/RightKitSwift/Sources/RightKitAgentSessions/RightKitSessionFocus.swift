@@ -2,13 +2,14 @@
 import AppKit
 import Darwin
 import Foundation
+import RightKitSystem
 
 public enum RightKitSessionFocus {
     @discardableResult
     public static func focus(pid: pid_t, report: @escaping @Sendable (String) -> Void) async -> Bool {
         let app = owningApp(of: pid)
         let tty = tty(of: pid)
-        let cwd = currentDirectory(of: pid)
+        let cwd = RightKitProcesses.currentDirectory(of: pid)
         await Task.detached(priority: .userInitiated) {
             _ = RightKitTerminalTabFocus.selectTab(bundleID: app?.bundleIdentifier, pid: pid, tty: tty,
                                                    cwd: cwd, report: report)
@@ -30,18 +31,6 @@ public enum RightKitSessionFocus {
               let name = devname(info.kp_eproc.e_tdev, S_IFCHR)
         else { return nil }
         return String(cString: name)
-    }
-
-    public static func currentDirectory(of pid: pid_t) -> String? {
-        var info = proc_vnodepathinfo()
-        let read = proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info,
-                                Int32(MemoryLayout<proc_vnodepathinfo>.size))
-        guard read == Int32(MemoryLayout<proc_vnodepathinfo>.size) else { return nil }
-        return withUnsafePointer(to: &info.pvi_cdir.vip_path) { pointer in
-            pointer.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
-                String(cString: $0)
-            }
-        }
     }
 
     @discardableResult
