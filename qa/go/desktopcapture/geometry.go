@@ -1,6 +1,3 @@
-// Package desktopcapture is the Go form of desktop_capture.rs: native-surface capture for visual
-// journeys (window discovery, stills, frame sequences, a pointer helper and PNG statistics).
-//
 // Package desktopcapture holds the geometry of an app's native windows as a journey observes them:
 // boxes, what the windows look like, and whether one fits or covers another. Pictures come from the
 // right-ctl session.
@@ -8,6 +5,7 @@ package desktopcapture
 
 import (
 	"cmp"
+	"encoding/json"
 	"math"
 	"slices"
 	"strings"
