@@ -35,19 +35,31 @@ test("a message the daemon takes resolves", async () => {
   await sender()("hello");
 });
 
-test("a repeat after a lost answer is the same message to the daemon, and one after a refusal is a new one", async () => {
-  const nonces = [];
-  const answers = [() => Promise.reject(new TypeError("offline")), () => new Response("{}", { status: 503 }), () => new Response("{}", { status: 202 })];
+/** Sends "hello" once for each answer and returns the nonces the daemon saw. */
+async function nonces(...answers) {
+  const seen = [];
   globalThis.fetch = async (_url, { body }) => {
-    nonces.push(JSON.parse(body).nonce);
-    return answers[nonces.length - 1]();
+    seen.push(JSON.parse(body).nonce);
+    return answers[seen.length - 1]();
   };
   const send = sender();
-  await assert.rejects(send("hello"));
-  await assert.rejects(send("hello"));
-  await send("hello");
-  assert.equal(nonces[0], nonces[1]);
-  assert.notEqual(nonces[1], nonces[2]);
+  for (const _ of answers) await send("hello").catch(() => {});
+  return seen;
+}
+const lost = () => Promise.reject(new TypeError("offline"));
+const refusal = (status, code, effectState) => () => Response.json({ code, effectState }, { status });
+const taken = () => new Response("{}", { status: 202 });
+
+test("a repeat keeps its nonce until the daemon takes the message", async () => {
+  const seen = await nonces(lost, refusal(409, "idempotency_outcome_pending", "unknown"), refusal(503, "idempotency_unavailable", "none"), taken, taken);
+  assert.equal(new Set(seen.slice(0, 4)).size, 1);
+  assert.notEqual(seen[3], seen[4]);
+  assert.equal(new Set(await nonces(() => new Response("bad gateway", { status: 502 }), taken)).size, 1);
+});
+
+test("a repeat of a message the daemon did nothing with, or cannot match, is a new one", async () => {
+  assert.equal(new Set(await nonces(refusal(503, "idempotency_unavailable", "none"), taken)).size, 2);
+  assert.equal(new Set(await nonces(lost, refusal(409, "idempotency_key_conflict", "none"), taken)).size, 2);
 });
 
 test("a message refused after a new session was opened is still reported", async () => {
