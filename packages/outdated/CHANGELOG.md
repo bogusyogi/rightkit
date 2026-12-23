@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 (unpublished)
+
+- Requires Node 26.15 or later.
+- Depends on the current `@rightkit/ci` (^0.5.5; 0.3.1 as published asks for ^0.3.2).
+
 ## 0.3.1 (unpublished)
 
 rightkit#1267 (open items: undeclared manifests, native sources and toolchains).

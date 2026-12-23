@@ -951,19 +951,28 @@ export function runRules({ repo = REPO, ...options }) {
   return runAppRules({ repo, rules: RULES, ...options });
 }
 
-/** The folders of the workspaces a build named (OD-31), or null when that is the whole repository: none named, one unknown, or one at the root. */
-export function namedFolders(names, gateToml) {
+/**
+ * The folders of the workspaces a build named (OD-31), or null for the whole repository: no name given, or a workspace at the root named.
+ * A name with a [workspace.x] entry is its dir (crates/<name> without one). A name without an entry is a unit Gate discovered:
+ * crates/<name> or packages/<name> whose manifest carries that name (`manifestName(file)` reads it). A name that is neither is an
+ * error, never "everything": a typo must not turn a named build into a whole-repository one, nor the reverse.
+ */
+export function namedFolders(names, gateToml, manifestName = () => null) {
   const ids = String(names ?? "").split(/\s+/).filter(Boolean);
   if (!ids.length) return null;
   const folders = [];
+  let root = false;
   for (const id of ids) {
     const body = gateToml.split(`[workspace.${id}]\n`)[1]?.split(/^\[/m)[0];
-    if (body === undefined) return null;
-    const dir = /^dir\s*=\s*"([^"]*)"/m.exec(body)?.[1] ?? `crates/${id}`;
-    if (dir === "." || dir === "") return null;
-    folders.push(dir.replace(/\/+$/, ""));
+    let dir = body === undefined ? null : /^dir\s*=\s*"([^"]*)"/m.exec(body)?.[1] ?? `crates/${id}`;
+    if (dir === null) {
+      dir = [[`crates/${id}`, "Cargo.toml"], [`packages/${id}`, "package.json"]].find(([folder, file]) => [id, `@rightkit/${id}`].includes(manifestName(`${folder}/${file}`)))?.[0] ?? null;
+      if (dir === null) throw new Error(`build named ${id}, which is neither a [workspace.${id}] of .gate.toml nor crates/${id} or packages/${id} with that name`);
+    }
+    if (dir === "." || dir === "") root = true;
+    else folders.push(dir.replace(/\/+$/, ""));
   }
-  return folders;
+  return root ? null : folders;
 }
 
 /** True when a failure names packages or crates and none of them is in a named folder: it stops that unit's publish, not this build. */
@@ -977,6 +986,28 @@ export function ofAnotherUnit(failure, folders) {
   return ![...units].some((unit) => folders.some((folder) => unit === folder || unit.startsWith(`${folder}/`) || folder.startsWith(`${unit}/`)));
 }
 
+// What a rule is about, for a build that names its workspaces (OD-31). A rule listed in RULE_UNITS reads only the records of units under
+// those roots, so a build that names none of them does not run it. A rule in FILE_SCANNERS judges each file it is handed on its own, so
+// such a build hands it the named folders and the files of no unit. A rule in neither list always runs with every file: nothing is left
+// out by silence. Push, CI and publish name nothing and run every rule over every file.
+export const RULE_UNITS = Object.freeze({ "consumer-recipe": ["crates"], "npm-recipe": ["packages"], "npm-surface": ["packages"] });
+export const FILE_SCANNERS = Object.freeze(new Set(["retired-alias", "file-url", "suite-updater-key", "engine-record-store"]));
+const within = (folder, root) => folder === root || folder.startsWith(`${root}/`);
+const unitOf = (file) => /^(?:crates|packages)\/[^/]+(?=\/)/.exec(file)?.[0] ?? null;
+
+/** The rules a build that named `folders` runs, and the ids it skips. No folders: every rule, as given. */
+export function rulesFor(rules, folders) {
+  if (!folders) return { rules, skipped: [], narrowed: [] };
+  const skipped = rules.filter((rule) => RULE_UNITS[rule.id] && !folders.some((folder) => RULE_UNITS[rule.id].some((root) => within(folder, root)))).map((rule) => rule.id);
+  const mine = (file) => { const unit = unitOf(file); return unit === null || folders.some((folder) => within(unit, folder) || within(folder, unit)); };
+  const narrowed = rules.filter((rule) => FILE_SCANNERS.has(rule.id)).map((rule) => rule.id);
+  return {
+    skipped, narrowed,
+    rules: rules.filter((rule) => !skipped.includes(rule.id)).map((rule) => (FILE_SCANNERS.has(rule.id)
+      ? { ...rule, run: (input, ...rest) => rule.run({ ...input, files: (input.files ?? []).filter(mine) }, ...rest) } : rule)),
+  };
+}
+
 export function main(argv, io = {}) {
   // RightKit checks itself with every rule: the compile/release tiers (app-check.mjs TIERS) exist for the apps, not for the owner.
   const args = argv.includes("--rule-tier") ? argv : [...argv, "--rule-tier", "release"];
@@ -985,7 +1016,9 @@ export function main(argv, io = {}) {
   // A build that names its workspaces is stopped only by what is about them or about no unit at all (OD-31). Publish and push name none.
   let elsewhere = 0;
   if (folders) {
-    options.rules = options.rules.map((rule) => ({ ...rule, run: (...values) => rule.run(...values).filter((f) => !(ofAnotherUnit(f, folders) && ++elsewhere)) }));
+    const selected = rulesFor(options.rules, folders);
+    console.log(`preflight: named build: ${selected.skipped.length} rule(s) not run (${selected.skipped.join(", ") || "none"}); ${selected.narrowed.length} read only the named folders and files of no unit (${selected.narrowed.join(", ") || "none"})`);
+    options.rules = selected.rules.map((rule) => ({ ...rule, run: (...values) => rule.run(...values).filter((f) => !(ofAnotherUnit(f, folders) && ++elsewhere)) }));
     process.on("exit", () => { if (elsewhere) console.log(`preflight: ${elsewhere} problem(s) in units this build did not name were left out (${folders.join(", ")} named); they still stop those units' publish`); });
   }
   // The gate has just passed the compile-tier rules on this exact commit (it names it in RK_PREFLIGHT_COMPILE_TIER_PASSED); running them again

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3 (unpublished)
+
+- Requires `dompurify` ^3.4.18 (GHSA-qm7q-q8h9-jg8q).
+
 ## 0.2.2 — unpublished staging
 
 - Removed (Adrian, 2026-11-03: end-to-end tests only; a built harness page on a dev server is not end to end): the real-browser tests against a harness page, their harness, `test/` (harness, SSR and Shiki browser pages), the `test:browser` script and the devDependencies `@rightkit/qa-chrome`, `esbuild`, `react-dom` and `@types/react-dom`. Nothing shipped changes.

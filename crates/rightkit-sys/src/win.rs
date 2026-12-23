@@ -149,3 +149,71 @@ fn search_windows(
     unsafe { EnumWindows(visit, (&mut search as *mut Search) as isize) };
     search.found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{find_hidden_window, find_window, image_of, known_folder};
+    use std::path::Path;
+
+    // FOLDERID_Windows, {F38BF404-1D43-42F2-9305-67DE0B28FC23}, in the in-memory GUID layout
+    // (the first three fields little-endian).
+    const WINDOWS_FOLDER: [u8; 16] = [
+        0x04, 0xF4, 0x8B, 0xF3, 0x43, 0x1D, 0xF2, 0x42, 0x93, 0x05, 0x67, 0xDE, 0x0B, 0x28, 0xFC,
+        0x23,
+    ];
+
+    #[test]
+    fn known_folder_resolves_the_windows_folder_to_system_root() {
+        let path = known_folder(&WINDOWS_FOLDER).expect("the Windows folder resolves");
+        let system_root = std::env::var_os("SystemRoot").expect("SystemRoot is set");
+        assert_eq!(
+            path.to_string_lossy().to_ascii_lowercase(),
+            system_root.to_string_lossy().to_ascii_lowercase()
+        );
+    }
+
+    #[test]
+    fn known_folder_refuses_an_id_the_shell_does_not_know() {
+        assert_eq!(known_folder(&[0u8; 16]), None);
+    }
+
+    #[test]
+    fn image_of_names_the_executable_of_this_process() {
+        let own = image_of(std::process::id()).expect("this process can be opened");
+        let exe = std::env::current_exe().expect("test binary path");
+        assert_eq!(
+            own.to_string_lossy().to_ascii_lowercase(),
+            exe.to_string_lossy().to_ascii_lowercase()
+        );
+    }
+
+    #[test]
+    fn image_of_refuses_pid_zero_and_a_pid_that_does_not_exist() {
+        assert_eq!(image_of(0), None);
+        assert_eq!(image_of(u32::MAX), None);
+    }
+
+    #[test]
+    fn find_window_finds_nothing_for_a_class_no_window_has() {
+        assert_eq!(
+            find_window("RightKitSysF10NoSuchClass", &|_: &Path| true),
+            None
+        );
+    }
+
+    #[test]
+    fn find_window_applies_the_image_filter_to_a_real_class() {
+        // Shell_TrayWnd exists on an interactive desktop; a filter that refuses every image must
+        // leave nothing found, whether or not the window exists.
+        assert_eq!(find_window("Shell_TrayWnd", &|_: &Path| false), None);
+    }
+
+    #[test]
+    fn find_hidden_window_finds_nothing_owned_by_this_process() {
+        // Shell_TrayWnd belongs to the shell, never to this test process.
+        assert_eq!(
+            find_hidden_window("Shell_TrayWnd", std::process::id(), &|_: &Path| true),
+            None
+        );
+    }
+}

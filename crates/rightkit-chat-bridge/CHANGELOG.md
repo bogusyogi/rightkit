@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Receipt notices in a chat's hook (`chatReceiptNotices`) are off unless switched on. Receipts are still kept and read with `chat receipts`. Not compiled.
 - Tests (bogusyogi/rightkit#1977): `chat.said` answers a desktop the owner check admitted and refuses a guest, a server, a record with `admit: false` and a grant holder. No behaviour change. Not compiled here.
 
 - Breaking: `install::trust_note`, `launcher_is_program`, `last_launcher_repair` and the `claude_plugin` field are removed, and `vectors::wrap_content` takes the sender mode.

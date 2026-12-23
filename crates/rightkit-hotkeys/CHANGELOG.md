@@ -2,7 +2,9 @@
 
 
 ## 0.1.10
+- `single` (`SingleHotkey`, `SingleRegistrar`, Windows `GlobalSingle`): one global shortcut kept in step with what a host wants, from Prana. Not compiled here.
 
+- New modules `slots` (`ChordSlots`: a list of global shortcuts kept in step with what a host wants) and `portable` (the stored `ctrl+opt+key` spelling and the `id=shortcut` list of changed ones), from Prana. Not compiled here.
 - `windows::HeldChord`: one global shortcut a host registers only while it wants it. Moved from a host. Not compiled.
 - `windows::hub::check_alive`: finds a low-level hook that stopped receiving events and reinstalls it, for a host to call on a slow timer. Not compiled here.
 

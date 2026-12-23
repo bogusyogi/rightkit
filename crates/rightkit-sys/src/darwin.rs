@@ -219,3 +219,161 @@ pub fn set_application_icon(path: &CStr) {
         send_none(image, sel(b"release\0"));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        drain, notify_changed, notify_register, poll_readable, screen_permissions,
+        set_application_icon, task_memory,
+    };
+    use std::ffi::{CString, c_char};
+
+    unsafe extern "C" {
+        fn notify_post(name: *const c_char) -> u32;
+    }
+
+    fn pipe() -> (i32, i32) {
+        let mut fds = [-1i32; 2];
+        // SAFETY: pipe(2) writes two descriptors into the two-int array.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        (fds[0], fds[1])
+    }
+
+    fn write_all(fd: i32, bytes: &[u8]) {
+        // SAFETY: `bytes` is a live buffer of exactly the length passed.
+        let written = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        assert_eq!(usize::try_from(written).ok(), Some(bytes.len()));
+    }
+
+    fn set_nonblocking(fd: i32) {
+        // SAFETY: F_SETFL with O_NONBLOCK takes one int and changes only this descriptor's flags.
+        let set = unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) };
+        assert_ne!(set, -1);
+    }
+
+    fn close(fd: i32) {
+        // SAFETY: the test created `fd` and closes it exactly once.
+        unsafe { libc::close(fd) };
+    }
+
+    #[test]
+    fn a_posted_notification_wakes_its_descriptor_and_is_seen_once() {
+        let name = CString::new(format!("com.rightkit.sys.f10.{}", std::process::id()))
+            .expect("the name has no NUL");
+        let registration = notify_register(&name).expect("registration succeeds");
+        assert!(!notify_changed(registration.token), "nothing is posted yet");
+        // SAFETY: `name` is NUL-terminated and lives across the call.
+        let posted = unsafe { notify_post(name.as_ptr()) };
+        assert_eq!(posted, 0, "notify_post succeeds");
+        let fd = registration.fd.expect("descriptor delivery is available");
+        let ready = poll_readable(&[fd], 2000);
+        assert!(
+            ready.iter().any(|entry| entry.fd == fd && entry.readable),
+            "the registered descriptor becomes readable"
+        );
+        assert!(
+            notify_changed(registration.token),
+            "the post is reported as a change"
+        );
+        assert!(
+            !notify_changed(registration.token),
+            "the check consumed the change"
+        );
+    }
+
+    #[test]
+    fn notify_changed_refuses_a_token_that_was_never_issued() {
+        assert!(!notify_changed(-1));
+    }
+
+    #[test]
+    fn poll_with_no_descriptors_reports_nothing() {
+        assert!(poll_readable(&[], 0).is_empty());
+    }
+
+    #[test]
+    fn poll_reports_nothing_for_an_idle_pipe_when_the_timeout_is_zero() {
+        let (read, write) = pipe();
+        assert!(poll_readable(&[read], 0).is_empty());
+        close(read);
+        close(write);
+    }
+
+    #[test]
+    fn poll_reports_a_pipe_with_data_as_readable_and_not_broken() {
+        let (read, write) = pipe();
+        write_all(write, b"x");
+        let ready = poll_readable(&[read], 1000);
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].fd, read);
+        assert!(ready[0].readable);
+        assert!(!ready[0].broken);
+        close(read);
+        close(write);
+    }
+
+    #[test]
+    fn poll_flags_a_pipe_whose_writer_has_closed_as_broken() {
+        let (read, write) = pipe();
+        close(write);
+        let ready = poll_readable(&[read], 1000);
+        assert_eq!(ready.len(), 1);
+        assert!(ready[0].broken);
+        close(read);
+    }
+
+    #[test]
+    fn drain_reads_a_pipe_to_its_end_and_reports_end_of_file() {
+        let (read, write) = pipe();
+        // More than one 64-byte chunk, so the loop runs more than once.
+        write_all(write, &[7u8; 1000]);
+        close(write);
+        assert!(drain(read), "the end of file is reported after the data");
+        close(read);
+    }
+
+    #[test]
+    fn drain_empties_a_pipe_whose_writer_is_open_and_reports_no_end_of_file() {
+        let (read, write) = pipe();
+        write_all(write, &[7u8; 100]);
+        set_nonblocking(read);
+        assert!(!drain(read), "an open writer means no end of file");
+        assert!(poll_readable(&[read], 0).is_empty(), "the pipe was emptied");
+        close(read);
+        close(write);
+    }
+
+    #[test]
+    fn drain_reports_failure_for_a_descriptor_that_is_not_open() {
+        assert!(!drain(-1));
+    }
+
+    #[test]
+    fn task_memory_footprint_rises_when_touched_memory_is_added() {
+        let (before, resident_before) = task_memory().expect("task_info answers");
+        assert!(before > 0);
+        assert!(resident_before > 0);
+        let block = std::hint::black_box(vec![1u8; 64 << 20]);
+        let (during, resident_during) = task_memory().expect("task_info answers");
+        assert!(
+            during >= before + (32 << 20),
+            "footprint {before} before, {during} with 64 MiB touched"
+        );
+        assert!(resident_during > resident_before);
+        drop(block);
+    }
+
+    #[test]
+    fn screen_permissions_gives_the_same_answer_on_repeated_queries() {
+        // The query prompts for nothing and changes nothing, so two calls agree.
+        assert_eq!(screen_permissions(), screen_permissions());
+    }
+
+    #[test]
+    fn set_application_icon_returns_for_an_image_that_is_not_there() {
+        // A missing file makes the image nil, so the call returns before it reaches NSApplication.
+        let missing =
+            CString::new("/nonexistent/rightkit-sys-f10/icon.icns").expect("the path has no NUL");
+        set_application_icon(&missing);
+    }
+}

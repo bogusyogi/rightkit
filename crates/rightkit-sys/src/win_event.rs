@@ -117,3 +117,72 @@ pub fn wait_any(events: &[Event]) -> Option<usize> {
     let index = result.wrapping_sub(WAIT_OBJECT_0) as usize;
     (index < events.len()).then_some(index)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Event, MAX_WAIT, Wait, create, post_named, signal_named, wait_any};
+
+    // Session-local event names unique to one test, so parallel tests never share an event.
+    fn unique(label: &str) -> String {
+        format!("RightKitSysF10-{label}-{}", std::process::id())
+    }
+
+    #[test]
+    fn a_manual_reset_event_stays_signalled_until_it_is_reset() {
+        let name = unique("manual");
+        let event = create(&name, true).expect("the event is created");
+        assert_eq!(event.wait(Some(0)), Wait::TimedOut);
+        assert!(signal_named(&name), "the open event accepts a signal");
+        assert_eq!(event.wait(Some(0)), Wait::Signaled);
+        assert_eq!(event.wait(Some(0)), Wait::Signaled);
+        event.reset();
+        assert_eq!(event.wait(Some(0)), Wait::TimedOut);
+    }
+
+    #[test]
+    fn an_auto_reset_event_is_consumed_by_one_wait() {
+        let name = unique("auto");
+        let event = create(&name, false).expect("the event is created");
+        post_named(&name);
+        assert_eq!(event.wait(Some(1000)), Wait::Signaled);
+        assert_eq!(event.wait(Some(0)), Wait::TimedOut);
+    }
+
+    #[test]
+    fn a_second_create_under_one_name_shares_the_signal_with_the_first() {
+        let name = unique("shared");
+        let first = create(&name, true).expect("the first event is created");
+        let second = create(&name, true).expect("the second handle opens the same event");
+        assert!(signal_named(&name));
+        assert_eq!(first.wait(Some(1000)), Wait::Signaled);
+        assert_eq!(second.wait(Some(1000)), Wait::Signaled);
+    }
+
+    #[test]
+    fn a_post_with_no_open_handle_leaves_nothing_to_signal_later() {
+        let name = unique("lost");
+        post_named(&name);
+        assert!(!signal_named(&name), "the event died with its only handle");
+    }
+
+    #[test]
+    fn wait_any_refuses_an_empty_list_and_a_list_longer_than_max_wait() {
+        assert_eq!(wait_any(&[]), None);
+        let event = create(&unique("refused"), true).expect("the event is created");
+        let too_many: Vec<Event> = vec![event; MAX_WAIT + 1];
+        assert_eq!(wait_any(&too_many), None);
+    }
+
+    #[test]
+    fn wait_any_returns_the_index_of_the_signalled_event_at_the_limit() {
+        let names: Vec<String> = (0..MAX_WAIT)
+            .map(|i| unique(&format!("limit-{i}")))
+            .collect();
+        let events: Vec<Event> = names
+            .iter()
+            .map(|name| create(name, true).expect("the event is created"))
+            .collect();
+        assert!(signal_named(&names[MAX_WAIT - 1]));
+        assert_eq!(wait_any(&events), Some(MAX_WAIT - 1));
+    }
+}

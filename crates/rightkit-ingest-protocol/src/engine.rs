@@ -522,3 +522,666 @@ pub struct CloudTransportReply {
     pub generation: u64,
     pub result: Result<CloudTransportOk, rightkit_sync::wire::WireError>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        entitlements_snapshot_for_tier, AuthStateSnapshot, EnginePaths, HistorySort, JobEvent,
+        Kind, LicenseTier, MediaAction, MediaSpec, ModelProgressEvent, Settings, Stage,
+        TranscriptImport, TranscriptVariantKind, VideoQuality,
+    };
+    use serde_json::{json, Value};
+
+    /// One request per variant: (request, wire method, log name).
+    fn sample_requests() -> Vec<(EngineRequest, &'static str, &'static str)> {
+        let paths = EnginePaths {
+            resource_dir: "/r".into(),
+            app_data_dir: "/a".into(),
+            model_path: "/m".into(),
+            tdt_model_dir: None,
+            ort_dylib_path: None,
+            pdfium_path: None,
+            tls_client_path: None,
+            whisper_runtime_root: "/w".into(),
+            ffmpeg: None,
+            ytdlp: None,
+        };
+        let init = InitPayload {
+            settings: Settings::default(),
+            paths,
+            entitlements: entitlements_snapshot_for_tier(LicenseTier::Free),
+            auth: AuthStateSnapshot::default(),
+        };
+        let item = TranscriptImport {
+            item_id: "item-1".into(),
+            title: None,
+            text: "text".into(),
+            markdown: None,
+            timed_json: None,
+            source: "https://x.test".into(),
+            kind: None,
+            duration_s: None,
+            created_at_ms: 0,
+            origin_device_id: None,
+            request_id: None,
+        };
+        let transport_reply = CloudTransportReply {
+            generation: 0,
+            result: Ok(CloudTransportOk::Done),
+        };
+        vec![
+            (EngineRequest::Init(Box::new(init)), "init", "Init"),
+            (
+                EngineRequest::SetSettings(Settings::default()),
+                "set_settings",
+                "SetSettings",
+            ),
+            (
+                EngineRequest::ReplaceEntitlements(entitlements_snapshot_for_tier(
+                    LicenseTier::Pro,
+                )),
+                "replace_entitlements",
+                "ReplaceEntitlements",
+            ),
+            (
+                EngineRequest::ReplaceAuthState(AuthStateSnapshot::default()),
+                "replace_auth_state",
+                "ReplaceAuthState",
+            ),
+            (EngineRequest::Health, "health", "Health"),
+            (
+                EngineRequest::SubmitJobs { jobs: vec![] },
+                "submit_jobs",
+                "SubmitJobs",
+            ),
+            (
+                EngineRequest::CancelJob { id: "j".into() },
+                "cancel_job",
+                "CancelJob",
+            ),
+            (
+                EngineRequest::RemoveJob { id: "j".into() },
+                "remove_job",
+                "RemoveJob",
+            ),
+            (EngineRequest::GetSnapshot, "get_snapshot", "GetSnapshot"),
+            (
+                EngineRequest::GetHistoryPage {
+                    query: None,
+                    cursor: None,
+                    limit: None,
+                    sort: None,
+                },
+                "get_history_page",
+                "GetHistoryPage",
+            ),
+            (
+                EngineRequest::GetTranscript { id: "t".into() },
+                "get_transcript",
+                "GetTranscript",
+            ),
+            (
+                EngineRequest::GetTranscriptVariant {
+                    id: "t".into(),
+                    kind: TranscriptVariantKind::Srt,
+                },
+                "get_transcript_variant",
+                "GetTranscriptVariant",
+            ),
+            (
+                EngineRequest::GetTranscriptFull { id: "t".into() },
+                "get_transcript_full",
+                "GetTranscriptFull",
+            ),
+            (
+                EngineRequest::GetTranscriptRow { id: "t".into() },
+                "get_transcript_row",
+                "GetTranscriptRow",
+            ),
+            (
+                EngineRequest::DeleteTranscript { id: "t".into() },
+                "delete_transcript",
+                "DeleteTranscript",
+            ),
+            (
+                EngineRequest::ImportTranscript { item },
+                "import_transcript",
+                "ImportTranscript",
+            ),
+            (EngineRequest::Doctor, "doctor", "Doctor"),
+            (
+                EngineRequest::WhisperRuntimeStatus,
+                "whisper_runtime_status",
+                "WhisperRuntimeStatus",
+            ),
+            (
+                EngineRequest::ModelStoreStatus { deep: false },
+                "model_store_status",
+                "ModelStoreStatus",
+            ),
+            (
+                EngineRequest::ModelStoreEnsure { model_id: None },
+                "model_store_ensure",
+                "ModelStoreEnsure",
+            ),
+            (
+                EngineRequest::ModelStoreUnregister,
+                "model_store_unregister",
+                "ModelStoreUnregister",
+            ),
+            (EngineRequest::Shutdown, "shutdown", "Shutdown"),
+            (EngineRequest::ClearLogs, "clear_logs", "ClearLogs"),
+            (
+                EngineRequest::SubmitProfileImages {
+                    url: "https://p.test".into(),
+                    limit: None,
+                },
+                "submit_profile_images",
+                "SubmitProfileImages",
+            ),
+            (
+                EngineRequest::SubmitPlaylist {
+                    url: "https://p.test".into(),
+                    limit: None,
+                    media: None,
+                },
+                "submit_playlist",
+                "SubmitPlaylist",
+            ),
+            (
+                EngineRequest::CloudSyncPlanMedia {
+                    mode: CloudQueueMode::Images,
+                    quality: None,
+                },
+                "cloud_sync_plan_media",
+                "CloudSyncPlanMedia",
+            ),
+            (
+                EngineRequest::CloudSyncControl {
+                    dir: "/sync".into(),
+                    op: CloudSyncControlOp::Start,
+                },
+                "cloud_sync_control",
+                "CloudSyncControl",
+            ),
+            (
+                EngineRequest::CloudSyncTransportPoll { wait_ms: 0 },
+                "cloud_sync_transport_poll",
+                "CloudSyncTransportPoll",
+            ),
+            (
+                EngineRequest::CloudSyncTransportReply {
+                    call_id: 1,
+                    reply: transport_reply,
+                },
+                "cloud_sync_transport_reply",
+                "CloudSyncTransportReply",
+            ),
+            (
+                EngineRequest::PreparePlayback {
+                    id: "t".into(),
+                    request_id: "r".into(),
+                    cache_root: "/cache".into(),
+                },
+                "prepare_playback",
+                "PreparePlayback",
+            ),
+            (
+                EngineRequest::CancelPlayback {
+                    request_id: "r".into(),
+                },
+                "cancel_playback",
+                "CancelPlayback",
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_request_has_its_snake_case_wire_method_and_its_log_name() {
+        for (request, method, name) in sample_requests() {
+            let (wire_method, params) = request.to_call().unwrap();
+            assert_eq!(wire_method, method, "{name}");
+            assert_eq!(request.name(), name);
+            assert!(
+                params.get("method").is_none(),
+                "{name}: method must leave params"
+            );
+        }
+    }
+
+    #[test]
+    fn every_request_survives_a_to_call_and_from_call_round_trip() {
+        for (request, _, name) in sample_requests() {
+            let (method, params) = request.to_call().unwrap();
+            let rebuilt = EngineRequest::from_call(&method, params.clone()).unwrap();
+            assert_eq!(rebuilt.to_call().unwrap(), (method, params), "{name}");
+        }
+    }
+
+    #[test]
+    fn from_call_fills_omitted_params_with_their_serde_defaults() {
+        let Ok(EngineRequest::GetHistoryPage {
+            query,
+            cursor,
+            limit,
+            sort,
+        }) = EngineRequest::from_call("get_history_page", json!({}))
+        else {
+            panic!("expected GetHistoryPage");
+        };
+        assert!(query.is_none() && cursor.is_none() && limit.is_none() && sort.is_none());
+
+        let Ok(EngineRequest::ModelStoreStatus { deep }) =
+            EngineRequest::from_call("model_store_status", json!({}))
+        else {
+            panic!("expected ModelStoreStatus");
+        };
+        assert!(!deep);
+
+        assert!(matches!(
+            EngineRequest::from_call("health", Value::Null),
+            Ok(EngineRequest::Health)
+        ));
+    }
+
+    #[test]
+    fn from_call_reads_history_sort_from_its_snake_case_name() {
+        let Ok(EngineRequest::GetHistoryPage { sort, .. }) =
+            EngineRequest::from_call("get_history_page", json!({"sort": "oldest"}))
+        else {
+            panic!("expected GetHistoryPage");
+        };
+        assert_eq!(sort, Some(HistorySort::Oldest));
+    }
+
+    #[test]
+    fn from_call_refuses_unknown_methods_missing_and_mistyped_params() {
+        assert!(EngineRequest::from_call("no_such_method", json!({})).is_err());
+        // Wire methods are snake_case: the Rust variant name is not one.
+        assert!(EngineRequest::from_call("Health", json!({})).is_err());
+        assert!(EngineRequest::from_call("cancel_job", json!({})).is_err());
+        assert!(EngineRequest::from_call("submit_jobs", json!({"jobs": "nope"})).is_err());
+        assert!(EngineRequest::from_call("get_history_page", json!({"sort": "random"})).is_err());
+    }
+
+    #[test]
+    fn from_call_takes_the_method_argument_over_a_method_key_in_params() {
+        let request = EngineRequest::from_call("health", json!({"method": "shutdown"})).unwrap();
+        assert!(matches!(request, EngineRequest::Health));
+    }
+
+    #[test]
+    fn cloud_sync_control_reads_its_nested_op_and_refuses_unknown_ops() {
+        let Ok(EngineRequest::CloudSyncControl { dir, op }) = EngineRequest::from_call(
+            "cloud_sync_control",
+            json!({"dir": "/sync", "op": {"op": "grant_consent", "choice": "start_fresh"}}),
+        ) else {
+            panic!("expected CloudSyncControl");
+        };
+        assert_eq!(dir, "/sync");
+        assert_eq!(
+            op,
+            CloudSyncControlOp::GrantConsent {
+                choice: CloudConsentChoice::StartFresh
+            }
+        );
+        assert!(EngineRequest::from_call(
+            "cloud_sync_control",
+            json!({"dir": "/sync", "op": {"op": "explode"}})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn engine_error_wire_uses_the_platform_as_message_for_needs_auth_only() {
+        let needs =
+            EngineError::new("needs_auth", "Sign in").with_details(json!({"platform": "tiktok"}));
+        assert_eq!(
+            engine_error_into_wire(needs),
+            WireError::new("needs_auth", "tiktok")
+        );
+
+        let other =
+            EngineError::new("cloud_sync", "boom").with_details(json!({"platform": "tiktok"}));
+        assert_eq!(
+            engine_error_into_wire(other),
+            WireError::new("cloud_sync", "boom")
+        );
+    }
+
+    #[test]
+    fn engine_error_wire_keeps_the_message_when_needs_auth_has_no_usable_platform() {
+        let cases = [
+            EngineError::new("needs_auth", "Sign in"),
+            EngineError::new("needs_auth", "Sign in").with_details(json!({"other": 1})),
+            EngineError::new("needs_auth", "Sign in").with_details(json!({"platform": 5})),
+        ];
+        for error in cases {
+            assert_eq!(
+                engine_error_into_wire(error),
+                WireError::new("needs_auth", "Sign in")
+            );
+        }
+    }
+
+    #[test]
+    fn engine_error_from_wire_restores_platform_details_for_needs_auth_only() {
+        let restored = engine_error_from_wire(WireError::new("needs_auth", "instagram"));
+        assert_eq!(restored.code, "needs_auth");
+        assert_eq!(restored.message, "instagram");
+        assert_eq!(restored.details, Some(json!({"platform": "instagram"})));
+
+        let other = engine_error_from_wire(WireError::new("blocked", "nope"));
+        assert_eq!(other.code, "blocked");
+        assert_eq!(other.message, "nope");
+        assert_eq!(other.details, None);
+    }
+
+    #[test]
+    fn engine_error_wire_round_trip_keeps_code_and_platform_but_replaces_the_message() {
+        let original = EngineError::new("needs_auth", "Sign in to continue")
+            .with_details(json!({"platform": "x"}));
+        let back = engine_error_from_wire(engine_error_into_wire(original));
+        assert_eq!(back.code, "needs_auth");
+        assert_eq!(back.details, Some(json!({"platform": "x"})));
+        // The wire has no details field, so the platform rides in the message and the human text is lost.
+        assert_eq!(back.message, "x");
+    }
+
+    #[test]
+    fn ok_response_answers_the_request_with_its_result() {
+        let Frame::Response {
+            id,
+            ok,
+            result,
+            error,
+            ..
+        } = ok_response(7, json!({"a": 1}))
+        else {
+            panic!("not a response frame");
+        };
+        assert_eq!((id, ok), (7, true));
+        assert_eq!(result, Some(json!({"a": 1})));
+        assert_eq!(error, None);
+    }
+
+    #[test]
+    fn err_response_carries_the_wire_error_with_the_needs_auth_platform_as_message() {
+        let error = EngineError::new("needs_auth", "Sign in first")
+            .with_details(json!({"platform": "instagram"}));
+        let Frame::Response {
+            id,
+            ok,
+            result,
+            error,
+            ..
+        } = err_response(9, error)
+        else {
+            panic!("not a response frame");
+        };
+        assert_eq!((id, ok), (9, false));
+        assert_eq!(result, None);
+        assert_eq!(error, Some(WireError::new("needs_auth", "instagram")));
+    }
+
+    #[test]
+    fn event_frame_carries_a_job_update_that_parse_event_reads_back() {
+        let event = EngineEvent::JobUpdate(JobEvent {
+            id: "job-1".into(),
+            stage: Stage::Downloading,
+            pct: 40,
+            msg: Some("fetching".into()),
+            error: None,
+            error_kind: None,
+            needs_auth: None,
+        });
+        let Frame::Event {
+            id, event: payload, ..
+        } = event_frame(Some(5), &event)
+        else {
+            panic!("not an event frame");
+        };
+        assert_eq!(id, Some(5));
+        let Some(EngineEvent::JobUpdate(back)) = parse_event(&payload) else {
+            panic!("job update did not parse");
+        };
+        assert_eq!(back.id, "job-1");
+        assert_eq!(back.stage, Stage::Downloading);
+        assert_eq!(back.pct, 40);
+        assert_eq!(back.msg.as_deref(), Some("fetching"));
+    }
+
+    #[test]
+    fn event_frame_without_a_request_id_is_unsolicited() {
+        let event = EngineEvent::ModelStoreError {
+            model_id: "m".into(),
+        };
+        assert!(matches!(
+            event_frame(None, &event),
+            Frame::Event { id: None, .. }
+        ));
+    }
+
+    #[test]
+    fn parse_event_reads_job_kind_and_camel_case_model_progress() {
+        let kind = json!({"event": "job_kind", "id": "j", "job_kind": "tiktok"});
+        let Some(EngineEvent::JobKind { id, job_kind }) = parse_event(&kind) else {
+            panic!("job_kind did not parse");
+        };
+        assert_eq!(id, "j");
+        assert_eq!(job_kind, Kind::TikTok);
+
+        let progress = json!({
+            "event": "model_store_progress",
+            "modelId": "whisper",
+            "phase": "download",
+            "file": "a.bin",
+            "received": 5,
+            "total": 10
+        });
+        let Some(EngineEvent::ModelStoreProgress(ModelProgressEvent {
+            model_id,
+            phase,
+            file,
+            received,
+            total,
+        })) = parse_event(&progress)
+        else {
+            panic!("model_store_progress did not parse");
+        };
+        assert_eq!(model_id, "whisper");
+        assert_eq!(phase, "download");
+        assert_eq!(file.as_deref(), Some("a.bin"));
+        assert_eq!((received, total), (5, 10));
+    }
+
+    #[test]
+    fn parse_event_refuses_unknown_missing_field_and_non_object_events() {
+        assert!(parse_event(&json!({"event": "not_an_event"})).is_none());
+        assert!(parse_event(&json!({"event": "model_store_error"})).is_none());
+        assert!(parse_event(&json!("job_update")).is_none());
+    }
+
+    #[test]
+    fn cloud_queue_mode_uses_the_phone_wire_tags() {
+        let cases = [
+            ("transcribe", CloudQueueMode::Transcribe),
+            ("download_audio", CloudQueueMode::DownloadAudio),
+            ("download_video", CloudQueueMode::DownloadVideo),
+            ("both", CloudQueueMode::TranscribeAndDownload),
+            ("images", CloudQueueMode::Images),
+        ];
+        for (tag, mode) in cases {
+            assert_eq!(
+                serde_json::from_value::<CloudQueueMode>(json!(tag)).unwrap(),
+                mode,
+                "{tag}"
+            );
+        }
+        assert!(
+            serde_json::from_value::<CloudQueueMode>(json!("transcribe_and_download")).is_err()
+        );
+    }
+
+    #[test]
+    fn cloud_sync_state_and_consent_use_snake_case_tags() {
+        let states = [
+            ("off", CloudSyncServiceState::Off),
+            ("syncing", CloudSyncServiceState::Syncing),
+            ("ready", CloudSyncServiceState::Ready),
+            ("unavailable", CloudSyncServiceState::Unavailable),
+            ("consent_needed", CloudSyncServiceState::ConsentNeeded),
+        ];
+        for (tag, state) in states {
+            assert_eq!(
+                serde_json::from_value::<CloudSyncServiceState>(json!(tag)).unwrap(),
+                state,
+                "{tag}"
+            );
+        }
+        let choices = [
+            ("merge", CloudConsentChoice::Merge),
+            ("start_fresh", CloudConsentChoice::StartFresh),
+        ];
+        for (tag, choice) in choices {
+            assert_eq!(
+                serde_json::from_value::<CloudConsentChoice>(json!(tag)).unwrap(),
+                choice,
+                "{tag}"
+            );
+        }
+        assert!(serde_json::from_value::<CloudSyncServiceState>(json!("consent-needed")).is_err());
+    }
+
+    #[test]
+    fn cloud_sync_service_status_detail_is_optional() {
+        let status: CloudSyncServiceStatus =
+            serde_json::from_value(json!({"enabled": true, "state": "unavailable"})).unwrap();
+        assert_eq!(
+            status,
+            CloudSyncServiceStatus {
+                enabled: true,
+                state: CloudSyncServiceState::Unavailable,
+                detail: None,
+            }
+        );
+    }
+
+    #[test]
+    fn cloud_media_plan_without_media_is_a_plain_transcribe() {
+        let plan: CloudMediaPlan = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(plan.media, None);
+
+        let plan: CloudMediaPlan =
+            serde_json::from_value(json!({"media": {"action": "download", "video": "source"}}))
+                .unwrap();
+        assert_eq!(
+            plan.media,
+            Some(MediaSpec {
+                action: MediaAction::Download,
+                video: Some(VideoQuality::Source),
+                audio: None,
+            })
+        );
+    }
+
+    #[test]
+    fn cloud_transport_call_fetch_changes_takes_an_optional_byte_token() {
+        let fresh: CloudTransportCall =
+            serde_json::from_value(json!({"call": "fetch_changes"})).unwrap();
+        assert_eq!(fresh, CloudTransportCall::FetchChanges { since: None });
+
+        let with: CloudTransportCall =
+            serde_json::from_value(json!({"call": "fetch_changes", "since": [0, 255]})).unwrap();
+        assert_eq!(
+            with,
+            CloudTransportCall::FetchChanges {
+                since: Some(vec![0, 255])
+            }
+        );
+
+        assert!(serde_json::from_value::<CloudTransportCall>(
+            json!({"call": "fetch_changes", "since": [256]})
+        )
+        .is_err());
+        assert!(serde_json::from_value::<CloudTransportCall>(json!({"call": "nope"})).is_err());
+    }
+
+    #[test]
+    fn cloud_transport_poll_without_a_call_is_empty_and_with_one_carries_its_id() {
+        let empty: CloudTransportPoll = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(empty, CloudTransportPoll::default());
+        assert!(empty.call.is_none());
+
+        let polled: CloudTransportPoll =
+            serde_json::from_value(json!({"call": {"call_id": 4, "call": {"call": "stop"}}}))
+                .unwrap();
+        assert_eq!(
+            polled.call,
+            Some(CloudTransportEnvelope {
+                call_id: 4,
+                call: CloudTransportCall::Stop,
+            })
+        );
+    }
+
+    #[test]
+    fn cloud_change_page_defaults_to_an_empty_final_page() {
+        let page: CloudChangePage = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(page, CloudChangePage::default());
+        assert!(!page.partial);
+        assert!(!page.more_coming);
+        assert!(page.records.is_empty());
+        assert!(page.deleted_record_names.is_empty());
+        assert_eq!(page.new_token, None);
+    }
+
+    #[test]
+    fn cloud_transport_reply_carries_ok_and_err_as_externally_tagged_results() {
+        let ok = CloudTransportReply {
+            generation: 3,
+            result: Ok(CloudTransportOk::Available {
+                account_scope: Some("scope".into()),
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(&ok).unwrap(),
+            json!({"generation": 3, "result": {"Ok": {"reply": "available", "account_scope": "scope"}}})
+        );
+
+        let err = CloudTransportReply {
+            generation: 0,
+            result: Err(rightkit_sync::wire::WireError::new(
+                "unavailable",
+                "no account",
+                None,
+            )),
+        };
+        assert_eq!(
+            serde_json::to_value(&err).unwrap(),
+            json!({"generation": 0, "result": {"Err": {"kind": "unavailable", "message": "no account"}}})
+        );
+    }
+
+    #[test]
+    fn cloud_transport_reply_generation_defaults_to_zero_and_reads_both_arms() {
+        let bare: CloudTransportReply =
+            serde_json::from_value(json!({"result": {"Ok": {"reply": "done"}}})).unwrap();
+        assert_eq!(bare.generation, 0);
+        assert!(matches!(bare.result, Ok(CloudTransportOk::Done)));
+
+        let failed: CloudTransportReply =
+            serde_json::from_value(json!({"result": {"Err": {"kind": "k"}}})).unwrap();
+        assert!(failed.result.is_err());
+    }
+
+    #[test]
+    fn cloud_record_outcome_error_and_server_record_are_optional() {
+        let outcome: CloudRecordOutcome =
+            serde_json::from_value(json!({"record_name": "r1"})).unwrap();
+        assert_eq!(outcome.record_name, "r1");
+        assert!(outcome.error.is_none());
+        assert!(outcome.server_record.is_none());
+    }
+}

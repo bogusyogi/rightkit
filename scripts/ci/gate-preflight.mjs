@@ -69,7 +69,11 @@ export async function planCommitted(dir, parent) {
   }
   const { crates, packages: dirs } = planHygiene(selections);
   const targets = scanTargets(crates, dirs);
-  // A finding the hygiene scan admits by its fixture record is admitted here too; an invalid records file is refused.
+  return { ...counts, scanned: await scanFolders(dir, targets) };
+}
+
+/** The secret scan over the given folders; returns how many it read. A finding the hygiene scan admits by its fixture record is admitted here too; an invalid records file is refused. */
+export async function scanFolders(dir, targets) {
   const { records = new Map(), problems: invalid = [] } = readSecretScanRecords(dir);
   const problems = [...invalid];
   for (const target of targets) {
@@ -77,7 +81,7 @@ export async function planCommitted(dir, parent) {
     problems.push(...violations.map((file) => `${target}/${file}`));
   }
   if (problems.length) throw new Error(`secret scan refused ${problems.join(", ")}`);
-  return { ...counts, scanned: targets.length };
+  return targets.length;
 }
 
 // Gate 0.6.13 runs in the checkout itself. An older Gate runs in a copy that has no installed packages and reads the source
@@ -101,6 +105,14 @@ export function managedInputs(dir, env) {
     throw new Error(`preflight requires the locked smol-toml ${expected} dependency in the source checkout`);
   }
   return { commit, parent, release };
+}
+
+/** The package name a Cargo.toml or package.json declares, or null when the file is absent. */
+export function manifestName(dir, file) {
+  let text;
+  try { text = read(dir, file); } catch { return null; }
+  if (file.endsWith("package.json")) { try { return JSON.parse(text).name ?? null; } catch { return null; } }
+  return /^\[package\][^\[]*?^name\s*=\s*"([^"]+)"/ms.exec(text)?.[1] ?? null;
 }
 
 const planRefusal = (error) => /\b(?:npm|Rust) global input\(s\) changed: [^\n]*/.exec(`${error?.stderr ?? ""}\n${error?.message ?? ""}`)?.[0] ?? null;
@@ -138,8 +150,8 @@ async function managed() {
   for (const problem of problems) console.error(`preflight: ${problem}`);
   if (problems.length) return 1;
   console.log(`preflight: repository rules on ${commit}, base ${parent}`);
-  const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"));
-  if (folders) console.log(`preflight: build named ${process.env.GATE_WORKSPACES.trim()}; unit rules cover ${folders.join(", ")}`);
+  const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
+  console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
   const code = await main(["--commit", commit], { snapshot: root, folders });
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
   try {
@@ -148,6 +160,8 @@ async function managed() {
   } catch (error) {
     if (!ciOnlyRefusal(folders, error)) throw error;
     console.log(`preflight: no CI plan for this range (a build that names its workspaces dispatches none, OD-31): ${planRefusal(error)}`);
+    // The plan chose what the secret scan reads; without one, the folders the build named are still read.
+    console.log(`preflight: ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);
   }
   return code;
 }

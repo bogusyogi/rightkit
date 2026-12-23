@@ -46,8 +46,6 @@ pub mod template;
 
 #[cfg(feature = "client")]
 pub use client::{inject_failure, owner_failure, run_failure, Failure};
-#[cfg(feature = "client")]
-pub use runner::{run_cli, Cli};
 pub use completions::{completions, Command, Shell};
 pub use envfile::{Entry, EnvError, Profile, Setting};
 #[cfg(feature = "client")]
@@ -58,6 +56,8 @@ pub use owner::{
 };
 pub use reference::{Reference, ReferenceError};
 pub use run::{run, run_profile, RunError};
+#[cfg(feature = "client")]
+pub use runner::{run_cli, Cli};
 pub use template::{plan, render, TemplateError};
 
 use std::fs::{File, OpenOptions};

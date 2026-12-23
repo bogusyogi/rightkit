@@ -20,6 +20,10 @@ pub mod fileicon;
 #[cfg(windows)]
 pub mod glyphs;
 #[cfg(windows)]
+pub mod locale;
+#[cfg(windows)]
+pub mod menu;
+#[cfg(windows)]
 pub mod process;
 #[cfg(windows)]
 pub mod raii;
