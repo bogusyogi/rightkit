@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (unpublished)
+
+- The unit tests under `worker/tests` are no longer in the package. 0.1.1 as published still had them.
+
 ## 0.1.1 (unpublished)
 
 - Removed the unit tests under `worker/tests` (Adrian, 2026-11-03: end-to-end tests only); the worker is proven by real renders.

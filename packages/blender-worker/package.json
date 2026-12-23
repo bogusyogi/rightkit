@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/blender-worker",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Blender render worker (Python): job protocol, scene authoring, product review and look development, shipped as source for a host to install.",
   "license": "GPL-3.0-or-later",
   "type": "module",
