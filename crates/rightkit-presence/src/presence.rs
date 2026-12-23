@@ -294,7 +294,7 @@ pub fn start_loop(
 mod platform {
     use std::ffi::c_void;
 
-    use objc2::rc::Retained;
+    use objc2::rc::{autoreleasepool, Retained};
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 
@@ -339,6 +339,11 @@ mod platform {
     }
 
     pub fn observe() -> Result<(Rect, Vec<WindowObservation>), String> {
+        // The polling thread never ends, so nothing else would release what AppKit autoreleases.
+        autoreleasepool(|_| read_windows())
+    }
+
+    fn read_windows() -> Result<(Rect, Vec<WindowObservation>), String> {
         // SAFETY: plain CoreGraphics queries; the returned CFArray is owned (+1) and toll-free
         // bridged to NSArray, so `Retained::from_raw` takes over that single reference.
         let (bounds, raw) = unsafe {
