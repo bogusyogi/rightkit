@@ -27,6 +27,7 @@ mod host;
 mod journal;
 mod link;
 pub mod owner_thread;
+pub mod receipts;
 #[cfg(feature = "mesh-sync")]
 mod record_store;
 mod records;
@@ -34,6 +35,7 @@ mod relay;
 mod request;
 pub mod routes;
 mod schema;
+pub mod tool_result;
 mod work_store;
 
 #[cfg(feature = "drive-sync")]
