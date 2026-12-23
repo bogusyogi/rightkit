@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.37
+- Restored (rightkit#2302): after the Windows signing steps, each file the run signed (the MSIX package included), each binary a package hook rewrote and each stored unsigned binary whose bytes changed must carry a valid timestamped Authenticode signature by the product's signer; so must each Windows binary copied into the seal, after `preSeal`. Archives and installers are not unpacked. Otherwise the run stops with `RK_SIGNED_IN_PLACE_UNSIGNED`, `_INVALID`, `_WRONG_SIGNER`, `_MISSING` or `_BLOCKED` (no verifier). Not run on Windows.
 - Fixed: `right-release` asks git for the commit it builds without opening a console window on Windows.
 - Depends on `@rightkit/outdated` 0.3.2.
 - `stage-xcframework`: `--headers` is optional, for a host whose C header comes from a Swift package C target (`RightKitMeshLink`). Not run.
