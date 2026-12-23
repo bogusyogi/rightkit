@@ -285,9 +285,14 @@ impl PublishedMedia {
     }
 }
 
-/// Puts back the file a failed run had moved aside, with the bounded Windows retry.
+/// Puts back the file a failed run had moved aside, with the bounded Windows retry. A plain rename,
+/// as it was moved aside: the file may be a link or read-only, which a publish refuses.
 fn restore_backup(backup: &Path, destination: &Path) -> Result<(), String> {
-    publish_replacing(backup, destination).map_err(|error| {
+    retry_io(
+        || std::fs::rename(backup, destination),
+        is_file_in_use_error,
+    )
+    .map_err(|error| {
         format!(
             "the replaced file {} could not be put back, it is kept at {}: {error}",
             destination.display(),
@@ -320,6 +325,18 @@ fn is_file_in_use_error(error: &std::io::Error) -> bool {
                 error.raw_os_error(),
                 Some(WINDOWS_ERROR_SHARING_VIOLATION | WINDOWS_ERROR_LOCK_VIOLATION)
             ))
+}
+
+/// The first free backup name beside `destination`. A backup an earlier run could not put back is
+/// the only copy of that file, so it is never overwritten.
+fn free_backup_path(destination: &Path, name: &str, job_id: &str) -> PathBuf {
+    let mut backup = destination.with_file_name(format!(".{name}.{job_id}.bak"));
+    let mut next = 1u32;
+    while std::fs::symlink_metadata(&backup).is_ok() {
+        backup = destination.with_file_name(format!(".{name}.{job_id}.{next}.bak"));
+        next += 1;
+    }
+    backup
 }
 
 fn discard_staged(tmps: &[(PathBuf, PathBuf)]) {
@@ -394,7 +411,7 @@ pub fn publish_staged_media(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let backup = destination.with_file_name(format!(".{name}.{job_id}.bak"));
+            let backup = free_backup_path(destination, &name, job_id);
             if let Err(e) = std::fs::rename(destination, &backup) {
                 discard_staged(&tmps[index..]);
                 let cause = if is_file_in_use_error(&e) {
@@ -965,6 +982,44 @@ mod tests {
         );
         assert_eq!(std::fs::read(&backup).expect("backup kept"), b"previous");
     }
+    #[test]
+    fn a_backup_left_by_an_earlier_run_is_never_overwritten() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let destination = dir.path().join("clip.mp4");
+        let source = dir.path().join("download");
+        let kept = dir.path().join(".clip.mp4.job.bak");
+        std::fs::write(&kept, b"original").expect("earlier backup");
+        std::fs::write(&destination, b"second").expect("current file");
+        std::fs::write(&source, b"third").expect("download fixture");
+        let staged = StagedMedia {
+            media: PersistedMedia {
+                path: destination.clone(),
+                meta: String::new(),
+                action: "download".to_string(),
+            },
+            items: vec![(source, destination.clone())],
+        };
+        let Ok(published) = publish_staged_media(&staged, "job", &|| false, "in use") else {
+            panic!("the file is published");
+        };
+        published.commit();
+        assert_eq!(std::fs::read(&kept).expect("kept"), b"original");
+        assert_eq!(std::fs::read(&destination).expect("placed"), b"third");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_link_is_put_back_as_a_link() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("elsewhere.mp4");
+        let destination = dir.path().join("clip.mp4");
+        let backup = dir.path().join(".clip.mp4.job.bak");
+        std::fs::write(&target, b"original").expect("target");
+        std::os::unix::fs::symlink(&target, &backup).expect("link");
+        restore_backup(&backup, &destination).expect("put back");
+        assert_eq!(std::fs::read_link(&destination).expect("a link"), target);
+    }
+
     #[test]
     fn only_a_local_file_skips_the_network_guard() {
         let refused = "http://127.0.0.1/a.wav";
