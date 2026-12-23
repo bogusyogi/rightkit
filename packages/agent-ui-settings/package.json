@@ -139,6 +139,10 @@
       "types": "./dist/hooks/roleModels.d.ts",
       "import": "./dist/hooks/roleModels.js"
     },
+    "./components/settings/tabs/execution/types": {
+      "types": "./dist/components/settings/tabs/execution/types.d.ts",
+      "import": "./dist/components/settings/tabs/execution/types.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

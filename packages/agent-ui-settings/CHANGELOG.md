@@ -3,6 +3,7 @@
 ## 0.1.2
 
 - Added: `hooks/useClaudeAccounts`, `hooks/useBrowserConsent`, `hooks/useLaunchAtLogin`, `hooks/useDevicesPanel` and `hooks/roleModels`. They hold the settings logic; the host keeps its markup and wording.
+- Added: export `components/settings/tabs/execution/types`.
 
 ## 0.1.1
 
