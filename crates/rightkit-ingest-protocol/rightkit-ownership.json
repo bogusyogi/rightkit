@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-ingest-protocol",
+  "capabilities": [
+    {
+      "capability": "ingest-protocol",
+      "summary": "Contract of a desktop ingestion app between its window process and its engine process: jobs, methods, events, sync wire types, licence record, data paths and the host-supplied identity.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

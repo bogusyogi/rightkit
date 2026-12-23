@@ -1,0 +1,496 @@
+//! The app's configuration of the published licence owners.
+//!
+//! `rightkit-license` owns the licence lifecycle (activate, refresh, deactivate, the revisioned
+//! record in the OS credential store, the anti-rollback clock, signature, app, device and expiry
+//! verification) and `rightkit-tauri-shell`'s `license` feature owns the five `rightkit_license_*`
+//! commands, their caller gate and the `rightkit://license-changed` event. This module supplies
+//! only what those packages cannot know:
+//!
+//! * the app key, host, public key, credential namespace and licence directory (shared with the
+//!   headless engine in `rightkit_ingest_protocol::license`),
+//! * the device identity source over the app's credential slot,
+//! * the paid gates of the Rust boundary (`require_pro`, the entitlement snapshot the engine gates
+//!   on), read from the owner's fenced source on every call,
+//! * the licence-authorised update check and install (docs/rightkit-exceptions/M18.md).
+//!
+//! No token, key or device id reaches the webview.
+
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use rightkit_device::{credentials::CredentialStore, DeviceService};
+use rightkit_ingest_protocol::host::host;
+use rightkit_ingest_protocol::license as shared;
+use rightkit_ingest_protocol::{
+    entitlements_snapshot_for_tier, EntitlementsSnapshot, LicenseTier, SecretValue,
+};
+use rightkit_license::{
+    ClientClockStore, ClientNativeEntitlementSource, DeviceIdError, DeviceIdSource, LicenseClient,
+    LicenseClientConfig, LicenseRequirement, LicenseSetup, LifecyclePolicy, NativeCredential,
+    NativeEngineEntitlements, NativeEntitlementSource, ProcessAnchor, UpdateAuthConfig,
+    UpdateAuthError, UpdateAuthProvider, UpdateBinding, UpdateRoute,
+};
+use rightkit_tauri_shell::host::{HostServices, ServiceTrust};
+
+/// The only window that manages the licence. A content webview is refused whatever its label
+/// (the shell enforces that).
+const HOST_WINDOWS: [&str; 1] = ["main"];
+
+/// The licence directory: the client's operation lock, rotation locks and clock ledger.
+fn license_dir() -> std::path::PathBuf {
+    shared::license_dir()
+}
+
+/// The device identity of this install: a random id created once, atomically, in the OS
+/// credential store behind RightKit's `DeviceService`. It is not derived from a hardware or
+/// machine secret, so offline licensing is bound to the credential store, not the machine; the
+/// server-side seat limit and token expiry are the real bound (docs/SECURITY.md).
+struct InstallDevice {
+    service: DeviceService<CredentialStore>,
+}
+
+impl InstallDevice {
+    fn open(dir: &std::path::Path) -> Result<Self, String> {
+        let store = shared::credential_store()?;
+        let credential = CredentialStore::new(store, host().licence.device_account)
+            .map_err(|error| format!("could not open the device identity: {error}"))?;
+        Ok(Self {
+            // The lock also serialises creation against the headless engine's reads.
+            service: DeviceService::with_lock_file(credential, dir.join("device.lock")),
+        })
+    }
+}
+
+impl DeviceIdSource for InstallDevice {
+    fn device_id(&self) -> Result<String, DeviceIdError> {
+        self.service.get_or_create().map_err(|_| DeviceIdError)
+    }
+
+    fn device_id_hash(&self) -> Result<String, DeviceIdError> {
+        self.device_id()
+            .map(|raw| rightkit_device::device_id_hash(&raw))
+    }
+}
+
+/// The owner's verifier over the client's fenced record source and clock ledger: no verdict cache,
+/// the stored record is re-read and re-verified on every call.
+type Verifier = NativeEngineEntitlements<ClientNativeEntitlementSource, ClientClockStore>;
+
+struct Licensing {
+    client: LicenseClient,
+    device: Arc<InstallDevice>,
+    verifier: Mutex<Verifier>,
+}
+
+static LICENSING: OnceLock<Option<Licensing>> = OnceLock::new();
+
+/// The process-wide licensing state, built on first use. A failure to configure is logged once and
+/// leaves the app a Free install: no paid gate opens.
+fn licensing() -> Option<&'static Licensing> {
+    LICENSING
+        .get_or_init(|| match build() {
+            Ok(licensing) => Some(licensing),
+            Err(error) => {
+                tracing::error!(target: "rightkit_ingest_tauri::license", %error, "licensing unavailable");
+                None
+            }
+        })
+        .as_ref()
+}
+
+fn build() -> Result<Licensing, String> {
+    let dir = license_dir();
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("could not create the licence directory: {error}"))?;
+    let device = Arc::new(InstallDevice::open(&dir)?);
+    let config = LicenseClientConfig::new(
+        host().licence.app_key,
+        host().licence.host,
+        host().app_version,
+        rightkit_license::suite_api::LICENSE_PUBLIC_KEY,
+        shared::credential_store()?,
+        &dir,
+    )
+    .map_err(|error| format!("licence client is not configured: {error}"))?;
+    let client = LicenseClient::new(LicenseSetup::configured(config), device.clone())
+        .map_err(|error| format!("licence client could not start: {error}"))?;
+    let verifier = Mutex::new(verifier_for(&client)?);
+    Ok(Licensing {
+        client,
+        device,
+        verifier,
+    })
+}
+
+fn verifier_for(client: &LicenseClient) -> Result<Verifier, String> {
+    let source = client
+        .native_entitlement_source()
+        .map_err(|error| error.to_string())?;
+    let clock = client
+        .native_clock_store()
+        .map_err(|error| error.to_string())?;
+    let now = rightkit_license::system_now_unix()?;
+    Ok(NativeEngineEntitlements::new(
+        source,
+        clock,
+        ProcessAnchor::new(now),
+        rightkit_license::suite_api::LICENSE_PUBLIC_KEY,
+        host().licence.app_key,
+        LifecyclePolicy::default(),
+    ))
+}
+
+/// Register the agreement receipt and the licence client as the shell's host services, and push
+/// every licence change to the engine. Called once from `setup`, after the shell plugin is
+/// installed. Without licensing the licence commands answer `unsupported` and the app is a Free
+/// install; without the agreement receipt the app cannot start.
+pub fn install_host_services(app: &tauri::AppHandle) -> Result<(), String> {
+    let trust = || ServiceTrust::for_labels(HOST_WINDOWS);
+    let mut services = HostServices::builder().legal(trust(), crate::legal_host::service()?);
+    let licensing = licensing();
+    if let Some(licensing) = licensing {
+        services = services.license_client(trust(), licensing.client.clone());
+    }
+    services
+        .build()
+        .and_then(|services| services.install(app))
+        .map_err(|error| format!("host services could not install: {error:?}"))?;
+    if let Some(licensing) = licensing {
+        push_changes_to_engine(app.clone(), &licensing.client);
+    }
+    Ok(())
+}
+
+/// Serialises "read the entitlements, then send them" so the engine's last snapshot is always the
+/// newest read, however the change signals interleave.
+static PUSH_TURN: Mutex<()> = Mutex::new(());
+
+/// After every licence change the client signals (activation, refresh, deactivation, a bridge
+/// exchange), recompute the entitlement snapshot and hand it to the engine. The signal runs on the
+/// thread that finished the licence operation, so the work moves off it at once.
+fn push_changes_to_engine(app: tauri::AppHandle, client: &LicenseClient) {
+    client.invalidation().subscribe(move |_generation| {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            use tauri::Manager as _;
+            let _turn = PUSH_TURN.lock().unwrap_or_else(PoisonError::into_inner);
+            let snapshot = entitlements_snapshot();
+            if let Some(queue) = app.try_state::<crate::queue::Queue>() {
+                if let Err(error) = queue.replace_entitlements(snapshot) {
+                    tracing::warn!(
+                        target: "rightkit_ingest_tauri::license",
+                        %error,
+                        "entitlements fan-out to engine failed; engine replay covers it"
+                    );
+                }
+            }
+        });
+    });
+}
+
+/// The installed licence client (a cheap handle), or `None` when licensing could not be
+/// configured.
+#[cfg(target_os = "macos")]
+pub(crate) fn client() -> Option<LicenseClient> {
+    licensing().map(|licensing| licensing.client.clone())
+}
+
+/// True when the stored licence verifies right now at the Pro tier: signature, app, device
+/// binding, expiry, lifecycle and the anti-rollback clock, evaluated fresh from the stored record.
+/// Fails closed on any storage, clock, signature, device or tier problem.
+pub(crate) fn pro_granted() -> bool {
+    let Some(verifier) = licensing().map(|licensing| &licensing.verifier) else {
+        return false;
+    };
+    let verifier = verifier.lock().unwrap_or_else(PoisonError::into_inner);
+    match verifier.current() {
+        Ok(report) => {
+            report.grants_access()
+                && report
+                    .entitlement
+                    .as_ref()
+                    .is_some_and(|entitlement| entitlement.satisfies(&LicenseRequirement::pro()))
+        }
+        Err(error) => {
+            tracing::debug!(error = ?error, "licence not verifiable; paid command refused");
+            false
+        }
+    }
+}
+
+/// Native paid-command gate: a fresh, fully verified entitlement per call, never a cached tier.
+pub fn require_pro(feature: &str) -> Result<(), String> {
+    if pro_granted() {
+        Ok(())
+    } else {
+        Err(paid_denied(feature))
+    }
+}
+
+fn paid_denied(feature: &str) -> String {
+    format!(
+        "{feature} needs {} Pro. Upgrade in Settings.",
+        host().product
+    )
+}
+
+/// The capabilities the licence grants right now, as the engine gates on them: Pro while a
+/// verified Pro entitlement stands, Free otherwise (including after it lapses mid-session).
+pub fn entitlements_snapshot() -> EntitlementsSnapshot {
+    entitlements_snapshot_for_tier(if pro_granted() {
+        LicenseTier::Pro
+    } else {
+        LicenseTier::Free
+    })
+}
+
+/// The device id of this install.
+pub fn device_id() -> Result<String, String> {
+    let licensing = licensing().ok_or_else(|| "device identity is unavailable".to_string())?;
+    licensing
+        .device
+        .device_id()
+        .map_err(|error| error.to_string())
+}
+
+/// The device's signed Pro entitlement token, for ONE use: the `Authorization` header of a Pro
+/// update artifact. Callers must not log, persist,
+/// cache, emit, or return it. `Ok(None)` when the user is not Pro right now or there is no signed
+/// token; `Err` only when the stored record cannot be read.
+///
+/// The token is returned as a `SecretValue` so it is redacted in `Debug` and zeroized on drop.
+pub(crate) fn signed_entitlement_token() -> Result<Option<SecretValue>, String> {
+    if !pro_granted() {
+        return Ok(None);
+    }
+    let licensing = licensing().ok_or_else(|| "licensing is unavailable".to_string())?;
+    let source = licensing
+        .client
+        .native_entitlement_source()
+        .map_err(|error| error.to_string())?;
+    match source.read() {
+        Ok(NativeCredential::Signed(credential)) => Ok(Some(SecretValue::new(credential.token))),
+        Ok(_) => Ok(None),
+        Err(_) => Err("the stored licence could not be read".to_string()),
+    }
+}
+
+// ---- licence-authorised update (docs/rightkit-exceptions/M18.md) ----------------------------
+
+/// The update authorizer over the client, on the hosts of the suite contract. Its manifest route
+/// carries the activation token; the artifact request takes `signed_entitlement_token` instead.
+fn update_auth_config() -> Result<UpdateAuthConfig, UpdateAuthError> {
+    UpdateAuthConfig::right_suite(host().licence.app_key)
+        // Pro is enforced here on every private check.
+        .map(|config| config.with_requirement(LicenseRequirement::pro()))
+}
+
+/// Headers for the update manifest check, built natively from the stored licence so the webview
+/// never holds a Bearer token. Empty (a public check) when no Pro licence stands right now.
+fn manifest_headers() -> Vec<(String, String)> {
+    let Some(licensing) = licensing() else {
+        return Vec::new();
+    };
+    let Ok(config) = update_auth_config() else {
+        return Vec::new();
+    };
+    let provider = UpdateAuthProvider::new(&licensing.client, config);
+    let Ok(revision) = provider.revision() else {
+        return Vec::new();
+    };
+    let binding = UpdateBinding {
+        revision,
+        route: UpdateRoute::Private,
+        release_id: String::new(),
+        staged: None,
+    };
+    let Some(url) = rightkit_license::suite_api::updater_endpoint(host().licence.app_key)
+        .ok()
+        .and_then(|endpoint| tauri::Url::parse(&endpoint).ok())
+    else {
+        return Vec::new();
+    };
+    let Ok(authorized) = provider.authorize(&binding, &url) else {
+        return Vec::new();
+    };
+    let mut headers = Vec::new();
+    if authorized
+        .each(|name, value| headers.push((name.to_string(), value.to_string())))
+        .is_err()
+    {
+        return Vec::new();
+    }
+    let Ok(device_id) = licensing.device.device_id() else {
+        return Vec::new();
+    };
+    headers.push((
+        crate::shell_config::config().update_app_header.to_string(),
+        host().licence.app_key.to_string(),
+    ));
+    // The server matches the activation to this device only when it gets one of the names it reads.
+    headers.push(("X-Device-Id".to_string(), device_id));
+    headers
+}
+
+/// Update tier from the signed manifest. Anything but the two known tiers is refused.
+fn manifest_tier(raw_json: &serde_json::Value) -> Result<&str, String> {
+    match raw_json.get("tier").and_then(|tier| tier.as_str()) {
+        Some(tier @ ("patch" | "update")) => Ok(tier),
+        _ => Err("update manifest tier must be \"patch\" or \"update\"".to_string()),
+    }
+}
+
+/// `Authorization` value for the artifact download. Public patches never carry
+/// credentials; a Pro update needs the verified signed entitlement token.
+fn artifact_authorization(
+    tier: &str,
+    signed: Option<SecretValue>,
+) -> Result<Option<String>, String> {
+    match tier {
+        "patch" => Ok(None),
+        "update" => signed
+            .map(|token| Some(format!("Bearer {}", token.expose())))
+            .ok_or_else(|| {
+                "A current signed Pro entitlement is required to install this update.".to_string()
+            }),
+        _ => Err("update manifest tier must be \"patch\" or \"update\"".to_string()),
+    }
+}
+
+/// The update a check found, tagged with the opaque identity that check returned to the renderer:
+/// an install must present it, so a later check cannot swap the update under an earlier install.
+/// The slot is generic over the held value so the binding rule is testable without a real updater `Update`.
+struct Pending<T> {
+    slot: std::sync::Mutex<Option<(String, T)>>,
+}
+
+impl<T> Pending<T> {
+    const fn new() -> Self {
+        Self {
+            slot: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Replace whatever is pending with the result of a check (`None` clears it).
+    fn store(&self, check_id: String, value: Option<T>) -> Result<(), String> {
+        *self
+            .slot
+            .lock()
+            .map_err(|_| "update state poisoned".to_string())? =
+            value.map(|value| (check_id, value));
+        Ok(())
+    }
+
+    /// The pending value, only when `check_id` is the identity of the check that found it. A stale or swapped id
+    /// is refused and leaves the pending value in place.
+    fn take_matching(&self, check_id: &str) -> Result<T, String> {
+        let mut pending = self
+            .slot
+            .lock()
+            .map_err(|_| "update state poisoned".to_string())?;
+        match pending.take() {
+            None => Err("Check for an update first.".to_string()),
+            Some((found, value)) if found == check_id => Ok(value),
+            other => {
+                *pending = other;
+                Err("This update check is out of date. Check for updates again.".to_string())
+            }
+        }
+    }
+}
+
+static PENDING_UPDATE: Pending<tauri_plugin_updater::Update> = Pending::new();
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeUpdateInfo {
+    pub version: String,
+    pub raw_json: serde_json::Value,
+    /// Opaque identity of this check; `update_native_install` must present it.
+    pub check_id: String,
+}
+
+/// Check for an update with the manifest Bearer headers attached natively.
+#[tauri::command]
+pub async fn update_native_check(
+    app: tauri::AppHandle,
+) -> Result<Option<NativeUpdateInfo>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    // The licence reads block on the credential store and the licence lock: off the async thread.
+    let headers = tauri::async_runtime::spawn_blocking(manifest_headers)
+        .await
+        .map_err(|error| format!("update authorization task failed: {error}"))?;
+    let mut builder = app.updater_builder();
+    for (name, value) in headers {
+        builder = builder
+            .header(name, value)
+            .map_err(|error| error.to_string())?;
+    }
+    let update = builder
+        .build()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())?;
+    let check_id = rightkit_logs::identity::random_uuid();
+    let info = update.as_ref().map(|update| NativeUpdateInfo {
+        version: update.version.clone(),
+        raw_json: update.raw_json.clone(),
+        check_id: check_id.clone(),
+    });
+    PENDING_UPDATE.store(check_id, update)?;
+    Ok(info)
+}
+
+/// The pending update for `check_id` (see [`Pending::take_matching`]).
+fn take_pending_update(check_id: &str) -> Result<tauri_plugin_updater::Update, String> {
+    PENDING_UPDATE.take_matching(check_id)
+}
+
+/// Download and install the update found by `update_native_check`. A Pro update's
+/// artifact request carries the signed entitlement token, read here and never returned.
+#[tauri::command]
+pub async fn update_native_install(
+    check_id: String,
+    on_event: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<(), String> {
+    let mut update = take_pending_update(&check_id)?;
+    let tier = manifest_tier(&update.raw_json)?.to_string();
+    let signed = if tier == "update" {
+        tauri::async_runtime::spawn_blocking(signed_entitlement_token)
+            .await
+            .map_err(|error| format!("update authorization task failed: {error}"))??
+    } else {
+        None
+    };
+    let authorization = artifact_authorization(&tier, signed)?;
+    // The check's activation headers must not follow the download to the artifact host.
+    update.headers.clear();
+    if let Some(value) = authorization {
+        update.headers.insert(
+            "authorization",
+            value
+                .parse()
+                .map_err(|_| "invalid update header".to_string())?,
+        );
+    }
+    let started = std::sync::atomic::AtomicBool::new(false);
+    let progress = on_event.clone();
+    update
+        .download_and_install(
+            move |chunk, total| {
+                if !started.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    let _ = progress.send(
+                        serde_json::json!({ "event": "Started", "data": { "contentLength": total } }),
+                    );
+                }
+                let _ = progress.send(
+                    serde_json::json!({ "event": "Progress", "data": { "chunkLength": chunk } }),
+                );
+            },
+            move || {
+                let _ = on_event.send(serde_json::json!({ "event": "Finished" }));
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())
+}
