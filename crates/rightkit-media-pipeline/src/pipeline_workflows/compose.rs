@@ -831,7 +831,6 @@ mod tests {
             &fixed_caps(),
             Loudnorm::Linear(&m),
         )
-        .ok()
         .expect("pass 2 build");
         let (filter, args) = render(&b, &dir);
         assert!(filter.ends_with(
@@ -850,7 +849,6 @@ mod tests {
             &fixed_caps(),
             Loudnorm::Measure,
         )
-        .ok()
         .expect("pass 1 build");
         let (filter, args) = render(&b, &dir);
         assert!(

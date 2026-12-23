@@ -24,7 +24,7 @@ private extension RightKitReadOnlyDB {
     }
 }
 
-public enum RightKitRightKitCodexThreadStore {
+public enum RightKitCodexThreadStore {
     public static func newestDesktopThread(in url: URL, fallbackTitle: String = "Codex")
     -> (title: String, updatedAt: Date, threadID: String)? {
         guard let db = openStore(url) else { return nil }
