@@ -3,6 +3,7 @@
 ## 0.1.2
 
 - `RuntimePaneProps` takes the host's own tab union as an optional type parameter.
+- `useConversationFind` closes on Escape through the shell's escape-owner stack, so only the topmost owner reacts.
 - The runtime pane types and tab labels are exported as subpaths.
 
 ## 0.1.1
