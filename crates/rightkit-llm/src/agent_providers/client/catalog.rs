@@ -153,3 +153,92 @@ pub fn token_plan_provider_for_base_url(base_url: &str) -> Option<&'static str> 
             .then_some(provider.id)
     })
 }
+
+#[cfg(test)]
+mod provider_catalog_tests {
+    use super::{find_provider, is_subscription_billed_route, provider_model_id};
+
+    #[cfg(feature = "agent_providers-host-env")]
+    #[test]
+    fn known_provider_catalog_includes_setup_metadata() {
+        for p in super::PROVIDERS {
+            assert!(
+                !p.display_name.is_empty(),
+                "provider '{}' missing display_name",
+                p.id
+            );
+            // custom has no env var or default model; skip those checks
+            if p.id != "custom" {
+                assert!(
+                    !p.api_key_env.is_empty(),
+                    "provider '{}' missing api_key_env",
+                    p.id
+                );
+                assert!(
+                    !p.setup_hint.is_empty(),
+                    "provider '{}' missing setup_hint",
+                    p.id
+                );
+                assert!(
+                    !p.default_model.is_empty(),
+                    "provider '{}' missing default_model",
+                    p.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn find_provider_locates_known_ids() {
+        for expected in [
+            "openai",
+            "commandcode",
+            "opencode-go",
+            "opencode",
+            "openrouter",
+            "minimax",
+            "custom",
+        ] {
+            assert!(
+                find_provider(expected).is_some(),
+                "find_provider missing '{expected}'"
+            );
+        }
+    }
+
+    #[test]
+    fn minimax_openai_route_uses_native_model_name() {
+        assert_eq!(
+            provider_model_id("minimax", "minimax/minimax-m3"),
+            "MiniMax-M3"
+        );
+        assert_eq!(
+            provider_model_id("openrouter", "minimax/minimax-m3"),
+            "minimax/minimax-m3"
+        );
+    }
+
+    #[test]
+    fn only_direct_minimax_route_is_subscription_billed() {
+        assert!(is_subscription_billed_route("https://api.minimax.io/v1/"));
+        assert!(!is_subscription_billed_route(
+            "https://openrouter.ai/api/v1"
+        ));
+    }
+
+    #[test]
+    fn custom_provider_entry_is_in_catalog() {
+        let custom = find_provider("custom").expect("custom provider must be in catalog");
+        assert_eq!(custom.display_name, "Custom (OpenAI-compatible)");
+    }
+
+    #[test]
+    fn non_openrouter_hosted_ids_are_not_active_catalog_entries() {
+        for removed in ["legacy-hosted", "fast-hosted"] {
+            assert!(
+                find_provider(removed).is_none(),
+                "{removed} should not be active"
+            );
+        }
+    }
+}
