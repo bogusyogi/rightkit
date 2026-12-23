@@ -312,6 +312,18 @@
       "types": "./dist/components/runtime/finetuningFraction.d.ts",
       "import": "./dist/components/runtime/finetuningFraction.js"
     },
+    "./components/runtime/harnessRadar": {
+      "types": "./dist/components/runtime/harnessRadar.d.ts",
+      "import": "./dist/components/runtime/harnessRadar.js"
+    },
+    "./components/runtime/observationCounts": {
+      "types": "./dist/components/runtime/observationCounts.d.ts",
+      "import": "./dist/components/runtime/observationCounts.js"
+    },
+    "./components/runtime/useTeamActions": {
+      "types": "./dist/components/runtime/useTeamActions.d.ts",
+      "import": "./dist/components/runtime/useTeamActions.js"
+    },
     "./components/workbench/transcriptParsing": {
       "types": "./dist/components/workbench/transcriptParsing.d.ts",
       "import": "./dist/components/workbench/transcriptParsing.js"
