@@ -11701,6 +11701,7 @@ dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-crypto",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -12299,6 +12300,7 @@ dependencies = [
  "rightkit-review",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio-util",
  "url",
 ]
@@ -12599,6 +12601,7 @@ dependencies = [
  "rightkit-http",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
  "zeroize",
 ]
@@ -12824,6 +12827,7 @@ dependencies = [
  "rightkit-sandbox",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -13164,6 +13168,7 @@ dependencies = [
 name = "rightkit-onnx"
 version = "0.3.4"
 dependencies = [
+ "flate2",
  "half",
  "ndarray",
  "ort",
@@ -13172,7 +13177,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tar",
+ "tempfile",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
@@ -14010,10 +14018,12 @@ version = "0.1.5"
 name = "rightkit-timeline"
 version = "0.1.2"
 dependencies = [
+ "quick-xml",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -14351,6 +14361,7 @@ dependencies = [
  "rightkit-transcript",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -14359,6 +14370,7 @@ name = "rightkit-voice-commands"
 version = "0.1.3"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
