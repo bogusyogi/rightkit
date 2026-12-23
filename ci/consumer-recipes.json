@@ -1420,9 +1420,13 @@
       "pkId": "PK56",
       "id": "ci/consumers/npm/agent-ui-web/consumer.mjs",
       "recipeId": "agent-ui-web-root-export-consumer",
-      "scenarios": 1,
+      "scenarios": 2,
       "surface": [
         ".",
+        "./App",
+        "./App.css",
+        "./Markdown.css",
+        "./appName",
         "./package.json",
         "./styles.css"
       ],
@@ -1434,8 +1438,10 @@
         "declaredOnly": []
       },
       "files": {
-        "ci/consumers/npm/agent-ui-web/README.md": "d6231a8a134aaa1d7ede0c9c10d7474132ac6d177281c2f3705cfe0b9f39ba19",
-        "ci/consumers/npm/agent-ui-web/consumer.mjs": "0bfd17bc40e363e12d9275af4e38e15721959ab47ecb44a2850542fb3f62287f",
+        "ci/consumers/npm/agent-ui-web/README.md": "90a950075115bc457f2e0fd3e2c8cea6ef4675d88e80825169438ee645c1baff",
+        "ci/consumers/npm/agent-ui-web/consumer.mjs": "ce251100aeff8a653666b71783cc9cf6d8c698a5e4a8f01d1b54e10dc5641847",
+        "ci/consumers/npm/agent-ui-web/entries.mjs": "ec4afc21e7f0d12585715adfe4185e0639b4c0296cf4c873e288788a4ee14e67",
+        "ci/consumers/npm/agent-ui-web/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-web/package.json": "71b56ead0cf5a039306132c03e3af3337ba7d35b1516a7a7a34ccec8738660bd",
         "ci/consumers/npm/agent-ui-web/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"

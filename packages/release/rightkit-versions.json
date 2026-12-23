@@ -19,7 +19,7 @@
     "@rightkit/agent-ui-core": "0.2.0",
     "@rightkit/agent-ui-hooks": "0.2.0",
     "@rightkit/agent-ui-settings": "0.2.0",
-    "@rightkit/agent-ui-web": "0.1.0",
+    "@rightkit/agent-ui-web": "0.1.1",
     "@rightkit/agent-ui-workbench": "0.2.0",
     "@rightkit/app-update": "0.4.12",
     "@rightkit/blender-worker": "0.1.2",
@@ -746,6 +746,9 @@
     ],
     "@rightkit/blender-worker": [
       "0.1.1"
+    ],
+    "@rightkit/agent-ui-web": [
+      "0.1.0"
     ]
   },
   "cargo": {
