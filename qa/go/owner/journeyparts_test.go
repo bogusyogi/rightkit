@@ -7,37 +7,6 @@ import (
 	"testing"
 )
 
-func TestAControlWithoutANameIsReportedByRoleAndATruncatedTreeIsRefused(t *testing.T) {
-	named := map[string]any{"role": "button", "name": "Save"}
-	bare := map[string]any{"role": "textbox", "name": " "}
-	text := map[string]any{"role": "paragraph", "name": ""}
-	if err := controlsNamed("the form", []any{named, text}, false); err != nil {
-		t.Fatal(err)
-	}
-	err := controlsNamed("the form", []any{named, bare, text}, false)
-	want := "1 control(s) in the form have no accessible name; roles: textbox"
-	if err == nil || err.Error() != want {
-		t.Fatalf("got %v, want %s", err, want)
-	}
-	if controlsNamed("the form", []any{named}, true) == nil {
-		t.Fatal("a truncated tree passed")
-	}
-}
-
-func TestTheFocusWalkStopsAtTheControlAndAtItsLimit(t *testing.T) {
-	presses := 0
-	tab := func() error { presses++; return nil }
-	reached, err := walkFocus(5, func() (bool, error) { return presses == 2, nil }, tab)
-	if err != nil || !reached || presses != 2 {
-		t.Fatalf("reached=%v presses=%d err=%v", reached, presses, err)
-	}
-	presses = 0
-	reached, err = walkFocus(3, func() (bool, error) { return false, nil }, tab)
-	if err != nil || reached || presses != 3 {
-		t.Fatalf("reached=%v presses=%d err=%v", reached, presses, err)
-	}
-}
-
 func TestTheInstalledAppIsNeverTakenForTheTesterBuild(t *testing.T) {
 	dir := t.TempDir()
 	installed, tester := filepath.Join(dir, "installed"), filepath.Join(dir, "tester")

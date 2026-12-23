@@ -10,8 +10,6 @@ package canary
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -22,8 +20,6 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf16"
-
-	"github.com/bogusyogi/rightkit/qa/go/owner"
 )
 
 var counter atomic.Uint64
@@ -70,7 +66,12 @@ func (c Canary) String() string { return "<canary>" }
 func (c Canary) GoString() string { return "<canary>" }
 
 // Format hides the value under every verb.
-func (c Canary) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "<canary>") }
+func (c Canary) Format(f fmt.State, _ rune) {
+	// Format has no way to answer an error; fmt keeps the writer's own.
+	if _, err := io.WriteString(f, "<canary>"); err != nil {
+		return
+	}
+}
 
 // FoundIn reports whether the canary appears in data, as UTF-8 or as UTF-16LE.
 func (c Canary) FoundIn(data []byte) bool {
@@ -158,96 +159,6 @@ func ScanSurface(surface, path string, canaries []*Canary) error {
 		if len(scan.Hits) > 0 {
 			return fmt.Errorf("a secret is in the %s: %s", surface, strings.Join(scan.Hits, ", "))
 		}
-	}
-	return nil
-}
-
-// Window is the part of the owner door WindowClean reads; *owner.OwnerApp and *owner.App are one.
-type Window interface {
-	Dom(l owner.Locator, all bool, window string) (owner.DomReply, error)
-	Ax(target, window string) (owner.AxReply, error)
-}
-
-// encoded is value as JSON text, without the HTML escapes that would hide a canary holding <, > or &.
-func encoded(value any) (string, error) {
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return "", err
-	}
-	return out.String(), nil
-}
-
-// elementValues is the text, attributes and value of every element in reply. An incomplete or truncated read is an
-// error.
-func elementValues(reply owner.DomReply) ([]string, error) {
-	if uint64(len(reply.Matches)) != reply.Count {
-		return nil, fmt.Errorf("the window read is incomplete: %d of %d elements came back", len(reply.Matches), reply.Count)
-	}
-	values := make([]string, 0, len(reply.Matches)*3)
-	for _, found := range reply.Matches {
-		if found.Truncated {
-			return nil, errors.New("an element's text was truncated, so the window was not fully read")
-		}
-		attrs, err := encoded(found.Attrs)
-		if err != nil {
-			return nil, errors.New("an element's attributes could not be read back")
-		}
-		values = append(values, found.Text, attrs)
-		if found.State.Value != nil {
-			value, err := encoded(found.State.Value)
-			if err != nil {
-				return nil, errors.New("an element's value could not be read back")
-			}
-			values = append(values, value)
-		}
-	}
-	return values, nil
-}
-
-// WindowClean reads the window three ways (page text, every element's text, attributes and value, and the
-// accessibility tree) and searches each for every canary.
-func WindowClean(app Window, canaries []*Canary) error {
-	page, err := app.Dom(owner.Css("body"), false, "")
-	if err != nil {
-		return fmt.Errorf("read the page text: %w", err)
-	}
-	for _, found := range page.Matches {
-		if AnyIn(canaries, found.Text) {
-			return errors.New("a secret is in the window text")
-		}
-	}
-	all, err := app.Dom(owner.Css("*"), true, "")
-	if err != nil {
-		return fmt.Errorf("read every element in the window: %w", err)
-	}
-	values, err := elementValues(all)
-	if err != nil {
-		return err
-	}
-	for _, value := range values {
-		if AnyIn(canaries, value) {
-			return errors.New("a secret is in the window: an element's text, attribute or value")
-		}
-	}
-	tree, err := app.Ax("", "")
-	if err != nil {
-		return fmt.Errorf("read the accessibility tree: %w", err)
-	}
-	if tree.Truncated {
-		return errors.New("the accessibility tree was truncated, so it was not fully read")
-	}
-	root, err := encoded(tree.Tree)
-	if err != nil {
-		return errors.New("the accessibility tree could not be read back")
-	}
-	nodes, err := encoded(tree.Nodes)
-	if err != nil {
-		return errors.New("the accessibility tree could not be read back")
-	}
-	if AnyIn(canaries, root+" "+nodes) {
-		return errors.New("a secret is in the accessibility tree")
 	}
 	return nil
 }

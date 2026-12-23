@@ -1,15 +1,18 @@
 //go:build windows || linux || darwin
 
-// Package disposable is the target of a journey that writes. The test creates a fresh data folder itself and passes its
-// path to the engine and the app through one environment key. The folder counts as disposable only when the engine's own
-// doctor answer names the tester identity and a data root inside that folder. No flag or environment switch says "this is
-// a test". Every other answer is an error, so a journey stops before anything is typed or written.
+// Package disposable proves the target of a journey that writes, from the engine's own doctor answer: the tester
+// identity, and a data folder apart from the owner's real one. No flag or environment switch says "this is a test". Every
+// other answer is an error that starts with BLOCKED, so a journey stops before anything is typed or written.
+//
+// ProveTester is for a tester program that keeps its own data folder. Create and Prove are for a folder the test makes
+// and names to the engine through one environment key.
 package disposable
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,46 +63,100 @@ type IdentityProof struct {
 }
 
 // Prove runs engine's doctor and proves from its report that it serves the tester identity from inside target, and that
-// target is apart from the owner's real data folder. The engine runs on the owner's account, so a snapshot must be armed.
+// target is apart from the owner's real data folder. The doctor opens no user data.
 func Prove(t testing.TB, engine string, target *Disposable, proof IdentityProof) error {
 	t.Helper()
-	if err := owner.RequireArmed(); err != nil {
-		return fmt.Errorf("run the engine's doctor: %w", err)
+	out, err := doctor(t, engine, proof.DoctorArgs, target.Env(proof.EnvKey), proof.Timeout)
+	if err != nil {
+		return err
 	}
+	return judge(out.code, out.exited, out.stdout, target, proof)
+}
+
+// TesterProof is what a tester program that keeps its own data folder must report before anything is typed into it.
+type TesterProof struct {
+	// Identity is the identity the tester's doctor reports.
+	Identity string
+	// Folder is the tester's own folder name, which its data path must hold.
+	Folder string
+	// DoctorArgs run the one-shot doctor, which opens no user data.
+	DoctorArgs []string
+	// RealDataRoot is the owner's real data folder, which the tester's folder must not overlap.
+	RealDataRoot string
+	Timeout      time.Duration
+}
+
+// ProveTester runs engine's doctor and returns the data folder it reports, once it serves the tester identity from a
+// folder of the tester's own, apart from the owner's real one. Every other answer is an error that starts with BLOCKED.
+func ProveTester(t testing.TB, engine string, proof TesterProof) (string, error) {
+	t.Helper()
+	out, err := doctor(t, engine, proof.DoctorArgs, nil, proof.Timeout)
+	if err != nil {
+		return "", fmt.Errorf("BLOCKED: %w", err)
+	}
+	return judgeTester(out.code, out.exited, out.stdout, proof)
+}
+
+type answer struct {
+	code   int
+	exited bool
+	stdout []byte
+}
+
+func doctor(t testing.TB, engine string, args []string, env []owner.EnvPair, timeout time.Duration) (answer, error) {
+	t.Helper()
 	if info, err := os.Stat(engine); err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("run the engine's doctor: engine binary not found: %s", engine)
+		return answer{}, fmt.Errorf("run the engine's doctor: engine binary not found: %s", engine)
 	}
-	command := proc.NewCommand(engine).Args(proof.DoctorArgs...)
-	for _, pair := range target.Env(proof.EnvKey) {
+	command := proc.NewCommand(engine).Args(args...)
+	for _, pair := range env {
 		command.Env(pair.Key, pair.Value)
 	}
-	out, err := proc.Run(t, proc.Owned(command).KillOnParentExit(true), nil, proc.NewRunOptions(proof.Timeout))
+	out, err := proc.Run(t, proc.Owned(command).KillOnParentExit(true), nil, proc.NewRunOptions(timeout))
 	if err != nil {
-		return fmt.Errorf("run the engine's doctor: %w", err)
+		return answer{}, fmt.Errorf("run the engine's doctor: %w", err)
 	}
 	code := out.Status.Code()
-	return judge(int(code.V), code.OK && !out.TimedOut, out.Stdout.Bytes, target, proof)
+	return answer{code: int(code.V), exited: code.OK && !out.TimedOut, stdout: out.Stdout.Bytes}, nil
+}
+
+// report is the data folder the doctor names, once it exited well and served identity.
+func report(code int, exited bool, stdout []byte, identity, otherwise string) (string, error) {
+	if !exited {
+		return "", errors.New("BLOCKED: the engine's doctor did not exit by itself; nothing was typed or written")
+	}
+	if code != 0 {
+		return "", fmt.Errorf("BLOCKED: the engine's doctor exited with %d; nothing was typed or written", code)
+	}
+	var reply struct {
+		Identity string `json:"identity"`
+		AppData  string `json:"app_data"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(stdout))), &reply); err != nil {
+		return "", errors.New("BLOCKED: the engine reports no tester identity (its doctor's answer is unreadable); " +
+			"nothing was typed or written")
+	}
+	if identity == "" || reply.Identity != identity {
+		return "", fmt.Errorf("BLOCKED: the engine reports no tester identity (%q, need %q); %s; nothing was typed or written",
+			reply.Identity, identity, otherwise)
+	}
+	if reply.AppData == "" {
+		return "", errors.New("BLOCKED: the engine's doctor names no data root; nothing was written")
+	}
+	return reply.AppData, nil
+}
+
+// overlaps ignores letter case where the file system does, so a differently cased path cannot pass it.
+func overlaps(a, b string) bool {
+	fold := runtime.GOOS != "linux"
+	return within(a, b, fold) || within(b, a, fold)
 }
 
 func judge(code int, exited bool, stdout []byte, target *Disposable, proof IdentityProof) error {
-	if !exited {
-		return errors.New("BLOCKED: the engine's doctor did not exit by itself; nothing was typed or written")
-	}
-	if code != 0 {
-		return fmt.Errorf("BLOCKED: the engine's doctor exited with %d; nothing was typed or written", code)
-	}
-	var reply map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(stdout))), &reply); err != nil {
-		reply = nil
-	}
-	identity, _ := reply["identity"].(string)
-	if proof.Identity == "" || identity != proof.Identity {
-		return fmt.Errorf("BLOCKED: the engine reports no tester identity (%q, need %q); the installed engine ignores %s "+
-			"and would use the owner's real data; nothing was typed or written", identity, proof.Identity, proof.EnvKey)
-	}
-	reported, ok := reply["app_data"].(string)
-	if !ok || reported == "" {
-		return errors.New("BLOCKED: the engine's doctor names no data root; nothing was written")
+	reported, err := report(code, exited, stdout, proof.Identity,
+		"the installed engine ignores "+proof.EnvKey+" and would use the owner's real data")
+	if err != nil {
+		return err
 	}
 	root, err := canonical(target.root)
 	if err != nil {
@@ -116,14 +173,39 @@ func judge(code int, exited bool, stdout []byte, target *Disposable, proof Ident
 	if err != nil {
 		return err
 	}
-	// The overlap check ignores letter case where the file system does, so a differently cased path cannot pass it.
-	fold := runtime.GOOS != "linux"
-	if within(root, owned, fold) || within(owned, root, fold) {
+	if overlaps(root, owned) {
 		return errors.New("BLOCKED: the disposable folder overlaps the owner's real data; nothing was written")
 	}
 	return nil
 }
 
+func judgeTester(code int, exited bool, stdout []byte, proof TesterProof) (string, error) {
+	reported, err := report(code, exited, stdout, proof.Identity, "it may be serving the owner's real data")
+	if err != nil {
+		return "", err
+	}
+	data, err := canonical(reported)
+	if err != nil {
+		return "", fmt.Errorf("BLOCKED: %w", err)
+	}
+	owned, err := canonical(proof.RealDataRoot)
+	if err != nil {
+		return "", fmt.Errorf("BLOCKED: the owner's real folder cannot be resolved, so the two cannot be compared: %w", err)
+	}
+	if overlaps(data, owned) {
+		return "", errors.New("BLOCKED: the tester's data folder overlaps the owner's real data; nothing was written")
+	}
+	for _, part := range strings.Split(data, string(filepath.Separator)) {
+		if proof.Folder != "" && part == proof.Folder {
+			return data, nil
+		}
+	}
+	return "", fmt.Errorf("BLOCKED: the engine's data folder is not the tester's own (no %q in its path); nothing was written",
+		proof.Folder)
+}
+
+// canonical is path made absolute with its links resolved. A part that does not exist yet (a tester folder before its
+// first launch) is kept as named under the nearest folder that does.
 func canonical(path string) (string, error) {
 	if path == "" {
 		return "", errors.New("resolve: no path was given")
@@ -132,11 +214,18 @@ func canonical(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %w", path, err)
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return "", fmt.Errorf("resolve %s: %w", path, err)
+	missing := ""
+	for at := abs; ; {
+		resolved, err := filepath.EvalSymlinks(at)
+		if err == nil {
+			return filepath.Join(resolved, missing), nil
+		}
+		if _, statErr := os.Lstat(at); !errors.Is(statErr, fs.ErrNotExist) || filepath.Dir(at) == at {
+			return "", fmt.Errorf("resolve %s: %w", path, err)
+		}
+		missing = filepath.Join(filepath.Base(at), missing)
+		at = filepath.Dir(at)
 	}
-	return resolved, nil
 }
 
 // within reports whether path is root or lies under it, component by component.

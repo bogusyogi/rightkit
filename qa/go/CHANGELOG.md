@@ -17,10 +17,9 @@
 - Add to `dogfood`: installed-artifact resolution, isolated daemon rig, journey history, surface inventory and case registry, macOS run record, provider receipts and recording proxy, configured by `dogfood.Product` (`dogfood.Configure`).
 - Add to `owner`: `EnsurePass` (mints the Linux pass from a named key variable), `ErrNoPass` and the Linux virtual display session (`SharedXSession`).
 - Add to `owner`: `QaConfig.RealDataDir` and `ReadRealDataFile` (the app's data folder as `[snapshot]` names it).
+- Add to `owner`: `QaConfig.ReadDataState` and `DataState.Changed`, which show that the folders `[snapshot]` covers did not change.
 - Add to `owner`: `InstalledBinary` and `TesterBinary` (refuses the installed app as a tester build; Windows and macOS).
-- Add to `owner`: `IsFocused`, `TabTo` and `AssertControlsNamed` (a truncated accessibility tree fails).
-- Add `disposable`: a fresh data folder, trusted only after the engine's own `doctor` proves identity and data root.
-- Add `canary`: run-time secrets that never format, and fail-closed searches of files and of the window.
+- Add `disposable`: proves from the engine's own `doctor` that a tester serves its own identity and a data folder apart from the owner's (`ProveTester`), or from inside a folder the test made (`Prove`).
+- Add `canary`: run-time secrets that never format, and fail-closed searches of files and of a `rightctl` session's window; fields the window read masks are counted, not searched.
 - Add `synthetic`: seeded logins on `.invalid` addresses and a Chrome password export.
-- Add `appdriver`: presses, waits, health and stop checks, and the first-run legal gate.
-- Add `vaultscreen`: create, save, lock and import in a vault app's window.
+- Add `vaultscreen`: create, save, lock and import in a vault app's window in a `rightctl` session, type a secret without waiting on its value, reach controls by Tab and check that they are named.

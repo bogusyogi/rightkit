@@ -1,5 +1,6 @@
-// Package vaultscreen is the steps a person takes in a vault app's window: create the vault, save a login, lock, and
-// import a file. The app passes every selector, option label and notice in a Screen; the app makes every change itself.
+// Package vaultscreen is the steps a person takes in a vault app's window in a tester session: create the vault, save a
+// login, lock, import a file, and reach and name controls from the keyboard. The app passes every selector, option label
+// and notice in a Screen; the app makes every change itself. A step of the session that fails ends the test.
 package vaultscreen
 
 import (
@@ -10,12 +11,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bogusyogi/rightkit/qa/go/appdriver"
-	"github.com/bogusyogi/rightkit/qa/go/owner"
+	"github.com/bogusyogi/rightkit/qa/go/rightctl"
 )
 
 // count is the placeholder in a notice for the number of items.
 const count = "{count}"
+
+// ui is how long the window gets to answer a step.
+const ui = 30 * time.Second
 
 // Screen is one app's vault window: CSS selectors, the options the import takes and the words it reports.
 type Screen struct {
@@ -86,117 +89,114 @@ func reports(shown, want string) bool {
 	}
 }
 
-// steps runs each step until one fails.
-func steps(list ...func() error) error {
-	for _, step := range list {
-		if err := step(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // CreateVault creates the vault under password, passes the recovery step by its done button and returns the key the
 // window showed. The caller decides what to do with it; nothing is printed.
-func (s Screen) CreateVault(app *appdriver.Driver, password string) (string, error) {
-	key := ""
-	err := steps(
-		func() error { return app.WaitPresent(s.UnlockPassword) },
-		func() error { return app.TypeInto(s.UnlockPassword, password) },
-		func() error { return app.TypeInto(s.UnlockConfirm, password) },
-		func() error { return app.Press(s.UnlockSubmit) },
-		func() error { return app.WaitText(s.RecoveryKey) },
-		func() (err error) { key, err = app.TextOf(s.RecoveryKey); return err },
-		func() error { return app.Press(s.RecoveryDone) },
-		func() error { return app.WaitPresent(s.NewItem) },
-	)
+func (v Screen) CreateVault(s *rightctl.Session, password string) (string, error) {
+	s.Wait(v.UnlockPassword, "present", ui)
+	if err := TypeSecret(s, v.UnlockPassword, password); err != nil {
+		return "", err
+	}
+	if err := TypeSecret(s, v.UnlockConfirm, password); err != nil {
+		return "", err
+	}
+	// The button enables on the first character, so this shows only that typing began. The keys of both fields are queued
+	// ahead of the click.
+	s.Wait(v.UnlockSubmit, "enabled", ui)
+	// The kit step shows the key unmasked, so a wait that times out on it must save no picture.
+	s.PictureOnTimeout(false)
+	s.Click(v.UnlockSubmit)
+	s.WaitFor(map[string]any{"selector": v.RecoveryKey, "state": "text", "nonEmpty": true}, ui)
+	key, err := TextOf(s, v.RecoveryKey)
 	if err != nil {
 		return "", err
 	}
+	s.Click(v.RecoveryDone)
+	s.Wait(v.RecoveryKey, "absent", ui)
+	// Only now, with the key off the page. A failed step above ends the test with pictures still off.
+	s.PictureOnTimeout(true)
+	s.Wait(v.NewItem, "present", ui)
 	return key, nil
 }
 
 // LockVault locks the vault and waits for the unlock form.
-func (s Screen) LockVault(app *appdriver.Driver) error {
-	if err := app.Press(s.Lock); err != nil {
-		return err
-	}
-	return app.WaitPresent(s.UnlockPassword)
+func (v Screen) LockVault(s *rightctl.Session) {
+	s.Click(v.Lock)
+	s.Wait(v.UnlockPassword, "present", ui)
 }
 
 // SaveLogin saves one login: a title, a user name, one origin and the password. It waits until the save button is
 // enabled, then until the form closes.
-func (s Screen) SaveLogin(app *appdriver.Driver, title, username, origin, password string) error {
-	return steps(
-		func() error { return app.Press(s.NewItem) },
-		func() error { return app.WaitPresent(s.ItemTemplate) },
-		func() error { return app.TypeInto(s.ItemTitle, title) },
-		func() error { return app.TypeInto(s.ItemUsername, username) },
-		func() error { return app.TypeInto(s.ItemOrigins, origin) },
-		func() error { return app.WaitPresent(s.ItemPassword) },
-		func() error { return app.TypeInto(s.ItemPassword, password) },
-		func() error { return app.WaitState(s.ItemSave, owner.StateEnabled) },
-		func() error { return app.Press(s.ItemSave) },
-		func() error {
-			return appdriver.WaitUntil("the item form to close", app.UITimeout(), func() (bool, error) {
-				n, err := app.Count(s.ItemForm)
-				return n == 0, err
-			})
-		},
-	)
+func (v Screen) SaveLogin(s *rightctl.Session, title, username, origin, password string) error {
+	s.Click(v.NewItem)
+	s.Wait(v.ItemTemplate, "present", ui)
+	s.TypeInto(v.ItemTitle, title)
+	s.TypeInto(v.ItemUsername, username)
+	s.TypeInto(v.ItemOrigins, origin)
+	s.Wait(v.ItemPassword, "present", ui)
+	if err := TypeSecret(s, v.ItemPassword, password); err != nil {
+		return err
+	}
+	s.Wait(v.ItemSave, "enabled", ui)
+	s.Click(v.ItemSave)
+	s.Wait(v.ItemForm, "absent", ui)
+	return nil
+}
+
+// choose chooses label in the native select at css: the select takes focus from a click and the label is typed, so the
+// browser selects the matching option. The option the select then holds must be label.
+func choose(s *rightctl.Session, css, label string) error {
+	s.Click(css)
+	if _, err := s.Do("type", map[string]any{"text": label}); err != nil {
+		return fmt.Errorf("choose `%s` in %s: %w", label, css, err)
+	}
+	s.WaitFor(map[string]any{"selector": css + " option:checked", "state": "text", "equals": label}, ui)
+	return nil
 }
 
 // ImportFile imports the file at path: it chooses format and collection, types the path, previews, checks that the
 // preview counts expected items, imports, and checks that the report says so. It returns the time from the preview
 // click to the done notice.
-func (s Screen) ImportFile(app *appdriver.Driver, path string, expected int) (time.Duration, error) {
-	ready, err := expectedNotice(s.ReadyNotice, expected)
+func (v Screen) ImportFile(s *rightctl.Session, path string, expected int) (time.Duration, error) {
+	ready, err := expectedNotice(v.ReadyNotice, expected)
 	if err != nil {
 		return 0, err
 	}
-	imported, err := expectedNotice(s.ImportedNotice, expected)
+	imported, err := expectedNotice(v.ImportedNotice, expected)
 	if err != nil {
 		return 0, err
 	}
 	if !utf8.ValidString(path) {
 		return 0, errors.New("the import path is not valid text")
 	}
-	shown := func(what, css string) func() error {
-		return func() error {
-			return appdriver.WaitUntil(what, s.ImportTimeout, func() (bool, error) {
-				n, err := app.Count(css)
-				return n > 0, err
-			})
+	says := func(css, want, failure string) error {
+		text, err := TextOf(s, css)
+		if err != nil {
+			return err
 		}
-	}
-	says := func(css, want, failure string) func() error {
-		return func() error {
-			text, err := app.TextOf(css)
-			if err != nil {
-				return err
-			}
-			if !reports(text, want) {
-				return errors.New(failure)
-			}
-			return nil
+		if !reports(text, want) {
+			return errors.New(failure)
 		}
+		return nil
 	}
-	var started time.Time
-	var elapsed time.Duration
-	err = steps(
-		func() error { return app.GoTo(s.ImportNav, s.ImportView) },
-		func() error { return app.ChooseOption(s.ImportFormat, s.ImportFormatLabel) },
-		func() error { return app.ChooseOption(s.ImportCollection, s.ImportCollectionLabel) },
-		func() error { return app.TypeInto(s.ImportPath, path) },
-		func() error { started = time.Now(); return app.Press(s.ImportPreview) },
-		shown("the import preview", s.ImportPlan),
-		says(s.ImportPlanMessage, ready, fmt.Sprintf("the preview did not count %d items to import", expected)),
-		func() error { return app.Press(s.ImportCommit) },
-		shown("the import to finish", s.ImportDone),
-		func() error { elapsed = time.Since(started); return nil },
-		says(s.ImportDoneMessage, imported, fmt.Sprintf("the import did not report %d items imported", expected)),
-	)
-	if err != nil {
+	s.Click(v.ImportNav)
+	s.Wait(v.ImportView, "present", ui)
+	if err := choose(s, v.ImportFormat, v.ImportFormatLabel); err != nil {
+		return 0, err
+	}
+	if err := choose(s, v.ImportCollection, v.ImportCollectionLabel); err != nil {
+		return 0, err
+	}
+	s.TypeInto(v.ImportPath, path)
+	started := time.Now()
+	s.Click(v.ImportPreview)
+	s.Wait(v.ImportPlan, "present", v.ImportTimeout)
+	if err := says(v.ImportPlanMessage, ready, fmt.Sprintf("the preview did not count %d items to import", expected)); err != nil {
+		return 0, err
+	}
+	s.Click(v.ImportCommit)
+	s.Wait(v.ImportDone, "present", v.ImportTimeout)
+	elapsed := time.Since(started)
+	if err := says(v.ImportDoneMessage, imported, fmt.Sprintf("the import did not report %d items imported", expected)); err != nil {
 		return 0, err
 	}
 	return elapsed, nil

@@ -23,7 +23,12 @@ type Login struct {
 }
 
 // Format hides the password under every verb.
-func (l Login) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "<login "+l.Title+">") }
+func (l Login) Format(f fmt.State, _ rune) {
+	// Format has no way to answer an error; fmt keeps the writer's own.
+	if _, err := io.WriteString(f, "<login "+l.Title+">"); err != nil {
+		return
+	}
+}
 
 // FreshSeed is a seed from the clock. Odd, so the generator state never starts at zero.
 func FreshSeed() uint64 { return uint64(time.Now().UnixNano()) | 1 }

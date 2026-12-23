@@ -2,6 +2,7 @@ package canary
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
-
-	"github.com/bogusyogi/rightkit/qa/go/owner"
 )
 
 func TestCanariesDifferAreFoundAsUTF8AndUTF16LEAndNeverPrint(t *testing.T) {
@@ -67,12 +66,54 @@ func TestAnUnfollowedLinkFailsTheSurface(t *testing.T) {
 	}
 }
 
-func TestAnIncompleteOrTruncatedWindowReadIsRefused(t *testing.T) {
-	if _, err := elementValues(owner.DomReply{Count: 2, Matches: []owner.DomMatch{{}}}); err == nil {
-		t.Fatal("an incomplete read passed")
+func TestACutOrMaskedWindowReadIsRefused(t *testing.T) {
+	long := strings.Repeat("a", maxAttribute)
+	for what, one := range map[string]element{
+		"truncated text":  {Tag: "div", Truncated: true},
+		"a cut attribute": {Tag: "div", Attrs: map[string]string{"title": long}},
+		"masked content":  {Tag: "div", Attrs: map[string]string{"data-rk-secret": ""}},
+	} {
+		if _, _, err := values([]element{one}); err == nil {
+			t.Error("passed:", what)
+		}
 	}
-	if _, err := elementValues(owner.DomReply{Count: 1, Matches: []owner.DomMatch{{Truncated: true}}}); err == nil {
-		t.Fatal("a truncated read passed")
+	_, masked, err := values([]element{{Tag: "input", Attrs: map[string]string{"type": "password"}}})
+	if err != nil || masked != 1 {
+		t.Fatal("a password field was not counted as masked:", masked, err)
+	}
+}
+
+// tree answers dom orders for a page of three elements, two at a time.
+type tree struct{ child string }
+
+func (p tree) Do(method string, params map[string]any) (json.RawMessage, error) {
+	if method == "ax" {
+		return json.RawMessage(`{"nodes":[{"role":"button","name":"ok"}]}`), nil
+	}
+	root, body := `{"tag":"html"}`, `{"tag":"body"}`
+	leaf := `{"tag":"p","text":"` + p.child + `"}`
+	answers := map[any]string{
+		"body":           `{"count":1,"matches":[` + body + `]}`,
+		"*":              `{"count":3,"matches":[` + root + `,` + body + `]}`,
+		":root, :root *": `{"count":3,"matches":[` + root + `,` + body + `]}`,
+		":root":          `{"count":1,"matches":[` + root + `]}`,
+		":root > *":      `{"count":1,"matches":[` + body + `]}`,
+		":root > :nth-child(1), :root > :nth-child(1) *": `{"count":2,"matches":[` + body + `,` + leaf + `]}`,
+	}
+	answer, ok := answers[params["selector"]]
+	if !ok {
+		return nil, fmt.Errorf("no answer for %v", params["selector"])
+	}
+	return json.RawMessage(answer), nil
+}
+
+func TestAnElementPastTheReadLimitIsStillSearched(t *testing.T) {
+	secret := New("qa", "deep")
+	if _, err := WindowClean(tree{child: "nothing"}, []*Canary{secret}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WindowClean(tree{child: secret.Text()}, []*Canary{secret}); err == nil {
+		t.Fatal("a secret past the limit passed")
 	}
 }
 
