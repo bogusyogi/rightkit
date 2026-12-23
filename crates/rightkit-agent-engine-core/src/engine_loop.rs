@@ -999,8 +999,11 @@ impl SessionEngine {
                         continue;
                     }
                     if crate::failure::is_retryable_stream_failure(&e)
+                        // The ladder re-sends only before any content, so a status error
+                        // that follows content is not one it gave up on.
                         && !(transport_status_retried.load(std::sync::atomic::Ordering::SeqCst)
-                            && crate::failure::is_status_failure(&e))
+                            && crate::failure::is_status_failure(&e)
+                            && self.transcript.len() == transcript_len_before_request)
                         && stream_retries < MAX_STREAM_RETRIES
                     {
                         // An Anthropic history may not end in a thinking block.

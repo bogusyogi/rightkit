@@ -1867,43 +1867,11 @@ impl SessionEngine {
     /// The operator approved a plan with "approve and clear context": the engine context before the
     /// planning turn is replaced by one message holding the plan, so the work starts from the plan
     /// alone (A209-2). Model-free: the same authoritative boundary a replay applies, recorded as a
-    /// `SessionCompacted` event (tier `plan`, one retained turn) so a restart rebuilds the same
-    /// context. The human-facing transcript stays complete.
+    /// `SessionCompacted` event (tier `plan`, `PLAN_CLEAR_RETAINED_TURNS`) so a restart rebuilds the
+    /// same context. The human-facing transcript stays complete.
     pub(super) fn apply_plan_context_reset(&mut self, plan: &str) {
         // Read before the earlier messages (and the summaries naming owned tasks) are dropped.
         let owned_tasks = self.session_owned_tasks();
-        // The compactor keeps pinned messages and the latest user message before its cut through a
-        // rebuild, so the earlier chat would survive it. "Clear context" means it is gone: everything
-        // before the newest user message (the turn that asked for the plan) is dropped first, except
-        // the pinned system messages that carry the session's own instructions.
-        {
-            let messages = self.transcript.messages().to_vec();
-            let newest_user = messages
-                .iter()
-                .rposition(|message| {
-                    matches!(
-                        message,
-                        rightkit_agent_engine_protocol::TranscriptMessage::User { .. }
-                    )
-                })
-                .unwrap_or(0);
-            let kept: Vec<rightkit_agent_engine_protocol::TranscriptMessage> = messages
-                .into_iter()
-                .enumerate()
-                .filter(|(index, message)| {
-                    *index >= newest_user
-                        || matches!(
-                            message,
-                            rightkit_agent_engine_protocol::TranscriptMessage::System {
-                                pinned: true,
-                                ..
-                            }
-                        )
-                })
-                .map(|(_, message)| message)
-                .collect();
-            self.transcript.replace(kept);
-        }
         let tokens_before = u64::from(crate::compactor::estimate_transcript_tokens(
             self.transcript.messages(),
         ));
@@ -1919,7 +1887,10 @@ impl SessionEngine {
         };
         let epoch = self.compaction_epoch.saturating_add(1);
         let compactor = {
-            let built = crate::compactor::Compactor::new(0, 1);
+            let built = crate::compactor::Compactor::new(
+                0,
+                crate::compactor::PLAN_CLEAR_RETAINED_TURNS as usize,
+            );
             match self.memory_block_provider.clone() {
                 Some(provider) => built.with_memory_block_provider(provider),
                 None => built,
@@ -1954,7 +1925,7 @@ impl SessionEngine {
             tokens_after,
             epoch,
             command_id: String::new(),
-            retained_turns: 1,
+            retained_turns: crate::compactor::PLAN_CLEAR_RETAINED_TURNS,
         });
         self.usage.context_tokens = tokens_after;
         self.reset_pressure_from_rebuilt_context(tokens_after);

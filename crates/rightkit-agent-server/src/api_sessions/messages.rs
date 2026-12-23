@@ -82,8 +82,9 @@ pub(crate) async fn post_message(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<PostMessage>,
+    Json(mut body): Json<PostMessage>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    take_uploads(&mut body).await?;
     if let Some(refusal) = attachment_refusal(body.attachments.as_deref()) {
         return Err(machine_error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -752,6 +753,50 @@ const MAX_ATTACHMENT_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 /// accepts, so a larger message could not be sent on anyway. Axum's 2 MB default refused an
 /// ordinary screenshot.
 pub(crate) const MESSAGE_BODY_LIMIT: usize = 32 * 1024 * 1024;
+
+/// Turn `uploadIds` into attachments, so limits and replay see the bytes the model gets.
+async fn take_uploads(body: &mut PostMessage) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    let ids = std::mem::take(&mut body.upload_ids);
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let refuse = |status: StatusCode, code: &str, detail: &str| {
+        machine_error(
+            status,
+            code,
+            detail,
+            &rightkit_agent_engine_protocol::uuid_v7(),
+            status.is_server_error(),
+            "none",
+        )
+    };
+    // Checked before any file is read.
+    let count = ids.len() + body.attachments.as_ref().map_or(0, Vec::len);
+    if count > MAX_MESSAGE_ATTACHMENTS {
+        return Err(refuse(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "attachment_too_large",
+            &format!("a message carries at most {MAX_MESSAGE_ATTACHMENTS} attachments"),
+        ));
+    }
+    let loaded = tokio::task::spawn_blocking(move || {
+        let store = super::uploads::UploadStore::default();
+        ids.iter()
+            .map(|id| store.attachment(id))
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .await
+    .map_err(|error| {
+        refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "upload_storage_failed",
+            &error.to_string(),
+        )
+    })?
+    .map_err(|error| refuse(error.status(), error.code(), error.detail()))?;
+    body.attachments.get_or_insert_with(Vec::new).extend(loaded);
+    Ok(())
+}
 
 /// Why a message's attachments are refused (R39: at most 8, at most 20 MiB per image), or `None`.
 fn attachment_refusal(attachments: Option<&[crate::api::Attachment]>) -> Option<String> {

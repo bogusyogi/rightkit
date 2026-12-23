@@ -470,7 +470,8 @@ pub enum ProtocolEvent {
         /// Number of most-recent complete user turns the live pass retained
         /// verbatim (`recent_turn_message_count` argument; 0 for the
         /// under-pressure pass). Restart replay uses it to reproduce the same
-        /// retained cut.
+        /// retained cut. `u32::MAX` marks a plan context clear, which keeps no
+        /// earlier turn.
         retained_turns: u32,
     },
 

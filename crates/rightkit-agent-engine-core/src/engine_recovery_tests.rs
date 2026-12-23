@@ -497,3 +497,104 @@ async fn hook_feedback_follows_every_result_of_the_reply() {
     assert_eq!(result("two"), result("one") + 1, "{messages:?}");
     assert!(notes[0] > result("two"), "{messages:?}");
 }
+
+/// The transport re-sends the first request for a rate limit, then the reply fails after content.
+struct RetriedThenCut(Mutex<u32>);
+
+#[async_trait::async_trait]
+impl LlmClient for RetriedThenCut {
+    async fn complete(&self, _messages: &[TranscriptMessage]) -> Result<LlmResponse, String> {
+        Err("script: streaming only".into())
+    }
+
+    async fn stream_with_metadata(
+        &self,
+        _messages: &[TranscriptMessage],
+        metadata: &LlmRequestMetadata,
+    ) -> Result<LlmResponseStream, String> {
+        let request = {
+            let mut sent = self.0.lock().unwrap();
+            *sent += 1;
+            *sent
+        };
+        let items: Vec<Result<LlmStreamEvent, String>> = if request == 1 {
+            metadata
+                .retry_notifier
+                .notify(rightkit_agent_engine_protocol::RetryNotice {
+                    provider: "stub".into(),
+                    reason: "rate limited".into(),
+                    attempt: 1,
+                    max_attempts: 3,
+                    delay_ms: 0,
+                });
+            vec![
+                Ok(LlmStreamEvent::Text("partial".into())),
+                Err("HTTP error 529: overloaded".into()),
+            ]
+        } else {
+            vec![
+                Ok(LlmStreamEvent::Text("done".into())),
+                Ok(LlmStreamEvent::Finished(Some("stop".into()))),
+            ]
+        };
+        Ok(Box::pin(futures::stream::iter(items)))
+    }
+}
+
+#[tokio::test]
+async fn a_status_error_after_content_is_retried_although_the_transport_retried_first() {
+    let mut engine = engine("retried-then-cut", Vec::new());
+    engine.llm = Arc::new(RetriedThenCut(Mutex::new(0)));
+    let answer = engine.submit_user_message("go").await.expect("turn");
+    assert!(answer.contains("done"), "{answer}");
+}
+
+#[test]
+fn a_replayed_context_clear_brings_nothing_back() {
+    let mut engine = engine("plan-clear", Vec::new());
+    engine.transcript.push_user("ARCHIVED-ask");
+    engine.transcript.push_assistant(
+        "",
+        None,
+        vec![ToolCall {
+            id: "read".into(),
+            name: "read_file".into(),
+            arguments_json: r#"{"path":"AGENTS.md"}"#.into(),
+        }],
+    );
+    engine
+        .transcript
+        .push_tool_result("read", "ARCHIVED-instructions", false);
+    engine.transcript.push_user("plan the work");
+    let before = engine.transcript.messages().to_vec();
+    let mut events = engine.conduit.subscribe();
+
+    engine.apply_plan_context_reset("the plan");
+
+    let (summary, retained_turns) = loop {
+        match events.try_recv().expect("a compaction event") {
+            ProtocolEvent::SessionCompacted {
+                summary,
+                retained_turns,
+                ..
+            } => break (summary, retained_turns),
+            _ => continue,
+        }
+    };
+    let mut replayed = crate::transcript::Transcript::new();
+    replayed.replace(before);
+    crate::compactor::Compactor::new(0, retained_turns as usize).replay_authoritative_boundary(
+        &mut replayed,
+        "compact-1".into(),
+        "t".into(),
+        summary,
+        0,
+        &engine.session_id,
+        &engine.workspace_root,
+    );
+    for messages in [engine.transcript.messages(), replayed.messages()] {
+        let wire = serde_json::to_string(messages).expect("transcript");
+        assert!(!wire.contains("ARCHIVED-"), "{wire}");
+        assert!(wire.contains("plan the work"), "{wire}");
+    }
+}

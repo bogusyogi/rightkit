@@ -2,6 +2,7 @@
 
 ## 0.1.11
 
+- A context pull names each delivered block's `trustClass` and `instructionPolicy` in `detail.sources` (bogusyogi/coderight#67).
 - Requires `rightkit-hooks` 0.4.0.
 
 ## 0.1.10

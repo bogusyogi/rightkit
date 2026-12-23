@@ -258,9 +258,9 @@ impl NativeTranscriptExporter {
             app = crate::host_identity::app()
         );
         let request = json!({
-            "operation":"analyze", "scope":scope_id, "windowId":window_id,
-            "sessionId":session_id, "taskId":task_id,
-            "expectedCursor":expected_cursor, "requiredCallIds":[], "observations":observations,
+            "operation":"analyze", "scope":scope_id, "window_id":window_id,
+            "session_id":session_id, "task_id":task_id,
+            "expected_cursor":expected_cursor, "required_call_ids":[], "observations":observations,
         });
         match cli.adapt_observe(&request) {
             Ok(_) => {

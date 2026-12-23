@@ -166,8 +166,7 @@ pub struct ContextPull {
     pub detail: Value,
 }
 
-/// One delivered item of a [`ContextPull`], from `detail.sources`. `membrane.context.pull.v1`
-/// carries no source-trust label.
+/// One delivered item of a [`ContextPull`], from `detail.sources`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContextSource {
     pub id: String,
@@ -175,6 +174,11 @@ pub struct ContextSource {
     pub source_ref: Value,
     /// As Membrane gave it; `Null` when absent.
     pub source_hash: Value,
+    /// The item's trust label (`trustClass`, e.g. `workspace_tracked`). `None` when Membrane
+    /// sent none; no default is assumed.
+    pub trust_class: Option<String>,
+    /// How the item's text may be followed (`instructionPolicy`); `None` when Membrane sent none.
+    pub instruction_policy: Option<String>,
 }
 
 impl ContextPull {
@@ -191,6 +195,8 @@ impl ContextPull {
                     id: source.get("id")?.as_str()?.to_owned(),
                     source_ref: field(source, "sourceRef"),
                     source_hash: field(source, "sourceHash"),
+                    trust_class: opt_str(source, "trustClass"),
+                    instruction_policy: opt_str(source, "instructionPolicy"),
                 })
             })
             .collect()
@@ -2344,14 +2350,20 @@ mod locator_tests {
             off_reason: None,
             reason: None,
             detail: serde_json::json!({"sources": [
-                {"id": "a", "sourceRef": "file:x", "sourceHash": "h"},
+                {"id": "a", "sourceRef": "file:x", "sourceHash": "h",
+                 "trustClass": "workspace_tracked", "instructionPolicy": "data_only"},
                 {"sourceRef": "no id"},
+                {"id": "b"},
             ]}),
         };
         let sources = pull.sources();
-        assert_eq!(sources.len(), 1);
+        assert_eq!(sources.len(), 2);
         assert_eq!(sources[0].id, "a");
         assert_eq!(sources[0].source_hash, "h");
+        assert_eq!(sources[0].trust_class.as_deref(), Some("workspace_tracked"));
+        assert_eq!(sources[0].instruction_policy.as_deref(), Some("data_only"));
+        assert_eq!(sources[1].trust_class, None);
+        assert_eq!(sources[1].instruction_policy, None);
     }
 
     #[test]

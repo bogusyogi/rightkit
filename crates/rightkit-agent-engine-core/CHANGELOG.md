@@ -1,6 +1,8 @@
 # Changelog
 ## 0.3.0
 
+- A provider status error that arrives after reply content is retried even when the transport re-sent the same request earlier; it used to fail the run (bogusyogi/coderight#556).
+- "Approve and clear context" stays cleared after a restart: replaying it no longer brings back skill reads, open obligations or summaries from before it. Such a `sessionCompacted` event now carries `retained_turns` = `u32::MAX` (bogusyogi/coderight#66).
 - A steer that arrives while Stop hooks run is delivered in the same turn; new `SessionEngine::steer_message` and `close_steer_channel` let a host take back undelivered steering (bogusyogi/coderight#584).
 - `SessionEngine::authorize_external_tool_call_with_details` puts a vendor CLI's wording on the approval card.
 - `set_answer_malformed_tool_calls` (off by default): a tool call with arguments that are not JSON is answered with an error result, without approval or execution, at most twice in a row (#1984).

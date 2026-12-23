@@ -238,6 +238,28 @@ fn canonicalize_authoritative_rebuild(
     ordered
 }
 
+/// `retained_turns` of an "approve and clear context" boundary: nothing before the newest user
+/// message survives it except the session's pinned system messages, live and on replay.
+pub(crate) const PLAN_CLEAR_RETAINED_TURNS: u32 = u32::MAX;
+
+/// Drops what an "approve and clear context" boundary archives. A rebuild on its own keeps
+/// obligations, skill reads and pinned messages from before its cut, so they are removed first.
+fn drop_cleared_context(messages: &[TranscriptMessage]) -> Vec<TranscriptMessage> {
+    let newest_user = messages
+        .iter()
+        .rposition(|message| matches!(message, TranscriptMessage::User { .. }))
+        .unwrap_or(0);
+    messages
+        .iter()
+        .enumerate()
+        .filter(|(index, message)| {
+            *index >= newest_user
+                || matches!(message, TranscriptMessage::System { pinned: true, .. })
+        })
+        .map(|(_, message)| message.clone())
+        .collect()
+}
+
 const MAX_RECENT_TOOL_SUMMARY_BYTES: usize = 6_000;
 const MAX_TOOL_EVIDENCE_BYTES: usize = 12_000;
 const MAX_TOOL_EVIDENCE_PER_RESULT_BYTES: usize = 1_200;
@@ -983,9 +1005,14 @@ impl Compactor {
         session_id: &str,
         workspace_root: &std::path::Path,
     ) {
+        let mut keep_recent = self.keep_recent;
+        if keep_recent == PLAN_CLEAR_RETAINED_TURNS as usize {
+            transcript.replace(drop_cleared_context(transcript.messages()));
+            keep_recent = 1;
+        }
         let obligations = collect_open_obligation_messages(transcript.messages());
         let original = transcript.messages().to_vec();
-        let (_, kept) = partition_recent_turns(original.clone(), self.keep_recent);
+        let (_, kept) = partition_recent_turns(original.clone(), keep_recent);
         let kept = protect_open_obligation_messages(kept, &obligations);
         // Live compaction bounds oversized recent tool results; replay must
         // produce the identical retained tail.

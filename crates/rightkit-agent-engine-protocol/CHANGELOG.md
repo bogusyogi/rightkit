@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- Documented: `retained_turns` of `u32::MAX` marks a plan context clear (bogusyogi/coderight#66).
 - `turnUsage` has an optional `provider` field (bogusyogi/coderight#605). Breaking only for a pattern that names every field of `TurnUsage` without `..`.
 - `toolApprovalRequested` has an optional `details` field (`ApprovalCardDetails`: a vendor CLI's title, display name, description, reason, suggestions and default). Breaks code that builds the variant or names all its fields.
 

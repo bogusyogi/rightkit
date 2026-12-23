@@ -7,6 +7,7 @@
 - New `MembraneBackend::context_pull_receipted` and `receipts_mark` record a request id and confirm delivery (coderight#265).
 - `AdaptClient::status` and `adjudicate_taste` call Membrane, and new `AdaptClient::mine_session`, with the matching `MembraneBackend` methods (coderight#395).
 - New `ContextPull::sources()` returns each delivered item's id, source ref and source hash (coderight#67).
+- `ContextSource` carries each item's `trust_class` and `instruction_policy` when the pull sends `trustClass` and `instructionPolicy` in `detail.sources`, and `None` otherwise (coderight#67).
 - Requires `rightkit-agent-coding-tools` 0.3.0.
 
 ## 0.2.1

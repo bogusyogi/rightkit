@@ -803,7 +803,7 @@
     "rightkit-desktop-tweaks": "0.3.1",
     "rightkit-device": "0.5.3",
     "rightkit-device-link": "0.1.0",
-    "rightkit-device-link-core": "0.1.4",
+    "rightkit-device-link-core": "0.1.5",
     "rightkit-device-link-types": "0.1.4",
     "rightkit-dictation-app-runtime": "0.3.4",
     "rightkit-dictation-command-host": "0.3.8",
@@ -1833,7 +1833,8 @@
     "rightkit-device-link-core": [
       "0.1.0",
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.4"
     ],
     "rightkit-device-link-types": [
       "0.1.0",

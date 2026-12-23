@@ -16,7 +16,13 @@
 //! calls [`tie_group_or_kill`], which ties the child's whole process group to
 //! the host; a child that cannot be tied is killed and the launch fails.
 //! macOS has no death signal and relies on that watchdog only. A grandchild that
-//! left the group with its own `setsid` is not covered.
+//! left the group with its own `setsid` is not covered. `process_launch` additionally ties the
+//! child's session, so jobs in their own process groups die with the host too.
+//!
+//! No operating system call used here guarantees the whole tree. Not covered: a process that
+//! left the session with `setsid`; a job outside the leader's group whose recorded relatives all
+//! exited within one watchdog scan; a host that dies between the spawn and the tie (Linux still
+//! kills the direct child); and a watchdog that is itself killed together with the host.
 
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;

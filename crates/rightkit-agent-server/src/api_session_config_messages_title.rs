@@ -20,6 +20,9 @@ pub struct PostMessage {
     pub nonce: Option<String>,
     #[serde(default)]
     pub attachments: Option<Vec<Attachment>>,
+    /// Committed uploads (`POST /attachment-uploads`), added after `attachments`.
+    #[serde(default, rename = "uploadIds")]
+    pub upload_ids: Vec<String>,
     /// Durable, metadata-only references shown beside the user turn after a
     /// restart. Binary image bytes continue to use `attachments`; this field
     /// mirrors the desktop's typed `ReferenceMeta[]` contract.
