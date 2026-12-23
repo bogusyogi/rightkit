@@ -25,3 +25,24 @@ pub mod vocabulary;
 pub mod focus {
     pub const FIELD_CONTEXT_MAX_CHARS: usize = 1_500;
 }
+
+#[cfg(test)]
+mod test_support {
+    use crate::vocabulary::{configure_product_terms, ProductTerms};
+
+    /// The fixture product vocabulary. Every test that depends on product terms installs it, so
+    /// the process-global value is the same whichever test runs first.
+    pub(crate) fn product_terms() {
+        configure_product_terms(ProductTerms {
+            built_in: &[
+                "Heard Right",
+                "HeardRight",
+                "Zephyr",
+                "Zephyr stop",
+                "Zephyr send",
+                "Zephyr cancel",
+            ],
+            core: &["HeardRight", "Zephyr"],
+        });
+    }
+}

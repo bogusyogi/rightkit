@@ -88,3 +88,34 @@ pub fn choice_or_default(stored: Option<&str>, allowed: &[&str], default_value: 
         _ => default_value.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const POLICY: BackendPolicy<'static> = BackendPolicy {
+        default_backend: "current",
+        retired_until_replacement: "retired",
+        legacy_aliases: &["alias"],
+        supported: &["current", "other"],
+        entitled_prefix: "other",
+        unsupported_event: "unsupported",
+    };
+
+    #[test]
+    fn a_retired_selection_runs_until_its_replacement_is_on_disk() {
+        let silent: EventSink = |_, _| panic!("a retired selection is not unsupported");
+        assert_eq!(POLICY.resolve(Some("retired"), || false, silent), "retired");
+        assert_eq!(POLICY.resolve(Some("retired"), || true, silent), "current");
+    }
+
+    #[test]
+    fn only_a_retired_selection_asks_for_the_replacement() {
+        for stored in [None, Some("current"), Some("alias")] {
+            assert_eq!(
+                POLICY.resolve(stored, || panic!("not asked"), |_, _| {}),
+                "current"
+            );
+        }
+    }
+}

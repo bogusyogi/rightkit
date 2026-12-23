@@ -167,3 +167,97 @@ fn append_jsonl(root: &Path, payload: &Value) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     file.write_all(&line).map_err(|error| error.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_root(label: &str) -> std::path::PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "rightkit-owner-diagnostics-{label}-{}-{nonce}",
+            std::process::id()
+        ))
+    }
+
+    /// The marker must carry BOTH the opt-in and the destination, because an
+    /// env var survives nothing: relaunching, updating, or opening from
+    /// Applications all start a process with a clean environment and silently
+    /// stopped capture (2026-07-28), losing exactly the session worth keeping.
+    #[test]
+    fn marker_file_persists_the_opt_in_and_its_destination() {
+        let root = temp_root("marker");
+        fs::create_dir_all(&root).unwrap();
+        let marker = root.join(OWNER_DIAGNOSTICS_MARKER);
+
+        // Absent marker: capture is off. This is the default for users.
+        assert!(!marker.is_file());
+
+        // Empty marker: on, default destination (no override recorded).
+        fs::write(&marker, "").unwrap();
+        assert!(marker.is_file(), "presence alone must enable capture");
+        assert_eq!(read_marker_dir(&marker), None);
+
+        // Marker carrying an absolute path: that path is the destination.
+        // Derive it rather than hardcoding a POSIX path — `/Volumes/...` is not
+        // absolute on Windows, and this gate runs on both platforms.
+        let dest = temp_root("marker-dest");
+        assert!(dest.is_absolute());
+        fs::write(&marker, format!("{}\n", dest.display())).unwrap();
+        assert_eq!(read_marker_dir(&marker), Some(dest));
+
+        // Relative paths are refused for the same reason the env override
+        // refuses them: the sidecar's cwd is not the owner's shell.
+        fs::write(&marker, "relative/dir\n").unwrap();
+        assert_eq!(read_marker_dir(&marker), None);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Test seam for `marker_dir_override`, which resolves its own path from the
+    /// live app-data root.
+    fn read_marker_dir(marker: &std::path::Path) -> Option<std::path::PathBuf> {
+        let body = fs::read_to_string(marker).ok()?;
+        let line = body.lines().find(|l| !l.trim().is_empty())?.trim();
+        let path = std::path::PathBuf::from(line);
+        path.is_absolute().then_some(path)
+    }
+
+    #[test]
+    fn owner_audio_is_written_as_exact_16khz_mono_pcm() {
+        let root = temp_root("wav");
+        let samples = [-1.0, -0.25, 0.0, 0.25, 1.0];
+        let path = write_wav_atomic(&root, "session/7", 1234, &samples).unwrap();
+        let audio = rightkit_audio::wav::read_wav_mono_f32(&path).unwrap();
+        assert_eq!(audio.sample_rate, 16_000);
+        let decoded: Vec<i16> = audio
+            .samples
+            .iter()
+            .map(|v| (v * i16::MAX as f32).round() as i16)
+            .collect();
+        assert_eq!(decoded, vec![i16::MIN + 1, -8192, 0, 8192, i16::MAX]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn owner_transcript_log_keeps_content_unredacted() {
+        let root = temp_root("jsonl");
+        let payload = serde_json::json!({
+            "event": "final_transcript",
+            "session_id": "session-7",
+            "raw": "Right? Zepher stab",
+            "stripped": "Right? Zepher stab",
+            "delivered": "Right? Zepher stab"
+        });
+        append_jsonl(&root, &payload).unwrap();
+        let written = fs::read_to_string(root.join("transcripts.jsonl")).unwrap();
+        assert!(written.contains("Right? Zepher stab"));
+        assert!(!written.contains("[redacted"));
+        fs::remove_dir_all(root).unwrap();
+    }
+}

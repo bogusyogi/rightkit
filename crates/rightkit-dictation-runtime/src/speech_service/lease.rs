@@ -196,3 +196,35 @@ pub(crate) fn try_resume() -> Result<bool, String> {
     }
     Ok(state.lease.is_some())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yield_request_body_has_peer_keys() {
+        let body = yield_request_body(77, "heardright", 1234);
+        assert_eq!(body.as_object().unwrap().len(), 3);
+        assert_eq!(body["pid"], 77);
+        assert_eq!(body["app"], "heardright");
+        assert_eq!(body["requested_at_ms"], 1234);
+    }
+
+    #[test]
+    fn lease_wait_expiry_uses_supplied_window() {
+        let now = Instant::now();
+        let wait = LeaseWait {
+            since: Some(now),
+            ..LeaseWait::default()
+        };
+        let window = Duration::from_secs(7);
+        assert_eq!(LeaseWait::default().expired(now, window), None);
+        assert_eq!(wait.expired(now + Duration::from_secs(6), window), None);
+        assert_eq!(wait.expired(now + window, window), Some(window));
+        assert_eq!(
+            wait.expired(now + Duration::from_secs(8), window),
+            Some(Duration::from_secs(8))
+        );
+        assert_eq!(wait.expired(now + window, Duration::from_secs(9)), None);
+    }
+}

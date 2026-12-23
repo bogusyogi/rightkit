@@ -40,3 +40,57 @@ pub fn newest_delivery(
     let newest = "SELECT coalesce(max(delivered_at_ms), 0) FROM delivery_history";
     history.query_row(newest, [], |row| row.get(0)).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_webview_folder_follows_the_data_root() {
+        let data = PathBuf::from("Library/Application Support/SampleData");
+        let web = if cfg!(target_os = "macos") {
+            "Library/WebKit/app.sample"
+        } else {
+            "Library/Application Support/app.sample"
+        };
+        assert_eq!(
+            data_roots_with_webview(data.clone(), "app.sample"),
+            [data, PathBuf::from(web)]
+        );
+    }
+
+    #[test]
+    fn a_missing_key_is_refused() {
+        assert_eq!(stored_data_key(Ok(Some("k".into()))), Ok("k".into()));
+        assert!(stored_data_key(Ok(None)).is_err());
+        assert_eq!(stored_data_key(Err("denied".into())), Err("denied".into()));
+    }
+
+    #[cfg(feature = "history")]
+    #[test]
+    fn a_missing_database_is_not_asked_for_its_key() {
+        let root = tempfile::tempdir().unwrap();
+        let absent = root.path().join("absent.sqlite");
+        assert_eq!(newest_delivery(&absent, || panic!("key read")), None);
+    }
+
+    #[cfg(feature = "history")]
+    #[test]
+    fn the_newest_delivery_is_read_with_the_key() {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("history.sqlite");
+        let writer = rightkit_db::DbOptions::new(&database)
+            .with_passphrase("k")
+            .open_writer()
+            .unwrap();
+        writer
+            .execute_batch(
+                "CREATE TABLE delivery_history (delivered_at_ms INTEGER);
+                 INSERT INTO delivery_history VALUES (3), (9), (5);",
+            )
+            .unwrap();
+        drop(writer);
+        assert_eq!(newest_delivery(&database, || Ok(Some("k".into()))), Some(9));
+        assert_eq!(newest_delivery(&database, || Ok(None)), None);
+    }
+}

@@ -101,6 +101,17 @@ pub fn refresh_after_visibility_change(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_visibility_change_hides_a_pill_with_no_session_in_progress() {
+        assert_eq!(
+            format!(
+                "{:?}",
+                event_for_visibility_refresh(&AppState::Armed, &LABELS)
+            ),
+            format!("{:?}", PillEvent::Hide)
+        );
+    }
+
     fn succeeded(action: &str, detail: Option<&str>) -> String {
         format!("{action}:{}", detail.unwrap_or_default())
     }

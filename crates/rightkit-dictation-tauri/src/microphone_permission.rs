@@ -77,3 +77,17 @@ impl MicrophonePermissions {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelling_before_any_request_does_nothing() {
+        static PERMISSIONS: MicrophonePermissions =
+            MicrophonePermissions::new(|_, _| panic!("nothing to report"));
+        PERMISSIONS.cancel();
+        #[cfg(windows)]
+        assert!(PERMISSIONS.session.get().is_none());
+    }
+}

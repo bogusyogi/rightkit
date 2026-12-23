@@ -927,3 +927,111 @@ pub(crate) fn emit_event(
     );
     emit_frame(writer, &frame);
 }
+
+#[cfg(test)]
+mod accepted_tests {
+    use super::*;
+
+    #[test]
+    fn stop_cancel_and_context_are_accepted_at_once_and_nothing_else_is() {
+        assert!(accepts_immediately(&Request::StopDictation {
+            session_id: "s".into(),
+            send_enter: false,
+            local_only: false,
+            start_attempt: None
+        }));
+        assert!(accepts_immediately(&Request::CancelDictation {
+            session_id: "s".into(),
+            start_attempt: None
+        }));
+        assert!(!accepts_immediately(&Request::Health));
+        assert!(!accepts_immediately(&Request::StartDictation {
+            session_id: "s".into(),
+            recording_target: None,
+            recording_context: None,
+            last_pasted: None,
+            start_attempt: None
+        }));
+    }
+
+    #[test]
+    fn accepted_requests_name_their_session_for_the_completion_event() {
+        let stop = Request::StopDictation {
+            session_id: "s9".into(),
+            send_enter: false,
+            local_only: false,
+            start_attempt: None,
+        };
+        assert_eq!(accepted_session_id(&stop).as_deref(), Some("s9"));
+        assert_eq!(
+            accepted_session_id(&Request::CancelDictation {
+                session_id: "c1".into(),
+                start_attempt: None
+            })
+            .as_deref(),
+            Some("c1")
+        );
+        assert_eq!(accepted_session_id(&Request::Health), None);
+        // The envelope then carries both session and generation.
+        let mut frame = error_frame("r", "t", None, "x");
+        frame.session_id = accepted_session_id(&stop);
+        let envelope = serde_json::to_value(event_envelope(&frame).unwrap()).unwrap();
+        assert_eq!(envelope["session_id"], "s9");
+        assert_eq!(envelope["event"]["generation"], engine_instance());
+    }
+
+    #[test]
+    fn accepted_response_is_ok_true() {
+        let value = serde_json::to_value(accepted_response(7)).unwrap();
+        assert_eq!(value["type"], "response");
+        assert_eq!(value["id"], 7);
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["result"]["accepted"], true);
+    }
+
+    #[test]
+    fn events_are_idless_and_carry_the_generation_and_session() {
+        let frame = error_frame("r", "t", Some("sess"), "boom");
+        let envelope = serde_json::to_value(event_envelope(&frame).unwrap()).unwrap();
+        assert_eq!(envelope["type"], "event");
+        assert!(envelope.get("id").is_none());
+        assert_eq!(envelope["session_id"], "sess");
+        assert_eq!(envelope["event"]["generation"], engine_instance());
+        assert_eq!(envelope["event"]["frame"]["request_id"], "r");
+    }
+
+    #[test]
+    fn hello_names_the_instance_and_contract() {
+        let hello = hello_envelope();
+        assert_eq!(hello["contract_version"], CONTRACT_VERSION);
+        assert_eq!(hello["instance"], engine_instance());
+    }
+}
+
+#[cfg(test)]
+mod file_cancel_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_flips_the_flag_of_a_live_request_only() {
+        let live = PendingFileTranscription::register("transcribe_file:test-live");
+        let flag = live.cancel_flag();
+        assert!(!flag.load(Ordering::Acquire));
+        assert!(!cancel_file_transcription("transcribe_file:test-other"));
+        assert!(!flag.load(Ordering::Acquire));
+        assert!(cancel_file_transcription("transcribe_file:test-live"));
+        assert!(flag.load(Ordering::Acquire));
+        drop(live);
+        // Finished: no entry is left, so a late cancel finds nothing.
+        assert!(!cancel_file_transcription("transcribe_file:test-live"));
+    }
+
+    #[test]
+    fn a_finished_job_does_not_remove_the_entry_of_a_reused_id() {
+        let first = PendingFileTranscription::register("transcribe_file:test-reuse");
+        let second = PendingFileTranscription::register("transcribe_file:test-reuse");
+        drop(first);
+        assert!(cancel_file_transcription("transcribe_file:test-reuse"));
+        assert!(second.cancel_flag().load(Ordering::Acquire));
+    }
+}

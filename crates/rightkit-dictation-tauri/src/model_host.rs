@@ -377,6 +377,62 @@ mod tests {
     }
 
     #[test]
+    fn a_backend_without_a_release_is_refused_by_the_name_it_was_asked_by() {
+        const TEXT: FlowText<'static> = FlowText {
+            downloading_named: "",
+            downloading: "",
+            verifying: "",
+            installing_archive: "",
+            installing_shared: "",
+            preparing: "",
+            ready: "",
+            checksum_missing: "",
+            incomplete_archive: "",
+        };
+        let download = DownloadPolicy {
+            app_id: "app",
+            worker_base: "https://example.invalid",
+            timeout: Duration::ZERO,
+            progress_step_bytes: 1,
+            max_archive_bytes: 1,
+            max_installed_bytes: 1,
+            operation_gate_wait: Duration::ZERO,
+            idle_wait: Duration::ZERO,
+            text: InstallText {
+                shared: TEXT,
+                archive: TEXT,
+                waiting_for_dictation: "",
+                dictation_still_running: "",
+                activation_deferred: "",
+                ready: "",
+            },
+        };
+        assert_eq!(
+            policy(|| "cloud".into()).install(" Other ", &[], &download, "device", |_| {}),
+            Err("no model release for backend  Other ".to_string())
+        );
+    }
+
+    #[test]
+    fn a_download_result_line_keeps_the_backend_as_asked() {
+        let status = LocalAsrModelStatus {
+            backend: "parakeet-tdt".into(),
+            label: "Model".into(),
+            installed: true,
+            source: "shared",
+            replacement_required: false,
+        };
+        assert_eq!(
+            download_result_line("Parakeet-TDT", &Ok(status), 5),
+            "backend=Parakeet-TDT ok installed=true source=shared elapsed_ms=5"
+        );
+        assert_eq!(
+            download_result_line("x", &Err("no \"grant\"".into()), 7),
+            "backend=x error=\"no \\\"grant\\\"\" elapsed_ms=7"
+        );
+    }
+
+    #[test]
     fn only_a_local_backend_has_a_progress_row() {
         assert_eq!(local_row(" Parakeet-TDT "), local_row("parakeet-tdt"));
         assert!(local_row("parakeet-unified").is_some());

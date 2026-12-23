@@ -231,6 +231,17 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
+    fn a_patch_runs_under_the_parsed_revision_and_a_malformed_one_applies_nothing() {
+        let saved = apply_at_revision(json!({}), Some("7"), |_, expected| Ok((expected, 8)))
+            .expect("applied");
+        assert_eq!(saved.values, Some(7));
+        assert_eq!(saved.revision, "8");
+        let refused =
+            apply_at_revision::<()>(json!({}), Some("x"), |_, _| panic!("must not apply"));
+        assert!(refused.is_err_and(|error| error.starts_with("revision_conflict: ")));
+    }
+
+    #[test]
     fn one_restart_covers_a_backend_and_a_compute_change() {
         assert_eq!(
             engine_restart(true, true, true),
@@ -281,6 +292,69 @@ mod tests {
 
     fn record(call: String) {
         SURFACE_CALLS.lock().unwrap().push(call);
+    }
+
+    #[test]
+    fn each_setting_reaches_its_own_surface_with_the_stored_value() {
+        let surfaces = DictationSurfaces {
+            action_sounds: Some(|| record("sounds".into())),
+            push_to_talk: Some(|on| record(format!("ptt={on}"))),
+            push_to_talk_key: Some(|key| record(format!("key={key}"))),
+            middle_mouse_recording: Some(|on| record(format!("mouse={on}"))),
+            ..DictationSurfaces::new(
+                || SettingsBlob {
+                    push_to_talk: Some(false),
+                    push_to_talk_key: Some("desktop-key".into()),
+                    mac_push_to_talk_key: Some("mac-key".into()),
+                    middle_mouse_recording: Some(false),
+                    ..SettingsBlob::default()
+                },
+                || {
+                    record("pill".into());
+                    Ok(())
+                },
+                |_| false,
+                String::new,
+            )
+        };
+        let (key_setting, other_setting, key) = if cfg!(target_os = "macos") {
+            ("mac_push_to_talk_key", "push_to_talk_key", "key=mac-key")
+        } else {
+            (
+                "push_to_talk_key",
+                "mac_push_to_talk_key",
+                "key=desktop-key",
+            )
+        };
+        for (setting, expected) in [
+            ("pill_visibility", "pill"),
+            ("sound_effects_on", "sounds"),
+            ("sound_effects_volume", "sounds"),
+            ("push_to_talk", "ptt=false"),
+            (key_setting, key),
+            ("middle_mouse_recording", "mouse=false"),
+        ] {
+            assert_eq!(surfaces.run_surfaces(&json!({ setting: 1 })), Ok(()));
+            assert_eq!(
+                std::mem::take(&mut *SURFACE_CALLS.lock().unwrap()),
+                [expected],
+                "{setting}"
+            );
+        }
+        assert_eq!(surfaces.run_surfaces(&json!({ other_setting: 1 })), Ok(()));
+        assert!(SURFACE_CALLS.lock().unwrap().is_empty());
+        let all = json!({
+            "middle_mouse_recording": 1,
+            "push_to_talk": 1,
+            "pill_visibility": 1,
+            "sound_effects_on": 1,
+            (key_setting): 1,
+        });
+        assert_eq!(surfaces.run_surfaces(&all), Ok(()));
+        assert_eq!(
+            std::mem::take(&mut *SURFACE_CALLS.lock().unwrap()),
+            ["pill", "sounds", "ptt=false", key, "mouse=false"]
+        );
     }
 
     #[test]

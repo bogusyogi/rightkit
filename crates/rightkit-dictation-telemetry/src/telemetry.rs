@@ -369,10 +369,8 @@ mod tests {
             Some("events.jsonl")
         );
         assert_eq!(
-            path.parent()
-                .and_then(std::path::Path::file_name)
-                .and_then(|name| name.to_str()),
-            Some(rightkit_dictation_core::app_paths::TEST_APP_DATA_DIR_NAME)
+            path.parent(),
+            Some(crate::app_paths::app_data_root().as_path())
         );
     }
 
