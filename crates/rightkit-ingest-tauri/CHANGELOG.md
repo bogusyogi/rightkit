@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.0 (unpublished)
+- Fixed, not compiled: the default output folder (`<data root>/transcripts`) is no longer refused as private. On a new installation every settings save failed and the web view got no access to the slides and media in it. The data root and its other folders stay refused, also through a link.
+- Fixed, not compiled: `cloud_sync_status` reports `supported` only when the signed CloudKit helper is in the app; it was true on every Mac.
 
 - A playlist listing is no longer cut off after 120 s, which reported a timeout, killed the engine and left the listed jobs queued. The request decides how long `EngineSupervisor::call` waits; `call_long` is gone.
 - First release: the Tauri shell of a desktop ingestion app over a host-supplied identity, moved from ScrapeRight (`src-tauri`).
