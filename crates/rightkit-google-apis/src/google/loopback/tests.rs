@@ -3,7 +3,6 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-const TOKEN: &str = "stand-in-token";
 const PROFILE: &str = "https://gmail.googleapis.com/gmail/v1/users/me/profile";
 
 /// A server on this computer that answers every request with `status` and `extra` headers, and keeps
@@ -48,6 +47,7 @@ fn an_address_that_is_not_loopback_is_refused() {
         "http://127.0.0.1:8080@example.com",
         "http://user@127.0.0.1:8080",
         "http://127.0.0.1:8080/path",
+        "http://127.0.0.2:8080",
         "http://127.0.0.1:0",
         "http://127.0.0.1",
         "https://127.0.0.1:8080",
@@ -56,21 +56,21 @@ fn an_address_that_is_not_loopback_is_refused() {
     ] {
         assert!(
             matches!(
-                Google::for_loopback(address, TOKEN),
+                Google::for_loopback(address),
                 Err(GoogleError::Http { status: 403, .. })
             ),
             "{address:?} was taken"
         );
     }
     for address in ["http://127.0.0.1:8080", "http://[::1]:8080"] {
-        assert!(Google::for_loopback(address, TOKEN).is_ok(), "{address}");
+        assert!(Google::for_loopback(address).is_ok(), "{address}");
     }
 }
 
 #[tokio::test]
 async fn a_gmail_call_reaches_the_stand_in_with_its_path_and_token() {
     let (address, seen) = stand_in("200 OK", String::new());
-    let g = Google::for_loopback(&address, TOKEN).unwrap();
+    let g = Google::for_loopback(&address).unwrap();
     let _: serde_json::Value = g
         .get_json(PROFILE, &[("format", "full".to_string())])
         .await
@@ -78,13 +78,13 @@ async fn a_gmail_call_reaches_the_stand_in_with_its_path_and_token() {
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
     assert!(seen[0].starts_with("get /gmail/v1/users/me/profile?format=full "));
-    assert!(seen[0].contains(&format!("authorization: bearer {TOKEN}")));
+    assert!(seen[0].contains(&format!("authorization: bearer {STAND_IN_TOKEN}")));
 }
 
 #[tokio::test]
 async fn a_call_to_another_service_is_refused_and_nothing_is_sent() {
     let (address, seen) = stand_in("200 OK", String::new());
-    let g = Google::for_loopback(&address, TOKEN).unwrap();
+    let g = Google::for_loopback(&address).unwrap();
     for url in [
         "https://www.googleapis.com/drive/v3/files",
         "https://gmail.googleapis.com.example.com/gmail/v1/users/me/profile",
@@ -103,7 +103,7 @@ async fn a_call_to_another_service_is_refused_and_nothing_is_sent() {
 async fn a_redirect_is_not_followed() {
     let (target, reached) = stand_in("200 OK", String::new());
     let (address, seen) = stand_in("302 Found", format!("Location: {target}/elsewhere\r\n"));
-    let g = Google::for_loopback(&address, TOKEN).unwrap();
+    let g = Google::for_loopback(&address).unwrap();
     let answer: Result<serde_json::Value, _> = g.get_json(PROFILE, &[]).await;
     assert!(answer.is_err());
     assert_eq!(seen.lock().unwrap().len(), 1);
@@ -113,8 +113,18 @@ async fn a_redirect_is_not_followed() {
 #[tokio::test]
 async fn a_refused_token_is_an_auth_error_and_is_not_refreshed() {
     let (address, seen) = stand_in("401 Unauthorized", String::new());
-    let g = Google::for_loopback(&address, TOKEN).unwrap();
+    let g = Google::for_loopback(&address).unwrap();
     let answer: Result<serde_json::Value, _> = g.get_json(PROFILE, &[]).await;
     assert!(matches!(answer, Err(GoogleError::Auth(_))));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_post_is_not_sent_again() {
+    let (address, seen) = stand_in("503 Service Unavailable", String::new());
+    let g = Google::for_loopback(&address).unwrap();
+    let send = "https://gmail.googleapis.com/gmail/v1/users/me/drafts/send";
+    let answer = g.post_no_content(send, &serde_json::json!({})).await;
+    assert!(answer.unwrap_err().delivery_uncertain());
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
