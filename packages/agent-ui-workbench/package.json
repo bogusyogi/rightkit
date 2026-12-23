@@ -200,6 +200,10 @@
       "types": "./dist/components/runtime/useReviewRoom.d.ts",
       "import": "./dist/components/runtime/useReviewRoom.js"
     },
+    "./components/runtime/runtimeUtils": {
+      "types": "./dist/components/runtime/runtimeUtils.d.ts",
+      "import": "./dist/components/runtime/runtimeUtils.js"
+    },
     "./components/runtime/specs/types": {
       "types": "./dist/components/runtime/specs/types.d.ts",
       "import": "./dist/components/runtime/specs/types.js"
