@@ -1,0 +1,24 @@
+[package]
+name = "rightkit-a11y-win"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "UI Automation provider for self-painted Win32 windows: publish an element tree and answer WM_GETOBJECT."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["accessibility", "uia", "win32"]
+categories = ["os::windows-apis", "accessibility"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[target.'cfg(windows)'.dependencies]
+rightkit-win-ui = { version = "0.1.4", path = "../rightkit-win-ui" }
+windows-core = "0.62.2"
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_UI_Accessibility",
+  "Win32_UI_WindowsAndMessaging",
+] }
