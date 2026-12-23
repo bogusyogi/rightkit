@@ -6,6 +6,8 @@
 //! the Swift side.
 
 #[cfg(windows)]
+pub mod auto_quit;
+#[cfg(windows)]
 pub mod keys;
 #[cfg(windows)]
 pub mod screen;
