@@ -2,6 +2,7 @@
 
 ## 0.8.23
 
+- Security (Windows): a denied webview whose native DevTools step Tauri drops without running it is refused. Before, `devtools::apply_native` read a dropped step as success and the shell went on setting the webview up. Dropped at once, the call now returns `DevToolsError::NativePolicyNotApplied`; dropped later, the error is printed. In both cases a close of the webview is asked for; it reaches the webview only once Tauri can find it again. A step that is only waiting for the main thread still returns `Ok`, as before, so a caller off the main thread is still told `Ok` early. Not compiled and not run on Windows.
 - Additive: `PathBroker::granted_at_or_above_by_text`, whether a path is an opened file or a folder at or above one, by its text alone.
 - Security: `require_file`, `require_write_target`, `regrant_saved_target` and `grant_stream`, and `site::authorize_relative_document` for its document and its root, refuse a network or device path that matches no granted or just written file, before the disk is asked. On Windows, looking at such a path contacts that server.
 - Security: `\\?\::{GUID}` is judged as a device path, not as a drive.
