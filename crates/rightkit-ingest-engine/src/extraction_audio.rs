@@ -39,7 +39,7 @@ pub(super) fn fetch_audio_media(
     cancel_token: &AtomicBool,
 ) -> Result<AudioFetch, ExtractionError> {
     let id = &job.id;
-    reject_images_for_media(job)?;
+    reject_images_for_media(job, &rightkit_ingest_protocol::host::host().text.fetch)?;
     if cancel_token.load(Ordering::SeqCst) {
         return Err(ExtractionError::cancelled());
     }
@@ -148,7 +148,10 @@ pub(super) fn fetch_audio_media(
     };
     let plan = FetchPlan::from_media_spec(job.media);
     if is_local && !matches!(plan.download, MediaDownload::None) {
-        return Err(ExtractionError::unsupported(job.kind));
+        return Err(ExtractionError::unsupported(
+            job.kind,
+            &rightkit_ingest_protocol::host::host().text.fetch,
+        ));
     }
     if !is_local {
         tracing::info!(

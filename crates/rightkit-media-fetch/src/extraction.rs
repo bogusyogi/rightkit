@@ -14,6 +14,7 @@ use rightkit_web_extract::browser::{BrowserConfig, HostPin};
 use crate::carousel::ScrapeErr;
 use crate::protocol::{EntitlementsSnapshot, ErrorKind, JobInfo, Kind};
 use crate::source_auth::SourcePlatform;
+use crate::text::FetchText;
 use crate::web::PublicWeb;
 use crate::x_post::is_x_post_url;
 use crate::{verify_ffmpeg_path, FetchPlan, MediaAction, MediaDownload, MediaSpec};
@@ -36,12 +37,9 @@ impl ExtractionError {
         }
     }
 
-    pub fn unsupported(kind: Kind) -> Self {
+    pub fn unsupported(kind: Kind, text: &FetchText) -> Self {
         Self {
-            error: format!(
-                "sidecar extraction not implemented for {} jobs yet",
-                kind.as_str()
-            ),
+            error: text.kind_unsupported.replace("{kind}", kind.as_str()),
             error_kind: ErrorKind::Unsupported,
             needs_auth: None,
         }
@@ -63,10 +61,10 @@ impl ExtractionError {
         }
     }
 
-    pub fn needs_auth(platform: impl Into<String>) -> Self {
+    pub fn needs_auth(platform: impl Into<String>, text: &FetchText) -> Self {
         let platform = platform.into();
         Self {
-            error: format!("{platform} sign-in required"),
+            error: text.sign_in_required.replace("{platform}", &platform),
             error_kind: ErrorKind::NeedsAuth,
             needs_auth: Some(platform),
         }
@@ -283,9 +281,6 @@ impl PublishedMedia {
 const WINDOWS_ERROR_SHARING_VIOLATION: i32 = 32;
 const WINDOWS_ERROR_LOCK_VIOLATION: i32 = 33;
 
-const EXISTING_FILE_IN_USE: &str =
-    "The existing file is open in another app. Close it and try again.";
-
 /// A rename refused because the file is held open elsewhere.
 fn is_file_in_use_error(error: &std::io::Error) -> bool {
     // Windows only: elsewhere these raw codes mean other things and a denied
@@ -309,10 +304,12 @@ fn discard_staged(tmps: &[(PathBuf, PathBuf)]) {
 /// any file being replaced. A closed gate rolls back what this run placed.
 /// The gap between the last gate check and each rename is not lockable; it is
 /// kept to a single rename, as in the compute-stage writers.
+/// `existing_file_in_use` is the host's sentence for a replaced file that another program holds.
 pub fn publish_staged_media(
     staged: &StagedMedia,
     job_id: &str,
     persist_gate_closed: &dyn Fn() -> bool,
+    existing_file_in_use: &str,
 ) -> Result<PublishedMedia, ExtractionError> {
     let mut tmps: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (source, destination) in &staged.items {
@@ -373,7 +370,7 @@ pub fn publish_staged_media(
                 discard_staged(&tmps[index..]);
                 published.rollback();
                 if is_file_in_use_error(&e) {
-                    return Err(ExtractionError::other(EXISTING_FILE_IN_USE));
+                    return Err(ExtractionError::other(existing_file_in_use));
                 }
                 return Err(ExtractionError::other(format!(
                     "save downloaded media: {e}"
@@ -684,12 +681,9 @@ pub fn wants_images(job: &JobInfo) -> bool {
 }
 
 /// Typed "this source has no images to save" error.
-pub fn images_unsupported(kind: Kind) -> ExtractionError {
+pub fn images_unsupported(kind: Kind, text: &FetchText) -> ExtractionError {
     ExtractionError {
-        error: format!(
-            "Saving images isn't supported for {} sources; use an Instagram, TikTok photo or X image post",
-            kind.as_str()
-        ),
+        error: text.images_unsupported.replace("{kind}", kind.as_str()),
         error_kind: ErrorKind::Unsupported,
         needs_auth: None,
     }
@@ -697,9 +691,9 @@ pub fn images_unsupported(kind: Kind) -> ExtractionError {
 
 /// Guard for the media (yt-dlp/ASR) pipelines: an `Images` job must never
 /// start a video or audio fetch.
-pub fn reject_images_for_media(job: &JobInfo) -> Result<(), ExtractionError> {
+pub fn reject_images_for_media(job: &JobInfo, text: &FetchText) -> Result<(), ExtractionError> {
     if wants_images(job) {
-        Err(images_unsupported(job.kind))
+        Err(images_unsupported(job.kind, text))
     } else {
         Ok(())
     }
@@ -737,11 +731,11 @@ impl Drop for SlideDirGuard {
     }
 }
 
-pub fn carousel_text_gate(text: &str) -> Option<ExtractionError> {
-    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+pub fn carousel_text_gate(page: &str, text: &FetchText) -> Option<ExtractionError> {
+    let normalized = page.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = normalized.to_ascii_lowercase();
     if lower.contains("sign in to instagram to continue") {
-        return Some(ExtractionError::needs_auth("Instagram"));
+        return Some(ExtractionError::needs_auth("Instagram", text));
     }
     if lower.contains("log in")
         && lower.contains("sign up")
@@ -749,7 +743,7 @@ pub fn carousel_text_gate(text: &str) -> Option<ExtractionError> {
             || lower.contains("link may be broken")
             || lower.contains("content unavailable"))
     {
-        return Some(ExtractionError::needs_auth("Instagram"));
+        return Some(ExtractionError::needs_auth("Instagram", text));
     }
     if lower.contains("post isn't available")
         || lower.contains("link may be broken")
@@ -757,19 +751,28 @@ pub fn carousel_text_gate(text: &str) -> Option<ExtractionError> {
         || lower.contains("this content isn't available")
         || lower.contains("content unavailable")
     {
-        return Some(ExtractionError::other(format!(
-            "Instagram content unavailable: {normalized}"
-        )));
+        return Some(instagram_unavailable(&normalized, text));
     }
     None
 }
 
-pub fn carousel_err(err: ScrapeErr) -> ExtractionError {
+pub fn carousel_err(err: ScrapeErr, text: &FetchText) -> ExtractionError {
     match err {
-        ScrapeErr::NeedsAuth(platform) => ExtractionError::needs_auth(platform),
+        ScrapeErr::NeedsAuth(platform) => ExtractionError::needs_auth(platform, text),
+        ScrapeErr::Unavailable(page) => instagram_unavailable(&page, text),
         ScrapeErr::Other(message) => ExtractionError::other(message),
     }
 }
+
+/// The kind comes from Instagram's page, not from the host's sentence.
+fn instagram_unavailable(page: &str, text: &FetchText) -> ExtractionError {
+    ExtractionError {
+        error: text.instagram_unavailable.replace("{page}", page),
+        error_kind: classify_error_kind(page),
+        needs_auth: None,
+    }
+}
+
 /// Build the terminal auth error for a platform. With `source_auth` (Pro) the
 /// job reports `needs_auth` so the UI shows the working Sign In button; on
 /// Free the same wall gets a plain upgrade error instead of a Sign In button
@@ -777,20 +780,19 @@ pub fn carousel_err(err: ScrapeErr) -> ExtractionError {
 pub fn auth_required_error(
     platform: SourcePlatform,
     entitlements: &EntitlementsSnapshot,
-    product: &str,
+    text: &FetchText,
 ) -> ExtractionError {
     if entitlements.source_auth {
         ExtractionError {
-            error: format!("Sign in to {} in Settings → Accounts", platform.label()),
+            error: text.social_sign_in.replace("{platform}", platform.label()),
             error_kind: ErrorKind::NeedsAuth,
             needs_auth: Some(platform.label().to_string()),
         }
     } else {
         ExtractionError {
-            error: format!(
-                "{} sign-in required, which needs {product} Pro — upgrade in Settings",
-                platform.label()
-            ),
+            error: text
+                .social_sign_in_needs_pro
+                .replace("{platform}", platform.label()),
             error_kind: ErrorKind::Other,
             needs_auth: None,
         }
@@ -804,12 +806,12 @@ pub fn social_error(
     error: impl Into<String>,
     platform: SourcePlatform,
     entitlements: &EntitlementsSnapshot,
-    product: &str,
+    text: &FetchText,
 ) -> ExtractionError {
     let error = error.into();
     let error_kind = classify_error_kind(&error);
     if matches!(error_kind, ErrorKind::NeedsAuth) || platform.auth_recoverable(&error) {
-        return auth_required_error(platform, entitlements, product);
+        return auth_required_error(platform, entitlements, text);
     }
     ExtractionError {
         error,
@@ -998,12 +1000,16 @@ mod tests {
 
     #[test]
     fn images_on_a_video_source_is_rejected_as_unsupported() {
-        let err = reject_images_for_media(&job(Kind::YouTube, "https://youtu.be/abc")).unwrap_err();
+        let err = reject_images_for_media(
+            &job(Kind::YouTube, "https://youtu.be/abc"),
+            &FetchText::FIELD_NAMES,
+        )
+        .unwrap_err();
         assert!(matches!(err.error_kind, ErrorKind::Unsupported), "{err:?}");
         assert!(err.needs_auth.is_none());
         let mut plain = job(Kind::YouTube, "https://youtu.be/abc");
         plain.media = None;
-        assert!(reject_images_for_media(&plain).is_ok());
+        assert!(reject_images_for_media(&plain, &FetchText::FIELD_NAMES).is_ok());
     }
 
     fn fresh_slide_dir(name: &str) -> (tempfile::TempDir, PathBuf) {
@@ -1054,17 +1060,17 @@ mod tests {
             "ERROR: [twitter] 20: Unable to download JSON metadata: HTTP Error 403: Forbidden",
             SourcePlatform::X,
             &entitlements,
-            "Product",
+            &FetchText::FIELD_NAMES,
         );
         assert_eq!(err.needs_auth.as_deref(), Some("X"));
         assert!(matches!(err.error_kind, ErrorKind::NeedsAuth));
-        assert!(err.error.contains("Sign in to X in Settings"));
+        assert_eq!(err.error, "social_sign_in: X");
 
         let err = social_error(
             "ERROR: [TikTok] 1: Unable to download webpage: HTTP Error 403",
             SourcePlatform::TikTok,
             &entitlements,
-            "Product",
+            &FetchText::FIELD_NAMES,
         );
         assert_eq!(err.needs_auth.as_deref(), Some("TikTok"));
     }
@@ -1072,9 +1078,9 @@ mod tests {
     #[test]
     fn free_tier_gets_an_upgrade_error_instead_of_a_sign_in_button() {
         let entitlements = entitlements_snapshot_for_tier(LicenseTier::Free);
-        let err = auth_required_error(SourcePlatform::X, &entitlements, "Product");
+        let err = auth_required_error(SourcePlatform::X, &entitlements, &FetchText::FIELD_NAMES);
         assert!(err.needs_auth.is_none());
-        assert!(err.error.contains("Product Pro"));
+        assert_eq!(err.error, "social_sign_in_needs_pro: X");
     }
 
     #[test]
@@ -1097,7 +1103,8 @@ mod tests {
             "ERROR: Unsupported URL: https://www.tiktok.com/@u/photo/1"
         )));
         assert!(!should_retry_as_slideshow(&ExtractionError::needs_auth(
-            "TikTok"
+            "TikTok",
+            &FetchText::FIELD_NAMES
         )));
     }
 }

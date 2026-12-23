@@ -27,7 +27,10 @@ pub(super) fn process_images(
         ImagesRoute::NotImages => Err(ExtractionError::other(
             "internal: process_images called for a job that did not ask for images",
         )),
-        ImagesRoute::Unsupported => Err(images_unsupported(job.kind)),
+        ImagesRoute::Unsupported => Err(images_unsupported(
+            job.kind,
+            &rightkit_ingest_protocol::host::host().text.fetch,
+        )),
         ImagesRoute::InstagramCarousel => {
             process_carousel(sink, settings, auth, entitlements, job, cancel_token)
                 .map(|_| Some(Kind::Carousel))

@@ -75,10 +75,10 @@ pub fn transcribe(
 ) -> Result<AsrOutput, String> {
     match default_suite_root() {
         Ok(root) => transcribe_at(&root, wav, cancel, progress),
-        Err(e) => Err(format!(
-            "{} The shared suite folder is not available ({e}).",
-            host().text.speech_unavailable
-        )),
+        Err(e) => Err(host()
+            .text
+            .speech_folder_unavailable
+            .replace("{error}", &e.to_string())),
     }
 }
 
@@ -170,22 +170,19 @@ pub fn transcribe_at(
 /// Map a client progress event to a `(percent, message)` stage line. `None` for events that
 /// carry nothing worth showing.
 fn describe_progress(event: &Progress) -> Option<(u8, String)> {
+    let text = &host().text;
     match event {
-        Progress::StartingHost => Some((PCT_WAITING, "starting HeardRight".to_string())),
+        Progress::StartingHost => Some((PCT_WAITING, text.speech_starting.to_string())),
         Progress::Queued {
             position, reason, ..
         } => {
             let message = match reason {
-                QueueReason::DictationActive => format!(
-                    "waiting for HeardRight (paused for dictation, position {})",
-                    position + 1
-                ),
-                QueueReason::LoadingModel => {
-                    "waiting for HeardRight (loading the model)".to_string()
-                }
-                _ => format!("waiting for HeardRight (position {})", position + 1),
+                QueueReason::DictationActive => text.speech_paused_for_dictation,
+                QueueReason::LoadingModel => text.speech_loading_model,
+                _ => text.speech_waiting,
             };
-            Some((PCT_WAITING, message))
+            let position = (position + 1).to_string();
+            Some((PCT_WAITING, message.replace("{position}", &position)))
         }
         Progress::Running { fraction, .. } => Some(running(*fraction)),
         // Minor-1/2 hosts report a plain fraction through `Host`.
@@ -195,15 +192,16 @@ fn describe_progress(event: &Progress) -> Option<(u8, String)> {
 }
 
 fn running(fraction: Option<f32>) -> (u8, String) {
+    let message = host().text.speech_running.to_string();
     match fraction {
         Some(f) if f.is_finite() => {
             let f = f.clamp(0.0, 1.0);
             (
                 PCT_RUNNING_MIN + (f * PCT_RUNNING_SPAN).round() as u8,
-                "transcribing (HeardRight)".to_string(),
+                message,
             )
         }
-        _ => (75, "transcribing (HeardRight)".to_string()),
+        _ => (75, message),
     }
 }
 

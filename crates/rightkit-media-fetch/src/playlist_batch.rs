@@ -18,12 +18,13 @@ use crate::protocol::{
     validate_media_spec, EngineError, EntitlementsSnapshot, JobInfo, Kind, PlaylistResponse, Stage,
     PLAYLIST_DEFAULT_LIMIT, PLAYLIST_MAX_LIMIT,
 };
+use crate::text::FetchText;
 use crate::MediaSpec;
 
 /// What a batch run needs from its host besides the lister and the queue.
 pub struct BatchContext<'a> {
-    /// The product's display name, used in "needs `<product>` Pro" messages.
-    pub product: &'a str,
+    /// The host's sentences.
+    pub text: &'a FetchText,
     /// Mints the id of one queued child job.
     pub new_id: &'a dyn Fn() -> String,
 }
@@ -140,7 +141,7 @@ pub fn run_playlist_batch(
         ));
     }
     // Defense in depth: the shell gates this, a crafted request must not skip it.
-    validate_media_spec(media.as_ref(), entitlements, ctx.product)
+    validate_media_spec(media.as_ref(), entitlements, ctx.text)
         .map_err(|message| EngineError::new("license_required", message))?;
     let limit = resolve_limit(limit);
     let entries =
@@ -241,7 +242,7 @@ mod tests {
 
     fn ctx() -> BatchContext<'static> {
         BatchContext {
-            product: "Product",
+            text: &FetchText::FIELD_NAMES,
             new_id: &make_id,
         }
     }

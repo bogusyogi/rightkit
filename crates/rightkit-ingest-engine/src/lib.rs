@@ -42,12 +42,12 @@ pub(crate) fn app_data_root() -> PathBuf {
     rightkit_ingest_protocol::app_data_root()
 }
 
-/// The app's host values for the batch modules of `rightkit-media-fetch`: the product name
-/// its Pro messages use and the id minted for every queued child job.
+/// The app's host values for the batch modules of `rightkit-media-fetch`: its sentences
+/// and the id minted for every queued child job.
 pub fn with_batch_context<R>(run: impl FnOnce(&playlist_batch::BatchContext<'_>) -> R) -> R {
     let new_id = rightkit_logs::identity::random_uuid;
     run(&playlist_batch::BatchContext {
-        product: rightkit_ingest_protocol::host::host().product,
+        text: &rightkit_ingest_protocol::host::host().text.fetch,
         new_id: &new_id,
     })
 }

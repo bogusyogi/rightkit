@@ -70,6 +70,7 @@ fn fetch(
     job: &JobInfo,
     cancelled: bool,
 ) -> Result<FetchStage, ExtractionError> {
+    install_host();
     let auth = AuthStateSnapshot::default();
     let entitlements = entitlements_snapshot_for_tier(LicenseTier::Free);
     let cancel = AtomicBool::new(cancelled);
@@ -83,6 +84,7 @@ fn run_whole(
     job: &JobInfo,
     cancelled: bool,
 ) -> Result<Option<Kind>, ExtractionError> {
+    install_host();
     let auth = AuthStateSnapshot::default();
     let entitlements = entitlements_snapshot_for_tier(LicenseTier::Free);
     let cancel = AtomicBool::new(cancelled);

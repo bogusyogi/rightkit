@@ -3,6 +3,7 @@ import type { DisplayJob, MediaSpec } from "../contract.js";
 import { alreadyQueuedNotice, duplicatesOf } from "../lib/alreadyQueued.js";
 import { addJobsFailure, formatInvokeError } from "../lib/errorMessage.js";
 import type { QueueClient } from "./queueClient.js";
+import type { QueueActionLabels } from "./useQueueActions.js";
 
 /** Base64 payload and file extension of an image data URL. */
 export function pastedImageParts(dataUrl: string): { b64: string; ext: string } {
@@ -18,10 +19,13 @@ export function useQueueIntake(args: {
   insertJobs: (added: DisplayJob[]) => void;
   notify: (message: string | null) => void;
   reportError: (message: string) => void;
+  labels: Pick<QueueActionLabels, "alreadyQueued">;
 }) {
   const { insertJobs, notify, reportError } = args;
   const clientRef = useRef(args.client);
   clientRef.current = args.client;
+  const labelsRef = useRef(args.labels);
+  labelsRef.current = args.labels;
 
   // Drag-and-drop image/media files onto the window -> enqueue them.
   useEffect(() => {
@@ -33,7 +37,7 @@ export function useQueueIntake(args: {
         } catch (err) {
           const failed = addJobsFailure(err);
           insertJobs(failed.accepted);
-          notify(alreadyQueuedNotice(duplicatesOf(err)));
+          notify(alreadyQueuedNotice(duplicatesOf(err), labelsRef.current.alreadyQueued));
           reportError(failed.message);
         }
       }
@@ -86,7 +90,7 @@ export function useQueueIntake(args: {
       } catch (e) {
         const failed = addJobsFailure(e);
         insertJobs(failed.accepted);
-        const duplicateNotice = alreadyQueuedNotice(duplicatesOf(e));
+        const duplicateNotice = alreadyQueuedNotice(duplicatesOf(e), labelsRef.current.alreadyQueued);
         notify(duplicateNotice);
         reportError(failed.message);
         // A duplicates-only paste failed nothing: its URL is already queued.
@@ -106,7 +110,7 @@ export function useQueueIntake(args: {
     } catch (e) {
       const failed = addJobsFailure(e);
       insertJobs(failed.accepted);
-      notify(alreadyQueuedNotice(duplicatesOf(e)));
+      notify(alreadyQueuedNotice(duplicatesOf(e), labelsRef.current.alreadyQueued));
       reportError(failed.message);
     }
   }, [insertJobs, notify, reportError]);

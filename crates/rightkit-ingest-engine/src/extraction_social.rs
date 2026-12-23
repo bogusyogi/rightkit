@@ -43,7 +43,7 @@ pub(super) fn process_social_media(
     cancel_token: &AtomicBool,
 ) -> Result<(), ExtractionError> {
     let id = &job.id;
-    reject_images_for_media(job)?;
+    reject_images_for_media(job, &rightkit_ingest_protocol::host::host().text.fetch)?;
     if cancel_token.load(Ordering::SeqCst) {
         return Err(ExtractionError::cancelled());
     }
@@ -136,7 +136,7 @@ pub(super) fn process_social_media(
             e,
             platform,
             entitlements,
-            rightkit_ingest_protocol::host::host().product,
+            &rightkit_ingest_protocol::host::host().text.fetch,
         )
     })?;
     if cancel_token.load(Ordering::SeqCst) {
@@ -499,7 +499,10 @@ pub(super) fn process_tiktok_images(
             .filter(|url| is_tiktok_photo_url(url))
     };
     let Some(input) = photo_url else {
-        return Err(images_unsupported(job.kind));
+        return Err(images_unsupported(
+            job.kind,
+            &rightkit_ingest_protocol::host::host().text.fetch,
+        ));
     };
     let slide_job = JobInfo {
         input,
@@ -784,7 +787,7 @@ pub(super) fn process_x_post_extract(
         auth_required_error(
             SourcePlatform::X,
             entitlements,
-            rightkit_ingest_protocol::host::host().product,
+            &rightkit_ingest_protocol::host::host().text.fetch,
         )
     } else {
         ExtractionError::other(last_error)
@@ -821,7 +824,7 @@ fn scrape_x_post_with_profile(
         return Err(auth_required_error(
             SourcePlatform::X,
             entitlements,
-            rightkit_ingest_protocol::host::host().product,
+            &rightkit_ingest_protocol::host::host().text.fetch,
         ));
     }
     let raw = browser.eval(X_POST_TEXT_JS, &is_cancelled);

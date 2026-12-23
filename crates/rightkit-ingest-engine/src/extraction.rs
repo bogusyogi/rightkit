@@ -288,7 +288,10 @@ fn process_whole(
         Kind::LocalFile => {
             process_audio(sink, settings, auth, entitlements, job, cancel_token).map(|_| None)
         }
-        _ => Err(ExtractionError::unsupported(job.kind)),
+        _ => Err(ExtractionError::unsupported(
+            job.kind,
+            &rightkit_ingest_protocol::host::host().text.fetch,
+        )),
     }
 }
 
