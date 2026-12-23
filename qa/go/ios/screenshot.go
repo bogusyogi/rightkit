@@ -126,6 +126,10 @@ func CheckScreenshotEvidence(evidence []byte, options EvidenceOptions) EvidenceR
 	fail := func(format string, args ...any) EvidenceReport {
 		return EvidenceReport{Problems: []string{fmt.Sprintf(format, args...)}}
 	}
+	// With no required state an empty list would pass.
+	if len(options.RequiredStates) == 0 {
+		return fail("no required screenshot states given")
+	}
 	parsed, _ := ParseJSON(evidence)
 	root, _ := parsed.(*Object)
 	screenshots, ok := root.Get("screenshots").([]any)
