@@ -23,3 +23,4 @@ pub mod render;
 #[cfg(windows)]
 pub mod swell;
 pub mod text;
+pub mod wheel;
