@@ -6,10 +6,12 @@ final class SyncedAccountActionsTests: XCTestCase {
     private final class Failing: AppleCredentialBackend, @unchecked Sendable {
         let inner = InMemoryAppleCredentialBackend()
         var writeFailure: AppleCredentialError?
+        var unreadable: Set<AppleCredentialScope> = []
 
         func status() -> Result<String?, AppleCredentialError> { inner.status() }
         func read(service: String, account: String, scope: AppleCredentialScope) -> Result<Data?, AppleCredentialError> {
-            inner.read(service: service, account: account, scope: scope)
+            if unreadable.contains(scope) { return .failure(.keychainStatus(-25308)) }
+            return inner.read(service: service, account: account, scope: scope)
         }
         func exists(service: String, account: String, scope: AppleCredentialScope) -> Result<Bool, AppleCredentialError> {
             inner.exists(service: service, account: account, scope: scope)
@@ -91,6 +93,19 @@ final class SyncedAccountActionsTests: XCTestCase {
             into: "other", existing: { .success(nil) }, legacy: { .failure(.keychainStatus(-25308)) }))
         XCTAssertTrue(reconciler.migrateLegacyValue(
             into: "other", existing: { .success(nil) }, legacy: { .success(nil) }))
+    }
+
+    func testAFailedReadIsNotAnAbsentKey() throws {
+        XCTAssertEqual(try reconciler.readResult("k").get(), nil)
+        try store.write("v", account: "k", scope: .device).get()
+        backend.unreadable = [.device]
+        XCTAssertThrowsError(try reconciler.readResult("k").get())
+        XCTAssertNil(reconciler.read("k"))
+        reconciler.setSyncEnabled(true, accounts: [])
+        backend.unreadable = [.synced]
+        XCTAssertEqual(try reconciler.readResult("k").get(), "v")
+        backend.unreadable = [.synced, .device]
+        XCTAssertThrowsError(try reconciler.readResult("k").get())
     }
 
     func testAMigratedDeviceStaysMarked() {

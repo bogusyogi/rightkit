@@ -43,6 +43,27 @@ private func labels() -> TranscriptPolishRun.Labels {
 }
 
 @MainActor
+@Test func anUnreadableKeyIsNotAMissingOne() {
+    struct Locked: Error {}
+    let store = BYOKPolishKeyStore(
+        providerIDs: ["one", "two", "three"],
+        selectedProviderKey: "selected", lastOutcomeKey: "outcome", defaultProvider: "local",
+        legacyService: "legacy",
+        credentials: .init(
+            read: { provider in
+                if provider == "one" { throw Locked() }
+                return provider == "two" ? "k2" : nil
+            },
+            write: { _, _ in }, removeEverywhere: { _ in },
+            hasCompletedMigration: { true }, migrateLegacyItem: { _, _ in true }, markMigrationComplete: {}))
+    #expect(store.keyState(for: "one") == .unreadable)
+    #expect(store.keyState(for: "two") == .saved)
+    #expect(store.keyState(for: "three") == .missing)
+    #expect(store.key(for: "one") == nil)
+    #expect(store.savedProviders() == ["two"])
+}
+
+@MainActor
 @Test func aFailedKeyMoveIsTriedAgainAndADeletedKeyStaysDeleted() {
     let suite = "polish-migration-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!

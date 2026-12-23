@@ -157,8 +157,18 @@ public struct SyncedCredentialReconciler: Sendable {
     /// Reads through the policy: synchronized (falling back to a not-yet-seeded device value)
     /// when sync is on, device-only when off.
     public func read(_ account: String) -> String? {
-        if isSyncEnabled { return lenientValue(account, .synced) ?? lenientValue(account, .device) }
-        return lenientValue(account, .device)
+        (try? readResult(account).get()).flatMap { $0 }
+    }
+
+    /// ``read(_:)`` that tells absence from a copy that could not be read. The device copy still
+    /// answers for a synchronized one that failed; without it the failure is returned.
+    public func readResult(_ account: String) -> Result<String?, AppleCredentialError> {
+        guard isSyncEnabled else { return value(account, .device) }
+        switch value(account, .synced) {
+        case let .success(text?): return .success(text)
+        case .success(nil): return value(account, .device)
+        case let .failure(error): return lenientValue(account, .device).map { .success($0) } ?? .failure(error)
+        }
     }
 
     /// Writes through the policy. Blank input removes the credential everywhere.

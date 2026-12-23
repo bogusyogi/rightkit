@@ -5,7 +5,8 @@ import Foundation
 @MainActor
 public struct BYOKPolishKeyStore {
     public struct CredentialHandles {
-        public let read: (String) -> String?
+        /// Nil only when no key is stored; throws when one may be there but cannot be read.
+        public let read: (String) throws -> String?
         public let write: (String, String) throws -> Void
         public let removeEverywhere: (String) -> Void
         public let hasCompletedMigration: () -> Bool
@@ -14,7 +15,7 @@ public struct BYOKPolishKeyStore {
         public let markMigrationComplete: () -> Void
 
         public init(
-            read: @escaping (String) -> String?,
+            read: @escaping (String) throws -> String?,
             write: @escaping (_ key: String, _ provider: String) throws -> Void,
             removeEverywhere: @escaping (String) -> Void,
             hasCompletedMigration: @escaping () -> Bool,
@@ -29,6 +30,8 @@ public struct BYOKPolishKeyStore {
             self.markMigrationComplete = markMigrationComplete
         }
     }
+
+    public enum KeyState: Equatable, Sendable { case saved, missing, unreadable }
 
     public let providerIDs: [String]
     private let defaults: UserDefaults
@@ -68,7 +71,10 @@ public struct BYOKPolishKeyStore {
     }
     public func saveSelectedProvider(_ provider: String) { defaults.set(provider, forKey: selectedProviderKey) }
     public func hasKey(for provider: String) -> Bool { key(for: provider)?.isEmpty == false }
-    public func key(for provider: String) -> String? { credentials.read(provider) }
+    public func key(for provider: String) -> String? { (try? credentials.read(provider)).flatMap { $0 } }
+    public func keyState(for provider: String) -> KeyState {
+        do { return try credentials.read(provider)?.isEmpty == false ? .saved : .missing } catch { return .unreadable }
+    }
     public func save(_ key: String, for provider: String) throws {
         guard !key.isEmpty else { deleteKey(for: provider); return }
         try credentials.write(key, provider)
