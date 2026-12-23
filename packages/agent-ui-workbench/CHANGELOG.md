@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/workbench/references/useReferenceChip`: chip keyboard and action handlers.
 - Add `components/runtime/useLabViewPicker`: lab view visibility for a host tab picker.
 - Add `components/runtime/useTeamActions`: team run drafts and delete confirmation.
 - Add `components/runtime/observationCounts`: observations counted per span.

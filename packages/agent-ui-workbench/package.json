@@ -328,6 +328,10 @@
       "types": "./dist/components/runtime/useLabViewPicker.d.ts",
       "import": "./dist/components/runtime/useLabViewPicker.js"
     },
+    "./components/workbench/references/useReferenceChip": {
+      "types": "./dist/components/workbench/references/useReferenceChip.d.ts",
+      "import": "./dist/components/workbench/references/useReferenceChip.js"
+    },
     "./components/workbench/transcriptParsing": {
       "types": "./dist/components/workbench/transcriptParsing.d.ts",
       "import": "./dist/components/workbench/transcriptParsing.js"
