@@ -91,7 +91,6 @@ pub(super) fn plugin(config: &'static ShellConfig) -> TauriPlugin<Wry> {
         .close_behavior(CloseBehavior::HideToTray)
         .quit_drain(true)
         .tray((config.tray)())
-        .show_on_ready(false)
         .repair_cache(false)
         // A window that stops answering leaves one line in the diagnostics log per freeze.
         .watchdog(Some(WatchdogConfig {
@@ -127,7 +126,6 @@ pub(super) fn plugin(config: &'static ShellConfig) -> TauriPlugin<Wry> {
     ShellPlugin::builder()
         .shell(builder.build())
         .without(Module::WindowState)
-        .without(Module::ShowOnReady)
         .without(Module::Watchdog)
         .without(Module::Presence)
         .build()
