@@ -38,8 +38,8 @@ public struct RightKitCodexActivityLabels: Sendable {
 
 @MainActor
 public final class RightKitCodexActivityMonitor: ObservableObject, RightKitAgentActivityMonitor {
-    @Published private(set) var sessions: [RightKitAgentSession] = []
-    var sessionsPublisher: AnyPublisher<[RightKitAgentSession], Never> { $sessions.eraseToAnyPublisher() }
+    @Published public private(set) var sessions: [RightKitAgentSession] = []
+    public var sessionsPublisher: AnyPublisher<[RightKitAgentSession], Never> { $sessions.eraseToAnyPublisher() }
 
     private let stateStore: URL
     private let desktopStore: URL

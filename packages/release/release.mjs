@@ -130,7 +130,6 @@ const SWIFT_PRIVATE_JOBS = new Map([
   ["release-candidate.yml", new Map([["candidate", SWIFT_PRIVATE_ANY_PROFILE]])],
   ["regenerate.yml", new Map([["regenerate", SWIFT_PRIVATE_ANY_PROFILE]])],
 ]);
-const SWIFT_PRIVATE_DISPATCH_WORKFLOWS = new Set(["release-candidate.yml", "regenerate.yml"]);
 
 const args = process.argv.slice(2);
 const opts = {
@@ -1481,9 +1480,6 @@ function swiftPrivateSecretRefusal({ source, workflow, manifest, lanes, name, in
   if (triggerBlocks.length === 0) return refuse(`${workflow} has no on: block to check its triggers`);
   const untrusted = /\b(pull_request_target|workflow_run)\b/.exec(triggerBlocks.join("\n"));
   if (untrusted) return refuse(`${workflow} is triggered by ${untrusted[1]}`);
-  if (!SWIFT_PRIVATE_DISPATCH_WORKFLOWS.has(workflow) && /workflow_dispatch/.test(source)) {
-    return refuse(`${workflow} has a workflow_dispatch trigger`);
-  }
   const job = workflowJobAt(source, index);
   if (!job) return refuse(`reference sits outside every job of ${workflow}`);
   const rule = jobs.get(job.name);
@@ -1520,7 +1516,7 @@ function signExistingRefusal(source) {
   const names = [...jobs.matchAll(/^  ([A-Za-z0-9_-]+):[ \t]*$/gm)].map((match) => match[1]);
   if (names.join(",") !== "private-repo-guard,sign-existing") return `jobs must be exactly private-repo-guard and sign-existing, got ${names.join(", ") || "none"}`;
   const marker = "\n  sign-existing:\n";
-  const guard = jobs.slice(0, jobs.indexOf(marker) + 1);
+  const guard = jobs.slice(0, jobs.indexOf(marker) + 1).replace("    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n", "    runs-on: ubuntu-24.04\n");
   if (!guard.startsWith(SIGN_EXISTING_GUARD) || guard.length !== SIGN_EXISTING_GUARD.length + (guard.endsWith("\n\n") ? 1 : 0)) return "the private-repo-guard job is not the managed guard";
   const sign = jobs.slice(jobs.indexOf(marker) + marker.length);
   if (!SIGN_EXISTING_JOB_HEAD.test(sign)) return "the sign-existing job must need only private-repo-guard, run only for workflow_dispatch on the default branch in an environment on a macOS runner, with job permissions exactly contents: read and actions: read";

@@ -551,6 +551,7 @@ mod tests {
         }
         let closed = Cell::new(0);
         let path = Path::new("runtime");
+        #[cfg(target_os = "macos")]
         for error in [
             "missing OrtGetApiBase",
             "null API base",

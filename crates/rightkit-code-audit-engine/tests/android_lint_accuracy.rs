@@ -94,7 +94,7 @@ fn variant(
     flavors: &[&str],
     dirs: &[(&str, &str)],
 ) -> VariantModel {
-    let cap = format!("{}{}", &name[..1].to_uppercase(), &name[1..]);
+    let cap = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
     VariantModel {
         name: name.into(),
         build_type: build_type.into(),

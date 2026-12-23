@@ -137,6 +137,43 @@ fn a_bundle_without_one_of_its_files_is_not_published_and_the_old_copy_stays() {
 }
 
 #[test]
+fn a_new_seed_keeps_the_apps_own_files() {
+    let root = Root::new();
+    let bundle = root.bundle(WEIGHTS);
+    write_entry(&root.entry(), b"old");
+    fs::write(root.entry().join("notes.txt"), b"mine").unwrap();
+    assert_eq!(
+        root.store().seed_from_dir(&SPEC, &bundle),
+        Ok(SeedOutcome::Seeded)
+    );
+    root.assert_published();
+    assert_eq!(fs::read(root.entry().join("notes.txt")).unwrap(), b"mine");
+    assert!(!root.entry().join("weights.bin.previous").exists());
+}
+
+/// Killed between its two renames, a seed leaves the old entry only under the replaced name.
+#[test]
+fn a_seed_killed_half_way_loses_neither_the_old_copy_nor_the_apps_files() {
+    let root = Root::new();
+    let replaced = root.models().join("seeded-model.replaced-1");
+    write_entry(&replaced, b"old");
+    fs::write(replaced.join("notes.txt"), b"mine").unwrap();
+
+    // The next seed cannot finish: the old copy is back in its place.
+    let bad = root.bundle(b"evil-weights");
+    assert!(root.store().seed_from_dir(&SPEC, &bad).is_err());
+    assert_eq!(fs::read(root.entry().join("weights.bin")).unwrap(), b"old");
+
+    let good = root.bundle(WEIGHTS);
+    assert_eq!(
+        root.store().seed_from_dir(&SPEC, &good),
+        Ok(SeedOutcome::Seeded)
+    );
+    root.assert_published();
+    assert_eq!(fs::read(root.entry().join("notes.txt")).unwrap(), b"mine");
+}
+
+#[test]
 fn already_verified_destination_is_left_alone() {
     let root = Root::new();
     let bundle = root.bundle(WEIGHTS);

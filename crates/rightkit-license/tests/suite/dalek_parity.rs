@@ -88,10 +88,6 @@ const PUBKEYS: [(&str, &str); 14] = [
     ),
 ];
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn unhex(text: &str) -> [u8; 32] {
     let mut out = [0_u8; 32];
     for (index, byte) in out.iter_mut().enumerate() {

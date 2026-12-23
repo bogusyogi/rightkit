@@ -522,7 +522,7 @@ fn generation_chain_verifies_and_detects_tampering() {
     assert_eq!(verified.digest(), gen3.digest());
 
     // Skipped link, reordered links, wrong key, forged result digest.
-    assert!(verify_chain(&genesis, &[link2.clone()], KEY).is_err());
+    assert!(verify_chain(&genesis, std::slice::from_ref(&link2), KEY).is_err());
     assert!(verify_chain(&genesis, &[link2.clone(), link1.clone()], KEY).is_err());
     assert!(verify_chain(&genesis, &chain, b"wrong-key").is_err());
     let mut forged = chain.clone();

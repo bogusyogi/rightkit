@@ -50,3 +50,16 @@ impl ExternalEffectSettlement {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_unknown_is_never_blindly_replayed() {
+        let state = ExternalEffectSettlement::InterruptedUnknown;
+        assert!(state.may_have_executed());
+        assert!(state.requires_reconciliation());
+        assert!(!state.allows_automatic_non_idempotent_replay());
+    }
+}

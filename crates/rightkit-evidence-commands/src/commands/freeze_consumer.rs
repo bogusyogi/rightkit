@@ -545,6 +545,7 @@ where
 mod tests {
     use super::*;
     use rightkit_policy_rules::rules::frozen_scope as policy;
+    #[cfg(unix)]
     use serde_json::json;
     fn adapter() -> AdapterConfig {
         let fixture_root = std::env::temp_dir()
@@ -565,6 +566,7 @@ mod tests {
             timeout_seconds: 30,
         }
     }
+    #[cfg(unix)]
     fn frame() -> serde_json::Value {
         json!({"phase":"prepared","protocol":PROTOCOL,"preparation_nonce":"nonce","effect":{
             "repository":"repo","operation":"Publish","native_record_id":"record", "source_oid":"1".repeat(40),
@@ -572,6 +574,7 @@ mod tests {
             "native_effect_sha256":policy::sha256(b"effect"),"provenance_sha256":policy::sha256(b"provenance"),
             "artifact_sha256":policy::sha256(b"artifact")}})
     }
+    #[cfg(unix)]
     #[test]
     fn strict_protocol_requires_exact_transaction_source_destination_and_artifact() {
         assert!(prepared(
@@ -622,6 +625,7 @@ mod tests {
         root.uid = 0;
         assert!(validate_enrollment(&[root], &[Operation::Publish]).is_err());
     }
+    #[cfg(unix)]
     #[test]
     fn no_prepared_or_replayed_completion_can_complete_transaction() {
         assert!(complete(serde_json::from_value(frame()).unwrap(), "nonce", "digest").is_err());
@@ -634,6 +638,7 @@ mod tests {
         .is_ok());
         assert!(complete(serde_json::from_value(frame).unwrap(), "other", "digest").is_err());
     }
+    #[cfg(unix)]
     #[test]
     fn commit_requires_successful_durable_authorization_and_preserves_uncertainty() {
         use std::cell::RefCell;
@@ -683,6 +688,7 @@ mod tests {
         )
         .is_err());
     }
+    #[cfg(unix)]
     #[test]
     fn expired_authorization_never_commits_and_keeps_the_journal() {
         use std::{cell::Cell, time::Duration};

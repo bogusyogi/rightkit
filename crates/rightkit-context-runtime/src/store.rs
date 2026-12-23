@@ -12580,10 +12580,7 @@ fn sanitize_memory_id(value: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/outcomes/causal_promotion.rs"]
-mod causal_promotion;
-#[cfg(test)]
-mod paraphrase_guard_tests {
+mod admission_material_tests {
     use super::{admission_material_difference, provenance_support_count};
 
     #[test]

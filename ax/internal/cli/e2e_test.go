@@ -269,6 +269,9 @@ func TestMCPFailuresAndUnproven(t *testing.T) {
 			p.manifest(t, p.mcp(item.kind, nil), object{})
 			code, report := runJSON(t, "ax", "conformance", p.repo, "--artifact-root", p.artifact)
 			wantExit(t, code, item.exit, report)
+			if item.kind == "exit" && at(report, "mcp", "fatal", "code") != "server_unreachable" {
+				t.Fatalf("want a server_unreachable finding\n%s", dump(report))
+			}
 		})
 	}
 }

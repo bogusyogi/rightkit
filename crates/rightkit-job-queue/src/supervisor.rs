@@ -3604,6 +3604,8 @@ mod restored_launch_frame_tests {
 /// temporary `FX_DIR`.
 #[cfg(all(test, feature = "supervisor"))]
 mod restored_m3_supervision_tests {
+    #[cfg(unix)]
+    use crate::ShutdownOutcome;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -3611,9 +3613,8 @@ mod restored_m3_supervision_tests {
 
     use crate::{
         CallOptions, EngineSupervisor, EventFrame, InitialFailure, Lifecycle, OwnedCommand,
-        ProgressDeadline, RestartMode, RestartPolicy, ShutdownOutcome, SupervisorConfig, Terminal,
-        CONTRACT_VERSION, CONTRACT_VERSION_MISMATCH, DEFAULT_FRAME_LIMIT, DELIVERY_UNKNOWN,
-        MAX_FRAME_LIMIT,
+        ProgressDeadline, RestartMode, RestartPolicy, SupervisorConfig, Terminal, CONTRACT_VERSION,
+        CONTRACT_VERSION_MISMATCH, DEFAULT_FRAME_LIMIT, DELIVERY_UNKNOWN, MAX_FRAME_LIMIT,
     };
     use serde_json::json;
 

@@ -292,6 +292,8 @@ fn framework_plan(root: &Path, id: &str, inventory: &InventoryEnvelope) -> Froze
         .unwrap()
 }
 
+const RUST_BODY: &str = "pub fn value() -> u32 {\n    let a = 1;\n    let b = 2;\n    a + b\n}\n";
+
 fn module(uses: &str, extra: &str, tested: bool) -> String {
     let tests = if tested {
         "#[cfg(test)]\nmod tests {\n    #[test]\n    fn value_is_three() {\n        assert_eq!(super::value(), 3);\n    }\n}\n"

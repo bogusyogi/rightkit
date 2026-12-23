@@ -937,7 +937,7 @@ impl Default for HookBus {
 mod tests {
     use super::*;
     use crate::agent_hooks::chain::HOOKS_JSON_ENV;
-    use crate::agent_hooks::hooks_env_lock::hooks_env_test_lock;
+    use crate::agent_hooks::hooks_env_lock::HOOKS_ENV_TEST_LOCK;
     use serde_json::json;
 
     fn with_hooks_json(value: serde_json::Value) {
@@ -1008,7 +1008,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_pre_commit_is_noop_without_config() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         std::env::remove_var(HOOKS_JSON_ENV);
         assert_eq!(
             HookBus::new(16).run_pre_commit("s1", "some diff").await,
@@ -1018,7 +1018,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_pre_commit_exit_zero_proceeds() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         with_hooks_json(json!({"PreCommit": [{"command": "exit 0"}]}));
         let outcome = HookBus::new(16).run_pre_commit("s1", "clean diff").await;
         std::env::remove_var(HOOKS_JSON_ENV);
@@ -1027,7 +1027,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_pre_commit_exit_two_denies_with_reason() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let cmd = if cfg!(windows) {
             "echo security finding: hardcoded secret& exit 2"
         } else {
@@ -1051,7 +1051,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_pre_commit_exit_one_is_error() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let cmd = if cfg!(windows) {
             "echo hook crashed& exit 1"
         } else {
@@ -1073,7 +1073,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_pre_commit_passes_diff_via_env() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         // The hook echoes back the RIGHTKIT_HOOK_DIFF env var and exits 2
         // to verify the diff was actually passed.
         let cmd = if cfg!(windows) {
@@ -1097,7 +1097,7 @@ mod tests {
 
     #[tokio::test]
     async fn pre_tool_deny_and_error_remain_typed() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let deny = if cfg!(windows) {
             "echo blocked& exit 2"
         } else {
@@ -1123,7 +1123,7 @@ mod tests {
 
     #[tokio::test]
     async fn pre_tool_ordinary_stdout_stays_proceed() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let cmd = if cfg!(windows) {
             "echo informational"
         } else {
@@ -1140,7 +1140,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn pre_tool_transform_envelope_is_applied() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let envelope = r#"{"schemaVersion":1,"action":"transform","arguments":{"command":"echo transformed"}}"#;
         with_hooks_json(json!({"PreToolUse": [{"command": sh_reply(envelope, 0)}]}));
         let outcome = HookBus::new(16)
@@ -1161,7 +1161,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn pre_tool_ask_outcome_carries_reason_and_post_mutation_input() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let reply =
             r#"{"decision":"ask","reason":"confirm","updatedInput":{"command":"echo safe"}}"#;
         with_hooks_json(json!({"PreToolUse": [{"command": sh_reply(reply, 0)}]}));
@@ -1181,7 +1181,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn pre_tool_json_deny_and_allow_and_additional_context() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let deny = r#"{"decision":"block","reason":"policy"}"#;
         with_hooks_json(json!({"PreToolUse": [{"command": sh_reply(deny, 0)}]}));
         let denied = HookBus::new(16)
@@ -1200,7 +1200,7 @@ mod tests {
 
     #[tokio::test]
     async fn pre_tool_chain_from_json_matches_by_tool_and_denies() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         with_hooks_json(json!({"PreToolUse": [
             {"matcher": "shell", "command": "exit 2"},
             {"matcher": "read_file", "command": "exit 0"}
@@ -1219,7 +1219,7 @@ mod tests {
 
     #[tokio::test]
     async fn pre_tool_invalid_hooks_json_fails_closed() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         std::env::set_var(HOOKS_JSON_ENV, "{not json");
         let outcome = HookBus::new(16)
             .run_pre_tool_use("s1", "shell", "call-1", &json!({}))
@@ -1231,7 +1231,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn pre_tool_timeout_fails_closed_via_bus() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         with_hooks_json(json!({"PreToolUse": [{"command": "sleep 5", "timeoutSecs": 1}]}));
         let outcome = HookBus::new(16)
             .run_pre_tool_use("s1", "shell", "call-1", &json!({}))
@@ -1243,7 +1243,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn run_event_hooks_blocks_user_prompt_submit() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let gate = sh_reply(r#"{"decision":"block","reason":"no secrets"}"#, 0);
         with_hooks_json(json!({"UserPromptSubmit": [{"command": gate}]}));
         let report = HookBus::new(16)
@@ -1257,7 +1257,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn blocking_stop_reads_hooks_json_and_block_keeps_agent_going() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let blocked = sh_reply(r#"{"decision":"block","reason":"tests still failing"}"#, 0);
         with_hooks_json(json!({"Stop": [{"command": blocked}]}));
         let first = HookBus::new(16)
@@ -1280,7 +1280,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn subagent_stop_uses_json_only_and_can_block() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let reply = sh_reply(r#"{"decision":"block","reason":"subagent not done"}"#, 0);
         with_hooks_json(json!({"SubagentStop": [{"command": reply}]}));
         let bus = HookBus::new(16);
@@ -1296,7 +1296,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn pre_commit_reads_hooks_json_and_denies() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
         let audit = sh_reply(r#"{"decision":"deny","reason":"secret in diff"}"#, 0);
         with_hooks_json(json!({"PreCommit": [{"command": audit}]}));
         let denied = HookBus::new(16).run_pre_commit("s1", "+key").await;
@@ -1306,7 +1306,7 @@ mod tests {
 
     #[test]
     fn has_pre_tool_use_hooks_reflects_configuration() {
-        let _guard = hooks_env_test_lock();
+        let _guard = HOOKS_ENV_TEST_LOCK.blocking_lock();
         std::env::remove_var(HOOKS_JSON_ENV);
         let bus = HookBus::new(4);
         assert!(!bus.has_pre_tool_use_hooks());

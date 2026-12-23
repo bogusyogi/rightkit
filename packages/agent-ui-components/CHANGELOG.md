@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- `WorkspaceQuickOpen` and `WorkspaceRecentMenu` load in plain Node: their import of `useFilePalettes` names its file extension.
 - **Breaking:** `SettingsPaneProps` requires `onAllowLspServer` and `onAllowDiscoveredLsp`; `lspDraft` rows are `LspServerDraft` (bogusyogi/coderight#567).
 - `ComposerIsland` and `buildComposerProps` take an optional `usageNote`, shown in the usage panel; `buildComposerProps` has its own entry point.
 - `SettingsPaneProps` and `buildSettingsPaneProps` have their own entry points and serve the desktop app: MCP approve and login, the skill benchmark run and `onSelectPermissionMode` are supported; handlers and fields only one host has are optional; `runtimePaneProps` takes the host's runtime tab type; `SettingsTab` includes `shortcuts`.

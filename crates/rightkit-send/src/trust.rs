@@ -726,7 +726,7 @@ mod tests {
         assert_eq!(trust.state_of(&fingerprint), TrustState::Ask);
         trust.set_state(&fingerprint, TrustState::Deny).unwrap();
         assert_eq!(trust.state_of(&fingerprint), TrustState::Deny);
-        assert_eq!(trust.state_of(&"c".repeat(64)), TrustState::Ask);
+        assert_eq!(trust.state_of("c".repeat(64)), TrustState::Ask);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -742,7 +742,7 @@ mod tests {
             Err(Error::AllowNotDefault)
         );
         assert_eq!(
-            trust.set_label(&"d".repeat(64), "Name"),
+            trust.set_label("d".repeat(64), "Name"),
             Err(Error::NotListed)
         );
         let _ = std::fs::remove_dir_all(&dir);

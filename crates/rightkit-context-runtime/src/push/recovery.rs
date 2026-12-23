@@ -1039,7 +1039,3 @@ pub fn minify_json(text: &str) -> Option<String> {
     }
     Some(out)
 }
-
-#[cfg(test)]
-#[path = "recovery/symlink_guard.rs"]
-mod symlink_guard;

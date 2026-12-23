@@ -404,10 +404,7 @@ fn unconfigured_bridge_leaves_obligation_unmet_with_explicit_gap() {
     let coverage = evaluate_static(&inventory_xcode(&files), &files, &obligation);
     let request = request_for(&obligation, AppleOperation::Test);
     assert_eq!(request.code_signing, CodeSigningPosture::Disabled);
-    let gap = UnconfiguredAppleBridge
-        .execute(&request)
-        .err()
-        .expect("gap");
+    let gap = UnconfiguredAppleBridge.execute(&request).expect_err("gap");
     assert_eq!(gap.code, "apple-bridge-unconfigured");
     assert!(coverage.gaps.is_empty());
 }
@@ -596,7 +593,7 @@ fn no_owner_means_unconfigured_gap_and_unmet_obligation() {
     let bridge = UnconfiguredAppleBridge;
     let request = request_with(&obligation, AppleOperation::Test);
     assert_eq!(
-        bridge.execute(&request).err().expect("gap").code,
+        bridge.execute(&request).expect_err("gap").code,
         "apple-bridge-unconfigured"
     );
     let outcome = discharge_via_bridge(

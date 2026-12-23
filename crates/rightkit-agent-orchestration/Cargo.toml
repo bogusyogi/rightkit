@@ -74,3 +74,7 @@ coding-host = ["coding", "coding-os-keyring", "rightkit-agent-coding-tools/host"
 # without one (an iOS app) takes `coding-core` and never links it. Implies the full `coding`, and `coding-host` implies it, so a host that
 # named either before is unchanged.
 coding-os-keyring = ["coding", "rightkit-agent-coding-tools/os-keyring", "rightkit-llm/agent_providers-os-keyring", "rightkit-llm/agent_router-os-keyring"]
+
+[dev-dependencies]
+tempfile = { version = "3" }
+tokio = { version = "1", features = ["test-util"] }

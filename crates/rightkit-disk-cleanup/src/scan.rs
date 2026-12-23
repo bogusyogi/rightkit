@@ -2457,6 +2457,7 @@ mod tests {
 #[cfg(test)]
 mod runtime_tests {
     use super::*;
+    #[cfg(unix)]
     use crate::model::EntryKind;
     use std::cell::Cell;
     use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};

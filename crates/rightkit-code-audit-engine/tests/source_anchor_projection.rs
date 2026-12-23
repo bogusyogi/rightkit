@@ -14,8 +14,8 @@ use rightkit_evidence_contracts::source_anchor::{
     PrDiffFile, PrProjection, PrProjectionReason, ReanchorOutcome, SourceSide, SpanLocation,
 };
 use rightkit_evidence_contracts::{
-    position_anchor_canonical, DiffTag, Finding, FindingId, LiftContext, LineRange, Report,
-    ReportId, ReportScope, ReportStatus, ReportV2,
+    position_anchor_canonical, CanonicalAnchorParams, DiffTag, Finding, FindingId, LiftContext,
+    LineRange, Report, ReportId, ReportScope, ReportStatus, ReportV2,
 };
 use serde_json::{json, Value};
 
@@ -156,17 +156,17 @@ fn anchor03_repeated_snippet_is_ambiguous() {
     );
     // Byte-exact identity still anchors the first span when its bytes and
     // offset are what is claimed, via position (not text search).
-    let (anchor, canonical) = position_anchor_canonical(
-        "src/a.rs",
-        2,
-        2,
-        None,
-        Some(bytes),
-        Some(DiffTag::InDiff),
-        SourceSide::Selected,
-        None,
-        Some("snap-1"),
-    );
+    let (anchor, canonical) = position_anchor_canonical(CanonicalAnchorParams {
+        path: "src/a.rs",
+        start: 2,
+        end: 2,
+        claimed_hash: None,
+        bytes: Some(bytes),
+        diff: Some(DiffTag::InDiff),
+        side: SourceSide::Selected,
+        repository: None,
+        snapshot_key: Some("snap-1"),
+    });
     assert!(!anchor.failed());
     assert_eq!(canonical.unwrap().byte_range.start, 9);
 }
@@ -499,17 +499,17 @@ fn canonical_report(location: &str, bytes: &[u8]) -> ReportV2 {
         !anchor.failed(),
         "fixture location must position: {location}"
     );
-    let (_, canonical) = position_anchor_canonical(
-        &anchor.path,
-        anchor.range.start,
-        anchor.range.end,
-        Some(&anchor.line_hash),
-        Some(bytes),
-        Some(DiffTag::InDiff),
-        SourceSide::Selected,
-        Some("repo"),
-        Some("snap-1"),
-    );
+    let (_, canonical) = position_anchor_canonical(CanonicalAnchorParams {
+        path: &anchor.path,
+        start: anchor.range.start,
+        end: anchor.range.end,
+        claimed_hash: Some(&anchor.line_hash),
+        bytes: Some(bytes),
+        diff: Some(DiffTag::InDiff),
+        side: SourceSide::Selected,
+        repository: Some("repo"),
+        snapshot_key: Some("snap-1"),
+    });
     report.findings[0]
         .set_source_anchor_evidence(&canonical.expect("canonical evidence"))
         .unwrap();

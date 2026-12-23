@@ -43,6 +43,22 @@ export function iosExistingBuild(argv) {
     && flagValues(argv, "--marketing-version").length > 0 && flagValues(argv, "--build-number").length > 0;
 }
 
+// Options that never take a value, so a help word after one of them is not that value.
+const BOOLEAN_OPTIONS = new Set(["--dry-run", "--json", "--no-upload", "--no-sign", "--sign", "--notarize", "--apply", "--delete", "--force", "--check", "--all", "--skip-checks", "--web", "--list", "--internal-only", "--make-internal-only"]);
+/**
+ * Whether -h / --help asks right-release for help: first, directly after the command or its subcommand, or last and not an option's value.
+ * Anywhere else it belongs to the command or to the suite after "--", and every guard still applies.
+ */
+export function asksForHelp(argv) {
+  const own = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
+  return own.some((word, i) => {
+    if (word !== "-h" && word !== "--help") return false;
+    if (i <= 2 && own.slice(0, i).every((before) => !before.startsWith("-"))) return true;
+    const before = own[i - 1];
+    return i === own.length - 1 && (!before.startsWith("-") || before.includes("=") || BOOLEAN_OPTIONS.has(before));
+  });
+}
+
 /** { command, tier, reason } for a command line, or tier null with a problem when the command is not in the table. */
 export function classifyCommand(argv) {
   const [first] = argv;
@@ -75,6 +91,8 @@ export function classifyCommand(argv) {
       if (argv[1] === "build") return hold(POLICY_TIERS.gateOnly, "addon build compiles");
       if (argv[1] === "upload") return hold(POLICY_TIERS.hostRefusedLiveUpload, "addon upload uploads");
       return hold(tier, "table");
+    case "linux-publish":
+      return argv[1] === "presign" ? hold(POLICY_TIERS.readOnly, "presign prints a download URL and uploads nothing") : hold(tier, "table");
     default:
       return hold(tier, "table");
   }

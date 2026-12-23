@@ -266,7 +266,6 @@ fn verify_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::Engine as _;
     use ed25519_dalek::{Signer, SigningKey};
 
     fn key() -> SigningKey {

@@ -1,0 +1,17 @@
+{
+  "description": "pulse: hand waiting messages to this chat.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run-pulse.sh\" chat claude-hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

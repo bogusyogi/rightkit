@@ -1386,17 +1386,21 @@ mod shell_restored_tests {
 
     #[test]
     fn strict_tier_config_enables_seccomp_and_network_deny() {
-        let cfg =
-            local_sandbox_config_for_tier(Path::new("/ws"), crate::sandbox::SandboxTier::Strict);
+        let cfg = local_sandbox_config_for_tier_with_grant(
+            Path::new("/ws"),
+            crate::sandbox::SandboxTier::Strict,
+            None,
+        );
         assert!(cfg.seccomp_enabled);
         assert!(cfg.network_denied);
     }
 
     #[test]
     fn workspace_write_tier_config_is_filesystem_only() {
-        let cfg = local_sandbox_config_for_tier(
+        let cfg = local_sandbox_config_for_tier_with_grant(
             Path::new("/ws"),
             crate::sandbox::SandboxTier::WorkspaceWrite,
+            None,
         );
         assert!(!cfg.seccomp_enabled);
         assert!(!cfg.network_denied);

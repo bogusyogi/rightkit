@@ -5011,7 +5011,7 @@ mod scaled_tests {
         );
         let rows = adjudicate_scanner_candidates_scoped(
             &candidates,
-            &[verdict.clone()],
+            std::slice::from_ref(&verdict),
             PARENT,
             ContextPolicy::Attested,
             &AdjudicationScope::Batch {

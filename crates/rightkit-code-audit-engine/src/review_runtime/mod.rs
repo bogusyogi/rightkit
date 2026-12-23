@@ -2110,7 +2110,7 @@ pub fn run(run_dir: &Path, options: &RuntimeOptions) -> Result<Value, AuditError
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     struct JsonInputFixture(PathBuf);
     impl JsonInputFixture {
@@ -2231,11 +2231,11 @@ mod tests {
             promotion: None,
         }
     }
-    fn initial_seat_request_bytes(works: &[PendingLensWork]) -> Result<u64, AuditError> {
+    pub(crate) fn initial_seat_request_bytes(works: &[PendingLensWork]) -> Result<u64, AuditError> {
         InitialRequestSizer::default().request_bytes(works)
     }
 
-    fn shared_seat_supported(works: &[PendingLensWork]) -> Result<bool, AuditError> {
+    pub(crate) fn shared_seat_supported(works: &[PendingLensWork]) -> Result<bool, AuditError> {
         Ok(InitialRequestSizer::default()
             .shared_request_sizes(works)?
             .is_some())

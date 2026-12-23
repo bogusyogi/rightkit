@@ -1,16 +1,45 @@
-//! A1 coverage without model files, downloads or the production embed worker.
+//! Task seed ranking without model files, downloads or the production embed worker.
 use rightkit_db::rusqlite;
 use rightkit_repo_graph::hybrid_task::{
     document_prompt, fuse_task_ranks, query_prompt, symbol_units, vector_cache_key,
     DenseOmissionReason, DenseTaskIndex, DenseTaskResult, TaskEmbedder,
 };
 use rightkit_repo_graph::{
-    graph, query, store, BlueprintRequest, Bounds, CancellationToken, GraphGeneration, GraphNode,
-    Operation,
+    graph, model::Operation, query, store, BlueprintRequest, Bounds, CancellationToken,
+    GraphGeneration, GraphNode,
 };
 use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+/// A folder under the system temp directory, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tempdir() -> std::io::Result<TempDir> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "rk-seeds-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path)?;
+    Ok(TempDir(path))
+}
 
 struct FakeEmbedder {
     calls: AtomicUsize,
@@ -50,8 +79,8 @@ fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(5)
 }
 
-fn fixture() -> (tempfile::TempDir, GraphGeneration, rusqlite::Connection) {
-    let root = tempfile::tempdir().unwrap();
+fn fixture() -> (TempDir, GraphGeneration, rusqlite::Connection) {
+    let root = tempdir().unwrap();
     std::fs::create_dir(root.path().join("src")).unwrap();
     let body = "pub fn payment_total() {\n    settle();\n}\npub fn inventory_count() {}\n";
     std::fs::write(root.path().join("src/lib.rs"), body).unwrap();

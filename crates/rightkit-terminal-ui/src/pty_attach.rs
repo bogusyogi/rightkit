@@ -1088,12 +1088,12 @@ mod tests {
     #[test]
     fn resize_resizes_the_emulator_with_the_pty() {
         let mut pty = attach();
-        assert_eq!(pty.screen().size(), (29, 100));
+        assert_eq!(pty.screen().size(), (nonzero(29), nonzero(100)));
         pty.handle(&Event::Resize {
             width: 80,
             height: 24,
         });
-        assert_eq!(pty.screen().size(), (23, 80));
+        assert_eq!(pty.screen().size(), (nonzero(23), nonzero(80)));
         assert_eq!(
             pty.drain_intents(),
             vec![PtyIntent::Resize { rows: 23, cols: 80 }]

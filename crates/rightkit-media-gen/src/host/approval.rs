@@ -359,7 +359,7 @@ impl Consent {
     /// anything else happens; only [`Consent::take`] checks and uses the token.
     pub fn is_presented(&self, request: &Value) -> bool {
         let given = |key: &&str| request[*key].as_str().is_some_and(|s| !s.trim().is_empty());
-        CONSENT_CHECK.get().is_some() && TOKEN_FIELDS.iter().all(|k| given(&k))
+        CONSENT_CHECK.get().is_some() && TOKEN_FIELDS.iter().all(|k| given(k))
     }
 
     /// Check the token and use it up. Call it directly before the action.

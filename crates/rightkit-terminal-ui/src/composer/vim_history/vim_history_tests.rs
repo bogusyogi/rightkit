@@ -57,7 +57,7 @@ fn undo_and_redo_group_complete_vim_edits() {
 
         keys(&mut composer, "u");
         assert_eq!(
-            (composer.current_text(), composer.cursor()),
+            (composer.current_text(), composer.draft.textarea.cursor()),
             (original.to_owned(), 0)
         );
         ctrl_r(&mut composer);

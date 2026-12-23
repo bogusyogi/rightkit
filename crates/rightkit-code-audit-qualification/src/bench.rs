@@ -2401,7 +2401,7 @@ mod tests {
     }
 
     #[test]
-    fn aa_arms_share_one_token_budget_ledger() {
+    fn a_ledger_spent_by_two_cases_starts_no_third() {
         let mut budget = TokenBudget::new(DEFAULT_CASE_TOKEN_BUDGET, DEFAULT_CASE_TOKEN_BUDGET);
         let arm_a = budget.reserve_case().unwrap();
         budget.settle_case(arm_a, Some(arm_a / 2));

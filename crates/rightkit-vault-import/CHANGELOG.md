@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- **Fixed: a 1Password (1PUX) or Proton Pass archive with two entries of one name is refused.** Only the last of them was read, so the import could leave one out without a word.
+
 ## 0.2.1
 
 - Requires `rightkit-password-vault` 0.3.3.
