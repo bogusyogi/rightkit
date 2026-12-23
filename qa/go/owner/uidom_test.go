@@ -63,9 +63,30 @@ func TestUIDomPicksElementsOfANativeWindow(t *testing.T) {
 	}
 }
 
+func TestNativeTargetIsTheIDOfAPlainSelectorElseTheCentreOfTheBox(t *testing.T) {
+	page := pageReading{ax: AxReply{Tree: map[string]any{"identifier": "send", "role": "Button", "name": "Send",
+		"frame": []any{10.0, 20.0, 30.0, 40.0}}}}
+	for _, one := range []struct {
+		at   Pick
+		want NativePoint
+	}{
+		{Pick{By: "selector", Value: "send"}, NativeID("send")},
+		{Pick{By: "selector", Value: "send[name=Send]"}, NativeAt(25, 40)},
+		{Pick{By: "text", Value: "Send"}, NativeAt(25, 40)},
+	} {
+		got, element, err := NativeTarget(page, "panel", one.at)
+		if err != nil || !reflect.DeepEqual(got, one.want) || element["id"] != "send" {
+			t.Errorf("%s: got %v of %v, %v", one.at.Describe(), got, element, err)
+		}
+	}
+}
+
 func TestUIDomReadsTheWebview(t *testing.T) {
-	got, err := UIDom(pageReading{}, Params{"selector": "body", "target": " webview "})
-	want := Params{"target": "webview", "count": DomReply{}.Count, "elements": []any{}}
+	attrs := map[string]any{"id": "main"}
+	reply := DomReply{Matches: []DomMatch{{Text: "Hello", Visible: true, Attrs: attrs}}}
+	got, err := UIDom(pageReading{dom: reply}, Params{"selector": "body", "target": " webview "})
+	want := Params{"target": "webview", "count": reply.Count, "elements": []any{Params{"id": "main", "text": "Hello",
+		"visible": true, "box": nil, "attrs": attrs, "state": ElementState{}, "truncated": false}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, %v", got, err)
 	}

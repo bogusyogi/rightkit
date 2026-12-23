@@ -420,7 +420,6 @@
         "./installed-harness",
         "./journeys",
         "./process-tree",
-        "./scenario",
         "./ts-hooks",
         "./ts-register",
         "./ui-checks"
