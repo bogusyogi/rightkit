@@ -181,7 +181,8 @@
       "recipeId": "tauri-shell-installed-transport-consumer",
       "scenarios": 5,
       "surface": [
-        "."
+        ".",
+        "./test-support"
       ],
       "closure": {
         "install": {},

@@ -2,6 +2,8 @@
 
 ## 0.2.0
 
+- Controllers and hooks for the sync status, settings, conflicts and devices; the health report and developer scan (`addDevFolder`, `healthRows`); the recovery code, Emergency Kit, backup export, restore and automatic backups (`classifyRecoveryRefusal`); travel mode; device unlock (`deviceUnlockAction`), password change and account defaults; the agent stop, agents, activity, agent pairing and approval card; the workload list; an item's recovery codes; and the sealed and plain exports.
+- The join and pairing controllers have `ready()`: whether the current step's required fields are filled.
 - New headless controllers with their hooks: the vault session, the guard, unlock and create, one-time codes, the generator, search, pairing, join, workload enrollment, the item form, import and the request queues. The app supplies every word and draws every screen.
 - `reset` does nothing while `issue` or `pairFinish` is running, so a package or bundle is never lost. Disable Cancel meanwhile.
 - A reply that arrives after a lock is dropped, and a poll that changes nothing notifies nobody.
