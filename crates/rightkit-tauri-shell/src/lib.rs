@@ -25,6 +25,8 @@ pub use rightkit_presence::presence;
 /// Cross-process wake-up signals (Darwin notifications, Windows named events) for a native companion
 /// (#867): `post`, `Watcher`, `Lease`, `LeaseMonitor`.
 pub use rightkit_signal as signal;
+#[cfg(feature = "agent-room")]
+pub mod agent_room;
 pub mod b64;
 #[cfg(feature = "background-update")]
 pub mod background_update;
