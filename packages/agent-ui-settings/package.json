@@ -163,6 +163,10 @@
       "types": "./dist/hooks/useLicenseUpdates.d.ts",
       "import": "./dist/hooks/useLicenseUpdates.js"
     },
+    "./hooks/useDirectConnections": {
+      "types": "./dist/hooks/useDirectConnections.d.ts",
+      "import": "./dist/hooks/useDirectConnections.js"
+    },
     "./hooks/useApiKeyAccounts": {
       "types": "./dist/hooks/useApiKeyAccounts.d.ts",
       "import": "./dist/hooks/useApiKeyAccounts.js"
