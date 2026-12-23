@@ -341,6 +341,8 @@ export function buildSettingsPaneProps(
     onRefreshLsp: () => void lsp.loadLsp(),
     onLspDraft: lsp.setLspDraft,
     onSaveLsp: () => void lsp.saveLsp(),
+    onAllowLspServer: (language) => void lsp.allowLspServer(language),
+    onAllowDiscoveredLsp: (allow) => void lsp.allowDiscoveredLsp(allow),
     onRefreshSkills: () => void skills.loadSkills(),
     onRefreshSkillGovernance: () => void skills.loadSkillGovernance(),
     onRefreshSkillOptimizationRuns: () => void skills.loadSkillOptimizationRuns(),

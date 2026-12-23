@@ -23,6 +23,8 @@ export type UpdateState =
   | "update-available"
   | "pro-update-available"
   | "installing"
+  /** An update is installed; `install` restarts the app. */
+  | "restart-required"
   | "failed";
 
 let appVersionCache: Promise<string> | null = null;
@@ -75,7 +77,7 @@ function updateStateFromStatus(
   setLatestVersion: (version: string) => void,
   setUpdateState: (state: UpdateState) => void,
 ): void {
-  if (status.kind === "available") setLatestVersion(status.version);
+  if (status.kind === "available" || status.kind === "ready") setLatestVersion(status.version);
   const { phase } = deriveUpdateOverlay(status);
   switch (phase) {
     case "available":
@@ -86,6 +88,9 @@ function updateStateFromStatus(
       return;
     case "up_to_date":
       setUpdateState("current");
+      return;
+    case "ready":
+      setUpdateState("restart-required");
       return;
     case "error":
       setUpdateState("failed");
@@ -122,7 +127,7 @@ export function createUpdateController(client: AutoUpdateClient): UpdateControll
       setUpdateState("checking");
       try {
         const status = await client.checkOnce();
-        installable = status.kind === "available" && status.eligible === true;
+        installable = status.kind === "ready" || (status.kind === "available" && status.eligible === true);
         updateStateFromStatus(status, setLatestVersion, setUpdateState);
       } catch {
         setUpdateState("failed");
@@ -133,7 +138,7 @@ export function createUpdateController(client: AutoUpdateClient): UpdateControll
       if (!installable || staged) return;
       const result = await client.downloadAvailable().catch(() => null);
       if (result?.ok) staged = result.handle;
-      else installable = false;
+      else installable = result?.status.kind === "ready";
     },
 
     async install(setUpdateState) {
@@ -145,6 +150,11 @@ export function createUpdateController(client: AutoUpdateClient): UpdateControll
       try {
         const status = handle ? await client.installStaged(handle) : await client.installAvailable();
         if (status.kind === "error") setUpdateState("failed");
+        if (status.kind === "ready") {
+          // Seen only while the app keeps running: a second install restarts it.
+          installable = true;
+          setUpdateState("restart-required");
+        }
       } catch {
         setUpdateState("failed");
       }

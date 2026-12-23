@@ -142,7 +142,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_untrusted_observation_is_refused_before_anything_is_recorded() {
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let body = ObservationBody {
             observation: ExternalObservationInput {
                 trusted: false,

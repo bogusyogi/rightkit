@@ -174,6 +174,23 @@ mod tests {
         }
     }
 
+    fn refused(code: &str) -> Result<Value, CallFailure> {
+        Err(CallFailure::Refused {
+            code: code.to_string(),
+            message: String::new(),
+        })
+    }
+
+    #[test]
+    fn a_wrong_pin_retries_and_any_other_refusal_stops() {
+        let wrong = Script(RefCell::new(vec![refused("pin_wrong")]));
+        let answer = approve_with_pin(&wrong, "a", "d", "1", || false);
+        assert!(matches!(answer, PinAnswer::Retry(_)));
+        let locked = Script(RefCell::new(vec![refused("locked")]));
+        let answer = approve_with_pin(&locked, "a", "d", "1", || false);
+        assert!(matches!(answer, PinAnswer::Stop(_)));
+    }
+
     #[test]
     fn an_unconfirmed_reply_is_not_an_approval() {
         let engine = Script(RefCell::new(vec![Ok(json!({}))]));

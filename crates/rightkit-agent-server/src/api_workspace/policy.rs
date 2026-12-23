@@ -66,6 +66,12 @@ pub(crate) fn derive_trust_root(workspace_root: &str) -> Result<PathBuf, PolicyE
             "workspaceRoot must be an absolute path".into(),
         ));
     }
+    if crate::api_stores::is_unknown_network_root(trimmed) {
+        return Err(PolicyError::Forbidden(
+            "workspaceRoot is on another computer and is not a registered workspace of this engine; open and trust the folder first"
+                .into(),
+        ));
+    }
     let canonical = std::fs::canonicalize(p).map_err(|err| {
         PolicyError::BadRequest(format!("workspaceRoot could not be resolved: {err}"))
     })?;
@@ -296,4 +302,28 @@ pub(crate) fn resolve_writable_within_trust_root(
         }
     }
     Ok(joined)
+}
+
+#[cfg(test)]
+mod network_root_tests {
+    use super::{derive_trust_root, PolicyError};
+
+    #[test]
+    fn a_workspace_on_another_computer_is_refused_by_its_text() {
+        for root in [
+            "//server.invalid/share/work",
+            "//?/UNC/server.invalid/share/work",
+            r"\\server.invalid\share\work",
+            r"\/server.invalid/share/work",
+        ] {
+            // An answer after a look at the disk would be "could not be resolved".
+            let refused_by_text = matches!(
+                derive_trust_root(root),
+                Err(PolicyError::Forbidden(message)) if message.contains("another computer")
+            );
+            assert_eq!(refused_by_text, cfg!(windows), "{root}");
+        }
+        let here = std::env::temp_dir().to_string_lossy().into_owned();
+        assert!(!crate::api_stores::is_unknown_network_root(&here));
+    }
 }

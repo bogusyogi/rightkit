@@ -197,3 +197,72 @@ fn a_refused_request_stays_refused() {
     assert_eq!(reason(f.deliver(&request)), "args_hash_mismatch");
     assert_eq!(f.submitted(), 0);
 }
+
+#[test]
+fn a_revoked_device_is_refused() {
+    let state = json!({ "state": { "state": "revoked", "at_ms": 2, "by": "local" } });
+    let f = fixture(state);
+    let request = f.request(&f.peer, EffectClass::Reversible, "note");
+    assert!(matches!(
+        f.deliver(&request),
+        Err(RequestError::Link(LinkError::Revoked))
+    ));
+    assert_eq!(f.submitted(), 0);
+}
+
+#[test]
+fn nothing_is_authorized_when_the_connection_is_not_the_caller() {
+    let f = fixture(json!({}));
+    let request = f.request(&f.peer, EffectClass::Reversible, "note");
+    let out: Result<Value, RequestError> = link_request(&f.link, &request, &f.host, |_| {
+        Err(RequestError::Link(LinkError::NotAuthorized))
+    });
+    assert!(matches!(
+        out,
+        Err(RequestError::Link(LinkError::NotAuthorized))
+    ));
+    assert_eq!(f.submitted(), 0);
+}
+
+#[test]
+fn an_effect_needs_its_grant_and_its_approval() {
+    let f = fixture(json!({ "grants": [] }));
+    let request = f.request(&f.peer, EffectClass::Reversible, "note");
+    assert!(matches!(
+        f.deliver(&request),
+        Err(RequestError::Link(LinkError::NotGranted))
+    ));
+    let f = fixture(json!({ "grants": ["spend"] }));
+    let request = f.request(&f.peer, EffectClass::Spend, "note");
+    assert_eq!(reason(f.deliver(&request)), "owner_approval_required");
+    assert_eq!(f.submitted(), 0);
+}
+
+#[test]
+fn kinds_a_paired_device_may_not_ask_for() {
+    for (kind, code) in [
+        ("local", "kind_local_only"),
+        ("other", "kind_not_allowed"),
+        ("owner", "kind_owner_paired_only"),
+    ] {
+        let f = fixture(json!({}));
+        let request = f.request(&f.peer, EffectClass::Reversible, kind);
+        assert_eq!(reason(f.deliver(&request)), code);
+        assert_eq!(f.submitted(), 0);
+    }
+}
+
+#[test]
+fn nothing_is_signed_for_a_revoked_record() {
+    let peer = identity(2);
+    let state = json!({ "state": { "state": "revoked", "at_ms": 2, "by": "local" } });
+    let gone = parsed(&record(&peer, state));
+    let out = outgoing_request(
+        &identity(1),
+        &gone,
+        EffectClass::Reversible,
+        &json!({}),
+        NOW,
+    );
+    assert!(matches!(out, Err(RequestError::Refused { code, .. }) if code == "revoked"));
+}

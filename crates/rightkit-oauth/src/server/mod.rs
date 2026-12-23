@@ -770,3 +770,17 @@ fn binding(p: &ServerProvider) -> String {
         .to_string(),
     )
 }
+
+#[cfg(test)]
+mod ct_eq_tests {
+    use super::ct_eq;
+
+    #[test]
+    fn compares_by_value() {
+        assert!(ct_eq("", ""));
+        assert!(ct_eq("state-123", "state-123"));
+        assert!(!ct_eq("state-123", "state-124"));
+        assert!(!ct_eq("state-123", "state-1234"));
+        assert!(!ct_eq("", "x"));
+    }
+}

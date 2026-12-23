@@ -1166,3 +1166,6 @@ mod sys {
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
+
+#[cfg(test)]
+mod tests;

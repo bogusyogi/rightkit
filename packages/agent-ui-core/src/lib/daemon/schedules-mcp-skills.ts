@@ -1,8 +1,8 @@
 import type {
   McpServerModeStatus,
   DaemonConfig,
+  LspSettingsSave,
   LspStatusView,
-  LspWorkspaceServer,
   McpApprovalsResponse,
   McpChannelPermissions,
   McpListResponse,
@@ -374,12 +374,12 @@ export async function getLspStatus(
 export async function saveLspConfig(
   config: DaemonConfig,
   workspaceRoot: string,
-  servers: LspWorkspaceServer[],
+  change: LspSettingsSave,
 ): Promise<LspStatusView> {
-  return requestDaemonApi<LspStatusView, { workspaceRoot: string; servers: LspWorkspaceServer[] }>(
+  return requestDaemonApi<LspStatusView, { workspaceRoot: string } & LspSettingsSave>(
     config,
     "putLsp",
-    { body: { workspaceRoot, servers } },
+    { body: { workspaceRoot, ...change } },
   );
 }
 

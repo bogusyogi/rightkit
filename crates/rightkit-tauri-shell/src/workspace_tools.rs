@@ -4,6 +4,9 @@
 use std::path::Path;
 
 use serde::Serialize;
+use tauri::{AppHandle, Manager, Wry};
+
+use crate::broker::PathBroker;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,13 +45,15 @@ enum WorkspaceMentionKind {
 
 #[tauri::command]
 pub fn search_workspace_mentions(
+    app: AppHandle<Wry>,
     workspace_root: String,
     query: String,
     kind: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<WorkspaceMention>, String> {
-    let root = std::fs::canonicalize(workspace_root.trim())
-        .map_err(|e| format!("workspace not found: {e}"))?;
+    let workspace_root = workspace_folder(&app, &workspace_root)?;
+    let root =
+        std::fs::canonicalize(workspace_root).map_err(|e| format!("workspace not found: {e}"))?;
     if !root.is_dir() {
         return Err("workspace root is not a directory".to_string());
     }
@@ -70,8 +75,33 @@ pub fn search_workspace_mentions(
 }
 
 #[tauri::command]
-pub fn get_git_branches(workspace_root: String) -> GitInfo {
-    git_info(&workspace_root)
+pub fn get_git_branches(app: AppHandle<Wry>, workspace_root: String) -> GitInfo {
+    match workspace_folder(&app, &workspace_root) {
+        Ok(root) => git_info(&root),
+        Err(_) => GitInfo {
+            current: String::new(),
+            branches: Vec::new(),
+        },
+    }
+}
+
+/// The folder a page names, trimmed, unless it lies on another computer and the user opened no
+/// workspace there: git and the search would contact that computer as soon as they look.
+fn workspace_folder(app: &AppHandle<Wry>, root: &str) -> Result<String, String> {
+    match app.try_state::<crate::ShellState>() {
+        Some(state) => opened_by_user(&state.broker, root),
+        None => opened_by_user(&PathBroker::default(), root),
+    }
+}
+
+fn opened_by_user(broker: &PathBroker, root: &str) -> Result<String, String> {
+    let root = root.trim();
+    if !broker.below_granted_network_folder(root) {
+        broker
+            .refuse_unopened_network(root)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(root.to_string())
 }
 
 const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
@@ -149,10 +179,12 @@ fn git_worktree_dirty(workspace_root: &str) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn switch_git_branch(
+    app: AppHandle<Wry>,
     workspace_root: String,
     branch: String,
     allow_dirty: bool,
 ) -> Result<GitSwitchResult, String> {
+    let workspace_root = workspace_folder(&app, &workspace_root)?;
     let target = branch.trim();
     if target.is_empty() {
         return Err("branch cannot be empty".to_string());
@@ -443,5 +475,44 @@ fn first_identifier(input: &str) -> Option<String> {
         None
     } else {
         Some(ident)
+    }
+}
+
+#[cfg(test)]
+mod network_folder_tests {
+    use super::opened_by_user;
+    use crate::broker::PathBroker;
+
+    #[test]
+    fn a_page_reaches_a_network_folder_only_at_or_below_one_the_user_opened() {
+        let broker = PathBroker::default();
+        for root in [
+            r"\\server\share\work",
+            "//server/share/work",
+            r"\/server/share/work",
+            r"\\?\UNC\server\share\work",
+            r"\??\UNC\server\share\work",
+        ] {
+            assert!(opened_by_user(&broker, root).is_err(), "{root}");
+        }
+        assert!(opened_by_user(&broker, "/Users/ann/work").is_ok());
+        assert!(opened_by_user(&broker, r"C:\work").is_ok());
+
+        // An empty grant or a file system root opens no other computer.
+        for grant in ["", "/", r"\\"] {
+            broker.grant_normalized(grant.into()).expect("grant");
+        }
+        assert!(opened_by_user(&broker, r"\\server\share\work").is_err());
+
+        broker
+            .grant_normalized(r"\\server\share\work".into())
+            .expect("the picker's grant");
+        assert!(opened_by_user(&broker, r"\\server\share\work").is_ok());
+        assert!(opened_by_user(&broker, "//server/share/work/docs").is_ok());
+        assert!(opened_by_user(&broker, r"\\server\share\workshop").is_err());
+        for climb in ["..", ".. ", "...", ".", ".. ."] {
+            let path = format!(r"\\server\share\work\{climb}\other");
+            assert!(opened_by_user(&broker, &path).is_err(), "{path}");
+        }
     }
 }

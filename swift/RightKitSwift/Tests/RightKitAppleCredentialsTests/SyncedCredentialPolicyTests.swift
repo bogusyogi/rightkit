@@ -6,7 +6,7 @@ final class SyncedCredentialPolicyTests: XCTestCase {
     private let key = "test.sync.enabled"
 
     private func make() -> (SyncedCredentialReconciler, AppleCredentialStore, UserDefaults) {
-        let defaults = UserDefaults(suiteName: "rk.synced.\(UUID().uuidString)")!
+        let defaults = UserDefaults(suiteName: NSTemporaryDirectory() + "rk.synced-\(UUID().uuidString)")!
         let store = AppleCredentialStore(service: "test.\(UUID().uuidString)", backend: InMemoryAppleCredentialBackend())
         let reconciler = SyncedCredentialReconciler(
             store: store, defaults: defaults, enabledDefaultsKey: key,

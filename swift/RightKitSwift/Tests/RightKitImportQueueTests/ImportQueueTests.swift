@@ -9,7 +9,7 @@ private func config(legacyKey: String? = nil, maxFileBytes: Int = 1_000) -> Shar
     try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     return ShareIntakeConfiguration(
         groupID: "group.test", rootOverride: root,
-        defaultsOverride: UserDefaults(suiteName: "rk-import-\(UUID().uuidString)")!,
+        defaultsOverride: UserDefaults(suiteName: NSTemporaryDirectory() + "rk-import-\(UUID().uuidString)")!,
         legacyQueueKey: legacyKey, maxFileBytes: maxFileBytes
     )
 }

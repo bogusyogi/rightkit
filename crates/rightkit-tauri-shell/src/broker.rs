@@ -86,7 +86,10 @@ fn text_form(path: &str) -> String {
         {
             text = format!(r"\\{}", &rest[4..]);
         // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
-        } else if path.starts_with(r"\\?\") && rest.as_bytes().get(1) == Some(&b':') {
+        // A letter before the colon: `\\?\::{GUID}` names a shell place, not a drive.
+        } else if path.starts_with(r"\\?\")
+            && matches!(rest.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+        {
             text = rest.to_string();
         }
     }
@@ -181,6 +184,27 @@ fn clear_quarantine(path: &Path) {
 impl PathBroker {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether `path`, by its text alone, is a granted network folder or lies below one. A part that
+    /// is only dots and spaces refuses the whole path: Windows reads `.. ` as `..`. It never looks at
+    /// the disk.
+    pub(crate) fn below_granted_network_folder(&self, path: &str) -> bool {
+        let wanted = text_form(path);
+        let climbs = |part: &str| !part.is_empty() && part.trim_matches(['.', ' ']).is_empty();
+        if wanted.split('\\').any(climbs) {
+            return false;
+        }
+        self.allowed.lock().is_ok_and(|allowed| {
+            allowed.iter().any(|granted| {
+                let granted = text_form(&path_to_string(granted));
+                let granted = granted.trim_end_matches('\\');
+                is_network(granted)
+                    && wanted
+                        .strip_prefix(granted)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+            })
+        })
     }
 
     /// Whether `path`, by its text alone, is a granted file or a folder at or above one. It never
@@ -674,6 +698,7 @@ mod network_path_tests {
             r"\\?\UNC\server\share\a.md",
             r"\\.\pipe\x",
             "//?/C:/../UNC/server/share/a.md",
+            r"\\?\::{208D2C60-3AEA-1069-A2D7-08002B30309D}\\\evil\share",
         ] {
             // A disk look would answer with a not-found or I/O error instead.
             for result in [

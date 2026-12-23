@@ -77,17 +77,7 @@ mod e2e_tests {
     use std::time::{Duration, Instant};
 
     fn bin() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        exe.parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples")
-            .join(if cfg!(windows) {
-                "job_engine.exe"
-            } else {
-                "job_engine"
-            })
+        crate::test_programs::path("job_engine")
     }
 
     struct Engine {

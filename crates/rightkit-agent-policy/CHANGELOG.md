@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.6
+- Security: new `names_other_computer(path)` tells a path like `\\server\share` (any mix of slashes, long and device forms) by its text. `exec_reason` on Windows refuses a script or program on another computer instead of opening it from outside the sandbox (bogusyogi/coderight#567).
 - Compatible number kept on purpose: AutoSafe asks before it reads a credential path. This is a security fix that existing hosts should get without a change of requirement.
 - AutoSafe now asks before a shell command that names a credential or key path (`.env`, `.ssh`, `.aws`, `.npmrc`, `.netrc`, `*.pem`, `*.key` and the rest of the read-deny list, less `*secret*` and `*credential*`), including `cat`, `grep`, `ls` and input redirects, sandboxed or not; before, `cat ~/.aws/credentials` ran unasked (bogusyogi/coderight#557, POL-03). Wildcard and recursive reads that never spell the name are not seen.
 

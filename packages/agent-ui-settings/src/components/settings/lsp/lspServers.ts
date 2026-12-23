@@ -1,10 +1,10 @@
-import type { LspWorkspaceServer } from "@rightkit/agent-ui-core/lib/types";
+import type { LspServerDraft, LspWorkspaceServer } from "@rightkit/agent-ui-core/lib/types";
 
-export function updateLspServer(draft: LspWorkspaceServer[], index: number, patch: Partial<LspWorkspaceServer>): LspWorkspaceServer[] {
+export function updateLspServer(draft: LspServerDraft[], index: number, patch: Partial<LspWorkspaceServer>): LspServerDraft[] {
   return draft.map((server, i) => (i === index ? { ...server, ...patch } : server));
 }
 
-export function addLspServer(draft: LspWorkspaceServer[]): LspWorkspaceServer[] {
+export function addLspServer(draft: LspServerDraft[]): LspServerDraft[] {
   return [
     ...draft,
     {
@@ -12,11 +12,12 @@ export function addLspServer(draft: LspWorkspaceServer[]): LspWorkspaceServer[] 
       extensions: ["rs"],
       serverPath: "rust-analyzer",
       serverArgs: [],
+      typed: true,
     },
   ];
 }
 
-export function removeLspServer(draft: LspWorkspaceServer[], index: number): LspWorkspaceServer[] {
+export function removeLspServer(draft: LspServerDraft[], index: number): LspServerDraft[] {
   return draft.filter((_, i) => i !== index);
 }
 

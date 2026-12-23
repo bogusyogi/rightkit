@@ -430,7 +430,10 @@ fn validate_bakeoff_body(
         return Err(StatusCode::BAD_REQUEST);
     }
     let workspace = Path::new(body.workspace_root.trim());
-    if body.workspace_root.trim().is_empty() || !workspace.is_dir() {
+    if body.workspace_root.trim().is_empty()
+        || crate::api_stores::is_unknown_network_root(&body.workspace_root)
+        || !workspace.is_dir()
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
     if body.timeout_seconds == 0 || body.timeout_seconds > MAX_TIMEOUT_SECONDS {
@@ -564,7 +567,7 @@ fn valid_workspace_relative_path(raw: &str) -> bool {
 
 fn canonical_bakeoff_workspace(raw: &str) -> Result<String, StatusCode> {
     let path = Path::new(raw.trim());
-    if raw.trim().is_empty() || !path.is_dir() {
+    if raw.trim().is_empty() || crate::api_stores::is_unknown_network_root(raw) || !path.is_dir() {
         return Err(StatusCode::BAD_REQUEST);
     }
     std::fs::canonicalize(path)

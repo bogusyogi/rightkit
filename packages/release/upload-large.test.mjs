@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
@@ -8,6 +8,7 @@ import test from "node:test";
 import { unmanagedEnv } from "./test-support/unmanaged-env.mjs";
 import { scratchHome, withoutCredentials } from "./test-support/scratch-env.mjs";
 import { digestBytes } from "./publication-artifacts.mjs";
+import { runLargeUpload } from "./upload-large.mjs";
 import { uploadVerifiedR2File } from "./r2-verified-upload.mjs";
 import { readFileSync } from "node:fs";
 
@@ -67,25 +68,18 @@ test("resolves a real package runner for wrangler on this machine", { skip: host
   assert.match(result.stdout, /^runner: pnpm dlx$/m);
 });
 
-test("fails loudly when no package runner exists instead of skipping the upload", () => {
-  const file = fixtureFile();
-  const result = spawnSync(
-    process.execPath,
-    [uploader, file, "fixture/installers/windows/current/Artifact.exe", "public", "--evidence", evidenceFor(file)],
-    {
-      encoding: "utf8",
-      env: {
-        ...unmanagedEnv(childEnv),
-        RIGHT_RELEASE_UPLOAD_DRY_RUN: "1",
-        RIGHT_RELEASE_WRANGLER_RUNNER: "",
-        PATH: path.join(os.tmpdir(), "right-upload-empty-path"),
-        Path: path.join(os.tmpdir(), "right-upload-empty-path"),
-        PATHEXT: process.env.PATHEXT ?? "",
-      },
-    },
-  );
-  assert.notEqual(result.status, 0, "a box with no runner must not report a successful upload");
-  assert.match(result.stderr, /no package runner found/);
+// R2 objects go up in this process, so a host with no package runner can still upload.
+test("a dry run needs no package runner on PATH", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-upload-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "Artifact.exe");
+  writeFileSync(file, "artifact");
+  writeFileSync(`${file}.evidence.json`, JSON.stringify({ artifactSha256: digestBytes(Buffer.from("artifact")), sizeBytes: 8 }));
+
+  const artifact = await runLargeUpload([file, "fixture/Artifact.exe", "public", "--evidence", `${file}.evidence.json`], {
+    env: { PATH: dir, Path: dir, RIGHT_RELEASE_UPLOAD_DRY_RUN: "1", CLOUDFLARE_API_TOKEN: "dry-run-placeholder" },
+  });
+  assert.equal(artifact.sizeBytes, 8);
 });
 
 for (const entry of ["upload-large", "pub-upload"]) {

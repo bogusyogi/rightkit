@@ -416,6 +416,11 @@ fn install_binary_resource_profile() -> Result<(), String> {
 pub const WEB_CLIENT_CORE_JS: &str = include_str!("web/client_core.js");
 
 #[cfg(test)]
+mod scratch_state;
+#[cfg(test)]
+mod subagent_worktree_tests;
+
+#[cfg(test)]
 mod tests {
     use super::command_word;
     use std::ffi::OsString;

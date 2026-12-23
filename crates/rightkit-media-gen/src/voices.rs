@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::caller_path::caller_path;
+use crate::caller_path::{caller_or_own, caller_path};
 use crate::providers::qts::qts_models as models;
 use crate::providers::{self, qts, GenRequest, Kind, Output, Provider, SubmitOutcome};
 use crate::{api, credentials, jobs, library, store};
@@ -92,6 +92,7 @@ pub fn set_install_hooks(hooks: InstallHooks) -> Result<(), InstallHooks> {
 fn install_hooks() -> &'static InstallHooks {
     INSTALL_HOOKS.get().unwrap_or(&NO_HOOKS)
 }
+use crate::host::approval::Consent;
 use crate::host::http::{Http, HttpError, Multipart, Request, Response};
 
 pub const COMMANDS: &[&str] = &[
@@ -969,10 +970,36 @@ fn audio_mime(ext: &str) -> &'static str {
 /// plan's voice slots. (Researched 2026-10-11; no price is invented here.)
 pub const CLONE_COST_NOTICE: &str = "No per-call charge; uses a plan voice slot.";
 
-/// `clone_elevenlabs` `{name, audio_path, consent:true, description?, dry_run?}`.
-/// Order: consent, input, `dry_run` (returns the cost notice, no key, no network), key, tier
-/// (`clone_not_allowed`), upload.
-fn clone_with(ctx: &Context, el_base: &str, input: &Value) -> GenResult<Value> {
+/// Approval kind of `clone_elevenlabs`, which uploads a person's voice.
+pub const CLONE_KIND: &str = "voice_clone";
+
+/// A clone request whose recording was checked and hashed.
+struct CloneSource<'a> {
+    name: &'a str,
+    audio: PathBuf,
+    ext: String,
+    sha256: String,
+}
+
+impl CloneSource<'_> {
+    fn consent(&self, input: &Value) -> Consent {
+        Consent::for_request(CLONE_KIND, input, [(self.audio.as_path(), &*self.sha256)])
+    }
+}
+
+/// For `studio.approvals.challenge` (kind [`CLONE_KIND`]): the clone request the user approves with
+/// the recording's hash, and the id the engine's refusal names in `details.approval`.
+pub fn clone_approval_inputs(
+    ctx: &Context,
+    request: &Value,
+    draft_id: &str,
+) -> GenResult<(Value, String)> {
+    clone_source(ctx, request)?
+        .consent(request)
+        .for_challenge(draft_id)
+}
+
+fn clone_source<'a>(ctx: &Context, input: &'a Value) -> GenResult<CloneSource<'a>> {
     if input.get("consent").and_then(Value::as_bool) != Some(true) {
         return Err(GenError::new(
             "consent_required",
@@ -986,8 +1013,10 @@ fn clone_with(ctx: &Context, el_base: &str, input: &Value) -> GenResult<Value> {
     if name.chars().count() > 100 {
         return Err(bad("name is longer than 100 characters"));
     }
-    let audio =
-        caller_path(str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?)?;
+    let audio = caller_or_own(
+        ctx,
+        str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?,
+    )?;
     let ext = audio
         .extension()
         .and_then(|e| e.to_str())
@@ -1006,6 +1035,27 @@ fn clone_with(ctx: &Context, el_base: &str, input: &Value) -> GenResult<Value> {
     if meta.len() == 0 || meta.len() > MAX_CLONE_BYTES {
         return Err(bad("reference audio must be between 1 byte and 10 MB"));
     }
+    let sha256 = rightkit_fs::digest::sha256_file(&audio).map_err(io)?;
+    Ok(CloneSource {
+        name,
+        audio,
+        ext,
+        sha256,
+    })
+}
+
+/// `clone_elevenlabs` `{name, audio_path, consent:true, description?, dry_run?}`.
+/// Order: the speaker's consent, input, `dry_run` (returns the cost notice, no key, no network),
+/// the user's approval in the app, key, tier (`clone_not_allowed`), upload.
+fn clone_with(ctx: &Context, el_base: &str, input: &Value) -> GenResult<Value> {
+    let source = clone_source(ctx, input)?;
+    let approval = source.consent(input);
+    let CloneSource {
+        name,
+        audio,
+        ext,
+        sha256,
+    } = source;
     if input
         .get("dry_run")
         .and_then(Value::as_bool)
@@ -1015,6 +1065,21 @@ fn clone_with(ctx: &Context, el_base: &str, input: &Value) -> GenResult<Value> {
             "dry_run": true, "provider": ELEVENLABS, "name": name,
             "est_usd": null, "cost_notice": CLONE_COST_NOTICE,
         }));
+    }
+    if !approval.is_presented(input) {
+        return Err(GenError::new(
+            "voice_clone_approval_required",
+            format!(
+                "Cloning sends {} to ElevenLabs. Approve this one upload in the app; no request field allows it.",
+                audio.display()
+            ),
+        )
+        .with_details(json!({
+            "approval": approval.details(),
+            "destination": ELEVENLABS,
+            "paths": [audio.to_string_lossy()],
+            "cost_notice": CLONE_COST_NOTICE,
+        })));
     }
     let key = el_key(ctx)?;
     let el = El::new(el_base);
@@ -1038,8 +1103,14 @@ fn clone_with(ctx: &Context, el_base: &str, input: &Value) -> GenResult<Value> {
     if let Err(msg) = allowed {
         return Err(GenError::new("clone_not_allowed", msg));
     }
-
+    approval.take(ctx, input)?;
     let data = std::fs::read(&audio).map_err(io)?;
+    if library::sha256_hex(&data) != sha256 {
+        return Err(GenError::new(
+            "draft_changed",
+            "The recording changed after it was approved; ask again.",
+        ));
+    }
     let file_name = audio
         .file_name()
         .and_then(|n| n.to_str())
@@ -1069,7 +1140,7 @@ fn clone_with(ctx: &Context, el_base: &str, input: &Value) -> GenResult<Value> {
         .unwrap_or_default();
     log.push(json!({
         "provider": ELEVENLABS, "voice_id": voice_id, "name": name, "consent": true,
-        "reference_file": file_name, "reference_sha256": library::sha256_hex(&data), "at": store::now(),
+        "reference_file": file_name, "reference_sha256": sha256, "at": store::now(),
         "facts": crate::provenance::supplied_unknown(Some(audio.display().to_string()), vec![format!("clone-consent:{ELEVENLABS}:{voice_id}")]).to_value(),
     }));
     write_json(&log_path, &Value::Array(log))?;
@@ -1510,8 +1581,10 @@ fn clone_local(ctx: &Context, input: &Value) -> GenResult<Value> {
     if name.chars().count() > 100 {
         return Err(bad("name is longer than 100 characters"));
     }
-    let audio =
-        caller_path(str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?)?;
+    let audio = caller_or_own(
+        ctx,
+        str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?,
+    )?;
     let ext = audio
         .extension()
         .and_then(|e| e.to_str())
@@ -2114,7 +2187,7 @@ mod tests {
     use crate::providers::{
         Durations, GenRequest, Kind, ModelInfo, Output, PollOutcome, ProviderError, SubmitOutcome,
     };
-    use crate::test_store::MemCreds;
+    use crate::test_store::{approved, MemCreds};
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -2499,6 +2572,28 @@ mod tests {
     }
 
     #[test]
+    fn a_clone_uploads_only_the_recording_the_user_approved() {
+        let d = Dir::new();
+        let ctx = ctx_with(&d, Some(KEY));
+        let (base, seen) = mock(|_, _, _| (500, j(json!({}))));
+        let path = wav_file(&d);
+        let request = json!({"name": "Me", "audio_path": path, "consent": true});
+        let refused = clone_with(&ctx, &base, &request).unwrap_err();
+        assert_eq!(refused.code, "voice_clone_approval_required");
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "no network call without approval"
+        );
+        let approval = refused.details.unwrap()["approval"].clone();
+        assert_eq!(approval["kind"], CLONE_KIND);
+        let id = approval["id"].as_str().unwrap();
+        assert!(clone_approval_inputs(&ctx, &request, id).is_ok());
+        std::fs::write(&path, b"RIFF....WAVEfmt another-voice").unwrap();
+        let changed = clone_approval_inputs(&ctx, &request, id).unwrap_err();
+        assert_eq!(changed.code, "draft_changed");
+    }
+
+    #[test]
     fn clone_is_refused_when_tier_disallows() {
         let d = Dir::new();
         let ctx = ctx_with(&d, Some(KEY));
@@ -2509,7 +2604,7 @@ mod tests {
         let e = clone_with(
             &ctx,
             &base,
-            &json!({"name": "Me", "audio_path": wav_file(&d), "consent": true}),
+            &approved(json!({"name": "Me", "audio_path": wav_file(&d), "consent": true})),
         )
         .unwrap_err();
         assert_eq!(e.code, "clone_not_allowed");
@@ -2524,7 +2619,7 @@ mod tests {
         let e = clone_with(
             &ctx,
             &base,
-            &json!({"name": "Me", "audio_path": wav_file(&d), "consent": true}),
+            &approved(json!({"name": "Me", "audio_path": wav_file(&d), "consent": true})),
         )
         .unwrap_err();
         assert_eq!(e.code, "clone_not_allowed");
@@ -2542,7 +2637,7 @@ mod tests {
             ),
             _ => (404, j(json!({}))),
         });
-        let r = clone_with(&ctx, &base, &json!({"name": "Adrian", "audio_path": wav_file(&d), "consent": true, "description": "mine"})).unwrap();
+        let r = clone_with(&ctx, &base, &approved(json!({"name": "Adrian", "audio_path": wav_file(&d), "consent": true, "description": "mine"}))).unwrap();
         assert_eq!(
             (r["voice_id"].as_str(), r["name"].as_str()),
             (Some("newvoice1"), Some("Adrian"))
@@ -2600,7 +2695,7 @@ mod tests {
         let r = clone_with(
             &ctx,
             &base,
-            &json!({"name": "Adrian", "audio_path": wav_file(&d), "consent": true}),
+            &approved(json!({"name": "Adrian", "audio_path": wav_file(&d), "consent": true})),
         )
         .unwrap();
         assert_eq!(r["cost_notice"].as_str(), Some(CLONE_COST_NOTICE));
@@ -2612,7 +2707,8 @@ mod tests {
         let d = Dir::new();
         let ctx = ctx_with(&d, Some(KEY));
         let ok = |extra: Value| {
-            let mut v = json!({"name": "Me", "audio_path": wav_file(&d), "consent": true});
+            let mut v =
+                approved(json!({"name": "Me", "audio_path": wav_file(&d), "consent": true}));
             v.as_object_mut()
                 .unwrap()
                 .extend(extra.as_object().unwrap().clone());

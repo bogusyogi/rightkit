@@ -1062,6 +1062,9 @@ fn empty_object() -> Value {
 }
 
 fn canonical_workspace(workspace: &str) -> Result<PathBuf, StatusCode> {
+    if crate::api_stores::is_unknown_network_root(workspace) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     std::fs::canonicalize(workspace).map_err(|_| StatusCode::BAD_REQUEST)
 }
 

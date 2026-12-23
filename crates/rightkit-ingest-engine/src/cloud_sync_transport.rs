@@ -868,7 +868,7 @@ mod tests {
             CloudTransportCall::FetchChanges { .. } => part(&["a", "b"], true),
             CloudTransportCall::FetchPageMore => {
                 static NEXT: AtomicU64 = AtomicU64::new(0);
-                if NEXT.fetch_add(1, Ordering::SeqCst) % 2 == 0 {
+                if NEXT.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) {
                     part(&["c"], true)
                 } else {
                     part(&["d"], false)

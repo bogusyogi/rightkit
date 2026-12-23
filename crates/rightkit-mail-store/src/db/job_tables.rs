@@ -169,3 +169,44 @@ pub(crate) fn delete_account_rows(conn: &Connection, account_id: &str) -> Result
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_conn() -> Connection {
+        crate::db::semantic::vec_ext::ensure_registered();
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("enable fk");
+        crate::db::migrations::migrate(&conn).expect("migrate");
+        crate::db::ensure_runtime_schema(&conn).expect("ensure runtime schema");
+        conn
+    }
+
+    #[test]
+    fn a_scan_that_reaches_the_cap_fails_instead_of_truncating() {
+        let conn = test_conn();
+        for i in 0..3 {
+            crate::db::pending_ops_enqueue(
+                &conn,
+                &format!("op{i}"),
+                "a@x",
+                "archive",
+                "t",
+                &[],
+                &[],
+            )
+            .unwrap();
+        }
+        let table = pending_ops_table();
+        // At the cap exactly: all rows come back.
+        assert_eq!(scan_due_capped(&conn, table, 3).unwrap().len(), 3);
+        // One row over: an error, never the first `cap` rows.
+        let err = scan_due_capped(&conn, table, 2).unwrap_err();
+        assert!(
+            err.contains("pending_ops") && err.contains("truncated"),
+            "{err}"
+        );
+    }
+}

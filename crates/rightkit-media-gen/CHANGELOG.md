@@ -1,7 +1,22 @@
 # Changelog
 
-## 0.2.5
+## 0.3.0
 
+- **Breaking**, security: a local file goes to the user's fal storage only with the user's one-time approval of exactly those files and their contents. `confirm_fal_upload` is refused as an unknown field; a request field alone uploads nothing.
+  - A refused request (`upload_confirmation_required`) names the approval in `details.approval` (`kind`, `id`) and the request to approve in `details.request`. The app mints a token for it and runs the request again with `approval_token` and `approval_nonce`.
+  - The host installs the check with `host::set_consent_check`. Without one, nothing local is uploaded.
+  - The bytes read for the upload must have the approved hash.
+- **Breaking**, security: creating an avatar at an unpublished price needs the same kind of approval (`avatar_twin`, `avatar_photo`, `avatar_prompt`), bound to the contents of its local files. `confirm_unpublished_price` grants nothing.
+- **Breaking**, security: `studio.voices.clone_elevenlabs` uploads a person's voice only with the same kind of approval (`voice_clone`), bound to the request and the recording's contents. `consent: true` still states the speaker's consent and alone uploads nothing (`voice_clone_approval_required`).
+- **Breaking**: `typed::GenerateRequest` has no `confirm_fal_upload`; `fal_storage` and `avatars` have no `CONFIRM_FIELD`.
+- `caller_path::caller_or_own`: a file in the app's own folders is accepted when those folders are on a network drive; the user chose them.
+- Steps for GenRight:
+  1. **Required.** A script in the page can call `approve_draft` itself, so a click in the page proves nothing and this crate cannot tell who called. For every kind, `approve_draft` must first show a native prompt from the app process that names the action, the files and where they go, and mint only after the user agrees there.
+  2. At startup call `rightkit_media_gen_approvals::install_consent_check()`.
+  3. In `approve_draft`, map `fal_upload` to `generate` and `avatar_twin`, `avatar_photo`, `avatar_prompt` to `studio.avatars.create_*`, and `voice_clone` to `studio.voices.clone_elevenlabs`. All of them take `params`, as `character_training` does.
+  4. The app's own `characters.rs` calls `fal_storage::upload_file`, which is private now. Take `characters` from `rightkit-prompt-recipes` 0.3.0, whose `register_approval_kinds()` registers `character_upload`, and map that kind to `studio.characters.lock`. To keep the app's copy, build a `fal_storage::Upload` as that crate does and register the kind yourself.
+  5. `studio.kdp.run` uses the removed `confirmed` and `CONFIRM_FIELD`. Copy `host::approval::TOKEN_FIELDS` from its input into the engine request instead. Its approval has its own path: the challenge takes kind `fal_upload` with `details.request` of the refusal as `params`, then the app runs `studio.kdp.run`, not `generate`, with the page's own input and the token.
+  6. The app's own pages send neither old field. `FalUploadConfirm` and `approveRefused` in `@rightkit/media-gen-ui` 0.3.0 show the flow.
 - Security: a path named by a caller is refused from its text when it is a network or device path (two leading slashes in any mix), before the disk is asked. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. Covers `asset.import`, `asset.delete`, the avatar and lip-sync inputs, the voice clone, import, batch and export paths, the local Blender and local image inputs, and every upload to fal storage. A drive path in its long form (`\\?\C:\..`), as this crate itself returns on Windows, stays accepted.
 - New `caller_path`: the check, for crates that take paths for this one.
 

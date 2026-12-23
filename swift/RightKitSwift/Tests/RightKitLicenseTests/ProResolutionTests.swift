@@ -67,7 +67,7 @@ private func resolver(_ record: StoredLicense?, purchase: FakePurchase, sync: Bo
 }
 
 @Test func flagStateKeepsTheBooleanUnderItsOwnKey() {
-    let suite = "test.flag.\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "test.flag.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(true, forKey: "app.flag")

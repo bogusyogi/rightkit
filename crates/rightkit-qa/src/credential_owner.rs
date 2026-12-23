@@ -144,12 +144,14 @@
 //!     not known until the order names a generation.
 //!
 //!   A proof is: every access entry that can read the secret trusts exactly one application, which
-//!   this executable satisfies, with no "any application" entry; an entry that can change the
+//!   this executable satisfies; an "any application" entry counts only where it reads nothing (Apple's
+//!   entries for encrypting and for the integrity record); an entry that can change the
 //!   access trusts no other application; the partition list, if there is one, names only the
 //!   declared team. Anything unreadable or unrecognised is not proven, and a refused or failed
 //!   proof is `isolation_not_established` for the gate and a failed slot operation after it. A
-//!   same-user process that pre-creates a slot with its own access can therefore only make the
-//!   owner refuse; it cannot make the owner read from it or write into it.
+//!   same-user process of another team that pre-creates a slot with its own access can therefore
+//!   only make the owner refuse, where the keychain keeps partition lists. A program of the same team can still replace a stored value: the
+//!   proof limits who reads a slot, not who wrote it.
 //! * Windows: refused, always, with `snapshot_store_unisolated`. Credential Manager entries are
 //!   readable by any process of the same user; a value sealed with a key kept in that store is
 //!   opened by whoever reads the key; DPAPI opens for the same user; Windows Hello binds use to

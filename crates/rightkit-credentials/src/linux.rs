@@ -398,3 +398,47 @@ pub(crate) fn read_sealed_key(name: &str) -> Result<Secret> {
     }
     Ok(Secret::from_bytes(bytes.to_vec()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_map_without_provider_text() {
+        assert_eq!(map("x", SsError::Locked), Error::InteractionRequired);
+        assert_eq!(map("x", SsError::Prompt), Error::Denied);
+        assert!(matches!(
+            map("x", SsError::Unavailable),
+            Error::Unavailable(_)
+        ));
+        assert!(matches!(map("x", SsError::NoResult), Error::Unavailable(_)));
+        assert_eq!(
+            map("x", SsError::Crypto("secret detail")),
+            Error::Backend { op: "x", code: -3 }
+        );
+    }
+
+    #[test]
+    fn identity_is_exact_and_validates_the_target() {
+        let b = SecretServiceBackend;
+        let ns = Namespace::new("dev.rightkit.test").unwrap();
+        assert_eq!(
+            b.credential_identity(&ns, "Acct").unwrap(),
+            "linux:dev.rightkit.test\u{1f}Acct"
+        );
+        assert_ne!(
+            b.credential_identity(&ns, "acct").unwrap(),
+            b.credential_identity(&ns, "Acct").unwrap()
+        );
+        assert!(b.credential_identity(&ns, "").is_err());
+    }
+
+    #[test]
+    fn attributes_are_the_keyring_core_pair() {
+        let ns = Namespace::new("svc").unwrap();
+        let a = attributes(&ns, "user");
+        assert_eq!(a.len(), 2);
+        assert_eq!(a["service"], "svc");
+        assert_eq!(a["username"], "user");
+    }
+}

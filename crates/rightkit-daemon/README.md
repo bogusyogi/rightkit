@@ -24,7 +24,7 @@ Published version: see `INDEX.md` at the repository root. Release notes: see `CH
 
 ## Example
 
-The compiled examples live in `examples/` (`svc_host.rs`, `svc_call.rs`, `svc_claim.rs`, `svc_mute.rs`, `svc_race.rs`, `svc_fakehost.rs`, `svc_verify_client.rs`). Run them through `rustright cargo run -p rightkit-daemon --example <name>`.
+`examples/svc_call.rs` makes one call to a service. Run it through `rustright cargo run -p rightkit-daemon --example svc_call`.
 
 ## Convention
 
@@ -42,7 +42,7 @@ The one discovery and authentication convention for local Right Suite services: 
 
 Why a crate of its own and not a module of `rightkit-sidecar`: the sidecar crate is a published, dependency-light, `unsafe`-free framing library. The service needs OS FFI (`getpeereid`, named pipes, SDDL), threads and a filesystem convention. Keeping them apart lets stdio-only consumers stay minimal; the service depends on the sidecar for its frames.
 
-Tests are end-to-end: real host processes, real clients over the real socket. The `examples/` directory has `svc_host.rs` (host), `svc_fakehost.rs`, `svc_call.rs` and `svc_claim.rs` (clients), `svc_verify_client.rs`, `svc_mute.rs`, and `svc_race.rs`. `RIGHTKIT_SUITE_ROOT` (aliases `RIGHT_SUITE_DIR`, `ORTHIC_SHARED_DIR`) isolates a run from the user's installed apps.
+Tests are end-to-end: real host processes, real clients over the real socket. `tests/programs/` has the processes they start, each a test target of its own: `svc_host.rs` and `svc_resident.rs` (hosts), `svc_fakehost.rs` (an impostor), `svc_mute.rs` (a host that never answers), `svc_claim.rs`, `svc_race.rs` and `svc_verify_client.rs`. `RIGHTKIT_SUITE_ROOT` (aliases `RIGHT_SUITE_DIR`, `ORTHIC_SHARED_DIR`) isolates a run from the user's installed apps.
 
 ## Verifying the host
 

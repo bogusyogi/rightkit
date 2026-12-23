@@ -953,7 +953,7 @@ fn validate_trigger_id(id: &str) -> Result<(), StatusCode> {
 
 fn validated_workspace_root(raw: &str) -> Result<String, StatusCode> {
     let path = FsPath::new(raw.trim());
-    if raw.trim().is_empty() || !path.is_dir() {
+    if raw.trim().is_empty() || crate::api_stores::is_unknown_network_root(raw) || !path.is_dir() {
         return Err(StatusCode::BAD_REQUEST);
     }
     std::fs::canonicalize(path)

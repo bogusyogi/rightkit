@@ -519,7 +519,8 @@ export function requiredConsumerLockCommands(rows = []) {
  * `cargo <verb> -p <crate> ...` and must match the gate's run() labels exactly. Consumer rows run at the repository root.
  */
 /** True when crates/<name>/Cargo.toml declares `[workspace]`: it keeps its own root and lock (crates/rightkit-mesh-ffi) and is no gate workspace. */
-export const ownsWorkspace = (name, root = REPO_ROOT) => /^\s*\[workspace([.][^\]]*)?\]/m.test(fs.readFileSync(path.join(root, "crates", name, "Cargo.toml"), "utf8"));
+const declaresWorkspace = (manifest) => /^\s*\[workspace([.][^\]]*)?\]/m.test(manifest);
+export const ownsWorkspace = (name, root = REPO_ROOT) => declaresWorkspace(fs.readFileSync(path.join(root, "crates", name, "Cargo.toml"), "utf8"));
 /** The one command a shard runs for its root-workspace crates, in the host-independent form gate.mjs records it under. */
 export const gateBuildCommand = (names) => ["gate", "build", ".", ...names.flatMap((name) => ["--workspace", name])].join(" ");
 
@@ -528,7 +529,14 @@ export const gateBuildCommand = (names) => ["gate", "build", ".", ...names.flatM
  * tests) ended every closure job of #2637 at the 20-minute limit after two to five crates. */
 export const dependentChecks = (name, entry = {}, platform = process.platform) => [[], ...(hostFeatureSets(entry, platform, "checkFeatureSets", name) ?? defaultCheckFeatureSets(entry, name)).filter((features) => features.length)]
   .map((features) => checkArgs(name, { features, locked: true }));
-export function requiredShardCommands(tokens, { config = {}, packages = [], swiftTests = [], nativePublication } = {}) {
+export function requiredShardCommands(tokens, { config = {}, packages = [], swiftTests = [], nativePublication, crateManifests } = {}) {
+  // A caller verifying a candidate passes its manifests (Map of crates/<name> to text). This checkout's manifest still decides for
+  // every crate it has, so a candidate cannot shorten its own checks; only a crate this checkout lacks is read from the candidate.
+  const unknown = (name) => Boolean(crateManifests) && !fs.existsSync(path.join(REPO_ROOT, "crates", name, "Cargo.toml"));
+  const owns = (name) => {
+    if (crateManifests && typeof crateManifests.get(`crates/${name}`) !== "string") throw new Error(`no candidate manifest for crates/${name}`);
+    return unknown(name) ? declaresWorkspace(crateManifests.get(`crates/${name}`)) : ownsWorkspace(name);
+  };
   const commands = [];
   // Every crate of the root Cargo workspace is its own gate workspace: a shard proves them with one `gate build` naming each
   // (gate.mjs gateBuildPerWorkspace), whose own steps are the crate's lint, build and tests. A crate that owns its workspace
@@ -550,8 +558,15 @@ export function requiredShardCommands(tokens, { config = {}, packages = [], swif
     const unit = kind === "rust-check" ? `rust:${name}` : `${kind}:${name}`;
     const entry = config.rust?.[name] ?? {};
     if (kind === "rust-check") for (const args of dependentChecks(name, entry, platform)) add(unit, "cargo", args);
-    else if (kind === "rust" && !ownsWorkspace(name)) gateNames.add(name);
-    else if (kind === "rust") add(`rust:${name}`, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"]);
+    else if (kind === "rust" && !owns(name)) gateNames.add(name);
+    else if (kind === "rust") {
+      // The candidate alone says an unknown crate owns its workspace, so it also owes the build and lint `gate build` would have run.
+      if (unknown(name)) {
+        add(unit, "cargo", ["build", "--locked", "--release"]);
+        add(unit, "cargo", ["clippy", "--locked", "--release", "--all-targets", "--", "-D", "warnings"]);
+      }
+      add(unit, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"]);
+    }
     else if (kind === "npm") {
       if (npm.find((pkg) => pkg.dir === name).scripts?.test) add(unit, "pnpm", ["--dir", name, "run", "test"]);
     } else if (kind === "root") {

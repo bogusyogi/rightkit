@@ -413,6 +413,10 @@
       "types": "./dist/lib/bootProbation.d.ts",
       "import": "./dist/lib/bootProbation.js"
     },
+    "./lib/lspSettings": {
+      "types": "./dist/lib/lspSettings.d.ts",
+      "import": "./dist/lib/lspSettings.js"
+    },
     "./lib/logs": {
       "types": "./dist/lib/logs.d.ts",
       "import": "./dist/lib/logs.js"
@@ -725,7 +729,7 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "pnpm --filter \"@rightkit/qa...\" run build && node ../../scripts/check-agent-ui.mjs agent-ui-core"
+    "test": "pnpm --filter \"@rightkit/qa...\" run build && node ../../scripts/check-agent-ui.mjs agent-ui-core && node --test test/ scripts/platform.test.mjs"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

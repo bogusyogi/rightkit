@@ -4,7 +4,7 @@
 //! not just the pure origin-comparison unit tests in `transport/sse.rs`.
 #![cfg(feature = "agent_mcp")]
 
-use rightkit_mcp::agent_mcp::{HttpTransport, McpTransport, SseTransport};
+use rightkit_mcp::agent_mcp::{McpTransport, SseTransport};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
