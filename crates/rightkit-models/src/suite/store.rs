@@ -1535,28 +1535,7 @@ fn create_legacy_alias(source: &Path, destination: &Path) -> Result<(), String> 
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        // Directory junction (no privilege needed, unlike a symlink). cmd parses a `/` inside a
-        // path as a switch ("Invalid switch"), so hand mklink backslash-only paths; never open a
-        // console window (CREATE_NO_WINDOW).
-        let backslashed = |path: &Path| path.as_os_str().to_string_lossy().replace('/', "\\");
-        let output = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(backslashed(source))
-            .arg(backslashed(destination))
-            .creation_flags(0x0800_0000)
-            .output()
-            .map_err(|error| format!("junction {}: {error}", source.display()))?;
-        if output.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "junction {} -> {}: {}",
-                source.display(),
-                destination.display(),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))
-        }
+        crate::alias::junction(source, destination)
     }
 }
 
@@ -2118,5 +2097,22 @@ mod retired_target_tests {
                 assert_eq!(fs::read(dir.join("payload")).unwrap(), b"keep");
             }
         }
+    }
+
+    #[test]
+    fn the_legacy_alias_reaches_a_model_below_a_folder_with_an_ampersand() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("R&D");
+        let (source, destination) = (root.join("old"), root.join("models"));
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(destination.join("weights.bin"), b"weights").unwrap();
+        create_legacy_alias(&source, &destination).unwrap();
+        assert!(is_symlink(&source));
+        assert_eq!(fs::read(source.join("weights.bin")).unwrap(), b"weights");
+        remove_legacy_alias(&source).unwrap();
+        assert_eq!(
+            fs::read(destination.join("weights.bin")).unwrap(),
+            b"weights"
+        );
     }
 }
