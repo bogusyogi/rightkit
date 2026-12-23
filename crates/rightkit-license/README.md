@@ -57,7 +57,7 @@ The same `client` feature carries the rest of the licence-adjacent native work, 
 
 ### Engine processes: the owner hands over a snapshot
 
-An engine (sidecar, daemon, CLI) never reads the owner's credential store: only the owner binary does (`rightkit-credentials` README, "Helpers, sidecars and CLIs"). The owner reads the stored record through its fenced native source and hands the engine a `rightkit_credentials::handoff` snapshot of three values (four with the credential-store clock, below), `licence.token`, `licence.device` and `licence.clock` (`engine-snapshot` feature, implied by `client`):
+An engine (sidecar, daemon, CLI) never reads the owner's credential store: only the owner binary does (`rightkit-credentials` README, "Helpers, sidecars and CLIs"). The owner reads the stored record through its fenced native source and hands the engine a `rightkit_credentials::handoff` snapshot of three values (four with the credential-store clock, below), `licence.token`, `licence.device` and `licence.clock` (`engine-snapshot` feature, implied by `client`), plus `licence.lease-end` for a licence with a device lease:
 
 ```rust
 // Owner: when the engine starts, again after every change (`client.invalidation()`), and to answer the engine's request.
@@ -115,7 +115,7 @@ For a credential-backed anti-rollback ledger, configure `LicenseClientConfig::wi
 
 ## Cargo features
 
-`client` (native licence client, adds `rightkit-http`, `rightkit-credentials`, `zeroize`), `update-auth` (implies `client`, adds `url`; updater request authorization), `subject-entitlement` (Google-subject entitlement client, adds `rightkit-http`) and `engine-gate` (engine startup gate: Allowed / Grace / Denied verdict, exit codes, messages; implies `subject-entitlement`; see CHANGELOG 0.2.2). All are off by default. Dependencies: `ed25519-dalek` 3, `base64` 0.23, `serde`, `serde_json` (0.2.0 moved from dalek 2 and base64 0.22; verification semantics are pinned by `test-vectors/dalek-parity-v1.json`, see `CHANGELOG.md`).
+`client` (native licence client, adds `rightkit-http`, `rightkit-credentials`, `rightkit-fs`, `zeroize`), `update-auth` (implies `client`, adds `url`; updater request authorization), `subject-entitlement` (Google-subject entitlement client, adds `rightkit-http`) and `engine-gate` (engine startup gate: Allowed / Grace / Denied verdict, exit codes, messages; implies `subject-entitlement`; see CHANGELOG 0.2.2). All are off by default. Dependencies: `ed25519-dalek` 3, `base64` 0.23, `serde`, `serde_json` (0.2.0 moved from dalek 2 and base64 0.22; verification semantics are pinned by `test-vectors/dalek-parity-v1.json`, see `CHANGELOG.md`).
 
 ## Usage
 

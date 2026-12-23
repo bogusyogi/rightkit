@@ -981,7 +981,8 @@ fn an_engine_that_asks_for_the_lease_end_gets_it_and_an_older_one_does_not() {
     assert_eq!(older.len(), 3);
     assert!(older.get(SNAPSHOT_LEASE_END).is_none());
 
-    // A record without a lease: the name is answered as absent, not refused.
+    // A record without a lease (its token is bound to the plain device id): the licence is sent,
+    // and the name is answered as absent.
     for name in [
         "lease_id",
         "lease_generation",
@@ -990,9 +991,16 @@ fn an_engine_that_asks_for_the_lease_end_gets_it_and_an_older_one_does_not() {
     ] {
         record.as_object_mut().unwrap().remove(name);
     }
+    claims.device = DEVICE;
+    record["signed_token"] = json!(claims.token());
     f.backend.put_text(ACCOUNT, &record.to_string());
+    let snapshot = ask(&with_lease);
     assert!(matches!(
-        ask(&with_lease).get(SNAPSHOT_LEASE_END),
+        snapshot.get("licence.token"),
+        Some(Entry::Present(_))
+    ));
+    assert!(matches!(
+        snapshot.get(SNAPSHOT_LEASE_END),
         Some(Entry::Absent)
     ));
 }
