@@ -38,7 +38,10 @@ pub use fts5::{
     FTS5_TABLE,
 };
 
-pub use memdb::{store_replacement_status, MemDb, StoreReplaceError};
+pub use memdb::{
+    install_store_host_name, purge_store, store_newer_error, store_replacement_status, MemDb,
+    PurgeReport, StoreNewerError, StoreReplaceError, PURGE_CONFIRMATION, STORE_NEWER,
+};
 pub use neutral::{
     export_neutral, export_neutral_from_path, import_neutral, NeutralError, NeutralLineOutcome,
     NeutralMemory, NeutralOutcome, NeutralRejection, NeutralSource, NEUTRAL_FORMAT,
