@@ -1,11 +1,14 @@
 # Changelog
 
 ## 0.4.0
+- A CLI sub-agent given an existing branch works on it as it stands; before, the branch was reset to the parent's HEAD and lost its unpushed commits. `cleanup` removes only a checkout made for a sub-agent, after the last sub-agent in it has finished, and only when no work in it would be lost; `worktreeNote` in the answer, or the error of a sub-agent that failed, says when it was kept. Git runs off the async threads, and one that hangs holds up only the CLI sub-agents with a worktree in the same repository.
+- The worktree of a native sub-agent goes through the same check before it is removed. It now also sees new files that `status.showUntrackedFiles=no` hides, unfinished rebases and merges, commits the sub-agent made and left, and another worktree inside.
 - A workspace search no longer panics when a snippet edge falls inside a non-ASCII character.
 - A rewind picks the prompt by message id (`messageId` and `historyRevision` from `GET /sessions/{id}/rewind/points`, both sent back with the point); without an id, text and time must match exactly one prompt, otherwise it is refused. The conversation is cut only while the history is the one the prompt was selected in and no other prompt is waiting; otherwise nothing changes. A redo has the same rule. Both finish even when the client goes away. Files are restored from the selected message's time; a files-only rewind of a prompt no longer in the history uses the time sent, as before. `WEB_CLIENT_CORE_JS` no longer picks another prompt with the same text.
 - The file watcher no longer reports files below a folder or file it could not read as removed, and then created.
 - A workspace search that could not read a folder or file says `truncated`.
 - A failing OS random source during a request (provider check, agent runtime, capability lease, driver start, CLI delegation) fails that request instead of ending the daemon.
+- Security: an answer still open when its guest link or web credential ends, by revocation or at the deadline, ends with it. Before, a guest with an open event stream went on reading the live session after the owner revoked the link. A guest link also ends at its `expiresAt` when the computer slept in between; before, the time a Mac or Linux computer was asleep did not count. An answer cut this way fails instead of looking complete, except an event stream, which just ends. The page client stops following on a 401 and calls the optional `sink.ended(error)`.
 - A command that ends on a closed pipe writes its journal line and closes its browsers first.
 
 - Additive, moved from a host, not compiled: `record_storage_op`. (bogusyogi/coderight#567)

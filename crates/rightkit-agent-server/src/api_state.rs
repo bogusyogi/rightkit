@@ -1,4 +1,7 @@
 use super::*;
+use rightkit_agent_orchestration::coding::supervision::{
+    exit_worktree, unsaved_work, GitOutput, GitWorktreeExecutor, WorktreeExit,
+};
 
 include!("api_state_types.rs");
 include!("api_state_subagents.rs");
