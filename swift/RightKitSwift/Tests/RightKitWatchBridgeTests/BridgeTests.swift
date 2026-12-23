@@ -74,7 +74,9 @@ private final class FakeTransport: WatchMessageTransport {
     }
     #expect(WatchReceipts.confirmed(requested: ["a", "b", "c"], received: ["c", "a"]) == ["a", "c"])
     #expect(WatchReceipts.queryChunks((0..<250).map(String.init)).map(\.count) == [100, 100, 50])
-    let defaults = UserDefaults(suiteName: "rk-bridge-\(UUID().uuidString)")!
+    let suite = "rk-bridge-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
     let log = BoundedStringLog(defaults: defaults, key: "k", limit: 2)
     #expect(log.insertIfNew("x") && !log.insertIfNew("x"))
     log.remember("y"); log.remember("z")
@@ -84,6 +86,7 @@ private final class FakeTransport: WatchMessageTransport {
 @Test func concurrentInsertIfNewAdmitsEachValueExactlyOnceAndStillPrunes() {
     let suite = "rk-bridge-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
     let accepted = NSLock()
     nonisolated(unsafe) var wins: [String] = []
     let group = DispatchGroup()

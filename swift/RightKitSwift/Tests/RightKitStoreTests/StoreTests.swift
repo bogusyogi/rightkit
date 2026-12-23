@@ -19,7 +19,7 @@ private struct Snapshot: RevisionedState {
 private func config(timeout: UInt32 = 250_000) -> (AppGroupConfiguration, URL) {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rk-store-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let suite = UserDefaults(suiteName: "rk-store-\(UUID().uuidString)")!
+    let suite = ScratchDefaults.make("rk-store")
     return (AppGroupConfiguration(groupID: "group.test", lockDirectory: dir, defaultsOverride: suite, lockTimeoutMicroseconds: timeout), dir)
 }
 
@@ -100,7 +100,7 @@ private func config(timeout: UInt32 = 250_000) -> (AppGroupConfiguration, URL) {
 }
 
 @Test func noSharedContainerFailsClosedUnlessTestFallbackIsExplicit() throws {
-    let suite = UserDefaults(suiteName: "rk-store-\(UUID().uuidString)")!
+    let suite = ScratchDefaults.make("rk-store")
     // No lockDirectory and a group the process is not entitled to: production must not lock a private temp file.
     let closed = AppGroupConfiguration(
         groupID: "group.rightkit.not-entitled-\(UUID().uuidString)", defaultsOverride: suite)

@@ -1295,7 +1295,9 @@ private func refreshed(
 
 
 // Keychain: a concurrent remove() is never undone by load()'s accessibility migration.
-@Test func keychainLoadNeverResurrectsAConcurrentlyRemovedLicense() async throws {
+// Writes to the user's keychain, so it runs only with RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS=1.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS"] == "1"))
+func keychainLoadNeverResurrectsAConcurrentlyRemovedLicense() async throws {
     let store = KeychainLicenseStore(service: "test.race.\(UUID().uuidString)", account: "activation")
     do { try await store.save(StoredLicense(status: "active", deviceId: "d")) } catch {
         return // no usable Keychain in this test host
@@ -1318,8 +1320,12 @@ private func refreshed(
 private let raceIterations = 100
 private let scrapeRightLeaseRemovePath = "/v1/pro/scraperight/devices/lease/remove"
 
-/// A Keychain store with a unique service when this host has a usable Keychain, else memory.
+/// Memory, or with RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS=1 and a usable Keychain a store there with a
+/// unique service.
 private func journeyStore() async -> any LicenseStore {
+    guard ProcessInfo.processInfo.environment["RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS"] == "1" else {
+        return InMemoryLicenseStore()
+    }
     let keychain = KeychainLicenseStore(service: "test.journey.\(UUID().uuidString)", account: "activation")
     do {
         try await keychain.save(StoredLicense(status: "probe", deviceId: "probe"))
@@ -1640,6 +1646,7 @@ private func raceThreads(_ count: Int, _ body: @escaping @Sendable (Int) -> Void
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let lockFile = directory.appendingPathComponent("removals.lock")
     let suite = "rk-lic-\(UUID().uuidString)"
+    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
     // Separate handles stand in for separate processes: flock contends across open file descriptions.
     raceThreads(8) { _ in
         let state = UserDefaultsLicenseDeviceState(defaults: UserDefaults(suiteName: suite)!, lockFileURL: lockFile)

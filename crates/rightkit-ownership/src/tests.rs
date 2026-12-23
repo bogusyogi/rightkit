@@ -921,6 +921,8 @@ fn inventory_repo(label: &str) -> PathBuf {
     fs::create_dir_all(&dir).unwrap();
     let status = std::process::Command::new("git")
         .args(["init", "-q"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(&dir)
         .status()
         .unwrap();

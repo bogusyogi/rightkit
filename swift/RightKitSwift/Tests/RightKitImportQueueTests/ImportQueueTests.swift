@@ -9,7 +9,7 @@ private func config(legacyKey: String? = nil, maxFileBytes: Int = 1_000) -> Shar
     try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     return ShareIntakeConfiguration(
         groupID: "group.test", rootOverride: root,
-        defaultsOverride: UserDefaults(suiteName: "rk-import-\(UUID().uuidString)")!,
+        defaultsOverride: ScratchDefaults.make("rk-import"),
         legacyQueueKey: legacyKey, maxFileBytes: maxFileBytes
     )
 }
