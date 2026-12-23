@@ -122,46 +122,6 @@ pub fn owner_status() -> (&'static str, Option<String>) {
     ("retrying", last_error)
 }
 
-const REGISTER_BUSY_WAIT: Duration = Duration::from_secs(5);
-const REGISTER_BUSY_POLL: Duration = Duration::from_millis(100);
-const REGISTER_WORK_BUDGET: Duration = Duration::from_secs(600);
-
-pub fn open_cli_reader() -> Result<LedgerDb, String> {
-    LedgerDb::open_default_reader()
-}
-
-fn is_busy(error: &str) -> bool {
-    error.to_ascii_lowercase().contains("database is locked")
-}
-
-pub fn register_source(root: &Path) -> Result<doc_spine::DocSyncReport, String> {
-    let canonical_id = membrane_federation::root::canonical_repository_id(root);
-    let caller = Caller::enrolled(root, &canonical_id)?;
-    let budget = WorkBudget::new(
-        std::time::Instant::now() + REGISTER_WORK_BUDGET,
-        tokio_util::sync::CancellationToken::new(),
-    );
-    let mut busy_deadline: Option<std::time::Instant> = None;
-    loop {
-        let attempt = open_explicit_owner().and_then(|owner| owner.maintain(&caller, &budget));
-        match attempt {
-            Ok(report) => return Ok(report),
-            Err(error) if is_busy(&error) => {
-                let deadline = *busy_deadline
-                    .get_or_insert_with(|| std::time::Instant::now() + REGISTER_BUSY_WAIT);
-                if std::time::Instant::now() >= deadline {
-                    return Err(format!(
-                        "ledger_busy:waited {}s ({error})",
-                        REGISTER_BUSY_WAIT.as_secs()
-                    ));
-                }
-                pulse_wait::named("ledger register busy").settle(REGISTER_BUSY_POLL)
-            }
-            Err(error) => return Err(error),
-        }
-    }
-}
-
 /// Request-scoped owner; opens canonical storage without installing residency.
 pub fn open_explicit_owner() -> Result<Arc<LedgerService>, String> {
     LedgerDb::open_default()
