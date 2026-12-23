@@ -11363,7 +11363,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-context-protocol",
  "rightkit-daemon",

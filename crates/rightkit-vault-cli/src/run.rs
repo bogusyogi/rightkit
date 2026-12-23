@@ -110,8 +110,7 @@ pub fn run_profile<'e, E>(
         }
     };
     let engine = connect().map_err(RunError::Connect)?;
-    let code =
-        run(&*engine, profile, program, args, cancel, wait).map_err(RunError::Owner)?;
+    let code = run(&*engine, profile, program, args, cancel, wait).map_err(RunError::Owner)?;
     Ok(u8::try_from(code).unwrap_or(1))
 }
 

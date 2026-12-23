@@ -341,7 +341,7 @@
       "closure": {
         "install": {
           "@types/mdast": "4.0.4",
-          "dompurify": "3.4.17",
+          "dompurify": "3.4.18",
           "github-slugger": "2.0.0",
           "parse5": "8.0.1",
           "react": "19.3.1",
@@ -358,7 +358,7 @@
       "files": {
         "ci/consumers/npm/doc-render/README.md": "99f230c0c24ce02d209a1c9df9de0c7390dab78ac5494ddf0e34766de25d68d9",
         "ci/consumers/npm/doc-render/consumer.mjs": "03ec48728c00e08bb8d0637bccf50703971955ab4616b71b9e092eba6bca9fcd",
-        "ci/consumers/npm/doc-render/package.json": "15774b72469d54a74ec169f443ce16dd3f0b736221ed774850b98d62de28a178",
+        "ci/consumers/npm/doc-render/package.json": "f72328c45705ed93b985354fc23e9c9effb6c346334f4844f88d497dd44214a3",
         "ci/consumers/npm/doc-render/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -560,7 +560,7 @@
         "declaredOnly": []
       },
       "files": {
-        "ci/consumers/npm/hooks/README.md": "0420c4ac438b9248386ccfa3a41af5a01b1514d462daa3e755c8db0c0fe79859",
+        "ci/consumers/npm/hooks/README.md": "2f05d97f6a4bdcbce0050c68c8bbaca8cf24c9a5f2fb5165874d7b8810548bbe",
         "ci/consumers/npm/hooks/consumer.mjs": "a5356599cf8ec61b740cd60a6dafe5a712a1db8b590a0ecaa2038d21e4716a33",
         "ci/consumers/npm/hooks/package.json": "52c921ca8016887869b96e60119996de5642eeb0a24619097a31387787522441",
         "ci/consumers/npm/hooks/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -3743,7 +3743,7 @@
       "pkId": "PK84",
       "id": "ci/consumers/rightkit-context-client/src/main.rs",
       "files": {
-        "Cargo.toml": "82125ae0be09e0dd60ca105a1941d92b0c1389bb2efe85bdf260040d752399d5",
+        "Cargo.toml": "61d58a3f80fcf684fef6c8d2f4fdd3db907147d6bf992cb309c853e535b4d36f",
         "README.md": "809d46dba2d38738e5aaaa8ab328f1b3fd4e2e430b975ec92ea0fb88d156388f",
         "src/main.rs": "76bd6dfa1821dad54f166a88d2502d2a1bed59fe81a70cef4da2e21e59f5f62f"
       }

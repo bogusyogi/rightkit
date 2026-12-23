@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5 (unpublished)
+
+- `sync` refuses (`dropped-step`) when regenerating a managed workflow would drop a step that only the file on disk has. Keep such steps in a `kind: "custom"` workflow, or delete them on purpose and sync again.
+- `fetchArtifacts` looks for `unzip` (`tar` on Windows) before it downloads anything and fails with `ARTIFACTS_EXTRACTOR` when it is missing.
+- Swift host jobs cache each package's `.build` folder.
+- Generated jobs pin RustRight gate 0.6.6 (`2b27ad5e`). The gate fetches every `Cargo.lock` itself, only in jobs that installed the Rust toolchain; the inline lock seed and `floor.json` steps are gone. A gate restored from a cache is reused only when it is the pinned commit's.
+
 ## 0.5.4
 
 - Query the selected gate for its shared Cargo directory and private output paths when restoring and saving hosted caches. Keep live ownership locks and the machine floor outside restored state.

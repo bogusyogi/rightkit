@@ -55,7 +55,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@rightkit/qa-chrome": "0.1.12"
+    "@rightkit/qa-chrome": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
