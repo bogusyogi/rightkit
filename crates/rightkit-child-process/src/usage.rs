@@ -1034,3 +1034,73 @@ mod imp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(any(target_os = "linux", target_os = "android"))
+    ))]
+    #[test]
+    fn unsupported_unix_targets_report_unsupported_not_a_sample() {
+        let error = process_usage().expect_err("no sampler exists for this target");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        let error = observe_idle(Duration::from_millis(1)).expect_err("idle needs sampling");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        windows
+    ))]
+    #[test]
+    fn tree_usage_counts_the_remembered_root_and_refuses_a_replaced_one() {
+        let pid = std::num::NonZeroU32::new(std::process::id()).unwrap();
+        let root = crate::AdoptedIdentity::capture(pid)
+            .unwrap()
+            .expect("this process has an identity");
+        let usage = tree_usage(&root).unwrap();
+        assert!(usage.processes >= 1, "{usage:?}");
+        assert!(usage.resident_bytes > 0, "{usage:?}");
+        // Same pid, a start token that is not this process's: counted as nobody.
+        let replaced = crate::AdoptedIdentity::from_recorded(
+            pid,
+            crate::StartToken {
+                major: root.start_token().major.wrapping_add(1),
+                minor: root.start_token().minor,
+            },
+            None,
+        );
+        assert_eq!(tree_usage(&replaced).unwrap(), TreeUsage::default());
+    }
+
+    #[test]
+    fn rates_are_none_without_counters_and_zero_for_no_time() {
+        let a = ProcessUsage {
+            wakeups_total: None,
+            ..Default::default()
+        };
+        let b = ProcessUsage {
+            wakeups_total: Some(10),
+            ..Default::default()
+        };
+        assert_eq!(
+            b.rates_since(&a, Duration::from_secs(1)).wakeups_per_second,
+            None
+        );
+        let c = ProcessUsage {
+            wakeups_total: Some(30),
+            ..Default::default()
+        };
+        assert_eq!(
+            c.rates_since(&b, Duration::from_secs(2)).wakeups_per_second,
+            Some(10.0)
+        );
+        assert_eq!(c.rates_since(&b, Duration::ZERO).cpu_percent, 0.0);
+    }
+}

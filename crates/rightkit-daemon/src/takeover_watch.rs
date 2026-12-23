@@ -113,3 +113,58 @@ pub(crate) fn poke(path: &Path) {
         bell.poke_now();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stop_ends_a_long_wait_at_once() {
+        let bell = Arc::new(Bell::new());
+        let b = bell.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = std::thread::spawn(move || {
+            let reason = b.wait(Duration::from_secs(600));
+            let _ = tx.send(reason);
+        });
+        bell.stop();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(10)),
+            Ok(Wake::Stop),
+            "stop must end a 10-minute wait"
+        );
+        t.join().unwrap();
+        // Permanent: every later wait reports it without blocking.
+        assert_eq!(bell.wait(Duration::from_secs(600)), Wake::Stop);
+    }
+
+    #[test]
+    fn a_poke_is_reported_once_and_stop_wins_over_it() {
+        let bell = Bell::new();
+        bell.poke_now();
+        assert_eq!(bell.wait(Duration::from_secs(600)), Wake::Poke);
+        assert_eq!(bell.wait(Duration::from_millis(1)), Wake::Timeout);
+        bell.poke_now();
+        bell.stop();
+        assert_eq!(bell.wait(Duration::from_secs(600)), Wake::Stop);
+    }
+
+    #[test]
+    fn a_poke_reaches_only_the_bell_that_watches_that_path() {
+        let mine = Arc::new(Bell::new());
+        let other = Arc::new(Bell::new());
+        let path = PathBuf::from("/rk-takeover-watch-test/mine/takeover.json");
+        register(path.clone(), &mine);
+        register(
+            PathBuf::from("/rk-takeover-watch-test/other/takeover.json"),
+            &other,
+        );
+        poke(&path);
+        assert_eq!(mine.wait(Duration::from_secs(600)), Wake::Poke);
+        assert_eq!(
+            other.wait(Duration::from_millis(1)),
+            Wake::Timeout,
+            "a request for another service must not wake this monitor"
+        );
+    }
+}

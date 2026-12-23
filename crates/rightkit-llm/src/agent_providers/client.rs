@@ -2047,7 +2047,7 @@ mod tests {
         })
     }
 
-    /// The request body the client would send for these messages and tools.
+    /// The chat-completions request body for these messages and tools.
     fn chat_body(
         client: &OpenAiCompatClient,
         wire_messages: Vec<serde_json::Value>,
@@ -2067,11 +2067,25 @@ mod tests {
         tools: Vec<serde_json::Value>,
         metadata: &ProviderRequestMetadata,
     ) -> serde_json::Value {
-        if client.is_codex_responses_route() {
-            client.build_codex_request_body(wire_messages, tools, metadata)
-        } else {
-            serde_json::to_value(client.build_chat_request(wire_messages, tools, metadata)).unwrap()
-        }
+        serde_json::to_value(client.build_chat_request(wire_messages, tools, metadata)).unwrap()
+    }
+
+    /// The Codex Responses request body for these messages and tools.
+    fn codex_body(
+        client: &OpenAiCompatClient,
+        wire_messages: Vec<serde_json::Value>,
+        tools: Vec<serde_json::Value>,
+    ) -> serde_json::Value {
+        client.build_codex_request_body(wire_messages, tools, &ProviderRequestMetadata::default())
+    }
+
+    fn codex_body_with(
+        client: &OpenAiCompatClient,
+        wire_messages: Vec<serde_json::Value>,
+        tools: Vec<serde_json::Value>,
+        metadata: &ProviderRequestMetadata,
+    ) -> serde_json::Value {
+        client.build_codex_request_body(wire_messages, tools, metadata)
     }
 
     #[test]
@@ -2190,7 +2204,7 @@ mod tests {
     fn codex_route_uses_responses_shape_not_chat_completions_shape() {
         let client = OpenAiCompatClient::new("token", "gpt-5.6", "https://chatgpt.com/backend-api");
         assert!(client.is_codex_responses_route());
-        let body = chat_body(
+        let body = codex_body(
             &client,
             vec![
                 serde_json::json!({"role":"system","content":"Be concise."}),
@@ -2285,14 +2299,14 @@ mod tests {
         let client =
             OpenAiCompatClient::new("key", "gpt-6.1-sol", "https://chatgpt.com/backend-api");
         let metadata = ProviderRequestMetadata::default();
-        let turn1 = chat_body_with(
+        let turn1 = codex_body_with(
             &client,
             vec![system_message(), user_message()],
             vec![tool_def()],
             &metadata,
         );
         // Turn 2: a skill hint was appended mid-conversation.
-        let turn2 = chat_body_with(
+        let turn2 = codex_body_with(
             &client,
             vec![
                 system_message(),

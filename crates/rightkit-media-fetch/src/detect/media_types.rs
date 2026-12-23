@@ -81,3 +81,53 @@ pub fn media_types_json() -> String {
         array(DOCUMENT_EXTS),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookups_ignore_case_and_a_leading_dot() {
+        assert!(is_audio_ext("MP3") && is_audio_ext(".ogg") && is_audio_ext("opus"));
+        assert!(is_video_ext("AVI") && is_video_ext(".mkv"));
+        assert!(is_image_ext("TIF") && is_image_ext("jpeg"));
+        assert!(is_document_ext("PDF"));
+        assert!(!is_media_ext("png") && !is_media_ext("pdf") && !is_media_ext(""));
+    }
+
+    #[test]
+    fn formats_the_picker_used_to_miss_are_now_known() {
+        for ext in ["ogg", "opus", "avi", "aac", "wma", "tif"] {
+            assert!(is_media_ext(ext) || is_image_ext(ext), "{ext}");
+        }
+    }
+
+    #[test]
+    fn webm_is_video_but_not_a_never_audio_container() {
+        assert!(is_video_ext("webm"));
+        assert!(!is_video_container_ext("webm"));
+        assert!(is_video_container_ext("mp4") && is_video_container_ext("avi"));
+    }
+
+    #[test]
+    fn last_extension_stops_at_a_path_separator() {
+        assert_eq!(last_extension("/a/b.mp3"), Some("mp3"));
+        assert_eq!(last_extension("/a.b/c"), None);
+        assert_eq!(last_extension("noext"), None);
+    }
+
+    /// `data/media-types.json` is the frontend's copy of the tables; it must not drift.
+    #[test]
+    fn the_generated_frontend_json_matches_the_tables() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/media-types.json");
+        let expected = media_types_json();
+        let on_disk = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let squash = |text: &str| text.split_whitespace().collect::<String>();
+        assert_eq!(
+            squash(&on_disk),
+            squash(&expected),
+            "data/media-types.json is stale"
+        );
+    }
+}
