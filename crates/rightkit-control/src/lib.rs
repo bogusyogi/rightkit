@@ -13,3 +13,7 @@ pub use rightkit_daemon::{PeerPolicy, SigningIdentity};
 pub use service::admit_dev_entry;
 #[cfg(feature = "service")]
 pub use service::{builder, owner_session, CommandError, Control, OwnerSession};
+
+#[cfg(all(target_os = "macos", feature = "live-window-test"))]
+#[doc(hidden)]
+pub use service::live;

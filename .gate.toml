@@ -146,6 +146,10 @@ extra_build = [
 [workspace.rightkit-automation]
 features = "desktop-context"
 
+# The orders against a real, hidden window (tests/live_window), off by default.
+[workspace.rightkit-control]
+features = "live-window-test"
+
 [workspace.rightkit-credentials]
 # db-adapter leaves the SQLCipher provider to the host; the build here picks the one the tests link.
 features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"

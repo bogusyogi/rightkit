@@ -15,6 +15,9 @@ service = ["dep:webkit2gtk", "dep:gtk", "dep:gtk-sys", "dep:gdk-sys", "dep:cairo
 wv2-0_38 = ["service", "dep:webview2_com_038"]
 wv2-0_39 = ["service", "dep:windows_062", "dep:webview2_com_039"]
 
+# Only for tests/live_window, in this repository: the code it includes is not in the published crate.
+live-window-test = ["service"]
+
 [dependencies]
 ring = "0.17"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -47,5 +50,12 @@ cairo-rs = { version = "0.18", features = ["png"], optional = true }
 javascriptcore-rs-sys = { version = "1.1", optional = true }
 webkit2gtk-sys = { version = "2.0.2", features = ["v2_22"], optional = true }
 
+# Real orders against a real, hidden WKWebView: the event loop must own the main thread.
+[[test]]
+name = "live_window"
+harness = false
+required-features = ["live-window-test"]
+
 [dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 tempfile = "3"
