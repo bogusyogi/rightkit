@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- `useAttentionPanel` now returns `actions` and `needsDecisionCount`.
 - `useBotsPane` now owns run, enable, export, delete and import; `BotsPaneLabels` gains their wording.
 - New: `components/useSidebarSessions` and `components/review/useEditedFiles`.
 - New: `components/delivery/useDeliveryPanel` and `components/environments/useEnvironmentsPanel` (pane loading, gates and actions).
