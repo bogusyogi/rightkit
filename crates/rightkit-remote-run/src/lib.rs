@@ -1,6 +1,10 @@
 //! The pure parts of running a command for another computer or for the owner. Approval, grants and
 //! the process itself are the host's.
 
+mod checkout;
+
+pub use checkout::{check_out_exact, Checkout, GitOutput, Refusal};
+
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
