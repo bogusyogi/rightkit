@@ -26,6 +26,7 @@
 //   publish-admission.mjs admit --out <dir>               (publish.yml scans job, inside Actions)
 //   publish-admission.mjs dispatch --unit <@rightkit/x>   (cloud session: rightkit-gate check, then dispatch admission=hosted)
 import crypto from "node:crypto";
+import { refusedPins } from "./publish-pins.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -140,7 +141,7 @@ export function gateVerdict(result, sha, scope = []) {
  * inputs (ADMISSION, REQUEST_ID, EXPECTED_SHA, REGISTRY, UNITS, ALLOW_*); `git(...args)` reads the dispatched commit; `runGate(sha)`
  * runs `rightkit-gate check --repo <root> --commit <sha>` (the door's `--to check`) on this checkout (runGate(sha, scope)) and returns { status, stdout }.
  */
-export async function admit({ env, git, runGate, fetchImpl = fetch, policy }) {
+export async function admit({ env, git, runGate, fetchImpl = fetch, policy, pinProblems = refusedPins }) {
   requireThat(env.GITHUB_ACTIONS === "true" && env.GITHUB_REPOSITORY === REPOSITORY && env.GITHUB_REF === "refs/heads/main", "admission runs only in Actions on main of the repository");
   requireThat(/^[0-9a-f]{40}$/.test(env.GITHUB_SHA ?? "") && env.EXPECTED_SHA === env.GITHUB_SHA, "the dispatched commit is not the run's commit");
   requireThat(/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? "") && /^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT ?? ""), "no run id or attempt");
@@ -159,6 +160,8 @@ export async function admit({ env, git, runGate, fetchImpl = fetch, policy }) {
   // The gate covers the requested units' closure only (unitScopeDirs); a red lock or advisory of an unrelated workspace refuses nothing here.
   const scope = unitScopeDirs(registry, units);
   const gate = gateVerdict(runGate(sha, scope), sha, scope);
+  // A unit whose reviewed closure pins a sibling outside its own range is not published, a sibling still unpublished included.
+  if (registry === "npm") { const pins = pinProblems(units); requireThat(pins.length === 0, pins.map((p) => `${p.problem} (${p.fix})`).join("; ")); }
   const versions = {};
   const granted = { hostExclusion: new Set(), noTest: new Set(), ignored: new Set(), missingAssets: new Set() };
   for (const unit of units) {
