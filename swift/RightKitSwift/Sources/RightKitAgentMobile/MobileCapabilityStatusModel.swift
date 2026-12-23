@@ -45,6 +45,23 @@ public final class MobileCapabilityStatusModel {
         }
     }
 
+    /// Runs the capability's own check. A probe runs in the first of `workspaceRoots`, or in `fallbackRoot` when
+    /// there is none; the self test runs only when a runtime is configured.
+    public func check(
+        _ capability: MobileCapabilityStatus,
+        workspaceRoots: [String],
+        fallbackRoot: String,
+        wasmRuntimeConfigured: Bool,
+        probe call: @MainActor (_ capability: String, _ workspaceRoot: String) async throws -> String,
+        selfTest: () -> String?
+    ) async {
+        switch capability.check {
+        case .selfTest: checkWasm { wasmRuntimeConfigured ? selfTest() : nil }
+        case .probe: await probe { try await call(capability.id, workspaceRoots.first ?? fallbackRoot) }
+        case nil: break
+        }
+    }
+
     public func probe(_ call: @MainActor () async throws -> String) async {
         probeResult = messages.checking
         do {

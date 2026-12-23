@@ -1,5 +1,15 @@
 import Foundation
 
+/// What a file preview loads at most.
+public enum FilePreviewLimits {
+    /// The largest file read, searched or written.
+    public static let fileBytes = 2_000_000
+    /// Revisions kept and listed for one file.
+    public static let revisions = 20
+    public static let treePage = 200
+    public static let searchPage = 50
+}
+
 public func filePreviewResult<Value>(
     _ operation: @escaping @Sendable () async throws -> Value
 ) async -> Result<Value, FilePreviewError> {
@@ -21,7 +31,7 @@ extension FilePreviewFileSystem {
         return await filePreviewResult {
             try await saveFileChunkCache(rootPath: rootPath, payload: payload)
             try await saveRevision(path: payload.path, etag: payload.etag, content: payload.fullText)
-            return try await listRevisions(path: payload.path, limit: 20)
+            return try await listRevisions(path: payload.path, limit: FilePreviewLimits.revisions)
         }
     }
 
@@ -32,7 +42,7 @@ extension FilePreviewFileSystem {
         await revisionCache.recordObserved(path: path, etag: etag)
         return await filePreviewResult {
             try await saveRevision(path: path, etag: etag, content: content)
-            return try await listRevisions(path: path, limit: 20)
+            return try await listRevisions(path: path, limit: FilePreviewLimits.revisions)
         }
     }
 }

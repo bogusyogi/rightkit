@@ -142,7 +142,7 @@ let package = Package(
         .testTarget(name: "RightKitWatchBridgeTests", dependencies: ["RightKitWatchBridge"]),
         .target(name: "RightKitSpeech", dependencies: ["RightKitAudio", "RightKitArtifacts"], resources: [.copy("Resources/whisper_mel_128.bin")]),
         .testTarget(name: "RightKitSpeechTests", dependencies: ["RightKitSpeech", "RightKitAudio", "RightKitArtifacts"]),
-        .target(name: "RightKitIntents"),
+        .target(name: "RightKitIntents", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitIntentsTests", dependencies: ["RightKitIntents"]),
         .target(name: "RightKitAppleCredentials"),
         // Extension lifecycle and bounded bridge for an ASCredentialProviderViewController host (rightkit#968). No test target: end-to-end on a device only.
@@ -279,8 +279,8 @@ let package = Package(
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
-        .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitCloudSync", "RightKitDaemonClient", "RightKitJobQueue", "RightKitStore"]),
-        .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient", "RightKitCloudSync"]),
+        .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitCloudSync", "RightKitDaemonClient", "RightKitJobQueue", "RightKitLiveActivity", "RightKitStore"]),
+        .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient", "RightKitCloudSync", "RightKitLiveActivity", "RightKitStore"]),
         // Transcript export to Markdown and JSON, session package import, terminal escape stripping and message
         // link normalizing. Foundation; the export menu is iOS only.
         // File browser data: listing, search, read, contained write and revision caches under a workspace root.

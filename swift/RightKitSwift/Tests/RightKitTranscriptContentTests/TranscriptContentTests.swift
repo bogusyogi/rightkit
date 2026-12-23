@@ -34,4 +34,8 @@ final class TranscriptContentTests: XCTestCase {
         let normalized = MessageLinkNormalizer(fileScheme: "host").normalize("see src/main.swift")
         XCTAssertTrue(normalized.hasPrefix("see [src/main.swift](host://open?ref="))
     }
+
+    func testDisplayStripsBeforeItCuts() {
+        XCTAssertEqual(TerminalOutputSanitizer.display("\u{1B}[31mred\u{1B}[0m", limit: 2), "re")
+    }
 }
