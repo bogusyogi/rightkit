@@ -108,6 +108,14 @@
       "types": "./dist/components/review/useReviewPane.d.ts",
       "import": "./dist/components/review/useReviewPane.js"
     },
+    "./components/browser/useBrowserPane": {
+      "types": "./dist/components/browser/useBrowserPane.d.ts",
+      "import": "./dist/components/browser/useBrowserPane.js"
+    },
+    "./components/bots/useBotsPane": {
+      "types": "./dist/components/bots/useBotsPane.d.ts",
+      "import": "./dist/components/bots/useBotsPane.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

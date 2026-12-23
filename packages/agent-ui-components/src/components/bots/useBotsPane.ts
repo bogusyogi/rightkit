@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  createBot,
+  getBot,
+  listBots,
+  updateBot,
+  type BotListItem,
+  type BotProfileView,
+} from "@rightkit/agent-ui-core/lib/daemon";
+import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
+
+export type TriggerKind = "cron" | "once" | "interval" | "monitor";
+
+export function blankBot(): BotProfileView {
+  return {
+    schemaVersion: 1,
+    id: "",
+    name: "",
+    version: 1,
+    rolePack: "assistant",
+    model: "catalog/default",
+    instructions: "",
+    browser: { mode: "disabled", allowNetwork: false },
+    budget: {},
+    verifier: { required: false },
+    triggers: [],
+    concurrency: "skip",
+    concurrencyCap: 1,
+    enabled: true,
+  };
+}
+
+function triggerExpression(kind: TriggerKind, expression: string) {
+  void kind;
+  return expression.trim();
+}
+
+export function splitTrigger(expression: string | null | undefined): {
+  kind: TriggerKind;
+  expression: string;
+} {
+  const value = expression?.trim() ?? "";
+  for (const kind of ["once", "interval", "monitor"] as const) {
+    if (value.startsWith(`${kind}:`)) return { kind, expression: value.slice(kind.length + 1) };
+  }
+  return { kind: "cron", expression: value };
+}
+
+export interface BotsPaneLabels {
+  loadFailed: string;
+  loadOneFailed: string;
+  actionFailed: (label: string) => string;
+  requiredFields: string;
+  save: string;
+  create: string;
+  saved: string;
+  created: string;
+}
+
+/** Bots pane behaviour: list, selected profile, drafts, triggers and guarded actions. */
+export function useBotsPane({
+  config,
+  workspaceRoot,
+  labels,
+}: {
+  config: DaemonConfig;
+  workspaceRoot: string;
+  /** Keep this object stable (module level): the loaders depend on it. */
+  labels: BotsPaneLabels;
+}) {
+  const [bots, setBots] = useState<BotListItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [profile, setProfile] = useState<BotProfileView | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [importText, setImportText] = useState("");
+  const [draft, setDraft] = useState<BotProfileView | null>(null);
+  const [editingExisting, setEditingExisting] = useState(false);
+  const [triggerKind, setTriggerKind] = useState<TriggerKind>("cron");
+  const [triggerValue, setTriggerValue] = useState("");
+
+  const refresh = useCallback(async () => {
+    setError(null);
+    try {
+      const rows = await listBots(config);
+      setBots(rows);
+      setSelectedId((current) =>
+        current && rows.some((row) => row.id === current) ? current : (rows[0]?.id ?? null),
+      );
+    } catch (value) {
+      setError(value instanceof Error ? value.message : labels.loadFailed);
+    }
+  }, [config, labels.loadFailed]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setProfile(null);
+      return;
+    }
+    let cancelled = false;
+    void getBot(config, selectedId)
+      .then((next) => {
+        if (!cancelled) setProfile(next);
+      })
+      .catch((value) => {
+        if (!cancelled)
+          setError(value instanceof Error ? value.message : labels.loadOneFailed);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [config, selectedId, labels.loadOneFailed]);
+
+  const perform = async (label: string, action: () => Promise<void>) => {
+    setBusy(label);
+    setError(null);
+    setNotice(null);
+    try {
+      await action();
+    } catch (value) {
+      setError(value instanceof Error ? value.message : labels.actionFailed(label));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveDraft = () =>
+    void perform(editingExisting ? labels.save : labels.create, async () => {
+      if (!draft) return;
+      if (!draft.id.trim() || !draft.name.trim() || !draft.rolePack.trim() || !draft.model.trim()) {
+        throw new Error(labels.requiredFields);
+      }
+      const next = { ...draft, id: draft.id.trim(), name: draft.name.trim() };
+      const saved = editingExisting
+        ? await updateBot(config, next, workspaceRoot)
+        : await createBot(config, next, workspaceRoot);
+      setDraft(null);
+      await refresh();
+      setSelectedId(saved.id);
+      setProfile(saved);
+      setNotice(
+        editingExisting ? labels.saved : labels.created,
+      );
+    });
+
+  const addTrigger = () => {
+    if (!draft || !triggerValue.trim()) return;
+    const trigger = {
+      id: `${triggerKind}-${crypto.randomUUID()}`,
+      schedule: triggerKind,
+      expression: triggerExpression(triggerKind, triggerValue),
+      paused: false,
+    };
+    setDraft({ ...draft, triggers: [...(draft.triggers ?? []), trigger] });
+    setTriggerValue("");
+  };
+
+  return {
+    bots,
+    selectedId,
+    setSelectedId,
+    profile,
+    busy,
+    error,
+    notice,
+    importText,
+    setImportText,
+    draft,
+    setDraft,
+    editingExisting,
+    setEditingExisting,
+    triggerKind,
+    setTriggerKind,
+    triggerValue,
+    setTriggerValue,
+    refresh,
+    perform,
+    saveDraft,
+    addTrigger,
+    setProfile,
+    setNotice,
+  };
+}

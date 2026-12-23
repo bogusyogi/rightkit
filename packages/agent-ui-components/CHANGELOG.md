@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- New: `useBrowserPane` and `useBotsPane` (pane behaviour; failure and confirmation wording passed in).
 - New: `useReviewPane` (review pane behaviour; author and revision-request wording passed in) and `filesPanelModel` (live tree, filtering and row windowing hooks), which `FilesPanel` now uses.
 - New entry points: `components/app/composerBarHelpers`, `components/app/composerIsland/format`, `hooks/app/useAppAdminActions`, `hooks/app/useAppEffects`, `hooks/useComposerCompletions`.
 - `useAppEffects` loads tasks when the engine becomes healthy, owns Escape through `useEscapeOwner` at the lowest priority, takes an optional `permissions` store, and no longer requires `loadPluginMarketplace` or `clearQueuedMessages`.
