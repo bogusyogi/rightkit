@@ -115,6 +115,8 @@ export default function SettingsPaneContent(props: SettingsPaneProps) {
           onDraft={props.onLspDraft}
           onRefresh={props.onRefreshLsp}
           onSave={props.onSaveLsp}
+          onAllow={props.onAllowLspServer}
+          onAllowDiscovered={props.onAllowDiscoveredLsp}
         />
       );
     case "plugins":

@@ -260,10 +260,10 @@ pub(crate) use api_state::{
     append_partial_reply_at_shutdown, governed_workspace_worktree_pool, open_subagent_worktree_pool,
 };
 pub(crate) use api_state::{
-    build_subagent_fork, cleanup_finished_subagent_worktree, cleanup_subagent_worktree,
-    lock_recover, missing_provider_key_message, prepare_subagent_workspace,
-    record_engine_unavailable_reason, record_subagent_runtime_span, BudgetDecision,
-    DaemonSubagentSupervisor, DriverToolRequest, RouteOverrides, RunBudgetLedger,
+    build_subagent_fork, can_isolate_subagent, cleanup_finished_subagent_worktree,
+    cleanup_subagent_worktree, lock_recover, missing_provider_key_message,
+    prepare_subagent_workspace, record_engine_unavailable_reason, record_subagent_runtime_span,
+    BudgetDecision, DaemonSubagentSupervisor, DriverToolRequest, RouteOverrides, RunBudgetLedger,
     RunSubagentBudget, SessionRuntimeOptions, SubagentFork, SubagentIdentity,
     SubagentLifecycleMark, SubagentSpan, SubagentSpanExecution, SubagentSpanSubject,
 };

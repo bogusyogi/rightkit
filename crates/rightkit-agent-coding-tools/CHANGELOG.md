@@ -8,6 +8,7 @@
 - `list_mcp_sources` names the `needs-auth` state (#1245).
 - The capability catalog's `apply_patch` description is the tool's own, with its worked example (bogusyogi/coderight#554).
 - The capability catalog's `computer` description is the tool's own again.
+- `worktree_pool` refuses, with the reason and before git starts, a workspace whose git data lies outside the folder the sandbox lets git write to: a subfolder of a repository, or a linked worktree. New `repository_root::worktree_add_refusal` (feature `host`).
 - Breaking: `cloud_workspace::ExecutionTargetDisclosure` has six new fields (`shell_tools`, `background`, `spend`, `retention`, `deletion`, `credentials`), filled by `disclosure_for` (bogusyogi/coderight#581).
 - With `shell::set_anchor_children_to_parent`, a managed PTY child (an operator terminal) has its process group tied to the host, so it no longer survives a killed daemon (CodeRight cr#500).
 - That tie now covers the terminal's whole session, so jobs an interactive shell put in their own process groups die with the host too (coderight#448). Needs the `rightkit-child-process` release with `tie_session_to_parent`.

@@ -1144,6 +1144,18 @@ pub(crate) struct ManagedProcessOutput {
     pub(crate) stderr: String,
 }
 
+/// The folder a managed process in `workspace_root` may write to. A linked git worktree keeps its git
+/// admin dir in the source repository's `.git/worktrees`; confining git to the worktree alone makes
+/// it fail with "not a git repository", so the sandbox root is the source repository (which
+/// contains the worktree) while the process still runs in the worktree.
+pub(crate) fn managed_sandbox_root(workspace_root: &str) -> String {
+    rightkit_agent_coding_tools::repository_root::linked_worktree_source(std::path::Path::new(
+        workspace_root,
+    ))
+    .map(|source| source.to_string_lossy().into_owned())
+    .unwrap_or_else(|| workspace_root.to_string())
+}
+
 pub(crate) async fn run_managed_process(
     program: &str,
     args: &[&str],
@@ -1167,15 +1179,7 @@ pub(crate) async fn run_managed_process_with_timeout(
     use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchContext};
     let adapter = crate::main_runtime::governed_child_process_launcher()
         .map_err(|error| format!("managed process launch policy unavailable: {error}"))?;
-    // A linked git worktree keeps its git admin dir in the source repository's
-    // `.git/worktrees`; confining git to the worktree alone makes it fail with
-    // "not a git repository", so the sandbox root is the source repository
-    // (which contains the worktree) while the process still runs in the worktree.
-    let sandbox_root = rightkit_agent_coding_tools::repository_root::linked_worktree_source(
-        std::path::Path::new(workspace_root),
-    )
-    .map(|source| source.to_string_lossy().into_owned())
-    .unwrap_or_else(|| workspace_root.to_string());
+    let sandbox_root = managed_sandbox_root(workspace_root);
     let mut child = adapter
         .spawn(CommandLaunchSpec {
             program: program.to_string(),
