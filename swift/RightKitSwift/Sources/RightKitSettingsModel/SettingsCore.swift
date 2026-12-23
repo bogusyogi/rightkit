@@ -192,6 +192,17 @@ public enum SettingsRules {
         return ISO8601DateFormatter().date(from: text)
     }
 
+    /// A stored shortcut as it is shown: named keys in the host's words, a single character in capitals, any other key
+    /// with a capital first letter.
+    public static func shortcutDisplay(_ raw: String, names: [String: String], separator: String) -> String {
+        raw.split(separator: "+").map { part in
+            let text = String(part)
+            if let name = names[text] { return name }
+            if text.count == 1 { return text.uppercased() }
+            return String(text.prefix(1)).uppercased() + String(text.dropFirst())
+        }.joined(separator: separator)
+    }
+
     public static let namedShortcutKeys: Set<String> = [
         "left", "right", "up", "down", "return", "space", "delete", "tab", "-", "=", "[", "]", ",", ".", "/", ";", "'", "\\", "`",
     ]

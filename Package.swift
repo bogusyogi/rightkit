@@ -267,6 +267,7 @@ let package = Package(
         .testTarget(name: "RightKitNotificationsTests", dependencies: ["RightKitNotifications"], path: "swift/RightKitSwift/Tests/RightKitNotificationsTests"),
         .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], path: "swift/RightKitSwift/Tests/RightKitAgentSessionsTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"], path: "swift/RightKitSwift/Tests/RightKitLauncherTests"),
+        .testTarget(name: "RightKitSettingsModelTests", dependencies: ["RightKitSettingsModel"], path: "swift/RightKitSwift/Tests/RightKitSettingsModelTests"),
         .testTarget(name: "RightKitCloudKitHelperTests", dependencies: ["rightkit-cloudkit-helper", "RightKitCloudSync"], path: "swift/RightKitSwift/Tests/RightKitCloudKitHelperTests"),
         .testTarget(name: "RightKitSendTests", dependencies: ["RightKitSend"], path: "swift/RightKitSwift/Tests/RightKitSendTests"),
         .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"], path: "swift/RightKitSwift/Tests/RightKitPresentationTests"),
