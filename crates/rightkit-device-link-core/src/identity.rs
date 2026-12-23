@@ -7,6 +7,7 @@
 use super::LinkError;
 use rightkit_crypto::{Ed25519Signer, ed25519_verify, sha256};
 use rightkit_device_link_types::DEVICE_REF_SCHEMA_VERSION;
+pub use rightkit_device_link_types::pairing::device_id_for_key;
 use rightkit_device_link_types::{DevicePlatform, DeviceRef};
 use rightkit_fs::digest::hex;
 
@@ -15,7 +16,6 @@ pub const DEFAULT_VAULT_SERVICE: &str = "pulse.device-link";
 
 const SEED_ACCOUNT: &str = "device-link-identity-v1";
 const SEED_DOMAIN: &[u8] = b"pulse-link/identity-seed/v1";
-const DEVICE_ID_DOMAIN: &[u8] = b"pulse-link/device-id/v1";
 
 /// Where the identity seed is kept. The OS implementation is [`OsKeyVault`].
 pub trait KeyVault {
@@ -143,16 +143,6 @@ impl KeyVault for LinuxVault {
         }
         self.file.load_or_create_seed()
     }
-}
-
-/// `dev_` plus the first 32 hex characters of SHA-256 over the public key. The id is derived
-/// from the key, so a peer cannot claim an id it does not hold the key for, and every message
-/// carrying an id is checked against the key it arrives with.
-pub fn device_id_for_key(public_key: &[u8]) -> String {
-    let mut input = DEVICE_ID_DOMAIN.to_vec();
-    input.extend_from_slice(public_key);
-    let digest = sha256(&input);
-    format!("dev_{}", hex(&digest[..16]))
 }
 
 /// This device's identity: signing key, public key and the [`DeviceRef`] it presents.

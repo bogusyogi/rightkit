@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- Dependency requirements raised to the versions published with this release.
+
 ## 0.3.8
 
 - macOS stop-and-send works again with the stop chord still held (bogusyogi/rightkit#2424). The gate's modifier sample refused the paste or Return as `modifiers_held` while Ctrl+Shift from Ctrl+Shift+Space were down, so send only pasted or fell back to the clipboard. `gated_writes::modifiers_quiet` now reports quiet on macOS, as the 0.1.213 release behaved: every prepared key stamps its own flags. Windows is unchanged.

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-transcript-library"
-version = "0.1.10"
+version = "0.1.11"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Transcript library: delivery records (outcome, target, timings, source), history store contract with filters, paging, retention, scoped deletes and an in-memory store."
@@ -25,3 +25,7 @@ serde_json = "1"
 rightkit-time = { version = "0.1.4", path = "../rightkit-time" }
 http = "1"
 rightkit-db = { path = "../rightkit-db", version = "0.5.11", default-features = false, optional = true }
+
+[dev-dependencies]
+# The host picks the SQLite provider. The crate's own tests link a bundled one, so they build on a computer with no system SQLite.
+rightkit-db = { version = "0.5.11", path = "../rightkit-db", default-features = false, features = ["bundled"] }

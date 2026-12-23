@@ -246,6 +246,18 @@ impl TextPainter {
         })
     }
 
+    /// Bytes of the scratch bitmap and the cached widths, which live as long as the painter.
+    /// GDI font objects are not counted.
+    pub fn held_bytes(&self) -> usize {
+        let widths = self
+            .measured
+            .values()
+            .flat_map(HashMap::keys)
+            .map(|text| text.len() + size_of::<i32>())
+            .sum::<usize>();
+        self.scratch.width * self.scratch.height * size_of::<u32>() + widths
+    }
+
     /// `weight`: 0 regular, 1 bold, 2 semibold (the Mac's medium and semibold titles).
     fn font(&mut self, size_px: i32, weight: u8) -> Option<HFONT> {
         if let Some((_, _, font)) = self

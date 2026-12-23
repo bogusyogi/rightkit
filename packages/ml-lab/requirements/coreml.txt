@@ -4,10 +4,8 @@
 # environment; RightKit's build never installs these.
 torch
 numpy
-coremltools>=8
-nemo_toolkit[asr]
+coremltools==9.0
+nemo_toolkit[asr]==2.7.3
 huggingface_hub
 onnx
 soundfile
-# convert_whisper_coreml.sh only:
-whisperkittools

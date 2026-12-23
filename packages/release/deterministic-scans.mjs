@@ -1391,6 +1391,9 @@ export function planScans({
       ...(trusted ? {} : { deferred: "requires a trusted-root run: the generator is repository code and no separate trusted checkout provides it; the content root's copy is never executed" }),
     });
   }
+  let repoChecks = false;
+  try { repoChecks = typeof JSON.parse(readFile(path.join(contentRoot, "package.json"))).scripts?.["repo-checks"] === "string"; } catch { repoChecks = false; }
+  if (repoChecks) add({ id: "repo-checks", class: B, executes: true, uncacheable: true, classReason: "the repository's declared checks execute its own code and run after class A", tool: "pnpm", args: ["run", "repo-checks"], env: PNPM_RUN_ENV, root: "content" });
   const clippyEntries = []; const coverageCrates = [];
   for (const name of crateNames) {
     if (outOfScope(name)) continue;

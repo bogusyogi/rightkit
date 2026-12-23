@@ -35,7 +35,7 @@ static RESTART: Mutex<RestartState> = Mutex::new(RestartState {
 
 // A queued rewarm cannot be lost when a restart races with the prior worker's exit.
 struct RewarmState {
-    pending: Option<String>,
+    pending: Option<(String, Instant)>,
     running: bool,
 }
 static REWARM: Mutex<RewarmState> = Mutex::new(RewarmState {
@@ -128,22 +128,23 @@ fn apply_to_idle_runtime(runtime: &mut RuntimeApp, context: &str, full_restart: 
     }
     // Only an engine that was up comes back: a change made before onboarding (or before the first
     // dictation) must not start one.
+    let changed_at = Instant::now();
     let was_running = runtime
         .engine_supervisor_handle()
         .is_some_and(|supervisor| supervisor.is_running());
     runtime.shutdown_resident_backend();
     telemetry::log_message("sidecar_l3_env_restart", context);
     if was_running {
-        spawn_engine_rewarm(context);
+        spawn_engine_rewarm(context, changed_at);
     }
 }
 
 /// Bring the engine back after an idle full restart, so the next dictation does not pay a cold
 /// model load and the speech service returns. Runs on its own thread, so it starts once the
 /// caller's runtime lock is released.
-fn spawn_engine_rewarm(context: &str) {
+fn spawn_engine_rewarm(context: &str, changed_at: Instant) {
     let mut state = REWARM.lock().unwrap_or_else(|p| p.into_inner());
-    state.pending = Some(context.to_owned());
+    state.pending = Some((context.to_owned(), changed_at));
     if state.running {
         telemetry::log_message("engine_rewarm_coalesced", "a rewarm is already running");
         return;
@@ -153,17 +154,17 @@ fn spawn_engine_rewarm(context: &str) {
     let spawned = std::thread::Builder::new()
         .name("engine-rewarm".into())
         .spawn(|| loop {
-            let context = {
+            let (context, changed_at) = {
                 let mut state = REWARM.lock().unwrap_or_else(|p| p.into_inner());
                 match state.pending.take() {
-                    Some(context) => context,
+                    Some(pending) => pending,
                     None => {
                         state.running = false;
                         return;
                     }
                 }
             };
-            rewarm_engine(&context);
+            rewarm_engine(&context, changed_at);
         });
     if let Err(error) = spawned {
         REWARM.lock().unwrap_or_else(|p| p.into_inner()).running = false;
@@ -186,7 +187,7 @@ pub fn prewarm_staged() -> Result<(), String> {
 /// activation first (a no-op once the model is verified active in this process, so an
 /// effective-backend flip cannot start an engine with no model), then process start and handshake,
 /// then the config and vocabulary push under a short runtime lock.
-fn rewarm_engine(context: &str) {
+fn rewarm_engine(context: &str, changed_at: Instant) {
     let result = with_backend_transition(|| {
         host()
             .ensure_shared_model_active()
@@ -200,7 +201,10 @@ fn rewarm_engine(context: &str) {
     });
     match result {
         Ok(()) => {
-            telemetry::log_message("engine_rewarmed", context);
+            telemetry::log_message(
+                "engine_rewarmed",
+                &format!("{context} elapsed_ms={}", changed_at.elapsed().as_millis()),
+            );
             // Schedule only after releasing the backend transition gate and the runtime lock.
             crate::wake_lab::restore_configured_listener();
         }

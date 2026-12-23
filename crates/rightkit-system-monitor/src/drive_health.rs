@@ -203,6 +203,19 @@ pub fn is_drive_mount(mount: &str) -> bool {
     }
 }
 
+/// The pinned drive database a host ships for smartctl (`-B`): `drivedb.h` beside the tool, or in
+/// the `Contents/Resources` of the macOS bundle whose `Contents/Helpers` holds it.
+pub(crate) fn drivedb_for(tool: &Path) -> Option<String> {
+    let dir = tool.parent()?;
+    let mut found = dir.join("drivedb.h");
+    if !found.is_file() && dir.file_name()? == "Helpers" {
+        found = dir.parent()?.join("Resources").join("drivedb.h");
+    }
+    found
+        .is_file()
+        .then(|| found.to_string_lossy().into_owned())
+}
+
 fn run_tool(tool: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let options = RunOptions::new(TOOL_TIMEOUT)
         .stdout_cap(usize::MAX)
@@ -337,7 +350,13 @@ pub fn parse(json: &serde_json::Value, at: u64) -> Option<(Reading, Option<Strin
 /// Run smartctl on one whole disk (`disk0`, not `disk0s2`).
 pub fn sample_disk(tool: &Path, disk: &str, at: u64) -> Outcome {
     let device = format!("/dev/{disk}");
-    let Some(output) = run_tool(tool, &["-a", "-j", device.as_str()]) else {
+    let database = drivedb_for(tool);
+    let mut args = Vec::new();
+    if let Some(database) = database.as_deref() {
+        args.extend(["-B", database]);
+    }
+    args.extend(["-a", "-j", device.as_str()]);
+    let Some(output) = run_tool(tool, &args) else {
         return Outcome::Unavailable { model: None };
     };
     let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output) else {

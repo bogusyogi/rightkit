@@ -166,7 +166,7 @@ pub struct ThreadSample {
     /// Wake-ups since the thread started: Windows `ContextSwitchCount` (one switch-in per wake).
     /// `None` on macOS and Linux.
     pub wakeups: Option<u64>,
-    /// CPU time (user plus kernel) since the thread started, in seconds. Windows only.
+    /// CPU time (user plus kernel) since the thread started, in seconds. `None` on Linux.
     pub cpu_seconds: Option<f64>,
     /// Thread name when the thread set one (Windows `SetThreadDescription`, Linux `comm`, macOS
     /// `pth_name`); `None` when it has none or the thread was gone before it could be read.
@@ -621,7 +621,9 @@ mod imp {
                 thread_id: handle,
                 started: None,
                 wakeups: None,
-                cpu_seconds: None,
+                cpu_seconds: Some(
+                    info.pth_user_time.saturating_add(info.pth_system_time) as f64 / 1e9,
+                ),
                 name: (!name.is_empty()).then_some(name),
                 start_address: None,
             });

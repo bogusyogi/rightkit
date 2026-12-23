@@ -1,6 +1,6 @@
 # RightKitSwift changelog
 
-## 0.13.0 - 2026-12-23
+## 0.13.1 - 2026-12-23
 
 Password-vault copies (#2521), capture exclusion and one-shot sound (#413), device-code sign-in (#1705) and the control lint (#2011).
 
@@ -8,6 +8,14 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - RightKitOverlay and RightKitAudio (rightkit#413): `RightKitOverlayPanelConfiguration.excludesFromCapture` (default off) and `RightKitOneShotSound.play(contentsOf:)`. Additive.
 - RightKitOAuth (rightkit#1705): the device-code polling interval is capped at the code's lifetime and no wait runs past expiry; `verification_uri` must be HTTPS (loopback HTTP allowed), and a `verification_uri_complete` that is not is dropped; closing the iOS verification page now ends `signIn` as cancelled after one more poll (two when the first answers `slow_down`) (`DeviceCodePresenting.isClosedByUser`, default false); the presenter no longer reads the pasteboard. RightKitOverlay: `isOnScreen` answers false, not nil, for a found window that is not on screen.
 - Control lint (rightkit#2011): `Slider` is allowed, with SwiftRight block 37's caveats (stepped tick marks are not drawn on Windows); `proven-controls.json` refreshed from SwiftRight `672dd8b90`.
+
+- RightKitSystem: `RightKitProcesses.retireOlderInstances(bundleIdentifier:)` quits every copy of an app launched before this one and answers their pids (#414).
+- RightKitHub: `HubPlatformServices.chooseApp(prompt:)` answers the picked app's id and name (`HubChosenApp`), with the macOS open panel, an `unsupported` default and a `RecordingPlatformServices` answer (#414).
+- RightKitOverlay: `RightKitOverlayPanelConfiguration.excludesFromCapture` and a settable `RightKitOverlayPanel.excludesFromCapture` keep a panel out of screen captures (#413).
+- RightKitAudio: `RightKitOneShotSoundPlayer.play(fileAt:)` plays one sound file and answers whether it started; hold the player while it plays (#413).
+- RightKitLLM: `BYOKPolishKeyStore` takes an optional `consentKeyPrefix` and gains `hasCloudConsent(for:)`, `grantCloudConsent(for:)` and `revokeCloudConsent(for:)`. `deleteKey(for:)` also withdraws the provider's permission, so a key added later asks again before any text is sent. Additive; a host without a prefix is unchanged. Written, not compiled.
+`AttachedEngine.eventsPollMethod` is optional (nil by default): without it `subscribe(_:)` holds one `events.subscribe` call open, resumes from the last cursor and yields `resync` on a new subscription or a gap. Written, not compiled.
+Additive. `RightKitSend` gains `PeerIdentity` (a keychain certificate and key), `PeerBrowser.startNearby` (peers with their endpoints), `PeerSender` (files and text over LocalSend v2) and `PeerReceiver`; `PeerAdvertiser` also publishes `alias`, `v`, `type` and `px`. Written, not compiled.
 
 ## 0.12.0 - 2026-12-22
 

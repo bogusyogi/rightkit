@@ -86,7 +86,7 @@ pub const PAIRING_STARTS_PER_WINDOW: usize = 5;
 /// Window for [`PAIRING_STARTS_PER_WINDOW`].
 pub const PAIRING_START_WINDOW_MS: u64 = 600_000;
 /// Digits in the pairing code.
-pub const PAIRING_CODE_DIGITS: usize = 8;
+pub use rightkit_device_link_types::pairing::PAIRING_CODE_DIGITS;
 
 /// Default life of a resume ticket.
 pub const RESUME_TTL_DEFAULT_MS: u64 = 24 * 60 * 60 * 1000;

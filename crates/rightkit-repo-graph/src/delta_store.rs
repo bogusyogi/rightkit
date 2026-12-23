@@ -495,6 +495,7 @@ pub struct FileDelta {
     pub file_report: Option<Value>,
     /// The file's new surface hash (`files.surface_hash`, work order 02.1), written with the facts.
     pub surface_hash: Option<String>,
+    pub surface_symbols: Option<String>,
     /// The file's new raw reference rows (`refs`, 02.6), replacing its old rows with the facts.
     pub refs: Option<crate::ref_rows::RefUpdate>,
 }
@@ -518,6 +519,7 @@ impl Default for FileDelta {
             source_observation: None,
             file_report: None,
             surface_hash: None,
+            surface_symbols: None,
             refs: None,
         }
     }
@@ -1012,12 +1014,16 @@ fn apply_file_delta_tx(
             refresh_dependencies(tx, &new_path, &unique_dependencies)?;
         }
         if let Some(hash) = delta.surface_hash.as_deref() {
-            tx.prepare_cached("UPDATE files SET surface_hash = ?1 WHERE path = ?2")?
-                .execute(params![hash, new_path])?;
+            tx.prepare_cached(
+                "UPDATE files SET surface_hash = ?1, surface_symbols = ?2 WHERE path = ?3",
+            )?
+            .execute(params![hash, delta.surface_symbols, new_path])?;
         } else if delta.event_kind != EventKind::Repair {
             // New facts with no computed surface: the stored hash described the old source.
-            tx.prepare_cached("UPDATE files SET surface_hash = NULL WHERE path = ?1")?
-                .execute(params![new_path])?;
+            tx.prepare_cached(
+                "UPDATE files SET surface_hash = NULL, surface_symbols = NULL WHERE path = ?1",
+            )?
+            .execute(params![new_path])?;
         }
         if let Some(update) = delta.refs.as_ref() {
             crate::ref_rows::apply_ref_update(tx, &new_path, update)?;

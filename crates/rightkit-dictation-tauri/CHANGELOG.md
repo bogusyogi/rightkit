@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking: `shell_events::ShellEventNames` gains `vad_status`, the event name `emit_shell_event` sends `ShellEvent::VadStatus` under. A host that matches `ShellEvent` itself adds the `VadStatus` arm.
+
+- `runtime::sidecar_running_lock_free`: whether the engine process is alive and handshaken, read without the runtime lock.
+- Requires `rightkit-dictation-app-runtime` 0.4.0.
+
 ## 0.4.5
 
 - BREAKING: `ModelPolicy::finalize_retired_switch`, `BackendPolicy::retired_until_replacement` and the installed-check argument of `BackendPolicy::resolve` are removed with the retired Unified lane.
@@ -52,6 +59,7 @@
 - Additive only: no existing item changes.
 
 ## 0.3.3
+
 - Add `file_transcribe` (`preflight_media_file`, `host_read_check`, `files_settings_url`, `validate_export_path`, `write_text_export`, default extension lists): media-file preflight and guarded transcript export. Host passes extension lists & app name. Additive.
 - Add `asr_compat_report` (`run_sample_check`, `report_for`, `CompatReport`, `CompatLabels`, `SampleTranscript`): the serialisable compatibility result and the whole captured-sample check over `asr_compat`; host passes thresholds, profiles & message templates. Additive.
 - Add `engine_cache` (`recompile_resident_cache`, `selected_model_missing`, `streaming_final_from`): composed cache-clear-and-restart under the backend-transition gate, selected-model-missing check & `ReconcileOutcome` to `StreamingFinal` conversion. Additive.

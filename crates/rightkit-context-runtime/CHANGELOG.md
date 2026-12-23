@@ -1,9 +1,11 @@
 # Changelog
 
-## 0.1.11
+## 0.1.12
 
 - A context pull names each delivered block's `trustClass` and `instructionPolicy` in `detail.sources` (bogusyogi/coderight#67).
 - Requires `rightkit-hooks` 0.4.0.
+
+- Requires `rightkit-repo-graph` 0.5.0.
 
 ## 0.1.10
 

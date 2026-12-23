@@ -81,7 +81,14 @@ pub const BUSY_MESSAGE: &str = "Speech model is currently in use by another Orth
 /// `HeardRightShell` unless the host set another with `host::configure_speech_role`.
 pub fn role_for(headless: bool) -> HostRole {
     if headless {
-        HostRole::HeardRightHeadless
+        // Another app's headless host must give way to that app's own engine, so it takes the
+        // lowest rank rather than HeardRight's.
+        match crate::host::speech_role() {
+            None | Some(HostRole::HeardRightShell | HostRole::HeardRightHeadless) => {
+                HostRole::HeardRightHeadless
+            }
+            Some(_) => HostRole::Neutral,
+        }
     } else {
         crate::host::speech_role().unwrap_or(HostRole::HeardRightShell)
     }
@@ -102,7 +109,17 @@ pub fn acquire_lease_with_takeover(role: HostRole) -> anyhow::Result<ModelLease>
         return Ok(lease);
     }
     let root = files::suite_root();
-    let record = files::read_live_record(&root, &pid_alive);
+    let mut record = files::read_live_record(&root, &pid_alive);
+    let publishing = Instant::now() + TAKEOVER_WAIT;
+    while record.is_none() && role != HostRole::Neutral && Instant::now() < publishing {
+        std::thread::sleep(TAKEOVER_POLL);
+        if let Some(lease) =
+            try_acquire_compat(SPEECH_FAMILY, "heardright").map_err(anyhow::Error::msg)?
+        {
+            return Ok(lease);
+        }
+        record = files::read_live_record(&root, &pid_alive);
+    }
     if !files::should_request_takeover(role, record.as_ref()) {
         return Err(busy());
     }
@@ -263,7 +280,8 @@ pub fn run_headless(runtime: Arc<Mutex<EngineRuntime>>) -> anyhow::Result<()> {
         .lock()
         .ensure_worker()
         .map_err(|e| anyhow::anyhow!("worker warmup failed before ready: {e}"))?;
-    let service = start(runtime.clone(), role_for(true))?;
+    let role = role_for(true);
+    let service = start(runtime.clone(), role)?;
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let ctx = &service.ctx;
@@ -271,7 +289,7 @@ pub fn run_headless(runtime: Arc<Mutex<EngineRuntime>>) -> anyhow::Result<()> {
             ctx.touch();
             continue;
         }
-        if ctx.last_activity.lock().elapsed() >= HEADLESS_IDLE_EXIT {
+        if role != HostRole::Neutral && ctx.last_activity.lock().elapsed() >= HEADLESS_IDLE_EXIT {
             tracing::info!(event = "service_idle_exit", "speech service idle; exiting");
             return Ok(());
         }

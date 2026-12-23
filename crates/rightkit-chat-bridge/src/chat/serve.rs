@@ -118,6 +118,8 @@ pub struct ChatPeer {
     updated_ms: Option<u64>,
     /// The last part of the chat's working directory.
     folder: String,
+    /// The Claude account label (see `RosterEntry::account`); "" when there is nothing to tell apart.
+    account: String,
 }
 
 impl From<Peer> for ChatPeer {
@@ -137,6 +139,7 @@ impl From<Peer> for ChatPeer {
             liveness: peer.liveness,
             updated_ms: peer.updated_ms,
             folder,
+            account: peer.account,
         }
     }
 }

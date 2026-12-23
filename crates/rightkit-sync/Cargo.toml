@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-sync"
-version = "0.4.6"
+version = "0.4.7"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Brand-neutral desktop/mobile cloud sync engine: change tokens, tombstones, last-writer-wins conflicts, resumable batches, offline queue, retry/backoff."
@@ -60,7 +60,7 @@ rightkit-child-process = { version = "0.5.12", path = "../rightkit-child-process
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock"] }
 rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false, optional = true }
 rightkit-db = { version = "0.5.11", path = "../rightkit-db", default-features = false, optional = true }
-rightkit-transcript-library = { version = "0.1.7", path = "../rightkit-transcript-library", optional = true }
+rightkit-transcript-library = { version = "0.1.11", path = "../rightkit-transcript-library", optional = true }
 ring = { version = "0.17", optional = true }
 zeroize = { version = "1.9", optional = true }
 
@@ -82,3 +82,7 @@ name = "transcripts_migration"
 required-features = ["transcripts"]
 
 # One Cargo workspace and lock per crate (rightkit#1285).
+
+[dev-dependencies]
+# The host picks the SQLCipher provider. The crate's own tests link one, so `history-recovery` builds on its own.
+rightkit-db = { version = "0.5.11", path = "../rightkit-db", default-features = false, features = ["sqlcipher-libtomcrypt"] }

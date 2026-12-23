@@ -3,7 +3,7 @@
 //! its own. Nothing in the host app should call this module.
 
 use super::deliver_claude;
-use super::envelope::{Envelope, Sender, Target};
+use super::envelope::{Envelope, Sender, Target, known_mode};
 
 /// The sender label a Claude chat is shown (`deliver_claude::sender_label`).
 pub fn sender_label(name: &str) -> String {
@@ -26,8 +26,10 @@ pub fn envelope_sender_name(name: &str) -> String {
 
 /// The `<cross-session-message>` wrapper (`deliver_claude::wrap_content`). An oversized text,
 /// which the real code refuses before wrapping, gives an empty string here.
-pub fn wrap_content(from: &str, session: &str, name: &str, text: &str) -> String {
-    deliver_claude::wrap_content(from, session, name, text).unwrap_or_default()
+pub fn wrap_content(from: &str, session: &str, name: &str, mode: &str, text: &str) -> String {
+    known_mode(mode)
+        .and_then(|mode| deliver_claude::wrap_content(from, session, name, mode, text).ok())
+        .unwrap_or_default()
 }
 
 /// The text a Claude chat reads for an envelope: header line, then the body.
@@ -38,7 +40,8 @@ pub fn agent_text(env: &Envelope) -> String {
 /// The line `deliver_via` writes to a Claude peer's socket for a user message: compact
 /// JSON and a newline. On Windows the real delivery writes an auth frame before it.
 pub fn claude_frame(env: &Envelope, peer_key: &str, reply_from: Option<&str>) -> String {
-    deliver_claude::user_frame(env, peer_key, reply_from)
-        .and_then(|frame| deliver_claude::frame_line(&frame))
+    known_mode(&env.mode)
+        .and_then(|mode| deliver_claude::user_frame(env, peer_key, reply_from, mode).ok())
+        .and_then(|frame| deliver_claude::frame_line(&frame).ok())
         .unwrap_or_default()
 }

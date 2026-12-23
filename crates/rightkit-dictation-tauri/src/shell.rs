@@ -45,6 +45,8 @@ pub enum ShellEvent {
     WakeFired(serde_json::Value),
     /// A recording input level for the onboarding meter.
     RecordingLevel(serde_json::Value),
+    /// The speech detector state (`{"state": "loading" | "ready" | "failed"}`).
+    VadStatus(serde_json::Value),
     /// A delivery was recorded in history.
     DeliveryRecorded(serde_json::Value),
     /// A shortcut was pressed during the onboarding shortcut test (`{"kind": ...}`).

@@ -22,10 +22,47 @@ fn load_wav(path: &std::path::Path) -> Vec<f32> {
 }
 
 #[cfg(target_os = "macos")]
+fn apply_flags(
+    model: &mut rightkit_dictation_engine::coreml_asr::CoreMlParakeet,
+    flags: &[String],
+) -> Result<(String, usize), String> {
+    let mut bias = ("off".to_string(), 0);
+    for flag in flags {
+        if let Some(v) = flag.strip_prefix("--beam=") {
+            let width: usize = v.parse().map_err(|e| format!("--beam: {e}"))?;
+            model.set_beam_width(width);
+        } else if let Some(v) = flag.strip_prefix("--reward=") {
+            let reward: f32 = v.parse().map_err(|e| format!("--reward: {e}"))?;
+            model.set_emit_reward(reward);
+        } else if let Some(path) = flag.strip_prefix("--bias=") {
+            bias = if path == "off" {
+                model.clear_context_bias();
+                ("off".to_string(), 0)
+            } else {
+                let text =
+                    std::fs::read_to_string(path).map_err(|e| format!("--bias {path}: {e}"))?;
+                let phrases: Vec<&str> = text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                let installed = model.set_context_bias_phrases(phrases, 1.0);
+                (path.to_string(), installed)
+            };
+        } else {
+            return Err(format!("unknown flag {flag}"));
+        }
+    }
+    Ok(bias)
+}
+
+#[cfg(target_os = "macos")]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        eprintln!("usage: parakeet_eval_shipping <model-dir> <wav-dir> [final|text]");
+        eprintln!(
+            "usage: parakeet_eval_shipping <model-dir> <wav-dir> [final|text] [--beam=N] [--reward=R] [--bias=off|ROSTER_FILE]"
+        );
         std::process::exit(2);
     }
     // `transcribe` short-circuits audio within one window to
@@ -46,9 +83,26 @@ fn main() {
     );
     // Construct the runtime variant directly: `AsrRuntime::load` resolves the
     // backend from user settings, which an eval must not depend on.
-    let model =
+    let mut model =
         rightkit_dictation_engine::coreml_asr::CoreMlParakeet::load(std::path::Path::new(&args[1]))
             .expect("load CoreML Parakeet bundle");
+    let flags: Vec<String> = args
+        .iter()
+        .skip(3)
+        .filter(|a| a.starts_with("--"))
+        .cloned()
+        .collect();
+    let (bias_label, bias_installed) = apply_flags(&mut model, &flags).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    eprintln!(
+        "params: beam_width={} emission_reward={} bias={} bias_installed={}",
+        model.beam_width(),
+        model.emit_reward(),
+        bias_label,
+        bias_installed
+    );
     let mut runtime = rightkit_dictation_engine::asr::AsrRuntime::CoreMlParakeet(model);
 
     let mut wavs: Vec<_> = std::fs::read_dir(&args[2])

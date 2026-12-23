@@ -373,12 +373,43 @@ impl Worker {
         ) {
             if let Some(onset_sample) = control_start_sample {
                 let started = Instant::now();
-                let cleanup = self.transcribe_final_control_result(
-                    final_generation,
-                    session.buffer.clone(),
-                    onset_sample,
-                    intent,
-                );
+                let vad_aggregate = self.speech_vad.recording_aggregate();
+                let cleanup = if matches!(
+                    resolve_trigger_audio_cut(
+                        probe_result.trigger_onset_sample,
+                        probe_result.trigger_onset_skip_reason,
+                        session.speech.speech_start_sample,
+                        &session.buffer,
+                        &mut self.speech_vad,
+                    ),
+                    TriggerAudioCut::EmptyPreCommand
+                ) {
+                    trace_trigger_audio_cut_fallback(
+                        Some(&sid),
+                        "no_precommand_speech",
+                        session.buffer.len(),
+                    );
+                    Ok(FinalControlResult {
+                        original_text: String::new(),
+                        transcript: rightkit_dictation_inference::TranscriptionResult {
+                            text: String::new(),
+                            tokens: Vec::new(),
+                        },
+                        trigger_removed: true,
+                        method: "no_precommand_speech",
+                        boundary_sec: None,
+                        score: None,
+                        joint_calls: 0,
+                        error: None,
+                    })
+                } else {
+                    self.transcribe_final_control_result(
+                        final_generation,
+                        session.buffer.clone(),
+                        onset_sample,
+                        intent,
+                    )
+                };
                 let asr_elapsed = started.elapsed().as_millis() as u64;
                 let asr_elapsed_ms = Some(asr_elapsed);
                 let trigger_removed = cleanup
@@ -451,7 +482,6 @@ impl Worker {
                     "cleanup_joint_calls": joint_calls,
                     "cleanup_error": cleanup_error,
                 }));
-                let vad_aggregate = self.speech_vad.recording_aggregate();
                 let _ = self.event_tx.send(WorkerEvent::AutoStop {
                     session_id: sid,
                     result,
@@ -468,6 +498,7 @@ impl Worker {
                 return;
             }
         }
+        let vad_aggregate = self.speech_vad.recording_aggregate();
         // KWS bounds a confidence-gated Static15 seam. Its token
         // timestamp is not an audio cut authority: if no safe seam
         // resolves, preserve full audio & clean confirmed residue later.
@@ -476,6 +507,7 @@ impl Worker {
             probe_result.trigger_onset_skip_reason,
             session.speech.speech_start_sample,
             &session.buffer,
+            &mut self.speech_vad,
         );
         let kws_onset_cut = matches!(
             &trigger_cut,
@@ -507,6 +539,14 @@ impl Worker {
                     session.buffer.len(),
                     crate::worker::ControlCutStatus::Unresolved,
                 )
+            }
+            TriggerAudioCut::EmptyPreCommand => {
+                trace_trigger_audio_cut_fallback(
+                    Some(&sid),
+                    "no_precommand_speech",
+                    session.buffer.len(),
+                );
+                (0, crate::worker::ControlCutStatus::Skipped)
             }
         };
         let started = Instant::now();
@@ -591,7 +631,6 @@ impl Worker {
             .addressed(session.addressed)
         });
         owner_diagnostics::capture_audio_parts(&sid, &session.buffer, &[]);
-        let vad_aggregate = self.speech_vad.recording_aggregate();
         let _ = self.event_tx.send(WorkerEvent::AutoStop {
             session_id: sid,
             result,

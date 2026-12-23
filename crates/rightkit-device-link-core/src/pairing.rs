@@ -45,25 +45,17 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::circle::CheckKeyExt;
 use super::identity::{DeviceIdentity, device_id_for_key, verify};
-use super::wire::{Enc, random, unhex};
+use super::wire::{random, unhex};
 use super::{
     CLOCK_SKEW_MS, DEVICE_LINK_SCHEMA_VERSION, LinkError, PAIRING_CODE_DIGITS, PAIRING_TTL_MS,
 };
-use rightkit_crypto::{ct_eq, hmac_sha256, sha256};
+use rightkit_crypto::ct_eq;
+use rightkit_device_link_types::pairing::{
+    Parties, ROLE_HOST, ROLE_JOINER, code_for, confirm_input, join_proof,
+};
+pub use rightkit_device_link_types::pairing::{join_verifier, key_fingerprint};
 use rightkit_device_link_types::{DevicePlatform, DeviceRef};
 use rightkit_fs::digest::hex;
-
-// v2: the host TLS pin, link port and the joiner's platform are part of both layouts.
-const COMMIT_DOMAIN: &str = "pulse-link/pair-commit/v2";
-const TRANSCRIPT_DOMAIN: &str = "pulse-link/pair-transcript/v2";
-const SAS_DOMAIN: &str = "pulse-link/pair-code/v1";
-const CONFIRM_DOMAIN: &str = "pulse-link/pair-confirm/v1";
-const ROLE_HOST: &str = "host";
-const ROLE_JOINER: &str = "joiner";
-// The join token (`join_token`): the host keeps `join_verifier(secret)` only; the joiner proves it
-// knows the secret with HMAC-SHA256 keyed by that verifier over the confirmed transcript hash.
-const JOIN_VERIFIER_DOMAIN: &str = "pulse-link/join-verifier/v1";
-const JOIN_PROOF_DOMAIN: &str = "pulse-link/join-proof/v1";
 
 /// Step 1. Host to Joiner.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +159,10 @@ pub struct PairEnrol {
     /// when the token was made, and this is the Host's device-key redemption of it by the Joiner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redemption: Option<super::circle::Redemption>,
+    /// The relay the Host advertises, empty when it has none, so the Joiner does not keep a
+    /// different one it read from unauthenticated text (a QR). Absent from an older Host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
 }
 
 impl fmt::Debug for PairEnrol {
@@ -306,30 +302,13 @@ impl PendingApproval {
     }
 }
 
-/// What a host keeps of a join token's secret: SHA-256 over a domain and the secret. The secret
-/// itself is never stored on the host.
-pub fn join_verifier(secret: &[u8; 32]) -> [u8; 32] {
-    sha256(&Enc::new(JOIN_VERIFIER_DOMAIN).bytes(secret).finish())
-}
-
-fn join_proof_input(transcript_hash: &[u8; 32]) -> Vec<u8> {
-    Enc::new(JOIN_PROOF_DOMAIN).bytes(transcript_hash).finish()
-}
-
-fn join_proof(verifier: &[u8; 32], transcript_hash: &[u8; 32]) -> [u8; 32] {
-    hmac_sha256(verifier, &join_proof_input(transcript_hash))
-}
-
 impl PendingApproval {
     /// Whether `proof` is the join-token proof for THIS session's confirmed transcript
     /// (HMAC-SHA256 under the host's verifier, constant time). The transcript carries the pairing
     /// id, both identity keys and both fresh nonces, so a proof made for another session, or by
     /// a device that does not know the token secret, fails.
     pub fn join_proof_ok(&self, verifier: &[u8; 32], proof: &[u8; 32]) -> bool {
-        ct_eq(
-            &hmac_sha256(verifier, &join_proof_input(&self.transcript_hash)),
-            proof,
-        )
+        ct_eq(&join_proof(verifier, &self.transcript_hash), proof)
     }
 }
 
@@ -362,20 +341,7 @@ fn checked_platform(declared: &str, joiner: &DeviceRef) -> Result<&'static str, 
     Ok(wire)
 }
 
-const FINGERPRINT_DOMAIN: &str = "pulse-link/key-fingerprint/v1";
 const MAX_NAME_CHARS: usize = 48;
-
-/// Grouped hex fingerprint of an identity public key (`a1b2 c3d4 ...`, 96 bits) for the
-/// owner to compare across two screens.
-pub fn key_fingerprint(public_key: &[u8; 32]) -> String {
-    let digest = sha256(&Enc::new(FINGERPRINT_DOMAIN).bytes(public_key).finish());
-    let full = hex(&digest[..12]);
-    full.as_bytes()
-        .chunks(4)
-        .map(|c| String::from_utf8_lossy(c).into_owned())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
 
 /// The eight digits grouped 4+4 for display (`1234 5678`). `normalize_code` accepts this form
 /// (and `1234-5678`), so what is shown can be typed back as shown.
@@ -404,74 +370,6 @@ fn display_safe(name: Option<&str>) -> String {
     } else {
         cleaned
     }
-}
-
-/// Everything both sides agree on before the nonces.
-struct Parties {
-    pairing_id: [u8; 16],
-    host: DeviceRef,
-    host_key: [u8; 32],
-    host_tls_pin: [u8; 32],
-    host_link_port: u16,
-    joiner: DeviceRef,
-    joiner_key: [u8; 32],
-    joiner_platform: &'static str,
-}
-
-impl Parties {
-    fn commitment(&self, joiner_nonce: &[u8; 32]) -> [u8; 32] {
-        sha256(
-            &Enc::new(COMMIT_DOMAIN)
-                .bytes(&self.pairing_id)
-                .device(&self.host)
-                .bytes(&self.host_key)
-                .bytes(&self.host_tls_pin)
-                .u64(u64::from(self.host_link_port))
-                .device(&self.joiner)
-                .bytes(&self.joiner_key)
-                .str(self.joiner_platform)
-                .bytes(joiner_nonce)
-                .finish(),
-        )
-    }
-
-    fn transcript_hash(&self, host_nonce: &[u8; 32], joiner_nonce: &[u8; 32]) -> [u8; 32] {
-        sha256(
-            &Enc::new(TRANSCRIPT_DOMAIN)
-                .bytes(&self.pairing_id)
-                .device(&self.host)
-                .bytes(&self.host_key)
-                .bytes(&self.host_tls_pin)
-                .u64(u64::from(self.host_link_port))
-                .device(&self.joiner)
-                .bytes(&self.joiner_key)
-                .str(self.joiner_platform)
-                .bytes(host_nonce)
-                .bytes(joiner_nonce)
-                .finish(),
-        )
-    }
-}
-
-/// The eight-digit code for a transcript. Taking 64 bits modulo 10^8 leaves a bias far below
-/// anything an attacker could use.
-fn code_for(transcript_hash: &[u8; 32]) -> String {
-    let digest = sha256(&Enc::new(SAS_DOMAIN).bytes(transcript_hash).finish());
-    let mut word = [0u8; 8];
-    word.copy_from_slice(&digest[..8]);
-    let modulus = 10u64.pow(PAIRING_CODE_DIGITS as u32);
-    format!(
-        "{:0width$}",
-        u64::from_be_bytes(word) % modulus,
-        width = PAIRING_CODE_DIGITS
-    )
-}
-
-fn confirm_input(role: &str, transcript_hash: &[u8; 32]) -> Vec<u8> {
-    Enc::new(CONFIRM_DOMAIN)
-        .str(role)
-        .bytes(transcript_hash)
-        .finish()
 }
 
 fn sign_confirm(
@@ -798,6 +696,7 @@ impl HostPairing {
             link_port: self.host_link_port,
             admit: None,
             redemption: None,
+            relay: None,
         })
     }
 

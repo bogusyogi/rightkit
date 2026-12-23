@@ -208,6 +208,7 @@ pub(crate) fn transcribe_windowed(
                 beam_size: opts.beam_size,
                 best_of: opts.best_of,
                 carry_context: opts.carry_context,
+                audio_ctx: opts.audio_ctx,
                 first_window: start == 0,
                 cancel: ctl.cancel,
                 deadline: window_deadline,

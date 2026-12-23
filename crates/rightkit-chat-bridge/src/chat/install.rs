@@ -13,39 +13,7 @@
 //! Install also retires the skill's pre-rename copy, `skills/pulse-bridge/`, the same way: its `SKILL.md` and
 //! `.pulse-bridge.json` go only when the file's hash matches that record; the folder goes once empty.
 //!
-//! Windows only: the Claude Code plugin's hooks spawn `hooks/the launcher` without a shell. The
-//! repository ships that name as a `#!/bin/sh` script (macOS and Linux ignore the extension);
-//! on Windows the host app replaces it with the native launcher (`plugin-launcher/`). The repository's plugin folder
-//! carries no binary, so this step copies the `the launcher` that sits beside `the app command`
-//! (`Helpers\`) into every install folder `<claude config>/plugins/installed_plugins.json` lists
-//! for a `<plugin>@…` plugin. `--claude-plugin` does only this step. The Windows installer runs it,
-//! and owner app runs it at startup and whenever `installed_plugins.json` changes, because a
-//! plugin update makes a new install folder without the file. It is idempotent: a file of the
-//! same size and bytes is left alone, and a copy goes through a temporary file and a rename, so a
-//! hook spawning mid-copy never sees half a file. A pass that copied something leaves a record
-//! (`chat/claude-launcher-repair.json`) that `<cli> chat status` reads. `uninstall` removes it.
 //!
-//! Muse (`--muse`, and part of a plain install when Muse is installed) gets the plugin that ships
-//! in the app (`plugins/muse/pulse`, Claude-plugin format): `muse plugins install <folder> --scope
-//! user --json` (`muse plugins update pulse` when it is already installed), then `muse plugins
-//! approve pulse --json`, which trusts the plugin's hooks (on Windows through `muse.cmd`, not yet
-//! verified there). `<cli> chat plugins` (discovery, below) runs these steps by itself. Muse's hooks run `<cli> chat hook
-//! --harness muse` to register each Muse chat with the host app and hand it waiting messages. Muse's hooks.json has
-//! no `args` and refuses two hooks with one command, so each event is its own file,
-//! `hooks/muse-<event>.exe`: a `#!/bin/sh` script in the repository and the Mac app (macOS and
-//! Linux ignore the extension), and on Windows the payload ships `Helpers\the launcher`
-//! (`plugin-launcher/`) under those names in `plugins\muse\pulse`, which acts on the `muse-` prefix.
-//! Written, not yet run on the Dell (whether Muse spawns that `.exe` there is unverified). Uninstall
-//! is `muse plugins remove pulse --json`. Each Muse command is bounded by 30 seconds.
-//!
-//! Codex also gets three hook entries (PostToolUse, Stop, UserPromptSubmit) merged into
-//! `<codex home>/hooks.json`, each running `"<this exe>" chat codex-hook`. Other entries and
-//! keys are kept; the host app's entries are recognised by a command ending ` chat codex-hook`; an
-//! invalid file is left alone; the previous file is copied once to `hooks.json.pulse-bak`.
-//! Codex runs hooks only with `[features] hooks = true` in `config.toml`, so install adds that one
-//! line when it is missing (an explicit `hooks = false` is the owner's choice and is left, with a
-//! note, and so is any layout it does not fully recognise); no other line changes. Codex runs a new hook only after its owner trusts
-//! it (`/hooks`); the host app never writes trust state.
 
 use super::brand::brand;
 use super::deliver_claude::{sessions_dir, sessions_dirs};
@@ -74,11 +42,9 @@ pub struct Options {
     pub claude: bool,
     pub codex: bool,
     pub muse: bool,
-    /// Only the Windows launcher step (`--claude-plugin`).
-    pub claude_plugin: bool,
     pub dry_run: bool,
     /// A Claude config folder other than this process's own (another profile's `.claude`): the
-    /// Claude skill and the Windows launcher go there. Discovery sets it; the command line does not.
+    /// Claude skill and the plugin registration go there. Discovery sets it; the command line does not.
     pub claude_root: Option<PathBuf>,
 }
 
@@ -140,7 +106,7 @@ fn claude_root(options: &Options) -> PathBuf {
 
 /// Whether no target is named: everything is installed or removed.
 fn no_target_named(options: &Options) -> bool {
-    !options.claude && !options.codex && !options.muse && !options.claude_plugin
+    !options.claude && !options.codex && !options.muse
 }
 
 /// `<root>/skills`, resolved through a junction or symlink when it is one: Windows refuses
@@ -177,7 +143,7 @@ fn skills_dir(root: &Path) -> PathBuf {
 
 /// Whether two skill paths are the same file: equal once the Windows `\\?\` prefix and case are
 /// ignored (one side may have been canonicalised and the other not).
-fn same_skill_path(a: &Path, b: &Path) -> bool {
+pub(super) fn same_skill_path(a: &Path, b: &Path) -> bool {
     let plain = |p: &Path| {
         let text = p.to_string_lossy().into_owned();
         let text = text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
@@ -355,45 +321,40 @@ fn uninstall_one(t: &Target, dry: bool) -> Result<(&'static str, String), String
     Ok(("changed", "removed".into()))
 }
 
-const HOOK_SUFFIX: &str = " chat codex-hook";
 const HOOK_EVENTS: [&str; 3] = ["PostToolUse", "Stop", "UserPromptSubmit"];
-/// Said after every Codex hook install.
-pub fn trust_note() -> String {
-    super::brand::branded(
-        "Codex runs a new hook only after you trust it: open Codex, run /hooks, and trust @product@'s three hooks.",
-    )
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexHooks {
+    Approved,
+    AwaitingApproval,
+    AwaitingWithEarlierWorking,
+    EarlierOnly,
+    Absent,
 }
 
-fn hooks_path() -> PathBuf {
-    codex_home().join("hooks.json")
-}
-
-/// The hook command line. Codex runs hook commands through the platform shell: `sh` on the Mac,
-/// PowerShell on Windows. PowerShell reads `"C:\\…\\the app command" chat codex-hook` as a string followed by
-/// stray tokens and fails every hook (seen on the Dell, 2026-10-19, #409), so on Windows the path is
-/// written bare when it has no space, and with PowerShell's call operator otherwise.
-fn hook_command(exe: &std::path::Path) -> String {
-    let path = exe.display().to_string();
-    if cfg!(windows) {
-        if path.contains(' ') {
-            format!("& \"{path}\"{HOOK_SUFFIX}")
-        } else {
-            format!("{path}{HOOK_SUFFIX}")
-        }
-    } else {
-        format!("\"{path}\"{HOOK_SUFFIX}")
+pub fn codex_hooks() -> CodexHooks {
+    let id = &brand().plugin_id;
+    let key = format!("\"{id}@{id}\"");
+    let text = std::fs::read_to_string(codex_home().join("config.toml")).unwrap_or_default();
+    let tables: Vec<String> = text.lines().filter_map(table_header).collect();
+    let registered = tables.iter().any(|t| *t == format!("plugins.{key}"));
+    let approved = tables
+        .iter()
+        .filter(|t| t.starts_with(&format!("hooks.state.\"{id}@{id}:")))
+        .count();
+    if registered && approved >= HOOK_EVENTS.len() {
+        return CodexHooks::Approved;
+    }
+    match (registered, earlier_codex_hooks()) {
+        (true, true) => CodexHooks::AwaitingWithEarlierWorking,
+        (true, false) => CodexHooks::AwaitingApproval,
+        (false, true) => CodexHooks::EarlierOnly,
+        (false, false) => CodexHooks::Absent,
     }
 }
 
-fn is_own_hook(hook: &serde_json::Value) -> bool {
-    hook["command"]
-        .as_str()
-        .is_some_and(|c| c.ends_with(HOOK_SUFFIX))
-}
-
-/// Whether hooks.json holds the host app's entry for every event.
-pub fn hooks_present() -> bool {
-    let Ok(text) = std::fs::read_to_string(hooks_path()) else {
+fn earlier_codex_hooks() -> bool {
+    let Ok(text) = std::fs::read_to_string(codex_home().join("hooks.json")) else {
         return false;
     };
     let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -402,146 +363,23 @@ pub fn hooks_present() -> bool {
     HOOK_EVENTS.iter().all(|event| {
         root["hooks"][*event].as_array().is_some_and(|groups| {
             groups.iter().any(|g| {
-                g["hooks"]
-                    .as_array()
-                    .is_some_and(|h| h.iter().any(is_own_hook))
+                g["hooks"].as_array().is_some_and(|hooks| {
+                    hooks.iter().any(|h| {
+                        h["command"]
+                            .as_str()
+                            .is_some_and(|c| c.ends_with(" chat codex-hook"))
+                    })
+                })
             })
         })
     })
 }
 
-/// Merge (or remove) the host app's hook entries; `Ok(false)` means nothing needed to change.
-fn merge_hooks(root: &mut serde_json::Value, command: Option<&str>) -> Result<bool, String> {
-    let Some(top) = root.as_object_mut() else {
-        return Err("hooks.json is not a JSON object".into());
-    };
-    let before = serde_json::Value::Object(top.clone());
-    match command {
-        Some(command) => {
-            let hooks = top
-                .entry("hooks")
-                .or_insert_with(|| serde_json::json!({}))
-                .as_object_mut()
-                .ok_or("\"hooks\" in hooks.json is not an object")?;
-            let entry = serde_json::json!({"type": "command", "command": command, "timeout": 10});
-            for event in HOOK_EVENTS {
-                let groups = hooks
-                    .entry(event)
-                    .or_insert_with(|| serde_json::json!([]))
-                    .as_array_mut()
-                    .ok_or_else(|| format!("\"{event}\" in hooks.json is not a list"))?;
-                let mut placed = false;
-                for group in groups.iter_mut() {
-                    if let Some(list) = group.get_mut("hooks").and_then(|h| h.as_array_mut()) {
-                        for hook in list.iter_mut().filter(|h| is_own_hook(h)) {
-                            *hook = entry.clone();
-                            placed = true;
-                        }
-                    }
-                }
-                if !placed {
-                    groups.push(serde_json::json!({"hooks": [entry.clone()]}));
-                }
-            }
-        }
-        None => {
-            if let Some(hooks) = top.get_mut("hooks").and_then(|h| h.as_object_mut()) {
-                for event in HOOK_EVENTS {
-                    let Some(groups) = hooks.get_mut(event).and_then(|g| g.as_array_mut()) else {
-                        continue;
-                    };
-                    // Drop a group only when removing the host app's entry emptied it.
-                    groups.retain_mut(|group| {
-                        let Some(list) = group.get_mut("hooks").and_then(|h| h.as_array_mut())
-                        else {
-                            return true;
-                        };
-                        let had = list.len();
-                        list.retain(|h| !is_own_hook(h));
-                        !(list.is_empty() && had > 0)
-                    });
-                    if groups.is_empty() {
-                        hooks.remove(event);
-                    }
-                }
-            }
-        }
-    }
-    Ok(serde_json::Value::Object(top.clone()) != before)
-}
-
-fn hooks_one(uninstall: bool, dry: bool) -> Result<(&'static str, String), String> {
-    let root_dir = codex_home();
-    if !root_dir.is_dir() {
-        return Ok((
-            "skipped",
-            format!("{} isn't set up here", root_dir.display()),
-        ));
-    }
-    let path = hooks_path();
-    let existing = std::fs::read_to_string(&path).ok();
-    let mut root: serde_json::Value = match &existing {
-        Some(text) => match serde_json::from_str(text) {
-            Ok(v) => v,
-            Err(e) => {
-                return Ok((
-                    "left",
-                    format!("hooks.json isn't valid JSON ({e}); not touched"),
-                ));
-            }
-        },
-        None if uninstall => return Ok(("absent", "no hooks.json".into())),
-        None => serde_json::json!({}),
-    };
-    let command = if uninstall {
-        None
-    } else {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        Some(hook_command(&exe))
-    };
-    let changed = match merge_hooks(&mut root, command.as_deref()) {
-        Ok(changed) => changed,
-        Err(e) => return Ok(("left", format!("{e}; not touched"))),
-    };
-    if !changed && existing.is_some() {
-        return Ok((
-            "unchanged",
-            if uninstall {
-                super::brand::branded("no @product@ hooks")
-            } else {
-                "already installed".to_string()
-            },
-        ));
-    }
-    if dry {
-        return Ok(("changed", "dry run: nothing written".into()));
-    }
-    if existing.is_some() {
-        // The first backup is kept: a later install never writes over it.
-        let backup = path.with_file_name(format!("hooks.json.{}", brand().hooks_backup_suffix));
-        match rightkit_fs::copy_tree(&path, &backup, rightkit_fs::CopyOptions::new(true, false)) {
-            Ok(()) | Err(rightkit_fs::FsError::AlreadyExists(_)) => {}
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
-    rightkit_fs::atomic_write_with(
-        &path,
-        rightkit_fs::AtomicOptions {
-            create_parents: true,
-            ..Default::default()
-        },
-        |file| file.write_all(format!("{text}\n").as_bytes()),
+pub fn hooks_present() -> bool {
+    matches!(
+        codex_hooks(),
+        CodexHooks::Approved | CodexHooks::AwaitingWithEarlierWorking | CodexHooks::EarlierOnly
     )
-    .map_err(|e| e.to_string())?;
-    Ok((
-        "changed",
-        if uninstall {
-            super::brand::branded("removed @product@'s hooks")
-        } else {
-            trust_note()
-        },
-    ))
 }
 
 /// A TOML table header (`[name]`, optional spaces and trailing comment) and its name, else `None`.
@@ -692,6 +530,15 @@ fn muse_plugin() -> &'static str {
     &brand().plugin_id
 }
 
+pub(super) fn program_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![rightkit_app_host::account_home().join(".local").join("bin")];
+    if !cfg!(windows) {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+    }
+    dirs
+}
+
 /// The Muse command line: where Muse installs itself, then the search path.
 fn muse_binary() -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
@@ -699,7 +546,7 @@ fn muse_binary() -> Option<PathBuf> {
     } else {
         &["muse"]
     };
-    let mut dirs: Vec<PathBuf> = vec![rightkit_app_host::account_home().join(".local").join("bin")];
+    let mut dirs: Vec<PathBuf> = program_dirs();
     if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
         dirs.push(PathBuf::from(local).join("Programs").join("muse"));
     }
@@ -838,11 +685,6 @@ fn muse_one(uninstall: bool, dry: bool) -> (&'static str, String, PathBuf) {
     )
 }
 
-/// The launcher the Windows installer lays down beside `the app command`.
-fn launcher() -> &'static str {
-    &brand().launcher
-}
-
 fn installed_plugins_path(config: &Path) -> PathBuf {
     config.join("plugins").join("installed_plugins.json")
 }
@@ -894,7 +736,7 @@ pub struct PluginHealth {
     pub reason: String,
     /// The `<plugin>@<marketplace>` key looked at, when there was an entry.
     pub key: Option<String>,
-    /// The only fault is `enabledPlugins` (entry and marketplace are fine): `repair_plugin` fixes it.
+    /// The only fault is `enabledPlugins` (entry and marketplace are fine).
     pub only_disabled: bool,
 }
 
@@ -940,6 +782,15 @@ fn directory_marketplace_path(config: &Path, marketplace: &str) -> Option<PathBu
         .flatten()
 }
 
+fn marketplace_plugin_folder(source: &Path) -> Option<PathBuf> {
+    let listing = read_json(&source.join(".claude-plugin").join("marketplace.json"))?;
+    let plugin = listing["plugins"]
+        .as_array()?
+        .iter()
+        .find(|p| p["name"].as_str() == Some(brand().plugin_id.as_str()))?;
+    Some(source.join(plugin["source"].as_str()?))
+}
+
 /// Judge the host app plugin in the Claude config folder `config` (`PluginHealth`).
 pub fn claude_plugin_health(config: &Path) -> PluginHealth {
     let listed = installed_plugins_path(config);
@@ -978,25 +829,13 @@ pub fn claude_plugin_health(config: &Path) -> PluginHealth {
         let Some(marketplace) = key.strip_prefix(&format!("{}@", brand().plugin_id)) else {
             continue;
         };
-        // Claude Code reads a plugin of a directory-source marketplace in place and keeps no cache
-        // folder for it (seen with `claude plugin list` on the server, 2026-11-09), so a missing
-        // installPath is fine when that directory holds the plugin at the path the marketplace
-        // file gives (`./plugins/claude/<plugin>`). A git or GitHub marketplace is cloned and its
-        // plugin copied into the cache, so there a missing installPath still fails.
-        let folder_ok =
-            installs.as_array().into_iter().flatten().any(|i| {
-                i["installPath"]
-                    .as_str()
-                    .is_some_and(|p| Path::new(p).is_dir())
-            }) || directory_marketplace_path(config, marketplace).is_some_and(|source| {
-                source
-                    .join("plugins")
-                    .join("claude")
-                    .join(&brand().plugin_id)
-                    .join(".claude-plugin")
-                    .join("plugin.json")
-                    .is_file()
-            });
+        let folder_ok = installs.as_array().into_iter().flatten().any(|i| {
+            i["installPath"]
+                .as_str()
+                .is_some_and(|p| Path::new(p).is_dir())
+        }) || directory_marketplace_path(config, marketplace)
+            .and_then(|source| marketplace_plugin_folder(&source))
+            .is_some_and(|plugin| plugin.join(".claude-plugin").join("plugin.json").is_file());
         if !folder_ok {
             best.key = Some(key.clone());
             best.reason = format!(
@@ -1055,94 +894,6 @@ pub fn claude_plugin_health(config: &Path) -> PluginHealth {
     best
 }
 
-/// Repair what a file edit can: set `enabledPlugins["<plugin>@…"]` to true in `settings.json` when the
-/// plugin is listed and its marketplace exists but it is not enabled. A missing entry or a missing
-/// marketplace folder is reported with the command that fixes it; the host app does not write Claude
-/// Code's plugin registry or recreate a marketplace.
-fn repair_plugin(config: &Path, dry: bool) -> Vec<Change> {
-    let health = claude_plugin_health(config);
-    let settings_path = config.join("settings.json");
-    let change = |action: &str, note: String| Change {
-        target: "claude-plugin-registration".to_string(),
-        path: settings_path.display().to_string(),
-        action: action.to_string(),
-        note,
-    };
-    if health.ok {
-        return vec![change(
-            "unchanged",
-            "plugin listed, enabled, marketplace present".into(),
-        )];
-    }
-    if !health.entry {
-        return vec![change(
-            "skipped",
-            format!(
-                "{}; install it in that profile: CLAUDE_CONFIG_DIR={} claude plugin install {}@<marketplace>",
-                health.reason,
-                config.display(),
-                brand().plugin_id
-            ),
-        )];
-    }
-    let Some(key) = health.key.clone().filter(|_| health.only_disabled) else {
-        return vec![change(
-            "failed",
-            format!(
-                "{}; fix the marketplace (CLAUDE_CONFIG_DIR={} claude plugin marketplace add <source>) or reinstall the plugin",
-                health.reason,
-                config.display()
-            ),
-        )];
-    };
-    // Never write through a link: a settings.json or installed_plugins.json that resolves outside
-    // this profile belongs to another profile.
-    if resolves_outside(config, &settings_path).is_some()
-        || resolves_outside(config, &installed_plugins_path(config)).is_some()
-    {
-        super::sendlog::event(
-            rightkit_logs::Level::Warn,
-            "chat.plugin.repair_skipped",
-            serde_json::json!({"reason": "linked_config"}),
-        );
-        return vec![change(
-            "skipped",
-            "settings.json or installed_plugins.json is a link to another profile; left alone"
-                .into(),
-        )];
-    }
-    let mut settings = match std::fs::read_to_string(&settings_path) {
-        Ok(text) => {
-            match serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) {
-                Ok(value) if value.is_object() => value,
-                _ => {
-                    return vec![change(
-                        "failed",
-                        "settings.json is not a JSON object; left alone".into(),
-                    )];
-                }
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(e) => return vec![change("failed", format!("settings.json: {e}"))],
-    };
-    if dry {
-        return vec![change("changed", format!("dry run: would enable {key}"))];
-    }
-    if !settings["enabledPlugins"].is_object() {
-        settings["enabledPlugins"] = serde_json::json!({});
-    }
-    settings["enabledPlugins"][key.as_str()] = serde_json::json!(true);
-    let text = serde_json::to_string_pretty(&settings).unwrap_or_default();
-    match rightkit_fs::atomic_write(&settings_path, text.as_bytes()) {
-        Ok(()) => vec![change(
-            "changed",
-            format!("enabled {key}; restart open Claude chats to load its hooks"),
-        )],
-        Err(e) => vec![change("failed", e.to_string())],
-    }
-}
-
 /// One sentence per Claude profile whose the host app plugin cannot run its hooks, naming the profile and
 /// the reason (`<cli> chat status`: "Claude plugin hook: never run" says which profile and why).
 /// Empty when every profile found is healthy.
@@ -1164,131 +915,37 @@ pub fn claude_plugin_problems() -> Vec<String> {
         .collect()
 }
 
-/// Whether `dir/hooks/the launcher` is a Windows program. The marketplace copy of the plugin
-/// carries the Mac's shell script under that same name, so a file that is there but starts with
-/// anything but `MZ` cannot be run by Windows and the plugin's hooks never fire: the Dell's Claude
-/// hook "never run". Presence alone is not health.
-pub fn launcher_is_program(dir: &Path) -> bool {
-    use std::io::Read;
-    let mut first = [0u8; 2];
-    std::fs::File::open(dir.join("hooks").join(launcher()))
-        .and_then(|mut file| file.read_exact(&mut first))
-        .is_ok()
-        && &first == b"MZ"
-}
-
-/// The Windows launcher beside this `the app command`, if it is there.
-fn launcher_source() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok()?.parent()?.join(launcher());
-    beside.is_file().then_some(beside)
-}
-
-fn repair_record_path() -> Option<PathBuf> {
-    Some(
-        rightkit_app_host::state_directory()
-            .ok()?
-            .join("chat")
-            .join("claude-launcher-repair.json"),
-    )
-}
-
-/// Remember a pass that copied the launcher into `n` folders (nothing is written when it copied none).
-fn record_launcher_repair(changes: &[Change]) {
-    let folders = changes
-        .iter()
-        .filter(|c| c.target == "claude-plugin" && c.action == "changed")
-        .count();
-    if folders == 0 {
-        return;
-    }
-    if let Some(path) = repair_record_path() {
-        let record = serde_json::json!({"atMs": now_ms() as u64, "folders": folders});
-        let _ = rightkit_fs::atomic_write_with(
-            &path,
-            rightkit_fs::AtomicOptions {
-                create_parents: true,
-                ..Default::default()
-            },
-            |file| file.write_all(record.to_string().as_bytes()),
-        );
-    }
-}
-
-/// The last pass that copied the launcher: (unix milliseconds, folders it was copied into).
-pub fn last_launcher_repair() -> Option<(u64, usize)> {
-    let text = std::fs::read_to_string(repair_record_path()?).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    Some((
-        value["atMs"].as_u64()?,
-        usize::try_from(value["folders"].as_u64()?).ok()?,
-    ))
-}
-
-/// Copy the launcher into (or remove it from) each installed the host app plugin; one change per folder.
-fn launcher_changes(config: &Path, uninstall: bool, dry: bool) -> Vec<Change> {
-    let dirs = claude_plugin_dirs_in(config);
-    let change = |path: &Path, action: &str, note: String| Change {
-        target: "claude-plugin".to_string(),
-        path: path.display().to_string(),
-        action: action.to_string(),
-        note,
-    };
-    if dirs.is_empty() {
-        return vec![change(
-            &installed_plugins_path(config),
-            "skipped",
-            super::brand::branded("the @product@ plugin isn't installed in Claude Code"),
-        )];
-    }
-    let source = launcher_source();
-    dirs.iter()
-        .map(|dir| {
-            let dest = dir.join("hooks").join(launcher());
-            if uninstall {
-                return match (dest.is_file(), dry) {
-                    (false, _) => change(&dest, "absent", "no launcher there".into()),
-                    (true, true) => change(&dest, "changed", "dry run: nothing changed".into()),
-                    (true, false) => match std::fs::remove_file(&dest) {
-                        Ok(()) => change(&dest, "changed", "removed".into()),
-                        Err(e) => change(&dest, "failed", e.to_string()),
-                    },
-                };
-            }
-            let Some(source) = &source else {
-                return change(
-                    &dest,
-                    "failed",
-                    format!(
-                        "{} is missing beside {}.exe; reinstall {}",
-                        launcher(),
-                        brand().cli,
-                        brand().product
-                    ),
-                );
-            };
-            let bytes = match std::fs::read(source) {
-                Ok(bytes) => bytes,
-                Err(e) => return change(&dest, "failed", format!("{}: {e}", source.display())),
-            };
-            // Same size first (a metadata read), then the bytes: copy only when missing or different.
-            let same_size = std::fs::metadata(&dest).is_ok_and(|m| m.len() == bytes.len() as u64);
-            if same_size && std::fs::read(&dest).ok().as_deref() == Some(bytes.as_slice()) {
-                return change(&dest, "unchanged", "already installed".into());
-            }
-            if dry {
-                return change(&dest, "changed", "dry run: nothing written".into());
-            }
-            match rightkit_fs::atomic_write(&dest, &bytes) {
-                Ok(()) => change(&dest, "changed", "restart open chats to use it".into()),
-                Err(e) => change(&dest, "failed", e.to_string()),
-            }
-        })
-        .collect()
-}
-
 /// Install or remove the skill for the chosen targets (both when none chosen). A failing
 /// target is reported as `failed` and the others still run.
 pub fn apply(uninstall: bool, options: &Options) -> Result<Report, String> {
+    let mut changes = apply_files(uninstall, options);
+    let all = no_target_named(options);
+    changes.extend(super::plugin_install::apply(
+        uninstall,
+        all || options.claude,
+        (all || options.codex) && codex_home().is_dir(),
+        &places(options.claude_root.clone()),
+        options.dry_run,
+    ));
+    Ok(Report {
+        dry_run: options.dry_run,
+        changes,
+    })
+}
+
+fn places(claude: Option<PathBuf>) -> super::plugin_install::Places {
+    super::plugin_install::Places {
+        claude: claude.unwrap_or_else(|| claude_root(&Options::default())),
+        codex: codex_home(),
+        profiles: claude_homes()
+            .into_iter()
+            .map(|(home, _)| home)
+            .filter(|home| home.is_dir())
+            .collect(),
+    }
+}
+
+fn apply_files(uninstall: bool, options: &Options) -> Vec<Change> {
     let mut changes = Vec::new();
     for t in targets(options) {
         // `.codex\skills` is often a junction to `.claude\skills`: one file. Removing Codex's
@@ -1324,29 +981,17 @@ pub fn apply(uninstall: bool, options: &Options) -> Result<Report, String> {
             action: action.to_string(),
             note,
         });
-        if t.name == "codex" {
-            let (action, note) = match hooks_one(uninstall, options.dry_run) {
+        if t.name == "codex" && !uninstall && codex_home().is_dir() {
+            let (action, note) = match features_one(options.dry_run) {
                 Ok(done) => done,
                 Err(e) => ("failed", e),
             };
             changes.push(Change {
-                target: "codex-hooks".to_string(),
-                path: hooks_path().display().to_string(),
+                target: "codex-features".to_string(),
+                path: codex_home().join("config.toml").display().to_string(),
                 action: action.to_string(),
                 note,
             });
-            if !uninstall && codex_home().is_dir() {
-                let (action, note) = match features_one(options.dry_run) {
-                    Ok(done) => done,
-                    Err(e) => ("failed", e),
-                };
-                changes.push(Change {
-                    target: "codex-features".to_string(),
-                    path: codex_home().join("config.toml").display().to_string(),
-                    action: action.to_string(),
-                    note,
-                });
-            }
         }
     }
     if options.muse || no_target_named(options) {
@@ -1358,26 +1003,7 @@ pub fn apply(uninstall: bool, options: &Options) -> Result<Report, String> {
             note,
         });
     }
-    // The plugin launcher is removed only when asked by name: removing the loose Claude skill must
-    // not take the plugin's hooks with it.
-    if cfg!(windows)
-        && (options.claude_plugin
-            || (!uninstall && (options.claude || (!options.codex && !options.muse))))
-    {
-        let launcher = launcher_changes(&claude_root(options), uninstall, options.dry_run);
-        if !uninstall && !options.dry_run {
-            record_launcher_repair(&launcher);
-        }
-        changes.extend(launcher);
-    }
-    // The plugin itself (not only the loose skill): listed, enabled and its marketplace present.
-    if !uninstall && (options.claude || options.claude_plugin || no_target_named(options)) {
-        changes.extend(repair_plugin(&claude_root(options), options.dry_run));
-    }
-    Ok(Report {
-        dry_run: options.dry_run,
-        changes,
-    })
+    changes
 }
 
 // ---- Discovery: `<cli> chat plugins`. The owner app runs it at start and now and then; it finds each
@@ -1518,12 +1144,27 @@ pub fn view() -> Vec<Harness> {
     }
     let codex = codex_home();
     let found = codex.is_dir();
-    let label = match (found, hooks_present() && skill_in_place(&codex)) {
+    let hooks = codex_hooks();
+    let label = match (found, hooks) {
         (false, _) => "notFound",
-        (true, true) => "installed",
-        (true, false) => "found",
+        (true, CodexHooks::Approved) if skill_in_place(&codex) => "installed",
+        (true, _) => "found",
     };
-    rows.push(row("codex", None, &codex, found, label));
+    let mut out = row("codex", None, &codex, found, label);
+    if found {
+        out.note = match hooks {
+            CodexHooks::AwaitingApproval => "registered, awaiting approval in Codex /hooks",
+            CodexHooks::AwaitingWithEarlierWorking => {
+                "the earlier hooks are working; the plugin is awaiting approval in Codex /hooks"
+            }
+            CodexHooks::EarlierOnly => {
+                "the earlier hooks are working; the plugin is not registered"
+            }
+            CodexHooks::Approved | CodexHooks::Absent => "",
+        }
+        .into();
+    }
+    rows.push(out);
     let muse = muse_binary();
     let label = match (&muse, answer_of(&state, "muse").as_deref()) {
         (None, _) => "notFound",
@@ -1547,7 +1188,8 @@ fn applied(harness: &str, profile: Option<String>, home: &Path, changes: &[Chang
     let failed = changes.iter().find(|c| c.action == "failed");
     let changed = changes
         .iter()
-        .find(|c| matches!(c.action.as_str(), "changed" | "left"));
+        .find(|c| c.action == "left")
+        .or_else(|| changes.iter().find(|c| c.action == "changed"));
     let mut out = row(
         harness,
         profile,
@@ -1559,9 +1201,26 @@ fn applied(harness: &str, profile: Option<String>, home: &Path, changes: &[Chang
             "installed"
         },
     );
+    let plugin: Vec<&Change> = changes
+        .iter()
+        .filter(|c| {
+            c.target == super::plugin_install::CLAUDE_TARGET
+                || c.target == super::plugin_install::CODEX_TARGET
+        })
+        .collect();
+    let not_registered = plugin.iter().all(|c| c.action == "skipped");
+    if failed.is_none()
+        && (not_registered || plugin.iter().any(|c| c.note.contains("awaiting approval")))
+    {
+        out.state = "found".into();
+    }
     (out.action, out.note) = match (failed, changed) {
         (Some(c), _) => ("failed".into(), c.note.clone()),
         (None, Some(c)) => (c.action.clone(), c.note.clone()),
+        (None, None) if not_registered => (
+            "skipped".into(),
+            plugin.first().map(|c| c.note.clone()).unwrap_or_default(),
+        ),
         (None, None) => ("unchanged".into(), String::new()),
     };
     out
@@ -1618,7 +1277,23 @@ fn muse_discover(state: &mut serde_json::Value, dry: bool) -> Harness {
 pub fn discover(dry: bool) -> Vec<Harness> {
     let mut state = read_discovery();
     let mut rows = Vec::new();
-    for (home, profile) in claude_homes() {
+    let homes = claude_homes();
+    let codex = codex_home();
+    let registered = super::plugin_install::apply(
+        false,
+        homes.iter().any(|(home, _)| home.is_dir()),
+        codex.is_dir(),
+        &places(None),
+        dry,
+    );
+    let registered_at = |target: &str, home: &Path| -> Vec<Change> {
+        registered
+            .iter()
+            .filter(|c| c.target == target && same_skill_path(Path::new(&c.path), home))
+            .cloned()
+            .collect()
+    };
+    for (home, profile) in homes {
         if !home.is_dir() {
             rows.push(row("claude", profile, &home, false, "notFound"));
             continue;
@@ -1629,53 +1304,41 @@ pub fn discover(dry: bool) -> Vec<Harness> {
             claude_root: Some(home.clone()),
             ..Default::default()
         };
-        rows.push(match apply(false, &options) {
-            Ok(report) => {
-                let mut out = applied("claude", profile, &home, &report.changes);
-                // What was fixed, and what still stops the hooks, in the row's note.
-                let fixed: Vec<String> = report
-                    .changes
-                    .iter()
-                    .filter(|c| c.target == "claude-plugin-registration" && c.action == "changed")
-                    .map(|c| c.note.clone())
-                    .collect();
-                let health = if dry {
-                    PluginHealth::default()
-                } else {
-                    claude_plugin_health(&home)
-                };
-                if !dry && !health.ok && out.state != "failed" {
-                    out.state = if health.entry { "failed" } else { "found" }.to_string();
-                    out.note = health.reason;
-                } else if !fixed.is_empty() {
-                    out.note = fixed.join("; ");
-                }
-                out
+        let mut changes = apply_files(false, &options);
+        changes.extend(registered_at(super::plugin_install::CLAUDE_TARGET, &home));
+        rows.push({
+            let mut out = applied("claude", profile, &home, &changes);
+            let fixed: Vec<String> = changes
+                .iter()
+                .filter(|c| {
+                    c.target == super::plugin_install::CLAUDE_TARGET && c.action == "changed"
+                })
+                .map(|c| c.note.clone())
+                .filter(|note| !note.is_empty())
+                .collect();
+            let health = if dry {
+                PluginHealth::default()
+            } else {
+                claude_plugin_health(&home)
+            };
+            if !dry && !health.ok && out.state != "failed" {
+                out.state = if health.entry { "failed" } else { "found" }.to_string();
+                out.note = health.reason;
+            } else if !fixed.is_empty() {
+                out.note = fixed.join("; ");
             }
-            Err(e) => {
-                let mut out = row("claude", profile, &home, true, "failed");
-                out.action = "failed".into();
-                out.note = e;
-                out
-            }
+            out
         });
     }
-    let codex = codex_home();
     if codex.is_dir() {
         let options = Options {
             codex: true,
             dry_run: dry,
             ..Default::default()
         };
-        rows.push(match apply(false, &options) {
-            Ok(report) => applied("codex", None, &codex, &report.changes),
-            Err(e) => {
-                let mut out = row("codex", None, &codex, true, "failed");
-                out.action = "failed".into();
-                out.note = e;
-                out
-            }
-        });
+        let mut changes = apply_files(false, &options);
+        changes.extend(registered_at(super::plugin_install::CODEX_TARGET, &codex));
+        rows.push(applied("codex", None, &codex, &changes));
     } else {
         rows.push(row("codex", None, &codex, false, "notFound"));
     }
@@ -1794,7 +1457,6 @@ pub fn run(subcommand: &str, args: Vec<String>, machine: bool) -> Result<(), Str
             "--claude" => options.claude = true,
             "--codex" => options.codex = true,
             "--muse" => options.muse = true,
-            "--claude-plugin" => options.claude_plugin = true,
             "--dry-run" => options.dry_run = true,
             other => return Err(format!("unknown option: {other}")),
         }
@@ -1805,13 +1467,6 @@ pub fn run(subcommand: &str, args: Vec<String>, machine: bool) -> Result<(), Str
     } else {
         for c in &report.changes {
             println!("{}: {} {} {}", c.target, c.action, c.path, c.note);
-        }
-        let hooks_changed = report
-            .changes
-            .iter()
-            .any(|c| c.target == "codex-hooks" && c.action == "changed");
-        if subcommand != "uninstall" && hooks_changed && !report.dry_run {
-            println!("{}", trust_note());
         }
         if subcommand != "uninstall"
             && options.claude

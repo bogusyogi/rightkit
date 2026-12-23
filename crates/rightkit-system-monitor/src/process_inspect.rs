@@ -83,7 +83,7 @@ pub fn live_identity(pid: u32) -> Option<(u64, Option<u32>)> {
         let owner = p.user_id().map(|u| **u);
         #[cfg(not(unix))]
         let owner: Option<u32> = None;
-        (p.start_time(), owner)
+        (crate::process_start_time(pid, p.start_time()), owner)
     })
 }
 
@@ -143,7 +143,7 @@ fn gather(_pid: u32, _deadline: Instant) -> Parts {
 
 /// macOS: `lsof -nP -p <pid> -F ftnPT`, run only for the current user's processes.
 #[cfg(target_os = "macos")]
-mod darwin {
+pub(crate) mod darwin {
     use std::collections::HashSet;
     use std::time::Instant;
 
@@ -172,7 +172,9 @@ mod darwin {
         if owner != Some(me) {
             return unknown("Needs the process's owner");
         }
-        let run = match run_lsof(pid, deadline) {
+        let pid_text = pid.to_string();
+        let args = ["-nP", "-p", pid_text.as_str(), "-F", "ftnPT"];
+        let run = match run_lsof(&args, deadline) {
             Ok(run) => run,
             Err(error) => return unknown(&format!("lsof could not run: {error}")),
         };
@@ -201,23 +203,50 @@ mod darwin {
 
     struct Run {
         text: String,
+        code: Option<i32>,
         timed_out: bool,
         truncated: bool,
     }
 
+    /// Every TCP socket in LISTEN that this user's lsof can see, as (pid, IP family, `address:port`).
+    /// The flag is true when lsof was cut short, so the list may be incomplete.
+    pub(crate) fn listeners(
+        deadline: Instant,
+    ) -> Result<(Vec<(u32, String, String)>, bool), String> {
+        let args = ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "ptn"];
+        let run = run_lsof(&args, deadline)?;
+        // lsof exits 1 both when nothing matched and when it could not look at everything.
+        if run.text.is_empty() && (run.timed_out || !matches!(run.code, Some(0 | 1))) {
+            return Err("lsof did not list listening sockets".into());
+        }
+        let mut found = Vec::new();
+        let mut pid = None;
+        let mut family = String::new();
+        for line in run.text.lines() {
+            let mut chars = line.chars();
+            let tag = chars.next();
+            let value = chars.as_str();
+            match tag {
+                Some('p') => pid = value.parse::<u32>().ok(),
+                Some('t') => family = value.to_string(),
+                Some('n') => {
+                    if let Some(pid) = pid {
+                        found.push((pid, family.clone(), value.to_string()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok((found, run.timed_out || run.truncated))
+    }
+
     /// Runs lsof until it ends or the deadline passes, when its tree is stopped. Whatever it
     /// printed is kept, up to the cap.
-    fn run_lsof(pid: u32, deadline: Instant) -> Result<Run, String> {
-        let pid_text = pid.to_string();
+    fn run_lsof(args: &[&str], deadline: Instant) -> Result<Run, String> {
         let options = RunOptions::new(deadline.saturating_duration_since(Instant::now()))
             .stdout_cap(OUTPUT_CAP)
             .stderr_cap(0);
-        let output = run(
-            LSOF,
-            ["-nP", "-p", pid_text.as_str(), "-F", "ftnPT"],
-            &options,
-        )
-        .map_err(|e| e.to_string())?;
+        let output = run(LSOF, args, &options).map_err(|e| e.to_string())?;
         let timed_out = output.timed_out;
         let truncated = output.stdout.truncated;
         let mut text = String::from_utf8_lossy(&output.stdout.bytes).into_owned();
@@ -229,6 +258,7 @@ mod darwin {
         }
         Ok(Run {
             text,
+            code: output.status.code(),
             timed_out,
             truncated,
         })

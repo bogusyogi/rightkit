@@ -71,6 +71,8 @@ enum Entry {
     Retry,
     /// A `waiting-device` task whose computer is reachable again: leased anew (a new owner epoch).
     Woken,
+    /// A parked task whose owner answered.
+    Resumed,
 }
 
 /// The relay lane looks for tasks to park and wake this often.
@@ -97,8 +99,16 @@ impl Journal {
         if self.closing.load(Ordering::SeqCst) {
             return Ok(None);
         }
+        if lane != Lane::General && self.automation_stop()?.stopped {
+            return Ok(None);
+        }
         let epoch = i64::try_from(self.epoch).unwrap_or(i64::MAX);
-        for id in self.store.non_terminal_ids()? {
+        let mut ids = self.store.non_terminal_ids()?;
+        ids.sort_by_key(|id| {
+            self.load(id)
+                .is_ok_and(|rec| self.host.yields(&rec.job.kind, &rec.job.created_at))
+        });
+        for id in ids {
             let rec = self.load(&id)?;
             if self.lane_of(&rec.job.kind) != lane {
                 continue;
@@ -110,6 +120,9 @@ impl Journal {
                 TaskStatus::Accepted => Entry::Fresh,
                 // A task bound to another computer that was parked there; woken below when the computer is reachable.
                 TaskStatus::WaitingDevice if self.needs_device(&rec.job.kind) => Entry::Woken,
+                TaskStatus::WaitingUser if super::note_of(&rec) == Some(super::ANSWERED) => {
+                    Entry::Resumed
+                }
                 // A lease of an older owner: it began no effect, so the new owner takes it.
                 TaskStatus::Leased if ext_i64(&rec, "owner_epoch") < epoch => Entry::Takeover,
                 // The effect may have happened. Only a read-only kind is run again, a bounded
@@ -168,8 +181,9 @@ impl Journal {
                     continue;
                 }
             }
+            // A resumed task already started once, so its start deadline no longer applies.
             if let Some(deadline) = rec.ext.get("deadline_ms").and_then(Value::as_i64) {
-                if deadline <= now_ms() {
+                if deadline <= now_ms() && !matches!(entry, Entry::Resumed) {
                     self.fenced(
                         &id,
                         tr(
@@ -202,6 +216,13 @@ impl Journal {
                 Entry::Woken => (
                     tr(TaskStatus::Leased, Some("the computer is reachable again")),
                     true,
+                ),
+                Entry::Resumed => (
+                    tr(
+                        TaskStatus::Running,
+                        Some("resumed after the owner answered"),
+                    ),
+                    false,
                 ),
             };
             let t = t.count_attempt().set("owner_epoch", epoch);
@@ -356,7 +377,9 @@ impl Journal {
                             "engine stopping; run abandoned",
                         )?;
                     }
-                    TaskStatus::WaitingUser if self.is_audited(&rec.job.kind) => {
+                    TaskStatus::WaitingUser
+                        if self.is_audited(&rec.job.kind) && !super::is_parked(&rec) =>
+                    {
                         self.lose_run(
                             &id,
                             &rec.job.kind,
@@ -456,7 +479,8 @@ impl Journal {
             if !matches!(
                 status,
                 TaskStatus::Running | TaskStatus::CancelRequested | TaskStatus::WaitingUser
-            ) {
+            ) || (status == TaskStatus::WaitingUser && super::is_parked(&rec))
+            {
                 return Ok(None);
             }
             Ok(Some(match outcome {

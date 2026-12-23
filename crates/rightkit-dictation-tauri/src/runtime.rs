@@ -107,7 +107,7 @@ pub use shared::{
     register_engine_sidecar, revoke_capture_warmup, seal_capture_at_recorded_release,
     seal_capture_for_stop, seal_capture_for_stop_at, send_capture_warmup,
     sidecar_final_wait_expired_lock_free, sidecar_is_transcribing_session_lock_free,
-    sidecar_revoke_session_lock_free, state_is_current, terminal_error_generation_lock_free,
-    wait_for_state_lock_free, DeferredStop, OriginalReleaseMark, PendingStart, SharedState,
-    StartReservation,
+    sidecar_revoke_session_lock_free, sidecar_running_lock_free, state_is_current,
+    terminal_error_generation_lock_free, wait_for_state_lock_free, DeferredStop,
+    OriginalReleaseMark, PendingStart, SharedState, StartReservation,
 };

@@ -1,4 +1,10 @@
 # Changelog
+## 0.6.120-rc.37
+
+- `install-channels --approve <sha256 of install-channels.json>` uploads the generated `install.sh`, `install.ps1` and `install-channels.json` to the public bucket under `<app>/install/` (Prana issue #493). Not run.
+- The gate runs a repository's declared checks: a root `package.json` with a `repo-checks` script gets one `repo-checks` step (Prana issue #646). Not run.
+- `install-channels` accepts `linux.installer`: for an archive of several programs the generated `install.sh` checks the pinned sha256 and then hands the archive to the installer script inside it (Prana issue #493). Not run.
+
 ## 0.6.120-rc.36
 
 - Fixed: a RightKit pin is judged as of the commit, for three days, and then as of now. A newer version counts once it is 24 hours old, and that was read off the clock: a version that reached 24 hours while a build stood in line refused the commit that preflight had passed (CodeRight and ViewRight, 23 December 2026).

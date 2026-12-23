@@ -9,11 +9,15 @@
 - Fix: the semantic index status says whether the model is on the computer while meaning search is off, and reports the progress of a running install. A second install request joins the first instead of failing as busy. (bogusyogi/mailright#61)
 - Fix: being offline, throttled or signed out no longer uses up one of a queued label change's five attempts, so a long outage cannot leave the change on this computer only. Google's own failures (5xx) no longer count either. (bogusyogi/mailright#15)
 
+- Dependency requirements raised to the versions published with this release.
+
 ## 0.1.1
+
 - Fix: `accounts.sync_all` stores a new account's 50 newest inbox messages and returns; the background loop runs the full sync. It used to wait for several hundred messages.
 - Fix: the archive download starts after an account's first full sync, and starts again after a later full sync to fetch the bodies that sync leaves out.
 
 ## 0.1.0
+
 - `drafts.send_email` errors that leave nothing in the outbox start with `not queued: `; a sent message whose outcome cannot be recorded says not to resend it.
 - `mail.list_attachments` fetches a listing stored without Content-IDs once more, and falls back to the stored one when Gmail cannot be asked.
 - `mail.list_threads` pages by cursor with optional `unread_only`, `sort`, `limit`; new `mail.count_threads`.

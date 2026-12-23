@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.7
+
+- `copy_zone` and `ZoneCopy`: copy every record of one `Backend` zone into another, for a move between sync providers. Records are matched by record name, so a repeat adds nothing; where both sides hold a record, the later `updatedAt` stays. Tombstones travel. The source is not changed. Additive.
+
 ## 0.4.6
 
 - New feature and module `history-recovery` (moved from HeardRight, heardright#349): `HistoryRecovery` joins the recovery ledger to rightkit-db's encrypted lifecycle. The app gives its marker file, its clock and, when it syncs, its consent. Additive.

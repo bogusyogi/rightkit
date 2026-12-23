@@ -7,6 +7,7 @@ import Darwin
 import Foundation
 import ImageIO
 import ServiceManagement
+import UniformTypeIdentifiers
 import UserNotifications
 
 /// The macOS implementation of `HubPlatformServices`. This file is the only place in the hub that
@@ -201,6 +202,27 @@ public final class MacPlatformServices: HubPlatformServices {
             guard panel.runModal() == .OK, let url = panel.url else { return nil }
             return url.path
         }
+    }
+
+    /// Shows an open panel that chooses one app, starting in /Applications. The id is the app's
+    /// bundle identifier and the name is its file name without `.app`.
+    public func chooseApp(prompt: String) async throws -> HubChosenApp? {
+        let chosen = await MainActor.run { () -> URL? in
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.applicationBundle]
+            panel.allowsMultipleSelection = false
+            panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+            panel.message = prompt
+            panel.prompt = "Choose"
+            NSApp.activate()
+            return panel.runModal() == .OK ? panel.url : nil
+        }
+        guard let chosen else { return nil }
+        let name = chosen.deletingPathExtension().lastPathComponent
+        guard let id = Bundle(url: chosen)?.bundleIdentifier, !id.isEmpty else {
+            throw HubPlatformError.failed("\(name) has no bundle identifier")
+        }
+        return HubChosenApp(id: id, name: name)
     }
 
     /// Decodes with ImageIO, off the main thread: a thumbnail no larger than `maxPixel` on its longest

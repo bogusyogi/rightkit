@@ -178,6 +178,68 @@ pub struct AdapterCounters {
     pub sent: u64,
 }
 
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HardwareAdapter {
+    pub counters: AdapterCounters,
+    pub up: bool,
+}
+
+/// The adapters Windows flags as hardware, loopback and tunnel types left out, so that traffic
+/// is not counted twice. `None` when the OS refuses the interface table.
+#[cfg(windows)]
+pub fn read_hardware_adapters() -> Option<Vec<HardwareAdapter>> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        FreeMibTable, GetIfTable2, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211,
+        IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL, MIB_IF_TABLE2,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+
+    const HARDWARE_INTERFACE: u8 = 1;
+    const IF_TYPE_WWANPP: u32 = 243;
+    const IF_TYPE_WWANPP2: u32 = 244;
+
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    // SAFETY: `table` is a valid out-pointer to a null `*mut MIB_IF_TABLE2`; on success the
+    // call stores a table it allocated, which is read below and freed with `FreeMibTable`.
+    let status = unsafe { GetIfTable2(&mut table) };
+    if status.0 != 0 || table.is_null() {
+        return None;
+    }
+    // SAFETY: `table` is non-null and was filled by `GetIfTable2`, so `Table` holds
+    // `NumEntries` contiguous rows; the table is not freed until the rows are no longer used
+    // (they are copied into `HardwareAdapter` values before `FreeMibTable`).
+    let rows = unsafe {
+        std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
+    };
+    let found = rows
+        .iter()
+        .filter(|row| {
+            row.InterfaceAndOperStatusFlags._bitfield & HARDWARE_INTERFACE != 0
+                && row.Type != IF_TYPE_SOFTWARE_LOOPBACK
+                && row.Type != IF_TYPE_TUNNEL
+        })
+        .map(|row| HardwareAdapter {
+            counters: AdapterCounters {
+                index: row.InterfaceIndex,
+                kind: match row.Type {
+                    IF_TYPE_IEEE80211 => "Wi-Fi",
+                    IF_TYPE_ETHERNET_CSMACD => "Ethernet",
+                    IF_TYPE_WWANPP | IF_TYPE_WWANPP2 => "Cellular",
+                    _ => "Network",
+                },
+                received: row.InOctets,
+                sent: row.OutOctets,
+            },
+            up: row.OperStatus == IfOperStatusUp,
+        })
+        .collect();
+    // SAFETY: `table` came from `GetIfTable2` above, is freed exactly once, and `rows` is not
+    // used after this point.
+    unsafe { FreeMibTable(table as *const _) };
+    Some(found)
+}
+
 /// Bytes per second since `before`. An adapter whose counter went backwards (reset) is
 /// skipped; `None` when no adapter was present in both samples or `elapsed` is zero.
 pub fn net_rate(

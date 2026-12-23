@@ -4,6 +4,7 @@
 
 pub mod bounded;
 pub(crate) mod capture_safety;
+pub mod chat_send;
 pub(crate) mod clip;
 pub mod clipboard_text;
 pub mod dialog;
@@ -74,6 +75,12 @@ pub struct WinPlatform {
 }
 
 impl WinPlatform {
+    /// The top-level window that would receive a click at this screen point, tool and untitled
+    /// windows included.
+    pub fn window_at(&self, x: f64, y: f64) -> Option<u64> {
+        sys::window_at(x, y)
+    }
+
     /// The full constructor. It has two process-level side effects before returning:
     ///
     /// 1. **DPI awareness.** Calls `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` so UIA
@@ -211,6 +218,9 @@ impl Platform for WinPlatform {
     }
     fn activate(&self, pid: i32) -> bool {
         sys::activate(pid)
+    }
+    fn activate_window(&self, pid: i32, window: u64) -> bool {
+        sys::activate_window(pid, window)
     }
     fn foreground(&self, pid: i32, ev: &InputEvent) -> Result<()> {
         // Checked before every event, not once per act: the user or another app can take the foreground
