@@ -822,11 +822,11 @@
     "rightkit-app-cli": "0.1.0",
     "rightkit-app-host": "0.1.3",
     "rightkit-app-icon": "0.1.2",
-    "rightkit-app-lock": "0.1.3",
+    "rightkit-app-lock": "0.1.4",
     "rightkit-app-manager": "0.3.0",
     "rightkit-app-settings": "0.4.7",
     "rightkit-app-update": "0.2.1",
-    "rightkit-apple-ops": "0.2.0",
+    "rightkit-apple-ops": "0.2.1",
     "rightkit-approvals": "0.2.4",
     "rightkit-asr": "0.6.0",
     "rightkit-assist": "0.1.3",
@@ -933,7 +933,7 @@
     "rightkit-library": "0.3.1",
     "rightkit-license": "0.3.7",
     "rightkit-llm": "0.9.0",
-    "rightkit-local-gen": "0.1.4",
+    "rightkit-local-gen": "0.1.5",
     "rightkit-logs": "0.4.8",
     "rightkit-mail": "0.1.4",
     "rightkit-mail-agent-cli": "0.1.1",
@@ -989,7 +989,7 @@
     "rightkit-remote-run": "0.1.0",
     "rightkit-repo-graph": "0.5.0",
     "rightkit-repo-graph-grammars": "0.1.1",
-    "rightkit-research": "0.1.2",
+    "rightkit-research": "0.1.3",
     "rightkit-review": "0.6.1",
     "rightkit-roots": "0.3.5",
     "rightkit-sandbox": "0.7.1",
@@ -1018,11 +1018,11 @@
     "rightkit-transcript": "0.4.2",
     "rightkit-transcript-library": "0.1.11",
     "rightkit-tts": "0.3.2",
-    "rightkit-tts-qwen": "0.3.0",
+    "rightkit-tts-qwen": "0.3.1",
     "rightkit-tts-qwen-sys": "0.1.5",
     "rightkit-typeset": "0.1.2",
     "rightkit-vad": "0.2.0",
-    "rightkit-vault": "0.3.0",
+    "rightkit-vault": "0.3.1",
     "rightkit-vault-agent": "0.2.1",
     "rightkit-vault-cli": "0.2.1",
     "rightkit-vault-connectors": "0.2.0",
@@ -1604,7 +1604,8 @@
     "rightkit-app-lock": [
       "0.1.0",
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-app-manager": [
       "0.2.2",
@@ -2270,7 +2271,8 @@
       "0.8.0"
     ],
     "rightkit-local-gen": [
-      "0.1.3"
+      "0.1.3",
+      "0.1.4"
     ],
     "rightkit-logs": [
       "0.2.0",
@@ -2870,7 +2872,8 @@
     ],
     "rightkit-tts-qwen": [
       "0.2.6",
-      "0.2.7"
+      "0.2.7",
+      "0.3.0"
     ],
     "rightkit-tts-qwen-sys": [
       "0.1.2"
@@ -2886,7 +2889,8 @@
     ],
     "rightkit-vault": [
       "0.1.0",
-      "0.2.0"
+      "0.2.0",
+      "0.3.0"
     ],
     "rightkit-vault-agent": [
       "0.1.0",
@@ -2976,6 +2980,12 @@
     ],
     "rightkit-mail-agent-cli": [
       "0.1.0"
+    ],
+    "rightkit-apple-ops": [
+      "0.2.0"
+    ],
+    "rightkit-research": [
+      "0.1.2"
     ]
   }
 }

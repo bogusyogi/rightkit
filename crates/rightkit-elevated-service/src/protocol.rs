@@ -130,8 +130,20 @@ mod tests {
     #[test]
     fn command_hash_is_64_hex_digits_and_repeatable() {
         crate::install_test_config();
-        let first = hash_of("req-1", "machine", r"C:\Windows\System32", r"C:\p\sort.exe", &["sort", "x"]);
-        let second = hash_of("req-1", "machine", r"C:\Windows\System32", r"C:\p\sort.exe", &["sort", "x"]);
+        let first = hash_of(
+            "req-1",
+            "machine",
+            r"C:\Windows\System32",
+            r"C:\p\sort.exe",
+            &["sort", "x"],
+        );
+        let second = hash_of(
+            "req-1",
+            "machine",
+            r"C:\Windows\System32",
+            r"C:\p\sort.exe",
+            &["sort", "x"],
+        );
         assert_eq!(first, second);
         assert_eq!(first.len(), 64);
         assert!(first.bytes().all(|c| c.is_ascii_hexdigit()));
@@ -158,12 +170,18 @@ mod tests {
     #[test]
     fn command_hash_does_not_blur_field_or_argument_boundaries() {
         crate::install_test_config();
-        assert_ne!(hash_of("ab", "c", "", "", &[]), hash_of("a", "bc", "", "", &[]));
+        assert_ne!(
+            hash_of("ab", "c", "", "", &[]),
+            hash_of("a", "bc", "", "", &[])
+        );
         assert_ne!(
             hash_of("r", "m", "", "", &["ab", "c"]),
             hash_of("r", "m", "", "", &["a", "bc"])
         );
-        assert_ne!(hash_of("r", "m", "", "", &[]), hash_of("r", "m", "", "", &[""]));
+        assert_ne!(
+            hash_of("r", "m", "", "", &[]),
+            hash_of("r", "m", "", "", &[""])
+        );
     }
 
     #[test]

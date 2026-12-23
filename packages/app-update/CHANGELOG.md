@@ -2,6 +2,7 @@
 
 ## 0.4.12 (unpublished)
 
+- `createBootProbation` and the native owner run one set of vectors. `begin` now refuses a version or an install path that is empty, over 256 bytes or has control characters, as native does, and a failure carries `lastStage`. It still refuses a blank install path, which native accepts. `createNativeBootProbation` passes `lastStage` on too; it was dropped.
 - `createNativeAutoUpdateClient` takes `canInstall`, `shouldAutoInstall` and `deferReason`, as `createAutoUpdateClient` does, so an app whose updates install by themselves can move to the native host and keep that setting. Without them a check never installs. `installAvailable` looks up an update found more than 50 minutes ago again, since the host forgets it after an hour, and a second call joins the first.
 - `busyWhenStateIn`, `desktopUpdatePlatform` and `updateSessionLog`. Moved from a host app; additive.
 - `updateStatusText`: one line for an update status, with every word from the app. Additive.

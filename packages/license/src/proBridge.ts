@@ -2,7 +2,7 @@
 // `rightkit_tauri_shell::host::pro_bridge`). Typed calls over the app's native commands; the bridge
 // token never reaches this layer, and there is no "sync now" (publish and consume are driven by
 // launch, activation and the opt-in toggle).
-import type { LicenseInvoke, LicenseView } from './index.js';
+import type { LicenseClient, LicenseInvoke, LicenseView } from './index.js';
 
 export type ProResolutionStatus = 'off' | 'blocked_no_keychain' | 'ok';
 /** The native status (camelCase over the wire). `syncEnabled` is the pre-split Keychain flag. */
@@ -57,3 +57,15 @@ export function createProBridgeClient({ invoke, commands }: ProBridgeConfig) {
   };
 }
 export type ProBridgeClient = ReturnType<typeof createProBridgeClient>;
+
+/** `client` with the bridge rule after each activation. `deactivate` is unchanged: call `beforeDeactivate` before it. */
+export function licenseClientWithProBridge(client: LicenseClient, bridge: Pick<ProBridgeClient, 'afterActivate'>): LicenseClient {
+  return {
+    ...client,
+    async activate(key) {
+      const view = await client.activate(key);
+      await bridge.afterActivate(view);
+      return view;
+    },
+  };
+}

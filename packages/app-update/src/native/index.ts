@@ -564,7 +564,8 @@ function bootDecision(value: unknown): BootProbationDecision {
     const failedVersion = text(source.failedVersion, 256);
     const fromVersion = text(source.fromVersion, 256);
     const bootAttempts = numeric(source.bootAttempts);
-    return { kind: 'reinstall_required', failedVersion, fromVersion, bootAttempts, guidance: 'reinstall' };
+    const lastStage = source.lastStage === undefined ? {} : { lastStage: text(source.lastStage, 64) };
+    return { kind: 'reinstall_required', failedVersion, fromVersion, bootAttempts, ...lastStage, guidance: 'reinstall' };
   }
   return invalid();
 }

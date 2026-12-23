@@ -1,7 +1,8 @@
-//! Time helpers of the native client: RFC 3339 to Unix seconds, and seconds to the wire's
-//! milliseconds.
+//! Time helpers of the stored record and the native client: RFC 3339 to Unix seconds, and seconds
+//! to the wire's milliseconds.
 
 /// Unix seconds to Unix milliseconds, saturating.
+#[cfg(feature = "client")]
 pub(crate) fn to_ms(seconds: i64) -> i64 {
     seconds.saturating_mul(1000)
 }

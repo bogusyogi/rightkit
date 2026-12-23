@@ -6376,6 +6376,7 @@ version = "0.5.18"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
+ "rightkit-crypto",
  "secret-service",
  "serde",
  "serde_json",
@@ -6590,6 +6591,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
  "rightkit-credentials",
+ "rightkit-fs",
  "rightkit-http",
  "serde",
  "serde_json",
@@ -7036,7 +7038,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tts-qwen"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "getrandom 0.4.3",
  "hound",
@@ -7073,7 +7075,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "rightkit-credentials",

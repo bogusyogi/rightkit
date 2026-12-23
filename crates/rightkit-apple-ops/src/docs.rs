@@ -321,6 +321,7 @@ fn read(source: &Source, arguments: &Map<String, Value>) -> Result<Value, String
     let mut scanned = 0usize;
     let mut found: Option<(Value, SourcePointer)> = None;
     let mut incomplete_reason = None;
+    let mut unreadable = 0usize;
     while let Some(row) = rows
         .next()
         .map_err(|error| format!("Apple docs cache read failed: {error}"))?
@@ -357,6 +358,7 @@ fn read(source: &Source, arguments: &Map<String, Value>) -> Result<Value, String
             chunks.get(data_id).expect("inserted chunk").to_vec()
         };
         if offset < 0 || length < 0 || (offset as usize) > bytes.len() {
+            unreadable += 1;
             continue;
         }
         let end = (offset as usize)
@@ -364,7 +366,10 @@ fn read(source: &Source, arguments: &Map<String, Value>) -> Result<Value, String
             .min(bytes.len());
         let document: Value = match serde_json::from_slice(&bytes[offset as usize..end]) {
             Ok(value) => value,
-            Err(_) => continue,
+            Err(_) => {
+                unreadable += 1;
+                continue;
+            }
         };
         if document_paths(&document, &language)
             .iter()
@@ -400,7 +405,13 @@ fn read(source: &Source, arguments: &Map<String, Value>) -> Result<Value, String
         ));
     }
     let (document, pointer) = found.ok_or_else(|| {
-        format!("Apple documentation path not found after scanning {scanned} cache records: {path}")
+        let skipped = match unreadable {
+            0 => String::new(),
+            count => format!(" ({count} of them could not be read as a document)"),
+        };
+        format!(
+            "Apple documentation path not found after scanning {scanned} cache records{skipped}: {path}"
+        )
     })?;
     Ok(render_read(
         &document,
@@ -1043,6 +1054,17 @@ mod tests {
         assert_eq!(result["complete"], false);
         assert_eq!(result["incomplete"], true);
         assert!(result["resume"]["scan_offset"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn a_missing_path_names_the_records_that_could_not_be_read() {
+        let fixture = fixture_with(json!({}), 1);
+        fs::write(fixture.0.join("Contents/Resources/Documents/fs/1"), b"{").unwrap();
+        let error = invoke(
+            &json!({"operation":"read", "docset_path": fixture.0, "path":"/documentation/decoy-1"}),
+        )
+        .unwrap_err();
+        assert!(error.contains("1 of them could not be read"), "{error}");
     }
 
     #[test]

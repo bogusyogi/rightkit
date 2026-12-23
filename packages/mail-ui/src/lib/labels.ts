@@ -165,7 +165,7 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   composeGroupNotAdded: (name) => `"${name}" was not added: its draft is no longer open.`,
   composeAttachmentMissed: (names) => `${names} was not attached: its draft was closed before the file was ready.`,
   composeAttachmentsTooLarge: (name, maxMb) => `${name} was not attached: files on one message can total ${maxMb} MB.`,
-  composeAiNotApplied: "The rewrite was not applied because another draft is open now.",
+  composeAiNotApplied: "The rewrite was not applied because the message has changed or another draft is open now.",
   draftNotStored: (textKept) =>
     textKept
       ? "The draft's files could not be saved on this computer; only its text is saved. Remove some files before you quit."
@@ -211,7 +211,7 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   downloadRiskyConfirm: (name) => `"${name}" is an executable or script type that can harm your computer. Download anyway?`,
   downloadScanning: (name) => `Saved ${name} — scanning…`,
   downloadThreat: (name) => `Warning: Antivirus scan flagged a threat in ${name}.`,
-  downloadClean: (name) => `Saved ${name} (scanned clean)`,
+  downloadClean: (name) => `Saved ${name} (no threat found)`,
   downloadNotScanned: (name) => `Saved ${name} (AV scan unavailable)`,
   attachmentNotFound: (name) => `Attachment not found: ${name}`,
   savedToDrive: (name) => `Saved ${name} to Drive`,

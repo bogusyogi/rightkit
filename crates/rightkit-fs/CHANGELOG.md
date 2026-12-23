@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+- Windows: a scan that failed is `Unavailable`, not `Threat`. Defender answers exit status 2 for both, so a clean download could be blocked; the failure code in its output tells them apart. It stays `Threat` without a clear failure code, when the output names a path or has more than two lines, and for the virus codes of Windows and all codes of Defender itself (`0x8050....`).
+- `ScanVerdict::Clean` is documented as "the scanner reported nothing": it may answer that for a folder it is told to leave out.
 - Windows: `malware_scan` finds the Defender scanner in `C:\Program Files\Windows Defender` on a PC without the `Platform` folder. It stopped at the missing folder, so every scan there was `Unavailable`.
+- Add `publish_download_scanned` and `SavedDownload` (feature `fs`): the save also returns the scanner's verdict, so an app can say that a file was saved but not scanned. `publish_download` is unchanged. Additive.
 
 ## 0.5.6
 

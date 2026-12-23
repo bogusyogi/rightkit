@@ -115,9 +115,11 @@ impl TokenSource for CredentialTokenSource {
 /// Load + bound a token from any source, mapping outcomes onto the engine's
 /// error vocabulary: missing -> NoLicense, source failure / oversized /
 /// empty -> Unreadable.
+/// The token and, when the source handed over a whole record that holds a device lease, the
+/// first second that lease no longer covers.
 pub(crate) fn load_bounded_token(
     source: &dyn TokenSource,
-) -> Result<String, EngineEntitlementError> {
+) -> Result<(String, Option<i64>), EngineEntitlementError> {
     let raw = source
         .load_token()
         .map_err(EngineEntitlementError::Unreadable)?
@@ -142,7 +144,7 @@ pub(crate) fn load_bounded_token(
                 "token too large".to_string(),
             ));
         }
-        return Ok(inner);
+        return Ok((inner, crate::record_text::record_lease_end(token)));
     }
-    Ok(token.to_string())
+    Ok((token.to_string(), None))
 }

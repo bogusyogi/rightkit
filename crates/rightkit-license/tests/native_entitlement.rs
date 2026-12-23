@@ -26,6 +26,7 @@ impl NativeEntitlementSource for Source {
                 device_binding: "dev-1".to_string(),
                 clock_initialized: false,
                 revision: "1".to_string(),
+                lease_end: None,
             }),
         })
     }

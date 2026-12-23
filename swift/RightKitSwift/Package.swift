@@ -145,8 +145,9 @@ let package = Package(
         .target(name: "RightKitIntents", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitIntentsTests", dependencies: ["RightKitIntents"]),
         .target(name: "RightKitAppleCredentials"),
-        // Extension lifecycle and bounded bridge for an ASCredentialProviderViewController host (rightkit#968). No test target: end-to-end on a device only.
+        // Extension lifecycle and bounded bridge for an ASCredentialProviderViewController host (rightkit#968). The bridge is tested on iOS; the controller needs a device.
         .target(name: "RightKitCredentialProvider"),
+        .testTarget(name: "RightKitCredentialProviderTests", dependencies: ["RightKitCredentialProvider"]),
         // Credential-provider core for the Apple apps: provider vocabulary, WebAuthn answer checks, the strict origin parser,
         // identity-store sync, the engine backend, enrolment and the extension controller. Hosts supply names, wording and views.
         // Swift 5 mode: the AuthenticationServices and LocalAuthentication classes are not Sendable.
@@ -247,8 +248,10 @@ let package = Package(
         .testTarget(name: "RightKitSettingsModelTests", dependencies: ["RightKitSettingsModel"]),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore"]),
         // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
         .target(name: "RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage"]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
         .testTarget(name: "RightKitHubTests", dependencies: ["RightKitHub", "RightKitHubQA"]),
@@ -264,6 +267,7 @@ let package = Package(
         .target(name: "RightKitCLIProtocol"),
         // Outbound URL policy against server-side request forgery (rightkit#762).
         .target(name: "RightKitURLPolicy"),
+        .testTarget(name: "RightKitURLPolicyTests", dependencies: ["RightKitURLPolicy"]),
         // MDM-managed connection presets: strict parsing, HTTPS-only validation and the managed-configuration observer.
         .target(name: "RightKitManagedConfig"),
         // Platform hosts for engine tools; today the on-demand resource pack manager (iOS).

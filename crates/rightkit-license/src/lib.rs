@@ -89,6 +89,7 @@ mod revocation;
 #[cfg(feature = "subject-entitlement")]
 mod subject;
 pub mod suite_api;
+mod time;
 mod update_credentials;
 
 #[cfg(feature = "engine-gate")]
@@ -166,7 +167,7 @@ pub use engine::{
 pub use engine_snapshot::{
     EngineSnapshotCell, OwnerLedgerReader, SnapshotError, SnapshotLedgerReader, CLOCK_FRESH,
     CLOCK_INITIALIZED, DEFAULT_CLOCK_FILE, SNAPSHOT_CLOCK, SNAPSHOT_CLOCK_STATE, SNAPSHOT_DEVICE,
-    SNAPSHOT_NAMES, SNAPSHOT_NAMES_WITH_CLOCK, SNAPSHOT_TOKEN,
+    SNAPSHOT_LEASE_END, SNAPSHOT_NAMES, SNAPSHOT_NAMES_WITH_CLOCK, SNAPSHOT_TOKEN,
 };
 pub use file_store::{
     ClosureClockStore, ClosureClockStoreError, CrossProcessLock, FileClockStore,

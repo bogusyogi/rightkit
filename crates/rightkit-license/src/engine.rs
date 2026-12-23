@@ -51,6 +51,7 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::{
@@ -112,6 +113,7 @@ type DeviceSource = Box<dyn Fn() -> Result<String, String> + Send + Sync>;
 type WallClock = Box<dyn Fn() -> Result<i64, String> + Send + Sync>;
 type ClockFlag = Box<dyn Fn() -> bool + Send + Sync>;
 type Generation = Box<dyn Fn() -> u64 + Send + Sync>;
+type LeaseEnd = Box<dyn Fn() -> Option<i64> + Send + Sync>;
 
 /// Static inputs of an engine verifier.
 pub struct EngineEntitlementsConfig {
@@ -125,6 +127,8 @@ pub struct EngineEntitlementsConfig {
     revoked: RevokedIds,
     clock_initialized: Option<ClockFlag>,
     generation: Option<Generation>,
+    /// The lease end delivered beside a bare token (the engine snapshot).
+    lease_end: Option<LeaseEnd>,
 }
 
 impl EngineEntitlementsConfig {
@@ -149,6 +153,7 @@ impl EngineEntitlementsConfig {
             revoked: RevokedIds::new(),
             clock_initialized: None,
             generation: None,
+            lease_end: None,
         }
     }
 
@@ -210,6 +215,15 @@ impl EngineEntitlementsConfig {
         self.with_token_source(CredentialTokenSource::new(reader))
     }
 
+    #[cfg(feature = "engine-snapshot")]
+    pub(crate) fn with_lease_end(
+        mut self,
+        lease_end: impl Fn() -> Option<i64> + Send + Sync + 'static,
+    ) -> Self {
+        self.lease_end = Some(Box::new(lease_end));
+        self
+    }
+
     /// Cache TTL in seconds, clamped to `0..=`[`MAX_CACHE_TTL_SECS`]. `0` disables caching.
     pub fn with_cache_ttl_secs(mut self, ttl: i64) -> Self {
         self.ttl_secs = ttl.clamp(0, MAX_CACHE_TTL_SECS);
@@ -219,6 +233,7 @@ impl EngineEntitlementsConfig {
 
 struct Cached {
     entitlement: Entitlement,
+    lease_end: Option<i64>,
     verified_at: i64,
     /// The licence-change generation this verdict was verified under (always 0 unless a
     /// `LicenseInvalidation` is attached). A verdict from an older generation is never served.
@@ -231,6 +246,9 @@ pub struct EngineEntitlements<C = SystemClock> {
     clock: C,
     wall: WallClock,
     cache: Mutex<Option<Cached>>,
+    /// Counts `invalidate` calls (changed under the cache lock), so a check that was in flight
+    /// across one does not store its verdict.
+    invalidations: AtomicU64,
     #[cfg(feature = "client")]
     invalidation: Option<crate::LicenseInvalidation>,
 }
@@ -251,6 +269,7 @@ impl<C: TrustedClock> EngineEntitlements<C> {
             clock,
             wall: Box::new(system_now_unix),
             cache: Mutex::new(None),
+            invalidations: AtomicU64::new(0),
             #[cfg(feature = "client")]
             invalidation: None,
         }
@@ -304,6 +323,7 @@ impl<C: TrustedClock> EngineEntitlements<C> {
     /// only make the next check stricter or equal: it never grants anything.
     pub fn invalidate(&self) {
         if let Ok(mut guard) = self.cache.lock() {
+            self.invalidations.fetch_add(1, Ordering::SeqCst);
             *guard = None;
         }
     }
@@ -313,6 +333,7 @@ impl<C: TrustedClock> EngineEntitlements<C> {
         // Read before verifying: a change that lands during the verification leaves the new
         // verdict marked with the older generation, so it is not served afterwards.
         let generation = self.generation_now();
+        let invalidations = self.invalidations.load(Ordering::SeqCst);
         let wall = (self.wall)()
             .map_err(|e| EngineEntitlementError::Clock(ClockRefusal::Unavailable(e)))?;
         let initialized = self
@@ -330,19 +351,23 @@ impl<C: TrustedClock> EngineEntitlements<C> {
                 if self.cfg.ttl_secs > 0
                     && (0..self.cfg.ttl_secs).contains(&age)
                     && now < c.entitlement.exp
+                    && c.lease_end.is_none_or(|end| now < end)
                     && c.generation == generation
                 {
                     return Ok(c.entitlement.clone());
                 }
             }
         }
-        let ent = self.verify_stored(now)?;
+        let (ent, lease_end) = self.verify_stored(now)?;
         if let Ok(mut guard) = self.cache.lock() {
-            *guard = Some(Cached {
-                entitlement: ent.clone(),
-                verified_at: now,
-                generation,
-            });
+            if self.invalidations.load(Ordering::SeqCst) == invalidations {
+                *guard = Some(Cached {
+                    entitlement: ent.clone(),
+                    lease_end,
+                    verified_at: now,
+                    generation,
+                });
+            }
         }
         Ok(ent)
     }
@@ -370,8 +395,11 @@ impl<C: TrustedClock> EngineEntitlements<C> {
         }
     }
 
-    fn verify_stored(&self, now: i64) -> Result<Entitlement, EngineEntitlementError> {
-        let token = match &self.cfg.token_source {
+    fn verify_stored(
+        &self,
+        now: i64,
+    ) -> Result<(Entitlement, Option<i64>), EngineEntitlementError> {
+        let (token, record_end) = match &self.cfg.token_source {
             Some(source) => credential_source::load_bounded_token(source.as_ref())?,
             None => credential_source::load_bounded_token(&FileTokenSource::new(
                 self.cfg.data_root.join(&self.cfg.token_file),
@@ -383,9 +411,19 @@ impl<C: TrustedClock> EngineEntitlements<C> {
                 "empty device identity".to_string(),
             ));
         }
+        let delivered_end = self.cfg.lease_end.as_ref().and_then(|end| end());
+        let lease_end = record_end.into_iter().chain(delivered_end).min();
+        let leased = |entitlement: Entitlement| match lease_end {
+            Some(end) if now >= end => Err(EngineEntitlementError::Invalid(VerifyError::Expired {
+                exp: end,
+                now,
+            })),
+            _ => Ok((entitlement, lease_end)),
+        };
         if self.cfg.revoked.is_empty() {
             return crate::verify_token(&token, &self.cfg.pubkey, &self.cfg.app, &device, now)
-                .map_err(EngineEntitlementError::Invalid);
+                .map_err(EngineEntitlementError::Invalid)
+                .and_then(leased);
         }
         match verify_token_not_revoked(
             &token,
@@ -395,9 +433,48 @@ impl<C: TrustedClock> EngineEntitlements<C> {
             now,
             &self.cfg.revoked,
         ) {
-            Ok(entitlement) => Ok(entitlement),
+            Ok(entitlement) => leased(entitlement),
             Err(RevocationError::Verify(error)) => Err(EngineEntitlementError::Invalid(error)),
             Err(RevocationError::Revoked { id }) => Err(EngineEntitlementError::Revoked(id)),
         }
+    }
+}
+
+#[cfg(test)]
+mod invalidation_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, OnceLock, Weak};
+
+    const KEY: [u8; 32] = [
+        0x6c, 0x8e, 0xdc, 0x05, 0x9a, 0x57, 0x7c, 0xb4, 0xf4, 0x1f, 0x19, 0xcc, 0x00, 0x9b, 0x54,
+        0xa5, 0x10, 0xe3, 0x86, 0x57, 0x3d, 0x42, 0xc7, 0xee, 0xa8, 0xdb, 0x80, 0x91, 0x27, 0xeb,
+        0x50, 0xd3,
+    ];
+    // test-vectors/license-v2.json, app heardright, device dev-1.
+    const TOKEN: &str = "eyJ2IjoyLCJpZCI6ImxpY18xIiwiYXBwIjoiaGVhcmRyaWdodCIsInRpZXIiOiJwcm8iLCJmZWF0dXJlcyI6WyJ3YWtlX3dvcmQiLCJ2b2ljZV9jb21tYW5kcyJdLCJkZXZpY2VfaWQiOiJkZXYtMSIsImlhdCI6MTAwMCwiZXhwIjo5OTk5OTk5OTk5fQ.JNmWEwG16VehpwJz9SooQIia0k1Ht0c150jca86h7sAnFj9tKuPO8yZhfyR48vx3Yd_03RQyYYtbKm08TCgsBg";
+
+    #[test]
+    fn a_check_in_flight_across_invalidate_stores_no_verdict() {
+        let engine: Arc<OnceLock<Weak<EngineEntitlements>>> = Arc::new(OnceLock::new());
+        let gone = Arc::new(AtomicBool::new(false));
+        let (seen, removed) = (engine.clone(), gone.clone());
+        let cfg = EngineEntitlementsConfig::new(KEY, "heardright", PathBuf::new(), || {
+            Ok("dev-1".to_string())
+        })
+        .with_credential_reader(move || {
+            if removed.swap(true, Ordering::SeqCst) {
+                return Ok(None);
+            }
+            // The licence is removed while this first read is in flight.
+            if let Some(engine) = seen.get().and_then(Weak::upgrade) {
+                engine.invalidate();
+            }
+            Ok(Some(TOKEN.to_string()))
+        });
+        let verifier = Arc::new(EngineEntitlements::new(cfg));
+        assert!(engine.set(Arc::downgrade(&verifier)).is_ok());
+        assert!(verifier.current().is_ok());
+        assert_eq!(verifier.current(), Err(EngineEntitlementError::NoLicense));
     }
 }

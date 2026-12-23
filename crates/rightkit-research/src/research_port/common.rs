@@ -9,7 +9,11 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
+use std::time::Duration;
 
+use rightkit_fs::atomic::{
+    atomic_write_with_access_denied_retry, AccessDeniedRetry, AtomicOptions, RetryPolicy,
+};
 use sha2::{Digest, Sha256};
 
 /// RFC3339 UTC timestamp truncated to whole seconds, `Z` suffix — matches
@@ -67,20 +71,18 @@ pub fn sha256_text(text: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// `common.atomic_write_text`: write via a sibling temp file, fsync, then
-/// rename over the destination.
+/// `common.atomic_write_text`: write via a sibling temp file unique to this write, fsync, then
+/// replace the destination. The temp file is removed when the write fails.
 pub fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
-    let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("out");
-    let tmp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-    {
-        let mut f = fs::File::create(&tmp_path)?;
-        f.write_all(text.as_bytes())?;
-        f.flush()?;
-        f.sync_all()?;
-    }
-    fs::rename(&tmp_path, path)?;
+    let options = AtomicOptions {
+        create_parents: true,
+        ..AtomicOptions::default()
+    };
+    // Windows refuses a replace for a moment while another writer is replacing the same file.
+    let retry = AccessDeniedRetry::new(RetryPolicy::new(4, Duration::from_millis(100)));
+    atomic_write_with_access_denied_retry(path, options.into(), retry, |file| {
+        file.write_all(text.as_bytes())
+    })?;
     Ok(())
 }
 
@@ -132,6 +134,43 @@ mod tests {
         let path = dir.join("out.txt");
         atomic_write_text(&path, "hello\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "hello\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_writers_of_one_file_both_succeed_and_leave_one_whole_version() {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-research-port-test-race-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("out.txt");
+        let versions = ["a".repeat(4096), "b".repeat(4096)];
+        std::thread::scope(|scope| {
+            for version in &versions {
+                scope.spawn(|| {
+                    for _ in 0..50 {
+                        atomic_write_text(&path, version).unwrap();
+                    }
+                });
+            }
+        });
+        assert!(versions.contains(&fs::read_to_string(&path).unwrap()));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-research-port-test-failed-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("out.txt");
+        fs::create_dir_all(path.join("held")).unwrap();
+        assert!(atomic_write_text(&path, "x").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

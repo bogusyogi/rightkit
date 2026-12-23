@@ -2,7 +2,7 @@
 //! load / save / rotate / reset.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rightkit_credentials::Secret;
@@ -12,7 +12,9 @@ use zeroize::Zeroizing;
 
 use crate::blob::{open_blob, rewrap, seal_blob, Blob};
 use crate::error::{Error, Result};
-use crate::keys::{CachedKeys, ClientSecretStore, ServerKeyCache, ServerKeySource, ServerKeys};
+use crate::keys::{
+    CachedKeys, ClientSecretStore, ServerKey, ServerKeyCache, ServerKeySource, ServerKeys, KEY_LEN,
+};
 
 pub type SecretMap = BTreeMap<String, Secret>;
 /// Supplies a fresh Google ID token. Called only when the service must be contacted.
@@ -138,6 +140,17 @@ pub struct Vault {
     client: Arc<dyn ClientSecretStore>,
     blobs: Arc<dyn BlobStore>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    trust: Mutex<CacheTrust>,
+}
+
+/// Whether the cached key may be used. Held while the cache is written, so a revocation and a late
+/// fetch cannot interleave.
+#[derive(Default)]
+struct CacheTrust {
+    /// Set by a revocation: the cached key is not read again until a new one has been stored.
+    distrusted: bool,
+    /// Counts revocations and sign-outs; a key asked for before the latest one is not cached.
+    dropped: u64,
 }
 
 impl Vault {
@@ -161,6 +174,7 @@ impl Vault {
             client,
             blobs,
             clock,
+            trust: Mutex::default(),
         }
     }
 
@@ -252,15 +266,16 @@ impl Vault {
     /// confirmed losing the stored secrets. If the final write fails, call it again.
     pub fn reset(&self, token: IdToken) -> Result<()> {
         let tok = Zeroizing::new(token()?);
+        let asked_at = self.trust().dropped;
         let keys = match self.source.reset(&tok) {
             Ok(k) => k,
             Err(e @ (Error::Revoked | Error::Denied)) => {
-                let _ = self.cache.clear();
+                self.revoke_cached_key();
                 return Err(e);
             }
             Err(e) => return Err(e),
         };
-        self.remember(&keys);
+        self.remember(&keys, asked_at);
         let client = self.client.get_or_create()?;
         let blob = seal_blob(
             &b"{}"[..],
@@ -281,28 +296,61 @@ impl Vault {
     /// client secret stays on this device; decrypting again needs the service. To also drop
     /// the client secret use `CredentialsClientSecret::delete`.
     pub fn sign_out(&self) -> Result<()> {
+        let mut trust = self.trust();
+        trust.dropped += 1;
         self.cache.clear()
     }
 
+    fn trust(&self) -> MutexGuard<'_, CacheTrust> {
+        self.trust.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Best effort: a failed cache write (locked or missing keychain) costs offline use, not
-    /// correctness, so it does not fail the call.
-    fn remember(&self, keys: &ServerKeys) {
-        let _ = self.cache.store(&CachedKeys {
+    /// correctness, so it does not fail the call. `asked_at` is the drop count when the key was
+    /// asked for: a key that arrives after a later revocation or sign-out is not cached.
+    fn remember(&self, keys: &ServerKeys, asked_at: u64) {
+        let mut trust = self.trust();
+        if trust.dropped != asked_at {
+            return;
+        }
+        let stored = self.cache.store(&CachedKeys {
             keys: keys.clone(),
             fetched_at: self.now(),
         });
+        if stored.is_ok() {
+            trust.distrusted = false;
+        }
+    }
+
+    /// Stop trusting the cached key. If it cannot be removed it is overwritten with an entry that
+    /// is never fresh (fetched in the future), so a later start does not trust it either. A cache
+    /// that refuses both writes stays distrusted for the life of this `Vault` only.
+    fn revoke_cached_key(&self) {
+        let mut trust = self.trust();
+        trust.distrusted = true;
+        trust.dropped += 1;
+        if self.cache.clear().is_err() {
+            let _ = self.cache.store(&CachedKeys {
+                keys: ServerKeys {
+                    current: ServerKey::new("revoked", [0; KEY_LEN]),
+                    previous: Vec::new(),
+                },
+                fetched_at: u64::MAX,
+            });
+        }
     }
 
     fn fetch_and_cache(&self, token: IdToken) -> Result<ServerKeys> {
         let tok = Zeroizing::new(token()?);
+        let asked_at = self.trust().dropped;
         match self.source.fetch(&tok) {
             Ok(keys) => {
-                self.remember(&keys);
+                self.remember(&keys, asked_at);
                 Ok(keys)
             }
             // Not entitled or erased: stop trusting the cached key at once.
             Err(e @ (Error::Revoked | Error::Denied)) => {
-                let _ = self.cache.clear();
+                self.revoke_cached_key();
                 Err(e)
             }
             Err(e) => Err(e),
@@ -314,7 +362,13 @@ impl Vault {
     /// cannot be read counts as a miss. A cache timestamp in the future (clock set back) is
     /// not trusted.
     fn keys_for(&self, token: IdToken, want: Option<&str>) -> Result<ServerKeys> {
-        if let Ok(Some(cached)) = self.cache.load() {
+        let distrusted = self.trust().distrusted;
+        let cached = if distrusted {
+            None
+        } else {
+            self.cache.load().ok().flatten()
+        };
+        if let Some(cached) = cached {
             let now = self.now();
             let fresh =
                 now >= cached.fetched_at && now - cached.fetched_at <= self.cfg.offline_grace_secs;
@@ -334,7 +388,7 @@ impl Vault {
 mod tests {
     use super::*;
     use crate::keys::{ClientSecret, ServerKey};
-    use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
 
     #[derive(Default)]
     struct MemBlob(Mutex<Option<Vec<u8>>>);
@@ -558,6 +612,77 @@ mod tests {
         assert!(matches!(r.vault.refresh(&tok), Err(Error::Revoked)));
         assert!(r.cache.load().unwrap().is_none());
         assert!(matches!(r.vault.load(&tok), Err(Error::Revoked)));
+    }
+
+    #[test]
+    fn a_key_that_arrives_after_a_revocation_or_sign_out_is_not_cached() {
+        let r = rig();
+        let asked_at = r.vault.trust().dropped;
+        r.vault.revoke_cached_key();
+        r.vault.remember(&bundle("k1", 1), asked_at);
+        assert!(r.cache.load().unwrap().is_none());
+
+        let asked_at = r.vault.trust().dropped;
+        r.vault.sign_out().unwrap();
+        r.vault.remember(&bundle("k1", 1), asked_at);
+        assert!(r.cache.load().unwrap().is_none());
+
+        // A key asked for afterwards is trusted again.
+        r.vault.refresh(&tok).unwrap();
+        assert!(r.cache.load().unwrap().is_some());
+        assert!(!r.vault.trust().distrusted);
+    }
+
+    /// A credential store that will not delete; `locked` also refuses writes.
+    #[derive(Default)]
+    struct StuckCache {
+        entry: MemCache,
+        locked: std::sync::atomic::AtomicBool,
+    }
+    impl ServerKeyCache for StuckCache {
+        fn load(&self) -> Result<Option<CachedKeys>> {
+            self.entry.load()
+        }
+        fn store(&self, e: &CachedKeys) -> Result<()> {
+            if self.locked.load(Ordering::SeqCst) {
+                return Err(Error::Cache("locked".into()));
+            }
+            self.entry.store(e)
+        }
+        fn clear(&self) -> Result<()> {
+            Err(Error::Cache("locked".into()))
+        }
+    }
+
+    #[test]
+    fn a_revoked_key_that_cannot_be_deleted_is_not_trusted() {
+        for locked in [false, true] {
+            let src = MockSource::new("k1", 1);
+            let cache = Arc::new(StuckCache::default());
+            let client = Arc::new(MemClient::default());
+            let blobs = Arc::new(MemBlob::default());
+            let start = || {
+                Vault::new(
+                    Config::new("heardright", "sub-1"),
+                    src.clone(),
+                    cache.clone(),
+                    client.clone(),
+                    blobs.clone(),
+                )
+                .with_clock(Arc::new(|| 1_000))
+            };
+            let vault = start();
+            vault.save(&tok, &secrets()).unwrap();
+            cache.locked.store(locked, Ordering::SeqCst);
+            src.set(Mode::Revoked);
+            assert!(matches!(vault.refresh(&tok), Err(Error::Revoked)));
+            src.set(Mode::Offline);
+            assert!(matches!(vault.load(&tok), Err(Error::Offline)));
+            // A later start can only be protected if the entry could be overwritten.
+            if !locked {
+                assert!(matches!(start().load(&tok), Err(Error::Offline)));
+            }
+        }
     }
 
     #[test]

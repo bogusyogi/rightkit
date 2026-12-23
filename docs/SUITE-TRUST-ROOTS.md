@@ -77,7 +77,7 @@ The owner hands the engine a `rightkit_credentials::handoff` snapshot of three v
 `engine_snapshot` module docs and the `rightkit-license` README; the contract of the pattern:
 
 * Owner: `LicenseClient::engine_snapshot()` when the engine starts and after every change (`LicenseClient::invalidation()`);
-  `LicenseClient::answer_engine_request(&request)` to answer an engine that asks (only the three names, snapshot mode).
+  `LicenseClient::answer_engine_request(&request)` to answer an engine that asks (`SNAPSHOT_NAMES` with `SNAPSHOT_LEASE_END`, snapshot mode).
 * Engine: `EngineSnapshotCell::apply(snapshot)`, then `EngineEntitlements::suite_snapshot(app, &cell, license_dir)`.
 * The engine has no input for a verdict; a failed owner read arrives as unreadable (never Free, never a stale token); a delivery replaces what
   the engine held and invalidates its cached verdict. `EngineEntitlementsConfig::with_revoked_ids` keeps an incident denylist
