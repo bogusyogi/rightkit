@@ -24,6 +24,7 @@
 //! * `phone_outbox`: items an owner sent to a paired phone, waiting for the phone to pick them up.
 //! * `phone_policy`: what a paired phone may do (per-device modes, held sends, uploads, send
 //!   de-duplication), independent of the host's method table.
+//! * `phone_typing`: the queue through which a local helper types a phone's message into a chat.
 //! * `host`: the circle host role's entry point: the host field, the status shape, the circle
 //!   state root and the trait an app implements to host the one circle (SERVICE-HOSTING H-1).
 //! * `host_support`: wiping secrets, refusal codes, relay files, admission state and the other
@@ -45,6 +46,7 @@ pub mod link;
 pub mod pairing;
 pub mod phone_outbox;
 pub mod phone_policy;
+pub mod phone_typing;
 pub mod policy;
 pub mod registry;
 pub mod relay_admit;

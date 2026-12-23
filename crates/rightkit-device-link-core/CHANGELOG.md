@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.6
+- Additive. `phone_typing` (`Typing`, `Job`, `Outcome`): the queue through which a local helper claims a phone's message and types it into a chat. `Typing::new` takes the helper's name for the fallback reasons. Not compiled here.
 
 - Additive (bogusyogi/coderight#784). `phone_policy` gains `skills.install` (`SkillInstalls`, `SkillOffer`, `SkillInstaller`): a skill a paired phone offers is held on `Asks` until the owner at the computer allows it, and only then handed to the host's own install pipeline. Declined, unanswered or malformed offers install nothing; a retry with the same `clientMsgId` installs once. Not compiled; no host calls it yet.
 
