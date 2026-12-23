@@ -3,6 +3,11 @@
 - Moved from an app (bogusyogi/heardright#349). `stage-xcframework --config <file>` builds a Rust static library into an XCFramework, writes a receipt of its sources inside it, and `--check` says whether the committed one is stale; the check needs no Rust and no Xcode. Building with it: not run.
 - Added `right-release model preflight r2|worker` with the `modelDelivery` section: the model objects, the public routes and the grant route answer as the app expects. Not run against a live service.
 - Added `upload --platform ios --marketing-version <v> --build-number <n> [--internal-only|--make-internal-only]`: assigns an existing TestFlight build to the configured groups. `iosPackage.projectRoot` lets the Xcode project sit elsewhere in the same repository; `iosPackage.buildSettingsFromEnv` passes build settings from the environment, fails when one is missing and never prints a value. Changed: `distribution.refusedEnv` replaces app-specific variable names. Not run against Apple.
+- Fixed: `right-release qualify` binds a crate to the lock of the workspace that owns it: the root `Cargo.lock` for a member, its own for a crate with `[workspace]` (#1505). It asked every crate for its own lock and stopped after the scans.
+- Fixed: `upload-large` and `pub-upload` no longer refuse a host without pnpm; uploads go up in process.
+- Fixed: a rule with no scan-gap id prints without `(undefined)`.
+- Fixed: the runtime budget list names every crate declared `held-resource`.
+- Fixed: `rightkit-gate --help` says that only `ci-only` rejects `--workspace`.
 - Fixed: `web-dist-check.mjs` has its policy tier in the command table (host-local utility: it writes one hash file beside the manifest).
 - Restored (rightkit#2302): after the Windows signing steps, each file the run signed (the MSIX package included), each binary a package hook rewrote and each stored unsigned binary whose bytes changed must carry a valid timestamped Authenticode signature by the product's signer; so must each Windows binary copied into the seal, after `preSeal`. Archives and installers are not unpacked. Otherwise the run stops with `RK_SIGNED_IN_PLACE_UNSIGNED`, `_INVALID`, `_WRONG_SIGNER`, `_MISSING` or `_BLOCKED` (no verifier). Not run on Windows.
 - Fixed: `right-release` asks git for the commit it builds without opening a console window on Windows.

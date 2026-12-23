@@ -21,6 +21,10 @@
       "ceilings": null,
       "requiredScale": null
     },
+    "rightkit-automation": {
+      "ceilings": null,
+      "requiredScale": null
+    },
     "rightkit-browser": {
       "ceilings": null,
       "requiredScale": null
@@ -29,7 +33,27 @@
       "ceilings": null,
       "requiredScale": null
     },
+    "rightkit-daemon-remote": {
+      "ceilings": null,
+      "requiredScale": null
+    },
+    "rightkit-elevated-service": {
+      "ceilings": null,
+      "requiredScale": null
+    },
     "rightkit-embed": {
+      "ceilings": null,
+      "requiredScale": null
+    },
+    "rightkit-fs": {
+      "ceilings": null,
+      "requiredScale": null
+    },
+    "rightkit-google-identity": {
+      "ceilings": null,
+      "requiredScale": null
+    },
+    "rightkit-gpu": {
       "ceilings": null,
       "requiredScale": null
     },
@@ -38,6 +62,10 @@
       "requiredScale": null
     },
     "rightkit-mcp": {
+      "ceilings": null,
+      "requiredScale": null
+    },
+    "rightkit-mesh-ffi": {
       "ceilings": null,
       "requiredScale": null
     },
@@ -53,11 +81,19 @@
       "ceilings": null,
       "requiredScale": null
     },
+    "rightkit-power": {
+      "ceilings": null,
+      "requiredScale": null
+    },
     "rightkit-record": {
       "ceilings": null,
       "requiredScale": null
     },
     "rightkit-sandbox": {
+      "ceilings": null,
+      "requiredScale": null
+    },
+    "rightkit-text-polish": {
       "ceilings": null,
       "requiredScale": null
     },
