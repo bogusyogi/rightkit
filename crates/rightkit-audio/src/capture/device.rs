@@ -141,6 +141,45 @@ fn macos_transport(platform_id: &str) -> CaptureTransport {
     }
 }
 
+/// The transport of the bus a Windows endpoint's adapter enumerates on. cpal knows `BTHENUM`
+/// only; a hands-free microphone is `BTHHFENUM`, and many laptop microphones are `INTELAUDIO`.
+#[cfg(any(target_os = "windows", test))]
+fn enumerator_transport(enumerator: &str) -> Option<CaptureTransport> {
+    let enumerator = enumerator.to_ascii_uppercase();
+    if enumerator.starts_with("BTH") {
+        Some(CaptureTransport::Bluetooth)
+    } else if enumerator == "HDAUDIO" || enumerator == "INTELAUDIO" {
+        Some(CaptureTransport::BuiltIn)
+    } else {
+        None
+    }
+}
+
+/// The endpoint's `DEVPKEY_Device_EnumeratorName`. Call on a thread cpal has initialised COM on.
+#[cfg(target_os = "windows")]
+fn windows_enumerator(platform_id: &str) -> Option<String> {
+    use windows::core::{GUID, HSTRING};
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, STGM_READ};
+
+    let key = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 24,
+    };
+    // SAFETY: COM is initialised on this thread; the id string & key outlive the calls, and the
+    // returned value owns & frees its own memory.
+    let value = unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = enumerator.GetDevice(&HSTRING::from(platform_id)).ok()?;
+        let store = device.OpenPropertyStore(STGM_READ).ok()?;
+        store.GetValue(&key).ok()?
+    };
+    let name = value.to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 pub fn list_input_devices() -> Result<Vec<DeviceInfo>> {
     let host = cpal::default_host();
     // CPAL Device implements logical equality using platform device identity.
@@ -173,6 +212,18 @@ pub fn list_input_devices() -> Result<Vec<DeviceInfo>> {
             .as_deref()
             .map(macos_transport)
             .unwrap_or(transport);
+        #[cfg(target_os = "windows")]
+        let transport = platform_id
+            .as_deref()
+            .and_then(windows_enumerator)
+            .and_then(|enumerator| enumerator_transport(&enumerator))
+            .unwrap_or(transport);
+        // Line-level, loopback & unnamed Windows endpoints are not microphones.
+        #[cfg(target_os = "windows")]
+        let form_factor = match form_factor {
+            CaptureFormFactor::Unknown => CaptureFormFactor::Other,
+            known => known,
+        };
         let (native_rate, channels, sample_format) = match device.default_input_config() {
             Ok(cfg) => (
                 cfg.sample_rate(),
@@ -253,4 +304,27 @@ pub fn resolve_device(id: Option<usize>, platform_id: Option<&str>) -> Result<cp
 
 fn platform_id_matches(candidate_platform_id: Option<&str>, requested_platform_id: &str) -> bool {
     candidate_platform_id == Some(requested_platform_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_bus_names_give_the_transport() {
+        for bluetooth in ["BTHHFENUM", "BTHENUM", "BthLEDevice"] {
+            assert_eq!(
+                enumerator_transport(bluetooth),
+                Some(CaptureTransport::Bluetooth)
+            );
+        }
+        for built_in in ["HDAUDIO", "INTELAUDIO"] {
+            assert_eq!(
+                enumerator_transport(built_in),
+                Some(CaptureTransport::BuiltIn)
+            );
+        }
+        assert_eq!(enumerator_transport("USB"), None);
+        assert_eq!(enumerator_transport("ROOT"), None);
+    }
 }

@@ -3,6 +3,7 @@
 
 use super::anyhow;
 use super::{
+    choice::{default_input, give_up_input_replacement, DefaultInputReason},
     device::{list_input_devices, CaptureFormFactor, CaptureTransport, DeviceInfo},
     session::{CaptureSession, OutDType, SessionConfig},
     Result,
@@ -36,7 +37,11 @@ pub fn resolve_capture_route(
                 .ok_or_else(|| anyhow!("saved microphone is unavailable"))?;
             (Some(d), false)
         }
-        None => (devices.iter().find(|d| d.is_default), true),
+        None => match default_input(devices) {
+            // A replacement is opened by its platform id, not as the system default.
+            Some((d, reason)) => (Some(d), reason == DefaultInputReason::SystemDefault),
+            None => (None, true),
+        },
     };
     Ok(selected.map(|d| CaptureRouteSignature {
         device_id: d.id,
@@ -85,13 +90,28 @@ pub fn capture_open_error(detail: String) -> String {
 
 /// Open a capture session on the saved microphone, paused (no play/pause/play on a
 /// cold start). The signature lets later starts reuse the stream while the route is
-/// unchanged.
+/// unchanged. A replacement for a default headset that does not open gives way to the default.
 pub fn open_capture_paused(
     saved_platform_id: Option<&str>,
     target_rate: u32,
 ) -> Result<(CaptureSession, Option<CaptureRouteSignature>)> {
     let devices = list_input_devices().map_err(|e| anyhow!("capture devices: {e}"))?;
     let route = resolve_capture_route(saved_platform_id, &devices)?;
+    let replaced =
+        saved_platform_id.is_none() && route.as_ref().is_some_and(|r| !r.uses_system_default);
+    match open_route_paused(route, target_rate) {
+        Err(_) if replaced => {
+            give_up_input_replacement();
+            open_route_paused(resolve_capture_route(None, &devices)?, target_rate)
+        }
+        opened => opened,
+    }
+}
+
+fn open_route_paused(
+    route: Option<CaptureRouteSignature>,
+    target_rate: u32,
+) -> Result<(CaptureSession, Option<CaptureRouteSignature>)> {
     let cfg = SessionConfig {
         device_id: None,
         device_platform_id: route

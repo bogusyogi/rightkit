@@ -13,6 +13,7 @@ use std::fmt;
 
 #[cfg(target_os = "android")]
 pub mod android;
+mod choice;
 mod device;
 mod downmix;
 mod metrics;
@@ -22,6 +23,10 @@ mod route;
 mod session;
 mod staging;
 
+pub use choice::{
+    choose_default_input, default_input, default_input_replacement, give_up_input_replacement,
+    DefaultInputReason,
+};
 pub use device::{
     list_input_devices, resolve_device, CaptureFormFactor, CaptureTransport, DeviceInfo,
 };

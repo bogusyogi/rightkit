@@ -42,14 +42,23 @@ pub(crate) fn resolve_capture_route(
             selection.label
         ));
     }
+    let default = match selection.device_id {
+        Some(_) => None,
+        None => default_input(devices),
+    };
+    // A replacement for a default headset is opened by its platform id.
+    let replaced = matches!(
+        default,
+        Some((_, DefaultInputReason::DefaultHeadsetReplaced))
+    );
     let selected = selection
         .device_id
         .and_then(|id| devices.iter().find(|device| device.id == id))
-        .or_else(|| devices.iter().find(|device| device.is_default));
+        .or_else(|| default.map(|(device, _)| device));
     let signature = selected.map(|device| CaptureRouteSignature {
         device_id: device.id,
         platform_id: device.platform_id.clone(),
-        uses_system_default: selection.device_id.is_none(),
+        uses_system_default: selection.device_id.is_none() && !replaced,
         name: device.name.clone(),
         native_rate: device.native_rate,
         channels: device.channels,
@@ -78,7 +87,30 @@ pub(crate) fn capture_route_changed(
 /// paused. Startup and cold recording prep use this to avoid play/pause/play.
 /// The returned route signature lets later starts reuse this stream unless the
 /// device, rate, channel count, or sample format changed while it was paused.
+/// A replacement for a default headset that does not open gives way to the default.
 pub(crate) fn open_capture_paused(
+    saved_device: Option<&str>,
+) -> Result<(WorkerCapture, Option<CaptureRouteSignature>), String> {
+    match open_selected_paused(saved_device) {
+        Err(error) if saved_device.is_none() && give_up_input_replacement() => {
+            tracing::warn!("capture_input_open_failed {error}; using the system default");
+            open_selected_paused(saved_device)
+        }
+        opened => opened,
+    }
+}
+
+/// After a stream gave no audio: a replacement for a default headset is not opened again.
+pub(crate) fn abandon_replaced_input(
+    saved_device: Option<&str>,
+    route: Option<&CaptureRouteSignature>,
+) {
+    if saved_device.is_none() && route.is_some_and(|route| !route.uses_system_default) {
+        give_up_input_replacement();
+    }
+}
+
+fn open_selected_paused(
     saved_device: Option<&str>,
 ) -> Result<(WorkerCapture, Option<CaptureRouteSignature>), String> {
     let devices = list_input_devices().map_err(|e| format!("capture devices: {e}"))?;
@@ -96,6 +128,14 @@ pub(crate) fn open_capture_paused(
     };
     let capture =
         CaptureSession::open_paused(cfg).map_err(|error| capture_open_error(error.to_string()))?;
+    if let Some(route) = &route {
+        let reason = match (saved_device, route.uses_system_default) {
+            (Some(_), _) => "saved",
+            (None, true) => DefaultInputReason::SystemDefault.as_str(),
+            (None, false) => DefaultInputReason::DefaultHeadsetReplaced.as_str(),
+        };
+        tracing::info!(device = %route.name, reason, "capture_input");
+    }
     Ok((WorkerCapture::Live(capture), route))
 }
 
@@ -183,6 +223,7 @@ pub(crate) fn reopen_zero_capture(
     saved_device: Option<&str>,
     decision_clock: &dyn worker_clock::WorkerClock,
 ) -> Result<Vec<f32>, String> {
+    abandon_replaced_input(saved_device, route.as_ref());
     reopen_zero_capture_with(capture, route, decision_clock, || {
         open_capture(saved_device)
     })

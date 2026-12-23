@@ -21,8 +21,9 @@ use super::{
 
 pub(crate) use parking_lot::Mutex;
 pub(crate) use rightkit_audio::capture::{
-    list_input_devices, CaptureFirstBuffer, CaptureSession, CaptureTransport, DeviceInfo,
-    MetricsSnapshot, OutDType, SessionConfig,
+    default_input, give_up_input_replacement, list_input_devices, CaptureFirstBuffer,
+    CaptureSession, CaptureTransport, DefaultInputReason, DeviceInfo, MetricsSnapshot, OutDType,
+    SessionConfig,
 };
 
 pub(crate) use crate::asr::{

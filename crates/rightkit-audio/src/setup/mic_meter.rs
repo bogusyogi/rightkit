@@ -301,7 +301,7 @@ impl MicMeter {
         if !self.state.is_current(epoch) {
             return Ok(());
         }
-        let (device_id, device_platform_id) = match resolved {
+        let (mut device_id, mut device_platform_id, mut replaced) = match resolved {
             Ok(device) => device,
             Err(error) => {
                 self.state.release(epoch);
@@ -313,7 +313,13 @@ impl MicMeter {
                 return Err(error);
             }
         };
-        let mut session = match open_session(&config, device_id, device_platform_id.as_deref()) {
+        let mut opened = open_session(&config, device_id, device_platform_id.as_deref());
+        if opened.is_err() && replaced {
+            crate::capture::give_up_input_replacement();
+            (device_id, device_platform_id, replaced) = (None, None, false);
+            opened = open_session(&config, device_id, device_platform_id.as_deref());
+        }
+        let mut session = match opened {
             Ok(session) => session,
             Err(_) => {
                 self.state.release(epoch);
@@ -436,6 +442,7 @@ impl MicMeter {
                                         epoch,
                                         &config,
                                         &mut repair_attempt,
+                                        replaced,
                                         device_id,
                                         device_platform_id.as_deref(),
                                     ) else {
@@ -491,6 +498,7 @@ impl MicMeter {
                                 epoch,
                                 &config,
                                 &mut repair_attempt,
+                                replaced,
                                 device_id,
                                 device_platform_id.as_deref(),
                             ) else {
@@ -601,17 +609,22 @@ impl MeterState {
     fn resolve_device(
         &self,
         resolve: impl FnOnce(&[DeviceInfo]) -> Result<Option<usize>, String>,
-    ) -> Result<(Option<usize>, Option<String>), MeterStartError> {
+    ) -> Result<(Option<usize>, Option<String>, bool), MeterStartError> {
         let devices =
             crate::capture::list_input_devices().map_err(|_| MeterStartError::EnumerateDevices)?;
-        let device_id = resolve(&devices).map_err(MeterStartError::DeviceUnavailable)?;
+        let mut device_id = resolve(&devices).map_err(MeterStartError::DeviceUnavailable)?;
+        let mut replaced = false;
+        if device_id.is_none() {
+            device_id = crate::capture::default_input_replacement(&devices);
+            replaced = device_id.is_some();
+        }
         let platform_id = device_id.and_then(|id| {
             devices
                 .iter()
                 .find(|device| device.id == id)
                 .and_then(|device| device.platform_id.clone())
         });
-        Ok((device_id, platform_id))
+        Ok((device_id, platform_id, replaced))
     }
 
     fn try_reopen(
@@ -619,6 +632,7 @@ impl MeterState {
         epoch: u64,
         config: &MeterConfig,
         repair_attempt: &mut u8,
+        replaced: bool,
         device_id: Option<usize>,
         device_platform_id: Option<&str>,
     ) -> Option<OpenResult> {
@@ -626,7 +640,13 @@ impl MeterState {
             return None;
         }
         *repair_attempt = repair_attempt.saturating_add(1);
-        let result = open_session(config, device_id, device_platform_id);
+        // A replacement for a default headset that gave no audio reopens the default itself.
+        let result = if replaced {
+            crate::capture::give_up_input_replacement();
+            open_session(config, None, None)
+        } else {
+            open_session(config, device_id, device_platform_id)
+        };
         if !self.is_current(epoch) {
             if let Ok(mut session) = result {
                 let _ = session.stop();

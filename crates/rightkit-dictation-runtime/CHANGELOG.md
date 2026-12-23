@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- With the default input setting, a Bluetooth default microphone gives way to a better one through `rightkit-audio`; a replacement that does not open or gives no audio falls back to the system default. The choice is logged as `capture_input`.
 - Breaking: the re-exported inference modules come from `rightkit-dictation-inference` 0.3.0 and `WorkerEvent` gains `VadStatus`. A host that also depends on the inference crate moves to 0.3.0 with this release.
 - A headless speech service (`--speech-service`) started for an app that configured its own non-HeardRight speech role takes `HostRole::Neutral`, so that app's own engine can take over from it. HeardRight and hosts that configure no role keep `HeardRightHeadless`.
 - A `Neutral` headless service does not exit when idle: no other app can start it again. HeardRight's headless host still exits after 10 idle minutes.

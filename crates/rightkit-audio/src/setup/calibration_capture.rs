@@ -438,7 +438,8 @@ pub fn selected_capture_device(
     choose: impl FnOnce(&[crate::capture::DeviceInfo]) -> Result<Option<usize>, String>,
 ) -> Result<CaptureDevice, String> {
     let devices = crate::capture::list_input_devices().unwrap_or_default();
-    let device_id = choose(&devices)?;
+    let device_id =
+        choose(&devices)?.or_else(|| crate::capture::default_input_replacement(&devices));
     let selected = device_id
         .and_then(|id| devices.iter().find(|device| device.id == id))
         .or_else(|| devices.iter().find(|device| device.is_default));
