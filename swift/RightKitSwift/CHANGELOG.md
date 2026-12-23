@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Moved from a host app into RightKitStore: `ComposerSubmission`, `ComposerSendResult` and `ComposerInsertionRelay`. Written, not compiled.
 - Moved from a host app into RightKitFileBrowser: `FilePathCrumb`, sorted entries, breadcrumbs, viewer file name and revision order, size and date text, `SourceGrammar` and `SourceLines`. Written, not compiled.
 - Moved from a host app: `ConnectionDiagnosticsRunner`, `DiagnosticCheck` and `ConnectionDiagnosticsCopy` (RightKitAgentClient); `FeedbackDiagnosticsBlock`, `OnceRecord` and `JSONEventDelivery` (RightKitDiagnostics). Written, not compiled.
 - Moved from a host app: `ComposerDictationSession` (RightKitDictationCapture, iOS), `ModelSetupController.readyModelDirectory`/`activeDownloadProgress` (RightKitSpeech), and `PendingAttachment`/`AttachmentIngestor` (RightKitUI). The host supplies wording. Written, not compiled.
