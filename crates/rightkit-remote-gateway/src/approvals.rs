@@ -48,6 +48,8 @@ const STANDING_PREFIXES: [&str; 3] = ["launch:", "fill:", "web:"];
 /// The session family of a per-chat unlock (`unlock.rs`). Its grants are keyed by client
 /// (`chat:<id>`), end at a time or with the chat, and are given only by `decide_unlock`.
 pub const UNLOCK_FAMILY: &str = "unlock";
+/// The session family prefix of a wider answer to an act (`act:<tool>`), given only by `decide_wide`.
+const ACT_GRANT_PREFIX: &str = "act:";
 /// Most requests, and most grants and answers, kept; the oldest go first.
 const MAX_ITEMS: usize = 64;
 /// Most requests waiting at once: a caller cannot fill the user's prompt list.
@@ -106,6 +108,24 @@ fn waiting(id: &str, what: &str) -> Refusal {
             app = crate::config::product()
         ),
     )
+}
+
+/// What the caller of an act hears: repeat now when an earlier wider answer already approved it.
+fn filed_act(id: &str, what: &str) -> Refusal {
+    if STORE
+        .get(id)
+        .ok()
+        .flatten()
+        .is_some_and(|r| r.state == State::Approved)
+    {
+        return Refusal::new(
+            "approval_required",
+            format!(
+                "{what} is covered by your earlier answer (request {id}). Repeat the call with approval set to that id."
+            ),
+        );
+    }
+    waiting(id, what)
 }
 
 /// Hex SHA-256 of `parts`, each length-prefixed so two different splits never hash alike: the
@@ -469,7 +489,13 @@ fn file_request_detail(
         per_client: false,
     };
     match rules::file(&STORE, request, &limits, now) {
-        Ok(filed) => Ok(filed.id().to_string()),
+        Ok(filed) => {
+            let id = filed.id().to_string();
+            if kind == "act" {
+                use_act_grant(&id)?;
+            }
+            Ok(id)
+        }
         Err(Error::Busy) => Err(Refusal::new(
             "approval_busy",
             "too many approval requests are waiting; answer or let them expire first",
@@ -477,6 +503,106 @@ fn file_request_detail(
         Err(Error::Malformed) => Err(invalid_field()),
         Err(e) => Err(e.refusal()),
     }
+}
+
+/// Approves the just-filed act `id` once when the owner's wider answer for its tool, door and
+/// client is still live. Engine only.
+fn use_act_grant(id: &str) -> Result<()> {
+    let Some(waiting) = waiting_request(id) else {
+        return Ok(());
+    };
+    let family = format!("{ACT_GRANT_PREFIX}{}", waiting.request.scope);
+    let asker = Asker {
+        filer: String::new(),
+        ..waiting.request.origin.clone()
+    };
+    if rules::session(&STORE, "session", &family, &asker, now_ms())
+        .map_err(|e| e.refusal())?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let decision = Decision {
+        approve: true,
+        shown: None,
+        domain: REQUEST_DOMAIN,
+        proof: None,
+        grant: grant_for(&waiting.request, 0),
+        reason: None,
+    };
+    rules::decide(&STORE, id, &decision, now_ms()).map_err(|e| e.refusal())?;
+    Ok(())
+}
+
+/// `decide_signed` approving, and keeping the answer for later calls of the same tool from the same
+/// door and client: until idle for `SESSION_IDLE`, or `STANDING_IDLE` when `always`. Each later call
+/// still files its own act, which is approved as it is filed. In memory only, so an engine restart
+/// ends it. The caller decides which tools may be answered this way. `Ok(false)`: as `decide_held`.
+pub fn decide_wide(
+    id: &str,
+    always: bool,
+    digest: &str,
+    method: Option<&str>,
+    pin: Option<&str>,
+    sig: Option<&Value>,
+) -> Result<bool> {
+    if !is_engine() {
+        return Err(not_engine());
+    }
+    let Some(waiting) = waiting_request(id) else {
+        return Ok(false);
+    };
+    let request = waiting.request;
+    if request.kind != "act" {
+        return Err(Refusal::new(
+            "approval_invalid",
+            "only one action's request can be answered for a conversation or always",
+        ));
+    }
+    if !decide_signed(id, true, digest, method, pin, sig)? {
+        return Ok(false);
+    }
+    let at = now_ms();
+    let family = format!("{ACT_GRANT_PREFIX}{}", request.scope);
+    let idle_ms = ms(if always { STANDING_IDLE } else { SESSION_IDLE });
+    STORE.insert(&Record {
+        request: Request {
+            id: rightkit_approvals::new_id()?,
+            kind: "session".into(),
+            scope: family,
+            origin: Asker {
+                filer: String::new(),
+                ..request.origin
+            },
+            summary: request.summary,
+            created_ms: at,
+            expires_ms: at,
+            ..Request::default()
+        },
+        state: State::Approved,
+        decided_ms: at,
+        last_used_ms: at,
+        grant: Some(Grant::Idle { idle_ms }),
+        ..Record::default()
+    })?;
+    Ok(true)
+}
+
+/// Whether any wider answer for `tool` is live. Looking does not count as use. Engine only.
+pub fn act_granted(tool: &str) -> Result<bool> {
+    if !is_engine() {
+        return Err(not_engine());
+    }
+    let family = format!("{ACT_GRANT_PREFIX}{tool}");
+    Ok(STORE
+        .approved(now_ms())?
+        .iter()
+        .any(|r| r.request.kind == "session" && r.request.scope == family))
+}
+
+/// Ends every wider answer for `tool`, on every door and client.
+pub fn revoke_act_grants(tool: &str) -> Result<usize> {
+    revoke_sessions_held(&format!("{ACT_GRANT_PREFIX}{tool}"))
 }
 
 /// Asks the resident engine one `remote.approvals.*` question from a process that is not the
@@ -536,7 +662,7 @@ pub fn request_act_held(origin: Origin, tool: &str, bind: &str, summary: &str) -
         })
     };
     match filed {
-        Ok(id) => waiting(&id, &format!("{tool} on this target")),
+        Ok(id) => filed_act(&id, &format!("{tool} on this target")),
         Err(refusal) => refusal,
     }
 }
@@ -565,7 +691,7 @@ pub fn request_act_held_detail(
         summary,
         detail,
     ) {
-        Ok(id) => waiting(&id, &format!("{tool} on this target")),
+        Ok(id) => filed_act(&id, &format!("{tool} on this target")),
         Err(refusal) => refusal,
     }
 }
@@ -641,7 +767,7 @@ pub fn serve_request(
 ) -> Result<Value> {
     // An unlock request carries the engine's own words about a chat it identified; a process that
     // asks through the socket cannot file one, or it could put any text in front of the owner.
-    if scope == UNLOCK_FAMILY {
+    if scope == UNLOCK_FAMILY || scope.starts_with(ACT_GRANT_PREFIX) {
         return Err(invalid_field());
     }
     file_request(

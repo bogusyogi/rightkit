@@ -13,9 +13,9 @@
     "@rightkit/app-update": "0.4.5",
     "@rightkit/license": "0.3.4",
     "@rightkit/logs": "0.1.6",
-    "@rightkit/platform-ui": "0.4.3",
-    "@rightkit/react-shell": "0.7.6",
-    "@rightkit/settings-ui": "0.7.5",
+    "@rightkit/platform-ui": "0.4.6",
+    "@rightkit/react-shell": "0.9.3",
+    "@rightkit/settings-ui": "0.8.2",
     "@rightkit/theme": "0.3.4"
   }
 }

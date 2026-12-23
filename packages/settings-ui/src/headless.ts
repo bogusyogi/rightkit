@@ -68,3 +68,5 @@ export { useResolvedMicLabel } from "./mic-devices.js";
 export { WHISPER_LANGUAGE_CODES, DEFAULT_LANGUAGE_NAME_OVERRIDES, languageDisplayName, languageOptions } from "./languages.js";
 export { useConfirmedAction } from "./confirmed-action.js";
 export type { ConfirmedAction, ConfirmedActionMessages, ConfirmedActionResult, UseConfirmedActionOptions } from "./confirmed-action.js";
+export { useHostSnapshot, createGuardedSend, useOwnerKey } from "./host-settings.js";
+export type { HostSnapshotClient, HostCommand, GuardedSendClient, OwnerKeyFields, OwnerKeyPlan, OwnerKeyClient } from "./host-settings.js";

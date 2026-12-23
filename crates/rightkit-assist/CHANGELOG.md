@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- Additive: `owner_api`, the reads of signals and facts and the edits of the sender lists and owner addresses from a client's JSON params.
+- Additive: `rule_admin`, proposing, approving, disabling and removing standing instructions, what an approval covers, the holdback check and the log-only and brief-key files (same names and shapes).
+- Written, not compiled.
+
 ## 0.1.2
 
 - R11 A1 (intent-and-work `01` section 5). `signal::Source::Repository` and `repository_signal(repository, branch, revision, seen_at)` add a repository signal source: one signal per new revision on a watched branch, admitted as `Outside`.

@@ -5,6 +5,8 @@ use rightkit_text_polish::text_pipeline::{
 
 const SAMPLE_RATE: usize = 16_000;
 const COMMAND_PREROLL_SAMPLES: usize = SAMPLE_RATE / 4;
+const NO_PRECOMMAND_TOLERANCE_SAMPLES: usize = SAMPLE_RATE / 4;
+const PRECOMMAND_QUIET_RMS: f32 = 0.004;
 
 /// Experiment switches for the cut resolver and the control cleanup (lever
 /// matrix section F). `Default` equals the shipped constants and behaviour;
@@ -85,6 +87,39 @@ pub enum TriggerAudioCut {
     FullBuffer {
         reason: &'static str,
     },
+    EmptyPreCommand,
+}
+
+fn precommand_is_silent(
+    trigger_onset_sample: Option<usize>,
+    samples: &[f32],
+    vad: &mut crate::vad::SpeechVad,
+) -> bool {
+    let Some(before) = trigger_onset_sample
+        .filter(|onset| *onset <= samples.len())
+        .and_then(|onset| onset.checked_sub(NO_PRECOMMAND_TOLERANCE_SAMPLES))
+        .map(|end| &samples[..end])
+    else {
+        return false;
+    };
+    let quiet = before.chunks(SAMPLE_RATE / 50).all(|window| {
+        rightkit_dictation_core::audio_conditioning::rms(window) < PRECOMMAND_QUIET_RMS
+    });
+    if !quiet {
+        return false;
+    }
+    vad.reset();
+    let mut frames = 0;
+    for chunk in before.chunks(SAMPLE_RATE) {
+        let Some(verdicts) = vad.observe_frames(chunk) else {
+            return false;
+        };
+        if verdicts.contains(&true) {
+            return false;
+        }
+        frames += verdicts.len();
+    }
+    frames > 0
 }
 
 /// Resolves a safe low-energy cut before a confirmed control utterance.
@@ -93,7 +128,11 @@ pub fn resolve_trigger_audio_cut(
     onset_skip_reason: Option<&'static str>,
     speech_start_sample: Option<usize>,
     samples: &[f32],
+    vad: &mut crate::vad::SpeechVad,
 ) -> TriggerAudioCut {
+    if precommand_is_silent(trigger_onset_sample, samples, vad) {
+        return TriggerAudioCut::EmptyPreCommand;
+    }
     resolve_trigger_audio_cut_with_switches(
         trigger_onset_sample,
         onset_skip_reason,

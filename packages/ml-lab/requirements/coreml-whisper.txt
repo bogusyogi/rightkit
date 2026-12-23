@@ -1,0 +1,3 @@
+# convert_whisper_coreml.sh only. Python 3.11, its own virtual environment: whisperkittools pins
+# torch 2.5.0 and NeMo 2.7.3 (coreml.txt) needs torch 2.6 or later. Version 0.4.2, not on PyPI.
+whisperkit @ git+https://github.com/argmaxinc/whisperkittools@84f77a83c8f530022ae55fbb1a64b3351ef63c7a

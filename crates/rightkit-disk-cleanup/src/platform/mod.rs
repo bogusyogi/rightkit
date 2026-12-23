@@ -132,6 +132,17 @@ pub fn bulk_children_bounded(path: &Path, limit: usize) -> Result<BulkChildren, 
     unix_native::bulk_children_bounded(path, limit)
 }
 
+#[cfg(windows)]
+pub use win_native::{ListedChildren, ListedFile};
+
+/// Windows listing from directory records: like `children_bounded`, but each
+/// entry may also carry the facts of a regular file, read in the same call.
+/// `None` means the entry has to be inspected as usual.
+#[cfg(windows)]
+pub fn bulk_children_bounded(path: &Path, limit: usize) -> Result<ListedChildren, FsError> {
+    win_native::bulk_children_bounded(path, limit)
+}
+
 /// Native mount accounting for a scanned volume identity. Total/used/
 /// available only; purgeable and snapshot state stay unknown unless a real
 /// provider reports them. Settled seam: unix -> `unix_native::volume_usage`,

@@ -48,6 +48,14 @@ pub(crate) fn spawn_worker_event_pump(
                     emit_frame(&writer, &frame);
                     break;
                 }
+                crate::worker::WorkerEvent::VadStatus { state } => {
+                    emit_event(
+                        &writer,
+                        EngineSchemaName::VadStatus,
+                        None,
+                        Some(EnginePayload::VadStatus { state }),
+                    );
+                }
                 crate::worker::WorkerEvent::RecordingLevel { session_id, level } => {
                     emit_event(
                         &writer,

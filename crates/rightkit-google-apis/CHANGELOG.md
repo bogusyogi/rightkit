@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking: `discovery::Fault::Text` is removed. Nothing produced it since `discover` reads the delta through `run_delta_sync_typed`. Written, not compiled.
+
 ## 0.2.7
 - Fix: message fetches are counted against Gmail's quota per account (6,000 units a minute; a whole message costs 60). Sync waits at 5,000 and the archive download at 3,000, so what the person does is no longer refused with a 403.
 - A full sync fetches headers only (`FullSyncApi::message_headers`, additive, defaults to `message`); `fetch_full_batch_reporting` is the archive download's call and waits for quota, `fetch_full_batch` never waits.

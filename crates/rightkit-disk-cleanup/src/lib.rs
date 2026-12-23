@@ -9,6 +9,7 @@ pub mod activity;
 pub mod cleanup;
 pub mod cleanup_runs;
 pub mod cleanup_scan;
+pub mod cli;
 #[cfg(feature = "encode")]
 pub mod compress_run;
 pub mod compression;

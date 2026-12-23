@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- `task list [--after N] [--limit N]` calls the engine's `task.list` and prints its answer; it no longer reports the command as unsupported. Written, not compiled.
+
 ## 0.1.5
 
 Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not installed; no journey run. Additive.

@@ -143,6 +143,31 @@ pub fn name_query(
     Ok(sql)
 }
 
+/// Content search below `scope`: every token must start a word the index holds for the file.
+pub fn content_query(
+    scope: &str,
+    toks: &[String],
+    limit: usize,
+) -> std::result::Result<String, Error> {
+    let url = scope_url(scope)
+        .ok_or_else(|| Error::InvalidQuery("scope must be an absolute path".into()))?;
+    let words: Vec<String> = toks
+        .iter()
+        .map(|t| t.replace('"', ""))
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("\"{t}*\""))
+        .collect();
+    if words.is_empty() {
+        return Err(Error::InvalidQuery("empty search text".into()));
+    }
+    let top = limit.clamp(1, MAX_LIMIT);
+    Ok(format!(
+        "SELECT TOP {top} {COLUMNS} FROM SystemIndex WHERE SCOPE='{}' AND CONTAINS(*, '{}')",
+        escape_sql_literal(&url),
+        escape_sql_literal(&words.join(" AND "))
+    ))
+}
+
 /// Immediate children of `dir`.
 pub fn children_query(dir: &str) -> std::result::Result<String, Error> {
     let url = scope_url(dir)
@@ -457,6 +482,30 @@ pub fn search_names(text: &str, opts: &SearchOptions) -> Result<Vec<WindowsSearc
         true
     })?;
     Ok(map_hits(&rows, text, opts.limit))
+}
+
+/// Content search over the Windows Search index, below `opts.scope`, which must be set: the
+/// hits are whatever the index matched, in its order, with no score of their own.
+pub fn search_contents(text: &str, opts: &SearchOptions) -> Result<Vec<WindowsSearchHit>> {
+    let scope = opts
+        .scope
+        .as_deref()
+        .and_then(Path::to_str)
+        .ok_or_else(|| Error::InvalidQuery("content search needs a folder".into()))?;
+    let sql = content_query(scope, &tokens(text), opts.limit)?;
+    let session = sys::Session::open()?;
+    let mut hits = Vec::new();
+    session.query(&sql, &mut |r| {
+        hits.push(WindowsSearchHit {
+            hit: Hit {
+                item: row_to_item(&r),
+                score: 0,
+            },
+            modified_unix: r.modified_filetime.map(filetime_to_unix),
+        });
+        true
+    })?;
+    Ok(hits)
 }
 
 /// Size of everything the index holds below `scope`, capped at `max_rows` rows.

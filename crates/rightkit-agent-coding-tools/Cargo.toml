@@ -57,7 +57,7 @@ rightkit-http = { version = "0.4.0", features = ["gzip", "untrusted", "async"], 
 url = "2"
 async-trait = "0.1"
 rightkit-embed = { version = "0.7.0", default-features = false, features = ["vector"], path = "../rightkit-embed" }
-rightkit-child-process = { version = "0.5.19", features = ["tokio"], path = "../rightkit-child-process" }
+rightkit-child-process = { version = "0.5.20", features = ["tokio"], path = "../rightkit-child-process" }
 futures = "0.3"
 tempfile = "3"
 scraper = "0.29"

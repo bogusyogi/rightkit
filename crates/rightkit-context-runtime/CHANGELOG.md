@@ -1,9 +1,29 @@
 # Changelog
 
+## 0.1.12
+
+
+- An installed binary is also one beside the engine binary on Linux or in a trusted shared runtime copy. The host names both at build time with `RIGHTKIT_CONTEXT_ENGINE_BINARY` and `RIGHTKIT_CONTEXT_SHARED_RUNTIME_DIR`.
+- `paths` carries the resident workspace and the skill library root.
+- Memory writes carrying secret material are refused with `memory_secret_refused` before they are embedded or stored, and `POST /remember` reports a failed write instead of returning an id.
+- Recovery uses the resident workspace once a resident sets it, adds `RecoveryStore::shared`, and reads the push session from the variable named by `RIGHTKIT_CONTEXT_PUSH_SESSION_ENV`.
+- `sensor_compile_control`, `sensor_one_shot`, `sensor_supervisor` and `wake` are public.
+- Uses `rightkit-memory-store` 0.2.6. A host names itself once at startup with `memdb::install_store_host_name`.
+
+- **Breaking for installed data:** the data folder name is a build parameter, `RIGHTKIT_CONTEXT_PRODUCT_DIR` (`paths::PRODUCT_DIR_NAME`, default `rightkit-context`). A host that shipped before this release sets it to its own product name, or its databases are looked for in a new place.
+- `ledger::service` and `ledger::provider` are public. The resident owner is installed by `install_owner_attempt`, which a resident retries until it succeeds; `owner_status` reports the last failure, and `active_owner` answers `membrane_unavailable:retrying` until then.
+- `ledger::service::register_source` (waits out a busy writer for a bounded time), `open_cli_reader` and `LedgerDb::open_default_reader`.
+- The ledger query builds its `MATCH` expression and weighted bm25 with `rightkit-search`.
+- Transcript lane: archived Codex rollouts (`.jsonl.zst`) are read and their citations verify; a current message that lost its search chunks gets them back; a failed WAL scrub or `secure_delete` after an erasure is an error, not silence.
+- A ledger work-budget handler that cannot be installed is an error.
+- Written, not compiled.
+
 ## 0.1.11
 
 - A context pull names each delivered block's `trustClass` and `instructionPolicy` in `detail.sources` (bogusyogi/coderight#67).
 - Requires `rightkit-hooks` 0.4.0.
+
+- Requires `rightkit-repo-graph` 0.5.0.
 
 ## 0.1.10
 

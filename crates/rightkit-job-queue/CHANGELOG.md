@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.5
+- Additive, from Prana. Feature `service` also gives `read_worker`: a read-only worker over `rightkit-daemon` that runs one operation at a time in a child killed at its deadline, holds responses under a byte cap, and serves and requests with idle exit (`ReadWorker`, `serve`, `request`, `exec_op`). The app passes its names and operations. The feature now needs `rightkit-child-process`.
 
 - `exit_code_for`: the process exit code for a `JobError`.
 - Added: `run_cli_delivered` (exit 3 when the result cannot be written), `read_only_reply` (`--version` and `--help` before a host opens its stores) and `exit_with_error` (the CLI error envelope).

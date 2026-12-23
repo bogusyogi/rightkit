@@ -17,16 +17,17 @@
 //! no listed app are dropped because there is no app to show them on.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::rollback;
 use super::usage::norm;
 use super::{Installed, now_secs, run_capture, run_installer};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(180);
-const UPGRADE_TIMEOUT: Duration = Duration::from_secs(1800);
+pub(super) const UPGRADE_TIMEOUT: Duration = Duration::from_secs(1800);
 /// winget exit codes that mean "nothing to list" rather than a failure.
 const NO_APPLICATIONS_FOUND: u32 = 0x8A15_0014;
 const NO_APPLICABLE_UPGRADE: u32 = 0x8A15_002B;
@@ -79,7 +80,11 @@ fn winget_path() -> PathBuf {
 
 /// winget's exit code (as the unsigned HRESULT) and what it printed, or an error
 /// when it could not be started or did not finish in time.
-fn run_winget(args: &[&str], timeout: Duration, installer: bool) -> Result<(u32, String), String> {
+pub(super) fn run_winget(
+    args: &[&str],
+    timeout: Duration,
+    installer: bool,
+) -> Result<(u32, String), String> {
     let mut command = rightkit_child_process::command_std(winget_path());
     command.args(args);
     let missing = "winget is not installed. It comes with App Installer from the Microsoft Store.";
@@ -396,14 +401,6 @@ pub fn is_fresh(saved: &Saved, now: i64) -> bool {
 /// Why an automatic update did not run for an app (#176).
 pub const HELD: &str = "Automatic update held: no verified previous package to restore with Undo.";
 
-/// Whether a verified previous package exists for winget id `id`, so an upgrade could be undone
-/// by reinstalling it. Nothing records or tests one yet (#176 acceptance), so this is false for
-/// every app; an automatic upgrade never runs until it is built and tested. Policy follows
-/// RightKit's `@rightkit/app-update`: nothing installs on its own unless the policy says so.
-pub fn previous_package_verified(_id: &str) -> bool {
-    false
-}
-
 /// The version the app's Uninstall key shows now, when it is newer than `before` or equals
 /// `latest`. `read_version` reads the app's current version by path (a fresh inventory read);
 /// `host_name` words the refusal. Err says what to tell the person; the app is not called
@@ -437,53 +434,85 @@ pub fn verify_new_version(
 /// installed version, or why it does not match.
 pub type VerifyFn = dyn Fn(&str, Option<&str>, Option<&str>) -> Result<String, String>;
 
-/// After a check with automatic updates switched on (`enabled`): upgrades each eligible app and
-/// verifies it; every other app keeps its row with the reason it was held ([`HELD`]). Returns
-/// whether `saved` changed. `upgrade` runs one winget upgrade (id, source); `verify` is
-/// [`verify_new_version`] with the host's reader.
+/// One automatic upgrade that ran.
+pub struct Attempt {
+    pub path: String,
+    pub ok: bool,
+}
+
+fn hold(row: &mut AppUpdate, reason: &str) {
+    row.reason = Some(reason.to_string());
+}
+
+/// After a check with automatic updates switched on (`enabled`): keeps the installer of the
+/// version installed now in `store`, and only then upgrades and verifies the app. Every other app
+/// keeps its row with the reason it was held. `upgrade` runs one winget upgrade (id, source);
+/// `verify` is [`verify_new_version`] with the host's reader. Returns the upgrades that ran.
 pub fn auto_update(
     saved: &mut Saved,
     enabled: bool,
+    store: &Path,
     upgrade: &dyn Fn(&str, &str) -> Result<(), String>,
     verify: &VerifyFn,
-) -> bool {
+) -> Vec<Attempt> {
+    let mut attempts = Vec::new();
     if !enabled {
-        return false;
+        return attempts;
     }
-    let mut changed = false;
     let mut done: Vec<String> = Vec::new();
     for row in saved.apps.iter_mut() {
         let Some((id, source)) = saved.targets.get(&row.path).cloned() else {
             continue;
         };
-        if !previous_package_verified(&id) {
-            if row.reason.as_deref() != Some(HELD) {
-                row.reason = Some(HELD.to_string());
-                changed = true;
+        let known = match rollback::records(store) {
+            Ok(mut known) => known.remove(&id),
+            Err(error) => {
+                hold(row, &error);
+                continue;
             }
+        };
+        if let Some(reason) = known.and_then(|record| record.held) {
+            hold(row, &reason);
             continue;
         }
-        if !safe_argument(&id) || upgrade(&id, &source).is_err() {
+        let Some(version) = row.installed_version.clone() else {
+            hold(row, HELD);
             continue;
+        };
+        let kept = rollback::keep_previous(store, row, &id, &source, &version)
+            .and_then(|record| rollback::save(store, &record).map(|()| record));
+        let Ok(mut record) = kept else {
+            hold(row, HELD);
+            continue;
+        };
+        let outcome = upgrade(&id, &source)
+            .and_then(|()| verify(&row.path, Some(&version), row.latest_version.as_deref()));
+        let mut ok = false;
+        match outcome {
+            Ok(now) => {
+                record.upgraded_to = Some(now);
+                match rollback::save(store, &record) {
+                    Ok(()) => {
+                        ok = true;
+                        done.push(row.path.clone());
+                    }
+                    Err(error) => hold(row, &error),
+                }
+            }
+            Err(error) => hold(row, &error),
         }
-        if verify(
-            &row.path,
-            row.installed_version.as_deref(),
-            row.latest_version.as_deref(),
-        )
-        .is_ok()
-        {
-            done.push(row.path.clone());
-        }
+        attempts.push(Attempt {
+            path: row.path.clone(),
+            ok,
+        });
     }
     if !done.is_empty() {
         saved.apps.retain(|row| !done.contains(&row.path));
         for path in &done {
             saved.targets.remove(path);
         }
-        changed = true;
     }
-    changed
+    attempts
 }
 
 /// The upgrade target and the versions around it for one app of a saved check, or what to tell

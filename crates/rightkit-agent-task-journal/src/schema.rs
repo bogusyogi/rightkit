@@ -44,6 +44,7 @@ pub const META_SCHEMA: &str = "schema_version";
 pub const META_EPOCH: &str = "epoch";
 pub const META_ADMISSION: &str = "admission";
 pub const META_PUBLISHED: &str = "published_seq";
+const META_STOP: &str = "automation_stop";
 /// Last change number given to a record in `pulse_records` (see [`next_change_seq`]).
 pub const META_RECORD_SEQ: &str = "record_seq";
 
@@ -198,6 +199,41 @@ pub fn now_ms() -> i64 {
 }
 
 // ---- metadata -----------------------------------------------------------------------------
+
+/// The persisted stop of all automation. `generation` rises by one with every stop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AutomationStop {
+    pub stopped: bool,
+    pub generation: u64,
+}
+
+/// The stop record as it stands. An unreadable record is an error, never "running".
+pub fn automation_stop(conn: &Connection) -> JobResult<AutomationStop> {
+    let Some(text) = meta_get(conn, META_STOP)? else {
+        return Ok(AutomationStop::default());
+    };
+    let unreadable = || invalid("stop_record_invalid", "the stop record is unreadable");
+    let (state, generation) = text.split_once(':').ok_or_else(unreadable)?;
+    Ok(AutomationStop {
+        stopped: match state {
+            "stopped" => true,
+            "running" => false,
+            _ => return Err(unreadable()),
+        },
+        generation: generation.parse().map_err(|_| unreadable())?,
+    })
+}
+
+pub(crate) fn write_automation_stop(conn: &Connection, stopped: bool) -> JobResult<AutomationStop> {
+    let mut next = automation_stop(conn)?;
+    if stopped {
+        next.generation += 1;
+    }
+    next.stopped = stopped;
+    let state = if stopped { "stopped" } else { "running" };
+    meta_set(conn, META_STOP, &format!("{state}:{}", next.generation))?;
+    Ok(next)
+}
 
 pub(crate) fn meta_get(conn: &Connection, key: &str) -> JobResult<Option<String>> {
     Ok(conn

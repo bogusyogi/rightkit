@@ -28,6 +28,8 @@ mod lock_queue;
 mod one_shot;
 #[cfg(feature = "store")]
 pub mod pool;
+#[cfg(feature = "service")]
+pub mod read_worker;
 #[cfg(feature = "store")]
 mod runner;
 #[cfg(feature = "store")]

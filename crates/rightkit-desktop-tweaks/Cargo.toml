@@ -14,6 +14,6 @@ name = "rightkit_desktop_tweaks"
 path = "src/lib.rs"
 
 [target.'cfg(windows)'.dependencies]
-rightkit-automation = { version = "0.7.0", path = "../rightkit-automation" }
-rightkit-hotkeys = { version = "0.1.4", path = "../rightkit-hotkeys" }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+rightkit-automation = { version = "0.7.15", path = "../rightkit-automation" }
+rightkit-hotkeys = { version = "0.1.10", path = "../rightkit-hotkeys" }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

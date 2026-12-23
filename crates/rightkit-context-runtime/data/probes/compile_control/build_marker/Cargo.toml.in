@@ -1,0 +1,35 @@
+[package]
+name = "build_marker_probe"
+version = "0.0.0"
+edition = "2021"
+build = "build.rs"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[workspace]
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+allow_attributes = "deny"
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+unused_result_ok = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+
+[lints]
+workspace = true
+
+[profile.release]
+panic = "unwind"
+strip = "symbols"

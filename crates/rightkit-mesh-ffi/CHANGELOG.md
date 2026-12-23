@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- The phone checks the relay of a scanned QR against the owner-signed token grant and refuses a different one with `invalid_relay` (prana#457). The saved in-flight pairing gains `qr_relay`.
+- A phone applies a removal of any age that expires within 30 days of its clock. Not compiled here.
+- A finished pairing keeps the relay the computer sends in its enrolment (`PairEnrol::relay`), over the one the QR named. Not compiled here.
+- Member list, removal, owner-check and pairing-math code now comes from `rightkit-device-link-types` (0.1.5, `verify` and `pairing`); the hand-kept copy and the direct `ring` dependency are gone.
+- New `rkmesh_wipe_notice`, `rkmesh_wipe_ack` and `rkmesh_note_addrs`.
+- A failure to save a pairing that resumed after a restart is reported once as `resumeError` in `rkmesh_peers` (`PeerList.resumeError` in the Swift package). Cancelling a pairing now fails if the saved pairing cannot be removed; other failed saves and removals are logged.
+- Restarting with the same pairing protocol name no longer leaks a new copy of it. Peer addresses are written atomically with `rightkit-fs`.
+- `ios-netwatch`: a failed UDP send is returned to the caller (`try_send`) instead of being swallowed.
+- The phone checks the relay of a scanned QR against the owner-signed token grant and refuses a different one with `invalid_relay` (prana#457). The saved in-flight pairing gains `qr_relay`.
+- A phone applies a removal of any age that expires within 30 days of its clock.
+- A finished pairing keeps the relay the computer sends in its enrolment (`PairEnrol::relay`), over the one the QR named.
+- Written, not compiled.
 - Lockfile: `iroh-mdns-address-lookup` 0.6.0 -> 0.6.1 with the mesh crate's pin (#1572). No source difference from the Pulse copy remained.
 
 ## 0.1.0 (unpublished)

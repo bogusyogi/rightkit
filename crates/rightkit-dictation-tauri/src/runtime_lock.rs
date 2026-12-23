@@ -112,8 +112,7 @@ pub fn runtime_lock() -> Result<RuntimeLockGuard, String> {
     }
 }
 
-/// How often the consumer loop wakes to check the transcribe watchdog when no
-/// engine events are flowing.
+/// How often the transcribe watchdog ticks while the runtime is transcribing.
 pub const ENGINE_EVENT_WATCHDOG_TICK: Duration = Duration::from_secs(1);
 /// How long the pill may sit in `Transcribing` with no engine events before the
 /// watchdog force-recovers it. This is a last-ditch UI recovery path, not an ASR
@@ -169,7 +168,9 @@ pub fn watchdog_progress_event(
         | EngineEvent::SessionReset { session_id, .. }
         | EngineEvent::TranscribingStarted { session_id, .. }
         | EngineEvent::EngineError { session_id, .. } => session_id,
-        EngineEvent::RecordingLevel { .. } | EngineEvent::WakeFired { .. } => return false,
+        EngineEvent::RecordingLevel { .. }
+        | EngineEvent::VadStatus { .. }
+        | EngineEvent::WakeFired { .. } => return false,
     };
     session_id == tracked
 }
@@ -231,7 +232,10 @@ pub fn watchdog_tick(since: &mut TranscribeWatchdogSince, emit_observed: impl Fn
             Err(err) => {
                 telemetry::log_message(
                     "transcribe_watchdog_probe_error",
-                    &format!("session={session_id} error={err}"),
+                    &format!(
+                        "session={session_id} code={}",
+                        crate::dictation_error::error_log_code(&err)
+                    ),
                 );
             }
         }

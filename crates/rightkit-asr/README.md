@@ -65,7 +65,7 @@ let model = ParakeetTDT::from_pretrained("/abs/path/to/model-dir", Some(config))
 | `window_deadline` | Per-window bound (default 180 s, unchanged). |
 | `total_deadline` | Whole-recording bound (default none). `recording_deadline(audio_duration(n))` is the old CLI route's 120 s + 4x audio. |
 | `detect_deadline` | Bound for language identification (cooperative: checked around the two native calls, which cannot be aborted). |
-| `quality: DecodeQuality` | `beam_size`, `best_of`, `carry_context`. Default is greedy, no context. `DecodeQuality::whisper_cli()` is whisper-cli's default decode; see its docs for the source lines. |
+| `quality: DecodeQuality` | `beam_size`, `best_of`, `carry_context`, `audio_ctx` (0 = full 30 s encoder context, up to 1500). Default is greedy, no context, full context. `Whisper::quality()` reads back the value set. `DecodeQuality::whisper_cli()` is whisper-cli's default decode; see its docs for the source lines. |
 
 On the CoreML backend, `cancel` and `total_deadline` are checked between windows only, and `progress` is reported once per window (`src/whisper/windowing.rs:192`). `window_deadline` is not applied inside a CoreML window, because the CoreML decoder does not read the window deadline (`src/whisper/coreml/decoder/mod.rs:220`). Any `quality` other than the default, text-only mode, token timestamps, `max_len`, `split_on_word` or `detect_language` returns `Error::Config` (`src/whisper/mod.rs`, in `run`).
 

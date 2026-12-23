@@ -14,7 +14,7 @@
 //!
 //! `{"msgV":1,"msg_id":..,"type":"user","message":{"role":"user","content":
 //! "<cross-session-message from=\"uds:<reply>\" from-session=\"..\"
-//! from-name=\"<peer> via the host app\" from-mode=\"bypass\">\n<text>\n</cross-session-message>"},
+//! from-name=\"<peer> via the host app\" from-mode=\"<bypass|prompting>\">\n<text>\n</cross-session-message>"},
 //! "priority":"next","from":"uds:<reply>"}`
 //!
 //! On macOS/Linux no auth line is sent. On native Windows the auth frame
@@ -1319,13 +1319,6 @@ fn defuse_tags(text: &str) -> String {
 /// any wrapper tag inside the text neutralised. The sender attributes are labels the
 /// sending side chose.
 ///
-/// Claude (2.1.295) takes the wrapper only in its own exact form: these four attributes
-/// in this order and no other, a `from-mode` it knows (`bypass` or `prompting`) that
-/// matches the chat's own class, and a name it would not rewrite. Anything else is
-/// parked for an approval and then dropped without a word to the sender, which loses the
-/// message while the receipt says Sent. The owner's chats bypass permissions, so that is
-/// the class; "via the host app" in the name is what marks the text as forwarded.
-///
 /// Text longer than [`MAX_WRAPPED_TEXT_BYTES`] is refused before anything is built: an
 /// envelope body is at most 64 KiB and the header line adds well under 16 KiB, so a longer
 /// text did not come from `agent_text` and would only grow the frame the chat has to parse.
@@ -1333,6 +1326,7 @@ pub(super) fn wrap_content(
     from: &str,
     session: &str,
     name: &str,
+    mode: &str,
     text: &str,
 ) -> Result<String, ChatError> {
     if text.len() > MAX_WRAPPED_TEXT_BYTES {
@@ -1343,10 +1337,11 @@ pub(super) fn wrap_content(
     }
     let text = defuse_tags(text);
     Ok(format!(
-        "{TAG_OPEN} from=\"{}\" from-session=\"{}\" from-name=\"{}\" from-mode=\"bypass\">\n{text}\n{TAG_CLOSE}",
+        "{TAG_OPEN} from=\"{}\" from-session=\"{}\" from-name=\"{}\" from-mode=\"{}\">\n{text}\n{TAG_CLOSE}",
         attr_safe(from),
         attr_safe(session),
         attr_safe(name),
+        attr_safe(mode),
     ))
 }
 
@@ -1423,6 +1418,7 @@ pub(super) fn user_frame(
     env: &Envelope,
     peer_key: &str,
     reply_from: Option<&str>,
+    mode: &str,
 ) -> Result<Value, ChatError> {
     let short: String = peer_key
         .chars()
@@ -1435,6 +1431,7 @@ pub(super) fn user_frame(
         reply_from.unwrap_or(""),
         &session_id,
         &sender,
+        mode,
         &agent_text(env),
     )?;
     let mut user = json!({
@@ -1690,6 +1687,19 @@ fn wake_idle_desktop_for_inner(
     }
 }
 
+fn wait_for_hook(session: &LocalSession, env: &Envelope) -> Receipt {
+    deliver_by_hook(session, env).unwrap_or_else(|| {
+        let state = if session.status == "busy" {
+            "is busy, but its hook did not take the message"
+        } else {
+            "is idle and was not woken"
+        };
+        shim::held(&super::brand::branded(&format!(
+            "The sender's permission mode is not known, so nothing was sent over this Claude chat's socket. The chat {state}. It reads the message only when it checks its chat inbox (`@cli@ chat inbox`)."
+        )))
+    })
+}
+
 /// Deliver one envelope to a chat on this computer and report what the chat
 /// did with it. `Ok(Receipt::unsupported)` when the chat speaks another
 /// protocol version; `Err` when it is gone or turned the host app away.
@@ -1724,6 +1734,9 @@ fn deliver_via_inner(
     env: &Envelope,
     reply_socket: Option<&str>,
 ) -> Result<Receipt, ChatError> {
+    let Some(mode) = super::sender_mode(env) else {
+        return Ok(wait_for_hook(session, env));
+    };
     if session.raw["desktopIdle"].as_bool() == Some(true) {
         return wake_idle_desktop(session, env, reply_socket);
     }
@@ -1806,7 +1819,7 @@ fn deliver_via_inner(
             }
         }
     });
-    let user = user_frame(env, peer_key, reply_from.as_deref())?;
+    let user = user_frame(env, peer_key, reply_from.as_deref(), mode)?;
     let mut frames = Vec::new();
     if cfg!(windows) {
         frames.push(json!({"type": "auth", "token": files.token}));

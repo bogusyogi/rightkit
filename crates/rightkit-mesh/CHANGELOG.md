@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- New binary `rightkit-mesh-admission`: the circle-only relay admission callback (`POST /admit`, allowlist and grant file, loopback only), taken over from the app that ran it. `rightkit-mesh-relay-admission` is unchanged. Written, not compiled.
+
 ## 0.2.5
 
 Prana MSH-2 (revoke, wipe and expiry). Additive only. Written, not compiled.

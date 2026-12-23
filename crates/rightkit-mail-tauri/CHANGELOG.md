@@ -8,6 +8,10 @@
 
 - Uses rightkit-tauri-shell 0.8.22 (title bar double-click on macOS). (bogusyogi/mailright#59)
 
+## 0.2.2
+
+- Dependency requirements raised to the versions published with this release.
+
 ## 0.2.1
 
 - Uses rightkit-tauri-shell 0.8.20, whose Windows builds `right-release` accepts again. (rightkit#2472)
@@ -25,6 +29,7 @@
 - Uses rightkit-tauri-shell 0.8.18.
 
 ## 0.1.0
+
 - On macOS an address clicked in an email opens the composer, not the default mail program.
 - A `mailto:` link that starts the app is kept until the renderer emits `<mailto_event>-ready`.
 - A link clicked in an email opens in the system browser on Windows too, and an address opens the composer; WebView2 opened a window of its own.

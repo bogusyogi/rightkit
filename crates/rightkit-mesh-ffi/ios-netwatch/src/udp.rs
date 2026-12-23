@@ -42,8 +42,9 @@ enum Inner {
         state: UdpSocketState,
         addr: SocketAddr,
     },
-    /// Dropped for a rebind that has not (yet) succeeded; the port to take again.
-    Unbound { addr: SocketAddr },
+    Unbound {
+        addr: SocketAddr,
+    },
 }
 
 /// UDP socket.
@@ -273,7 +274,7 @@ impl UdpSocket {
                 Poll::Pending => Ok(false),
                 Poll::Ready(Err(e)) => Err(e),
                 Poll::Ready(Ok(())) => s
-                    .try_io(Interest::WRITABLE, || st.send(s.into(), transmit))
+                    .try_io(Interest::WRITABLE, || st.try_send(s.into(), transmit))
                     .map(|()| true),
             });
             match step.and_then(|r| r) {

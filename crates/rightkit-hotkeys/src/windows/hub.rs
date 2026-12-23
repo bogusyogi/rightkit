@@ -44,7 +44,11 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+    KEYBDINPUT, KEYEVENTF_KEYUP, LASTINPUTINFO, MOUSEEVENTF_MOVE, MOUSEINPUT,
+};
 
 use super::{HookConfig, HookDecision, HookError, LowLevelHooks};
 use crate::hook_detail::{KeyEventDetail, MouseEvent};
@@ -198,9 +202,139 @@ pub fn physically_down(vk: u32) -> Option<bool> {
 /// being told; call this on resume, unlock and `TaskbarCreated`, never from a handler. Returns which
 /// hooks were redone (keyboard, mouse) and the first install error.
 pub fn reinstall() -> (bool, bool, Option<HookError>) {
+    redo(true, true)
+}
+
+/// `GetTickCount` when each hook last saw any event, the hub's own tagged ones included.
+static KEYBOARD_SEEN: AtomicU32 = AtomicU32::new(0);
+static MOUSE_SEEN: AtomicU32 = AtomicU32::new(0);
+
+/// Input the system saw this much later than a hook did makes that hook worth a probe.
+const UNSEEN_MS: u32 = 2_000;
+/// How long a probe has to reach its hook.
+const PROBE_WAIT_MS: u32 = 1_000;
+/// The least time between two probes.
+const PROBE_EVERY_MS: u32 = 30_000;
+/// A virtual key with no meaning, released: nothing acts on it.
+const PROBE_VK: u16 = 0xFF;
+
+struct Probe {
+    at: u32,
+    keyboard: bool,
+    mouse: bool,
+    open: bool,
+}
+
+static PROBE: Mutex<Probe> = Mutex::new(Probe {
+    at: 0,
+    keyboard: false,
+    mouse: false,
+    open: false,
+});
+
+/// Finds a hook that stopped receiving events (Windows removes a stalled low-level hook without
+/// saying so) and puts it back. Call on a slow timer, never from a handler. A hook is probed only
+/// when the system saw input it did not, with one tagged event that does nothing; the probe counts as
+/// input to the system, so another is sent only after newer input, and an idle computer stays idle. A later call
+/// reinstalls the hook if the probe never reached it. Returns which hooks were redone (keyboard,
+/// mouse) and the first install error.
+pub fn check_alive() -> (bool, bool, Option<HookError>) {
+    let mut probe = PROBE.lock().unwrap_or_else(PoisonError::into_inner);
+    // SAFETY: a plain tick query with no pointers.
+    let now = unsafe { GetTickCount() };
+    if probe.open {
+        if now.wrapping_sub(probe.at) < PROBE_WAIT_MS {
+            return (false, false, None);
+        }
+        probe.open = false;
+        let unreached =
+            |seen: &AtomicU32| (seen.load(Ordering::Relaxed).wrapping_sub(probe.at) as i32) < 0;
+        let keyboard = probe.keyboard && unreached(&KEYBOARD_SEEN);
+        let mouse = probe.mouse && unreached(&MOUSE_SEEN);
+        return redo(keyboard, mouse);
+    }
+    // A release while Alt or Win is held would stop their menu opening. Asked of the system: a dead
+    // hook's own record can be stale.
+    let held = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+        .iter()
+        .any(|&vk| {
+            // SAFETY: a plain key-state query with no pointers.
+            let state = unsafe { GetAsyncKeyState(vk as i32) };
+            (state as u16 & 0x8000) != 0
+        });
+    if now.wrapping_sub(probe.at) < PROBE_EVERY_MS || held {
+        return (false, false, None);
+    }
+    let mut last = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `last` is a valid, sized `LASTINPUTINFO` for the call to fill.
+    if unsafe { GetLastInputInfo(&mut last) } == 0
+        || last.dwTime.wrapping_sub(probe.at) <= PROBE_WAIT_MS
+    {
+        return (false, false, None);
+    }
+    let missed = |seen: &AtomicU32| {
+        (last.dwTime.wrapping_sub(seen.load(Ordering::Relaxed)) as i32) > UNSEEN_MS as i32
+    };
+    let (keyboard, mouse) = {
+        let hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+        (
+            hooks.keyboard.is_some() && missed(&KEYBOARD_SEEN),
+            hooks.mouse.is_some() && missed(&MOUSE_SEEN),
+        )
+    };
+    if !keyboard && !mouse {
+        return (false, false, None);
+    }
+    // A refused send (locked desktop) proves nothing about the hook.
+    let keyboard = keyboard && send_probe(INPUT_KEYBOARD);
+    let mouse = mouse && send_probe(INPUT_MOUSE);
+    *probe = Probe {
+        at: now,
+        keyboard,
+        mouse,
+        open: keyboard || mouse,
+    };
+    (false, false, None)
+}
+
+fn send_probe(kind: u32) -> bool {
+    let body = if kind == INPUT_KEYBOARD {
+        INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: PROBE_VK,
+                wScan: 0,
+                dwFlags: KEYEVENTF_KEYUP,
+                time: 0,
+                dwExtraInfo: own_tag(),
+            },
+        }
+    } else {
+        INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dwExtraInfo: own_tag(),
+            },
+        }
+    };
+    let input = INPUT {
+        r#type: kind,
+        Anonymous: body,
+    };
+    // SAFETY: one fully initialised `INPUT` and its true size.
+    unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) == 1 }
+}
+
+fn redo(keyboard: bool, mouse: bool) -> (bool, bool, Option<HookError>) {
     let mut hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
     let mut first_error = None;
-    let keyboard = hooks.keyboard.take().is_some();
+    let keyboard = keyboard && hooks.keyboard.take().is_some();
     if keyboard {
         KEYBOARD_UP.store(false, Ordering::Release);
         match install_keyboard() {
@@ -208,7 +342,7 @@ pub fn reinstall() -> (bool, bool, Option<HookError>) {
             Err(error) => first_error = Some(error),
         }
     }
-    let mouse = hooks.mouse.take().is_some();
+    let mouse = mouse && hooks.mouse.take().is_some();
     if mouse {
         match LowLevelHooks::install(HookConfig::new().mouse(mouse_event)) {
             Ok(installed) => hooks.mouse = Some(installed),
@@ -288,6 +422,8 @@ fn modifier_flag(vk: u32) -> Option<(&'static AtomicBool, bool)> {
 
 /// One keyboard event, on the hook thread.
 fn key_event(event: &KeyEventDetail) -> HookDecision {
+    // SAFETY: a plain tick query with no pointers.
+    KEYBOARD_SEEN.store(unsafe { GetTickCount() }, Ordering::Relaxed);
     if event.injected || event.extra_info == own_tag() {
         return HookDecision::Pass;
     }
@@ -356,6 +492,8 @@ pub fn release_swallowed(vk: u32) {
 
 /// One mouse event, on the hook thread.
 fn mouse_event(event: &MouseEvent) -> HookDecision {
+    // SAFETY: a plain tick query with no pointers.
+    MOUSE_SEEN.store(unsafe { GetTickCount() }, Ordering::Relaxed);
     // Only the hub's own tag: other injected mouse input (remote control tools) reaches handlers.
     if event.extra_info == own_tag() {
         return HookDecision::Pass;

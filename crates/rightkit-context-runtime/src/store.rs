@@ -2981,6 +2981,7 @@ impl MemoryStore {
         metadata: &MemoryRecordMetadata,
         lifecycle: &MemoryLifecycleInputV1,
     ) -> Result<(), String> {
+        refuse_secret_material(&entry.content, &entry.keywords)?;
         lifecycle.validate()?;
         let authority = lifecycle.authority.as_deref().unwrap_or("A2");
         let influence_class = lifecycle.influence_class.as_deref().unwrap_or("reference");
@@ -5304,6 +5305,7 @@ impl MemoryStore {
         tier: Option<MemoryTier>,
     ) -> Result<MemoryEntry, String> {
         let trimmed = content.trim();
+        refuse_secret_material(trimmed, &keywords)?;
         let keywords = if keywords.is_empty() {
             keywords_of(trimmed)
         } else {
@@ -11864,9 +11866,24 @@ fn atomic_review_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::fs::rename(&temp, path).map_err(|e| format!("vault export atomic replace failed: {e}"))
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
+        crate::paths::remove_file_reporting(&temp, "vault export temp file");
     }
     result
+}
+
+pub(crate) fn refuse_secret_material(content: &str, keywords: &[String]) -> Result<(), String> {
+    let found = crate::pull::secret_check::detect(content).or_else(|| {
+        keywords.iter().find_map(|keyword| {
+            crate::pull::secret_check::detect(keyword)
+                .or_else(|| crate::pull::secret_check::detect(&keyword.to_uppercase()))
+        })
+    });
+    match found {
+        Some(class) => Err(format!(
+            "memory_secret_refused: the text carries secret material ({class}); nothing was stored"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Extract distinctive keywords from a goal: lowercased words ≥ 4 chars,

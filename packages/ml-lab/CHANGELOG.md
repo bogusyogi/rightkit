@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- BREAKING: the Parakeet converter no longer has the retired `unified` model, its checkpoint-config
+  override or `--self-test`. No encoder config key is edited before a checkpoint loads.
+- The Parakeet converter refuses anything but nemo-toolkit 2.7.3 and coremltools 9.0, and each wrapper
+  checks its NeMo signature before tracing.
+- The Whisper converter refuses any whisperkittools but the pinned commit, which has its own
+  `requirements/coreml-whisper.txt` because its torch pin cannot share an environment with NeMo.
+
 ## 0.2.0 (private, not published)
 
 Taken on the recommended option of the shape review (decision 8), pending the owner's confirmation.

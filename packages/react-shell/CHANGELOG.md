@@ -1,22 +1,27 @@
 # Changelog
 
-## 0.9.3
+## 0.9.4
 
 - `runWhenIdle`. Additive.
 - `data-theme="light"` and `data-theme="dark"` now set the mode tokens on any element, not only on the root, so a subtree (for example an onboarding root with `theme="light"`) draws in its own mode, scrollbars and native controls included. The app's brand stays. (bogusyogi/rightkit#2013)
 - `ChipRow` and `collapseList` (`./react`): a chip row that collapses past a limit. `useLoadedListState` (a `useLoadedList` that reports a failed load) and `filterNames` (`./headless`). Moved from HeardRight; additive. (bogusyogi/heardright#349)
+
+Additive.
+- `shell.css`: `data-theme="light"` or `data-theme="dark"` on any element now applies that theme's colour tokens to its subtree, not only on `:root`. An app can keep one screen light without forcing the document theme. Brand, radius, font and motion tokens are not reset on the subtree.
 
 ## 0.9.2
 
 - `useHubSettings`, `useHubNavigation`, `playStateCue`, `createThemeAliases`, `markThemeMode`, `applyFontChoice` and headless `useTabList`. Moved from HeardRight; additive. (bogusyogi/heardright#349)
 
 ## 0.9.1
+
 No export or signature changes.
 
 - The sidebar list's scrollbar is on the window's edge, no longer between the list and the page, so the selected row joins the page while the list scrolls. It takes the theme's scrollbar colour; with none set, macOS drew it near white.
 - `NavList` sets `--rk-nav-gutter` to the width the bar takes, and the rows keep their place under the search box.
 
 ## 0.9.0
+
 Additive; no existing export or signature changes, and an app that sets none of the new props renders as before. Built, typechecked and screenshotted in Chromium (light and dark) through CodeRight's desktop app.
 
 - Desk layout: `AppShell` `variant="desk"` (or the class `rk-shell--desk` on `AppFrame`) is the suite desktop look from the 2026-12-13 mockup. A 52px fused title bar, a 238px sidebar, the content plane as an inset sheet with a 14px radius and a hairline outline, 36px sidebar rows whose selected row fuses into the plane, and a page tab that covers the plane's outline where they meet. Tokens: `--rk-desk-gutter`, `--rk-desk-outline`, `--rk-item-active-icon` (the selected row's icon colour, default the accent).
@@ -25,12 +30,14 @@ Additive; no existing export or signature changes, and an app that sets none of 
 - Conversation blocks (`./react`, classes `rk-chat*`, `rk-worked*`, `rk-change-card*`, `rk-composer*`, `rk-meta-chip`, `rk-send`). `ChatColumn` is the measured column. `ChatDay` is a day separator. `ChatBubble` is the user's turn. `WorkedFor` folds finished work behind "Worked for …". `ChangeCard` shows "N files changed" with added and removed counts. `ComposerShell` is the pill composer with meta, leading, trailing and top slots. `MetaChip` is a quiet chip for that row, and `SendButton` the round send. Each block has structural rules in `shell.structure.css` and the desk look in `shell.visual.css`. Forced-colours mode draws outlines.
 
 ## 0.8.1
+
 Fixes to 0.8.0's `FusedTabs`; no export or signature changes.
 
 - A disabled tab never starts a reorder. Before, a pointer down on its own `trailing` slot (or any part of it outside the disabled button) began a drag and could move it.
 - The active tab keeps the configured `--rk-fused-tab-min-width` as its floor. `min(160px, 30%)` replaced it, so a narrow strip could shrink the active tab below the minimum every other tab keeps.
 
 ## 0.8.0
+
 Additive; no existing export, signature or behaviour changes. Typechecked and `check:css` clean in a Linux container; not run in a browser.
 
 - `FusedTitlebar`, `PageTab`, `FusedTabs`, `FusedCurves` (`react/fused-titlebar.tsx`, `./react`; styles in `shell.structure.css` / `shell.visual.css` / `shell.css`, classes `rk-fused*`): the fused title bar, the signature layout of the Right suite (design decision: Adrian and the designer, for Pulse/Prana, CodeRight, HeardRight, ViewRight). The sidebar header carries the app's identity; the page title is a sheet in the body's colour that grows out of the body into the title bar through two concave corners; the selected sidebar row (`.rk-item.is-active`, unchanged) flows into the same surface; contextual actions sit on the right. Each app keeps its own accent, icons and personality through `--rk-brand` / `--rk-accent`; only the silhouette is shared. Semibold, sentence-case type; reduced motion honoured; `data-rk-motion="full"` opts back in.
@@ -39,11 +46,13 @@ Additive; no existing export, signature or behaviour changes. Typechecked and `c
   - `flush` (default true) squares the body's top-left corner and drops the first sheet's left curve where the sheet meets the sidebar edge; `actionsPlacement="sheet"` puts the actions inside the page sheet. Both are open to the designer's review.
 
 ## 0.7.10
+
 Additive; no existing export, signature or behaviour changes. New module imports only `react` (in `./headless`).
 
 - `useForcedTheme(store, choice, hooks?)`, `ForcedThemeHooks` (`forced-theme.ts`): applies `choice` through the theme store while the component is mounted and applies the store's own choice again on unmount; the saved choice is not changed. A save while mounted is re-forced on the next microtask. `hooks.onForce` / `hooks.onRestore` run after each apply, for an app that paints more than `data-theme`.
 
 ## 0.7.9
+
 Additive. Moved from HeardRight; no existing export, signature or behaviour changes. New modules import only `react` (headless-safe, in `./headless`), except `bootstrapWindows`, which imports `react-dom/client` (in `./react` only).
 
 - `createFieldStore(initial?)`, `useField(store)`, `FieldStore` (`field-store.ts`): a shared string value over `useSyncExternalStore`, for a title-bar search field and the page under it.

@@ -32,6 +32,10 @@ reader failed to start or started only in part, and always on Linux.
 `PowerAssertion` and `PowerKind` (keep awake) are
 re-exported from `rightkit-child-process`.
 
+## Accessibility changes (macOS)
+
+`AccessibilityWatch::start(on_change)` runs the hook when macOS posts `com.apple.accessibility.api`, its notice that the Accessibility list changed. Keep the watch alive for as long as events are wanted; drop removes the observer. The hook carries no value: read the trust state yourself (`AXIsProcessTrusted`), and re-read it shortly after, since the notice can arrive before the new value does.
+
 ## Platform support
 
 | Capability | macOS | Windows | Linux |

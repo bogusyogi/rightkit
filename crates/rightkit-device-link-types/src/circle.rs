@@ -103,6 +103,10 @@ pub struct TokenGrant {
     pub member_class: String,
     #[serde(default)]
     pub lease_expires_at_ms: u64,
+    /// The relay URL the token or QR carries; empty when it carries none. The joiner refuses a
+    /// token or QR whose relay differs.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub relay: String,
 }
 
 /// SHA-256 of a token secret, 64 hex: what a [`TokenGrant`] carries.
@@ -127,13 +131,14 @@ impl TokenGrant {
             expires_at_ms: now_ms.saturating_add(PAIRING_TTL_MS),
             member_class: MEMBER_CLASS_MEMBER.to_string(),
             lease_expires_at_ms: 0,
+            relay: String::new(),
         }
     }
 
     /// The canonical text of this grant inside the signed action; the owner-check signer rebuilds
     /// exactly this.
     pub fn line(&self) -> String {
-        format!(
+        let mut line = format!(
             "{GRANT_DOMAIN}\nadmitter:{}\npairing:{}\nsecret:{}\nadmit:{}\nissued:{}\nexpires:{}\nclass:{}\nlease:{}\n",
             self.admitter_device_id,
             self.pairing_id,
@@ -143,7 +148,13 @@ impl TokenGrant {
             self.expires_at_ms,
             self.member_class,
             self.lease_expires_at_ms
-        )
+        );
+        if !self.relay.is_empty() {
+            line.push_str("relay:");
+            line.push_str(&self.relay);
+            line.push('\n');
+        }
+        line
     }
 }
 

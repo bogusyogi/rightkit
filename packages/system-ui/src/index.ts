@@ -13,6 +13,7 @@ export * from "./views/Apps.js";
 export * from "./views/ChromeSnapshots.js";
 export * from "./views/Cleanup.js";
 export * from "./views/DriveHealth.js";
+export * from "./views/Monitor.js";
 export * from "./views/Duplicates.js";
 export * from "./views/Storage.js";
 export * from "./views/storageEstimate.js";

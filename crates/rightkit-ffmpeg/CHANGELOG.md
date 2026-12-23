@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- Additive: the Windows x64 `ffmpeg-7.1.5-export-ass-zimg-windows-x64` catalog row carries an `archive` (`ffmpeg.exe`), so an app can stage it through the sidecar `sources` route.
+
 ## 0.3.5
 
 - Additive: module `reencode` (re-exported at the crate root): `ReencodeKind` (`Jpeg`, `Png`, `Mp4`, `Mov`), `ReencodeResize` (`Keep`, `MaxDimension`, `ScalePercent`), `reencode_args` (the argument list for a one-file JPEG, PNG, MP4 or MOV re-encode at a quality of 1 to 100, clamped), `pick_reencode_encoder` (the platform hardware H.264 encoder or the listed software one, NVENC not tried), `run_reencode` (the run under a time limit and a `CancellationToken`) and `ReencodeError`. Moved from Pulse's `engine/src/compress.rs` (bogusyogi/pulse#202, #643). No new dependency.

@@ -28,6 +28,8 @@ pub mod installer;
 pub mod leftovers;
 /// Uninstalling an app and ending its processes.
 pub mod manage;
+pub mod pinned_update;
+pub mod rollback;
 pub mod running;
 pub mod updates;
 pub mod usage;

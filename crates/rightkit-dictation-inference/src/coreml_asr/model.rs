@@ -124,6 +124,7 @@ pub struct CoreMlParakeet {
     // preserves one alternative hypothesis for contextual bias; `1` restores
     // the original greedy decode. Set via `set_beam_width`.
     pub(crate) beam_width: usize,
+    pub(crate) emit_reward: f32,
     pub(crate) model_fingerprint: String,
     pub(crate) model_dir_sha256: Option<String>,
     pub(crate) coreml_compile_cache: String,

@@ -29,67 +29,78 @@ pub use crate::middle_click::DIAG_OTHER_BUTTON;
 pub const REPLAY_USER_DATA: i64 = 0x5249_4748_544B_4D43;
 
 const UTF8: u32 = 0x0800_0100;
+const AX_ERROR_NO_VALUE: i32 = -25212;
+const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
 
 unsafe fn cf_str(s: &'static [u8]) -> *const std::ffi::c_void {
     CFStringCreateWithCString(std::ptr::null(), s.as_ptr(), UTF8)
 }
 
-unsafe fn role_is_link(element: *const std::ffi::c_void) -> bool {
+unsafe fn role_is_link(element: *const std::ffi::c_void) -> Option<bool> {
     if element.is_null() {
-        return false;
+        return None;
     }
     let attr = cf_str(b"AXRole\0");
     let mut value: *const std::ffi::c_void = std::ptr::null();
     let status = AXUIElementCopyAttributeValue(element, attr, &mut value);
     CFRelease(attr);
     if status != 0 || value.is_null() {
-        return false;
+        return None;
     }
     let mut buffer = [0u8; 64];
     let ok = CFStringGetCString(value, buffer.as_mut_ptr(), buffer.len() as isize, UTF8);
     CFRelease(value);
-    ok && buffer.starts_with(b"AXLink\0")
+    ok.then(|| buffer.starts_with(b"AXLink\0"))
 }
 
 /// Best-effort: is the element at `(x, y)` (or one of its two nearest ancestors) a link? Text inside
-/// `<a>` resolves to a text run, so the parents are checked. Any error answers `false`.
-pub fn ax_link_at(x: f64, y: f64) -> bool {
+/// `<a>` resolves to a text run, so the parents are checked. `None` when an accessibility call
+/// fails: the answer is unknown, not "not a link".
+pub fn ax_link_lookup(x: f64, y: f64) -> Option<bool> {
     unsafe {
         let system = AXUIElementCreateSystemWide();
         if system.is_null() {
-            return false;
+            return None;
         }
         let mut element: *const std::ffi::c_void = std::ptr::null();
         let status = AXUIElementCopyElementAtPosition(system, x as f32, y as f32, &mut element);
         CFRelease(system);
         if status != 0 || element.is_null() {
-            return false;
-        }
-        if role_is_link(element) {
-            CFRelease(element);
-            return true;
+            return None;
         }
         let parent_attr = cf_str(b"AXParent\0");
         let mut ancestor = element;
+        let mut answer = role_is_link(ancestor);
         for _ in 0..2 {
+            if answer != Some(false) {
+                break;
+            }
             let mut next: *const std::ffi::c_void = std::ptr::null();
             let status = AXUIElementCopyAttributeValue(ancestor, parent_attr, &mut next);
             CFRelease(ancestor);
+            if status == AX_ERROR_NO_VALUE
+                || status == AX_ERROR_ATTRIBUTE_UNSUPPORTED
+                || (status == 0 && next.is_null())
+            {
+                CFRelease(parent_attr);
+                return Some(false);
+            }
             if status != 0 || next.is_null() {
                 CFRelease(parent_attr);
-                return false;
+                return None;
             }
             ancestor = next;
-            if role_is_link(ancestor) {
-                CFRelease(ancestor);
-                CFRelease(parent_attr);
-                return true;
-            }
+            answer = role_is_link(ancestor);
         }
         CFRelease(ancestor);
         CFRelease(parent_attr);
-        false
+        answer
     }
+}
+
+/// [`ax_link_lookup`] with an unknown answer read as "not a link".
+pub fn ax_link_at(x: f64, y: f64) -> bool {
+    ax_link_lookup(x, y).unwrap_or(false)
 }
 
 pub struct MiddleMouseTap {
@@ -99,9 +110,10 @@ pub struct MiddleMouseTap {
 }
 
 impl MiddleMouseTap {
-    /// `is_link` decides whether a click at a point should pass through (use [`ax_link_at`] in
-    /// production). It runs on a worker thread, never inside the tap callback, so it may block;
-    /// while it runs, further middle presses pass through. `on_toggle` runs on a fresh thread.
+    /// `is_link` decides whether a click at a point should pass through: `true` replays the click
+    /// and never toggles, so an unknown answer (see [`ax_link_lookup`]) must be `true`. It runs on a
+    /// worker thread, never inside the tap callback, so it may block; while it runs, further middle
+    /// presses pass through. `on_toggle` runs on a fresh thread.
     pub fn spawn(
         location: TapLocation,
         on_toggle: impl Fn() + Send + Sync + 'static,

@@ -4,6 +4,9 @@
 //! [`JournalHost`]; the task types are `rightkit-agent-task-contract`'s.
 //!
 //! Modules
+//! * `breaker`: the circuit breaker over run starts.
+//! * `owner_thread`: the owner's thread over the journal database, and the paged task list.
+//! * `routes`: one request over the primary and fallback model routes.
 //! * `claude_cli`: where the Claude Code CLI is, whether a preset still turns tools off, the widened
 //!   `PATH`, the stale-scratch sweep.
 //! * `host`: [`JournalHost`], [`KindFacts`], [`Lane`], [`FinishedTask`], [`LogLevel`].
@@ -15,13 +18,16 @@
 //!   replicated collections, each with a rising version and a tombstone), the mandate reservation
 //!   rows, the tool-pick rows and the migration back (`rollback_journal`).
 
+pub mod breaker;
 pub mod claude_cli;
 mod host;
 mod journal;
 mod link;
+pub mod owner_thread;
 #[cfg(feature = "mesh-sync")]
 mod record_store;
 mod records;
+pub mod routes;
 mod schema;
 
 pub use host::{FinishedTask, JournalHost, KindFacts, Lane, LogLevel, ToolChoice};
@@ -37,16 +43,17 @@ pub use records::{
     ClaimGrant, ClaimRequest, ClaimStanding, EffectBegin, EffectBegun, EffectOutcome, OwnerHandoff,
 };
 pub use schema::{
-    apply_remote, begin_task, changes_since, check_effect_retry, claim_key, confirm_claim,
-    effects_for_task, get_claim, get_effect, get_record, get_reservation, get_task_links,
-    get_thread, head_seq, held_effects, link_message_task, mandate_spent, mark_tool_picks_exported,
-    next_change_seq, now_ms, parse_status, post_message, pulse_name, put_claim, put_effect,
-    put_record, put_task_links, put_thread, read_messages, record_tool_pick, release_reservation,
-    reserve_mandate, rollback_journal, set_runner, settle_reservation, store_name,
-    tombstone_record, tool_picks_unexported, topic_for, ApplyOutcome, ClaimWrite, MandateReserve,
-    NewMessage, PostedMessage, RecordPlace, Reservation, ReservationState, StoredRecord, ToolPick,
-    COLLECTION_APPROVAL, COLLECTION_CLAIM, COLLECTION_DEVICE, COLLECTION_EFFECT, COLLECTION_GRANT,
-    COLLECTION_HUMAN_REQUEST, COLLECTION_INSTRUCTION, COLLECTION_MANDATE, COLLECTION_MESSAGE,
-    COLLECTION_SCHEDULE, COLLECTION_TASK, COLLECTION_THREAD, JOURNAL_SCHEMA_VERSION,
-    MAX_RECORD_BODY_BYTES, MAX_RECORD_ID_BYTES, SYNC_COLLECTIONS,
+    apply_remote, automation_stop, begin_task, changes_since, check_effect_retry, claim_key,
+    confirm_claim, effects_for_task, get_claim, get_effect, get_record, get_reservation,
+    get_task_links, get_thread, head_seq, held_effects, link_message_task, mandate_spent,
+    mark_tool_picks_exported, next_change_seq, now_ms, parse_status, post_message, pulse_name,
+    put_claim, put_effect, put_record, put_task_links, put_thread, read_messages, record_tool_pick,
+    release_reservation, reserve_mandate, rollback_journal, set_runner, settle_reservation,
+    store_name, tombstone_record, tool_picks_unexported, topic_for, ApplyOutcome, AutomationStop,
+    ClaimWrite, MandateReserve, NewMessage, PostedMessage, RecordPlace, Reservation,
+    ReservationState, StoredRecord, ToolPick, COLLECTION_APPROVAL, COLLECTION_CLAIM,
+    COLLECTION_DEVICE, COLLECTION_EFFECT, COLLECTION_GRANT, COLLECTION_HUMAN_REQUEST,
+    COLLECTION_INSTRUCTION, COLLECTION_MANDATE, COLLECTION_MESSAGE, COLLECTION_SCHEDULE,
+    COLLECTION_TASK, COLLECTION_THREAD, JOURNAL_SCHEMA_VERSION, MAX_RECORD_BODY_BYTES,
+    MAX_RECORD_ID_BYTES, SYNC_COLLECTIONS,
 };

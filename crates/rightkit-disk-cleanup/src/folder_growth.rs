@@ -405,7 +405,7 @@ pub fn compare_folders(
 // ---- home-scan history and the "what grew" summary (moved out of Pulse's `growth.rs`) -----------
 
 /// Folders smaller than this are not kept in a saved home snapshot. A home scan has ~250k folders,
-/// which pushed the snapshot past the store's 64 MiB cap, so nothing was saved and a previous home
+/// which pushed the snapshot past the store's size cap, so nothing was saved and a previous home
 /// scan could never be shown. The scan roots always stay.
 pub const MIN_FOLDER_BYTES: u64 = 1024 * 1024;
 /// Grown folders in a [`Growth`] summary.
@@ -492,6 +492,8 @@ pub fn save_and_prune(
         let old = mine.remove(0);
         let _ = std::fs::remove_file(dir.join(format!("{}.json", old.id)));
     }
+    // `history` stops at its read budget, so the older files it left out are removed here.
+    let _ = crate::store::prune(dir, crate::store::MAX_SNAPSHOTS);
     Ok(())
 }
 

@@ -15,11 +15,13 @@
 //! * **No token.** Nothing here sees one: the client reads, refreshes and saves it inside the
 //!   sealed store ([`Home::client`]), and a failure is a fixed code and text ([`Failure`]).
 
-use super::{Refusal, Result};
+use super::settings::Settings;
+use super::{Call, Origin, Refusal, Requester, Result, app_name};
 use rightkit_google_apis::calendar::{self, PageCap};
 use rightkit_google_apis::gmail::{self, FetchedMessage, FullSyncApi};
 use rightkit_google_apis::google::{Google, GoogleError};
-use rightkit_google_identity::{Failure, Home};
+use rightkit_google_identity::Failure;
+pub use rightkit_google_identity::Home;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -145,6 +147,44 @@ fn id_arg<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>> {
 }
 
 // ---- mail ----------------------------------------------------------------------------------
+
+/// The Google read tools for one call: only the agent the host started for the owner's own task,
+/// with the owner's Google switch on. `home` is `None` in a build without Google support.
+pub fn run_for_agent(
+    settings: &Settings,
+    call: &Call,
+    home: Option<&Home>,
+    args: &Value,
+) -> Result<Value> {
+    if call.origin != Origin::Local || !matches!(call.requester, Requester::Agent) {
+        return Err(Refusal::new(
+            "agent_only",
+            format!(
+                "Google mail and calendar are read only by the agent {} starts for the owner's own tasks",
+                app_name()
+            ),
+        ));
+    }
+    settings.require_assistant_google()?;
+    let Some(home) = home else {
+        return Err(Refusal::new(
+            "google_not_built",
+            format!(
+                "this {} build has no Google support (it is built into the Mac and Linux builds that carry the google feature)",
+                app_name()
+            ),
+        ));
+    };
+    match call.tool.as_str() {
+        "google.mail_list" => mail_list(home, args),
+        "google.mail_read" => mail_read(home, args),
+        "google.calendar_list" => calendar_list(home, args),
+        other => Err(Refusal::new(
+            "not_built",
+            format!("{other} is not built into this {}", app_name()),
+        )),
+    }
+}
 
 pub fn mail_list(home: &Home, args: &Value) -> Result<Value> {
     let limit = int_arg(args, "limit", MAIL_DEFAULT, 1, MAIL_MAX)?;

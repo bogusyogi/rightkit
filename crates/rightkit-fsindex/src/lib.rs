@@ -51,8 +51,9 @@ pub use backend::macos::listing::{list_dir_fd, Entry, EntrySize, ListOptions, Li
 /// Windows Search (SystemIndex) queries, status, and the `Backend` over them (0.3.0). The
 /// pure parts are available on every platform; COM calls report `Unsupported` off Windows.
 pub use backend::windows_search::{
-    escape_sql_literal, folder_rollup, like_pattern, search_names, windows_search_status,
-    ServiceState, WindowsRollup, WindowsSearchBackend, WindowsSearchHit, WindowsSearchStatus,
+    escape_sql_literal, folder_rollup, like_pattern, search_contents, search_names,
+    windows_search_status, ServiceState, WindowsRollup, WindowsSearchBackend, WindowsSearchHit,
+    WindowsSearchStatus,
 };
 #[cfg(windows)]
 pub use backend::windows_usn::UsnJournal;

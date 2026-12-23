@@ -10,37 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::pairing::{PmError, unhex};
 use rightkit_fs::digest::hex;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Host {
-    /// The computer's endpoint id: its device-link public key, 64 hex.
-    pub endpoint_id: String,
-    pub device_id: String,
-    pub name: Option<String>,
-    pub platform: String,
-    pub relay: Option<String>,
-    pub paired_at_ms: u64,
-    pub pairing_id: String,
-    /// The computer that introduced this one through the circle (`circle.rs`); `None` when this
-    /// phone paired with it directly.
-    #[serde(default)]
-    pub introduced_by: Option<String>,
-    /// The owner-check key of this computer's owner, pinned at pairing from the signature that
-    /// admitted this phone (`circle::host_admit_check`). Only a computer holding it may share the
-    /// circle; `None` for a computer added without one (a PIN, a typed code with no signature).
-    #[serde(default)]
-    pub admit_check: Option<crate::circle::CheckKey>,
-    /// The owner-check key that signed the endorsement batch which introduced this computer through
-    /// the circle; `None` for a computer this phone paired with directly. It scopes a signed
-    /// removal (`circle::verify_revokes`): the owner of that key may remove what it endorsed.
-    #[serde(default)]
-    pub endorsed_by: Option<crate::circle::CheckKey>,
-    /// The pairing id of the token or QR grant (`circle::GrantPair`) that vouched for this computer
-    /// when it joined that way; `None` otherwise. One pairing id has one joiner: a list carrying a
-    /// second one for it removes this host and adds neither.
-    #[serde(default)]
-    pub grant_pairing_id: Option<String>,
-}
+pub type Host = rightkit_device_link_types::verify::KnownDevice;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct File {

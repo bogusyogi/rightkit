@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- New module `pending`: the open approval requests (with the ten-minute expiry), payment claims, waiting privileged commands, phone message asks and the decision confirmation check, moved from Pulse's Windows shell.
+- New module `windows_hello` (Windows): owner-presence confirmation and signing of the approval message with the enrolled Hello key, with the refusals unchanged. Adds the WinRT `windows` features it needs. Not compiled.
+
 ## 0.1.5
 
 - Additive: `seal_mandate` and `check_mandate_seal`.

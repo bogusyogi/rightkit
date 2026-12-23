@@ -1,5 +1,6 @@
 //! A graph whose repository was deleted is pruned; a live one, the kept one and a young one stay
-//! (blueprint-oss-gap, size: prune superseded graphs).
+//! (blueprint-oss-gap, size: prune superseded graphs). A set-aside store goes once the store that
+//! replaced it holds what it held.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,6 +66,62 @@ fn name_a_snapshot(root: &Path) {
         .expect("insert snapshot");
 }
 
+fn absent_volume() -> PathBuf {
+    let name = format!("rk-prune-absent-{}", std::process::id());
+    if cfg!(windows) {
+        ('D'..='Z')
+            .rev()
+            .map(|letter| PathBuf::from(format!("{letter}:\\")))
+            .find(|drive| matches!(drive.try_exists(), Ok(false)))
+            .expect("a free drive letter")
+    } else if cfg!(target_os = "macos") {
+        Path::new("/Volumes").join(name)
+    } else {
+        Path::new("/").join(name)
+    }
+}
+
+fn volume_record(root: &Path) -> PathBuf {
+    graph_dir(root).join("volume.id")
+}
+
+fn move_to_absent_volume(root: &Path) {
+    fs::write(volume_record(root), "another-volume").expect("record another volume");
+    let stored = serde_json::to_string(&absent_volume().join("checkout").to_string_lossy())
+        .expect("encode the root");
+    Connection::open(graph_dir(root).join("graph.db"))
+        .expect("open graph")
+        .execute(
+            "UPDATE generation SET value = ?1 WHERE key = 'repoRoot'",
+            [stored],
+        )
+        .expect("rewrite the stored root");
+}
+
+fn copy_store(from: &Path, to: &Path) {
+    Connection::open(from)
+        .expect("open graph")
+        .execute("VACUUM INTO ?1", [to.to_string_lossy().into_owned()])
+        .expect("copy the store");
+}
+
+fn set_aside_stores(graph: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(graph)
+        .expect("read graph dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.starts_with("graph.db.replaced-"))
+        .filter(|name| !name.ends_with("-wal") && !name.ends_with("-shm"))
+        .collect();
+    names.sort();
+    names
+}
+
 fn write_baseline(root: &Path) -> PathBuf {
     let baselines = findings_baselines_dir(root);
     fs::create_dir_all(&baselines).expect("baselines dir");
@@ -75,20 +132,44 @@ fn write_baseline(root: &Path) -> PathBuf {
 #[test]
 fn a_deleted_repositorys_graph_is_pruned_and_every_other_graph_stays() {
     let parent = scratch("repos");
-    let volume = scratch("volume");
+    let tree = scratch("tree");
     let state = shared_state();
     let live = repository(&parent, "live");
     let gone = repository(&parent, "gone");
     let kept = repository(&parent, "kept");
     let noted = repository(&parent, "noted");
     let snapshotted = repository(&parent, "snapshotted");
-    let unmounted = repository(&volume, "volume-repo");
-    for root in [&live, &gone, &kept, &noted, &snapshotted, &unmounted] {
+    let nested = repository(&tree, "nested");
+    let remounted = repository(&tree, "remounted");
+    let unrecorded = repository(&tree, "unrecorded");
+    let offline = repository(&parent, "offline");
+    for root in [
+        &live,
+        &gone,
+        &kept,
+        &noted,
+        &snapshotted,
+        &nested,
+        &remounted,
+        &unrecorded,
+        &offline,
+    ] {
         build(root);
     }
+    assert_eq!(
+        volume_record(&nested).is_file(),
+        cfg!(any(windows, target_os = "macos")),
+        "a build records the repository's volume where one can be told"
+    );
+    fs::write(volume_record(&remounted), "another-volume").expect("record another volume");
+    let _ = fs::remove_file(volume_record(&unrecorded));
     name_a_snapshot(&snapshotted);
     let baseline = write_baseline(&noted);
-    let unmounted_state = state_dir_of(&unmounted);
+    let nested_state = state_dir_of(&nested);
+    let offline_state = state_dir_of(&offline);
+    let remounted_state = state_dir_of(&remounted);
+    let unrecorded_state = state_dir_of(&unrecorded);
+    move_to_absent_volume(&offline);
     let gone_state = state_dir_of(&gone);
     let live_state = state_dir_of(&live);
     let kept_state = state_dir_of(&kept);
@@ -97,7 +178,6 @@ fn a_deleted_repositorys_graph_is_pruned_and_every_other_graph_stays() {
     for root in [&gone, &kept, &noted, &snapshotted] {
         fs::remove_dir_all(root).expect("delete the repository");
     }
-    fs::remove_dir_all(&volume).expect("unmount the volume");
 
     let young = prune_orphaned_graphs(
         &state,
@@ -127,9 +207,18 @@ fn a_deleted_repositorys_graph_is_pruned_and_every_other_graph_stays() {
     assert!(gone_state.join("graph").join("graph.db").is_file());
     assert!(baseline.is_file(), "findings baselines are never pruned");
     drop(held);
+    fs::remove_dir_all(&tree).expect("delete the whole tree");
 
     let report = prune_orphaned_graphs(&state, Duration::ZERO, Duration::MAX, &kept_state);
-    assert_eq!(report.removed, vec![gone_state.clone()]);
+    let volume_rule = cfg!(any(windows, target_os = "macos"));
+    let mut expected = vec![gone_state.clone()];
+    if volume_rule {
+        expected.push(nested_state.clone());
+    }
+    expected.sort();
+    let mut removed = report.removed.clone();
+    removed.sort();
+    assert_eq!(removed, expected);
     assert!(report.bytes_freed > 0, "the freed size is reported");
     assert!(
         !gone_state.exists(),
@@ -137,9 +226,22 @@ fn a_deleted_repositorys_graph_is_pruned_and_every_other_graph_stays() {
     );
     assert!(live_state.join("graph").join("graph.db").is_file());
     assert!(kept_state.exists(), "the kept graph is never removed");
+    assert_eq!(
+        nested_state.exists(),
+        !volume_rule,
+        "a deleted tree on a present volume goes; where no volume can be told, a missing parent keeps it"
+    );
     assert!(
-        unmounted_state.exists(),
-        "a root whose parent is missing is not taken for a deleted checkout"
+        remounted_state.exists(),
+        "a path now answered by another volume, as after an unmount, is not a deleted checkout"
+    );
+    assert!(
+        unrecorded_state.exists(),
+        "a graph without a volume record still needs its parent"
+    );
+    assert!(
+        offline_state.exists(),
+        "a root on an absent volume is not taken for a deleted checkout"
     );
     assert!(
         snapshotted_state.join("graph").join("graph.db").is_file(),
@@ -256,5 +358,122 @@ fn named_snapshots_of_every_generation_survive_a_writer_open() {
             "previous-a",
             "previous-b"
         ]
+    );
+}
+
+#[test]
+fn a_set_aside_store_is_deleted_once_its_replacement_holds_what_it_held() {
+    shared_state();
+    let parent = scratch("swap-repos");
+    let state = scratch("swap-state");
+    let swapped = repository(&parent, "swapped");
+    build(&swapped);
+    name_a_snapshot(&swapped);
+    let graph = graph_dir(&swapped);
+    Connection::open(graph.join("graph.db"))
+        .expect("open graph")
+        .execute(
+            "UPDATE generation SET value = '{\"id\":\"native-rust\",\"version\":\"0\"}' WHERE key = 'provider'",
+            [],
+        )
+        .expect("age the store");
+    fs::write(graph.join("graph.db.replaced-1"), "not a database").expect("unreadable store");
+    build(&swapped);
+    let receipts =
+        fs::read_to_string(graph.join("full-constructions.jsonl")).expect("construction receipts");
+    let set_aside = receipts
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|row| row["phase"] == "succeeded")
+        .find_map(|row| row["evidence"]["quarantinedTo"].as_str().map(PathBuf::from))
+        .expect("the rebuild set the old store aside");
+    assert!(set_aside.to_string_lossy().contains("graph.db.replaced-"));
+    assert!(!set_aside.exists(), "the set-aside store is deleted");
+    assert_eq!(
+        set_aside_stores(&graph),
+        vec!["graph.db.replaced-1"],
+        "the published build deletes what it set aside and keeps what it cannot read"
+    );
+
+    let swapped_state = state.join("blueprint").join("swapped");
+    let leftover = swapped_state.join("graph");
+    let interrupted = swapped_state.join(".pruning-1");
+    fs::create_dir_all(&leftover).expect("graph dir");
+    fs::create_dir_all(&interrupted).expect("interrupted prune");
+    fs::write(interrupted.join("graph.db"), "half deleted").expect("leftover file");
+    for name in [
+        "graph.db",
+        "graph.db.replaced-2",
+        "graph.db.replaced-3",
+        "graph.db.replaced-4",
+    ] {
+        copy_store(&graph.join("graph.db"), &leftover.join(name));
+    }
+    fs::write(leftover.join("graph.db.replaced-1"), "not a database").expect("unreadable store");
+    Connection::open(leftover.join("graph.db.replaced-3"))
+        .expect("open set-aside store")
+        .execute(
+            "INSERT INTO named_snapshot(name,repo_root,generation_id,manifest_digest,identity_json,created_ms) VALUES ('only-here','r','gen-y','d','{}',2)",
+            [],
+        )
+        .expect("insert snapshot");
+
+    Connection::open(leftover.join("graph.db.replaced-4"))
+        .expect("open set-aside store")
+        .execute(
+            "UPDATE meta SET value = '99' WHERE key = 'schema_version'",
+            [],
+        )
+        .expect("a newer schema");
+    let sidecars = ["-wal", "-shm", "-journal"]
+        .map(|suffix| leftover.join(format!("graph.db.replaced-2{suffix}")));
+    for sidecar in &sidecars {
+        fs::write(sidecar, "").expect("sidecar");
+    }
+    let prune = || prune_orphaned_graphs(&state, Duration::MAX, Duration::MAX, &swapped_state);
+    let set_complete = |complete: &str| {
+        Connection::open(leftover.join("graph.db"))
+            .expect("open graph")
+            .execute(
+                "UPDATE generation SET value = json_set(value, '$.complete', json(?1)) WHERE key = 'manifest'",
+                [complete],
+            )
+            .expect("mark the generation");
+    };
+    let set_aside_2 = leftover.join("graph.db.replaced-2");
+
+    let held = rightkit_fs::Lease::try_acquire(
+        &leftover.join("construction.lease"),
+        &rightkit_fs::LeaseOptions::new(Duration::from_secs(60)),
+    )
+    .expect("take the build lease")
+    .acquired()
+    .expect("the build lease is free");
+    assert_eq!(prune().removed, vec![interrupted]);
+    assert!(set_aside_2.is_file(), "a held build lease blocks the sweep");
+    drop(held);
+
+    set_complete("false");
+    assert!(prune().removed.is_empty());
+    assert!(
+        set_aside_2.is_file(),
+        "an incomplete generation replaces nothing"
+    );
+    set_complete("true");
+
+    let report = prune();
+    assert_eq!(report.removed, vec![set_aside_2]);
+    assert!(report.bytes_freed > 0);
+    for sidecar in &sidecars {
+        assert!(!sidecar.exists(), "{} stays", sidecar.display());
+    }
+    assert_eq!(
+        set_aside_stores(&leftover),
+        vec![
+            "graph.db.replaced-1",
+            "graph.db.replaced-3",
+            "graph.db.replaced-4"
+        ],
+        "an unreadable store, a newer one and one holding a snapshot the live store lacks stay"
     );
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11
+
+- Terminal delivery also counts as confirmed when one more `[Pasted text #n ...]` marker appears in place of the transcript.
+
 ## 0.1.10
 
 - New module `store::encrypted` (feature `managed-store`; moved from HeardRight, heardright#349): `EncryptedHistory` opens a history in an encrypted database with its rebuild, quarantine and rotation rules. The host supplies its key and its recovery ledger. Additive.
