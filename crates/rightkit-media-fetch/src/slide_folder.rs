@@ -151,12 +151,14 @@ impl PublishedSlides {
         self.decided = true;
         // First, so that a cleanup that stops halfway is never followed by an undo.
         let marker = self.dest.join(KEEP);
-        let settled = std::fs::write(&marker, b"")
-            .map_err(|source| io_error(&marker, source))
-            .and_then(|()| settle(&self.dest));
+        let settled = match std::fs::write(&marker, b"") {
+            Ok(()) => settle(&self.dest),
+            // Without the marker the next run would undo a saved job: one rename decides instead.
+            Err(_) => keep_both(&self.dest),
+        };
         match settled {
             Ok(()) => drop(std::fs::remove_file(&marker)),
-            // The marker stays: the next run for the post goes on from here.
+            // A marker stays: the next run for the post goes on from here.
             Err(error) => warn_unsettled(&self.dest, &error),
         }
     }
@@ -242,6 +244,15 @@ fn undo(dest: &Path) -> Result<(), FsError> {
         Some(open) => open.rollback(),
         None => Ok(()),
     })
+}
+
+/// Decides for the new images without removing anything: the earlier folder gets a numbered name.
+fn keep_both(dest: &Path) -> Result<(), FsError> {
+    let open = pending_retained(dest)?;
+    match open.as_ref().and_then(|open| open.previous()) {
+        Some(earlier) => set_aside(earlier, dest),
+        None => Ok(()),
+    }
 }
 
 /// Gives a folder a free numbered name after `dest`: `ABC123 (1)`.
@@ -506,23 +517,32 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_earlier_folder_that_cannot_be_removed_is_set_aside_and_blocks_nothing() {
+    fn a_saved_job_keeps_the_new_images_when_a_folder_is_locked() {
         use std::os::unix::fs::PermissionsExt;
-        let (root, dest) = saved_post();
-        let run = SlideFolder::create(&dest).unwrap();
-        write(run.path(), "slide_01.png", "fresh");
-        let published = run.publish().unwrap();
-        let earlier = pending_retained(&dest).unwrap().unwrap();
-        let earlier = earlier.previous().unwrap();
-        std::fs::set_permissions(earlier, PermissionsExt::from_mode(0o555)).unwrap();
-        published.keep();
+        // The earlier folder cannot be emptied, or the new one takes no marker.
+        for lock_earlier in [true, false] {
+            let (root, dest) = saved_post();
+            let run = SlideFolder::create(&dest).unwrap();
+            write(run.path(), "slide_01.png", "fresh");
+            let published = run.publish().unwrap();
+            let open = pending_retained(&dest).unwrap().unwrap();
+            let locked = if lock_earlier {
+                open.previous().unwrap()
+            } else {
+                dest.as_path()
+            };
+            std::fs::set_permissions(locked, PermissionsExt::from_mode(0o555)).unwrap();
+            published.keep();
 
-        let aside = root.path().join("ABC123 (1)");
-        std::fs::set_permissions(&aside, PermissionsExt::from_mode(0o755)).unwrap();
-        assert_eq!(names(root.path()), ["ABC123", "ABC123 (1)"]);
-        assert_eq!(read(&aside, "slide_01.png"), "earlier");
-        assert_eq!(read(&dest, "slide_01.png"), "fresh");
-        drop(SlideFolder::create(&dest).unwrap());
+            let aside = root.path().join("ABC123 (1)");
+            for folder in [&aside, &dest] {
+                std::fs::set_permissions(folder, PermissionsExt::from_mode(0o755)).unwrap();
+            }
+            drop(SlideFolder::create(&dest).unwrap());
+            assert_eq!(names(root.path()), ["ABC123", "ABC123 (1)"]);
+            assert_eq!(read(&aside, "slide_01.png"), "earlier");
+            assert_eq!(read(&dest, "slide_01.png"), "fresh");
+        }
     }
 
     #[test]
