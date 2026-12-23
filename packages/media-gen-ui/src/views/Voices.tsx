@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { assetUrl, errorCode, errorMessage, isHeldJob, isTauri, resolveJob, studio } from '../lib/api.js';
+import { approveRefused, assetUrl, errorCode, errorMessage, isHeldJob, isTauri, resolveJob, studio } from '../lib/api.js';
 import { heldActionLabel, heldActions, heldConsequence, heldExplanation, heldLabel, isRecoveredCode, type HeldAction } from '../lib/held-job.js';
 import { useApp } from '../lib/app-state.js';
 import { useConfirm } from '../lib/confirm.js';
@@ -610,7 +610,12 @@ function Clone({ configured, refresh, engine, setProblem }: { configured: Set<st
     setProblem(null);
     setDone(null);
     try {
-      const r = await call<{ name: string }>('clone_elevenlabs', { name: name.trim(), audio_path: path.trim(), consent });
+      const request = { name: name.trim(), audio_path: path.trim(), consent };
+      const r = await call<{ name: string }>('clone_elevenlabs', request).catch((e: unknown) => {
+        // The engine asks for the user's approval of exactly this recording; the ticked box is it.
+        if (!consent || errorCode(e) !== 'voice_clone_approval_required') throw e;
+        return approveRefused<{ name: string }>(e, request);
+      });
       setDone(`Cloned “${r.name}”. It is in your ElevenLabs voices now.`);
       setName('');
       setPath('');

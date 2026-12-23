@@ -634,10 +634,14 @@ fn projected_pull_outcome(
 }
 
 pub fn pull_value(args: &Value) -> Result<Value, String> {
-    let root = args
+    let cwd = args
         .get("cwd")
         .and_then(Value::as_str)
-        .filter(|cwd| !cwd.is_empty())
+        .filter(|cwd| !cwd.is_empty());
+    if cwd.is_some_and(|cwd| !crate::outside_path::accepted(cwd)) {
+        return Err(crate::outside_path::REFUSED.to_owned());
+    }
+    let root = cwd
         .map(PathBuf::from)
         .or_else(|| env::current_dir().ok())
         .map(|root| canonical_path(&root))
@@ -795,7 +799,7 @@ fn recall_request(
     };
     Ok(RecallRequest {
         task,
-        root: project_root(input),
+        root: project_root(input)?,
         max_tokens,
         client,
         session: input
@@ -1119,21 +1123,24 @@ fn startup_outcome(root: &Path, mut outcome: RecallOutcome, response: &Value) ->
     outcome
 }
 
-fn project_root(input: &HookInputEnvelopeV1) -> PathBuf {
-    let requested = input
+fn project_root(input: &HookInputEnvelopeV1) -> Result<PathBuf, String> {
+    let named = input
         .payload
         .get("cwd")
         .and_then(Value::as_str)
-        .map(PathBuf::from)
         .or_else(|| {
             input
                 .payload
                 .get("working_directory")
                 .and_then(Value::as_str)
-                .map(PathBuf::from)
-        })
+        });
+    if named.is_some_and(|named| !crate::outside_path::accepted(named)) {
+        return Err(crate::outside_path::REFUSED.to_owned());
+    }
+    let requested = named
+        .map(PathBuf::from)
         .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    canonical_path(&requested)
+    Ok(canonical_path(&requested))
 }
 
 fn canonical_path(path: &Path) -> PathBuf {

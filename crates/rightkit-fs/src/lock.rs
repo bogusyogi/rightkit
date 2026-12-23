@@ -927,3 +927,9 @@ pub fn hostname() -> String {
     }
     "unknown".into()
 }
+
+#[cfg(test)]
+mod lock_type_tests;
+
+#[cfg(test)]
+mod time_tests;

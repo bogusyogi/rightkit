@@ -21,6 +21,22 @@ pub(crate) fn test_temp_dir() -> std::path::PathBuf {
     }
 }
 
+/// `request` with a token that this program's consent check accepts.
+pub(crate) fn approved(mut request: serde_json::Value) -> serde_json::Value {
+    let _ = crate::host::approval::set_consent_check(|_, _, _, _, request| {
+        if request["approval_token"] == "good" {
+            return Ok(());
+        }
+        Err(crate::GenError::new(
+            "approval_invalid",
+            "not the app's token",
+        ))
+    });
+    request["approval_token"] = "good".into();
+    request["approval_nonce"] = "n".into();
+    request
+}
+
 #[derive(Default)]
 pub(crate) struct MemBackend {
     items: Mutex<HashMap<String, Vec<u8>>>,

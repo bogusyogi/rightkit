@@ -28,30 +28,32 @@ impl GmailDrafts {
 }
 
 impl GmailDrafts {
-    /// The account's credentials, checking the lock again right before use.
-    fn creds(&self, account: &str) -> Result<(String, String, String), DraftFailure> {
+    /// The account's client, checking the lock again right before use.
+    fn client(&self, account: &str) -> Result<Google, DraftFailure> {
         let state = self.app.app_state();
         if crate::db_gate::is_locked(state) {
             return Err(DraftFailure::NoCredentials);
         }
-        crate::engine_api::creds::workspace_creds_for_state(state, account)
-            .map_err(|_| DraftFailure::NoCredentials)
+        let (cid, secret, refresh) =
+            crate::engine_api::creds::workspace_creds_for_state(state, account)
+                .map_err(|_| DraftFailure::NoCredentials)?;
+        Ok(Google::new(cid, secret, refresh))
     }
 }
 
 impl DraftCreator for GmailDrafts {
     fn create(&self, req: &DraftRequest, label: bool) -> Result<DraftCreated, DraftFailure> {
-        // The gate checked the lock; `creds` checks again right before use.
-        let creds = self.creds(&req.account)?;
-        crate::engine_api::run_blocking(run(creds, req, label)).map_err(|_| DraftFailure::Gmail)?
+        // The gate checked the lock; `client` checks again right before use.
+        let g = self.client(&req.account)?;
+        crate::engine_api::run_blocking(run(&g, req, label)).map_err(|_| DraftFailure::Gmail)?
     }
 
     fn modify(&self, req: &ModifyRequest) -> Result<(), ModifyFailure> {
-        let creds = self.creds(&req.account).map_err(|why| ModifyFailure {
+        let g = self.client(&req.account).map_err(|why| ModifyFailure {
             why,
             applied_chunks: 0,
         })?;
-        crate::engine_api::run_blocking(super::mutate_gmail::run(creds, req)).map_err(|_| {
+        crate::engine_api::run_blocking(super::mutate_gmail::run(&g, req)).map_err(|_| {
             ModifyFailure {
                 why: DraftFailure::Gmail,
                 applied_chunks: 0,
@@ -60,14 +62,14 @@ impl DraftCreator for GmailDrafts {
     }
 
     fn forward(&self, req: &ForwardRequest) -> Result<ForwardCreated, DraftFailure> {
-        let creds = self.creds(&req.account)?;
-        crate::engine_api::run_blocking(super::forward_gmail::run(creds, req))
+        let g = self.client(&req.account)?;
+        crate::engine_api::run_blocking(super::forward_gmail::run(&g, req))
             .map_err(|_| DraftFailure::Gmail)?
     }
 
     fn fetch_attachment(&self, req: &AttachmentRequest) -> Result<Vec<u8>, DraftFailure> {
-        let creds = self.creds(&req.account)?;
-        crate::engine_api::run_blocking(super::attachment_gmail::run(creds, req))
+        let g = self.client(&req.account)?;
+        crate::engine_api::run_blocking(super::attachment_gmail::run(&g, req))
             .map_err(|_| DraftFailure::Gmail)?
     }
 
@@ -76,8 +78,8 @@ impl DraftCreator for GmailDrafts {
     }
 }
 
-async fn run(
-    (cid, secret, refresh): (String, String, String),
+pub(super) async fn run(
+    g: &Google,
     req: &DraftRequest,
     label: bool,
 ) -> Result<DraftCreated, DraftFailure> {
@@ -105,14 +107,14 @@ async fn run(
     );
     let (draft_id, message_id) = timeout(
         DRAFT_DEADLINE,
-        crate::drafts::create_draft(&cid, &secret, &refresh, &raw, req.reply_thread.as_deref()),
+        crate::drafts::create_draft_with(g, &raw, req.reply_thread.as_deref()),
     )
     .await
     .map_err(|_| DraftFailure::Timeout)?
     .map_err(|_| DraftFailure::Gmail)?;
     // The draft stands whatever happens to the label.
     let labelled = match (label, message_id) {
-        (true, Some(mid)) => timeout(LABEL_DEADLINE, apply_label(&cid, &secret, &refresh, mid))
+        (true, Some(mid)) => timeout(LABEL_DEADLINE, apply_label(g, mid))
             .await
             .is_ok_and(|r| r.is_ok()),
         _ => false,
@@ -122,21 +124,11 @@ async fn run(
 
 /// Find the "Agent draft" label (create it when missing) and put it on the
 /// draft's message.
-async fn apply_label(
-    cid: &str,
-    secret: &str,
-    refresh: &str,
-    message_id: String,
-) -> Result<(), String> {
-    let g = Google::new(cid.to_string(), secret.to_string(), refresh.to_string());
-    let existing = crate::gmail::list_labels(&g).await.map_err(String::from)?;
+async fn apply_label(g: &Google, message_id: String) -> Result<(), String> {
+    let existing = crate::gmail::list_labels(g).await.map_err(String::from)?;
     let id = match existing.into_iter().find(|l| l.name == LABEL_NAME) {
         Some(l) => l.id,
-        None => {
-            crate::labels::create_label(cid, secret, refresh, LABEL_NAME)
-                .await?
-                .id
-        }
+        None => crate::labels::create_label_with(g, LABEL_NAME).await?.id,
     };
-    crate::gmail::modify_labels(cid, secret, refresh, &[message_id], &[id.as_str()], &[]).await
+    crate::gmail::modify_labels_with(g, &[message_id], &[id.as_str()], &[]).await
 }

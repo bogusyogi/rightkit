@@ -755,10 +755,21 @@ impl ApprovalOverlay {
         }
     }
 
-    /// What the highlighted choice installs, shown only while it is
-    /// highlighted. Prints the rule's exact patterns, never a paraphrase.
-    fn selected_note(&self, request: &ApprovalRequest) -> Option<String> {
-        match request.options.get(self.selected)? {
+    /// What a lasting choice grants: the highlighted one, else "always allow", whose key answers
+    /// without highlighting it first.
+    fn grant_note(&self, request: &ApprovalRequest) -> Option<String> {
+        let selected = *request.options.get(self.selected)?;
+        Self::note_of(request, selected).or_else(|| {
+            let always = ApprovalDecision::ApprovedForPrefix;
+            let offered = request.options.contains(&always);
+            let note = offered.then(|| Self::note_of(request, always))??;
+            Some(format!("always: {note}"))
+        })
+    }
+
+    /// What `option` installs. Prints the rule's exact patterns, never a paraphrase.
+    fn note_of(request: &ApprovalRequest, option: ApprovalDecision) -> Option<String> {
+        match option {
             ApprovalDecision::ApprovedForPrefix => match request.allow_rule() {
                 Some(rule) => {
                     let covers = if matches!(request.kind, ApprovalKind::Exec { .. }) {
@@ -787,8 +798,8 @@ impl ApprovalOverlay {
     }
 
     /// The choices row (one row when it fits with the mode and "esc denies"
-    /// at the right; else the choices alone, else one per row), then the
-    /// highlighted choice's rule note.
+    /// at the right; else the choices alone, else one per row), then
+    /// [`Self::grant_note`].
     fn footer_rows(
         &self,
         request: &ApprovalRequest,
@@ -865,7 +876,7 @@ impl ApprovalOverlay {
             }
             rows.push(Line::from(Span::styled(format!("  {hint}"), dim)));
         }
-        if let Some(note) = self.selected_note(request) {
+        if let Some(note) = self.grant_note(request) {
             // The rule is the user's to read before choosing it: wrap, never cut.
             for row in wrap(&note, inner.saturating_sub(4).max(1) as u16)
                 .into_iter()
@@ -1003,7 +1014,7 @@ impl Component for ApprovalOverlay {
             // The spacer between subject and choices goes first.
             body.remove(subject_start + subject_len);
             excess -= 1;
-            if excess > 0 && subject_len > 0 {
+            if excess > 0 {
                 if excess + 1 < subject_len {
                     // Shed the tail of the subject behind an explicit marker.
                     let keep = subject_len - excess - 1;
@@ -1017,13 +1028,17 @@ impl Component for ApprovalOverlay {
                         )),
                     );
                 } else {
-                    // Not even one subject row fits: approving keys are refused.
+                    // Not even one subject row fits: approving keys are refused, so the
+                    // choices that decline stay in view.
                     self.subject_visible = false;
+                    let choices = body.split_off(subject_start + subject_len);
                     body.truncate(1);
                     body.push(Line::from(Span::styled(
                         "enlarge the terminal to approve · esc denies",
                         dim,
                     )));
+                    body.extend(choices);
+                    body.truncate(max_rows.max(1));
                 }
             }
         }
@@ -1805,6 +1820,31 @@ mod tests {
         assert!(rows.contains("always for \"git status\""), "{rows}");
         assert!(rows.contains("shell(git status)"), "{rows}");
         assert!(rows.contains("shell(git status *)"), "{rows}");
+    }
+
+    /// `a` answers at once, so the rule must be on the card before the option is highlighted.
+    #[test]
+    fn the_exact_rule_is_shown_before_always_allow_is_highlighted() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        assert!(overlay.enqueue(rule_request("git status --short", Some("mode:ask"))));
+        let rows = render_dump(&mut overlay, 160, 30).join("\n");
+        assert!(rows.contains("always: "), "{rows}");
+        assert!(rows.contains("shell(git status *)"), "{rows}");
+    }
+
+    #[test]
+    fn a_card_too_short_to_approve_still_shows_the_choices() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(shell_request(Some(
+            "shell commands need approval in Ask mode",
+        )));
+        let joined = render_dump(&mut overlay, 100, 3).join("\n");
+        assert!(joined.contains("enlarge the terminal"), "{joined}");
+        assert!(joined.contains("3 deny"), "{joined}");
+        overlay.handle(&key(KeyCode::Char('1')));
+        assert!(overlay.drain_intents().is_empty(), "approved unseen");
+        overlay.handle(&key(KeyCode::Char('3')));
+        assert_eq!(overlay.drain_intents().len(), 1);
     }
 
     #[test]

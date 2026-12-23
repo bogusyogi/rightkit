@@ -1601,3 +1601,259 @@ fn serve_conn(s: Arc<Shared>, conn: Conn, mut pre: PreHandshake) {
 fn _assert_transport_used() {
     let _ = transport::current_uid;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_instance_cap_is_small_finite_and_clamped() {
+        let d = HostOptions::default();
+        assert_eq!(d.get_max_pipe_instances(), DEFAULT_MAX_PIPE_INSTANCES);
+        assert!(d.get_max_pipe_instances() >= 1 && d.get_max_pipe_instances() < 255);
+        assert_eq!(
+            HostOptions::new()
+                .max_pipe_instances(4)
+                .get_max_pipe_instances(),
+            4
+        );
+        assert_eq!(
+            HostOptions::new()
+                .max_pipe_instances(0)
+                .get_max_pipe_instances(),
+            1
+        );
+        // 255 is PIPE_UNLIMITED_INSTANCES to Win32; never reachable.
+        assert_eq!(
+            HostOptions::new()
+                .max_pipe_instances(u32::MAX)
+                .get_max_pipe_instances(),
+            254
+        );
+    }
+
+    #[test]
+    fn handshake_deadline_can_be_removed_and_never_reaches_zero() {
+        assert_eq!(
+            HostOptions::new()
+                .handshake_timeout(None)
+                .get_handshake_timeout(),
+            None
+        );
+        assert_eq!(
+            HostOptions::new()
+                .handshake_timeout(Some(Duration::ZERO))
+                .get_handshake_timeout(),
+            Some(Duration::from_millis(1))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_supervisor_is_the_parent_unless_named_or_removed() {
+        assert_eq!(
+            HostOptions::default().get_supervisor_pid(),
+            Some(std::os::unix::process::parent_id())
+        );
+        assert_eq!(
+            HostOptions::new()
+                .supervisor_pid(Some(7))
+                .get_supervisor_pid(),
+            Some(7)
+        );
+        assert_eq!(
+            HostOptions::new().supervisor_pid(None).get_supervisor_pid(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_connection_leaves_the_pre_handshake_count_exactly_once() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let mut a = PreHandshake::enter(&count);
+        let b = PreHandshake::enter(&count);
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        // Settling twice, then dropping, still removes `a` only once.
+        a.settle();
+        a.settle();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        drop(a);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        // A connection that ends before hello leaves through its drop.
+        drop(b);
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    /// Longer than any test: a wake-up that arrives is a signal, never the interval running out.
+    const LONG: Duration = Duration::from_secs(600);
+
+    struct Quiet {
+        handoffs: AtomicUsize,
+    }
+
+    impl Handler for Quiet {
+        fn call(
+            &self,
+            _cx: &CallContext,
+            _method: &str,
+            _params: &Value,
+            _emit: &Emit,
+        ) -> Result<Value, ServiceError> {
+            Ok(json!({}))
+        }
+        fn on_handoff(&self) {
+            self.handoffs.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A host of rank 5 on a fresh suite, in this process, whose monitor checks every `interval`.
+    fn host_in(dir: &tempfile::TempDir, interval: Duration) -> (Suite, Hosted, Arc<Quiet>) {
+        let suite = Suite::at(dir.path().join("suite")).unwrap();
+        let mut cfg = ServiceConfig::new(
+            "watch",
+            "incumbent",
+            5,
+            "test",
+            Allowlist::new().allow("*", ["echo"]),
+        );
+        cfg.takeover_timeout = Duration::from_secs(20);
+        cfg.handoff_grace = Duration::from_secs(1);
+        let handler = Arc::new(Quiet {
+            handoffs: AtomicUsize::new(0),
+        });
+        let hosted = start_host(
+            &suite,
+            cfg,
+            handler.clone(),
+            HostOptions::default(),
+            WatchTuning {
+                interval,
+                alive: |_| true,
+            },
+        )
+        .expect("host starts");
+        (suite, hosted, handler)
+    }
+
+    fn request(role: &str, rank: u8, pid: u32) -> TakeoverRequest {
+        TakeoverRequest {
+            role: role.into(),
+            rank,
+            pid,
+            requested_at_ms: now_ms(),
+        }
+    }
+
+    /// A pid that is not this process's: the monitor ignores requests from its own process.
+    fn other_pid() -> u32 {
+        std::process::id().wrapping_add(1)
+    }
+
+    #[test]
+    fn a_request_from_another_process_is_found_by_the_file_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let (suite, hosted, handler) = host_in(&dir, Duration::from_millis(50));
+        // Written the way another process writes it: nothing in this process is told.
+        let body = serde_json::to_vec(&request("shell", 0, other_pid())).unwrap();
+        write_atomic(&takeover_path(&suite, "watch"), &body).unwrap();
+        assert!(
+            hosted.wait_released(Duration::from_secs(20)),
+            "the incumbent must hand off"
+        );
+        assert!(hosted.handoff_requested());
+        assert_eq!(handler.handoffs.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_request_written_in_this_process_wakes_the_monitor_without_the_interval() {
+        let dir = tempfile::tempdir().unwrap();
+        let (suite, hosted, handler) = host_in(&dir, LONG);
+        write_takeover(&suite, "watch", &request("shell", 0, other_pid())).unwrap();
+        assert!(
+            hosted.wait_released(Duration::from_secs(20)),
+            "a 10-minute interval must not delay a request raised in this process"
+        );
+        assert_eq!(handler.handoffs.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_blocks_the_election_instead_of_being_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let suite = Suite::at(dir.path().join("suite")).unwrap();
+        let record = record_path(&suite, "watch");
+        std::fs::create_dir_all(&record).unwrap();
+        let mut cfg = ServiceConfig::new("watch", "newcomer", 5, "test", Allowlist::new());
+        cfg.takeover_timeout = Duration::from_millis(300);
+        let err = start_host(
+            &suite,
+            cfg,
+            Arc::new(Quiet {
+                handoffs: AtomicUsize::new(0),
+            }),
+            HostOptions::default(),
+            WatchTuning {
+                interval: LONG,
+                alive: |_| true,
+            },
+        )
+        .err()
+        .expect("a record that cannot be read must not be treated as no record");
+        let HostError::Io(e) = err else {
+            panic!("expected the read error");
+        };
+        assert_ne!(e.kind(), std::io::ErrorKind::NotFound);
+        assert!(record.is_dir(), "left as it was");
+    }
+
+    #[test]
+    fn only_a_fresh_live_better_ranked_request_from_another_process_obliges() {
+        let mut cfg = ServiceConfig::new("watch", "incumbent", 5, "test", Allowlist::new());
+        cfg.takeover_timeout = Duration::from_secs(10);
+        cfg.known_roles.insert("legacy".into(), 1);
+        let now = 1_000_000_000_000u64;
+        let live: fn(u32) -> bool = |_| true;
+        let dead: fn(u32) -> bool = |_| false;
+        let at = |role: &str, rank: u8, pid: u32, requested_at_ms: u64| TakeoverRequest {
+            role: role.into(),
+            rank,
+            pid,
+            requested_at_ms,
+        };
+
+        assert_eq!(
+            obliging_rank(&cfg, 7, live, &at("shell", 0, 9, now), now),
+            Some(0)
+        );
+        // Equal or worse rank never obliges.
+        assert_eq!(obliging_rank(&cfg, 7, live, &at("x", 5, 9, now), now), None);
+        assert_eq!(obliging_rank(&cfg, 7, live, &at("x", 6, 9, now), now), None);
+        // Our own process never does.
+        assert_eq!(
+            obliging_rank(&cfg, 9, live, &at("shell", 0, 9, now), now),
+            None
+        );
+        // A requester that has exited abandoned its request.
+        assert_eq!(
+            obliging_rank(&cfg, 7, dead, &at("shell", 0, 9, now), now),
+            None
+        );
+        // Fresh means younger than the takeover timeout plus five seconds.
+        assert_eq!(
+            obliging_rank(&cfg, 7, live, &at("shell", 0, 9, now - 15_000), now),
+            Some(0)
+        );
+        assert_eq!(
+            obliging_rank(&cfg, 7, live, &at("shell", 0, 9, now - 15_001), now),
+            None
+        );
+        // A peer that names only a role is ranked through `known_roles`; an unknown one never wins.
+        assert_eq!(
+            obliging_rank(&cfg, 7, live, &at("legacy", RANK_UNKNOWN, 9, now), now),
+            Some(1)
+        );
+        assert_eq!(
+            obliging_rank(&cfg, 7, live, &at("stranger", RANK_UNKNOWN, 9, now), now),
+            None
+        );
+    }
+}

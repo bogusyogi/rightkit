@@ -412,3 +412,62 @@ fn validate_extras(extras: &BundleExtras) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unscrubbed_sample_in_the_crash_folder_is_scrubbed_on_its_way_into_the_bundle() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-crash-bundle-scrub-{}-{nonce}",
+            std::process::id()
+        ));
+        let crash_dir = dir.join("crash");
+        std::fs::create_dir_all(&crash_dir).unwrap();
+        std::fs::write(
+            crash_dir.join("sample_old_1_2.txt"),
+            "frame [/Users/adalovelace/Documents/app] mail ada.lovelace@example.com\n",
+        )
+        .unwrap();
+        // A raw sample left behind must never be bundled at all.
+        std::fs::write(
+            crash_dir.join(".sample_raw_panic_3_4.raw"),
+            "/Users/adalovelace/private",
+        )
+        .unwrap();
+        let destination = dir.join("out.zip");
+        let manifest = build_support_bundle(&SupportBundleOptions {
+            app_name: "App".into(),
+            app_version: "1".into(),
+            build: "t".into(),
+            crash_dir,
+            log_sources: Vec::new(),
+            settings: json!({}),
+            policy: CollectionPolicy::default(),
+            include_native_dumps: true,
+            destination: destination.clone(),
+        })
+        .expect("bundle");
+        assert_eq!(manifest.native_artifacts, 1);
+        let mut archive =
+            zip::ZipArchive::new(std::fs::File::open(&destination).unwrap()).expect("zip");
+        let mut found = false;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).unwrap();
+            let mut text = String::new();
+            let _ = std::io::Read::read_to_string(&mut entry, &mut text);
+            let name = entry.name().expect("zip entry name").into_owned();
+            assert!(!name.contains(".sample_raw_"), "{name}");
+            assert!(!text.contains("adalovelace"), "{name}: {text}");
+            assert!(!text.contains("ada.lovelace@example.com"), "{name}: {text}");
+            found |= name.contains("sample_old_1_2.txt");
+        }
+        assert!(found, "sample entry missing from the bundle");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

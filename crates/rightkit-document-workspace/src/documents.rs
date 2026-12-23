@@ -63,3 +63,6 @@ pub trait DocumentBackend {
     /// Metadata-only fingerprint.
     fn fingerprint(&self, path: &str) -> Result<FileFingerprint, String>;
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

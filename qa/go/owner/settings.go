@@ -95,7 +95,9 @@ func TestHarness(t TestTB, config LiveAppConfig, scratchPrefix string) Harness {
 	}
 	t.Cleanup(func() {
 		if !t.Failed() {
-			_ = os.RemoveAll(scratch)
+			if err := os.RemoveAll(scratch); err != nil {
+				t.Errorf("the scratch folder %s is still on disk: %v", scratch, err)
+			}
 		}
 	})
 	h := LiveHarness(config, scratch, settings)
