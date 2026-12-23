@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Add `approvals/lib/toolApproval`: classify a coding tool's approval request (`approvalKind`), pick the text to show (`approvalDisplayDetail`) and list the paths it names (`approvalRequestPaths`).
+
 ## 0.3.0
 
 - Add `useApprovalCardModel` and `useAgentsSettingsModel` for hosts that draw their own approval card and agent settings.

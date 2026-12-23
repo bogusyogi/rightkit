@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-approvals",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Headless agent approval queue, approval card model and agent settings model. Screens belong to the app.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -11,7 +11,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./approvals/lib/toolApproval": {
+      "types": "./dist/approvals/lib/toolApproval.d.ts",
+      "import": "./dist/approvals/lib/toolApproval.js"
+    }
   },
   "files": [
     "dist",

@@ -1,0 +1,42 @@
+export function approvalDisplayDetail(_name: string, detail: string): string {
+  try {
+    const parsed = JSON.parse(detail) as Record<string, unknown>;
+    if (typeof parsed.command === "string") return parsed.command;
+    const path = parsed.path ?? parsed.filePath;
+    if (typeof path === "string") return path;
+  } catch {
+    // Not JSON: the detail is already the text to show.
+  }
+  return detail;
+}
+
+export type ApprovalKind = "command" | "edit" | "browser" | "other";
+
+export function approvalKind(name: string): ApprovalKind {
+  if (name === "shell" || name === "powershell") return "command";
+  if (["edit_file", "multi_edit", "write_file", "apply_patch"].includes(name)) return "edit";
+  if (/browser|navigate|playwright|web_?fetch/i.test(name)) return "browser";
+  return "other";
+}
+
+export function approvalRequestPaths(
+  detail: string,
+  hunkPaths: Array<string | null | undefined> = [],
+): string[] {
+  const found = new Set<string>();
+  for (const path of hunkPaths) if (path) found.add(path);
+  try {
+    const parsed = JSON.parse(detail) as Record<string, unknown>;
+    const path = parsed.path ?? parsed.filePath ?? parsed.file_path ?? parsed.notebook_path;
+    if (typeof path === "string" && path) found.add(path);
+  } catch {
+    // Not JSON: paths come from the diff or patch headers below.
+  }
+  for (const line of detail.split("\n")) {
+    const diff = /^\+\+\+ (?:b\/)?(.+?)\s*$/.exec(line);
+    if (diff && diff[1] !== "/dev/null") found.add(diff[1]);
+    const patch = /^\*\*\* (?:Update|Add|Delete) File: (.+?)\s*$/.exec(line);
+    if (patch) found.add(patch[1]);
+  }
+  return [...found];
+}
