@@ -2,7 +2,6 @@
 
 ## 0.1.12
 
-- The release identity comes from the `build-stamp.json` shipped beside the executable, else `dev`. The build script no longer runs git or hashes sources, so a commit no longer recompiles the crate (bogusyogi/prana#774). Not compiled.
 - Every program that opens the graph folder moves to `rightkit-repo-graph` 0.5.0 in the same release; each stored graph is rebuilt once.
 - The orphaned profile registry refusal is a host rule: `authorization::RegistryRules` and `install_registry_rules`. The default refuses, as before.
 - A host sets `RIGHTKIT_CONTEXT_HOST_COMPONENT` (recorded with stored vectors) and `RIGHTKIT_CONTEXT_HOST_COMMAND` (the command named in hints). Build information, stored provenance and the resident endpoint report `RIGHTKIT_CONTEXT_HOST_BUILD` instead of this crate's version. The serving and install refusals name the host.
