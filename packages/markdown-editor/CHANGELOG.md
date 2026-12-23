@@ -3,6 +3,7 @@
 ## 0.4.4
 
 - Uses `@rightkit/document-core` 0.4.0.
+- Fixed: editing a table, a list of steps, a comparison or a set of questions in its form no longer drops links, bold text, checkboxes, column alignment or heading levels. The form changes only the values you edit; a block that holds more than the form can show opens as source.
 
 ## 0.4.3
 
