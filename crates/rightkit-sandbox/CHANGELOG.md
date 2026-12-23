@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- **Fixed (feature `execution`): a process that a command leaves running in its process group is stopped when the command exits.** `LocalEffectPerformer` saw the exit first and then signalled nothing, so the leftover kept running and the caller got `Internal` for a command that had succeeded. The result now carries the command's own status with `cleanup_attempted`.
+
 ## 0.7.0
 
 - Linux: `deny_read` and `deny_read_glob` are enforced by splitting granted roots; opt-in `SandboxPolicy::signal_scope(SignalScope::Own)` scopes signals under Landlock ABI 6; `Sandbox::spawn_pty_stream` returns a lossless async PTY (`StreamedPty`) on macOS, Linux and Windows; `ResourceAuthority::unlimited()` and `ResourceProfile::Unlimited` added. Minor bump: a new `ResourceProfile` variant and enforced Linux `deny_read` change behaviour.

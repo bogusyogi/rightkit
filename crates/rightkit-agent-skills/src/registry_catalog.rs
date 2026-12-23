@@ -131,10 +131,13 @@ mod tests {
         // Structural guarantee: SkillCatalogEntry has no `body` field at all,
         // so there is nothing to accidentally serialize a large skill's
         // instructions into a catalog listing.
-        let skills = vec![skill("alpha", "a skill", &[])];
+        let mut skills = vec![skill("alpha", "a skill", &[])];
+        // A non-empty body, so that an omitted empty field cannot make this pass.
+        skills[0].manifest.body = "long instructions".to_string();
         let catalog = build_catalog(&skills);
         let json = serde_json::to_string(&catalog[0]).unwrap();
         assert!(!json.contains("\"body\""));
+        assert!(!json.contains("long instructions"));
     }
 
     #[test]
@@ -150,13 +153,19 @@ mod tests {
         assert_eq!(search_catalog(&catalog, "frontend").len(), 1);
         assert_eq!(search_catalog(&catalog, "").len(), 2);
         assert_eq!(search_catalog(&catalog, "nonexistent").len(), 0);
+        // The hyphenated form is in the name only.
+        assert_eq!(search_catalog(&catalog, "rust-expert").len(), 1);
     }
 
     #[test]
     fn search_catalog_is_case_insensitive() {
-        let skills = vec![skill("Rust-Expert", "Helps With RUST", &[])];
+        let skills = vec![skill("Rust-Expert", "Helps With RUST", &["FrontEnd"])];
         let catalog = build_catalog(&skills);
         assert_eq!(search_catalog(&catalog, "RUST").len(), 1);
         assert_eq!(search_catalog(&catalog, "rust").len(), 1);
+        // Each of these is found in one field only.
+        assert_eq!(search_catalog(&catalog, "EXPERT").len(), 1);
+        assert_eq!(search_catalog(&catalog, "helps with").len(), 1);
+        assert_eq!(search_catalog(&catalog, "frontend").len(), 1);
     }
 }

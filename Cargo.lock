@@ -10320,6 +10320,7 @@ dependencies = [
  "rightkit-agent-engine-protocol",
  "rightkit-agent-engine-storage",
  "rightkit-agent-task-contract",
+ "serde_json",
 ]
 
 [[package]]
@@ -10371,6 +10372,7 @@ dependencies = [
  "rightkit-time",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -10445,6 +10447,7 @@ dependencies = [
  "rightkit-memory-client",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "url",
  "wuff",
@@ -10837,6 +10840,7 @@ name = "rightkit-agents"
 version = "0.4.0"
 dependencies = [
  "async-trait",
+ "futures",
  "libc 0.2.191",
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
@@ -10851,6 +10855,7 @@ dependencies = [
  "rightkit-time",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -11160,6 +11165,7 @@ name = "rightkit-bot-messaging"
 version = "0.4.0"
 dependencies = [
  "async-trait",
+ "axum",
  "rightkit-agent-daemon",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-policy",
@@ -11167,6 +11173,7 @@ dependencies = [
  "rightkit-http",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -13822,7 +13829,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sandbox"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "async-trait",
  "libc 0.2.191",
@@ -14349,7 +14356,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-import"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aes 0.9.4",
  "argon2",

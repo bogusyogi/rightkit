@@ -349,6 +349,12 @@ mod tests {
         store
             .upsert_remote_binding(&binding_row("binding-2", "other-chat-key", "session-2"))
             .unwrap();
+        store
+            .upsert_remote_binding(&RemoteBindingRow {
+                channel_id: "webhook".to_string(),
+                ..binding_row("binding-3", "third-key", "session-3")
+            })
+            .unwrap();
 
         let row = store.get_remote_binding("binding-1").unwrap().unwrap();
         assert_eq!(row.target_key, "opaque-chat-key");
@@ -377,6 +383,12 @@ mod tests {
                 .unwrap();
             store
                 .record_remote_delivery(&delivery_row("delivery-2", "failed", "unix:2"))
+                .unwrap();
+            store
+                .record_remote_delivery(&RemoteDeliveryRow {
+                    channel_id: "chat".to_string(),
+                    ..delivery_row("delivery-3", "delivered", "unix:3")
+                })
                 .unwrap();
         }
 

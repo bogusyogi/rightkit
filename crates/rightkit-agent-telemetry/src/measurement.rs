@@ -284,3 +284,140 @@ fn mean_round_trips(rows: &[(String, u64)]) -> Option<String> {
     let total: u64 = rows.iter().map(|(_, count)| *count).sum();
     Some(format!("{:.1}", total as f64 / rows.len() as f64))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn windowed(scenario: MeasurementScenario, start: u64, finish: u64) -> MeasurementObservation {
+        MeasurementObservation {
+            scenario,
+            started_at_unix_ms: start,
+            finished_at_unix_ms: finish,
+            resource: ResourceMeasurement {
+                latency_samples: vec![1, 2, 3],
+                round_trips: vec![("provider".to_string(), 4)],
+                dropped_rows: 0,
+                wakeups_total: 5,
+                wakeups_per_second: Some(0.5),
+            },
+            host: HostGauges::default(),
+            cancelled_workers: None,
+            completed_workers: None,
+            ownership_violations: None,
+        }
+    }
+
+    fn unmeasured(scenario: MeasurementScenario) -> MeasurementObservation {
+        MeasurementObservation {
+            scenario,
+            started_at_unix_ms: 0,
+            finished_at_unix_ms: 1,
+            resource: ResourceMeasurement {
+                latency_samples: vec![],
+                round_trips: vec![],
+                dropped_rows: 0,
+                wakeups_total: 0,
+                wakeups_per_second: None,
+            },
+            host: HostGauges::default(),
+            cancelled_workers: None,
+            completed_workers: None,
+            ownership_violations: None,
+        }
+    }
+
+    fn render(observation: MeasurementObservation) -> String {
+        let receipt = MeasurementReceipt::issue("run-table", observation).unwrap();
+        MeasurementReceipt::render_performance_markdown(&[receipt])
+    }
+
+    #[test]
+    fn measurement_receipt_issues_for_a_valid_observation() {
+        let receipt =
+            MeasurementReceipt::issue("run-1", windowed(MeasurementScenario::S10, 100, 200))
+                .expect("valid run id and window must issue a receipt");
+        assert_eq!(receipt.run_id, "run-1");
+        assert_eq!(receipt.scenario, MeasurementScenario::S10);
+        assert!(receipt.receipt_digest.starts_with("sha256:"));
+    }
+
+    #[test]
+    fn measurement_receipt_rejects_empty_run_id() {
+        let result = MeasurementReceipt::issue("   ", windowed(MeasurementScenario::S0, 0, 0));
+        assert_eq!(result.unwrap_err(), MeasurementError::EmptyRunId);
+    }
+
+    #[test]
+    fn measurement_receipt_rejects_inverted_time_window() {
+        let result =
+            MeasurementReceipt::issue("run-2", windowed(MeasurementScenario::S0, 200, 100));
+        assert_eq!(result.unwrap_err(), MeasurementError::InvalidWindow);
+    }
+
+    #[test]
+    fn scenario_with_no_observation_renders_not_measured() {
+        let table = MeasurementReceipt::render_performance_markdown(&[]);
+        // Every scenario row must appear, all cells not-measured.
+        for scenario in MeasurementScenario::ALL {
+            let row = table
+                .lines()
+                .find(|l| l.starts_with(&format!("| {}", scenario.label())))
+                .unwrap_or_else(|| panic!("missing row for {}", scenario.label()));
+            assert_eq!(
+                row.matches("not measured").count(),
+                7,
+                "row for {} must be fully unmeasured: {row}",
+                scenario.label()
+            );
+        }
+    }
+
+    #[test]
+    fn observation_with_absent_gauges_renders_not_measured_for_those_cells_only() {
+        // rss_bytes present, everything else absent.
+        let mut obs = unmeasured(MeasurementScenario::S1);
+        obs.host.rss_bytes = Some(512 * 1024 * 1024);
+        let table = render(obs);
+        let row = table.lines().find(|l| l.starts_with("| S1 ")).unwrap();
+        assert!(row.contains("512 MiB"), "row: {row}");
+        assert_eq!(
+            row.matches("not measured").count(),
+            5,
+            "only the populated gauge should differ from not-measured: {row}"
+        );
+    }
+
+    #[test]
+    fn latency_percentiles_use_nearest_rank_not_fabricated_interpolation() {
+        let mut obs = unmeasured(MeasurementScenario::S10);
+        obs.resource.latency_samples = vec![100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
+        let table = render(obs);
+        let row = table.lines().find(|l| l.starts_with("| S10 ")).unwrap();
+        // p50 of 10 sorted samples (nearest-rank, ceil(0.50*10)-1 = 4) -> 500ms.
+        assert!(row.contains("500ms"), "p50 cell: {row}");
+        // p95 (ceil(0.95*10)-1 = 9) -> 1000ms.
+        assert!(row.contains("1000ms"), "p95 cell: {row}");
+    }
+
+    #[test]
+    fn round_trips_per_task_averages_across_named_tasks() {
+        let mut obs = unmeasured(MeasurementScenario::S50);
+        obs.resource.round_trips = vec![("task-a".into(), 4), ("task-b".into(), 6)];
+        let table = render(obs);
+        let row = table.lines().find(|l| l.starts_with("| S50 ")).unwrap();
+        assert!(row.contains(" 5.0 "), "row: {row}");
+    }
+
+    #[test]
+    fn table_header_and_row_count_match_the_published_shape() {
+        let table = MeasurementReceipt::render_performance_markdown(&[]);
+        let lines: Vec<&str> = table.lines().collect();
+        assert_eq!(
+            lines[0],
+            "| Scenario | RSS | wakeups/s | open SSE streams | turn p50 | turn p95 | round-trips/task | receipt digest |"
+        );
+        assert_eq!(lines[1], "|---|---|---|---|---|---|---|---|");
+        assert_eq!(lines.len(), 2 + MeasurementScenario::ALL.len());
+    }
+}
