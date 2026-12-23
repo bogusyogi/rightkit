@@ -41,7 +41,7 @@ rightkit-logs = { version = "0.4.7", default-features = false, path = "../rightk
 rightkit-ocr = { version = "0.3.1", default-features = false, features = ["page"], path = "../rightkit-ocr", optional = true }
 rightkit-pdf = { version = "0.3.10", features = ["host", "forms", "redact"], path = "../rightkit-pdf", optional = true }
 dirs = "7.0.0"
-rightkit-docs = { version = "0.1.8", path = "../rightkit-docs", features = ["files"], optional = true }
+rightkit-docs = { version = "0.1.9", path = "../rightkit-docs", features = ["files"], optional = true }
 rightkit-file-watch = { version = "0.4.4", default-features = false, path = "../rightkit-file-watch" }
 rightkit-roots = { version = "0.3.4", path = "../rightkit-roots" }
 serde = { version = "1", features = ["derive"] }

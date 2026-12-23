@@ -226,15 +226,36 @@ pub fn write_document_payload(
     path: &str,
     payload: WritePayload,
 ) -> Result<(), WorkspaceError> {
+    write_document_payload_checked(grants, docs, path, payload, None)
+}
+
+/// [`write_document_payload`] that refuses a stale save: with `expected_source_sha256` set, a file
+/// changed on disk since that digest is left untouched and the error is
+/// [`WorkspaceError::WriteConflict`].
+pub fn write_document_payload_checked(
+    grants: &dyn PathGrants,
+    docs: &dyn DocumentBackend,
+    path: &str,
+    payload: WritePayload,
+    expected_source_sha256: Option<&str>,
+) -> Result<(), WorkspaceError> {
     let path = granted_write_target(path, grants).map_err(broker_error)?;
     let result = match payload {
-        WritePayload::Raw(bytes) => docs.write_raw_bytes(&path, &bytes),
-        WritePayload::Base64(b64) => docs.write_bytes(&path, &b64),
+        WritePayload::Raw(bytes) => {
+            docs.write_raw_bytes_checked(&path, &bytes, expected_source_sha256)
+        }
+        WritePayload::Base64(b64) => docs.write_bytes_checked(&path, &b64, expected_source_sha256),
     };
     if result.is_ok() {
         let _ = grants.record_write_target(std::path::Path::new(&path));
     }
-    result.map_err(WorkspaceError::Io)
+    result.map_err(|e| {
+        if e.starts_with("write conflict:") {
+            WorkspaceError::WriteConflict(e)
+        } else {
+            WorkspaceError::Io(e)
+        }
+    })
 }
 
 pub fn copy_document(
