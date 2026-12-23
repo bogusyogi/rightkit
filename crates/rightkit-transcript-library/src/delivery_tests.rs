@@ -385,8 +385,6 @@ fn windows_terminal_targets_are_recognized() {
     ));
 }
 
-use super::*;
-
 #[test]
 fn receipt_alone_is_success() {
     assert!(paste_outcome(true, true, false, false).is_ok());
