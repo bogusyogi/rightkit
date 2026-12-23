@@ -157,7 +157,7 @@ mod tests {
     }
     #[test]
     fn mode_paths_resolve_split_quantization_or_bundled_export() {
-        let fixture = crate::model::test_fixture::TestGguf::write(&[], &[], &[]);
+        let fixture = crate::test_fixture::TestGguf::write(&[], &[], &[]);
         let dir = fixture.0.with_extension("models");
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("qwen3-tts-1.7b-customvoice-talker-q4_k.gguf"), b"").unwrap();

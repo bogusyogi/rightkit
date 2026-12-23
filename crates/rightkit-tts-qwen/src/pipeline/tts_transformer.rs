@@ -5279,7 +5279,7 @@ fn select_token(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::test_fixture::TestGguf;
+    use crate::test_fixture::TestGguf;
 
     #[test]
     fn select_token_prefers_best_logit() {

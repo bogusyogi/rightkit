@@ -8,6 +8,8 @@ mod mode;
 mod model;
 pub mod pipeline;
 mod synthesis_profile;
+#[cfg(test)]
+mod test_fixture;
 mod voice_clone_prompt;
 
 pub use error::Qwen3TtsError;

@@ -75,9 +75,20 @@ Host-runnable (no JVM): path validation, ABI and triple table, pin-file parsing 
 
 Kotlin JVM unit tests for the autofill, items, provider and unlock packages are in `android/src/test/kotlin/`. They use JUnit 4 and need a real `org.json` on the test classpath, which `build.gradle.kts` declares.
 
+## Kotlin gate (Windows Dell): what it proves
+
+Workspace `rightkit-android-kotlin` in `.gate.toml`, run with `gate build --workspace rightkit-android-kotlin` on the Dell. It runs the Gradle wrapper in this folder (`gradlew.bat`, Gradle 8.11.1, checksum as Prana pins) on both projects, `android/` and `android-agent-client/`: `setup` resolves dependencies, `build` assembles, `tests` runs the JVM unit tests.
+
+* It proves: the Kotlin of the default part (models and credentials excluded, as `build.gradle.kts` excludes them when `rightkit.models` and `rightkit.credentials` are not `true`) compiles, the agent client compiles, and the JVM unit tests of `android/` pass.
+* It does not prove the native libraries. The steps pass `-Prightkit.skipNativeCheck=true`, so nothing checks `src/main/jniLibs`, and no `uniffi-generated` Kotlin exists, so the AAR has no `.so`. The result is not a publishable artifact.
+* The NDK: `build.gradle.kts` reads `rightkit.ndkVersion` (default `27.2.12479018`, the pin in `scripts/toolchain.versions`). The step names the NDK the Dell has, `27.0.12077973`, and installs nothing.
+* The environment: the gate passes `ANDROID_HOME` and `GRADLE_USER_HOME` through to the steps (the `env` list in `.gate.toml`). The Dell's values are set in its environment, not in the repository.
+
+Step (b), not written: `models/**` and `credentials/**` with the generated Kotlin (`uniffi-generated`) and `jniLibs`. It needs `scripts/build-android.ps1` first (Rust Android targets, cargo-ndk, `uniffi-bindgen`, the NDK that script names), then the Gradle run with `-Prightkit.models=true` or `-Prightkit.credentials=true`, and a gate step order that puts the Rust build before Gradle. Not published before (b) passes.
+
 ## Unverified
 
-* Nothing here has been compiled, linted, packaged or run. UniFFI 0.29 attribute and `uniffi.toml` key spellings, `jni` 0.22.4 call signatures (read from the crate source, not compiled), the Gradle and AGP/Kotlin pins and the `platform-verifier` call against `rustls-platform-verifier` 0.7 are from memory.
+* Nothing here has been compiled, linted, packaged or run. The first `gate build --workspace rightkit-android-kotlin` on the Dell is the first real run of the Gradle side. UniFFI 0.29 attribute and `uniffi.toml` key spellings, `jni` 0.22.4 call signatures (read from the crate source, not compiled), the Gradle and AGP/Kotlin pins and the `platform-verifier` call against `rustls-platform-verifier` 0.7 are from memory.
 * `#[no_mangle]` symbols from an rlib reaching an app cdylib (the `pub use rightkit_android::jni_entry::*` re-export), and several UniFFI components in one `.so`.
 * The Keystore path (key generation, IV handling, StrongBox, invalidation, multi-process locking) on a device or emulator; thread attach and detach from `rightkit-credentials` worker threads.
 * The secret passes through Java byte arrays that Rust cannot zero.
