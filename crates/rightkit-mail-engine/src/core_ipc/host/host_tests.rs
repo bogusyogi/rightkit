@@ -17,13 +17,13 @@ fn connect_as(
     rig: &Rig,
     label: &'static str,
     secret: Option<PrivateSecret>,
-) -> Result<Client, ServiceError> {
+) -> Result<Client, Box<ServiceError>> {
     let mut config = ClientConfig::new(host().services.ui_service, label).suite(rig.suite.clone());
     if let Some(secret) = secret {
         config = config.secret(secret);
     }
     Client::connect_expecting(&config, &expecting_this_binary())
-        .map_err(ConnectError::into_service_error)
+        .map_err(|e: ConnectError| Box::new(e.into_service_error()))
 }
 
 #[test]
@@ -107,8 +107,11 @@ fn another_app_label_is_not_allowed_even_with_the_secret() {
     let core = Core::new(true, &[]);
     let r = rig(core.clone());
     // The agent channel's label must not reach the shell service at all.
-    let outcome = connect_as(&r, host().services.agent_caller, Some(r.secret.clone()))
-        .and_then(|c| c.call("ui.set_lock", json!({"state": "unlocked", "generation": 0})));
+    let outcome =
+        connect_as(&r, host().services.agent_caller, Some(r.secret.clone())).and_then(|c| {
+            c.call("ui.set_lock", json!({"state": "unlocked", "generation": 0}))
+                .map_err(Box::new)
+        });
     assert!(outcome.is_err(), "{outcome:?}");
     assert!(core.calls().is_empty());
 }

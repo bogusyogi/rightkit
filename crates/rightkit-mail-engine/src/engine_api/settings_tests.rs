@@ -232,7 +232,7 @@ fn preference_setters_store_what_the_reads_return() {
 fn a_locked_app_refuses_writes_signature_reads_and_flag_reads() {
     let (_dir, c) = ctx_with(AppLockRuntime::locked(None), None, true);
     let e = engine(c);
-    let locked = failed(&locked_label());
+    let locked = failed(locked_label());
     assert_eq!(
         e.call(settings::SET_IMAGE_POLICY, json!({ "show": true }))
             .unwrap_err(),
