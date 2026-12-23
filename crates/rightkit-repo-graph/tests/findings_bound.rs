@@ -3,7 +3,7 @@
 //! than the 16 KiB default: before this, it failed with `blueprint_oversized` however large a budget
 //! the caller named, because the answer was checked against the default inside the operation.
 //!
-//! The corpus is this repository's own `packages/agent-ui-approvals/src`, real TypeScript with
+//! The corpus is this repository's own `packages/settings-ui/src`, real TypeScript with
 //! package imports, built in a child process with the store outside the copy, as Membrane does.
 
 use std::fs;
@@ -18,7 +18,7 @@ const STATE: &str = "RK_FINDINGS_STATE";
 const BUDGET: &str = "RK_FINDINGS_BUDGET";
 
 fn corpus() -> PathBuf {
-    package_sources("agent-ui-approvals")
+    package_sources("settings-ui")
 }
 
 fn package_sources(package: &str) -> PathBuf {
@@ -105,7 +105,9 @@ fn findings_child_step() {
     ));
     match operation.as_str() {
         "build" => {
-            let response = cli::run_one_shot("findings-build", Operation::Build, root, None);
+            // The default of 2 s is for an interactive read; a cold build on a busy machine needs more.
+            let response =
+                cli::run_one_shot("findings-build", Operation::Build, root, Some(60_000));
             assert!(
                 response.ok,
                 "build failed: {}",
