@@ -493,3 +493,97 @@ fn a_modify_of_a_library_moves_the_edges_of_a_workspace_name_dependent() {
         },
     );
 }
+
+#[test]
+fn manifest_edit_keeps_the_crate_root_edge() {
+    refresh_equals_build(
+        "crate_root_manifest",
+        |root| {
+            write(root, "Cargo.toml", PACKAGE);
+            write(root, "src/lib.rs", "pub fn a() {}\n");
+        },
+        |root| {
+            write(
+                root,
+                "Cargo.toml",
+                &format!("{PACKAGE}description = \"x\"\n"),
+            );
+        },
+    );
+}
+
+#[test]
+fn repaired_crate_root_keeps_its_edge() {
+    refresh_equals_build(
+        "crate_root_dependent",
+        |root| {
+            write(root, "Cargo.toml", PACKAGE);
+            write(
+                root,
+                "src/lib.rs",
+                "mod helper;\nuse crate::helper::run;\npub fn a() { run(); }\n",
+            );
+        },
+        |root| {
+            write(
+                root,
+                "src/lib.rs",
+                "mod helper;\nuse crate::helper::run;\npub fn a() { run(); }\npub fn b() {}\n",
+            );
+            git(root, &["add", "-A"]);
+            git(root, &["commit", "-q", "-m", "first edit"]);
+            step("refresh", root, &state_dir());
+            write(root, "src/helper.rs", "pub fn run() {}\n");
+        },
+    );
+}
+
+#[test]
+fn removed_tauri_command_loses_its_handler_edge() {
+    refresh_equals_build(
+        "tauri_both_sides",
+        |root| {
+            write(
+                root,
+                "a.ts",
+                "import { invoke } from \"@tauri-apps/api/core\";\nexport function a() { void invoke(\"get_status\"); }\n",
+            );
+            write(
+                root,
+                "b.rs",
+                "#[tauri::command]\npub fn get_status() -> u8 { 0 }\n",
+            );
+        },
+        |root| {
+            write(
+                root,
+                "a.ts",
+                "import { invoke } from \"@tauri-apps/api/core\";\nexport function a() { void invoke(\"get_status\"); }\nexport const b = 1;\n",
+            );
+            write(root, "b.rs", "pub fn get_status() -> u8 { 0 }\n");
+        },
+    );
+}
+
+#[test]
+fn entrypoint_facts_keep_the_program_and_no_argument() {
+    let facts = rightkit_repo_graph::providers::sql::extract_dockerfile_facts(
+        "ENTRYPOINT [\"/usr/bin/app\", \"--password=hunter2\"]\nENTRYPOINT TOKEN=hunter2 run\nENTRYPOINT /bin/sh -c hunter2\n",
+    );
+    let names: Vec<&str> = facts.iter().map(|fact| fact.name.as_str()).collect();
+    assert_eq!(names, ["app", "", "sh"]);
+}
+
+#[test]
+fn full_build_reads_terraform_and_dockerfiles() {
+    refresh_equals_build(
+        "infra_text",
+        |root| {
+            write(root, "main.tf", "resource \"aws_s3_bucket\" \"logs\" {}\n");
+            write(root, "Dockerfile", "FROM alpine:3\n");
+        },
+        |root| {
+            write(root, "main.tf", "resource \"aws_s3_bucket\" \"data\" {}\n");
+        },
+    );
+}

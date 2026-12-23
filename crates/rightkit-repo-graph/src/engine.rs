@@ -6349,6 +6349,9 @@ fn export_html_map(
         .get("format")
         .and_then(Value::as_str)
         .unwrap_or("html");
+    if format == "mermaid" {
+        return export_mermaid(request, context, db_path);
+    }
     if format != "html" {
         return Err(BlueprintError::invalid(format!(
             "unsupported export format: {format}"
@@ -6379,6 +6382,40 @@ fn export_html_map(
         "nodeCount": generation.nodes.len(),
         "edgeCount": generation.edges.len(),
     }))
+}
+
+fn export_mermaid(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    db_path: &Path,
+) -> Result<Value, BlueprintError> {
+    let (generation, _) = load_current_shared(db_path)?;
+    ensure_generation(request, &generation)?;
+    context.check()?;
+    let limit = request
+        .input
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(60)
+        .min(context.bounds.max_paths as u64)
+        .max(1) as usize;
+    let text = crate::traverse_store::graph_mermaid(
+        &generation,
+        "architecture",
+        &crate::traverse_store::TraverseOptions::default(),
+        limit,
+    );
+    let answer = json!({
+        "schemaVersion": 1,
+        "kind": "mermaid",
+        "view": "architecture",
+        "generationId": generation.generation_id,
+        "complete": generation.complete,
+        "text": text,
+    });
+    context.check()?;
+    crate::export::ensure_response_bytes(&answer, context)?;
+    Ok(answer)
 }
 
 /// Replace the `not_evaluated` placeholders of an architecture summary answer with the five

@@ -240,7 +240,7 @@ impl FileLookup for WithFile<'_> {
 }
 
 pub const GRAPH_SCHEMA_VERSION: u32 = 1;
-pub const PROVIDER_VERSION: &str = "native-rust-2";
+pub const PROVIDER_VERSION: &str = "native-rust-3";
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_DIRS: usize = 50_000;
 pub const MAX_ENTRIES_PER_DIR: usize = 5_000;
@@ -3031,6 +3031,9 @@ fn is_infrastructure_source(path: &str) -> bool {
 }
 fn is_file_only(name: &str) -> bool {
     matches!(
+        crate::providers::sql::profile_for_path(name),
+        Some("terraform" | "dockerfile")
+    ) || matches!(
         name.rsplit_once('.').map(|(_, e)| e).unwrap_or(""),
         "md" | "markdown"
             | "txt"

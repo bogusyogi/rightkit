@@ -5,6 +5,15 @@
 - Per-symbol surface digests (02.1): `files.surface_symbols` holds one digest per symbol, and a refresh of a file whose surface changed re-resolves by name only the symbols whose digest changed, appeared or went. A change to a re-export or macro, and a file with no stored digests, still names the whole file.
 - Breaking: store schema version 4; an older store is set aside and rebuilt on first use. `surface_hash::diff` takes the stored symbol digests as a new second argument, `SurfaceSnapshot` has the field `symbols`, and `FileDelta` has the field `surface_symbols`.
 - A batched first build that reaches its deadline now keeps its completed batches in `refresh-progress/` and the next build applies them again, as a large refresh already did (Prana #635). Before, every build of a large tree started from nothing. The saved progress is capped as before, and each batched build adds a line to `refresh-attempts.jsonl`.
+- A full build reads `.tf`, `.tfvars` and Dockerfile files as a refresh does: the same file row (language, parse status, end line) and the same Terraform and Docker facts (bogusyogi/prana#827).
+- A Dockerfile `ENTRYPOINT` fact names the program only (the base name of its first word or first JSON element), never an argument; a first word holding `=` leaves the fact unnamed.
+- `.tf`, `.tfvars` and Dockerfile files are no longer read for ORM table access, so `FROM <word>` in them makes no `DatabaseTable` node.
+- `export` with `format: "mermaid"` answers with the architecture flowchart inline (`kind`, `view`, `generationId`, `complete`, `text`) and writes no file; it was refused as unsupported (bogusyogi/prana#894).
+- Mermaid node labels, here and in `graph mermaid`, have known token shapes and database URL passwords redacted, and carriage returns removed. Unlabelled 40-character secrets are not redacted, so long paths stay readable.
+- A refresh keeps a domain node's edge to a file it did not rebuild, such as `CrateRoot` `CONFIGURES` `src/lib.rs` after `Cargo.toml` changes or `lib.rs` is repaired as a dependent (bogusyogi/prana#897).
+- A refresh that rewrites or deletes a file first drops the domain-sourced framework edges whose evidence is in it, so an edge the file no longer makes goes even when another file owns the domain node.
+- `status` hook measures: `hook_p95_ms` no longer includes post-edit syncs, which are reported as `post_edit_sync_p95_ms`, with `hook_p95_samples` and `post_edit_sync_samples`. The 30 ms budget is unchanged (bogusyogi/prana#901).
+- Provider version `native-rust-3`: an existing graph is set aside and rebuilt once. Named snapshots are carried into the new store unchanged, so one taken earlier keeps what it held.
 
 ## 0.4.5
 

@@ -217,7 +217,7 @@ test("macOS: the mounted app is verified, copied with ditto, detached, and the n
     assert.equal(path.dirname(copy.installedDir), fx.applications);
     assert.equal(copy.installedApp, path.join(copy.installedDir, "Prana.app"));
     assert.equal(copy.binary, path.join(copy.installedApp, "Contents", "Helpers", "Pulse.app", "Contents", "MacOS", "pulse-hub"));
-    assert.deepEqual(copy.sealed.map((item) => item.name), ["main", "prana", "pulse-hub"]);
+    assert.deepEqual(copy.sealed.map((item) => item.name), ["Helpers/Pulse.app/Contents/MacOS/pulse-hub", "main", "prana", "pulse-hub"]);
     assert.equal(copy.sealed.find((item) => item.name === "pulse-hub").sha256, sha256(macho("hub")));
     assert.deepEqual(copy.hashExecutables(), copy.sealed);
     assert.deepEqual(fx.calls.codesign, [fx.app, copy.installedApp], "both the sealed app and the copy are verified");
@@ -237,7 +237,7 @@ test("macOS: an executable already in Contents/MacOS needs no extra entry", () =
   const fx = macFixture(sub("run"));
   const copy = preparePayloadCopy({ ...fx.common, payloadCopy: parsePayloadCopyConfig({ payloadCopy: { macExecutable: "Contents/MacOS/main" } }) });
   try {
-    assert.deepEqual(copy.sealed.map((item) => item.name), ["main", "prana"]);
+    assert.deepEqual(copy.sealed.map((item) => item.name), ["main", "prana", "Helpers/Pulse.app/Contents/MacOS/pulse-hub"]);
     assert.equal(copy.binary, path.join(copy.installedApp, "Contents", "MacOS", "main"));
   } finally { copy.cleanup(); }
 }));
