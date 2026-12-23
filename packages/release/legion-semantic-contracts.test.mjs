@@ -1,4 +1,6 @@
+import "./test-support/broker-guard.mjs";
 import assert from "node:assert/strict";
+import { scratchHome } from "./test-support/scratch-env.mjs";
 import { spawnSync } from "./background-process.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -369,7 +371,10 @@ function gate(dir) {
   // Hermetic: the gate finds rustfmt through $RUSTFMT, the rustup toolchains under HOME, then PATH. The test already located
   // one on this host; hand it over so a HOME without rustup (the broker's) does not silently leave the scan out.
   if (RUSTFMT) e.RUSTFMT = RUSTFMT;
-  const r = spawnSync(process.execPath, [GATE, "--base", "base", "--no-cache"], { cwd: dir, encoding: "utf8", env: e, input: `refs/heads/legion-fixture ${head} refs/heads/legion-fixture ${"0".repeat(40)}\n` });
+  // The full gate writes under its home: a scratch one. The toolchain the handed-over rustfmt may proxy to stays readable.
+  e.RUSTUP_HOME ??= path.join(os.homedir(), ".rustup");
+  Object.assign(e, scratchHome());
+  const r =spawnSync(process.execPath, [GATE, "--base", "base", "--no-cache"], { cwd: dir, encoding: "utf8", env: e, input: `refs/heads/legion-fixture ${head} refs/heads/legion-fixture ${"0".repeat(40)}\n` });
   return { ...r, text: `${r.stdout}${r.stderr}` };
 }
 function rustRepo(t, source, tag) {

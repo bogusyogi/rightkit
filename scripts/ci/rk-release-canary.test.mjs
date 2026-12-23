@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { killRemoteLeg, CHECKS, CanaryInfraError, DIGEST_FILES, EXIT, RECEIPT_NAME, admissionInfra, buildManifest, canaryDigests, compareAll, compareCells, expectedMatch, expectedProblems, fetchBaseline, fetchDependency, loadExpected, loadMatrix, matrixProblems, packCandidate, parseArgs, receiptPath, resolveAppShas, runCanary, runLeg, writeReceipt } from "./rk-release-canary.mjs";
 import { readTarball } from "./rk-release-canary-leg.mjs";
+import { scratchHome } from "../../packages/release/test-support/scratch-env.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sha256 = (b) => crypto.createHash("sha256").update(b).digest("hex");
@@ -363,6 +364,9 @@ test("packCandidate packs packages/release as committed (pnpm pack at the SHA), 
   const version = JSON.parse(spawnSync("git", ["-C", REPO, "show", `${sha}:packages/release/package.json`], { encoding: "utf8" }).stdout).version;
   const outDir = tmp(t);
   const run = (await import("./rk-release-canary.mjs")).exec;
+  const saved = { ...process.env };
+  t.after(() => { for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name]; Object.assign(process.env, saved); });
+  Object.assign(process.env, scratchHome(t));
   const packed = await packCandidate({ root: REPO, sha, version, outDir, run });
   const names = readTarball(fs.readFileSync(packed.file)).map((e) => e.path);
   assert.ok(names.includes("package/cli/right-release.mjs"));

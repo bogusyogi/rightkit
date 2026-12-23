@@ -9,6 +9,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "
 import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
+import { scratchHome } from "./test-support/scratch-env.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import {
@@ -75,6 +76,7 @@ test("every exported file is part of the packed package", (t) => {
   for (const key of keys) assert.ok(staticRule(key), `${key} is outside the package "files" (cli/, bin/, top-level *.mjs and *.json)`);
   const packed = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
     cwd: here, encoding: "utf8", shell: process.platform === "win32", timeout: 120_000, windowsHide: true,
+    env: { ...process.env, ...scratchHome(t), npm_config_offline: "true" },
   });
   let files = null;
   try { if (!packed.error && packed.status === 0) files = new Set(JSON.parse(packed.stdout)[0].files.map((file) => file.path)); } catch { files = null; }

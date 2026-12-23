@@ -6,6 +6,7 @@ import { spawnSync } from "./background-process.mjs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { unmanagedEnv } from "./test-support/unmanaged-env.mjs";
+import { scratchHome, withoutCredentials } from "./test-support/scratch-env.mjs";
 import { digestBytes } from "./publication-artifacts.mjs";
 import { runLargeUpload } from "./upload-large.mjs";
 import { createCredentialStore } from "./protected-credentials.mjs";
@@ -25,11 +26,13 @@ function evidenceFor(file) {
   writeFileSync(evidence, JSON.stringify({ artifactSha256: digestBytes(readFileSync(file)) }));
   return evidence;
 }
+// The uploader runs under a scratch home with none of this shell's credentials; pnpm is the real one.
+const childEnv = { ...withoutCredentials(process.env), ...scratchHome() };
 function run(bucket) {
   const file = fixtureFile();
   return spawnSync(process.execPath, [uploader, file, "fixture/updates/windows/current/Artifact.exe", bucket, "--evidence", evidenceFor(file)], {
     encoding: "utf8",
-    env: unmanagedEnv(process.env, { RIGHT_RELEASE_UPLOAD_DRY_RUN: "1" }),
+    env: unmanagedEnv(childEnv, { RIGHT_RELEASE_UPLOAD_DRY_RUN: "1" }),
   });
 }
 
@@ -55,7 +58,7 @@ test("refuses unknown bucket aliases", () => {
 });
 
 const hostHasPnpm = (() => {
-  const probe = spawnSync("pnpm", ["--version"], { env: unmanagedEnv(process.env), stdio: "ignore", shell: process.platform === "win32", windowsHide: true });
+  const probe = spawnSync("pnpm", ["--version"], { env: unmanagedEnv(childEnv),stdio: "ignore", shell: process.platform === "win32", windowsHide: true });
   return !probe.error && probe.status === 0;
 })();
 
@@ -73,7 +76,7 @@ test("fails loudly when no package runner exists instead of skipping the upload"
     {
       encoding: "utf8",
       env: {
-        ...unmanagedEnv(process.env),
+        ...unmanagedEnv(childEnv),
         RIGHT_RELEASE_UPLOAD_DRY_RUN: "1",
         RIGHT_RELEASE_WRANGLER_RUNNER: "",
         PATH: path.join(os.tmpdir(), "right-upload-empty-path"),
@@ -88,7 +91,7 @@ test("fails loudly when no package runner exists instead of skipping the upload"
 
 for (const entry of ["upload-large", "pub-upload"]) {
   test(`${entry}: unsealed CLI input refused`, () => {
-    const result = spawnSync(process.execPath, [path.join(path.dirname(uploader), `${entry}.mjs`), fixtureFile(), "fixture/file", "public"], { encoding: "utf8" });
+    const result = spawnSync(process.execPath, [path.join(path.dirname(uploader), `${entry}.mjs`), fixtureFile(), "fixture/file", "public"], { encoding: "utf8", env: { ...childEnv, RIGHT_RELEASE_UPLOAD_DRY_RUN: "1" } });
     assert.notEqual(result.status, 0); assert.match(result.stderr, /seal or hash evidence is required/);
   });
   for (const mode of ["mismatch", "swap", "happy", "missing readback", "wrong readback"]) {

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { unmanagedEnv } from "./test-support/unmanaged-env.mjs";
+import { scratchHome, withoutCredentials } from "./test-support/scratch-env.mjs";
 import { RIGHT_SUITE_LEGACY_HOSTS, RIGHT_SUITE_UPDATER_SIGNING_KEY_ID } from "./suite-api.generated.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, resolveUpdaterTrust } from "./github-updater-release.mjs";
 
@@ -276,7 +277,14 @@ test("refuses versioned updater object keys for gated feature updates", () => {
 
 test("requires a seal before credentials or the first patch upload", () => {
   const config = fixture({ materialize: true });
-  const env = unmanagedEnv(process.env, {
+  // No dry run here (the refusal under test comes before it), so the publisher gets a scratch home, none of this shell's
+  // credentials, and a closed local proxy for anything it would send.
+  const env = unmanagedEnv(withoutCredentials(process.env), {
+    ...scratchHome(),
+    NODE_USE_ENV_PROXY: "1",
+    HTTP_PROXY: "http://127.0.0.1:9",
+    HTTPS_PROXY: "http://127.0.0.1:9",
+    NO_PROXY: "",
     APPDATA: path.join(path.dirname(config), "empty-appdata"),
     RIGHT_RELEASE_TIER: "patch",
     RIGHTAPPS_RELEASE_TOKEN_FILE: path.join(path.dirname(config), "missing-release-token"),

@@ -25,7 +25,8 @@ import { repositoryOf } from "./snapshot.mjs";
 import { directPlatform, managedRuntimeClient, runCargoSync } from "./managed-cargo.mjs";
 import { brokerManagedHost, managedCargoShimOnPath } from "./cargo-contract.mjs";
 import { developmentEnvironment } from "./development.mjs";
-import { GITHUB_ACTIONS_ONLY, GITHUB_ACTIONS_ONLY_ERROR, LOCAL_BUILD_FILE, assertReleaseExecutionAllowed } from "./execution-policy.mjs";
+import { scratchHome } from "./test-support/scratch-env.mjs";
+import { GITHUB_ACTIONS_ONLY,GITHUB_ACTIONS_ONLY_ERROR, LOCAL_BUILD_FILE, assertReleaseExecutionAllowed } from "./execution-policy.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
@@ -622,7 +623,7 @@ test("[behavior] §1 4c review: an npm test that reaches cargo during a snapshot
   const toolDir = path.join(dir, "bin");
   write(toolDir, { cargo: `#!/bin/sh\necho "cargo $* CARGO_TARGET_DIR=$CARGO_TARGET_DIR" >> '${path.join(dir, "cargo-ran")}'\nexit 0\n` });
   fs.chmodSync(path.join(toolDir, "cargo"), 0o755);
-  const r = spawnSync(app.tool, app.args, { cwd: snap, encoding: "utf8", env: { ...process.env, ...app.env, PATH: `${toolDir}:${process.env.PATH}`, NODE_OPTIONS: "" } });
+  const r = spawnSync(app.tool, app.args, { cwd: snap, encoding: "utf8", env: { ...process.env, ...scratchHome(t), ...app.env, PATH: `${toolDir}:${process.env.PATH}`, NODE_OPTIONS: "" } });
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   const ran = fs.readFileSync(path.join(dir, "cargo-ran"), "utf8").trim();
   assert.equal(ran, `cargo test --locked CARGO_TARGET_DIR=${checkoutTarget}`, "the nested cargo wrote to the checkout's target directory, not the snapshot's");

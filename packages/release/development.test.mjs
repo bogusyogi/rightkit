@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
+import { scratchHome } from "./test-support/scratch-env.mjs";
 import { test } from "node:test";
 import { cargoProfileDirectory, DEVELOPMENT_PROFILE, assertInstalledExecutableMatches, assertNativeDevelopmentHost, isWsl, isWsl1, developmentEnvironment, resolveCommand, resolvePnpmCli, resolveTauriArtifact, runDevelopment as runDevelopmentActual, swapInstalledMacosBundle, validateDevelopmentConfig } from "./development.mjs";
 import { assertReleaseExecutionAllowed } from "./execution-policy.mjs";
@@ -120,7 +121,7 @@ const pnpmResolvable = (() => {
   try { resolvePnpmCli({ root: os.tmpdir(), env: { PATH: process.env.PATH ?? "", ...suitePnpm } }); return true; } catch { return false; }
 })();
 const pnpmSkip = pnpmResolvable || process.env.RIGHTKIT_REQUIRE_ASSETS === "1" ? false : "no JavaScript pnpm entry is reachable from PATH or npm_execpath (run the suite through pnpm)";
-test("pnpm subprocess preserves JSON arguments and dev environment without compiling", { skip: pnpmSkip }, () => {
+test("pnpm subprocess preserves JSON arguments and dev environment without compiling", { skip: pnpmSkip }, (t) => {
   const root = temp();
   try {
     git(root, ["init", "-b", "main"]);
@@ -130,7 +131,7 @@ test("pnpm subprocess preserves JSON arguments and dev environment without compi
     let output = "";
     // Windows resolves `node` through PATHEXT and needs SystemRoot and ComSpec to start anything: a bare PATH is not an environment there.
     const winEnv = process.platform === "win32" ? Object.fromEntries(["PATHEXT", "SystemRoot", "ComSpec", "TEMP", "TMP"].filter((k) => process.env[k]).map((k) => [k, process.env[k]])) : {};
-    const stepEnv = { ...winEnv, PATH: process.env.PATH ?? "", CARGO_INCREMENTAL: "1", ...suitePnpm };
+    const stepEnv = { ...winEnv, PATH: process.env.PATH ?? "", CARGO_INCREMENTAL: "1", ...suitePnpm, ...scratchHome(t) };
     runDevelopment({
       // The door launches pnpm by name; on Windows that name is a .cmd shim a no-shell spawn cannot start, so the fixture's door hands back the JavaScript entry under this node.
       door: (command, args) => (process.platform === "win32" && command === "pnpm" ? resolveCommand(command, args, { root, env: stepEnv }) : { command, args }), root, platform: nativePlatform, buildOnly: true,

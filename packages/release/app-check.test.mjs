@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { scratchHome } from "./test-support/scratch-env.mjs";
 import { fileURLToPath } from "node:url";
 import {
   APP_BASELINE_MAX_DAYS, APP_BASELINE_RULE, BUILD_REFUSES, CHECKED_COMMANDS, COMPILE_TIER_IDS, RELEASE_TIER_COMMANDS, RULES, TIERS, UNCHECKED_COMMANDS, UNCHECKED_PROOF, addDays, appBaselineEntries, appDirectory, applyBaseline, baselineKnown, cargoTestTargets, checkModeFor,
@@ -1709,7 +1710,7 @@ test("the packed tarball ships app-check.mjs and no tests, and its rightkit-gate
   assert.ok(manifest.files.includes("*.mjs") && manifest.files.includes("!*.test.mjs") && manifest.files.includes("bin") && manifest.files.includes("cli"));
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "rk-check-pack-"));
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
-  const packed = spawnSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", out], { cwd: PACKAGE, encoding: "utf8" });
+  const packed = spawnSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", out], { cwd: PACKAGE, encoding: "utf8", env: { ...process.env, ...scratchHome(t), npm_config_offline: "true" } });
   if (packed.error || packed.status !== 0) { t.skip(`npm pack is unavailable here: ${packed.error?.message ?? packed.stderr.trim().slice(0, 200)}`); return; }
   const [info] = JSON.parse(packed.stdout);
   const names = info.files.map((f) => f.path);

@@ -6,6 +6,7 @@ import { spawnSync } from "./background-process.mjs";
 import test from "node:test";
 
 import { verifyStandaloneClones } from "./standalone-clone-verify.mjs";
+import { scratchHome } from "./test-support/scratch-env.mjs";
 
 function run(command, args, cwd) {
   const result = spawnSync(command, args, { cwd, encoding: "utf8", windowsHide: true });
@@ -34,7 +35,11 @@ test("standalone verifier clones, installs, doctors from a nested app root, and 
   run("git", ["commit", "-qm", "fixture"], source);
 
   const evidencePath = path.join(fixtureRoot, "evidence.json");
-  const result = await verifyStandaloneClones({
+  // The verifier's real pnpm install inherits this process: a scratch home and store, and no network.
+  const saved = { ...process.env };
+  t.after(() => { for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name]; Object.assign(process.env, saved); });
+  Object.assign(process.env, scratchHome(t), { npm_config_offline: "true", pnpm_config_offline: "true" });
+  const result =await verifyStandaloneClones({
     apps: [{ key: "fixture", remote: source, appDir: "apps/desktop" }],
     evidencePath,
     tempParent: fixtureRoot,

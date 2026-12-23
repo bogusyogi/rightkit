@@ -11,6 +11,9 @@ import { fileURLToPath } from "node:url";
 import { checkPackage, checkoutIdentity, closeIncomplete, EXIT_INCOMPLETE, expectedIncomplete, exportTree, hashInstalled, hashTree, INSTALL_COMMAND, installEnvironment, main, normalizeInstalledMetadata, packageManagerPin, pnpmIdentity, readIncompleteReport, runtimeTargets } from "./exports-import-effects.mjs";
 import { RULES } from "../preflight.mjs";
 import { resolveInvocation } from "../../packages/release/deterministic-scans.mjs";
+import { scratchHome } from "../../packages/release/test-support/scratch-env.mjs";
+// The real pnpm runs under a scratch home and store; every fixture here has no third-party dependencies, so offline installs still work.
+Object.assign(process.env, scratchHome());
 /** npm/pnpm without a shell on every host: on Windows their cmd-shims run as node + the shim's JS entry (rightkit#1261). */
 const packageManager = (command, args, options = {}) => {
   const inv = resolveInvocation(command, args, { env: options.env ?? process.env });

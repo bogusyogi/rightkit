@@ -11,6 +11,9 @@ import { test } from "node:test";
 import { consumeNpm } from "./consume.mjs";
 import { closeIncomplete, expectedIncomplete } from "./exports-import-effects.mjs";
 import { resolveInvocation } from "../../packages/release/deterministic-scans.mjs";
+import { scratchHome } from "../../packages/release/test-support/scratch-env.mjs";
+// Real npm pack and install, under a scratch home; the fixture has no dependencies and the registry is a closed local port.
+Object.assign(process.env, scratchHome(), { npm_config_registry: "http://127.0.0.1:9/" });
 /** npm/pnpm without a shell on every host: on Windows their cmd-shims run as node + the shim's JS entry (rightkit#1261). */
 const packageManager = (command, args, options = {}) => {
   const inv = resolveInvocation(command, args, { env: options.env ?? process.env });
