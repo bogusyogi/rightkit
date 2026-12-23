@@ -39,6 +39,8 @@ let package = Package(
         .library(name: "RightKitAccessibility", targets: ["RightKitAccessibility"]),
         .library(name: "RightKitWindowControl", targets: ["RightKitWindowControl"]),
         .library(name: "RightKitTextExpansion", targets: ["RightKitTextExpansion"]),
+        .library(name: "RightKitPrivilegedTrash", targets: ["RightKitPrivilegedTrash"]),
+        .library(name: "RightKitFinderMenu", targets: ["RightKitFinderMenu"]),
         .library(name: "RightKitHotkeys", targets: ["RightKitHotkeys"]),
         .library(name: "RightKitAudio", targets: ["RightKitAudio"]),
         .library(name: "RightKitTTS", targets: ["RightKitTTS"]),
@@ -151,6 +153,11 @@ let package = Package(
         // Typed-keyword text expansion through an event tap (macOS only; empty elsewhere).
         .target(name: "RightKitTextExpansion", dependencies: ["RightKitAccessibility", "RightKitHotkeys"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitTextExpansionTests", dependencies: ["RightKitTextExpansion"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        // Path policy and file operations of a root move-to-Trash helper (macOS only; empty elsewhere).
+        .target(name: "RightKitPrivilegedTrash"),
+        .testTarget(name: "RightKitPrivilegedTrashTests", dependencies: ["RightKitPrivilegedTrash"]),
+        // Finder Sync menu actions, extension-safe (macOS only; empty elsewhere).
+        .target(name: "RightKitFinderMenu", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitAudio"),
         .testTarget(name: "RightKitAudioTests", dependencies: ["RightKitAudio"]),
         .target(name: "RightKitTTS", dependencies: ["RightKitAudio"]),
