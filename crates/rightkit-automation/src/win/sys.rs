@@ -3,7 +3,7 @@
 
 use crate::keys::{self, Chord, Key, Named};
 use crate::model::*;
-use crate::platform::{ClipSnapshot, InputEvent};
+use crate::platform::{network_or_device_path, ClipSnapshot, InputEvent};
 use std::time::Duration;
 use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -769,8 +769,14 @@ impl Drop for Owned {
 /// Resolve a launch spec to `(absolute exe path, app id)` WITHOUT running anything,
 /// so admission can decide before the first effect. A bare name is resolved with
 /// `SearchPathW` (PATH + system dirs) once; the resolved path is what gets launched,
-/// so what was admitted is exactly what runs.
+/// so what was admitted is exactly what runs. A network or device path is refused as text: the
+/// allowlist knows only the file name, so `\\server\share\notepad.exe` would pass as Notepad.
 pub fn resolve_launch(spec: &str) -> Result<(String, String)> {
+    if network_or_device_path(spec) {
+        return Err(Error::Invalid(
+            "a program on a network or device path is not started".into(),
+        ));
+    }
     let path = if std::path::Path::new(spec).is_absolute() {
         spec.to_string()
     } else {
@@ -987,4 +993,25 @@ pub fn set_window_frame(h: isize, r: Rect) -> Result<()> {
         )
     }
     .map_err(|e| Error::Platform(i64::from(e.code().0), "SetWindowPos"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Invalid`, not `NotFound`: the refusal comes from the text, before the disk is asked.
+    #[test]
+    fn a_program_on_a_network_path_is_refused_before_it_is_looked_at() {
+        for path in [
+            r"\\127.0.0.1\none\notepad.exe",
+            "//127.0.0.1/none/notepad.exe",
+            r"\/127.0.0.1\none\notepad.exe",
+            r"\\?\UNC\127.0.0.1\none\notepad.exe",
+        ] {
+            assert!(
+                matches!(resolve_launch(path), Err(Error::Invalid(_))),
+                "{path}"
+            );
+        }
+    }
 }
