@@ -22,6 +22,19 @@ pub struct FetchText {
     pub video_quality_needs_pro: &'static str,
     /// The images of a whole profile.
     pub profile_images_need_pro: &'static str,
+    /// The link names no playlist or channel.
+    pub not_a_playlist: &'static str,
+    /// The user cancelled the listing of a playlist.
+    pub playlist_cancelled: &'static str,
+    pub playlist_empty: &'static str,
+    /// The link names no profile page.
+    pub not_a_profile: &'static str,
+    /// Listing a profile needs a sign-in; `{platform}` is the platform.
+    pub profile_sign_in: &'static str,
+    pub profile_unavailable: &'static str,
+    /// The profile shows no posts with images; TikTok calls them photo posts.
+    pub profile_no_images: &'static str,
+    pub profile_no_photos: &'static str,
 }
 
 impl FetchText {
@@ -36,5 +49,13 @@ impl FetchText {
         combined_media_needs_pro: "combined_media_needs_pro",
         video_quality_needs_pro: "video_quality_needs_pro",
         profile_images_need_pro: "profile_images_need_pro",
+        not_a_playlist: "not_a_playlist",
+        playlist_cancelled: "playlist_cancelled",
+        playlist_empty: "playlist_empty",
+        not_a_profile: "not_a_profile",
+        profile_sign_in: "profile_sign_in: {platform}",
+        profile_unavailable: "profile_unavailable",
+        profile_no_images: "profile_no_images",
+        profile_no_photos: "profile_no_photos",
     };
 }

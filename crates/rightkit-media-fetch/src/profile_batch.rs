@@ -34,6 +34,10 @@ const STALL_ROUNDS: usize = 3;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ListErr {
+    /// The link names no profile page.
+    NotAProfile,
+    /// The site shows the profile as private or missing.
+    Unavailable,
     /// No usable sign-in for this platform (label as the shell expects it).
     NeedsAuth(String),
     Other(String),
@@ -195,8 +199,7 @@ pub fn enumerate_posts(
     limit: u32,
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<Vec<String>, ListErr> {
-    let kind = classify_profile(profile_url)
-        .ok_or_else(|| ListErr::Other("that link is not a profile page".into()))?;
+    let kind = classify_profile(profile_url).ok_or(ListErr::NotAProfile)?;
     let limit = limit as usize;
     let raw = lister.list(kind, profile_url.trim(), limit, should_cancel)?;
     let handle = profile_handle(profile_url);
@@ -261,7 +264,7 @@ pub fn run_profile_images(
     let Some(kind) = classify_profile(url) else {
         return Err(EngineError::new(
             "profile_unsupported",
-            "that link is not a profile page",
+            ctx.text.not_a_profile,
         ));
     };
     // Defense in depth: the shell gates this, a crafted request must not skip it.
@@ -276,20 +279,19 @@ pub fn run_profile_images(
         enumerate_posts(lister, url.trim(), limit, should_cancel).map_err(|err| match err {
             ListErr::NeedsAuth(platform) => EngineError::new(
                 "needs_auth",
-                format!("Sign in to {platform} to list this profile."),
+                ctx.text.profile_sign_in.replace("{platform}", &platform),
             )
             .with_details(serde_json::json!({ "platform": platform })),
+            ListErr::NotAProfile => EngineError::new("profile_list", ctx.text.not_a_profile),
+            ListErr::Unavailable => EngineError::new("profile_list", ctx.text.profile_unavailable),
             ListErr::Other(message) => EngineError::new("profile_list", message),
         })?;
     if posts.is_empty() {
-        let what = match kind {
-            ProfileKind::TikTok => "photo posts",
-            _ => "image posts",
+        let empty = match kind {
+            ProfileKind::TikTok => ctx.text.profile_no_photos,
+            _ => ctx.text.profile_no_images,
         };
-        return Err(EngineError::new(
-            "profile_empty",
-            format!("no {what} were found on that profile"),
-        ));
+        return Err(EngineError::new("profile_empty", empty));
     }
     let found = posts.len() as u32;
     let mut job_ids = Vec::new();
@@ -502,9 +504,7 @@ fn collect_links(
             || lower.contains("account doesn't exist")
             || lower.contains("this account is private")
         {
-            return Err(ListErr::Other(
-                "that profile is private or unavailable".into(),
-            ));
+            return Err(ListErr::Unavailable);
         }
     }
     Ok(links)

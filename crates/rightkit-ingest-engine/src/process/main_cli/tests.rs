@@ -47,6 +47,7 @@ impl PlaylistLister for FakePlaylist {
 
 #[test]
 fn empty_playlist_expansion_is_a_typed_error() {
+    install_host();
     let lister = FakePlaylist(vec![]);
     let inputs = argv(&["https://www.youtube.com/@someone"]);
     let err = expand_playlist_inputs(&inputs, None, &lister).unwrap_err();
@@ -100,6 +101,7 @@ fn a_missing_or_relative_value_is_invalid() {
 
 #[test]
 fn playlist_inputs_expand_to_capped_video_links_and_others_pass_through() {
+    install_host();
     let lister = FakePlaylist(vec![
         "https://www.youtube.com/watch?v=a",
         "https://www.youtube.com/watch?v=b",
@@ -122,6 +124,7 @@ fn playlist_inputs_expand_to_capped_video_links_and_others_pass_through() {
 
 #[test]
 fn limit_parses_and_rejects_zero_and_garbage() {
+    install_host();
     let args = parse_args(&argv(&[
         "--images",
         "--limit",
@@ -201,14 +204,13 @@ fn images_flag_parses_and_maps_to_the_images_action() {
 #[test]
 fn headless_pro_gate_refuses_free_extract_and_allows_pro_dry_run_doctor() {
     install_host();
-    let product = rightkit_ingest_protocol::host::host().product;
     assert_eq!(
         headless_pro_gate("extract", false, LicenseTier::Free),
-        Err(format!("headless extraction requires {product} Pro"))
+        Err("extract_needs_pro".to_string())
     );
     assert_eq!(
         headless_pro_gate("transcribe", false, LicenseTier::Free),
-        Err(format!("headless transcription requires {product} Pro"))
+        Err("transcribe_needs_pro".to_string())
     );
     assert_eq!(
         headless_pro_gate("extract", false, LicenseTier::Pro),
@@ -226,6 +228,7 @@ fn headless_pro_gate_refuses_free_extract_and_allows_pro_dry_run_doctor() {
 
 #[test]
 fn a_repeated_workspace_is_refused_by_the_pin_and_the_parser_alike() {
+    install_host();
     let (a, b) = (absolute("sr-workspace-a"), absolute("sr-workspace-b"));
     let args = argv(&[
         "--workspace",
@@ -236,7 +239,7 @@ fn a_repeated_workspace_is_refused_by_the_pin_and_the_parser_alike() {
     ]);
     assert_eq!(workspace_flag(&args), WorkspaceFlag::Invalid);
     let error = parse_args(&args).unwrap_err();
-    assert!(error.contains("only once"), "{error}");
+    assert_eq!(error, "workspace_given_twice");
     // the same directory twice is still a repeat
     let same = argv(&[
         "--workspace",
@@ -290,6 +293,7 @@ fn json_request_images_action_becomes_the_flag() {
 
 #[test]
 fn engine_duplicate_rejection_is_recognised_so_it_is_not_a_failure() {
+    install_host();
     // The CLI skips (does not count) exactly the rejections the engine encodes as duplicates;
     // any other submit error still fails the run.
     let encoded = duplicate_rejection_text(&DuplicateSubmission {
@@ -299,7 +303,7 @@ fn engine_duplicate_rejection_is_recognised_so_it_is_not_a_failure() {
     let found = parse_duplicate_rejection(&encoded).expect("duplicate");
     assert_eq!(
         duplicate_skip_line(&found.input),
-        "already queued: https://example.com/a"
+        "already_queued: https://example.com/a"
     );
     assert!(parse_duplicate_rejection("queue worker is not running").is_none());
 }

@@ -294,9 +294,12 @@ pub async fn set_settings(
 fn restore_engine_settings(queue: &Queue, previous: Settings, error: String) -> String {
     match queue.set_settings(previous) {
         Ok(()) => error,
-        Err(rollback) => {
-            format!("{error}; the engine could not be restored to the saved settings: {rollback}")
-        }
+        Err(rollback) => rightkit_ingest_protocol::host::host()
+            .text
+            .engine
+            .settings_not_restored
+            .replace("{error}", &error)
+            .replace("{rollback}", &rollback.to_string()),
     }
 }
 
@@ -371,11 +374,11 @@ fn set_settings_blocking(
 
 fn validate_output_dir_for_asset_scope(path: &Path) -> Result<(), String> {
     if crate::contract::output_dir_exposes_sensitive_data(path) {
-        return Err(format!(
-            "output directory would expose sensitive {} data: {}",
-            rightkit_ingest_protocol::host::host().product,
-            path.display()
-        ));
+        return Err(rightkit_ingest_protocol::host::host()
+            .text
+            .files
+            .output_in_app_data
+            .replace("{folder}", &path.display().to_string()));
     }
     Ok(())
 }
