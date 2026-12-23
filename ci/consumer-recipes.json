@@ -2278,7 +2278,8 @@
       "surface": [
         ".",
         "./cors",
-        "./rate-limit"
+        "./rate-limit",
+        "./update-feed"
       ],
       "closure": {
         "install": {},
@@ -2286,7 +2287,7 @@
       },
       "files": {
         "ci/consumers/npm/waitlist-worker/README.md": "b89bf7d56878bee57ae0a829465ed37fabfeb2d554479b24c2a0e3988a1bc995",
-        "ci/consumers/npm/waitlist-worker/consumer.mjs": "10d7a66a3b2fd6568dcd549b0de85f7ee958d6af396cc266e45194f53497256a",
+        "ci/consumers/npm/waitlist-worker/consumer.mjs": "98a644c95d8729f3ae0d67436891640f20ca210ec2908e25c24aa8f74523a9ec",
         "ci/consumers/npm/waitlist-worker/package.json": "5d382cbddfd5585e3ad9a0bcf1141c86e17e841590e68349f2e7ba69a68288fd",
         "ci/consumers/npm/waitlist-worker/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
