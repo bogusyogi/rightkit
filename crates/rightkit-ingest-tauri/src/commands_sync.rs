@@ -1,7 +1,7 @@
 //! iCloud-sync (phone → Mac queue) command surface — the Settings toggle that
 //! drives `CloudSyncHandle`. Sync defaults OFF and only runs a worker while
-//! enabled; a real CloudKit transport exists only on macOS, so `supported`
-//! lets the UI render the honest "Mac only" state elsewhere.
+//! enabled; a real CloudKit transport exists only on macOS and only in a build that carries the
+//! helper, so `supported` lets the UI say so instead of offering a switch that cannot work.
 
 use serde::Serialize;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ pub struct CloudSyncStatus {
     pub state: String,
     /// Human-readable reason when `state == "unavailable"` (no transport).
     pub detail: Option<String>,
-    /// Whether this build can reach CloudKit at all (macOS only).
+    /// Whether this build can reach CloudKit at all (macOS with the helper in the app).
     pub supported: bool,
 }
 
@@ -35,7 +35,7 @@ fn status_of(handle: &CloudSyncHandle) -> CloudSyncStatus {
         enabled: handle.is_enabled(),
         state,
         detail,
-        supported: cfg!(target_os = "macos"),
+        supported: crate::cloud_sync::supported(),
     }
 }
 

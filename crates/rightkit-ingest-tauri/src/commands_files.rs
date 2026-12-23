@@ -154,14 +154,14 @@ fn attach_attempt_from_row(
 
 /// Reject a Save-As destination that resolves inside the app's own
 /// app-data root, `auth/`, `runtime/`, or `models/` — the same sensitive-path
-/// idea `contract.rs::output_dir_exposes_sensitive_data` already applies to
+/// idea `contract.rs::path_exposes_sensitive_data` already applies to
 /// the output-directory setting. A Save As dialog otherwise accepts any path
 /// the OS file picker can reach (Documents/Desktop/Downloads/etc. all stay
 /// allowed); this only blocks a crafted `dest` from overwriting our own
 /// cookie/settings/model state.
 fn reject_sensitive_save_as_dest(dest: &Path) -> Result<(), String> {
     // The file itself doesn't exist yet (Save As creates it) — check the
-    // parent directory. `output_dir_exposes_sensitive_data` compares against
+    // parent directory. `path_exposes_sensitive_data` compares against
     // the raw (non-canonical) `app_data_root()`, so the raw parent is checked
     // first (this is the path that matches on every machine, seeded or not).
     // The canonicalized form is checked too when it resolves and differs from
@@ -173,13 +173,13 @@ fn reject_sensitive_save_as_dest(dest: &Path) -> Result<(), String> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    if output_dir_exposes_sensitive_data(parent) {
+    if path_exposes_sensitive_data(parent) {
         return Err(text()
             .save_in_app_data
             .replace("{folder}", &parent.display().to_string()));
     }
     if let Ok(canonical) = std::fs::canonicalize(parent) {
-        if canonical != parent && output_dir_exposes_sensitive_data(&canonical) {
+        if canonical != parent && path_exposes_sensitive_data(&canonical) {
             return Err(text()
                 .save_in_app_data
                 .replace("{folder}", &canonical.display().to_string()));

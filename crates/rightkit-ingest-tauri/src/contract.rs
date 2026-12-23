@@ -35,7 +35,7 @@ pub use rightkit_ingest_protocol::use_real_user_folders;
 /// Best-effort canonicalization: resolves symlinks and normalizes `path`
 /// against the nearest existing ancestor, then rejoins any trailing
 /// components that don't exist yet (e.g. a not-yet-created output subfolder).
-/// `output_dir_exposes_sensitive_data` uses this on both sides of every
+/// `path_exposes_sensitive_data` uses this on both sides of every
 /// comparison so a symlink or (on Windows) a `subst`-mounted `output_dir`
 /// that resolves into a sensitive directory can't slip past a raw
 /// string/prefix comparison.
@@ -73,15 +73,37 @@ fn canonicalize_or_self(path: &std::path::Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Whether a folder must not be the output or downloads folder, or be shown to the web view.
 pub fn output_dir_exposes_sensitive_data(path: &std::path::Path) -> bool {
     output_dir_exposes_sensitive_data_under(path, &app_data_root())
 }
 
-/// Same check as [`output_dir_exposes_sensitive_data`], with the data root
+fn output_dir_exposes_sensitive_data_under(path: &std::path::Path, root: &std::path::Path) -> bool {
+    !is_default_library(path, root) && path_exposes_sensitive_data_under(path, root)
+}
+
+/// The default library folder, `<root>/transcripts`, or a folder in it. It holds what the user
+/// reads, so it is no secret, although it lies inside the root. A link in its place that leads
+/// elsewhere resolves to that other folder and does not count; a `..` is refused, because it cannot
+/// be resolved through a folder that does not exist yet.
+fn is_default_library(path: &std::path::Path, root: &std::path::Path) -> bool {
+    !path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+        && canonicalize_or_self(path).starts_with(canonicalize_or_self(root).join("transcripts"))
+}
+
+/// Whether a path is, contains or lies inside the app's private data. The strict rule: the default
+/// library folder counts too, so that nothing is written over the files the app keeps there.
+pub fn path_exposes_sensitive_data(path: &std::path::Path) -> bool {
+    path_exposes_sensitive_data_under(path, &app_data_root())
+}
+
+/// Same check as [`path_exposes_sensitive_data`], with the data root
 /// injected as a parameter instead of read live via `app_data_root()`. Exists
 /// so tests can point the "sensitive" directories at a throwaway temp root
 /// without touching the process-wide pinned data root.
-fn output_dir_exposes_sensitive_data_under(path: &std::path::Path, root: &std::path::Path) -> bool {
+fn path_exposes_sensitive_data_under(path: &std::path::Path, root: &std::path::Path) -> bool {
     let sensitive = [
         root.to_path_buf(),
         root.join("auth"),
@@ -111,4 +133,54 @@ fn output_dir_exposes_sensitive_data_under(path: &std::path::Path, root: &std::p
 
 pub fn existing_path(path: PathBuf) -> Option<String> {
     path.exists().then(|| path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_library_folder_is_allowed_and_the_private_folders_are_not() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().join("App");
+        std::fs::create_dir_all(root.join("auth")).expect("auth folder");
+        let refused = |path: &std::path::Path| output_dir_exposes_sensitive_data_under(path, &root);
+
+        // The folder a new installation starts with, before and after it exists.
+        let default =
+            PathBuf::from(rightkit_ingest_protocol::default_settings(&root, None).output_dir);
+        assert!(!refused(&default));
+        std::fs::create_dir_all(default.join("slides")).expect("library folder");
+        assert!(!refused(&default));
+        assert!(!refused(&default.join("slides")));
+
+        for private in [
+            root.clone(),
+            root.join("auth"),
+            root.join("auth/tokens"),
+            root.join("models"),
+            root.join("transcripts-old"),
+            default.join("../auth"),
+            default.join("missing/../../auth"),
+            temp.path().to_path_buf(),
+        ] {
+            assert!(refused(&private), "{}", private.display());
+        }
+        assert!(!refused(&temp.path().join("Elsewhere")));
+        // Save As keeps the strict rule.
+        assert!(path_exposes_sensitive_data_under(&default, &root));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_from_the_library_folder_to_a_private_one_is_refused() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().join("App");
+        std::fs::create_dir_all(root.join("auth")).expect("auth folder");
+        std::os::unix::fs::symlink(root.join("auth"), root.join("transcripts")).expect("link");
+        assert!(output_dir_exposes_sensitive_data_under(
+            &root.join("transcripts"),
+            &root
+        ));
+    }
 }

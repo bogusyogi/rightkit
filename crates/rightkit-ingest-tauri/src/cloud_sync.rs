@@ -97,6 +97,18 @@ fn default_transport() -> LocalTransport {
     }
 }
 
+/// Whether this build can reach iCloud: macOS, with the signed CloudKit helper inside the app.
+pub(crate) fn supported() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        cloudkit::helper_path().is_some()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 /// Data directory for `icloud-sync.json` and the engine's ledger files.
 fn sync_dir() -> PathBuf {
     rightkit_ingest_protocol::app_data_root().join("cloud-sync")
