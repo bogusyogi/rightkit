@@ -193,7 +193,10 @@ mod tests {
     ) -> crate::runtime::FinalizeOutcome {
         let give_up = Instant::now() + Duration::from_secs(20);
         while !matches!(runtime.lock().state(), EngineState::Transcribing { .. }) {
-            assert!(Instant::now() < give_up, "the takeover never stopped the recording");
+            assert!(
+                Instant::now() < give_up,
+                "the takeover never stopped the recording"
+            );
             std::thread::sleep(FINISH_POLL);
         }
         let outcome = crate::runtime::finalize_unlocked_typed(
