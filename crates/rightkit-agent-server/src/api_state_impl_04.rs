@@ -143,6 +143,30 @@ fn hook_launch_spec(
     }
 }
 
+/// A running hook. Dropped before its exit was read (the chain's timeout, a stopped turn), it stops
+/// the hook's whole process tree, so no hook outlives the answer it was asked for.
+struct RunningHook(Option<Box<dyn rightkit_sandbox::execution::ManagedChild>>);
+
+impl Drop for RunningHook {
+    fn drop(&mut self) {
+        let Some(mut child) = self.0.take() else {
+            return;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    if let Err(error) = child.cancel().await {
+                        tracing::warn!(?error, "an abandoned hook could not be stopped");
+                    }
+                });
+            }
+            Err(_) => {
+                child.start_kill();
+            }
+        }
+    }
+}
+
 /// Spawn one hook and collect its bounded output. `stdin` (the event JSON) is written while the
 /// output is drained and then closed; with `None` the pipe is closed at once. A hook that exits
 /// or times out without reading never holds up the caller.
@@ -151,9 +175,12 @@ async fn run_hook_process(
     spec: rightkit_sandbox::execution::CommandLaunchSpec,
     stdin: Option<Vec<u8>>,
 ) -> Result<std::process::Output, String> {
-    let mut child = rightkit_sandbox::execution::ProcessLaunchAdapter::spawn(launcher, spec)
-        .await
-        .map_err(|error| format!("hook launch failed: {error:?}"))?;
+    let mut running = RunningHook(Some(
+        rightkit_sandbox::execution::ProcessLaunchAdapter::spawn(launcher, spec)
+            .await
+            .map_err(|error| format!("hook launch failed: {error:?}"))?,
+    ));
+    let child = running.0.as_mut().ok_or("hook launch failed")?;
     let pipe = child.take_stdin();
     let stdin_write = match (stdin, pipe) {
         (Some(bytes), Some(mut pipe)) => Some(tokio::spawn(async move {
@@ -177,6 +204,9 @@ async fn run_hook_process(
         .wait()
         .await
         .map_err(|error| format!("hook wait failed: {error:?}"))?;
+    // It has exited: there is nothing left to stop. The handle is kept until the output is read: on
+    // Windows, closing it ends a background process that still writes.
+    let _exited = running.0.take();
     if let Some(task) = stdin_write {
         task.abort();
     }
