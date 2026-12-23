@@ -18,21 +18,38 @@ const PARENT_GONE_GRACE: std::time::Duration = std::time::Duration::from_secs(2)
 /// The parent (the shell) is gone: end the tools this engine started, so they
 /// do not outlive the app. Jobs they belonged to stay recoverable
 /// (`Shared::finish`).
-fn terminate_tools_for_parent_gone(engine: &parking_lot::Mutex<Option<Arc<Engine>>>) {
+fn terminate_tools_for_parent_gone(engine: Option<&Engine>) {
     // Gate first, so a tool failing because we end it pauses its job instead of failing it.
-    if let Some(eng) = engine.lock().as_ref() {
+    if let Some(eng) = engine {
         eng.queue.lock().begin_shutdown();
     }
     let options =
         rightkit_child_process::TerminationOptions::default().with_grace(PARENT_GONE_GRACE);
     let report = rightkit_child_process::terminate_all_owned(options);
     if !report.failed.is_empty() {
-        eprintln!(
+        let _ = writeln!(
+            io::stderr(),
             "[{}] {} tool run(s) could not be stopped after the parent-gone grace",
             rightkit_ingest_protocol::host::host().engine_name,
             report.failed.len()
         );
     }
+}
+
+/// The answer to a request could not be written: nobody reads this engine any more. End its
+/// tools, then leave. Answers are written from several threads, so a second one that fails
+/// waits here instead of leaving before the tools are gone.
+pub(super) fn leave_unheard(engine: &Engine, error: &io::Error) -> ! {
+    static LEAVING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _leaving = LEAVING.lock();
+    terminate_tools_for_parent_gone(Some(engine));
+    // Not `eprintln!`: it panics when the shell that read stderr is gone too.
+    let _ = writeln!(
+        io::stderr(),
+        "[{}] write Response failed: {error}",
+        rightkit_ingest_protocol::host::host().engine_name
+    );
+    std::process::exit(6);
 }
 
 /// Replace a response whose encoded line would exceed the frame limit with a
@@ -139,7 +156,7 @@ pub(super) fn run_stdio_mode() {
                 continue;
             }
             Ok(None) => {
-                terminate_tools_for_parent_gone(&engine);
+                terminate_tools_for_parent_gone(engine.lock().clone().as_deref());
                 emit_bye_stdout("stdin closed");
                 return;
             }
@@ -155,7 +172,7 @@ pub(super) fn run_stdio_mode() {
                     "[{}] stdin read failed: {e}",
                     rightkit_ingest_protocol::host::host().engine_name
                 );
-                terminate_tools_for_parent_gone(&engine);
+                terminate_tools_for_parent_gone(engine.lock().clone().as_deref());
                 emit_bye_stdout(&format!("stdin read failed: {e}"));
                 std::process::exit(3);
             }
@@ -317,11 +334,7 @@ pub(super) fn run_stdio_mode() {
                 }
                 let response = bounded_reply(handle_request(&eng, id, method));
                 if let Err(e) = write_frame_stdout(&response) {
-                    eprintln!(
-                        "[{}] write Response failed: {e}",
-                        rightkit_ingest_protocol::host::host().engine_name
-                    );
-                    std::process::exit(6);
+                    leave_unheard(&eng, &e);
                 }
             }
         }
