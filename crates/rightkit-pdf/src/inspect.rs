@@ -189,6 +189,24 @@ impl DecodeBudget {
     }
 }
 
+/// What all fonts one page uses may spend: their number, the work of building them, and the text
+/// they decode. The forms a page paints draw on the page's own.
+struct PageFontBudget {
+    fonts: usize,
+    work: FontWork,
+    decode: SharedDecodeBudget,
+}
+
+impl PageFontBudget {
+    fn new() -> PageFontBudget {
+        PageFontBudget {
+            fonts: MAX_FONTS_PER_PAGE,
+            work: FontWork::new(),
+            decode: SharedDecodeBudget::new(),
+        }
+    }
+}
+
 /// Most bytes any one stream **while the document loads** (an object stream) may decode to. A real
 /// object stream is kilobytes to a few megabytes; a flate stream that claims more is a
 /// decompression bomb and is refused as malformed content instead of being allocated. The loader
@@ -1392,27 +1410,35 @@ fn parent_chain_is_bounded(doc: &Document, page_id: ObjectId) -> bool {
 }
 
 fn resolve_page_fonts(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
+    page_fonts(doc, page_id, &mut PageFontBudget::new())
+}
+
+/// The fonts of a page, as far as `budget` goes.
+fn page_fonts(
+    doc: &Document,
+    page_id: ObjectId,
+    budget: &mut PageFontBudget,
+) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
     if !parent_chain_is_bounded(doc, page_id) {
         // no fonts: every show operator becomes a typed unresolved-font island
         return HashMap::new();
     }
     match doc.get_page_fonts(page_id) {
-        Ok(fonts) => build_fonts(doc, fonts),
+        Ok(fonts) => build_fonts(doc, fonts, budget),
         Err(_) => HashMap::new(),
     }
 }
 
-/// Builds the fonts of one set of resources, under one work budget.
+/// Builds the fonts of one set of resources, as far as `budget` goes.
 fn build_fonts(
     doc: &Document,
     fonts: BTreeMap<Vec<u8>, &Dictionary>,
+    budget: &mut PageFontBudget,
 ) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
     let mut out = HashMap::new();
-    let budget = SharedDecodeBudget::new();
-    let mut work = FontWork::new();
 
     for (name, font_dict) in fonts.into_iter() {
-        if out.len() >= MAX_FONTS_PER_PAGE {
+        if budget.fonts == 0 {
             break;
         }
         let subtype = font_dict
@@ -1526,12 +1552,12 @@ fn build_fonts(
                 reject_missing_metrics,
                 unicode,
                 reverse,
-                budget: budget.clone(),
+                budget: budget.decode.clone(),
             }
         } else {
-            let (unicode, cmap_complete) = parse_to_unicode(doc, font_dict, &mut work);
+            let (unicode, cmap_complete) = parse_to_unicode(doc, font_dict, &mut budget.work);
             let (default_width_1000, widths_1000, widths_complete) =
-                parse_cid_widths_charged(doc, font_dict, &mut work);
+                parse_cid_widths_charged(doc, font_dict, &mut budget.work);
             // Identity-H: the 2-byte code is the CID, `ToUnicode` is the only character table.
             // A CMap with any entry or form this reader does not understand is not an exact
             // table: the font is not reversibly encoded, whatever the entries it did read say.
@@ -1553,10 +1579,11 @@ fn build_fonts(
                 reject_missing_metrics: default_width_1000 <= 0.0 || !widths_complete,
                 unicode,
                 reverse,
-                budget: budget.clone(),
+                budget: budget.decode.clone(),
             }
         };
 
+        budget.fonts -= 1;
         out.insert(name, Rc::new(built));
     }
 

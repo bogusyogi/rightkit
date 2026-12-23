@@ -3,12 +3,12 @@
 //! It runs the page graph's own walker, so the text comes from the operators a page really shows,
 //! through the fonts they name, and never from bytes that merely look like text. Unlike the page
 //! graph it also follows the form XObjects a page paints. One document has one content budget for
-//! all its pages.
+//! all its pages, and one page has one font and text budget for itself and all its forms.
 use super::*;
 
 /// Deepest nesting of forms that is followed.
 const MAX_FORM_DEPTH: usize = 8;
-/// Most forms one page may bring in: each builds its own fonts.
+/// Most forms one page may bring in.
 const MAX_FORMS_PER_PAGE: usize = 256;
 
 /// Why a document or page gives no text.
@@ -69,6 +69,7 @@ impl PdfTextReader {
         let mut walk = TextWalk {
             doc: &self.doc,
             budget: &mut self.budget,
+            font_budget: PageFontBudget::new(),
             page: number,
             forms_read: HashSet::new(),
             line: None,
@@ -95,6 +96,7 @@ struct LineEnd {
 struct TextWalk<'a, 'b> {
     doc: &'a Document,
     budget: &'b mut ContentBudget,
+    font_budget: PageFontBudget,
     page: u32,
     /// A form painted again is not read again, so a form that paints itself ends too.
     forms_read: HashSet<ObjectId>,
@@ -115,7 +117,7 @@ impl<'a> TextWalk<'a, '_> {
         let resources = page_resources(doc, page_dict);
         let scope = Scope {
             resources,
-            fonts: resolve_page_fonts(doc, page_id),
+            fonts: page_fonts(doc, page_id, &mut self.font_budget),
             ext_gstates: ext_gstates(doc, resources),
         };
         let mut state = WalkState::new();
@@ -177,7 +179,7 @@ impl<'a> TextWalk<'a, '_> {
             .or(painter.resources);
         let scope = Scope {
             resources,
-            fonts: build_fonts(doc, resource_fonts(doc, resources)),
+            fonts: build_fonts(doc, resource_fonts(doc, resources), &mut self.font_budget),
             ext_gstates: ext_gstates(doc, resources),
         };
         // A form has its own coordinates: no line runs into it or out of it.
@@ -369,5 +371,26 @@ mod tests {
             reader.page(1).is_ok()
         });
         assert_eq!(reads.count(), 2);
+    }
+
+    #[test]
+    fn a_page_and_its_forms_draw_on_one_text_budget() {
+        let doc = page_with_a_form();
+        // "Before" and "After" are 11 characters, "In a form" is 9.
+        for (glyphs, fits) in [(20, true), (19, false)] {
+            let mut budget = ContentBudget::new();
+            let mut walk = TextWalk {
+                doc: &doc,
+                budget: &mut budget,
+                font_budget: PageFontBudget::new(),
+                page: 1,
+                forms_read: HashSet::new(),
+                line: None,
+                out: PageText::default(),
+            };
+            let limit = DecodeBudget { glyphs, bytes: 64 };
+            walk.font_budget.decode.0.set(limit);
+            assert_eq!(walk.page(doc.get_pages()[&1]).is_ok(), fits, "{glyphs}");
+        }
     }
 }
