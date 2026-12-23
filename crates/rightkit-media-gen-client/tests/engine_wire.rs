@@ -192,6 +192,8 @@ fn structured_duration_fields_in_a_catalog_row_are_enforced_on_a_spec() {
             "est_usd": 1.0, "durations": [8, 6]},
         {"provider": "p", "model": "b", "kind": "video", "label": "B",
             "est_usd": 1.0, "min_duration_s": 2, "max_duration_s": 4},
+        {"provider": "p", "model": "empty", "kind": "video", "label": "C",
+            "est_usd": 1.0, "min_duration_s": 9, "max_duration_s": 4},
     ]));
     assert_eq!(
         catalog.get("p", "a").unwrap().durations,
@@ -203,6 +205,9 @@ fn structured_duration_fields_in_a_catalog_row_are_enforced_on_a_spec() {
     );
     assert!(catalog.validate(&video("p", "a", json!(4))).is_err());
     assert!(catalog.validate(&video("p", "b", json!(3))).is_ok());
+    let empty = &catalog.get("p", "empty").unwrap().durations;
+    assert_eq!(*empty, DurationRule::Unspecified);
+    assert!(catalog.validate(&video("p", "empty", json!(6))).is_ok());
 }
 
 #[test]

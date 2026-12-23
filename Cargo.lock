@@ -13039,7 +13039,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-gen-client"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rightkit-engine-host",
  "rightkit-fs",
