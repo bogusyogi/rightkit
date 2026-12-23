@@ -29,3 +29,6 @@ rightkit-fs = {version = "0.5.0", path = "../rightkit-fs", default-features = fa
 
 [features]
 default = []
+
+[dev-dependencies]
+tempfile = { version = "3" }

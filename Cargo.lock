@@ -10483,6 +10483,7 @@ name = "rightkit-agent-engine-storage"
 version = "0.4.0"
 dependencies = [
  "rightkit-agent-engine-protocol",
+ "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-db",
  "rightkit-fs",
@@ -10491,6 +10492,7 @@ dependencies = [
  "rightkit-workflow",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -10614,6 +10616,7 @@ dependencies = [
 name = "rightkit-agent-policy"
 version = "0.2.6"
 dependencies = [
+ "async-trait",
  "globset",
  "libc 0.2.191",
  "rightkit-agent-engine-protocol",
@@ -10738,6 +10741,7 @@ dependencies = [
  "rightkit-fs",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.0+spec-1.1.0",
  "url",

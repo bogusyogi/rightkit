@@ -546,3 +546,7 @@ fn collect_skill_candidates(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "manifest_tests.rs"]
+mod manifest_tests;
