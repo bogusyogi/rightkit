@@ -138,3 +138,78 @@ pub fn app_data_root_for(pinned: Option<PathBuf>) -> PathBuf {
             .join(host().data_folder)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::install_host;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn cargo_test_profile_dir_finds_the_profile_of_test_and_example_binaries() {
+        assert_eq!(
+            cargo_test_profile_dir(Path::new("/w/target/debug/deps/app-1a2b")),
+            Some(Path::new("/w/target/debug"))
+        );
+        assert_eq!(
+            cargo_test_profile_dir(Path::new("/w/built/release/examples/demo")),
+            Some(Path::new("/w/built/release"))
+        );
+    }
+
+    #[test]
+    fn cargo_test_profile_dir_ignores_binaries_outside_deps_and_examples() {
+        assert_eq!(
+            cargo_test_profile_dir(Path::new("/w/target/debug/app")),
+            None
+        );
+        assert_eq!(
+            cargo_test_profile_dir(Path::new("/Applications/App.app/Contents/MacOS/app")),
+            None
+        );
+        assert_eq!(cargo_test_profile_dir(Path::new("/app")), None);
+    }
+
+    #[test]
+    fn test_process_paths_stay_under_the_temp_test_root() {
+        // Holds for a `cargo test` binary: it sits in `target/<profile>/deps` beside `.fingerprint`.
+        assert!(is_test_process());
+        let root = test_root();
+        assert!(root.is_dir());
+        assert!(root.starts_with(std::env::temp_dir()));
+        assert_eq!(test_models_root(), root.join("shared").join("models"));
+        assert_eq!(suite_root_override(), Some(root.join("shared")));
+        assert_eq!(models_root_override(), Some(test_models_root()));
+        assert_eq!(download_dir(), Some(root.join("downloads")));
+    }
+
+    #[test]
+    fn app_data_root_for_returns_an_injected_root_unchanged() {
+        let injected = PathBuf::from("/injected/root");
+        assert_eq!(app_data_root_for(Some(injected.clone())), injected);
+    }
+
+    #[test]
+    fn app_data_root_for_without_a_pin_uses_the_test_data_folder_under_test() {
+        install_host();
+        assert_eq!(
+            app_data_root_for(None),
+            test_root().join("data").join("TestProduct")
+        );
+    }
+
+    #[test]
+    fn pinned_root_drives_app_data_root_and_license_dir_until_released() {
+        // Only this test reads the process-wide pin, so it cannot race another test.
+        install_host();
+        let pinned = test_root().join("pinned");
+        pin_app_data_root(&pinned);
+        assert_eq!(app_data_root(), pinned);
+        assert_eq!(crate::license::license_dir(), pinned.join("license"));
+        release_app_data_root();
+        assert_eq!(
+            app_data_root(),
+            test_root().join("data").join("TestProduct")
+        );
+    }
+}
