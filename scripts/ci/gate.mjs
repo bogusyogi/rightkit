@@ -210,7 +210,8 @@ function plan() {
     process.exit(2);
   }
   const all = wantsAll;
-  const changedPaths = all ? [] : git("diff", "--name-only", "--diff-filter=ACDMRTUXB", base, "HEAD").stdout.split("\n").filter(Boolean);
+  const head = argOf("--head") ?? "HEAD"; // preflight names the commit that stands for uncommitted files
+  const changedPaths = all ? [] : git("diff", "--name-only", "--diff-filter=ACDMRTUXB", base, head).stdout.split("\n").filter(Boolean);
   let configChanged = new Set();
   if (!all) {
     const previous = git("show", `${base}:ci/gate.config.json`);
@@ -221,7 +222,7 @@ function plan() {
   let lockImporters = null;
   if (!all && changedPaths.includes("pnpm-lock.yaml")) {
     const before = git("show", `${base}:pnpm-lock.yaml`);
-    const after = git("show", "HEAD:pnpm-lock.yaml");
+    const after = git("show", `${head}:pnpm-lock.yaml`);
     if (before.status === 0 && after.status === 0) lockImporters = changedPnpmImporters(before.stdout, after.stdout);
   }
   return {
