@@ -21,3 +21,7 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 `fixture` installs the test program under another name and dispatches on that name (`fixture.Dispatch`), with line and frame JSON-RPC readers for stand-in servers. The consumer owns its stand-in programs.
 
 `rightctl` opens an app's `<app>-dev` program on a copy of the owner's data through `right-ctl qa` and drives its window: wait, click, type, read texts, take screenshots, any other order of the dev entry (`Do`), restart, product commands (`Command`). The test's end closes the app and puts the data back. Build the journeys with `go test -c` and run the binary itself, one test at a time.
+
+## Journeys that write
+
+`appdriver` drives a launched app's window and passes its first-run legal gate; `vaultscreen` adds the steps of a vault app. A journey that writes first makes a `disposable` folder and calls `disposable.Prove`, which runs the tester engine's `doctor` and refuses every answer but the tester identity with a data root inside that folder; `owner.TesterBinary` refuses the installed app. `synthetic` makes the logins it imports and `canary` searches the window and the files for the secrets it typed. A launched app, a written secrets file and the clipboard are each cleaned up in a `defer`, because `t.FailNow` and a panic leave a function without returning.
