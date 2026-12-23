@@ -9,8 +9,8 @@ use crate::api::{
     RunBudgetLedger, RunSubagentBudget,
 };
 use crate::daemon_state::{
-    default_subagent_worktree, shared_workspace_note, subagent_result_trailer,
-    SUBAGENT_RESULT_TRAILER,
+    default_subagent_worktree, shared_with_a_later_child, shared_workspace_note,
+    subagent_result_trailer, SUBAGENT_RESULT_TRAILER,
 };
 
 struct Layout {
@@ -80,6 +80,9 @@ fn git(dir: &Path, args: &[&str]) {
             "user.email=test@example.invalid",
         ])
         .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
         .env("GIT_CONFIG_GLOBAL", nothing)
         .env("GIT_CONFIG_SYSTEM", nothing)
         .output()
@@ -221,4 +224,35 @@ async fn two_children_at_once_share_the_workspace_and_their_results_say_why() {
         }
     }
     assert_eq!(layout.added(), Vec::<String>::new());
+}
+
+/// The first child starts alone and the second joins while it runs: both are told.
+#[tokio::test]
+async fn a_child_that_started_alone_is_told_when_another_joined_it() {
+    let layout = Layout::new();
+    for workspace in [&layout.sub, &layout.linked] {
+        let mut ledger = RunBudgetLedger::new(RunSubagentBudget {
+            concurrent_max: 2,
+            cumulative_max: 2,
+        });
+        assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+        let then = ledger.cumulative_used();
+        let first = default_subagent_worktree(text(workspace), ledger.concurrent_in_flight());
+        assert!(matches!(first.await, Ok(None)));
+        assert_eq!(
+            shared_with_a_later_child(text(workspace), then, then).await,
+            None
+        );
+
+        assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+        let second = default_subagent_worktree(text(workspace), ledger.concurrent_in_flight());
+        let reason = second.await.unwrap_err();
+        let told = shared_with_a_later_child(text(workspace), then, ledger.cumulative_used());
+        assert_eq!(told.await, Some(reason));
+    }
+    // At the repository root the later child gets a worktree of its own.
+    assert_eq!(
+        shared_with_a_later_child(text(&layout.root), 1, 2).await,
+        None
+    );
 }

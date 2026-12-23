@@ -1619,6 +1619,9 @@ impl DaemonState {
             // child's work and is reported in the result trailer.
             let mut options = options;
             let mut shared_because = None;
+            // Set for a child that works in the parent's workspace and started alone: how many
+            // children the parent had started by then.
+            let mut alone_since = None;
             if options.worktree.is_none()
                 && subagent_may_write(
                     &role,
@@ -1629,12 +1632,18 @@ impl DaemonState {
                         .and_then(|resolved| resolved.pack.toolset.first().cloned()),
                 )
             {
-                let in_flight = match parent_session.as_ref() {
-                    Some(parent) => parent.run_budget.lock().await.concurrent_in_flight(),
-                    None => 0,
+                let (in_flight, started) = match parent_session.as_ref() {
+                    Some(parent) => {
+                        let ledger = parent.run_budget.lock().await;
+                        (ledger.concurrent_in_flight(), ledger.cumulative_used())
+                    }
+                    None => (0, 0),
                 };
                 match default_subagent_worktree(&parent_workspace, in_flight).await {
-                    Ok(worktree) => options.worktree = worktree,
+                    Ok(worktree) => {
+                        alone_since = worktree.is_none().then_some(started);
+                        options.worktree = worktree;
+                    }
                     Err(reason) => {
                         tracing::info!(%reason, "sub-agent shares its parent's workspace");
                         shared_because = Some(reason);
@@ -2256,6 +2265,10 @@ impl DaemonState {
                     }
                 },
             };
+            if let (Some(then), Some(parent)) = (alone_since, parent_session.as_ref()) {
+                let now = parent.run_budget.lock().await.cumulative_used();
+                shared_because = shared_with_a_later_child(&parent_workspace, then, now).await;
+            }
             let result_trailer = subagent_result_trailer(serde_json::json!({
                 "status": outcome_label,
                 "outcomeDetail": outcome_detail,
@@ -2992,6 +3005,19 @@ pub(crate) async fn default_subagent_worktree(
         path: None,
         cleanup: false,
     }))
+}
+
+/// Why a child that started alone in the parent's workspace shared it all the same: the parent
+/// started more children while it ran (`then` and `now` count them), and they get no worktree here.
+pub(crate) async fn shared_with_a_later_child(
+    parent_workspace: &str,
+    then: u32,
+    now: u32,
+) -> Option<String> {
+    if now <= then {
+        return None;
+    }
+    default_subagent_worktree(parent_workspace, 2).await.err()
 }
 
 /// True when `workspace` is a git checkout whose HEAD names a commit, so a worktree can be cut
