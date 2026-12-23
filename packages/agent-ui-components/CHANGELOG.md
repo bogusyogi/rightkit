@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- `BotsPane`, `BrowserPane` and `TemplatePicker` use their shared hooks; `useBlindCompare` now lives in `@rightkit/agent-ui-workbench` and is re-exported here.
 - The skills panels and diagnostics readiness take their derivations from `@rightkit/agent-ui-settings`.
 
 - New entry point `hooks/useSkillsRuntime`. It also returns `runSelectedSkillProposalBenchmark`, which has the engine run the proposal benchmark.

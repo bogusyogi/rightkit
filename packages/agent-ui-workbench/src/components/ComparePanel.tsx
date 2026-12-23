@@ -2,9 +2,9 @@
 // blind (identities hidden), then reveal the winner. The pick is logged to the
 // audit trail as model-selection evidence.
 
-import { useState } from "react";
 import type { DaemonConfig, ModelCatalogEntry } from "@rightkit/agent-ui-core/lib/types";
-import { type BlindEntry, type JudgeResult, judgeCompare, runCompare } from "@rightkit/agent-ui-core/lib/daemon";
+import { judgeCompare, runCompare } from "@rightkit/agent-ui-core/lib/daemon";
+import { useBlindCompare } from "./useBlindCompare.js";
 
 export default function ComparePanel({
   config,
@@ -13,56 +13,29 @@ export default function ComparePanel({
   config: DaemonConfig | null;
   models: ModelCatalogEntry[];
 }) {
-  const [prompt, setPrompt] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
-  const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<{ id: string; entries: BlindEntry[] } | null>(null);
-  const [reveal, setReveal] = useState<JudgeResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [picking, setPicking] = useState<string | null>(null);
-
-  const enabledModels = models.filter((m) => m.enabled);
-
-  const modelForLabel = (label: string) =>
-    reveal?.mapping.find((m) => m.label === label)?.model ?? null;
-
-  function toggle(id: string) {
-    setSelected((s) => (s.includes(id) ? s.filter((m) => m !== id) : [...s, id]));
-  }
-
-  async function run() {
-    if (!config || !prompt.trim() || selected.length < 2) return;
-    setRunning(true);
-    setError(null);
-    setResult(null);
-    setReveal(null);
-    try {
-      const r = await runCompare(config, prompt.trim(), selected);
-      setResult({ id: r.id, entries: r.entries });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "compare failed");
-    } finally {
-      setRunning(false);
-    }
-  }
-
-  async function pick(label: string) {
-    if (!config || !result || picking) return;
-    setPicking(label);
-    setError(null);
-    try {
-      setReveal(await judgeCompare(config, result.id, label));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "judge failed");
-    } finally {
-      setPicking(null);
-    }
-  }
-
-  const slug = (id: string) => {
-    const m = models.find((x) => x.id === id);
-    return m?.displayName || m?.modelSlug || id;
-  };
+  const {
+    prompt,
+    setPrompt,
+    selected,
+    toggle,
+    running,
+    result,
+    reveal,
+    error,
+    picking,
+    enabledModels,
+    modelForLabel,
+    run,
+    pick,
+    slug,
+  } = useBlindCompare({
+    config,
+    models,
+    runCompare,
+    judgeCompare,
+    runFailedMessage: "compare failed",
+    judgeFailedMessage: "judge failed",
+  });
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">

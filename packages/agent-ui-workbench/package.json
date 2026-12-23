@@ -15,6 +15,10 @@
       "types": "./dist/components/RuntimePane.d.ts",
       "import": "./dist/components/RuntimePane.js"
     },
+    "./components/useBlindCompare": {
+      "types": "./dist/components/useBlindCompare.d.ts",
+      "import": "./dist/components/useBlindCompare.js"
+    },
     "./components/VirtualizedCodeBlock": {
       "types": "./dist/components/VirtualizedCodeBlock.d.ts",
       "import": "./dist/components/VirtualizedCodeBlock.js"
