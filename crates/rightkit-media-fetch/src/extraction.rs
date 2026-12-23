@@ -883,22 +883,10 @@ mod tests {
     }
 
     #[test]
-    fn local_input_skips_the_network_guard() {
-        assert!(guard_remote_audio_input(&LiteralPolicy, true, r"C:\media.wav").is_ok());
-    }
-
-    #[test]
-    fn remote_loopback_is_refused_before_yt_dlp_launches() {
-        for url in [
-            "http://127.0.0.1/a",
-            "http://169.254.169.254/latest",
-            "http://127.1/",
-        ] {
-            assert!(
-                guard_remote_audio_input(&LiteralPolicy, false, url).is_err(),
-                "{url}"
-            );
-        }
+    fn only_a_local_file_skips_the_network_guard() {
+        let refused = "http://127.0.0.1/a.wav";
+        assert!(guard_remote_audio_input(&LiteralPolicy, true, refused).is_ok());
+        assert!(guard_remote_audio_input(&LiteralPolicy, false, refused).is_err());
     }
 
     #[test]

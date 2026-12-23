@@ -448,8 +448,13 @@ mod tests {
     #[test]
     fn a_link_from_a_document_that_is_not_open_grants_nothing() {
         let site = site();
-        assert!(site.open(None, Some(&site.sibling), &site.entry).is_err());
-        assert!(!site.is_granted(&site.sibling));
+        let target = site.root.join("other.html");
+        std::fs::write(&target, "x").unwrap();
+        let target = target.to_string_lossy().into_owned();
+        assert!(site.open(None, Some(&site.sibling), &target).is_err());
+        assert!(!site.is_granted(&target));
+        // The same link works from the page that is open.
+        assert!(site.open(None, Some(&site.entry), &target).is_ok());
     }
 
     #[test]

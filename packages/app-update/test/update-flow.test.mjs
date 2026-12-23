@@ -107,7 +107,7 @@ test("a licence refusal at check time shows the licence state, not a failure", a
   assert.equal(state, "license-required");
 });
 
-test("a licence refusal on download keeps the handle and shows the licence state", async () => {
+test("a licence refusal on download shows the licence state", async () => {
   const { flow } = harness({
     rightkit_update_check: checkAvailable(),
     rightkit_update_download: { handleId: "h1", state: "refused", reason: "expired", message: "expired" },

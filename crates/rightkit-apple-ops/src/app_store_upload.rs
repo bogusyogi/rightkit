@@ -709,9 +709,28 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn dry_run_effects_do_not_upload() {
-        assert_eq!(effect_classification(false)["publish"], false);
+    /// Without `execute: true` nothing is sent: the answer only names the requests it would make.
+    #[tokio::test]
+    async fn an_upload_without_execute_is_a_dry_run() {
+        let artifact =
+            std::env::temp_dir().join(format!("rightkit-dry-run-{}.ipa", std::process::id()));
+        std::fs::write(&artifact, b"ipa").unwrap();
+        let mut arguments = json!({
+            "artifact": artifact.to_str().unwrap(),
+            "appId": "1",
+            "version": "1.0",
+            "buildNumber": "7",
+        });
+        for execute in [None, Some(json!(false)), Some(json!("true"))] {
+            if let Some(value) = execute {
+                arguments["execute"] = value;
+            }
+            let answer = invoke(&arguments).await.unwrap();
+            assert_eq!(answer["dryRun"], true);
+            assert_eq!(answer["effects"]["classifications"], json!([]));
+            assert_eq!(answer["effects"]["executeExplicit"], false);
+        }
+        std::fs::remove_file(&artifact).unwrap();
         assert!(parse_operations(Some(&json!([]))).is_err());
     }
 

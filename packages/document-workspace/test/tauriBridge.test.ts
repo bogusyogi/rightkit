@@ -10,6 +10,7 @@ const core = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => core);
 
 import { readDocument, writeDocument } from "@rightkit/document-core/state/tauriBridge";
+import { commitPdfSave } from "../src/documents/pdf/pdfBridge.js";
 
 describe("readDocument binary stream URLs", () => {
   beforeEach(() => {
@@ -62,5 +63,18 @@ describe("writeDocument source identity", () => {
       encoding: "UTF-8",
       expectedSourceSha256: "before",
     });
+  });
+});
+
+describe("commitPdfSave", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+  });
+
+  it("propagates a WriteConflict rejection (expired/replayed/mismatched token) unmodified", async () => {
+    const conflict = { code: "write_conflict", message: "target changed before save" };
+    core.invoke.mockRejectedValueOnce(conflict);
+    await expect(commitPdfSave("stale-token")).rejects.toEqual(conflict);
   });
 });

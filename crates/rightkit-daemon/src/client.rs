@@ -1207,7 +1207,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_explicit_suite_is_used_as_is_unless_it_came_from_the_environment_and_the_switch_is_on() {
+    fn an_explicit_suite_is_used_as_is() {
         let dir = tempfile::tempdir().unwrap();
         let explicit = Suite::at(dir.path()).unwrap();
         for ignore in [false, true] {

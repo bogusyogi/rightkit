@@ -23,8 +23,10 @@ describe("findLiteralMatches offsets", () => {
     expect(findLiteralMatches(text, "cat", { wholeWord: true })).toEqual([{ start: 4, end: 7 }]);
   });
 
-  it("matches a dotted capital I only as a whole character when asked for it", () => {
+  it("matches a dotted capital I as one character", () => {
     expect(findLiteralMatches("\u0130", "\u0130")).toEqual([{ start: 0, end: 1 }]);
+    // A plain `i` finds it too, as in other apps.
+    expect(findLiteralMatches("\u0130", "i")).toEqual([{ start: 0, end: 1 }]);
   });
 
   it("folds Greek capital sigma and final sigma together", () => {
