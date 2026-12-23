@@ -2,6 +2,7 @@
 
 ## 0.4.12 (unpublished)
 
+- `createNativeAutoUpdateClient` takes `canInstall`, `shouldAutoInstall` and `deferReason`, as `createAutoUpdateClient` does, so an app whose updates install by themselves can move to the native host and keep that setting. Without them nothing changes. Additive.
 - `busyWhenStateIn`, `desktopUpdatePlatform` and `updateSessionLog`. Moved from a host app; additive.
 - `updateStatusText`: one line for an update status, with every word from the app. Additive.
 - `createNativeUpdateCheck`: the host `check` over an update check and install that run natively. Moved from a host app; additive.

@@ -276,6 +276,12 @@ export interface NativeAutoUpdateOptions {
    * calls `onError`. Default false: the failure becomes an `error` status.
    */
   keepReadyOnRelaunchFailure?: boolean;
+  /** False defers an install before anything is downloaded; the update stays available. Default: always. */
+  canInstall?: () => Promise<boolean> | boolean;
+  /** Asked after a check found an eligible update: true installs it at once. Default: never. */
+  shouldAutoInstall?: () => Promise<boolean> | boolean;
+  /** The `reason` of a status deferred by `canInstall`. Default `host_not_idle`. */
+  deferReason?: () => string;
   /** Receives every status, including `downloading` progress, as `createAutoUpdateClient` does. */
   onStatus?: (status: AutoUpdateStatus) => void;
   onError?: (error: unknown) => void;
@@ -289,7 +295,8 @@ export interface NativeAutoUpdateOptions {
 /**
  * An `AutoUpdateClient` over the native update host. The native side owns the check, the verified download, the
  * swap and the generation fence; this maps its views onto the shared status vocabulary, so `deriveUpdateOverlay`
- * and `createUpdateConsentRunner` run unchanged. Auto-install policy stays native, so `checkOnce` never installs.
+ * and `createUpdateConsentRunner` run unchanged. `checkOnce` installs only when `shouldAutoInstall` says so, so the
+ * hooks of `createUpdateSession` work here as they do in `createAutoUpdateClient`.
  */
 export function createNativeAutoUpdateClient(native: NativeUpdateClient, options: NativeAutoUpdateOptions = {}): AutoUpdateClient {
   let generation = 0;
@@ -376,7 +383,10 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
       }
       if (view.handleId === undefined) throw new Error('native update check names no handle');
       current = { handleId: view.handleId, version, tier, generation: checkGeneration, prepared: false };
-      return emit({ kind: 'available', version, tier, eligible: true });
+      const available = emit({ kind: 'available', version, tier, eligible: true });
+      const autoInstall = (await options.shouldAutoInstall?.()) ?? false;
+      if (generation !== checkGeneration) return { kind: 'idle' };
+      return autoInstall ? await installAvailable() : available;
     } catch (error) {
       if (generation !== checkGeneration) return { kind: 'idle' };
       current = null;
@@ -476,6 +486,13 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
 
   async function installAvailable(): Promise<AutoUpdateStatus> {
     if (installed) return restart(installed);
+    const pending = current;
+    if (pending && !((await options.canInstall?.()) ?? true)) {
+      if (generation !== pending.generation) return { kind: 'idle' };
+      return emit({
+        kind: 'deferred', version: pending.version, tier: pending.tier, reason: options.deferReason?.() ?? 'host_not_idle',
+      });
+    }
     const prepared = await prepare();
     // The host may have told only now that another window installed the update.
     if (!prepared.ok) return installed ? restart(installed) : prepared.status;
