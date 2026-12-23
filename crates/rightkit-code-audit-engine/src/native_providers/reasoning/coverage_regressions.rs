@@ -1966,7 +1966,7 @@ fn candidate_partition_fixture() -> (
         .unwrap()
         .freeze(Some(b"candidate-partition-regression-key"))
         .unwrap();
-    let candidates = (0..1320)
+    let candidates = (0..1320usize)
         .map(|index| {
             let mapping = json!({"originalAdapter":"mixed-data-scanner","domain":"data",
             "rawEvidence":{"message":"full original evidence ".repeat(45),"ordinal":index}});
