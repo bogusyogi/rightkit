@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.7.15
+- Windows `desktop::windows::read_clipboard_text` no longer reads past the clipboard allocation when another app's text has no terminating NUL. Not compiled.
+- `offscreen::end_active` off the main thread keeps the session, so it can still be ended and the window restored. Not compiled.
+- macOS `offscreen::active_report` returns `None` off the main thread instead of messaging the window. Not compiled.
+- macOS `background` releases the Accessibility references leaked by `ax_find` and `ax_make_key`. Not compiled.
+- macOS `desktop` and `background`: an Accessibility value that is not an array is no longer read as one (`AXChildren` in the focus harvest and focus context, `AXWindows` in `background`). Not compiled.
+- Windows `input_watch`: a hook thread that does not report within two seconds is no longer joined, which could block for good. It keeps the one-hook permit until it ends, so a second watch cannot start beside it. A stop message that is not accepted no longer leads to a join that could block; the thread keeps the permit. The thread creates its message queue before it reports. Not compiled.
 - Security: a launch spec that is a network or device path (two leading slashes in any mix) is refused from its text, before the disk is asked. On Windows `is_file()` contacted that server before the allowlist, and the allowlist compares only the file name.
 
 - Compatible number kept on purpose: the trait `Platform` gains the required method `activate_window`. Only this crate implements the trait.
