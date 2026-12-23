@@ -2736,10 +2736,15 @@ mod suite_tests {
         let (host, seen) = host(UpdatePolicy::right_suite("viewright").unwrap());
         let view = host.release_status().unwrap();
         assert_eq!(view.patch_version.as_deref(), Some("1.0.0"));
-        assert_eq!(
-            seen.lock().unwrap().as_slice(),
-            ["https://api.orthiclabs.com/v1/apps/viewright/releases/status.json"]
-        );
+        // Without the platform the endpoint answers the latest release of any platform (#1069).
+        let asked = if cfg!(windows) {
+            "https://api.orthiclabs.com/v1/apps/viewright/releases/status.json?platform=windows"
+        } else if cfg!(target_os = "macos") {
+            "https://api.orthiclabs.com/v1/apps/viewright/releases/status.json?platform=darwin"
+        } else {
+            "https://api.orthiclabs.com/v1/apps/viewright/releases/status.json?platform=linux"
+        };
+        assert_eq!(seen.lock().unwrap().as_slice(), [asked]);
         // The answer is closed: exactly the fields `isReleaseStatus` accepts.
         assert_eq!(
             serde_json::to_value(&view).unwrap(),

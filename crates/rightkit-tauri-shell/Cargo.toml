@@ -171,6 +171,13 @@ harness = false
 name = "close_approval"
 harness = false
 
+# The child process of the engine tests in src/engine.rs. A test target, so that `--tests` builds it; run by itself it
+# greets, reads an empty input and ends.
+[[test]]
+name = "shell_engine_fixture"
+path = "tests/support/shell_engine_fixture.rs"
+harness = false
+
 [[test]]
 name = "update_busy"
 required-features = ["update"]
