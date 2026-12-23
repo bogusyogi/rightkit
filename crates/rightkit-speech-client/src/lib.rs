@@ -13,6 +13,7 @@
 
 mod capture;
 mod cues;
+mod host;
 mod preflight;
 mod protocol;
 mod route;
@@ -24,6 +25,7 @@ pub use capture::{
     ReleaseOutcome, CAPTURE_HEARTBEAT_MS, CAPTURE_LEASE_MS, CAPTURE_RESERVATION_MS,
 };
 pub use cues::{parse_srt_cues, Cue};
+pub use host::{answers_handshake, ensure_host, HostLaunch, Stance};
 pub use preflight::preflight_file;
 pub use route::{transcribe_via_running_host, LocalReason, RouteOutcome, ServiceRoute};
 pub use stage::{StageInput, DEFAULT_STAGE_LIMIT_BYTES};

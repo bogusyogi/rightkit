@@ -28,6 +28,7 @@ pub mod policy;
 mod query;
 mod store;
 mod walk;
+pub mod watchdog;
 
 pub use config::*;
 pub use error::{Error, Result};
