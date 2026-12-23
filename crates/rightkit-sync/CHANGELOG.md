@@ -12,6 +12,7 @@
 ## 0.4.6
 
 - New feature and module `history-recovery` (moved from HeardRight, heardright#349): `HistoryRecovery` joins the recovery ledger to rightkit-db's encrypted lifecycle. The app gives its marker file, its clock and, when it syncs, its consent. Additive.
+- `history-recovery` does not choose a SQLCipher provider: the host enables `sqlcipher-libtomcrypt` or `sqlcipher-system` on its own `rightkit-db`, and without one the build is refused.
 
 ## 0.4.5
 
