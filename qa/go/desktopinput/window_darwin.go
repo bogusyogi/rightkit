@@ -32,7 +32,10 @@ func selector(name string) uintptr {
 	return s
 }
 
-// send is objc_msgSend with integer and object arguments.
+// send is objc_msgSend with integer and object arguments. A buffer whose address is an argument is
+// moved to the heap, so no stack growth on the way to the call can leave the address behind.
+//
+//go:uintptrescapes
 func send(receiver uintptr, name string, args ...uintptr) uintptr {
 	return call(addr_objc_msgSend, append([]uintptr{receiver, selector(name)}, args...)...)
 }

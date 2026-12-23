@@ -86,6 +86,18 @@ func TestFocusLossIsLatched(t *testing.T) {
 	}
 }
 
+func TestFitsDeadline(t *testing.T) {
+	now := time.Unix(1000, 0)
+	if err := fits(2*time.Second, now, now.Add(4*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, left := range []time.Duration{2 * time.Second, -time.Second} {
+		if fits(2*time.Second, now, now.Add(left)) == nil {
+			t.Errorf("2s was accepted with %s left", left)
+		}
+	}
+}
+
 func TestWatchFocusCancelsWithTheCause(t *testing.T) {
 	readings := 0
 	ctx, cancel := watchFocus(context.Background(), time.Millisecond, func() bool {

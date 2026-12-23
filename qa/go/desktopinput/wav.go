@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// playTail is the time a player may take beyond the sound's own length.
+const playTail = 300 * time.Millisecond
+
 // wavDuration reads how long the sound of a RIFF WAVE file of size bytes lasts.
 func wavDuration(r io.ReaderAt, size int64) (time.Duration, error) {
 	bad := func(why string) (time.Duration, error) { return 0, errors.New("not a playable WAV file: " + why) }
@@ -67,6 +70,14 @@ func PlayWAV(ctx context.Context, path string, level float64) error {
 	}
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
+	}
+	if err := fitsTestDeadline(length + playTail); err != nil {
+		return fmt.Errorf("nothing was played: %w", err)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := fits(length+playTail, time.Now(), deadline); err != nil {
+			return fmt.Errorf("nothing was played: %w", err)
+		}
 	}
 	return playSpeakers(ctx, path, float32(level), length)
 }

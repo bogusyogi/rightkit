@@ -9,8 +9,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -26,6 +28,10 @@ const (
 type request struct {
 	Op    string `json:"op,omitempty"`
 	Title string `json:"title,omitempty"`
+	// Keeper asks for a process without a window.
+	Keeper bool `json:"keeper,omitempty"`
+	// Keys are the keys the parent holds down, for op "keys".
+	Keys []Key `json:"keys,omitempty"`
 }
 
 // response is one line to the parent.
@@ -45,11 +51,36 @@ func Main() {
 	if os.Getenv(targetEnv) == "" {
 		return
 	}
+	// An interrupt aimed at the parent must not end this process before it has released the keys.
+	signal.Notify(make(chan os.Signal, 1), os.Interrupt, syscall.SIGTERM)
+	shieldTarget()
 	if err := serveTarget(os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "paste target:", err)
 		os.Exit(1)
 	}
 	os.Exit(0)
+}
+
+// keysHeld is what the parent holds down, as this process was last told.
+var keysHeld struct {
+	sync.Mutex
+	keys []Key
+}
+
+// exitTarget releases the keys a dead parent left down, then ends the process.
+func exitTarget(code int) {
+	keysHeld.Lock()
+	if len(keysHeld.keys) > 0 {
+		_, release, err := keyEvents(keysHeld.keys)
+		if err == nil {
+			err = release()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "paste target: release the keys:", err)
+			code = 1
+		}
+	}
+	os.Exit(code)
 }
 
 // serveTarget runs on the main goroutine. The process ends as soon as the parent's pipe closes.
@@ -62,23 +93,43 @@ func serveTarget(in io.Reader, out io.Writer) error {
 	if err := json.Unmarshal(lines.Bytes(), &first); err != nil {
 		return err
 	}
-	requests := make(chan request)
-	go func() {
+	var writing sync.Mutex
+	encoder := json.NewEncoder(out)
+	reply := func(answer response) {
+		writing.Lock()
+		err := encoder.Encode(answer)
+		writing.Unlock()
+		if err != nil {
+			exitTarget(1)
+		}
+	}
+	requests := make(chan request, 8)
+	read := func() {
 		for lines.Scan() {
 			var next request
 			if json.Unmarshal(lines.Bytes(), &next) != nil {
 				break
 			}
+			if next.Op == "keys" {
+				keysHeld.Lock()
+				keysHeld.keys = next.Keys
+				keysHeld.Unlock()
+				reply(response{})
+				continue
+			}
 			requests <- next
 		}
-		os.Exit(0)
-	}()
-	encoder := json.NewEncoder(out)
-	return runPasteWindow(first.Title, requests, func(answer response) {
-		if encoder.Encode(answer) != nil {
-			os.Exit(1)
-		}
-	})
+		exitTarget(0)
+	}
+	if first.Keeper {
+		read()
+	}
+	go read()
+	if err := runPasteWindow(first.Title, requests, reply); err != nil {
+		fmt.Fprintln(os.Stderr, "paste target:", err)
+	}
+	exitTarget(1)
+	return nil
 }
 
 // PasteTargetOptions names the window. Dir is the working directory of its process; Label names the
@@ -110,6 +161,34 @@ func OpenPasteTarget(ctx context.Context, o PasteTargetOptions) (*PasteTarget, e
 	if err := targetSupported(); err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, openTimeout)
+	defer cancel()
+	p, err := startTarget(o.Dir, o.Label)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.open(ctx, o.Title); err != nil {
+		return nil, errors.Join(fmt.Errorf("desktopinput: paste target %q: %w", o.Label, err), p.Close())
+	}
+	return p, nil
+}
+
+// startKeeper starts a target process without a window, which only releases keys.
+func startKeeper() (*PasteTarget, error) {
+	if err := targetSupported(); err != nil {
+		return nil, err
+	}
+	p, err := startTarget("", "key keeper")
+	if err != nil {
+		return nil, err
+	}
+	if err := json.NewEncoder(p.stdin).Encode(request{Keeper: true}); err != nil {
+		return nil, errors.Join(err, p.Close())
+	}
+	return p, nil
+}
+
+func startTarget(dir, label string) (*PasteTarget, error) {
 	if !mainCalled {
 		return nil, errors.New("desktopinput: TestMain must call desktopinput.Main() first")
 	}
@@ -117,13 +196,12 @@ func OpenPasteTarget(ctx context.Context, o PasteTargetOptions) (*PasteTarget, e
 	if err != nil {
 		return nil, fmt.Errorf("desktopinput: own executable: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, openTimeout)
-	defer cancel()
 
 	cmd := exec.Command(executable)
 	cmd.Env = append(os.Environ(), targetEnv+"=1")
-	cmd.Dir = o.Dir
+	cmd.Dir = dir
 	cmd.Stderr = os.Stderr
+	detach(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -133,13 +211,10 @@ func OpenPasteTarget(ctx context.Context, o PasteTargetOptions) (*PasteTarget, e
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("desktopinput: start the paste target %q: %w", o.Label, err)
+		return nil, fmt.Errorf("desktopinput: start the paste target %q: %w", label, err)
 	}
-	p := &PasteTarget{label: o.Label, cmd: cmd, stdin: stdin, answers: make(chan response, 1), done: make(chan struct{})}
+	p := &PasteTarget{label: label, cmd: cmd, stdin: stdin, answers: make(chan response, 1), done: make(chan struct{})}
 	go p.read(stdout)
-	if err := p.open(ctx, o.Title); err != nil {
-		return nil, errors.Join(fmt.Errorf("desktopinput: paste target %q: %w", o.Label, err), p.Close())
-	}
 	return p, nil
 }
 
@@ -191,7 +266,7 @@ func (p *PasteTarget) open(ctx context.Context, title string) error {
 
 // ask sends one request and takes its answer. A missing answer breaks the target for good, so a late
 // line is never taken for the answer to the next request.
-func (p *PasteTarget) ask(op string) (response, error) {
+func (p *PasteTarget) ask(op string, keys ...Key) (response, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.broken != nil {
@@ -201,7 +276,7 @@ func (p *PasteTarget) ask(op string) (response, error) {
 		p.broken = fmt.Errorf("desktopinput: paste target %q: %s", p.label, why)
 		return response{}, p.broken
 	}
-	if err := json.NewEncoder(p.stdin).Encode(request{Op: op}); err != nil {
+	if err := json.NewEncoder(p.stdin).Encode(request{Op: op, Keys: keys}); err != nil {
 		return fail("its pipe is closed")
 	}
 	select {
@@ -216,6 +291,12 @@ func (p *PasteTarget) ask(op string) (response, error) {
 	case <-time.After(answerTimeout):
 		return fail("no answer in " + answerTimeout.String())
 	}
+}
+
+// tellKeys names the keys that are down (none: released) to the process that outlives this one.
+func (p *PasteTarget) tellKeys(keys []Key) error {
+	_, err := p.ask("keys", keys...)
+	return err
 }
 
 // Text is what the text box holds, with \n line ends.

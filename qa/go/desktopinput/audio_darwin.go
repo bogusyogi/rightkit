@@ -103,7 +103,7 @@ func loudSpeakers(level float32) (restore func() error, err error) {
 }
 
 func playSpeakers(ctx context.Context, path string, level float32, length time.Duration) (err error) {
-	restore, err := loudSpeakers(level)
+	restore, err := undoable(func() (func() error, error) { return loudSpeakers(level) })
 	if err != nil {
 		return err
 	}

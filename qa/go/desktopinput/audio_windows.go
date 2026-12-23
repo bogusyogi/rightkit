@@ -38,10 +38,11 @@ const (
 	volumeSetMute      = 14
 	volumeGetMute      = 15
 	classContextAll    = 23
-	soundAsync         = 0x0001
+	soundSync          = 0x0000
 	soundNoDefault     = 0x0002
 	soundFile          = 0x00020000
-	playTail           = 300 * time.Millisecond
+	playOverrun        = 10 * time.Second
+	playEarly          = 500 * time.Millisecond
 	multithreadedModel = 0
 )
 
@@ -125,10 +126,14 @@ func playSpeakers(ctx context.Context, path string, level float32, length time.D
 	if err := hresult("read the speaker mute", result); err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, setVolume(volume, previous), setMute(volume, muted)) }()
-	if err := errors.Join(setVolume(volume, level), setMute(volume, 0)); err != nil {
+	restore, err := undoable(func() (func() error, error) {
+		back := func() error { return errors.Join(setVolume(volume, previous), setMute(volume, muted)) }
+		return back, errors.Join(setVolume(volume, level), setMute(volume, 0))
+	})
+	if err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, restore()) }()
 	set, err := volumeLevel(volume)
 	if err != nil {
 		return err
@@ -137,14 +142,39 @@ func playSpeakers(ctx context.Context, path string, level float32, length time.D
 		return fmt.Errorf("desktopinput: the speakers are at %.2f after asking for %.2f", set, level)
 	}
 
-	if ok, _, callErr := procPlaySoundW.Call(uintptr(unsafe.Pointer(name)), 0, soundFile|soundAsync|soundNoDefault); ok == 0 {
-		return fmt.Errorf("desktopinput: play %s: %v", path, callErr)
+	// The player is synchronous, so its result says whether the sound played; it has its own thread.
+	played := make(chan error, 1)
+	started := time.Now()
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		ok, _, callErr := procPlaySoundW.Call(uintptr(unsafe.Pointer(name)), 0, soundFile|soundSync|soundNoDefault)
+		if ok == 0 {
+			played <- fmt.Errorf("desktopinput: %s did not play: %v", path, callErr)
+			return
+		}
+		played <- nil
+	}()
+	// Muting silences at once, whether or not the player obeys the stop.
+	stop := func(cause error) error {
+		muteErr := setMute(volume, 1)
+		go procPlaySoundW.Call(0, 0, 0)
+		select {
+		case <-played:
+			return errors.Join(cause, muteErr)
+		case <-time.After(length + playOverrun):
+			return errors.Join(cause, muteErr, errors.New("desktopinput: the player did not stop"))
+		}
 	}
-	defer procPlaySoundW.Call(0, 0, 0)
 	select {
+	case err := <-played:
+		if took := time.Since(started); err == nil && took < length-playEarly {
+			return fmt.Errorf("desktopinput: %s ended after %s of %s", path, took, length)
+		}
+		return err
 	case <-ctx.Done():
-		return context.Cause(ctx)
-	case <-time.After(length + playTail):
-		return nil
+		return stop(context.Cause(ctx))
+	case <-time.After(length + playOverrun):
+		return stop(fmt.Errorf("desktopinput: %s was still playing %s after its end", path, playOverrun))
 	}
 }

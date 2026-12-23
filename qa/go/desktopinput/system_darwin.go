@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -50,6 +52,12 @@ func tool(ctx context.Context, path string, args ...string) (string, error) {
 	}
 	return string(out), nil
 }
+
+// detach keeps a signal to the parent's process group from taking the target process with it.
+func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+
+// shieldTarget: a write to a dead parent's pipe must fail, not end the process before it released.
+func shieldTarget() { signal.Ignore(syscall.SIGPIPE) }
 
 var macKeys = map[Key]uint16{
 	KeyRightControl: 62, KeyLeftControl: 59, KeyShift: 56, KeyAlt: 58, KeyCommand: 55, KeyFn: 63,

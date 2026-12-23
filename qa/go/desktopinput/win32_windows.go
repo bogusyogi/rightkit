@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -74,6 +75,15 @@ var (
 	_ [40]byte = [unsafe.Sizeof(keyboardInput{})]byte{}
 	_ [40]byte = [unsafe.Sizeof(mouseInput{})]byte{}
 )
+
+// detach keeps a tree or console interrupt of the parent from taking the target process with it.
+func detach(cmd *exec.Cmd) {
+	const newProcessGroup, noConsoleWindow = 0x00000200, 0x08000000
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: newProcessGroup | noConsoleWindow}
+}
+
+// shieldTarget: a write to a closed pipe is an ordinary error here.
+func shieldTarget() {}
 
 func virtualKey(key Key) (vk uint16, flags uint32, err error) {
 	switch {

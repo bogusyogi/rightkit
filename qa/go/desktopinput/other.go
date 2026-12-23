@@ -4,6 +4,7 @@ package desktopinput
 
 import (
 	"context"
+	"os/exec"
 	"time"
 
 	"github.com/bogusyogi/rightkit/qa/go/desktopcapture"
@@ -19,6 +20,10 @@ func takeDesktop(context.Context) (*desktop, error) { return nil, errUnsupported
 func keyEvents([]Key) (func() error, func() error, error) { return nil, nil, errUnsupported }
 
 func targetSupported() error { return errUnsupported }
+
+func detach(*exec.Cmd) {}
+
+func shieldTarget() {}
 
 func runPasteWindow(string, <-chan request, func(response)) error { return errUnsupported }
 
