@@ -1,4 +1,4 @@
-// I1 — public surface for the authoritative review module.
+// Public surface for the authoritative review module.
 
 export { default as ReviewPane } from "./ReviewPane.js";
 export type { ReviewPaneProps } from "./ReviewPane.js";

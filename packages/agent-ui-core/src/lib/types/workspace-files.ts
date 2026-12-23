@@ -1,11 +1,11 @@
-// D1 — Live workspace files/artifacts type mirrors.
+// Live workspace files/artifacts type mirrors.
 //
 // These types mirror the OpenAPI shapes published by the standalone
 // `api_workspace` module on the daemon side. They live under
 // `lib/types/workspace-files.ts` so the protocol-mirror checker (`check:protocol-mirror`)
 // can validate that the frontend and backend agree without touching the
 // generated client (the generated client only knows about routes that have
-// been wired into the central OpenAPI document — Agent 4 owns that wiring).
+// been wired into the central OpenAPI document).
 
 export type WorkspaceEntryKind = "directory" | "file";
 

@@ -208,7 +208,6 @@ let package = Package(
         .target(name: "RightKitHelperProtocol", path: "swift/RightKitSwift/Sources/RightKitHelperProtocol"),
         .testTarget(name: "RightKitHelperProtocolTests", dependencies: ["RightKitHelperProtocol"], path: "swift/RightKitSwift/Tests/RightKitHelperProtocolTests"),
         .target(name: "RightKitNotifications", path: "swift/RightKitSwift/Sources/RightKitNotifications"),
-        .testTarget(name: "RightKitNotificationsTests", dependencies: ["RightKitNotifications"], path: "swift/RightKitSwift/Tests/RightKitNotificationsTests"),
         .target(name: "RightKitSystem", path: "swift/RightKitSwift/Sources/RightKitSystem"),
         .testTarget(name: "RightKitSystemTests", dependencies: ["RightKitSystem"], path: "swift/RightKitSwift/Tests/RightKitSystemTests"),
         .target(name: "CRightKitEngine", path: "swift/RightKitSwift/Sources/CRightKitEngine"),

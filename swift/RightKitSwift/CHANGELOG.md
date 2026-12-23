@@ -1,6 +1,15 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Moved from a host app (iOS), additive, written, not compiled: RightKitAgentClient `SessionPendingItem` and `SessionPendingDock` (the host passes the failure sentence).
+- Moved from a host app (iOS), additive, written, not compiled: RightKitAgentMobile `SkillCatalogEntry`, `LocalSkillCatalogSource`, `SkillsCatalogStore`, `SkillInstallSource`, `MemoryPanelStore` (the host passes its wording and storage folder) and `LocalAuditLogModel`.
+- Moved from a host app (iOS), additive, written, not compiled: RightKitGitHub `GitHubPullRequestDetailModel` and `GitHubCheckRun.verdict` (the host passes the token and result sentences).
+- Moved from a host app (iOS), additive, written, not compiled: RightKitUI `QRScannerView` (the host passes the queue label and background colour) and RightKitFS `EditorLink` (the host passes its URL scheme and workspaces).
+- Moved from a host app (iOS), additive, written, not compiled: RightKitAgentClient `SessionListModel` (the host passes its wording and widget snapshot store).
+- Moved from a host app (iOS), additive, written, not compiled: RightKitAgentMobile `MobileCapabilityClient` (the host passes its C functions and wording); RightKitAgentClient `TranscriptApprovalKind`, `TranscriptMessage` version stepping and `SessionViewModel.sendReportingFailure`.
+- Moved from a host app (iOS), additive, written, not compiled: RightKitAgentClient `OptimisticPinToggle`; RightKitAgentMobile `SessionTranscriptSnapshot` and `LocalPendingCard.headline`.
+- Moved from a host app (iOS), additive, written, not compiled: RightKitLLM `RoleModelRoutingStore.startingSelection` and RightKitLicense `LicenseClaims.expiryDate`.
+- Moved from a host app, additive, written, not compiled: RightKitPurchases gains `ObservableTieredProStore` (Observation form of `TieredProStoreController`) and `TieredProFullOfferRule`; the controller's legacy lifetime id and its access-hint and blocked-state parameters are optional, and it takes a `store`. Defaults keep earlier behaviour. `TieredProProductIDs.legacyLifetime` is now `String?`.
 - Moved from a host app (macOS), additive, written, not compiled: new target RightKitAIUsage (`ClaudeUsageResponse`, `ClaudeResetCredits`, `UsageResetCredits`, `ClaudeUsageText`, `ClaudeDesktopUsageCache` with a host zstd binding, `CodexUsagePayload`, `CodexAuthFile`). A Swift twin of `rightkit-ai-accounts`, so readings work with the engine off. Labels stay with the host.
 - Moved from a host app (macOS), additive, written, not compiled: new target RightKitClipboardStore (`ClipDisk`, `ClipSeal`, `ClipRetention`, the clipboard item and board types and their JSON form). The host supplies the magic bytes, Keychain service and account, log labels and default board colour; the stored format is unchanged.
 - Moved from a host app: RightKitLauncher `RightKitCurrencyRateStore` (rate fetch and JSON cache; the host passes the cache file, endpoints and recorder).

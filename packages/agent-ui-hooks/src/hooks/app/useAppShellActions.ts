@@ -11,6 +11,7 @@ import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/referenc
 import { permissionLabel } from "@rightkit/agent-ui-core/lib/utils";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 import type { ConfirmationRequest } from "@rightkit/agent-ui-core/hooks/useConfirmationDialog";
+import { hostAppSlug } from "../../appSlug.js";
 
 const ACCEPTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -78,7 +79,7 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
 
   function setWorkspace(path: string) {
     setWorkspaceRoot(path);
-    localStorage.setItem("coderight.workspace", path);
+    localStorage.setItem(`${hostAppSlug()}.workspace`, path);
   }
 
   async function switchBranch(branch: string) {

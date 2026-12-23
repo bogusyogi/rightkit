@@ -1,6 +1,6 @@
-// APP-SES-013 — the shared session status marker.
+// The shared session status marker.
 //
-// This is the Hermes Agent SessionStatusDot port. Sidebar, task switcher, and
+// Sidebar, task switcher, and
 // future pane tabs should render this one primitive so attention, background
 // work, and unread state cannot drift between surfaces.
 

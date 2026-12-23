@@ -7,7 +7,7 @@ import type {
 } from "@rightkit/agent-ui-core/lib/types";
 import type { PermissionRuleDraft, PersistentPermissionRuleDraft } from "../types.js";
 
-export interface PermissionsTabProps {
+export interface PermissionsTabBaseProps {
   selectedSession: SessionRow | null;
   permissionMode: PermissionMode;
   rules: PermissionRuleRow[];
@@ -35,5 +35,12 @@ export interface PermissionsTabProps {
   onJsonExport: () => void;
   onJsonImport: () => void;
   onRefresh: () => void;
+}
+
+export interface PermissionsTabProps extends PermissionsTabBaseProps {
   onCycleMode: () => void;
+}
+
+export interface PermissionsSelectTabProps extends PermissionsTabBaseProps {
+  onSelectMode: (mode: PermissionMode) => void;
 }

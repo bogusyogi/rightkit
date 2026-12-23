@@ -25,6 +25,12 @@ export function codexKey(name: string): string {
   return name.replace(/[^a-zA-Z0-9_-]/g, "-").replace(/-{2,}/g, "-").replace(/^-|-$/g, "");
 }
 
+/** The argument names exactly this package, optionally as `--flag=` value and with a version, tag or extra. */
+function namesPackage(arg: string, identifier: string): boolean {
+  const value = arg.replace(/^--?[\w-]+=/, "");
+  return value.startsWith(identifier) && /^($|@|==|>=|~=|:|\[)/.test(value.slice(identifier.length));
+}
+
 export function isInstalled(
   server: McpRegistryServer,
   installedServers: ConfiguredMcpServerProjection[],
@@ -36,6 +42,6 @@ export function isInstalled(
   }
   const identifier = server.packages[0]?.identifier;
   return identifier
-    ? rows.some((item) => item.args?.some((arg) => arg === identifier || arg.includes(identifier)))
+    ? rows.some((item) => item.args?.some((arg) => namesPackage(arg, identifier)))
     : false;
 }

@@ -95,7 +95,7 @@ export interface UseDesignMode {
 }
 
 /**
- * Owns the renderer half of Omnigent's design-mode lifecycle: one listener set
+ * Owns the renderer half of the design-mode lifecycle: one listener set
  * per conversation, enable/disable state, and result acknowledgements. The
  * hook does not send chat messages itself; the shell supplies onPromptSubmit
  * so the normal session message path remains authoritative.
@@ -261,7 +261,7 @@ function selectorFor(element: DesignModeElement): string {
   return `${sanitizeField(element.tag)}${sanitizeField(element.classes)}`;
 }
 
-/** Direct port of Omnigent's stable design-mode context block. */
+/** The design-mode context block appended to the prompt. */
 export function buildDesignModePrompt(element: DesignModeElement, prompt: string): string {
   const text = sanitizeField(element.text);
   const ariaLabel = sanitizeField(element.ariaLabel);

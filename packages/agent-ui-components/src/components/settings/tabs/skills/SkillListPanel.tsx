@@ -5,12 +5,12 @@ import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import type { SkillListPanelProps } from "./types.js";
 
-export function SkillListPanel({ skills, selectedSlug, onSelect }: SkillListPanelProps) {
+export function SkillListPanel({ skills, selectedSlug, onSelect, frameClassName = "flex flex-col border border-line rounded-xl overflow-hidden min-h-0", idleClassName = "bg-transparent text-text-2 hover:bg-panel hover:text-text" }: SkillListPanelProps & { frameClassName?: string; idleClassName?: string }) {
   const [query, setQuery] = useState("");
   const visibleSkills = useMemo(() => filterSkills(skills, query), [skills, query]);
 
   return (
-    <div className="flex flex-col border border-line rounded-xl overflow-hidden min-h-0">
+    <div className={frameClassName}>
       <label className="flex h-10 items-center gap-2 border-b border-line bg-panel px-3 text-text-3">
         <Icon name="search" size={13} />
         <input
@@ -25,6 +25,7 @@ export function SkillListPanel({ skills, selectedSlug, onSelect }: SkillListPane
         {visibleSkills.length > 0 ? (
           visibleSkills.map((skill) => (
             <SkillListRow
+              idleClassName={idleClassName}
               key={skill.slug}
               skill={skill}
               selected={selectedSlug === skill.slug}
@@ -45,10 +46,12 @@ function SkillListRow({
   skill,
   selected,
   onSelect,
+  idleClassName,
 }: {
   skill: SkillItem;
   selected: boolean;
   onSelect: (slug: string) => void;
+  idleClassName: string;
 }) {
   return (
     <button
@@ -56,7 +59,7 @@ function SkillListRow({
       className={`grid grid-cols-[minmax(0,1fr)_auto] gap-3 px-4 py-3 text-left border-0 cursor-pointer ${
         selected
           ? "bg-panel-2 text-text [box-shadow:inset_2px_0_0_var(--color-accent)]"
-          : "bg-transparent text-text-2 hover:bg-panel hover:text-text"
+          : idleClassName
       }`}
       onClick={() => onSelect(skill.slug)}
     >

@@ -1,9 +1,11 @@
+import type { QuestionAnswers } from "@rightkit/agent-ui-core/lib/questionAnswers";
 import type { RuntimeTab } from "../RuntimePane.js";
 import type { PendingApproval } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
 import type { ScheduleDraft, WebhookTriggerDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
 import type { QueuedMessage } from "@rightkit/agent-ui-hooks/hooks/useQueuedMessages";
 import type { DiffHunk, DiffHunkDecision } from "@rightkit/agent-ui-hooks/components/workbench/DiffView";
 import type {
+  ApprovalRememberScope,
   ArtifactRow,
   AuditLogView,
   AwaySummary,
@@ -60,7 +62,7 @@ import type {
 
 export type Pane = "session" | "tasks" | "runtime" | "terminal" | "memory";
 
-export interface WorkbenchContentProps {
+export interface WorkbenchContentProps<Tab extends RuntimeTab = RuntimeTab> {
   pane: Pane;
   selected: SessionRow | null;
   messages: TranscriptMessage[];
@@ -77,7 +79,7 @@ export interface WorkbenchContentProps {
   onConductorModelChange: (modelId: string) => void;
   pendingApproval: PendingApproval | null;
   pendingQuestion: { questionId: string; questions: UserQuestion[] } | null;
-  onAnswerQuestion: (answers: Record<string, string | string[]>) => void;
+  onAnswerQuestion: (answers: QuestionAnswers) => void;
   pendingPlan: { planId: string; plan: string } | null;
   onPlanDecision: (approved: boolean) => void;
   onStageHunk: (hunk: DiffHunk, decision: DiffHunkDecision) => Promise<void> | void;
@@ -176,12 +178,14 @@ export interface WorkbenchContentProps {
   recipeActionPending: string | null;
   recipeScheduleOpen: boolean;
   recipeScheduleDraft: RecipeScheduleDraft;
-  runtimeTab: RuntimeTab;
+  runtimeTab: Tab;
   config: DaemonConfig | null;
   compareModels: ModelCatalogEntry[];
   onApprove: () => void;
+  onApproveRemember: (scope: ApprovalRememberScope) => void;
   onDeny: () => void;
   onPrefillComposer: (text: string) => void;
+  onOpenRunDetails?: () => void;
   workspaceRoot: string;
   onOpenWorkspace: () => void;
   onSelectTerminalProcess: (id: string) => void;
@@ -201,7 +205,8 @@ export interface WorkbenchContentProps {
   onClearGoal: () => void;
   onEditMessage: (id: string) => void;
   canRollbackMessages: boolean;
-  onRuntimeTab: (tab: RuntimeTab) => void;
+  isWorking: boolean;
+  onRuntimeTab: (tab: Tab) => void;
   learningActionPending: string | null;
   onLearningDecision: (id: string, decision: "approve" | "reject") => void;
   harnessRadarPromotionPending: string | null;

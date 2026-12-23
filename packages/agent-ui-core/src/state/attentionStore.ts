@@ -1,10 +1,9 @@
-// D4 — Attention store: typed unread / working / needs-input / failed /
+// Attention store: typed unread / working / needs-input / failed /
 // complete / snoozed state, transcript density modes that preserve durable
 // history, project notification policy, quiet hours, and deep links.
 //
 // Reuses the existing /notifications surface for durable storage; adds typed
-// state + density + policy on top. Does NOT touch the removed QA bridge, the
-// generated client, or `AppBody`.
+// state + density + policy on top.
 
 import { create } from "zustand";
 

@@ -3,6 +3,8 @@
 ## 0.2.0 (unpublished)
 
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. The storage key and change event for shortcut overrides are neutral by default: a host that saved shortcuts before calls `configureShortcutOverrides` with its old names.
+- Fixed: the Apple sync switch, licence change callback, providers pane build and shortcut recorder element; install counts near a unit boundary; an MCP package no longer counts as installed because a longer package name contains it. The child provider policy component moved to `tabs/ChildProviderPolicyPanel`, apart from the `childProviderPolicy` rules.
+- Added: optional class name props (and `Offline`, `Card` slots) on the backend list, resource limits, network profiles, remote status, permission rule, installed plugin, training run list and skill meta components, with entry points for them. Defaults keep the present look.
 - Added: `hooks/useAppleSync.appleSyncFullyOn`.
 - New entry point `components/settings/tabs/remote/channelRules`, used by the package remote channels pane too.
 - New entry point `components/settings/marketplace/useMcpDiscover`; `skillInstall.skillRowState`; skill list, proposal, training total and draft review rules in `tabs/skills/skillViews`. Used by the package panes too.

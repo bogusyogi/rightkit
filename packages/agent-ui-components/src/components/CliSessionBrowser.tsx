@@ -50,7 +50,7 @@ export interface SyncResult {
 }
 
 /**
- * Renderer seam for the donor's `invoke` calls. The daemon remains the owner
+ * Renderer seam for the CLI-session calls. The daemon remains the owner
  * of discovery, import, and synchronization; this component only owns the
  * modal projection and the interaction state around those calls.
  */

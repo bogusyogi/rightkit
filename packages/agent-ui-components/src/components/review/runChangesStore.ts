@@ -1,4 +1,4 @@
-// I1 — Frontend state surface for the authoritative review module.
+// Frontend state surface for the authoritative review module.
 //
 // Owns the in-memory mirror of `RunChangeStore` for the current
 // session: the durable inventory, the captured classification counts,
@@ -8,8 +8,7 @@
 // the source of truth — this store only caches, never authors rows
 // independently.
 //
-// The integration lane wires this store into the `WorkbenchContent`
-// panes (I2). For now, callers subscribe via `useRunChangesState` and
+// Callers subscribe via `useRunChangesState` and
 // dispatch via the action creators below.
 import type {
   ChangeEntry,

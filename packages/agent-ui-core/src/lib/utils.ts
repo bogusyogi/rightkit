@@ -11,6 +11,11 @@ export function displayPath(path: string) {
   return /^[a-z]:/i.test(plain) || plain.startsWith("\\\\") ? plain.replaceAll("/", "\\") : plain;
 }
 
+/** Lowercases a Windows path (drive or UNC), whose case carries no meaning; others are kept as they are. */
+export function foldWindowsPathCase(path: string): string {
+  return /^(?:[a-z]:|[\\/]{2})/i.test(path) ? path.toLowerCase() : path;
+}
+
 export function workspaceMenuLabel(path: string) {
   const parts = path.split(/[\\/]/).filter(Boolean);
   const name = parts.at(-1) ?? path;
@@ -22,8 +27,8 @@ export function visibleWorkspacePaths(paths: string[]) {
   const seen = new Set<string>();
   return paths.filter((path) => {
     const normalized = path.trim().replaceAll("\\", "/");
-    const key = normalized.toLowerCase();
-    if (!normalized || seen.has(key) || isScratchWorkspace(key)) return false;
+    const key = foldWindowsPathCase(normalized);
+    if (!normalized || seen.has(key) || isScratchWorkspace(normalized.toLowerCase())) return false;
     seen.add(key);
     return true;
   });

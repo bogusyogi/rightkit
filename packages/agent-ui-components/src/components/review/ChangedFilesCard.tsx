@@ -1,4 +1,4 @@
-// I1 — Compact ChangedFilesCard.
+// Compact ChangedFilesCard.
 //
 // Renders immediately after synthesis. It must:
 //   - show totals + classification counts (so the user sees the shape

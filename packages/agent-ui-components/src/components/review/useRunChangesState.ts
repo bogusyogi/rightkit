@@ -1,10 +1,8 @@
-// I1 — React hook for the run-changes state surface.
+// React hook for the run-changes state surface.
 //
-// Thin re-export of a local reducer-driven store so the I2 shell
-// lane can swap the source (Zustand, context, props) without
-// rewriting every consumer. The hook uses `useSyncExternalStore`
-// against the module-scoped store, which I2 will lift onto
-// `useContextStore`.
+// Thin wrapper over a reducer-driven, module-scoped store, so the source
+// can change without rewriting every consumer. The hook uses
+// `useSyncExternalStore`.
 import { useSyncExternalStore } from "react";
 import {
   reducer,

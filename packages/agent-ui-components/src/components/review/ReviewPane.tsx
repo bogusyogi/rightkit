@@ -1,5 +1,5 @@
 import { Checkbox } from "@rightkit/react-shell/react";
-// I1 — ReviewPane (authoritative diff/change review surface).
+// ReviewPane (authoritative diff/change review surface).
 //
 // A single durable view that:
 //   - lists all changed paths in a virtualized tree
@@ -12,8 +12,7 @@ import { Checkbox } from "@rightkit/react-shell/react";
 //   - opens the same durable object the ChangedFilesCard points at
 //
 // The pane never infers mutations from assistant prose. It only
-// reads from `RunChangeStore` via the typed client + reducer. The
-// I2 lane wires this into the right-hand dock.
+// reads from `RunChangeStore` via the typed client + reducer.
 
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
@@ -122,7 +121,7 @@ function ReviewPaneContent({
       try {
         // The daemon deliberately returns bounded windows. Hydrate every
         // available window here so the review surface never silently drops
-        // the tail of a large diff (the Waku capped-diff invariant).
+        // the tail of a large diff.
         let cursor: string | null = null;
         let payload: DiffBodyResponse | null = null;
         const rows: DiffBodyResponse["rows"] = [];

@@ -6,7 +6,7 @@ import type { TaskNode } from "../../lib/types.js";
 /**
  * Title-bar run indicators: tasks and agents.
  *
- * Both pills are always present (Adrian, 2026-08-04) — at rest they read
+ * Both pills are always present — at rest they read
  * "0 Tasks" / "0 Agents" with no dot at all, so the row never reflows when a
  * run starts and the eye always knows where to look. Once work exists the dots
  * appear: grey pending, green done, accent-red for the one in flight.
@@ -14,10 +14,6 @@ import type { TaskNode } from "../../lib/types.js";
  *
  * Past DOT_LIMIT the dots are dropped and the counter carries it alone; a title
  * bar of fifteen dots is noise.
- *
- * This is the single home for both. The transcript-level todo dock and the old
- * "Agents · N" header button were removed when this landed — two places showing
- * one truth is how they drift.
  */
 const DOT_LIMIT = 8;
 const AGENT_DOT_IDS = [

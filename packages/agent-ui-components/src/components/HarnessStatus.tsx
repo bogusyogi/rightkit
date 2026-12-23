@@ -27,6 +27,7 @@ import {
   mutateCliProvider,
 } from "@rightkit/agent-ui-core/lib/daemon/cli-providers";
 import { hostAppName } from "../appName.js";
+import { hostAppSlug } from "../appSlug.js";
 
 export interface HarnessStatusProps {
   /** Provider id of the binding whose attestation should be shown.
@@ -41,7 +42,7 @@ export interface HarnessStatusProps {
 }
 
 function isolationLabelFor(mode: string): string {
-  if (mode === "exclusive_coderight_gateway") return `${hostAppName()} gateway only`;
+  if (mode === `exclusive_${hostAppSlug()}_gateway`) return `${hostAppName()} gateway only`;
   if (mode === "native_read_only_compatibility") return "Read-only compatibility";
   return mode;
 }
@@ -144,7 +145,7 @@ export default function HarnessStatus({
         <dd>
           <span
             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-              rendered?.attestation.isolationMode === "exclusive_coderight_gateway"
+              rendered?.attestation.isolationMode === `exclusive_${hostAppSlug()}_gateway`
                 ? "border-success/40 text-success"
                 : "border-warning/40 text-warning"
             }`}

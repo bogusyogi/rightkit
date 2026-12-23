@@ -32,16 +32,15 @@ export default function AppleSyncPanel() {
             and never deletes iCloud data.
           </p>
         </div>
-        <label className="inline-flex items-center gap-2 text-[13px] text-text-2">
-          <span className={TONE_CLASS[summary.tone]}>{summary.text}</span>
-          <input
-            type="checkbox"
-            aria-label="Sync Pro across Apple devices"
-            checked={checked}
-            disabled={busy}
-            onChange={(event) => void onToggle(event.target.checked)}
-          />
-        </label>
+        <Checkbox
+          className="text-[13px] text-text-2"
+          aria-label="Sync Pro across Apple devices"
+          checked={checked}
+          disabled={busy}
+          onChange={(next) => void toggle(next)}
+          label={<span className={TONE_CLASS[summary.tone]}>{summary.text}</span>}
+          labelPosition="start"
+        />
       </div>
       {status.consumptionSuppressed ? (
         <p className="mt-3 text-[12px] text-text-3">

@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { useDaemon, daemonHeaders, eventStreamUrl } from './DaemonContext.js'
+import { useDaemon, daemonFetch, daemonHeaders, eventStreamUrl } from './DaemonContext.js'
 import { type UsageState, EMPTY_USAGE } from '../components/UsagePanel.js'
 import { buildSessionMessageBody, hasOutgoingPayload } from './messagePayload.js'
 import {
@@ -53,6 +53,9 @@ interface SessionRow {
   thinkingBudgetTokens?: number | null
   disableThinking?: boolean
 }
+
+const STREAM_REVISION_2_ENABLED = false
+const STREAM_DEAD_BOUND_MS = 45_000
 
 function readSseMessages(buffer: string, onData: (data: string) => void): string {
   let remaining = buffer
@@ -111,6 +114,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [online, setOnline] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [turnRunning, setTurnRunning] = useState(false)
   const [usage, setUsage] = useState<UsageState>(EMPTY_USAGE)
   const [model, setModelState] = useState('')
   const [models, setModels] = useState<string[]>([])
@@ -121,6 +125,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     for (const ev of evs) {
       if (ev.seq <= seq.current) continue
       seq.current = Math.max(seq.current, ev.seq)
+
+      if (ev.$kind === 'assistantDelta' || ev.$kind === 'toolCallStarted' || ev.$kind === 'toolApprovalRequested' || ev.$kind === 'userMessageSubmitted') {
+        setTurnRunning(true)
+      } else if (ev.$kind === 'sessionTurnFinished' || ev.$kind === 'runFailed' || ev.$kind === 'runInterrupted') {
+        setTurnRunning(false)
+      }
 
       if (ev.$kind === 'assistantDelta') {
         if (ev.isReasoning) continue
@@ -184,10 +194,24 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     async function connect() {
       let delay = 1000
       while (!cancelled) {
+        const attempt = new AbortController()
+        const abortAttempt = () => attempt.abort()
+        controller.signal.addEventListener('abort', abortAttempt)
+        let stalled = false
+        let deadTimer: ReturnType<typeof setTimeout> | undefined
+        const armDeadBound = () => {
+          if (!STREAM_REVISION_2_ENABLED) return
+          if (deadTimer !== undefined) clearTimeout(deadTimer)
+          deadTimer = setTimeout(() => {
+            stalled = true
+            attempt.abort()
+          }, STREAM_DEAD_BOUND_MS)
+        }
         try {
+          armDeadBound()
           const res = await fetch(eventStreamUrl(base, session, seq.current), {
             headers: daemonHeaders(token),
-            signal: controller.signal,
+            signal: attempt.signal,
           })
           if (!res.ok || !res.body) throw new Error(`stream ${res.status}`)
           setOnline(true)
@@ -198,14 +222,27 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           while (!cancelled) {
             const { value, done } = await reader.read()
             if (done) break
+            armDeadBound()
             buffer += decoder.decode(value, { stream: true })
             buffer = readSseMessages(buffer, (data) => {
-              try { applyEvents([JSON.parse(data) as ProtocolEvent]) } catch { /* ignore */ }
+              try {
+                applyEvents([JSON.parse(data) as ProtocolEvent])
+              } catch (error) {
+                console.warn('session event skipped', error instanceof Error ? error.name : 'unknown')
+              }
             })
           }
         } catch (err) {
-          if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) return
-          setOnline(false)
+          if (cancelled) return
+          if (stalled) {
+            setOnline(false)
+          } else {
+            if (err instanceof DOMException && err.name === 'AbortError') return
+            setOnline(false)
+          }
+        } finally {
+          if (deadTimer !== undefined) clearTimeout(deadTimer)
+          controller.signal.removeEventListener('abort', abortAttempt)
         }
         if (!cancelled) {
           await new Promise(r => setTimeout(r, delay))
@@ -224,7 +261,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false
-    void fetch(`${base}/settings/orchestration`, {
+    void daemonFetch(`${base}/settings/orchestration`, {
       headers: daemonHeaders(token),
     })
       .then((res) => res.ok ? res.json() : undefined)
@@ -247,13 +284,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [base, token])
 
   const send = useCallback(async (text: string, attachments?: Attachment[]) => {
-    if (!hasOutgoingPayload(text, attachments?.length ?? 0) || busy) return
+    if (!hasOutgoingPayload(text, attachments?.length ?? 0) || busy || turnRunning) return
     setBusy(true)
     const nonce = crypto.randomUUID()
     pendingNonces.current.add(nonce)
     setMsgs(p => [...p, { id: `u${Date.now()}`, role: 'user', text, nonce, attachments }])
     try {
-      await fetch(`${base}/sessions/${session}/messages`, {
+      await daemonFetch(`${base}/sessions/${session}/messages`, {
         method: 'POST',
         headers: daemonHeaders(token),
         body: JSON.stringify(buildSessionMessageBody(text, nonce, attachments, workspaceRoot)),
@@ -261,10 +298,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setBusy(false)
     }
-  }, [base, token, session, busy, workspaceRoot])
+  }, [base, token, session, busy, turnRunning, workspaceRoot])
 
   const resolve = useCallback(async (toolCallId: string, approved: boolean) => {
-    await fetch(`${base}/sessions/${session}/tool-approval`, {
+    await daemonFetch(`${base}/sessions/${session}/tool-approval`, {
       method: 'POST',
       headers: daemonHeaders(token),
       body: JSON.stringify({ toolCallId, approved }),
@@ -278,7 +315,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const setModel = useCallback(async (newModel: string) => {
     setModelState(newModel)
-    await fetch(`${base}/sessions/${session}`, {
+    await daemonFetch(`${base}/sessions/${session}`, {
       method: 'PATCH',
       headers: daemonHeaders(token),
       body: JSON.stringify({ model: newModel }),
@@ -288,7 +325,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const createSession = useCallback(async (request: CreateSessionRequest) => {
     const workspaceRoot = request.workspaceRoot.trim()
     if (!workspaceRoot) throw new Error('workspace required')
-    const res = await fetch(`${base}/sessions`, {
+    const res = await daemonFetch(`${base}/sessions`, {
       method: 'POST',
       headers: daemonHeaders(token),
       body: JSON.stringify({
@@ -310,13 +347,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setMsgs([])
     setOnline(false)
     setBusy(false)
+    setTurnRunning(false)
     setUsage(EMPTY_USAGE)
     setModelState(row.model || request.model || '')
     setSession(row.id)
   }, [base, token, setSession])
 
   return (
-    <SessionContext.Provider value={{ msgs, online, busy, usage, model, models, setModel, createSession, send, appendAssistant, resolve, clearMsgs }}>
+    <SessionContext.Provider value={{ msgs, online, busy: busy || turnRunning, usage, model, models, setModel, createSession, send, appendAssistant, resolve, clearMsgs }}>
       {children}
     </SessionContext.Provider>
   )

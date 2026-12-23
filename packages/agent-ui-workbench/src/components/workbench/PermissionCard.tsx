@@ -1,14 +1,3 @@
-// apps/coderight-tauri/src/components/workbench/PermissionCard.tsx
-// Phase 5 — extracted the inline permission card from WorkbenchContent.tsx
-// (lines 244-251) and tightened the a11y semantics. The original <article>
-// became <section role="region" aria-label="Permission request"> so screen
-// readers announce it as a labeled region instead of an unlabeled article.
-//
-// Visual pass: converged onto the shared "ask card" pattern used by
-// PlanPrompt / QuestionPrompt — neutral card chrome, a single state-colored
-// badge in the header (the one accent-family touch per brand.md), primary
-// action first, disclosure content above the action row.
-
 import { useEffect, useRef, type ReactElement } from "react";
 import type { PendingApproval as ApprovalState } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
 import type { SessionRow } from "@rightkit/agent-ui-core/lib/types";

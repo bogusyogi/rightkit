@@ -86,9 +86,8 @@ export function buildSpecCoverageRows(
 }
 
 export function coverageTotals(rows: SpecCoverageRow[]) {
-  const missing = rows.filter((row) => row.status === "missing").length;
   return {
-    covered: rows.length - missing,
+    covered: rows.filter((row) => row.status === "covered").length,
     partial: rows.filter((row) => row.status === "partial").length,
   };
 }

@@ -1,3 +1,4 @@
+import { hostAppSlug } from "../appSlug.js";
 import {
   authenticatedCliDefaultProfileId,
   CLI_PROVIDER_IDS,
@@ -31,14 +32,13 @@ export interface CliProviderDisplay {
   isolationMode: HarnessIsolationMode;
 }
 
-const DISPLAY: Record<string, CliProviderDisplay> = {
+const DISPLAY: Record<string, Omit<CliProviderDisplay, "isolationMode">> = {
   claude: {
     id: "claude",
     displayName: "Claude Code",
     shortLabel: "Claude",
     loginCommand: "claude login",
     transport: "claude_stream_json",
-    isolationMode: "exclusive_coderight_gateway",
   },
   antigravity: {
     id: "antigravity",
@@ -46,7 +46,6 @@ const DISPLAY: Record<string, CliProviderDisplay> = {
     shortLabel: "Antigravity",
     loginCommand: "agy",
     transport: "claude_stream_json",
-    isolationMode: "exclusive_coderight_gateway",
   },
   muse: {
     id: "muse",
@@ -54,21 +53,20 @@ const DISPLAY: Record<string, CliProviderDisplay> = {
     shortLabel: "Muse",
     loginCommand: "muse login",
     transport: "claude_stream_json",
-    isolationMode: "exclusive_coderight_gateway",
   },
 };
 
 export function getProviderDisplay(id: CliProviderId): CliProviderDisplay {
-  return (
-    DISPLAY[id] ?? {
-      id,
-      displayName: id,
-      shortLabel: id,
-      loginCommand: `${id} login`,
-      transport: "claude_stream_json",
-      isolationMode: "exclusive_coderight_gateway",
-    }
-  );
+  const known = Object.hasOwn(DISPLAY, id)
+    ? DISPLAY[id]
+    : {
+        id,
+        displayName: id,
+        shortLabel: id,
+        loginCommand: `${id} login`,
+        transport: "claude_stream_json" as const,
+      };
+  return { ...known, isolationMode: `exclusive_${hostAppSlug()}_gateway` };
 }
 
 export function listProviderDisplays(): CliProviderDisplay[] {

@@ -7,7 +7,7 @@ export interface DaemonApiEndpoint {
 }
 
 export interface DaemonApiContract {
-  name: "coderight-daemon";
+  name: `${string}-daemon`;
   version: number;
   endpoints: DaemonApiEndpoint[];
 }

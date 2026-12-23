@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import RuntimePane from "@rightkit/agent-ui-workbench/components/RuntimePane";
 import TerminalPane from "@rightkit/terminal-ui/components/TerminalPane";
-import MemoryPane from "./MemoryPane.js";
 import { useStreamingStore } from "@rightkit/agent-ui-core/state/streamingStore";
 import { useAttentionStore } from "@rightkit/agent-ui-core/state/attentionStore";
 // a11y-test: aria-label="Conversation" role="region" id="main-conversation"
@@ -44,7 +43,6 @@ import {
   dispatch as dispatchRunChanges,
   getRunChangesStateSnapshot,
 } from "./review/useRunChangesState.js";
-// C.1 orphan mounts — every former orphan is now transitively reachable from App.tsx via WorkbenchContent
 import GoalsPanel from "./GoalsPanel.js";
 import HarnessStatus from "./HarnessStatus.js";
 import SkillsChip from "./SkillsChip.js";
@@ -89,7 +87,7 @@ export default function WorkbenchContent(props: WorkbenchContentProps) {
     props.workspaceRoot,
     runChangesRefreshKey,
   );
-  // C.1 — register orphan hooks/stores so they are live, not just imported
+  // Keep these hooks and stores subscribed while the workbench is mounted.
   const _paletteRecents = usePaletteRecents();
   const _wsSearch = useWorkspaceSearch({
     config: props.config,
@@ -114,7 +112,6 @@ export default function WorkbenchContent(props: WorkbenchContentProps) {
   void DAEMON_API_ENDPOINTS;
   void CLAUDE_MODELS;
   void parseGoals;
-  // Ensure component orphans are referenced (transitively reachable via WorkbenchContent)
   void GoalsPanel;
   void PermissionCard;
   void SessionActionBar;
@@ -305,11 +302,9 @@ export default function WorkbenchContent(props: WorkbenchContentProps) {
     return <RuntimePane {...props} />;
   }
   if (props.pane === "memory") {
-    return props.config ? (
-      <MemoryPane config={props.config} />
-    ) : (
+    return (
       <div className="flex-1 flex items-center justify-center text-[13px] text-text-3">
-        Daemon not connected.
+        {`Memory is managed outside ${hostAppName()}.`}
       </div>
     );
   }
@@ -569,12 +564,9 @@ export default function WorkbenchContent(props: WorkbenchContentProps) {
                 )
               }
             />
-            {/* The bordered "Edited N files · Undo · Review" card is gone from
-                the pane (Adrian, 2026-08-04) — permanent chrome that described
-                the session rather than the turn. What is left is a quiet inline
-                line at the end of the stream, the way Claude notes what it
-                touched; the full list lives in the sidebar's Edited files
-                section, and Review opens the same durable inventory. */}
+            {/* A quiet inline line at the end of the stream; the full list
+                lives in the sidebar's Edited files section, and Review opens
+                the same durable inventory. */}
             <EditedFilesInline onOpenReview={openReview} />
             <LastTurnUsageBreakdown events={props.events} />
             <ChangedFilesCard
@@ -582,7 +574,6 @@ export default function WorkbenchContent(props: WorkbenchContentProps) {
               workspaceRoot={props.workspaceRoot}
               onOpenReview={openReview}
             />
-            {/* C.1 — former orphans now mounted in the live transcript surface */}
             {props.selected ? (
               <SessionActionBar
                 selected={props.selected}

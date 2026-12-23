@@ -3,37 +3,36 @@ import Foundation
 import RightKitLicense
 
 /// Product ids of a tiered lifetime Pro line-up: a mobile purchase, an upgrade on top of it that
-/// inherits its account token, a full purchase, and an older full purchase still honoured.
+/// inherits its account token, a full purchase, and, for a line-up that once sold one, an older full
+/// purchase still honoured.
 public struct TieredProProductIDs: Equatable, Sendable {
     public let mobileLifetime: String
     public let fullUpgrade: String
     public let fullLifetime: String
-    public let legacyLifetime: String
+    public let legacyLifetime: String?
 
-    public init(mobileLifetime: String, fullUpgrade: String, fullLifetime: String, legacyLifetime: String) {
+    public init(mobileLifetime: String, fullUpgrade: String, fullLifetime: String, legacyLifetime: String? = nil) {
         self.mobileLifetime = mobileLifetime
         self.fullUpgrade = fullUpgrade
         self.fullLifetime = fullLifetime
         self.legacyLifetime = legacyLifetime
     }
 
-    public var all: [String] { [mobileLifetime, fullUpgrade, fullLifetime, legacyLifetime] }
+    public var all: [String] { [mobileLifetime, fullUpgrade, fullLifetime] + [legacyLifetime].compactMap { $0 } }
 
     func purchaseConfig(storageNamespace: String, messages: PurchaseMessages) -> PurchaseConfig {
-        PurchaseConfig(
+        let legacy = [legacyLifetime].compactMap { $0 }
+        return PurchaseConfig(
             products: [
                 ProductDefinition(id: mobileLifetime, entitlements: ["pro"], accountToken: .stored),
                 ProductDefinition(id: fullUpgrade, accountToken: .inherited(from: mobileLifetime)),
                 ProductDefinition(id: fullLifetime, entitlements: ["full"]),
-                ProductDefinition(id: legacyLifetime, entitlements: ["full"]),
-            ],
-            accessPrecedence: [fullLifetime, legacyLifetime, mobileLifetime],
+            ] + legacy.map { ProductDefinition(id: $0, entitlements: ["full"]) },
+            accessPrecedence: [fullLifetime] + legacy + [mobileLifetime],
             proofRules: [
                 ProofRule(primary: fullLifetime),
                 ProofRule(primary: fullUpgrade, companion: mobileLifetime),
-                ProofRule(primary: legacyLifetime),
-                ProofRule(primary: mobileLifetime),
-            ],
+            ] + legacy.map { ProofRule(primary: $0) } + [ProofRule(primary: mobileLifetime)],
             storageNamespace: storageNamespace, messages: messages
         )
     }
@@ -45,6 +44,14 @@ public enum TieredProPurchaseChoice: String, CaseIterable, Identifiable, Sendabl
     case fullLifetime
 
     public var id: String { rawValue }
+}
+
+/// What stops the full purchases (upgrade and full lifetime) being offered.
+public enum TieredProFullOfferRule: Sendable {
+    /// Full rights from any source, including a license key the server verified.
+    case untilFullRights
+    /// Only a lifetime product the store says is owned.
+    case untilLifetimeOwned
 }
 
 /// ``PurchaseController`` specialised for a ``TieredProProductIDs`` line-up, publishing the
@@ -70,35 +77,43 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
     public let productIDs: TieredProProductIDs
     private let purchaseController: PurchaseController
     private var observation: AnyCancellable?
-    private let blockedState: any LicenseDeviceStateStoring
+    private let fullOffers: TieredProFullOfferRule
+    private let blockedState: (any LicenseDeviceStateStoring)?
     private let blockedKey: String
     private let hasPersistedAccess: () -> Bool
     private let saveAccess: (String) -> Void
 
     /// - Parameters:
     ///   - storageNamespace: prefix of the persisted purchase hints.
-    ///   - blockedState: device-only storage for the original transaction the server refused.
+    ///   - store: where the purchase hints are kept.
+    ///   - blockedState: device-only storage for the original transaction the server refused, for an
+    ///     app that keeps one besides the purchase hints.
     ///   - hasPersistedAccess: the app's offline access hint.
     ///   - saveAccess: records the active product id into that hint.
+    ///   - fullOffers: what stops the full purchases being offered.
     public init(
         productIDs: TieredProProductIDs,
         storageNamespace: String,
         messages: PurchaseMessages = PurchaseMessages(),
         accountTokens: any AccountTokenStore,
         backend: any PurchaseBackend = StoreKit2Backend(),
-        blockedState: any LicenseDeviceStateStoring,
-        blockedKey: String,
-        hasPersistedAccess: @escaping () -> Bool,
-        saveAccess: @escaping (String) -> Void
+        store: any KeyValueStore = UserDefaultsStore(),
+        blockedState: (any LicenseDeviceStateStoring)? = nil,
+        blockedKey: String = "",
+        hasPersistedAccess: @escaping () -> Bool = { false },
+        saveAccess: @escaping (String) -> Void = { _ in },
+        fullOffers: TieredProFullOfferRule = .untilFullRights
     ) {
         self.productIDs = productIDs
         self.blockedState = blockedState
         self.blockedKey = blockedKey
         self.hasPersistedAccess = hasPersistedAccess
         self.saveAccess = saveAccess
+        self.fullOffers = fullOffers
         purchaseController = PurchaseController(
             config: productIDs.purchaseConfig(storageNamespace: storageNamespace, messages: messages),
             backend: backend,
+            store: store,
             accountTokens: accountTokens
         )
         observation = purchaseController.objectWillChange.sink { [weak self] _ in
@@ -112,7 +127,7 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
     public var ownsMobileLifetime: Bool { ownedProductIDs.contains(productIDs.mobileLifetime) }
     public var ownsFullUpgrade: Bool { ownedProductIDs.contains(productIDs.fullUpgrade) }
     public var ownsFullLifetime: Bool { ownedProductIDs.contains(productIDs.fullLifetime) }
-    public var ownsLegacyFullLifetime: Bool { ownedProductIDs.contains(productIDs.legacyLifetime) }
+    public var ownsLegacyFullLifetime: Bool { productIDs.legacyLifetime.map(ownedProductIDs.contains) ?? false }
     public var hasMobileSource: Bool { ownsMobileLifetime || ownsLegacyFullLifetime }
     public var hasFullRights: Bool {
         ownsFullLifetime || ownsLegacyFullLifetime || serverVerifiedFullLicenseKey != nil
@@ -121,7 +136,7 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
     public var upgradeNeedsMobileProofSync: Bool { ownsMobileLifetime && mobileAppAccountToken == nil }
 
     public var mobileProduct: ProductInfo? { product(productIDs.mobileLifetime) }
-    public var legacyProduct: ProductInfo? { product(productIDs.legacyLifetime) }
+    public var legacyProduct: ProductInfo? { productIDs.legacyLifetime.flatMap(product) }
     public var fullUpgradeProduct: ProductInfo? { product(productIDs.fullUpgrade) }
     public var fullLifetimeProduct: ProductInfo? { product(productIDs.fullLifetime) }
     public var primaryProduct: ProductInfo? { products.first }
@@ -129,8 +144,12 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
     public var purchaseChoices: [TieredProPurchaseChoice] {
         var choices: [TieredProPurchaseChoice] = []
         if !hasMobileSource { choices.append(.mobileLifetime) }
-        if upgradeProofReady && !ownsFullUpgrade && !hasFullRights { choices.append(.fullUpgrade) }
-        if !hasFullRights { choices.append(.fullLifetime) }
+        let offersFull = switch fullOffers {
+        case .untilFullRights: !hasFullRights
+        case .untilLifetimeOwned: !ownsFullLifetime && !ownsLegacyFullLifetime
+        }
+        if upgradeProofReady && !ownsFullUpgrade && offersFull { choices.append(.fullUpgrade) }
+        if offersFull { choices.append(.fullLifetime) }
         return choices
     }
 
@@ -141,6 +160,8 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
         case .fullLifetime: return productIDs.fullLifetime
         }
     }
+
+    public func product(for choice: TieredProPurchaseChoice) -> ProductInfo? { product(productID(for: choice)) }
 
     public func configure() async {
         await purchaseController.configure()
@@ -200,7 +221,7 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
     public func markDeviceAuthorizationGranted() {
         purchaseController.markServerAccepted()
         deviceAuthorizationBlocked = false
-        blockedState.set(nil, forKey: blockedKey)
+        blockedState?.set(nil, forKey: blockedKey)
         if let productID = activeProductID { saveAccess(productID) }
     }
 
@@ -208,7 +229,7 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
         purchaseController.markServerRejected()
         deviceAuthorizationBlocked = true
         if let originalTransactionID {
-            blockedState.set(Data(originalTransactionID.utf8), forKey: blockedKey)
+            blockedState?.set(Data(originalTransactionID.utf8), forKey: blockedKey)
         }
         if let productID = activeProductID { saveAccess(productID) }
     }
@@ -223,7 +244,7 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
         verifiedMobileJWS = purchaseController.snapshot.signedTransaction(for: productIDs.mobileLifetime)
         verifiedUpgradeJWS = purchaseController.snapshot.signedTransaction(for: productIDs.fullUpgrade)
         verifiedFullLifetimeJWS = purchaseController.snapshot.signedTransaction(for: productIDs.fullLifetime)
-        verifiedJWS = purchaseController.snapshot.signedTransaction(for: productIDs.legacyLifetime)
+        verifiedJWS = productIDs.legacyLifetime.flatMap(purchaseController.snapshot.signedTransaction(for:))
             ?? verifiedMobileJWS
         mobileAppAccountToken = purchaseController.snapshot.accountToken(for: productIDs.mobileLifetime)
         isBusy = purchaseController.isBusy

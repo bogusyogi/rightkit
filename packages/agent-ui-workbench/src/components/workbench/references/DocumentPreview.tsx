@@ -8,7 +8,7 @@ import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/referenc
 // Document preview: rendered (Markdown) / source (raw) toggle for a
 // `generated_document` or `workspace_file` reference. Reads text from a
 // registered resolver; falls back to the raw `destination` string when no
-// resolver is wired (Agent 4 will plug the workspace resolver in).
+// resolver is wired.
 //
 // Accessibility: a single segmented control switches modes. The toggle is
 // keyboard-friendly (Tab + Enter/Space). The body region uses `role="region"`

@@ -1,6 +1,7 @@
 import type { TranscriptMessage } from "@rightkit/agent-ui-core/lib/types";
 
 const FILE_EDIT_TOOL_NAMES = new Set(["edit_file", "multi_edit", "write_file", "apply_patch"]);
+const HUNK_HEADER_PATTERN = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
 const DIFF_SHAPE_PATTERN = /^@@|\n@@|\n[+-]|\n```diff/m;
 
 export interface EditedFileChange {
@@ -23,10 +24,35 @@ export function parseEditedFilePath(argumentsJson: string): string | null {
 export function countDiffStats(diffText: string): { additions: number; deletions: number } {
   let additions = 0;
   let deletions = 0;
-  for (const line of diffText.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
-    if (line.startsWith("+")) additions += 1;
-    else if (line.startsWith("-")) deletions += 1;
+  // Lines still owed by the current hunk; inside a hunk every +/- line is a change.
+  let oldLeft = 0;
+  let newLeft = 0;
+  const lines = diffText.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (oldLeft <= 0 && newLeft <= 0) {
+      const hunk = HUNK_HEADER_PATTERN.exec(line);
+      if (hunk) {
+        oldLeft = Number(hunk[1] ?? 1);
+        newLeft = Number(hunk[2] ?? 1);
+        continue;
+      }
+      // A file header is a `---` line directly followed by a `+++` line.
+      if (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) {
+        index += 1;
+        continue;
+      }
+    }
+    if (line.startsWith("+")) {
+      additions += 1;
+      newLeft -= 1;
+    } else if (line.startsWith("-")) {
+      deletions += 1;
+      oldLeft -= 1;
+    } else if (!line.startsWith("\\")) {
+      oldLeft -= 1;
+      newLeft -= 1;
+    }
   }
   return { additions, deletions };
 }
@@ -170,7 +196,7 @@ export function sameBubbleProps(prev: BubbleProps, next: BubbleProps): boolean {
 }
 
 export function editedFileTotals(files: ReadonlyArray<{ additions?: number; deletions?: number }>) {
-  return files.reduce(
+  return files.reduce<{ additions: number; deletions: number }>(
     (acc, file) => ({
       additions: acc.additions + (file.additions ?? 0),
       deletions: acc.deletions + (file.deletions ?? 0),

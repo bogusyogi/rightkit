@@ -72,7 +72,7 @@ export default function ProjectPicker({
   }
 
   /**
-   * Path-entry route: no native dialog, so hidden/headless runs (QA journey 3)
+   * Path-entry route: no native dialog, so headless runs
    * and keyboard users can open a folder by typing its path.
    */
   function openTypedPath() {

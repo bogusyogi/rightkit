@@ -47,7 +47,7 @@ const noopResolver: InlineReferenceResolver = {
 let activeResolver: InlineReferenceResolver = noopResolver;
 
 /** Replace the active resolver. Caller is responsible for restoring the
- * previous resolver when unmounting (test isolation). */
+ * previous resolver when unmounting. */
 export function setInlineReferenceResolver(resolver: InlineReferenceResolver | null): void {
   activeResolver = resolver ?? noopResolver;
 }
@@ -79,7 +79,7 @@ export function renderInlineReference(
 }
 
 /** A second registry: a top-level "host action" handler. ReferenceLink
- * dispatches to this when no per-call onAction is provided. Tests stub it. */
+ * dispatches to this when no per-call onAction is provided. */
 type HostAction = (id: string, action: "open" | "reveal" | "copy_path" | "preview") => void;
 let hostActionHandler: HostAction | null = null;
 
@@ -87,8 +87,7 @@ export function setInlineReferenceHostAction(handler: HostAction | null): void {
   hostActionHandler = handler;
 }
 
-/** Build a resolver from a list of in-memory references (cheap; linear scan).
- * Suitable for tests and the composer store wiring. */
+/** Build a resolver from a list of in-memory references (cheap; linear scan). */
 export function buildInlineReferenceResolver(
   references: readonly ReferenceObject[],
 ): InlineReferenceResolver {

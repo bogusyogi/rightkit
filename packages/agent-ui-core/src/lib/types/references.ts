@@ -1,4 +1,4 @@
-// D2 rich references and durable attachments — owned types.
+// Rich references and durable attachments — owned types.
 //
 // Mirrors `engine/crates/protocol/src/references.rs` (ReferenceMeta, ReferenceProvenance)
 // so the wire shape stays a single source of truth on both sides. Image bytes

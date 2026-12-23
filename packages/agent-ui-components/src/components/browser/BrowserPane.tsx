@@ -7,7 +7,7 @@
 
 import { ActionDialog, Select } from "@rightkit/react-shell/react";
 import { type UseBrowserWorkspaceOptions } from "@rightkit/agent-ui-hooks/hooks/browser/useBrowserWorkspace";
-import { useBrowserPane } from "./useBrowserPane.js";
+import { screenshotPointLocator, useBrowserPane } from "./useBrowserPane.js";
 
 export interface BrowserPaneProps extends UseBrowserWorkspaceOptions {
   className?: string;
@@ -180,16 +180,9 @@ export function BrowserPane(props: BrowserPaneProps) {
             aria-label="Select a screenshot point to annotate"
             className="block w-full cursor-crosshair bg-black/10 p-0"
             onClick={(event) => {
-              const bounds = event.currentTarget.getBoundingClientRect();
-              const x =
-                event.detail === 0
-                  ? Math.round(screenshot.width / 2)
-                  : Math.round(((event.clientX - bounds.left) / bounds.width) * screenshot.width);
-              const y =
-                event.detail === 0
-                  ? Math.round(screenshot.height / 2)
-                  : Math.round(((event.clientY - bounds.top) / bounds.height) * screenshot.height);
-              setAnnotationLocator(`viewport:${x},${y}`);
+              setAnnotationLocator(
+                screenshotPointLocator(event, event.currentTarget.getBoundingClientRect(), screenshot),
+              );
             }}
           >
             <img

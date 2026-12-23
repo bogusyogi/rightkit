@@ -28,16 +28,18 @@ export function ExecutionBackendList({
   onSetEnabled,
   onSaveResourceLimits,
   onSaveNetworkProfile,
-}: ExecutionBackendListProps) {
+  frameClassName = "flex flex-col divide-y divide-line border border-line rounded-xl overflow-hidden max-w-[1100px]",
+  Card = ExecutionBackendCard,
+}: ExecutionBackendListProps & { frameClassName?: string; Card?: typeof ExecutionBackendCard }) {
   if (backends.length === 0) {
     return (
       <p className="px-4 py-3 text-[13px] text-text-3">No execution backends are registered.</p>
     );
   }
   return (
-    <div className="flex flex-col divide-y divide-line border border-line rounded-xl overflow-hidden max-w-[1100px]">
+    <div className={frameClassName}>
       {backends.map((backend) => (
-        <ExecutionBackendCard
+        <Card
           key={backend.id}
           backend={backend}
           isDefault={backend.id === defaultBackend}

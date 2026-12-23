@@ -35,6 +35,8 @@ export function parseEditablePlan(plan: string): EditablePlanDraft {
       sawStep = true;
       continue;
     }
+    // A blank line between steps does not end the list.
+    if (sawStep && !sawOutro && line.trim() === "") continue;
     if (sawStep) {
       sawOutro = true;
       outro.push(line);

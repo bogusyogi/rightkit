@@ -1,5 +1,7 @@
-// Presentation-only activity labels, ported from Waku's components.rs.
+// Presentation-only activity labels.
 // Runtime/event ownership stays in the daemon and transcript projection.
+
+import { countDiffStats } from "@rightkit/agent-ui-workbench/components/workbench/transcriptParsing";
 
 export type ActivityKind =
   | "reasoning"
@@ -135,15 +137,7 @@ function derivedFileChanges(activity: ActivityItem): ActivityFileChange[] {
 
 function patchStats(activity: ActivityItem): { additions: number; deletions: number } | null {
   const patch = argumentString(activity, "patch")?.replaceAll("\\n", "\n");
-  if (!patch) return null;
-  let additions = 0;
-  let deletions = 0;
-  for (const line of patch.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
-    if (line.startsWith("+")) additions += 1;
-    if (line.startsWith("-")) deletions += 1;
-  }
-  return { additions, deletions };
+  return patch ? countDiffStats(patch) : null;
 }
 
 function fileSubject(activity: ActivityItem): string | null {

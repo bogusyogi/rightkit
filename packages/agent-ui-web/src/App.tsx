@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { DaemonProvider, daemonHeaders, useDaemon } from './contexts/DaemonContext.js'
+import { type DaemonDefaults, DaemonProvider, daemonFetch, daemonHeaders, useDaemon } from './contexts/DaemonContext.js'
 import { type SessionEffort, SessionProvider, useSession } from './contexts/SessionContext.js'
 import { TranscriptPanel } from './components/TranscriptPanel.js'
 import { InputBar } from './components/InputBar.js'
@@ -309,7 +309,7 @@ async function fetchTelegramRemote(base: string, token: string) {
 
 async function fetchTelegramEndpoint<T>(url: string, token: string, label: string): Promise<{ value: T | null; error?: string }> {
   try {
-    const res = await fetch(url, { headers: daemonHeaders(token) })
+    const res = await daemonFetch(url, { headers: daemonHeaders(token) })
     if (!res.ok) return { value: null, error: `${label} failed: ${res.status}` }
     return { value: await res.json() as T }
   } catch (err) {
@@ -441,9 +441,9 @@ function parseToolList(value: string) {
 
 // ── App root ──────────────────────────────────────────────────────────────────
 
-export default function App() {
+export default function App(daemon: DaemonDefaults) {
   return (
-    <DaemonProvider>
+    <DaemonProvider {...daemon}>
       <SessionProvider>
         <Shell />
       </SessionProvider>

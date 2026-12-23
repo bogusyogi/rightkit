@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
+import { hostAppSlug } from "../appSlug.js";
 import type { NewSessionControls } from "../components/Sidebar.js";
 import {
   createSession,
@@ -55,7 +56,7 @@ export function useSessionLifecycle({
 }: UseSessionLifecycleOptions) {
   const [newSessionControls, setNewSessionControlsState] = useState<NewSessionControls>({
     driverKind: "native",
-    model: localStorage.getItem("coderight.conductorModel") ?? "",
+    model: localStorage.getItem(`${hostAppSlug()}.conductorModel`) ?? "",
     effort: "",
     thinkingBudgetTokens: "",
     disableThinking: false,

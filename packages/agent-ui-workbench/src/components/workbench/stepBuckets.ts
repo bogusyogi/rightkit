@@ -35,14 +35,19 @@ const EDIT_TOOLS = new Set([
   "undo_edit",
 ]);
 const RUN_TOOLS = new Set(["shell", "powershell", "bash"]);
-const EXPLORE_TOOL =
-  /^(read|search|grep|glob|list|find|ls|view|lsp|code_search|blueprint_|membrane_source_read)/;
+const EXPLORE_TOOL = /^(read|search|grep|glob|list|find|ls|view|lsp|code_search)/;
+let hostExploreTools: readonly string[] = [];
+
+/** Name prefixes of the host's own read-only tools, counted as exploration. Set once at startup. */
+export function setHostExploreTools(prefixes: readonly string[]): void {
+  hostExploreTools = prefixes.map((prefix) => prefix.toLowerCase());
+}
 
 function stepKind(name: string): StepKind {
   const n = name.trim().toLowerCase();
   if (EDIT_TOOLS.has(n)) return "edit";
   if (RUN_TOOLS.has(n)) return "run";
-  if (EXPLORE_TOOL.test(n)) return "explore";
+  if (EXPLORE_TOOL.test(n) || hostExploreTools.some((prefix) => n.startsWith(prefix))) return "explore";
   return "other";
 }
 

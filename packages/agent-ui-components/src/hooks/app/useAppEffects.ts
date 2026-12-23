@@ -20,6 +20,7 @@ import type {
   ExecutionProcessLogs,
   HealthResponse,
 } from "@rightkit/agent-ui-core/lib/types";
+import { hostAppSlug } from "../../appSlug.js";
 import { usePermissionsStore } from "../../state/permissionsStore.js";
 import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 
@@ -180,7 +181,7 @@ export function useAppEffects(params: {
         if (disposed) return;
         setStatus(messageOf(err, "Recipe deeplink startup failed"));
       });
-    void listen<string[]>("coderight-opened-urls", (event) => {
+    void listen<string[]>(`${hostAppSlug()}-opened-urls`, (event) => {
       if (disposed) return;
       enqueueRecipeDeeplinks(Array.isArray(event.payload) ? event.payload : []);
     }).then((unlisten) => {

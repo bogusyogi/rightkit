@@ -4,6 +4,7 @@ import { ConfirmDialog } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import { OfflinePanel } from "@rightkit/agent-ui-settings/components/settings/tabs/shared";
+import { hostSkillMetadata } from "../../../../lib/hostSkillMetadata.js";
 import type { SkillDetailPanelProps } from "./types.js";
 
 export function SkillDetailPanel({
@@ -15,12 +16,15 @@ export function SkillDetailPanel({
   onToggle,
   onDelete,
   onTransitionSkill,
-}: SkillDetailPanelProps) {
+  frameClassName = "flex flex-col border border-line rounded-xl overflow-hidden min-w-0",
+  buttonClassName = "inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-transparent text-text-2 text-[12px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40",
+  Offline = OfflinePanel,
+}: SkillDetailPanelProps & { frameClassName?: string; buttonClassName?: string; Offline?: typeof OfflinePanel }) {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   if (!selected) {
     return (
-      <div className="flex flex-col border border-line rounded-xl overflow-hidden min-w-0">
-        <OfflinePanel
+      <div className={frameClassName}>
+        <Offline
           title="No skill selected."
           action="Select a local skill to inspect its body."
         />
@@ -30,8 +34,9 @@ export function SkillDetailPanel({
   const selectedPending = isSkillPending(pendingId, selected.slug);
   const effectsText = skillEffectsText(selected);
   return (
-    <div className="flex flex-col border border-line rounded-xl overflow-hidden min-w-0">
+    <div className={frameClassName}>
       <SkillDetailHeader
+        buttonClassName={buttonClassName}
         selected={selected}
         selectedPending={selectedPending}
         effectsText={effectsText}
@@ -73,6 +78,7 @@ function SkillDetailHeader({
   onToggle,
   onSave,
   onDelete,
+  buttonClassName,
 }: {
   selected: SkillItem;
   selectedPending: boolean;
@@ -81,6 +87,7 @@ function SkillDetailHeader({
   onToggle: () => void;
   onSave: () => void;
   onDelete: () => void;
+  buttonClassName: string;
 }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 px-4 py-3 border-b border-line bg-panel">
@@ -94,7 +101,7 @@ function SkillDetailHeader({
         </span>
         <span className="block text-[11px] text-text-3 truncate">
           {selected.lifecycle ?? "active"} · v{selected.version ?? "unversioned"} ·{" "}
-          {selected.metadata?.coderight?.benchmarkIds?.join(", ") || "no benchmarks"}
+          {hostSkillMetadata(selected)?.benchmarkIds?.join(", ") || "no benchmarks"}
         </span>
         {effectsText ? (
           <span className="block text-[11px] text-text-3 truncate">{effectsText}</span>
@@ -106,7 +113,7 @@ function SkillDetailHeader({
       <div className="flex flex-wrap justify-end gap-2">
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-transparent text-text-2 text-[12px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
+          className={buttonClassName}
           disabled={selectedPending}
           onClick={() => onTransitionSkill("quarantine")}
         >
@@ -114,7 +121,7 @@ function SkillDetailHeader({
         </button>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-transparent text-text-2 text-[12px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
+          className={buttonClassName}
           disabled={selectedPending}
           onClick={() => onTransitionSkill("activate", true)}
         >
@@ -122,7 +129,7 @@ function SkillDetailHeader({
         </button>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-transparent text-text-2 text-[12px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
+          className={buttonClassName}
           disabled={selectedPending}
           onClick={() => onTransitionSkill("retire")}
         >
@@ -130,7 +137,7 @@ function SkillDetailHeader({
         </button>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-transparent text-text-2 text-[12px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
+          className={buttonClassName}
           disabled={selectedPending}
           onClick={onToggle}
         >
@@ -139,7 +146,7 @@ function SkillDetailHeader({
         </button>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-transparent text-text-2 text-[12px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
+          className={buttonClassName}
           disabled={selectedPending}
           onClick={onSave}
         >

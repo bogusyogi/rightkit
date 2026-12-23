@@ -22,7 +22,6 @@ import {
   resumeDriver,
   startDriver,
 } from "@rightkit/agent-ui-core/lib/daemon";
-import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 
 const DRIVER_STATUS_POLL_MS = 4000;
 

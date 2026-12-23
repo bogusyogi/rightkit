@@ -75,5 +75,5 @@ export function useReviewRoom(transport: ReviewRoomTransport) {
     }
   }
 
-  return { joinLink, setJoinLink, snapshot, draft, setDraft, pending, error, dispositionById, join, say };
+  return { joinLink, setJoinLink, snapshot, draft, setDraft, pending, error, dispositionById, join, say, refresh };
 }

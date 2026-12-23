@@ -1,3 +1,4 @@
+import { hostAppSlug } from "../../appSlug.js";
 import type {
   ClaudeSessionUsage,
   DaemonConfig,
@@ -31,7 +32,7 @@ export function attachmentRefusal(error: unknown): string | null {
 }
 
 const capabilityHeaders = (capabilityToken: string) => ({
-  "x-coderight-capability-token": capabilityToken,
+  [`x-${hostAppSlug()}-capability-token`]: capabilityToken,
 });
 
 function agentRuntimeUrl(
@@ -252,7 +253,7 @@ export async function getDriverStatus(
           lifecycle: runtime.lifecycle as DriverBindingStatus["lifecycle"],
           authRequired: false,
           diagnostic: typeof runtime.diagnostic === "string" ? runtime.diagnostic : null,
-          capabilities: { transport: "coderight-mcp", requiresLease: true, tools: [] },
+          capabilities: { transport: `${hostAppSlug()}-mcp`, requiresLease: true, tools: [] },
           version: {
             executable: runtime.providerId,
             installed: true,

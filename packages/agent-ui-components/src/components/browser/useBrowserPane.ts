@@ -255,3 +255,18 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     confirmProfileShare,
   };
 }
+
+export function screenshotPointLocator(
+  pointer: { detail: number; clientX: number; clientY: number },
+  bounds: { left: number; top: number; width: number; height: number },
+  image: { width: number; height: number },
+): string {
+  const keyboard = pointer.detail === 0;
+  const x = keyboard
+    ? Math.round(image.width / 2)
+    : Math.round(((pointer.clientX - bounds.left) / bounds.width) * image.width);
+  const y = keyboard
+    ? Math.round(image.height / 2)
+    : Math.round(((pointer.clientY - bounds.top) / bounds.height) * image.height);
+  return `viewport:${x},${y}`;
+}

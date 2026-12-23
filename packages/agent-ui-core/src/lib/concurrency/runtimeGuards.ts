@@ -1,7 +1,7 @@
 /**
  * Renderer-only guards for asynchronous runtime work.
  *
- * This carries Hermes Agent's stale-frame discipline into the the host app
+ * This carries Hermes Agent's stale-frame discipline into the host app
  * renderer: a session switch advances a generation, and each new request
  * advances a request token. Both are required before an asynchronous result
  * may update UI state. The daemon remains authoritative for event ordering;

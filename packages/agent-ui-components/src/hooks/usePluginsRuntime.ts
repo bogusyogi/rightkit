@@ -49,8 +49,7 @@ const EMPTY_MARKETPLACE_INSTALL_DRAFT: PluginMarketplaceInstallDraft = {
  * Invalid components fail closed as equal, so a malformed catalog entry never
  * gets presented as an available update.
  *
- * This is the small, dependency-free comparison used by Hermes IDE's plugin
- * update checker; keeping it here lets the renderer and its state summary use
+ * Keeping this small, dependency-free comparison here lets the renderer and its state summary use
  * the same update decision without moving marketplace policy into the daemon.
  */
 export function comparePluginVersions(a: string, b: string): -1 | 0 | 1 {

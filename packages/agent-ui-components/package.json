@@ -7,9 +7,53 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/settings/tabs/skills/SkillListPanel": {
+      "types": "./dist/components/settings/tabs/skills/SkillListPanel.d.ts",
+      "import": "./dist/components/settings/tabs/skills/SkillListPanel.js"
+    },
+    "./components/settings/tabs/skills/SkillDetailPanel": {
+      "types": "./dist/components/settings/tabs/skills/SkillDetailPanel.d.ts",
+      "import": "./dist/components/settings/tabs/skills/SkillDetailPanel.js"
+    },
+    "./components/settings/tabs/skills/SkillProvenanceReviewPanel": {
+      "types": "./dist/components/settings/tabs/skills/SkillProvenanceReviewPanel.d.ts",
+      "import": "./dist/components/settings/tabs/skills/SkillProvenanceReviewPanel.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./lib/onboardingGate": {
+      "types": "./dist/lib/onboardingGate.d.ts",
+      "import": "./dist/lib/onboardingGate.js"
+    },
+    "./hooks/app/surfaces/sessionActions": {
+      "types": "./dist/hooks/app/surfaces/sessionActions.d.ts",
+      "import": "./dist/hooks/app/surfaces/sessionActions.js"
+    },
+    "./lib/appSurfaceProps/buildSessionSurfaceProps": {
+      "types": "./dist/lib/appSurfaceProps/buildSessionSurfaceProps.d.ts",
+      "import": "./dist/lib/appSurfaceProps/buildSessionSurfaceProps.js"
+    },
+    "./components/settings/tabs/skills/types": {
+      "types": "./dist/components/settings/tabs/skills/types.d.ts",
+      "import": "./dist/components/settings/tabs/skills/types.js"
+    },
+    "./components/settings/tabs/PermissionsTabProps": {
+      "types": "./dist/components/settings/tabs/PermissionsTabProps.d.ts",
+      "import": "./dist/components/settings/tabs/PermissionsTabProps.js"
+    },
+    "./components/settings/tabs/ModelsTabProps": {
+      "types": "./dist/components/settings/tabs/ModelsTabProps.d.ts",
+      "import": "./dist/components/settings/tabs/ModelsTabProps.js"
+    },
+    "./components/settings/types": {
+      "types": "./dist/components/settings/types.d.ts",
+      "import": "./dist/components/settings/types.js"
+    },
+    "./hooks/app/surfaces/types": {
+      "types": "./dist/hooks/app/surfaces/types.d.ts",
+      "import": "./dist/hooks/app/surfaces/types.js"
     },
     "./styles.css": "./dist/styles.css",
     "./components/activityLabelProjection": {
@@ -324,6 +368,14 @@
     "./hooks/useTemplateLibrary": {
       "types": "./dist/hooks/useTemplateLibrary.d.ts",
       "import": "./dist/hooks/useTemplateLibrary.js"
+    },
+    "./components/app/composerIsland/LastTurnUsageBreakdown": {
+      "types": "./dist/components/app/composerIsland/LastTurnUsageBreakdown.d.ts",
+      "import": "./dist/components/app/composerIsland/LastTurnUsageBreakdown.js"
+    },
+    "./components/app/AccountModelPicker": {
+      "types": "./dist/components/app/AccountModelPicker.d.ts",
+      "import": "./dist/components/app/AccountModelPicker.js"
     }
   },
   "files": [

@@ -19,10 +19,21 @@ export interface LastTurnUsageBreakdownProps {
 }
 
 /** Compact, honest input/output accounting for the most recently completed turn. */
+export interface LastTurnUsageClassNames {
+  root: string;
+  context: string;
+}
+
+const DEFAULT_CLASS_NAMES: LastTurnUsageClassNames = {
+  root: "grid gap-1.5 border-t border-line/70 pt-2 text-[11px] text-text-3",
+  context: "text-[10px] text-text-3",
+};
+
 export function LastTurnUsageBreakdown({
+  classNames = DEFAULT_CLASS_NAMES,
   events = [],
   usage,
-}: LastTurnUsageBreakdownProps) {
+}: LastTurnUsageBreakdownProps & { classNames?: LastTurnUsageClassNames }) {
   const projected = useMemo(
     () => usage ?? projectLastTurnUsage(events),
     [events, usage],
@@ -34,7 +45,7 @@ export function LastTurnUsageBreakdown({
   return (
     <section
       aria-label="Last turn usage"
-      className="grid gap-1.5 border-t border-line/70 pt-2 text-[11px] text-text-3"
+      className={classNames.root}
       data-testid="last-turn-usage"
     >
       <div className="flex items-center gap-1.5 font-medium text-text-2">
@@ -51,7 +62,7 @@ export function LastTurnUsageBreakdown({
         <span title="Estimated cost">Est. {formatCost(projected.costUsd)}</span>
       </div>
       {projected.contextTokens > 0 ? (
-        <span className="text-[10px] text-text-3">
+        <span className={classNames.context}>
           Context {formatTokenCount(projected.contextTokens)} · {Math.round(projected.contextPercent * 100)}%
         </span>
       ) : null}

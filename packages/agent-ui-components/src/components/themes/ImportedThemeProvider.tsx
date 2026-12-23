@@ -12,8 +12,7 @@ import {
 } from "@rightkit/agent-ui-core/state/importedThemeStore";
 
 /**
- * Hermes lineage: themes/context.tsx.
- * The provider is deliberately separate from the host app existing themeStore:
+ * The provider is deliberately separate from the host's existing themeStore:
  * the latter owns the locked shell base, while this provider owns imported
  * palette selection and live accent retinting.
  */

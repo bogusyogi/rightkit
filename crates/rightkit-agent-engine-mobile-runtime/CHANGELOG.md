@@ -2,6 +2,9 @@
 
 ## 0.2.0
 
+- `android::host` and `export_android_natives!`: the JNI surface bound with `RegisterNatives` to a class the host names.
+- The `android` feature takes `jni` 0.22.4 boolean arguments as `bool`.
+
 - Requires `rightkit-agent-coding-tools` 0.3.0.
 - Requires `rightkit-agent-config` 0.2.0.
 - Requires `rightkit-agent-engine-core` 0.3.0.
