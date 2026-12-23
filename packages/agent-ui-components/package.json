@@ -80,6 +80,10 @@
       "types": "./dist/components/sessionListRows.d.ts",
       "import": "./dist/components/sessionListRows.js"
     },
+    "./components/useSessionListRows": {
+      "types": "./dist/components/useSessionListRows.d.ts",
+      "import": "./dist/components/useSessionListRows.js"
+    },
     "./components/sessionRowState": {
       "types": "./dist/components/sessionRowState.d.ts",
       "import": "./dist/components/sessionRowState.js"
