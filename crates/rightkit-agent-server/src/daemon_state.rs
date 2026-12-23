@@ -21,11 +21,12 @@ use rightkit_agent_orchestration::coding::subagent_routing::{
 
 use crate::api::DaemonSubagentSupervisor;
 use crate::api::{
-    build_subagent_fork, cleanup_subagent_worktree, decorate_user_payload_with_system_reminder,
-    dynamic_user_turn_reminder, lock_recover, native_spawn_route, now_iso, now_millis,
-    prepare_subagent_workspace, publish_agent_roster, record_subagent_runtime_span,
-    record_subagent_transcript_artifact, BudgetDecision, DaemonState, LiveSession, RunBudgetLedger,
-    RunSubagentBudget, SubagentIdentity, SubagentSpan, SubagentSpanExecution, SubagentSpanSubject,
+    build_subagent_fork, can_isolate_subagent, cleanup_subagent_worktree,
+    decorate_user_payload_with_system_reminder, dynamic_user_turn_reminder, lock_recover,
+    native_spawn_route, now_iso, now_millis, prepare_subagent_workspace, publish_agent_roster,
+    record_subagent_runtime_span, record_subagent_transcript_artifact, BudgetDecision, DaemonState,
+    LiveSession, RunBudgetLedger, RunSubagentBudget, SubagentIdentity, SubagentSpan,
+    SubagentSpanExecution, SubagentSpanSubject,
 };
 use crate::api_stores::update_team_store;
 
@@ -1633,9 +1634,13 @@ impl DaemonState {
                 };
                 // This child's own slot is already admitted, so more than one means another
                 // child of the same parent is running. A worktree is cut from the parent's HEAD,
-                // so a workspace with no commit yet (or outside git) keeps the shared workspace:
+                // so a workspace with no commit yet (or outside git, or whose git data the sandbox
+                // keeps out of reach) keeps the shared workspace:
                 // the default must not fail a child the caller never asked to isolate.
-                if in_flight > 1 && workspace_has_head_commit(&parent_workspace).await {
+                if in_flight > 1
+                    && workspace_has_head_commit(&parent_workspace).await
+                    && can_isolate_subagent(&parent_workspace)
+                {
                     options.worktree = Some(rightkit_agent_coding_tools::SubagentWorktreeOptions {
                         branch: None,
                         path: None,
