@@ -590,7 +590,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::disallowed_methods)]
     fn style_conversion_correctness() {
         let syn = SyntectStyle {
             foreground: syntect::highlighting::Color {
