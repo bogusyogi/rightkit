@@ -5,49 +5,31 @@ import type { DaemonConfig, ProtocolEvent } from "../lib/types.js";
 export type SubAgentStatus = "running" | "completed" | "cancelled";
 
 export interface SubAgentState {
-  /** Lifecycle of this sub-agent, set by spawn/complete/cancel/roster events. */
   status: SubAgentStatus;
   subSessionId: string;
   role: string;
   taskTitle: string;
-  /// Model this agent ran on. Without it the rail could not show that Pro's
-  /// multi-model routing was doing anything — every agent looked identical.
   model?: string;
-  /** Provider selected for this agent's authenticated CLI runtime. */
   providerId?: string;
-  /** Vendor-issued session identity, when the CLI has completed its handshake. */
   vendorSessionId?: string;
-  /** Harness isolation mode applied to this agent. */
   isolationMode?: string;
   startedAt: number;
   success?: boolean;
   summary?: string;
   cancelledBy?: string;
-  // F1 agent rail: live metrics from `agentRosterUpdated`.
   tokensIn?: number;
   tokensOut?: number;
   cacheRead?: number;
   toolUses?: number;
   elapsedMs?: number;
   lastTools?: string[];
-  /// Parent agent's subSessionId, for rendering conductor → agent → subagent
-  /// hierarchy when a future daemon event supplies it; absent → flat list.
-  parentSubSessionId?: string;
-  /** Depth in the conductor → agent → subagent tree (0 = root). */
   depth?: number;
-  /** Owner role that spawned this agent. */
   owner?: string;
-  /** Task-graph edge this agent is executing. */
   taskEdge?: string;
-  /** Dependency edge blocking this agent, if any. */
   dependencyEdge?: string;
-  /** Worktree path this agent is confined to. */
   worktree?: string;
-  /** Authority level governing this agent's tool access. */
   authority?: string;
-  /** Lifecycle phase: spawning | running | done | failed | cancelled */
   lifecycle?: string;
-  /** Local receipt time of the newest roster/lifecycle update. */
   lastUpdatedAt?: number;
 }
 
@@ -68,7 +50,6 @@ export function reduceSubAgents(
         subSessionId?: string;
         role?: string;
         taskTitle?: string;
-        parentSubSessionId?: string;
         depth?: number;
         owner?: string;
         worktree?: string;
@@ -78,8 +59,6 @@ export function reduceSubAgents(
       const subSessionId = String(spawned.subSessionId ?? event.subSessionId);
       const existing = current.find((agent) => agent.subSessionId === subSessionId);
       if (existing) {
-        // Replay and reconnect can deliver the spawn after a roster snapshot.
-        // Refresh the receipt without regressing a terminal lifecycle.
         return current.map((agent) =>
           agent.subSessionId === subSessionId
             ? {
@@ -99,7 +78,6 @@ export function reduceSubAgents(
           taskTitle: String(spawned.taskTitle ?? event.taskTitle),
           status: "running" as SubAgentStatus,
           startedAt: now,
-          parentSubSessionId: spawned.parentSubSessionId as string | undefined,
           depth: spawned.depth as number | undefined,
           owner: spawned.owner as string | undefined,
           worktree: spawned.worktree as string | undefined,
@@ -162,15 +140,10 @@ export function reduceSubAgents(
         : [...current, cancelled];
     }
     case "agentRosterUpdated": {
-      // Merge live per-agent metrics from the daemon roster, preserving any
-      // taskTitle/status set by the spawn/complete events; append unseen rows.
-      // Roster rows may carry parentSubSessionId/depth/owner/taskEdge etc when
-      // daemon emits A-05 fields; fall back to existing when absent.
       const byId = new Map(current.map((a) => [a.subSessionId, a]));
       for (const row of event.agents) {
         const existing = byId.get(row.subSessionId);
         const raw = row as unknown as Record<string, unknown> & {
-          parentSubSessionId?: string;
           depth?: number;
           owner?: string;
           taskEdge?: string;
@@ -204,7 +177,6 @@ export function reduceSubAgents(
             (row.status === "done" ? true : row.status === "failed" ? false : undefined),
           summary: existing?.summary,
           cancelledBy: existing?.cancelledBy,
-          parentSubSessionId: raw.parentSubSessionId ?? existing?.parentSubSessionId,
           depth: raw.depth ?? existing?.depth,
           owner: raw.owner ?? existing?.owner,
           taskEdge: raw.taskEdge ?? existing?.taskEdge,
@@ -236,12 +208,10 @@ export function subAgentStatusForEvent(event: ProtocolEvent): string | null {
   return event.$kind === "subAgentSpawned" ? `Working: ${event.role}` : null;
 }
 
-// Running agents on top, then completed (success before failure), cancelled last.
-// Array.sort is stable, so spawn order is preserved within each rank.
 function statusRank(a: SubAgentState): number {
   if (a.status === "running") return 0;
   if (a.status === "completed") return a.success === false ? 2 : 1;
-  return 3; // cancelled
+  return 3;
 }
 
 export function sortAgents(agents: SubAgentState[]): SubAgentState[] {

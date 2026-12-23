@@ -3,7 +3,6 @@ import type { DaemonCliProvider } from "./daemon/cli-providers.js";
 import type { DriverBindingStatus, DriverKind, ExternalDriverKind } from "./types.js";
 import { hostAppName } from "../appName.js";
 
-/** One selectable model inside a conductor's nested models submenu. */
 export interface ConductorModelOption {
   id: string;
   label: string;
@@ -12,7 +11,6 @@ export interface ConductorModelOption {
 }
 
 export interface ConductorOption {
-  /** External CLI provider id. Native is the worker-model list, not a row. */
   kind: ExternalDriverKind;
   label: string;
   detail: string;
@@ -22,7 +20,6 @@ export interface ConductorOption {
   selectedModelId?: string;
 }
 
-/** Canonical built-in CLI providers, in engine registry order. */
 export const EXTERNAL_CONDUCTORS: CliProviderId[] = CLI_PROVIDER_IDS;
 
 function unavailable(
@@ -98,13 +95,6 @@ function providerOption(
   };
 }
 
-/**
- * Composer conductor rows from one live daemon CLI-provider snapshot.
- *
- * Models are never inferred: an unavailable or empty daemon catalog leaves
- * its provider typed but disabled, preventing a stale local model id from
- * launching a root session.
- */
 export function buildConductorOptions(params: {
   providers: DaemonCliProvider[];
   loading: boolean;
@@ -125,7 +115,6 @@ function conductorLabel(kind: DriverKind): string {
   return kind === "native" ? `Native ${hostAppName()}` : getProviderDisplay(kind).shortLabel;
 }
 
-/** What the composer pill says about its live conductor binding. */
 export function conductorPillLabel(
   kind: DriverKind,
   binding: DriverBindingStatus | null,

@@ -1,7 +1,7 @@
 import type { SessionRow, TranscriptMessage } from "@rightkit/agent-ui-core/lib/types";
+import { assistantToolCalls } from "@rightkit/agent-ui-core/lib/transcriptMessages";
 import { projectName } from "@rightkit/agent-ui-core/lib/utils";
 import { hostAppName, hostOption } from "../../appName.js";
-import { assistantToolCalls } from "@rightkit/agent-ui-core/lib/transcriptMessages";
 
 export interface SessionExportOptions {
   exportedAt?: string;

@@ -1,5 +1,7 @@
 import { create } from "zustand";
 
+import { writeStored } from "../lib/failures.js";
+
 import {
   REFERENCE_MAX_PER_SESSION,
   REFERENCE_STORAGE_KEY,
@@ -9,22 +11,8 @@ import {
   type ReferenceObject,
 } from "../lib/types/references.js";
 
-// D2 — typed ReferenceObject store.
-//
-// Sits beside `useComposerStore.attachments` (the legacy `Attachment` bytes
-// for image vision delivery) and adds `references: ReferenceObject[]` — the
-// metadata-only, persistent-across-restart chip strip that the desktop
-// composer and `TranscriptBubble` both render.
-//
-// Persistence: a single `localStorage` key (`cr.references.v1`) holds the
-// wire-friendly `ReferenceMeta[]` (no `previewUrl`, no `error`). On boot,
-// `restorePersisted` revives those into `ReferenceObject`s and stamps an
-// error state on image references whose bytes didn't survive the restart.
-
 export interface ReferenceStoreState {
-  /** All references currently attached to the composer. */
   references: ReferenceObject[];
-  /** Pending error from `restorePersisted` (e.g. quota, JSON parse). */
   restoreError: string | null;
   addReferences: (next: ReferenceObject[]) => void;
   removeReference: (id: ReferenceId) => void;
@@ -32,18 +20,12 @@ export interface ReferenceStoreState {
   clear: () => void;
   restorePersisted: () => void;
   persist: () => void;
-  /** Snapshot of the in-memory list as wire-friendly `ReferenceMeta[]`,
-   * mirroring the Rust `ReferenceMeta` shape on submit. */
   toWireMeta: () => import("../lib/types/references.js").ReferenceMeta[];
 }
 
 function writePersistedMeta(meta: import("../lib/types/references.js").ReferenceMeta[]) {
   if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(REFERENCE_STORAGE_KEY, JSON.stringify(meta));
-  } catch {
-    // localStorage may be unavailable (private mode, quota); fall through silently.
-  }
+  writeStored(REFERENCE_STORAGE_KEY, JSON.stringify(meta));
 }
 
 function dedupeById(refs: ReferenceObject[]): ReferenceObject[] {
@@ -91,7 +73,6 @@ export const useReferenceStore = create<ReferenceStoreState>((set, get) => ({
           : r,
       ),
     }));
-    // Errors are in-memory only — never persist.
   },
 
   clear() {

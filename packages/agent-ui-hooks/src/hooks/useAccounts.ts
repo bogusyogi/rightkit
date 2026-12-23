@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   accountHomeConflict,
   fetchAccounts,
@@ -8,19 +8,12 @@ import {
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 import { useAccountSelectionStore } from "@rightkit/agent-ui-core/state/accountSelectionStore";
 
-/**
- * Vendor accounts plus the selection for this session and project (issue #34).
- * The daemon is the source of truth; the local store is a cache refreshed on
- * session change. Nothing here switches accounts automatically.
- */
 export function useAccounts(
   config: DaemonConfig | null,
   sessionId: string | null,
   project: string | null,
 ) {
   const [accounts, setAccounts] = useState<Account[]>([]);
-  // Same-home rule (#343): set when the engine refuses to move a started chat to an account with a
-  // different config home. The UI offers a new session on that account instead.
   const [homeConflict, setHomeConflict] = useState<AccountHomeConflict | null>(null);
   const chatAccount = useAccountSelectionStore((s) => (sessionId ? s.chat[sessionId] : undefined));
   const projectAccount = useAccountSelectionStore((s) => (project ? s.project[project] : undefined));
@@ -42,15 +35,16 @@ export function useAccounts(
       .getState()
       .syncFromDaemon(config, sessionId, project)
       .catch(() => {
-        /* keep the cached selection when the daemon is unreachable */
       });
     return () => {
       cancelled = true;
     };
   }, [config, sessionId, project]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: sessionId is the trigger, not a value read here: a same-home conflict belongs to one session and must clear when the session changes.
+  const conflictSessionRef = useRef(sessionId);
   useEffect(() => {
+    if (conflictSessionRef.current === sessionId) return;
+    conflictSessionRef.current = sessionId;
     setHomeConflict(null);
   }, [sessionId]);
 

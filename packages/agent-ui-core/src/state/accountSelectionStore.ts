@@ -5,16 +5,15 @@ import {
   putSessionAccount,
 } from "../lib/accounts/accounts.js";
 import type { DaemonConfig } from "../lib/types.js";
+import { reportFailure, writeStored } from "../lib/failures.js";
 
 export const ACCOUNT_SELECTION_STORAGE_KEY = "cr.accounts.selection.v1";
 
 type Persisted = { chat: Record<string, string>; project: Record<string, string> };
 
 type State = Persisted & {
-  /** Cache-only setters. Use selectChatAccount / selectProjectDefault to persist via the daemon. */
   setChatAccount: (chatId: string, accountId: string) => void;
   setProjectDefault: (projectId: string, accountId: string) => void;
-  /** Persist through the daemon first; the local cache updates only when the daemon accepts. */
   selectChatAccount: (
     config: DaemonConfig,
     chatId: string,
@@ -26,13 +25,11 @@ type State = Persisted & {
     projectId: string,
     accountId: string,
   ) => Promise<void>;
-  /** Refresh the cache from the daemon, which is the source of truth. */
   syncFromDaemon: (
     config: DaemonConfig,
     chatId: string | null,
     projectId: string | null,
   ) => Promise<void>;
-  /** Chat choice wins, then project default. Never switches automatically. */
   resolveAccount: (chatId: string | null, projectId: string | null) => string | null;
 };
 
@@ -47,17 +44,13 @@ function read(): Persisted {
       return { chat: p.chat ?? {}, project: p.project ?? {} };
     }
   } catch {
-    /* fall through */
+    reportFailure("account_selection_read");
   }
   return { chat: {}, project: {} };
 }
 
 function write(p: Persisted) {
-  try {
-    localStorage.setItem(ACCOUNT_SELECTION_STORAGE_KEY, JSON.stringify(p));
-  } catch {
-    /* best effort */
-  }
+  writeStored(ACCOUNT_SELECTION_STORAGE_KEY, JSON.stringify(p));
 }
 
 function without(map: Record<string, string>, key: string): Record<string, string> {
@@ -94,8 +87,6 @@ export const useAccountSelectionStore = create<State>((set, get) => ({
     });
     set((s) => {
       let { chat, project } = s;
-      // A vanished account resolves to "unavailable", never to another account:
-      // drop the cached choice so the picker asks again.
       const id = selection.unavailable ? null : selection.accountId;
       if (chatId) {
         chat = selection.source === "session" && id ? { ...chat, [chatId]: id } : without(chat, chatId);

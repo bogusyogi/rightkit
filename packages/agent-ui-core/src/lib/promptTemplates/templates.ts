@@ -1,24 +1,7 @@
 import type { SelectedStyle } from "./styles.js";
-
-export type TemplateCategory =
-  | "debugging"
-  | "refactoring"
-  | "performance"
-  | "security"
-  | "testing"
-  | "architecture"
-  | "documentation"
-  | "git-review"
-  | "product"
-  | "planning"
-  | "design"
-  | "devops"
-  | "data"
-  | "ai-ml"
-  | "incident"
-  | "business"
-  | "monetization"
-  | "legal";
+import type { TemplateCategory } from "./templateCategories.js";
+export { TEMPLATE_CATEGORIES } from "./templateCategories.js";
+export type { TemplateCategory } from "./templateCategories.js";
 
 export interface PromptTemplate {
   id: string;
@@ -32,29 +15,7 @@ export interface PromptTemplate {
   group?: string;
 }
 
-export const TEMPLATE_CATEGORIES: Record<TemplateCategory, { label: string; icon: string }> = {
-  debugging:     { label: "Debugging",         icon: "~" },
-  refactoring:   { label: "Refactoring",       icon: ">" },
-  performance:   { label: "Performance",       icon: "*" },
-  security:      { label: "Security",          icon: "#" },
-  testing:       { label: "Testing",           icon: "?" },
-  architecture:  { label: "Architecture",      icon: "^" },
-  documentation: { label: "Documentation",     icon: "=" },
-  "git-review":  { label: "Git & Code Review", icon: "@" },
-  product:       { label: "Product Management", icon: "%" },
-  planning:      { label: "Planning & Strategy", icon: "&" },
-  design:        { label: "UX & Design",        icon: "+" },
-  devops:        { label: "DevOps & Infra",    icon: "!" },
-  data:          { label: "Data & Analytics",  icon: ":" },
-  "ai-ml":       { label: "AI & ML",           icon: "$" },
-  incident:      { label: "Incident Response", icon: ";" },
-  business:      { label: "Business & Growth", icon: "'" },
-  monetization:  { label: "Monetization",     icon: "¢" },
-  legal:         { label: "Legal & Compliance", icon: "§" },
-};
-
 export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
-  // ── Debugging (5) ──
   {
     id: "debug-root-cause",
     name: "Root Cause Analysis",
@@ -121,7 +82,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Refactoring (5) ──
   {
     id: "refactor-extract",
     name: "Extract & Simplify",
@@ -188,7 +148,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Performance (5) ──
   {
     id: "perf-profile",
     name: "Performance Profiling",
@@ -255,7 +214,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Security (4) ──
   {
     id: "sec-audit",
     name: "Security Audit",
@@ -309,7 +267,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Testing (4) ──
   {
     id: "test-unit",
     name: "Unit Test Generation",
@@ -363,7 +320,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Architecture (4) ──
   {
     id: "arch-review",
     name: "Architecture Review",
@@ -417,7 +373,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Documentation (4) ──
   {
     id: "doc-api",
     name: "API Documentation",
@@ -471,7 +426,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Git & Code Review (4) ──
   {
     id: "git-review",
     name: "Code Review",
@@ -525,7 +479,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Product Management (4) ──
   {
     id: "product-prd",
     name: "PRD Writing",
@@ -579,7 +532,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Planning & Strategy (4) ──
   {
     id: "planning-sprint",
     name: "Sprint Planning",
@@ -633,7 +585,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── UX & Design (4) ──
   {
     id: "design-ux-review",
     name: "UX Heuristic Review",
@@ -687,7 +638,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Prompt Analysis (3) ──
   {
     id: "analysis-error-discovery",
     name: "Error Discovery & Fix",
@@ -728,7 +678,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Security (expanded) ──
   {
     id: "sec-secrets",
     name: "Secrets & Credentials Audit",
@@ -769,7 +718,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Architecture (expanded) ──
   {
     id: "arch-event-driven",
     name: "Event-Driven Architecture",
@@ -810,7 +758,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Testing (expanded) ──
   {
     id: "test-e2e",
     name: "E2E Test Scenario",
@@ -838,7 +785,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Documentation (expanded) ──
   {
     id: "doc-rfc",
     name: "Technical RFC / Design Doc",
@@ -866,7 +812,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Product Management (expanded) ──
   {
     id: "product-gtm",
     name: "Go-to-Market Plan",
@@ -920,7 +865,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Planning (expanded) ──
   {
     id: "planning-techdebt",
     name: "Technical Debt Assessment",
@@ -961,7 +905,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── DevOps & Infrastructure (5 — NEW CATEGORY) ──
   {
     id: "devops-cicd",
     name: "CI/CD Pipeline Design",
@@ -1028,7 +971,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Data & Analytics (4 — NEW CATEGORY) ──
   {
     id: "data-schema",
     name: "Database Schema Design",
@@ -1082,7 +1024,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── AI & ML (4 — NEW CATEGORY) ──
   {
     id: "ai-prompt-eng",
     name: "Prompt Engineering",
@@ -1136,7 +1077,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Incident Response (4 — NEW CATEGORY) ──
   {
     id: "incident-postmortem",
     name: "Incident Postmortem",
@@ -1190,7 +1130,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Business & Growth (4 — NEW CATEGORY) ──
   {
     id: "biz-pitch",
     name: "Pitch Deck Outline",
@@ -1244,7 +1183,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Migrated v1 templates ──
   {
     id: "bug-fix",
     name: "Bug Fix",
@@ -1272,7 +1210,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Monetization ──
   {
     id: "monetize-revenue-model",
     name: "Revenue Model Design",
@@ -1365,7 +1302,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── Legal & Compliance (8) ──
   {
     id: "legal-privacy-policy",
     name: "Privacy Policy Generator",
@@ -1471,7 +1407,6 @@ export const BUILT_IN_TEMPLATES: PromptTemplate[] = [
     },
   },
 
-  // ── End-to-End Feature Development ──
   {
     id: "product-feature-e2e",
     name: "Feature Development (End-to-End)",

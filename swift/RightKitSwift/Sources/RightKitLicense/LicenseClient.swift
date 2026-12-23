@@ -1210,6 +1210,29 @@ public final class LicenseController: ObservableObject {
     /// See `BridgeConsumptionGate`. Always false for controllers built with `init(client:)`.
     public var isBridgeConsumptionSuppressed: Bool { bridgeConsumption?.isSuppressed ?? false }
 
+    /// Pro from a verified signed token, restricted to `allowedEntitlementScopes`. ``isProCandidate``
+    /// does not check scope, and lease renewal does not validate it, so this fails closed: no
+    /// readable device id, or a disallowed scope on the record or in the signed claim, is not Pro.
+    public var isProWithinAllowedScopes: Bool {
+        let deviceId = client.configuration.deviceID()
+        guard !deviceId.isEmpty, let license, let key = client.configuration.publicKeyBase64url,
+              let claims = license.authorizedClaims(
+                publicKeyBase64url: key, app: client.configuration.app, deviceId: deviceId,
+                requireActiveStatus: client.configuration.requireActiveStatus,
+                acceptedTokenVersions: client.configuration.acceptedTokenVersions
+              ), claims.isPro else { return false }
+        let allowed = client.configuration.allowedEntitlementScopes
+        return (claims.scope.map(allowed.contains) ?? true)
+            && (license.entitlementScope.map(allowed.contains) ?? true)
+    }
+
+    /// Not ``isProWithinAllowedScopes`` and no activation token to refresh or exchange with:
+    /// only re-entering the key repairs the record.
+    public var needsReconnectWithinAllowedScopes: Bool {
+        guard let license, !isProWithinAllowedScopes else { return false }
+        return license.activationToken?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+    }
+
     /// This device holds a record that is not Pro and has no activation token to recover with;
     /// only an explicit re-activation repairs it. See `StoredLicense.needsReconnect`.
     public var needsReconnect: Bool {

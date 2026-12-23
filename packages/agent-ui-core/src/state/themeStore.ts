@@ -3,6 +3,7 @@ import { applyStoredThemeSync, createThemeStore } from "@rightkit/react-shell";
 import { applyTokens, presetTokens, type TokenPreset } from "@rightkit/theme";
 import paletteData from "./palettes.json" with { type: "json" };
 import { hostOption } from "../appName.js";
+import { writeStored } from "../lib/failures.js";
 
 export type Theme = "dark" | "light";
 export type Palette = "coderight" | "heardright" | "viewright" | "scraperight" | "mailright";
@@ -58,11 +59,6 @@ function readStoredPalette(): Palette {
   }
 }
 
-/**
- * Shared with RightKit's ShellProvider (`themeStore` prop) so both sides agree on the choice.
- * the host app contract is that dark is the index.css :root default (attribute absent) and only
- * light sets data-theme="light", which is RightKit's `darkRemovesAttribute`.
- */
 const THEME_OPTIONS = {
   storageKey: THEME_KEY,
   darkRemovesAttribute: true,
@@ -71,7 +67,6 @@ const THEME_OPTIONS = {
 
 export const shellThemeStore = createThemeStore(THEME_OPTIONS);
 
-/** Palette mode for a choice; "system" resolves through the store's own OS query, the same one that paints data-theme. */
 function toTheme(choice: "light" | "dark" | "system"): Theme {
   return shellThemeStore.resolved(choice);
 }
@@ -79,7 +74,6 @@ function toTheme(choice: "light" | "dark" | "system"): Theme {
 let undoPalette: (() => void) | null = null;
 
 function applyPalette(palette: Palette, theme: Theme) {
-  // the host app is the default :root palette (nothing applied); siblings apply a RightKit token preset.
   if (!hasDom()) return;
   undoPalette?.();
   undoPalette = null;
@@ -87,12 +81,10 @@ function applyPalette(palette: Palette, theme: Theme) {
   undoPalette = applyTokens(presetTokens(PRESETS[palette][theme]));
 }
 
-// Before first render: the stored theme lands on <html> synchronously (RightKit's boot step).
 applyStoredThemeSync(THEME_OPTIONS);
 const INITIAL_THEME = toTheme(shellThemeStore.read());
 const INITIAL_PALETTE = readStoredPalette();
 applyPalette(INITIAL_PALETTE, INITIAL_THEME);
-// A theme change made through RightKit's ShellProvider re-layers the active palette's mode.
 let activePalette: Palette = INITIAL_PALETTE;
 shellThemeStore.subscribe((choice) => applyPalette(activePalette, toTheme(choice)));
 
@@ -101,17 +93,12 @@ interface ThemeStoreState {
   setPalette: (palette: Palette) => void;
 }
 
-/** Palette choice only. The light/dark choice is RightKit's theme store (`useTheme()`). */
 export const useThemeStore = create<ThemeStoreState>((set) => ({
   palette: INITIAL_PALETTE,
   setPalette(palette) {
     activePalette = palette;
     applyPalette(palette, toTheme(shellThemeStore.read()));
-    try {
-      localStorage.setItem(PALETTE_KEY, palette);
-    } catch {
-      /* ignore */
-    }
+    writeStored(PALETTE_KEY, palette);
     set({ palette });
   },
 }));

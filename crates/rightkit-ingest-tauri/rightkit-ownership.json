@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-ingest-tauri",
+  "capabilities": [
+    {
+      "capability": "ingest-tauri",
+      "summary": "Tauri side of a desktop ingestion app over rightkit-ingest-engine: engine supervisor, commands, sign-in browser, playback, licence and Pro bridge, sync transport, legal gate, diagnostics and startup.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import type { QuestionAnswers } from "../questionAnswers.js";
 import type {
   AwaySummary,
   DaemonConfig,
@@ -11,7 +12,12 @@ import type {
   PersistentPermissionRuleScope,
   PersistentPermissionRuleStore,
   ProtocolEvent,
+  ApprovalRememberScope,
+  SessionAgentRoster,
+  SessionPendingResponse,
   SessionRow,
+  ToolApprovalReply,
+  TranscriptStepsResponse,
   SessionSpecCompletion,
   TranscriptMessage,
   UntrustedContentAudit,
@@ -24,6 +30,15 @@ import { daemonFetch } from "./transport.js";
 
 export async function deleteSession(config: DaemonConfig, sessionId: string): Promise<void> {
   await requestDaemonApi(config, "deleteSessionsById", {
+    pathParams: { id: sessionId },
+  });
+}
+
+export async function markSessionSeen(
+  config: DaemonConfig,
+  sessionId: string,
+): Promise<{ seenAt: string }> {
+  return requestDaemonApi<{ seenAt: string }>(config, "postSessionsByIdSeen", {
     pathParams: { id: sessionId },
   });
 }
@@ -312,7 +327,6 @@ export async function patchSession(
     title?: string;
     tags?: string[];
     model?: string;
-    /** A `[provider-routes]` id; with `model`, runs the session on that route. */
     providerId?: string;
     inferenceSelection?: InferenceSelection;
     status?: string;
@@ -361,12 +375,6 @@ export async function getSessionEventHistory(
       query: { after: Math.max(0, afterSeq) },
     });
   } catch (err) {
-    // "No events after this cursor" is the normal state on session open and on
-    // every catch-up poll once the transcript is current: the daemon answers
-    // `after >= maxSeq` with 404, not an empty 200. Treating that 404 as an
-    // empty page turns a red "Event history failed" toast — fired on every
-    // healthy open of a session with no unseen events — back into what it is:
-    // nothing new. Any other status still propagates.
     if (err instanceof Error && / failed: 404\b/.test(err.message)) {
       return [];
     }
@@ -406,10 +414,93 @@ export async function resolveToolApproval(
   toolCallId: string,
   approved: boolean,
   reason?: string,
-): Promise<void> {
-  await requestDaemonApi(config, "postSessionsByIdToolApproval", {
+  remember?: ApprovalRememberScope,
+): Promise<ToolApprovalReply> {
+  return requestDaemonApi<ToolApprovalReply>(config, "postSessionsByIdToolApproval", {
     pathParams: { id: sessionId },
-    body: { toolCallId, approved, reason },
+    body: { toolCallId, approved, reason, remember },
+  });
+}
+
+export async function getSessionPending(
+  config: DaemonConfig,
+  sessionId: string,
+): Promise<SessionPendingResponse> {
+  return requestDaemonApi<SessionPendingResponse>(config, "getSessionsByIdPending", {
+    pathParams: { id: sessionId },
+  });
+}
+
+export async function getTranscriptSteps(
+  config: DaemonConfig,
+  sessionId: string,
+): Promise<TranscriptStepsResponse> {
+  return requestDaemonApi<TranscriptStepsResponse>(config, "getSessionsByIdTranscriptSteps", {
+    pathParams: { id: sessionId },
+  });
+}
+
+interface DaemonRequestOptions {
+  method: "GET" | "POST" | "PATCH" | "DELETE";
+  query?: Record<string, string | number | boolean | null | undefined>;
+  body?: unknown;
+  pathParams?: Record<string, string | number>;
+}
+
+function buildPath(template: string, pathParams: Record<string, string | number> = {}): string {
+  return template.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, (_, key: string) => {
+    const value = pathParams[key];
+    if (value === undefined) {
+      throw new Error(`missing daemon path param: ${key}`);
+    }
+    return encodeURIComponent(String(value));
+  });
+}
+
+async function requestDaemon<TResponse = unknown>(
+  config: DaemonConfig,
+  template: string,
+  options: DaemonRequestOptions,
+): Promise<TResponse> {
+  const baseUrl = config.url.replace(/\/+$/, "");
+  const url = new URL(`${baseUrl}${buildPath(template, options.pathParams ?? {})}`);
+  for (const [key, value] of Object.entries(options.query ?? {})) {
+    if (value !== null && value !== undefined) {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  const headers = new Headers();
+  if (config.token && !headers.has("authorization")) {
+    headers.set("authorization", `Bearer ${config.token}`);
+  }
+  const init: RequestInit = {
+    method: options.method,
+    headers,
+  };
+  if (options.body !== undefined) {
+    headers.set("content-type", "application/json");
+    init.body = JSON.stringify(options.body);
+  }
+  const response = await daemonFetch(config, url, init);
+  if (!response.ok) {
+    throw new Error(
+      `${options.method} ${template} failed: ${response.status} ${response.statusText}`,
+    );
+  }
+  if (response.status === 204) {
+    return undefined as TResponse;
+  }
+  return (await response.json()) as TResponse;
+}
+
+export async function getSessionAgentRoster(
+  config: DaemonConfig,
+  sessionId: string,
+): Promise<SessionAgentRoster> {
+  return requestDaemon<SessionAgentRoster>(config, "/sessions/:id/agents", {
+    method: "GET",
+    pathParams: { id: sessionId },
+    query: { withMain: true },
   });
 }
 
@@ -453,7 +544,7 @@ export async function answerQuestion(
   config: DaemonConfig,
   sessionId: string,
   questionId: string,
-  answers: Record<string, string | string[]>,
+  answers: QuestionAnswers,
 ): Promise<void> {
   await requestDaemonApi(config, "postSessionsByIdAnswerQuestion", {
     pathParams: { id: sessionId },

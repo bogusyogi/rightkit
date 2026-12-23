@@ -1,6 +1,3 @@
-// Storage/display adapter for the host app persisted combo strings ("mod+k t", "mod+comma", "__unassigned__").
-// Matching, sequences, suspension and conflicts between registered bindings run in RightKit's
-// `createShortcutRegistry` (see ./dispatcher.ts); this file only converts to and from its chord vocabulary.
 import { getPlatform } from "@rightkit/platform-ui";
 import { formatChord } from "@rightkit/platform-ui/headless";
 import { canonicalChord } from "@rightkit/react-shell";
@@ -122,7 +119,7 @@ function normalizeChord(combo: ShortcutCombo): ShortcutCombo {
 export function isValidShortcutCombo(combo: ShortcutCombo): boolean {
   if (isUnassignedShortcut(combo)) return true;
   const parsed = parseShortcut(combo);
-  return parsed !== undefined && parsed.chords.every((chord) => chord.key.trim().length > 0);
+  return parsed?.chords.every((chord) => chord.key.trim().length > 0) ?? false;
 }
 
 export function parseShortcut(combo: ShortcutCombo): ParsedShortcut | undefined {
@@ -161,8 +158,6 @@ export function formatShortcutForDisplay(
 }
 
 function formatChordForDisplay(parsed: ParsedShortcutChord, platform: "macos" | "other"): string {
-  // Modifier and key spelling comes from RightKit's `formatChord` (mod/ctrl/shift/alt render as
-  // the platform's own symbols or words); `KEY_LABEL_MAP` keeps the host app wording for named keys.
   const tokens: string[] = MODIFIER_PRIORITY.filter((modifier) => parsed.modifiers.has(modifier));
   if (parsed.key) tokens.push(parsed.key.toLowerCase());
   return formatChord(tokens.join("+"), platform === "macos" ? "macos" : "windows", {
@@ -184,7 +179,6 @@ export function getShortcutConflict(left: ShortcutCombo, right: ShortcutCombo): 
 
 const RIGHTKIT_KEY_TOKENS: Record<string, string> = { comma: ",", period: ".", minus: "-" };
 
-/** the host app combo to a RightKit registry chord; null when unassigned or invalid. */
 export function toRightKitChord(combo: ShortcutCombo): string | null {
   const normalized = normalizeCombo(combo);
   if (!normalized || normalized === UNASSIGNED_SHORTCUT) return null;

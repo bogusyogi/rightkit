@@ -1,11 +1,3 @@
-/**
- * Generation-gated state for one daemon connection bootstrap.
- *
- * This is a direct renderer-side port of Hermes Agent's
- * `backend-connection-state.ts`. A generation changes whenever the active
- * connection is invalidated, so late probes and process exits cannot publish
- * state into a newer attempt.
- */
 export type ConnectionAttempt<TConnection> = {
   generation: number;
   promise: Promise<TConnection> | null;
@@ -89,8 +81,3 @@ export function createConnectionAttemptState<TProcess, TConnection>() {
     },
   };
 }
-
-/** Compatibility name retained for callers ported from the Hermes donor. */
-export const createBackendConnectionState = createConnectionAttemptState;
-export type BackendConnectionAttempt<TConnection> = ConnectionAttempt<TConnection>;
-export type BackendProcessOwner<TProcess> = ConnectionProcessOwner<TProcess>;

@@ -170,10 +170,6 @@ export const BUILT_IN_ROLES: RoleDefinition[] = [
   },
 ];
 
-/**
- * Merge multiple role definitions into a single system instruction string.
- * Deterministic: same roleIds order always produces the same output.
- */
 export function mergeRoles(roleIds: string[], allRoles: RoleDefinition[]): string {
   const resolved = roleIds
     .map((id) => allRoles.find((r) => r.id === id))
@@ -182,7 +178,6 @@ export function mergeRoles(roleIds: string[], allRoles: RoleDefinition[]): strin
   if (resolved.length === 0) return "";
   if (resolved.length === 1) return resolved[0].systemInstruction;
 
-  // Build combined opening: "You are a X and Y." or "You are a X, Y, and Z."
   const labels = resolved.map((r) => r.label);
   const article = /^[aeiou]/i.test(labels[0]) ? "an" : "a";
   let opening: string;
@@ -194,7 +189,6 @@ export function mergeRoles(roleIds: string[], allRoles: RoleDefinition[]): strin
     opening = `You are ${article} ${rest.join(", ")}, and ${last}.`;
   }
 
-  // Build capabilities as sentences
   const capabilities: string[] = [];
   const seen = new Set<string>();
   for (const role of resolved) {
@@ -205,20 +199,16 @@ export function mergeRoles(roleIds: string[], allRoles: RoleDefinition[]): strin
       const key = stripped.toLowerCase();
       if (!seen.has(key)) {
         seen.add(key);
-        // Capitalize first letter and ensure period
         const sentence = stripped.charAt(0).toUpperCase() + stripped.slice(1);
-        capabilities.push(sentence.endsWith(".") ? sentence : sentence + ".");
+        capabilities.push(sentence.endsWith(".") ? sentence : `${sentence}.`);
       }
     }
   }
 
   if (capabilities.length === 0) return opening;
-  return opening + " " + capabilities.join(" ");
+  return `${opening} ${capabilities.join(" ")}`;
 }
 
-/**
- * Validate a custom role definition.
- */
 export function validateCustomRole(
   role: Omit<RoleDefinition, "id" | "builtIn">,
   existingRoles: RoleDefinition[],

@@ -26,8 +26,11 @@ export interface ConcealedClipboard {
 }
 
 export interface SecretClipboardOptions {
-  /** Page clipboard. Used for text that is not secret, and for secrets when there is no `concealed` backend. */
-  text: TextClipboard;
+  /**
+   * Page clipboard, `navigator.clipboard` when omitted. Used for text that is not secret, and for secrets when there is
+   * no `concealed` backend.
+   */
+  text?: TextClipboard;
   concealed?: ConcealedClipboard;
   /** How long a copied secret stays. Defaults to `CLIPBOARD_CLEAR_MS`. */
   clearMs?: number;
@@ -52,10 +55,16 @@ export interface SecretClipboard {
 /** Why a copy did not stay: the clipboard was cleared, for a lock as a rule, before the copy finished. */
 const OVERTAKEN = "The clipboard was cleared before the copy finished.";
 
+// The page is looked up at each use, so building a clipboard needs none.
+const pageClipboard: TextClipboard = {
+  writeText: (value) => navigator.clipboard.writeText(value),
+  readText: () => navigator.clipboard.readText(),
+};
+
 type Pending = { timer: ReturnType<typeof setTimeout>; clear: () => Promise<ClearOutcome> };
 
 export function createSecretClipboard(options: SecretClipboardOptions): SecretClipboard {
-  const { text, concealed } = options;
+  const { text = pageClipboard, concealed } = options;
   const clearMs = options.clearMs ?? CLIPBOARD_CLEAR_MS;
   let keyPromise: Promise<CryptoKey> | undefined;
   let pending: Pending | undefined;

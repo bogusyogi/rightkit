@@ -44,6 +44,11 @@ export function parseExternalizedOutput(text: string): ExternalizedOutput | null
   return { bytes, refId, path, preview };
 }
 
+export function stripInterjectionEnvelope(text: string): string {
+  const body = /^[^\n]*\n<user_query>\n([\s\S]*)\n<\/user_query>\n[^\n]*$/.exec(text.trim());
+  return body ? body[1] : text;
+}
+
 /**
  * Strip agent bookkeeping from tool output before it is shown to a person.
  *

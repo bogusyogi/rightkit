@@ -1,0 +1,258 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { UPDATE_MESSAGES, createUpdateFlow } from "../dist/native/index.js";
+
+const checkAvailable = (extra = {}) => ({
+  available: true, kind: "patch", version: "0.2.0", eligible: true, refusal: "none", handleId: "h1", checkedAt: 1, fresh: true, ...extra,
+});
+const checkCurrent = { available: false, eligible: false, refusal: "none", checkedAt: 1, fresh: true };
+const releaseStatus = (patchVersion, updateVersion = null) => ({
+  schema: 1, appKey: "example", platform: "macos", patchVersion, updateVersion,
+});
+const downloaded = { handleId: "h1", state: "downloaded", message: "none" };
+const installing = { state: "installing", message: "none" };
+
+function transport(handlers) {
+  const calls = [];
+  return {
+    calls,
+    async invoke(command, args) {
+      calls.push(command);
+      const handler = handlers[command];
+      if (handler === undefined) throw new Error(`unexpected command ${command}`);
+      return typeof handler === "function" ? handler(args) : handler;
+    },
+    async listen() { return () => {}; },
+  };
+}
+
+function memoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => { map.set(key, value); },
+    removeItem: (key) => { map.delete(key); },
+    has: (key) => map.has(key),
+  };
+}
+
+function harness(handlers, options = {}) {
+  const t = transport(handlers);
+  const storage = options.storage ?? memoryStorage();
+  const opened = [];
+  const logged = [];
+  const flow = createUpdateFlow({
+    transport: t,
+    appVersion: options.appVersion ?? "0.2.0",
+    appKey: "example",
+    installerPaths: { macos: "mac/current/Example.dmg", windows: "windows/current/Example_x64-setup.exe" },
+    isMacOS: options.isMacOS ?? (() => true),
+    openExternal: async (url) => { opened.push(url); },
+    storage,
+    checkCacheKey: "test.updateCheck",
+    checkCacheTtlMs: options.ttl ?? 60_000,
+    legacyStorageKeys: options.legacyStorageKeys,
+    logEvent: (name) => logged.push(name),
+  });
+  return { t, flow, storage, opened, logged };
+}
+
+function run(flow) {
+  const seen = { version: "", tier: null, states: [] };
+  return flow.checkForUpdate(
+    (v) => { seen.version = v; },
+    (s) => { seen.states.push(s); },
+    (tier) => { seen.tier = tier; },
+  ).then((state) => ({ state, seen }));
+}
+
+test("an available eligible update is checked, then downloaded, installed and relaunched", async () => {
+  const { t, flow } = harness({
+    rightkit_update_check: checkAvailable(),
+    rightkit_update_download: downloaded,
+    rightkit_update_install: installing,
+    rightkit_update_relaunch: () => undefined,
+  });
+  const { state, seen } = await run(flow);
+  assert.equal(state, "available");
+  assert.equal(seen.version, "0.2.0");
+  assert.equal(seen.tier, "patch");
+  const states = [];
+  const installed = await flow.installPendingUpdate((s) => states.push(s));
+  assert.equal(installed, "installing");
+  assert.deepEqual(states, ["installing"]);
+  assert.deepEqual(t.calls.slice(-4), ["rightkit_update_check", "rightkit_update_download", "rightkit_update_install", "rightkit_update_relaunch"]);
+});
+
+test("install with no pending check does nothing", async () => {
+  const { flow, t } = harness({});
+  assert.equal(await flow.installPendingUpdate(() => {}), "idle");
+  assert.equal(t.calls.length, 0);
+});
+
+test("a failed relaunch after a completed install still reports installing", async () => {
+  const { flow } = harness({
+    rightkit_update_check: checkAvailable(),
+    rightkit_update_download: downloaded,
+    rightkit_update_install: installing,
+    rightkit_update_relaunch: () => { throw new Error("refused"); },
+  });
+  await run(flow);
+  assert.equal(await flow.installPendingUpdate(() => {}), "installing");
+});
+
+test("a licence refusal at check time shows the licence state, not a failure", async () => {
+  const { flow } = harness({ rightkit_update_check: checkAvailable({ eligible: false, refusal: "notLicensed", handleId: undefined }) });
+  const { state } = await run(flow);
+  assert.equal(state, "license-required");
+});
+
+test("a licence refusal on download keeps the handle and shows the licence state", async () => {
+  const { flow } = harness({
+    rightkit_update_check: checkAvailable(),
+    rightkit_update_download: { handleId: "h1", state: "refused", reason: "expired", message: "expired" },
+  });
+  await run(flow);
+  assert.equal(await flow.installPendingUpdate(() => {}), "license-required");
+});
+
+test("no live update with a newer paid release names the licence state with tier update", async () => {
+  const { flow } = harness({
+    rightkit_update_check: checkCurrent,
+    rightkit_update_release_status: releaseStatus(null, "0.3.0"),
+  });
+  const { state, seen } = await run(flow);
+  assert.equal(state, "license-required");
+  assert.equal(seen.version, "0.3.0");
+  assert.equal(seen.tier, "update");
+});
+
+test("a paid release that is not newer than the running build is current", async () => {
+  const { flow } = harness({
+    rightkit_update_check: checkCurrent,
+    rightkit_update_release_status: releaseStatus(null, "0.2.0"),
+  });
+  assert.equal((await run(flow)).state, "current");
+});
+
+test("a live check that fails falls back to the public release status and stages the manual download", async () => {
+  const { flow, opened } = harness({
+    rightkit_update_check: () => { throw new Error("network down"); },
+    rightkit_update_release_status: releaseStatus("0.2.1"),
+  });
+  const { state, seen } = await run(flow);
+  assert.equal(state, "available-external");
+  assert.equal(seen.version, "0.2.1");
+  assert.equal(flow.hasPendingExternalUpdate(), true);
+  await flow.openPendingExternalUpdate();
+  assert.equal(opened.length, 1);
+  assert.ok(opened[0].endsWith("/mac/current/Example.dmg"), opened[0]);
+});
+
+test("the Windows installer path is staged on a non-macOS host", async () => {
+  const { flow, opened } = harness({
+    rightkit_update_check: () => { throw new Error("network down"); },
+    rightkit_update_release_status: releaseStatus("0.2.1"),
+  }, { isMacOS: () => false });
+  await run(flow);
+  await flow.openPendingExternalUpdate();
+  assert.ok(opened[0].endsWith("/windows/current/Example_x64-setup.exe"), opened[0]);
+});
+
+test("an offline live check falls back to the public release status", async () => {
+  const { flow } = harness({
+    rightkit_update_check: checkAvailable({ eligible: false, refusal: "offline", available: true, handleId: undefined }),
+    rightkit_update_release_status: releaseStatus(null),
+  });
+  assert.equal((await run(flow)).state, "current");
+});
+
+test("an unparseable public version never counts as newer and never fails the check", async () => {
+  const { flow } = harness({
+    rightkit_update_check: () => { throw new Error("network down"); },
+    rightkit_update_release_status: releaseStatus("not-a-version", "also-bad"),
+  });
+  assert.equal((await run(flow)).state, "current");
+  assert.equal(flow.hasPendingExternalUpdate(), false);
+});
+
+test("a fresh current result is persisted and served inside the TTL without a network call", async () => {
+  const { flow, t, storage } = harness({
+    rightkit_update_check: checkCurrent,
+    rightkit_update_release_status: releaseStatus(null),
+  });
+  assert.equal((await run(flow)).state, "current");
+  assert.equal(storage.has("test.updateCheck"), true);
+  const again = await run(flow);
+  assert.equal(again.state, "current");
+  assert.equal(t.calls.filter((c) => c === "rightkit_update_check").length, 1);
+});
+
+test("a result that is outside the TTL runs a real check again", async () => {
+  const { flow, t } = harness({
+    rightkit_update_check: checkCurrent,
+    rightkit_update_release_status: releaseStatus(null),
+  }, { ttl: 0 });
+  await run(flow);
+  await run(flow);
+  assert.equal(t.calls.filter((c) => c === "rightkit_update_check").length, 2);
+});
+
+test("an install failure surfaces the native message, logs the event and stages the manual download on a patch", async () => {
+  const { flow, logged, opened } = harness({
+    rightkit_update_check: checkAvailable(),
+    rightkit_update_download: { handleId: "h1", state: "failed", message: "verifyFailed" },
+    rightkit_update_release_status: releaseStatus(null),
+  });
+  await run(flow);
+  let error = "";
+  const state = await flow.installPendingUpdate(() => {}, (m) => { error = m; });
+  assert.equal(state, "install-failed");
+  assert.equal(error, UPDATE_MESSAGES.verifyFailed);
+  assert.deepEqual(logged, ["update:install-failed"]);
+  assert.equal(flow.hasPendingExternalUpdate(), true);
+  await flow.openPendingExternalUpdate();
+  assert.equal(opened.length, 1);
+});
+
+test("the install handle is kept after a failure so the install can be retried", async () => {
+  let attempts = 0;
+  const { flow, t } = harness({
+    rightkit_update_check: checkAvailable(),
+    rightkit_update_download: () => { attempts += 1; return attempts === 1 ? { handleId: "h1", state: "failed", message: "networkUnavailable" } : downloaded; },
+    rightkit_update_install: installing,
+    rightkit_update_relaunch: () => undefined,
+  });
+  await run(flow);
+  assert.equal(await flow.installPendingUpdate(() => {}, () => {}), "install-failed");
+  assert.equal(await flow.installPendingUpdate(() => {}), "installing");
+  assert.equal(t.calls.filter((c) => c === "rightkit_update_download").length, 2);
+});
+
+test("a blank app version is refused, since the build did not set it", () => {
+  assert.throws(() => harness({}, { appVersion: "   " }), /app version/);
+});
+
+test("legacy storage keys are removed once when the flow is created", () => {
+  const storage = memoryStorage({ "old.key": "x", "keep.key": "y" });
+  harness({}, { storage, legacyStorageKeys: ["old.key"] });
+  assert.equal(storage.has("old.key"), false);
+  assert.equal(storage.has("keep.key"), true);
+});
+
+test("the updates adapter maps a current result and refuses an install with nothing pending", async () => {
+  const { flow } = harness({
+    rightkit_update_check: checkCurrent,
+    rightkit_update_release_status: releaseStatus(null),
+  });
+  const adapter = flow.createUpdatesAdapter();
+  assert.deepEqual(await adapter.check(), { kind: "up_to_date" });
+  assert.deepEqual(await adapter.install(), { kind: "error", message: "No update is ready to install. Check for updates first." });
+});
+
+test("the background check announces an eligible update only", async () => {
+  const eligible = harness({ rightkit_update_check: checkAvailable() }).flow;
+  assert.deepEqual(await eligible.checkForBackgroundUpdate(), { version: "0.2.0", tier: "patch" });
+  const ineligible = harness({ rightkit_update_check: checkAvailable({ eligible: false, refusal: "notLicensed", handleId: undefined }) }).flow;
+  assert.equal(await ineligible.checkForBackgroundUpdate(), null);
+});

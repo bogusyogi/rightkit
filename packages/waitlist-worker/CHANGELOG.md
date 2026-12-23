@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- `./cors` and `./rate-limit` entry points.
+
 ## 0.1.1
 
 - The rate-limit counter is keyed by the same hash as `ip_hash`. 0.1.0 stored the raw IP address as the key for an hour.

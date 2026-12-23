@@ -617,3 +617,7 @@ export {
   startBackgroundUpdateChecks,
   type QaUpdateStatusOptions,
 } from './session-helpers.js';
+export { tauriUpdateCheck, type TauriUpdaterUpdate } from './tauri-check.js';
+export * from './status-text.js';
+export { createLicensedUpdater, type LicensedUpdater, type LicensedUpdaterOptions } from './licensed-update.js';
+export { createTextRequestFetch, type TextRequestFetchOptions } from './request-fetch.js';

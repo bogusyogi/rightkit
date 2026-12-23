@@ -1,17 +1,3 @@
-// D4 — Delivery / Environments / Attention daemon clients.
-//
-// The D4 lane ships standalone route + contract fragments
-// (`engine/bins/coderight/src/api_delivery.rs`, `api_environments.rs`,
-// `api_attention.rs`) without modifying the central generated client or the
-// central API contract manifest. Agent 4 owns those central seams. Until that
-// lane registers the new operations in `daemon-openapi.ts`, this module talks
-// to the daemon via a dedicated `requestDaemon` helper that mirrors the
-// generated client's URL/auth shape without depending on its operation table.
-//
-// Every request carries the daemon bearer token, so an unverified origin is
-// rejected before the typed body is even reached. The helper refuses
-// non-trusted URLs the same way the generated client does.
-
 import type {
   AttentionBanner,
   AttentionListResponse,
@@ -29,6 +15,7 @@ import type {
   ProjectNotificationPolicy,
   QuietHoursResponse,
   SetupScriptListResponse,
+  SetupScriptLogsResponse,
   SetupScriptRun,
   TranscriptDensity,
 } from "../types.js";
@@ -89,14 +76,14 @@ export async function requestDaemon<TResponse = unknown>(
 }
 
 // ─── Delivery ────────────────────────────────────────────────────────────────
+import { requestDaemonApi } from "../generated/daemon-openapi.js";
 
 export async function getDeliveryStatus(
   config: DaemonConfig,
   workspaceRoot: string,
   host: DeliveryHostKind = "local",
 ): Promise<DeliverySnapshot> {
-  return requestDaemon<DeliverySnapshot>(config, "/delivery/status", {
-    method: "GET",
+  return requestDaemonApi<DeliverySnapshot>(config, "getDeliveryStatus", {
     query: { workspaceRoot: workspaceRoot.trim(), host },
   });
 }
@@ -105,8 +92,7 @@ export async function listBranches(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<CommandRecord> {
-  return requestDaemon<CommandRecord>(config, "/delivery/branches", {
-    method: "GET",
+  return requestDaemonApi<CommandRecord>(config, "getDeliveryBranches", {
     query: { workspaceRoot: workspaceRoot.trim() },
   });
 }
@@ -115,8 +101,7 @@ export async function listWorktrees(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<CommandRecord> {
-  return requestDaemon<CommandRecord>(config, "/delivery/worktrees", {
-    method: "GET",
+  return requestDaemonApi<CommandRecord>(config, "getDeliveryWorktrees", {
     query: { workspaceRoot: workspaceRoot.trim() },
   });
 }
@@ -145,8 +130,7 @@ export async function createWorktree(
   config: DaemonConfig,
   args: CreateWorktreeArgs,
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/worktree", {
-    method: "POST",
+  return requestDaemonApi<DeliveryCommandResult>(config, "postDeliveryWorktree", {
     body: args,
   });
 }
@@ -155,8 +139,7 @@ export async function removeWorktree(
   config: DaemonConfig,
   args: { workspaceRoot: string; path: string; force?: boolean },
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/worktree", {
-    method: "DELETE",
+  return requestDaemonApi<DeliveryCommandResult>(config, "deleteDeliveryWorktree", {
     body: args,
   });
 }
@@ -166,8 +149,7 @@ export async function stagePaths(
   workspaceRoot: string,
   paths: string[],
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/stage", {
-    method: "POST",
+  return requestDaemonApi<DeliveryCommandResult>(config, "postDeliveryStage", {
     body: { workspaceRoot, paths },
   });
 }
@@ -177,8 +159,7 @@ export async function unstagePaths(
   workspaceRoot: string,
   paths: string[],
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/stage", {
-    method: "DELETE",
+  return requestDaemonApi<DeliveryCommandResult>(config, "deleteDeliveryStage", {
     body: { workspaceRoot, paths },
   });
 }
@@ -192,8 +173,7 @@ export async function commitChanges(
     signOff?: boolean;
   },
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/commit", {
-    method: "POST",
+  return requestDaemonApi<DeliveryCommandResult>(config, "postDeliveryCommit", {
     body: args,
   });
 }
@@ -208,8 +188,7 @@ export async function pushBranch(
     force?: boolean;
   },
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/push", {
-    method: "POST",
+  return requestDaemonApi<DeliveryCommandResult>(config, "postDeliveryPush", {
     body: args,
   });
 }
@@ -218,8 +197,7 @@ export async function pullBranch(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/pull", {
-    method: "POST",
+  return requestDaemonApi<DeliveryCommandResult>(config, "postDeliveryPull", {
     body: { workspaceRoot },
   });
 }
@@ -237,8 +215,7 @@ export async function createPullRequest(
   config: DaemonConfig,
   args: PullRequestCreateArgs,
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/pr", {
-    method: "POST",
+  return requestDaemonApi<DeliveryCommandResult>(config, "postDeliveryPr", {
     body: args,
   });
 }
@@ -248,8 +225,7 @@ export async function getPullRequest(
   workspaceRoot: string,
   id: string,
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/pr/:id", {
-    method: "GET",
+  return requestDaemonApi<DeliveryCommandResult>(config, "getDeliveryPrById", {
     query: { workspaceRoot: workspaceRoot.trim() },
     pathParams: { id },
   });
@@ -260,8 +236,7 @@ export async function listPullRequestChecks(
   workspaceRoot: string,
   id: string,
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/pr/:id/checks", {
-    method: "GET",
+  return requestDaemonApi<DeliveryCommandResult>(config, "getDeliveryPrByIdChecks", {
     query: { workspaceRoot: workspaceRoot.trim() },
     pathParams: { id },
   });
@@ -273,8 +248,7 @@ export async function rerunCheck(
   id: string,
   checkId: string,
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/pr/:id/checks/:checkId/rerun", {
-    method: "POST",
+  return requestDaemonApi<DeliveryCommandResult>(config, "postDeliveryPrByIdChecksByCheckIdRerun", {
     query: { workspaceRoot: workspaceRoot.trim() },
     pathParams: { id, checkId },
   });
@@ -286,8 +260,7 @@ export async function getCheckLogs(
   id: string,
   checkId: string,
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/pr/:id/checks/:checkId/logs", {
-    method: "GET",
+  return requestDaemonApi<DeliveryCommandResult>(config, "getDeliveryPrByIdChecksByCheckIdLogs", {
     query: { workspaceRoot: workspaceRoot.trim() },
     pathParams: { id, checkId },
   });
@@ -298,8 +271,7 @@ export async function listPullRequestThreads(
   workspaceRoot: string,
   id: string,
 ): Promise<DeliveryCommandResult> {
-  return requestDaemon<DeliveryCommandResult>(config, "/delivery/pr/:id/threads", {
-    method: "GET",
+  return requestDaemonApi<DeliveryCommandResult>(config, "getDeliveryPrByIdThreads", {
     query: { workspaceRoot: workspaceRoot.trim() },
     pathParams: { id },
   });
@@ -314,8 +286,7 @@ export async function runBackgroundCommand(
     timeoutMs?: number;
   },
 ): Promise<CommandRecord> {
-  return requestDaemon<CommandRecord>(config, "/delivery/command", {
-    method: "POST",
+  return requestDaemonApi<CommandRecord>(config, "postDeliveryCommand", {
     body: args,
   });
 }
@@ -325,20 +296,16 @@ export async function cancelBackgroundCommand(
   workspaceRoot: string,
   commandId: string,
 ): Promise<{ cancelled: boolean; commandId: string; status: string; note?: string }> {
-  return requestDaemon(config, "/delivery/cancel", {
-    method: "POST",
+  return requestDaemonApi(config, "postDeliveryCancel", {
     body: { workspaceRoot, commandId },
   });
 }
-
-// ─── Environments ────────────────────────────────────────────────────────────
 
 export async function listEnvironments(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<EnvironmentListResponse> {
-  return requestDaemon<EnvironmentListResponse>(config, "/environments", {
-    method: "GET",
+  return requestDaemonApi<EnvironmentListResponse>(config, "getEnvironments", {
     query: { workspaceRoot: workspaceRoot.trim() },
   });
 }
@@ -348,8 +315,7 @@ export async function selectEnvironment(
   workspaceRoot: string,
   environmentId: string,
 ): Promise<{ environmentId: string; saved: boolean; savedAt: string }> {
-  return requestDaemon(config, "/environments/select", {
-    method: "POST",
+  return requestDaemonApi(config, "postEnvironmentsSelect", {
     body: { workspaceRoot, environmentId },
   });
 }
@@ -359,8 +325,7 @@ export async function testEnvironment(
   workspaceRoot: string,
   environmentId: string,
 ): Promise<EnvironmentTestResult> {
-  return requestDaemon<EnvironmentTestResult>(config, "/environments/:id/test", {
-    method: "POST",
+  return requestDaemonApi<EnvironmentTestResult>(config, "postEnvironmentsByIdTest", {
     body: { workspaceRoot, environmentId },
     pathParams: { id: environmentId },
   });
@@ -370,8 +335,7 @@ export async function listSetupScripts(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<SetupScriptListResponse> {
-  return requestDaemon<SetupScriptListResponse>(config, "/environments/scripts", {
-    method: "GET",
+  return requestDaemonApi<SetupScriptListResponse>(config, "getEnvironmentsScripts", {
     query: { workspaceRoot: workspaceRoot.trim() },
   });
 }
@@ -387,8 +351,7 @@ export async function runSetupScript(
   config: DaemonConfig,
   args: RunSetupScriptArgs,
 ): Promise<SetupScriptRun> {
-  return requestDaemon<SetupScriptRun>(config, "/environments/scripts/run", {
-    method: "POST",
+  return requestDaemonApi<SetupScriptRun>(config, "postEnvironmentsScriptsRun", {
     body: args,
   });
 }
@@ -399,8 +362,7 @@ export async function cancelSetupScriptRun(
   runId: string,
   scriptId: string,
 ): Promise<{ runId: string; cancelled: boolean; state: string; note?: string }> {
-  return requestDaemon(config, "/environments/scripts/runs/:runId/cancel", {
-    method: "POST",
+  return requestDaemonApi(config, "postEnvironmentsScriptsRunsByRunIdCancel", {
     body: { workspaceRoot, scriptId },
     pathParams: { runId },
   });
@@ -411,11 +373,15 @@ export async function getSetupScriptLogs(
   workspaceRoot: string,
   runId: string,
 ): Promise<SetupScriptRun> {
-  return requestDaemon<SetupScriptRun>(config, "/environments/scripts/runs/:runId/logs", {
-    method: "GET",
-    query: { workspaceRoot: workspaceRoot.trim() },
-    pathParams: { runId },
-  });
+  const { run } = await requestDaemonApi<SetupScriptLogsResponse>(
+    config,
+    "getEnvironmentsScriptsRunsByRunIdLogs",
+    {
+      query: { workspaceRoot: workspaceRoot.trim() },
+      pathParams: { runId },
+    },
+  );
+  return run;
 }
 
 export async function rerunSetupScript(
@@ -424,21 +390,17 @@ export async function rerunSetupScript(
   runId: string,
   args: RunSetupScriptArgs,
 ): Promise<SetupScriptRun> {
-  return requestDaemon<SetupScriptRun>(config, "/environments/scripts/runs/:runId/rerun", {
-    method: "POST",
+  return requestDaemonApi<SetupScriptRun>(config, "postEnvironmentsScriptsRunsByRunIdRerun", {
     body: args,
     pathParams: { runId },
   });
 }
 
-// ─── Attention ───────────────────────────────────────────────────────────────
-
 export async function listAttentionItems(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<AttentionListResponse> {
-  return requestDaemon<AttentionListResponse>(config, "/attention/items", {
-    method: "GET",
+  return requestDaemonApi<AttentionListResponse>(config, "getAttentionItems", {
     query: { workspaceRoot: workspaceRoot.trim() },
   });
 }
@@ -449,8 +411,7 @@ export async function updateAttentionState(
   id: string,
   state: AttentionState,
 ): Promise<{ id: string; state: AttentionState; updated: boolean; updatedAt: string }> {
-  return requestDaemon(config, "/attention/items/:id/state", {
-    method: "PATCH",
+  return requestDaemonApi(config, "patchAttentionItemsByIdState", {
     body: { workspaceRoot, state },
     pathParams: { id },
   });
@@ -462,8 +423,7 @@ export async function snoozeAttentionItem(
   id: string,
   snoozeUntil: string,
 ): Promise<{ id: string; snoozedUntil: string; saved: boolean }> {
-  return requestDaemon(config, "/attention/items/:id/snooze", {
-    method: "POST",
+  return requestDaemonApi(config, "postAttentionItemsByIdSnooze", {
     body: { workspaceRoot, snoozeUntil },
     pathParams: { id },
   });
@@ -474,8 +434,7 @@ export async function unsnoozeAttentionItem(
   workspaceRoot: string,
   id: string,
 ): Promise<{ id: string; saved: boolean }> {
-  return requestDaemon(config, "/attention/items/:id/unsnooze", {
-    method: "POST",
+  return requestDaemonApi(config, "postAttentionItemsByIdUnsnooze", {
     query: { workspaceRoot: workspaceRoot.trim() },
     pathParams: { id },
   });
@@ -485,8 +444,7 @@ export async function getDensity(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<DensityResponse> {
-  return requestDaemon<DensityResponse>(config, "/attention/density", {
-    method: "GET",
+  return requestDaemonApi<DensityResponse>(config, "getAttentionDensity", {
     query: { workspaceRoot: workspaceRoot.trim() },
   });
 }
@@ -496,8 +454,7 @@ export async function setDensity(
   workspaceRoot: string,
   density: TranscriptDensity,
 ): Promise<DensityResponse> {
-  return requestDaemon<DensityResponse>(config, "/attention/density", {
-    method: "PATCH",
+  return requestDaemonApi<DensityResponse>(config, "patchAttentionDensity", {
     body: { workspaceRoot, density },
   });
 }
@@ -506,8 +463,7 @@ export async function getNotificationPolicy(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<ProjectNotificationPolicy> {
-  return requestDaemon<ProjectNotificationPolicy>(config, "/attention/policy", {
-    method: "GET",
+  return requestDaemonApi<ProjectNotificationPolicy>(config, "getAttentionPolicy", {
     query: { workspaceRoot: workspaceRoot.trim() },
   });
 }
@@ -516,8 +472,7 @@ export async function setNotificationPolicy(
   config: DaemonConfig,
   policy: ProjectNotificationPolicy,
 ): Promise<ProjectNotificationPolicy> {
-  return requestDaemon<ProjectNotificationPolicy>(config, "/attention/policy", {
-    method: "PATCH",
+  return requestDaemonApi<ProjectNotificationPolicy>(config, "patchAttentionPolicy", {
     body: policy,
   });
 }
@@ -526,8 +481,7 @@ export async function getQuietHours(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<QuietHoursResponse> {
-  return requestDaemon<QuietHoursResponse>(config, "/attention/quiet-hours", {
-    method: "GET",
+  return requestDaemonApi<QuietHoursResponse>(config, "getAttentionQuietHours", {
     query: { workspaceRoot: workspaceRoot.trim() },
   });
 }
@@ -540,8 +494,7 @@ export async function setQuietHours(
     windows: QuietHoursResponse["windows"];
   },
 ): Promise<QuietHoursResponse> {
-  return requestDaemon<QuietHoursResponse>(config, "/attention/quiet-hours", {
-    method: "PATCH",
+  return requestDaemonApi<QuietHoursResponse>(config, "patchAttentionQuietHours", {
     body: args,
   });
 }
@@ -552,8 +505,7 @@ export async function resolveDeeplink(
   target: string,
   params: Record<string, unknown> = {},
 ): Promise<DeeplinkResolution> {
-  return requestDaemon<DeeplinkResolution>(config, "/attention/deeplink", {
-    method: "POST",
+  return requestDaemonApi<DeeplinkResolution>(config, "postAttentionDeeplink", {
     body: { workspaceRoot, target, params },
   });
 }
@@ -562,19 +514,11 @@ export async function getAttentionBanner(
   config: DaemonConfig,
   workspaceRoot: string,
 ): Promise<AttentionBanner | null> {
-  return requestDaemon<AttentionBanner | null>(config, "/attention/banner", {
-    method: "GET",
+  return requestDaemonApi<AttentionBanner | null>(config, "getAttentionBanner", {
     query: { workspaceRoot: workspaceRoot.trim() },
   });
 }
 
-// ─── Pure helpers (no daemon calls) ──────────────────────────────────────────
-
-/**
- * Pick the first environment whose `runtimeSupported` flag is true. Used by
- * the UI to fall back from a typed-but-unavailable kind (SSH, WSL,
- * configuredRemote) to the Local environment honestly.
- */
 export function pickRuntimeSupportedEnvironment(
   environments: EnvironmentRecord[],
 ): EnvironmentRecord | null {
@@ -584,11 +528,6 @@ export function pickRuntimeSupportedEnvironment(
   return null;
 }
 
-/**
- * Group attention items by their typed state. The returned shape preserves
- * the contract enum values, not display strings, so a re-render of the
- * sidebar/title does not change when a translator flips a label.
- */
 export function groupAttentionByState(
   items: AttentionListResponse["items"],
 ): Record<AttentionState, AttentionListResponse["items"]> {
@@ -606,15 +545,10 @@ export function groupAttentionByState(
   return groups;
 }
 
-/**
- * Whether the attention list contains any state the UI must surface
- * (needsInput / failed). The banner row derives its visibility from this.
- */
 export function hasUrgentAttention(items: AttentionListResponse["items"]): boolean {
   return items.some((item) => item.state === "needsInput" || item.state === "failed");
 }
 
-/** Stable string id used by the UI to focus a delivery row. */
 export function deliveryCapabilityKey(kind: DeliveryCapabilityKind): string {
   return `capability:${kind}`;
 }

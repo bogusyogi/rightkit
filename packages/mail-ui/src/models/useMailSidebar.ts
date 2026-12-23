@@ -65,6 +65,12 @@ export function useMailSidebar(options: MailSidebarOptions = {}) {
   return {
     /** Whose navigation belongs here: "mail", "drive", "calendar", "contacts", "tasks" or "settings". */
     app: APP_OF[view],
+    /** Compose needs a connected account. */
+    canCompose: accounts.length > 0,
+    /** The active mailbox row: "all", a folder key, or "" when none is shown. */
+    activeMailboxId: !inMailboxView ? "" : folder === "all" ? "all" : (FOLDERS.find((f) => f.key === folder)?.key ?? ""),
+    /** The active label row's id, or "" when no label is shown. */
+    activeLabelId: treeLabels.find((l) => view === "inbox" && activeLabel === l.id)?.id ?? "",
     allInboxes: {
       id: "all" as const,
       unread: counts.total,

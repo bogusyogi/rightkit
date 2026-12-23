@@ -8,7 +8,7 @@ No markup, no copy and no colours. Labels and wording come in from the app, and 
 through injected functions:
 
 - `createEngineCall(transport)` turns a host transport (for Tauri, one engine-call invoke) into the typed call.
-- `createSecretClipboard({ text, concealed?, clearMs? })` takes the page clipboard and, when the host has one, a
+- `createSecretClipboard({ text?, concealed?, clearMs? })` takes the page clipboard (`navigator.clipboard` when omitted) and, when the host has one, a
   concealed clipboard. With `concealed`, a failed copy fails and nothing falls back to the page clipboard.
 - Each client takes that call and returns the typed engine calls for one capability. The app passes its own command
   union, so its allowlist still applies: `createVaultClient`, `createTemplateClient`, `createAgentClient`,
@@ -23,6 +23,10 @@ through injected functions:
 Controllers hold one flow each and draw nothing; each has a hook of the same purpose: the vault session, the guard,
 unlock and create, one-time codes, the generator, search, pairing, join, workload enrollment, the item form, import and
 the request queues. `reset` does nothing while `issue` or `pairFinish` is running, so disable Cancel during those calls.
+
+Further controllers cover the sync status, settings, conflicts and devices, health, recovery, backups and restore, travel
+mode, the security settings, agents and approvals, workloads, an item's recovery codes and the exports. Where a call is
+irreversible the view asks the person first.
 
 Pure decisions are exported as functions: `joinNext`, `pairNext`, `classifyPairingError`,
 `classifyEnrollError`, `syncSeverity`,

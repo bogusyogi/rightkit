@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/logs",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Local-only structured logging and diagnostics client for Right Suite apps.",
   "license": "MIT OR Apache-2.0",
   "packageManager": "pnpm@12.29.0",
@@ -18,7 +18,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
   },
   "devDependencies": {
     "typescript": "^7.0.2"

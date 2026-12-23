@@ -366,3 +366,4 @@ export function createNamedLogs(config: NamedLogsConfig): NamedLogs {
 
 export * from './crash.js';
 export * from './recorder.js';
+export * from './renderer.js';

@@ -140,6 +140,13 @@ export function createPairingController({ sync, guard, words, copyText, pollMs =
     start: () => { running = true; arm(); },
     stop: () => { running = false; arm(); },
     reset,
+    /** Whether the fields this step requires are filled. A step that requires none is always ready. */
+    ready: (): boolean => {
+      const { step, input, typed } = store.get();
+      if (step === "request" || step === "reveal" || step === "draft") return input.trim() !== "";
+      if (step === "code") return typed.trim() !== "";
+      return true;
+    },
     setInput: (input: string) => set({ input }),
     setTyped: (typed: string) => set({ typed }),
     invite: () => run(async (current) => {

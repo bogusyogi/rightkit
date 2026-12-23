@@ -1,14 +1,8 @@
 import type { TranscriptDensity, TranscriptMessage, UserQuestion } from "../types.js";
 import { groupTranscriptMessages } from "../transcriptGroups.js";
-import type { TranscriptGroup } from "../transcriptGroups.js";
 import { assistantToolCalls } from "../transcriptMessages.js";
+import type { TranscriptGroup } from "../transcriptGroups.js";
 
-/**
- * Waku's transcript list is virtualized, but its row projection is also
- * cached. React needs the same separation: a new render of the workbench must
- * not regroup a settled transcript merely because an unrelated surface
- * changed. These values intentionally describe rendering policy, not storage.
- */
 export const LONG_TRANSCRIPT_THRESHOLD = 80;
 export const TRANSCRIPT_ROW_ESTIMATE_PX = 96;
 export const TRANSCRIPT_OVERSCAN_ROWS = 8;
@@ -49,13 +43,6 @@ const FNV_OFFSET = 0xcbf29ce484222325n;
 const FNV_PRIME = 0x100000001b3n;
 const MAX_SAFE_HASH = 0xffffffffffffffffn;
 
-/**
- * Cheap structural fingerprint for the fields the group projection consults.
- * This is the TypeScript counterpart of Waku's transcript_rows_fingerprint:
- * text-bearing rows are represented by their identity plus cheap shape data,
- * while the cache separately checks row references before reusing a result.
- * No serialization of the transcript is performed on the render path.
- */
 export function transcriptRenderFingerprint(input: TranscriptRenderInput): number {
   let hash = FNV_OFFSET;
   hash = mixString(hash, input.density);
@@ -64,9 +51,6 @@ export function transcriptRenderFingerprint(input: TranscriptRenderInput): numbe
     hash = mixString(hash, message.$kind);
     hash = mixString(hash, message.id);
     if ("content" in message) {
-      // Content is painted by the row, but only its cheap shape belongs in
-      // this structural fingerprint. Reference replacement is the precise
-      // invalidation signal for streamed text.
       hash = mix(hash, message.content.length);
       hash = mix(hash, message.content.trim().length === 0 ? 1 : 0);
     }
@@ -110,23 +94,18 @@ export function createTranscriptRenderCache(): TranscriptRenderCache {
   };
 }
 
-/**
- * Build the visible row projection once per semantic transcript snapshot.
- * Message and question inputs are immutable snapshots; reference comparison is
- * what lets a streaming update invalidate only the changed snapshot while an
- * unrelated parent render reuses the exact group objects for memoized rows.
- */
 export function projectTranscriptGroups(
   cache: TranscriptRenderCache,
   input: TranscriptRenderInput,
 ): readonly TranscriptGroup[] {
-  const sameMessages = cache.messageRefs !== null
-    && cache.messageRefs.length === input.messages.length
-    && input.messages.every((message, index) => cache.messageRefs?.[index] === message);
+  const sameMessages =
+    cache.messageRefs !== null &&
+    cache.messageRefs.length === input.messages.length &&
+    input.messages.every((message, index) => cache.messageRefs?.[index] === message);
   if (
-    sameMessages
-    && cache.pendingQuestion === input.pendingQuestion
-    && cache.density === input.density
+    sameMessages &&
+    cache.pendingQuestion === input.pendingQuestion &&
+    cache.density === input.density
   ) {
     return cache.groups;
   }
@@ -144,11 +123,6 @@ export function projectTranscriptGroups(
   return groups;
 }
 
-/**
- * Produce measured absolute-row positions. The caller owns the measurements;
- * this function only folds already-rendered row sizes into a layout, just as
- * Waku's ListState consumes measured rows without asking the daemon for them.
- */
 export function layoutTranscriptRows(
   rowCount: number,
   measuredSizes: ReadonlyMap<number, number>,
@@ -166,11 +140,6 @@ export function layoutTranscriptRows(
   return { totalSize, rows };
 }
 
-/**
- * Select only the visible rows plus bounded overdraw. `starts` must be the
- * layout returned by layoutTranscriptRows; binary search keeps viewport work
- * independent of the number of rows already measured.
- */
 export function transcriptViewportWindow(
   layout: { totalSize: number; rows: readonly TranscriptRowLayout[] },
   scrollTop: number,
@@ -199,7 +168,8 @@ function upperBound(rows: readonly TranscriptRowLayout[], target: number): numbe
   let high = rows.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if (rows[middle]!.start <= target) low = middle + 1;
+    const row = rows[middle];
+    if (row !== undefined && row.start <= target) low = middle + 1;
     else high = middle;
   }
   return low;

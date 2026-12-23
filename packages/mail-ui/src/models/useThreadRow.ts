@@ -68,6 +68,8 @@ export function useThreadRow(t: Thread, { labelNameOf, onOpenAttachment, opening
   const serverSnippet = t.matching_message_snippet;
   return {
     subject: highlightSegments(t.subject, query),
+    /** The name a row opens by: its subject, or the sender when there is none. The words around it are the app's. */
+    openName: t.subject || t.from_name,
     senders: threadSenders(t.participants, t.from_name),
     /** 0 when there is only one message. */
     messageCount: t.message_count > 1 ? t.message_count : 0,

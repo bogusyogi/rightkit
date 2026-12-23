@@ -1,4 +1,12 @@
 # Changelog
+## 0.3.4
+
+- `inline_assets`: capped reads of images, styles and scripts for an inlined page; scripts need their own consent.
+- `remote_images` (feature `remote-images`): fetches a remote image only after consent for that document.
+- `index_consented_markdown_folder`: a Markdown folder is indexed only after consent.
+- Linked-document policy, `parse_write_request`, `FolderSearches`, `FileWatchState`, `ExplorerWatchState`, explorer record rules and `legacy_import`, moved from an app.
+- Feature `docs-backend`: `DocsBackend`, the document backend over `rightkit-docs`.
+
 ## 0.3.3
 - Added `image_external::edit`: opens an authorized picture in Paint on Windows, or in the default program, and refuses any other file.
 

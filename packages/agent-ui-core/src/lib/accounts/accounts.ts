@@ -1,32 +1,28 @@
 import type { DaemonConfig } from "../types.js";
 
-/**
- * Typed adapters for the engine's account API (issue #34). Wire shapes follow
- * engine/bins/coderight/src/api_accounts.rs and the accountRateLimited stream
- * event in engine/crates/protocol/src/event/protocol_event.rs.
- *   GET    /accounts                               -> { accounts: AccountView[] }
- *   POST   /accounts/api-key {label,provider,apiKey}
- *   DELETE /accounts/api-key/{provider}/{slug}
- *   GET    /accounts/selection?sessionId=&project= -> { accountId, source, account, unavailable }
- *   PUT    /accounts/session/{sessionId} {accountId|null}
- *   PUT    /accounts/project-default {project, accountId|null}
- */
 export type AccountKind = "subscription" | "api_key";
 
 export interface Account {
-  /** `subscription/<provider>/<slug>` or `api_key/<provider>/<slug>`. */
   id: string;
   kind: AccountKind;
   provider: string;
-  /** What the user named the account (profile or API-config label). Always present. */
   label: string;
-  /** Only when the vendor CLI reported one. Never set for API-key configs. */
   email: string | null;
   organization: string | null;
-  /** provider + email + org UUID identity key (#341). Null when the CLI exposes no identity. */
   fingerprint?: string | null;
-  /** Subscription: signed in. API key: a key is stored. */
   ready: boolean;
+  platform?: "bedrock" | "vertex" | null;
+  source?: string | null;
+  folder?: string | null;
+}
+
+export interface ClaudeFolder {
+  path: string;
+  linked: boolean;
+  label: string | null;
+  email: string | null;
+  organization: string | null;
+  platform: "bedrock" | "vertex" | null;
 }
 
 export type RateLimitStatus = "allowed" | "warning" | "rejected";
@@ -34,18 +30,14 @@ export type RateLimitStatus = "allowed" | "warning" | "rejected";
 export interface RateLimitEvent {
   sessionId: string | null;
   provider: string;
-  /** Account display label as the engine reports it (label, else email, else profile id). */
   account: string;
-  /** Stable account id when the engine reports it. */
   accountId: string | null;
   accountKind: AccountKind | null;
   email: string | null;
   organization: string | null;
   status: RateLimitStatus;
   rateLimitType: string | null;
-  /** Epoch milliseconds when the cap lifts, or null when unknown. */
   resetsAt: number | null;
-  /** 0..1 when reported. */
   utilization: number | null;
 }
 
@@ -53,7 +45,6 @@ export interface AccountSelection {
   accountId: string | null;
   source: "session" | "project" | "none";
   account: Account | null;
-  /** The selected account no longer exists; the user must choose again. */
   unavailable: boolean;
 }
 
@@ -80,11 +71,13 @@ export function parseAccount(raw: unknown): Account | null {
     kind,
     provider: str(r.provider) ?? "claude",
     label: str(r.label) ?? str(r.email) ?? id,
-    // An API-key config has no mailbox; ignore anything an older engine put here.
     email: kind === "api_key" ? null : str(r.email),
     organization: str(r.organization),
     fingerprint: str(r.fingerprint),
     ready: r.ready === true,
+    platform: r.platform === "bedrock" || r.platform === "vertex" ? r.platform : null,
+    source: str(r.source),
+    folder: str(r.folder),
   };
 }
 
@@ -100,7 +93,6 @@ export function parseAccountList(raw: unknown): Account[] {
   });
 }
 
-/** Parses an accountRateLimited stream event (camelCase fields, resetsAt in unix seconds). */
 export function parseRateLimitEvent(raw: unknown): RateLimitEvent | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -115,7 +107,6 @@ export function parseRateLimitEvent(raw: unknown): RateLimitEvent | null {
         : "allowed";
   let resetsAt: number | null = null;
   if (typeof r.resetsAt === "number" && Number.isFinite(r.resetsAt)) {
-    // The engine sends unix seconds; tolerate milliseconds.
     resetsAt = r.resetsAt < 1e12 ? r.resetsAt * 1000 : r.resetsAt;
   } else if (typeof r.resetsAt === "string") {
     const t = Date.parse(r.resetsAt);
@@ -140,7 +131,6 @@ export function parseRateLimitEvent(raw: unknown): RateLimitEvent | null {
   };
 }
 
-/** The listed account an event refers to. Events carry a label (email or profile id), not an id. */
 export function accountForRateLimit(accounts: Account[], event: RateLimitEvent): Account | null {
   if (event.accountId) {
     const byId = accounts.find((a) => a.id === event.accountId);
@@ -160,7 +150,6 @@ export function accountForRateLimit(accounts: Account[], event: RateLimitEvent):
 
 const baseUrl = (config: DaemonConfig) => config.url.replace(/\/+$/, "");
 
-/** Failed account API call. `code` is the engine's machine-readable error code, when it sent one. */
 export class AccountsRequestError extends Error {
   readonly status: number;
   readonly code: string | null;
@@ -182,7 +171,6 @@ export class AccountsRequestError extends Error {
 
 export const ACCOUNT_HOME_MISMATCH = "account_home_mismatch";
 
-/** Same-home rule (#343): the chat already runs under an account with a different config home. */
 export interface AccountHomeConflict {
   requestedAccountId: string | null;
   currentAccountId: string | null;
@@ -211,7 +199,6 @@ async function accountsRequest(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    // Never echo the request body: it may carry an API key.
     let detail = "";
     let parsedBody: Record<string, unknown> | null = null;
     try {
@@ -219,7 +206,6 @@ async function accountsRequest(
       parsedBody = parsed && typeof parsed === "object" ? parsed : null;
       detail = typeof parsed.error === "string" ? `: ${parsed.error}` : "";
     } catch {
-      /* no body */
     }
     throw new AccountsRequestError(
       `${method} ${path.split("?")[0]} failed (${response.status})${detail}`,
@@ -239,7 +225,6 @@ export async function fetchAccounts(config: DaemonConfig): Promise<Account[]> {
   return parseAccountList(await accountsRequest(config, "GET", "/accounts"));
 }
 
-/** The key is sent once and never returned: the response carries only the account row. */
 export async function addApiKeyAccount(
   config: DaemonConfig,
   input: { label: string; provider: string; apiKey: string },
@@ -248,7 +233,44 @@ export async function addApiKeyAccount(
   return parseAccount((raw as { account?: unknown } | null)?.account);
 }
 
-/** Account ids are `api_key/<provider>/<slug>`; the route takes provider and slug. */
+export async function discoverClaudeFolders(config: DaemonConfig): Promise<ClaudeFolder[]> {
+  const raw = (await accountsRequest(config, "GET", "/accounts/discover")) as {
+    folders?: unknown;
+  } | null;
+  const rows = Array.isArray(raw?.folders) ? raw.folders : [];
+  return rows.flatMap((row) => {
+    if (!row || typeof row !== "object") return [];
+    const r = row as Record<string, unknown>;
+    const path = str(r.path);
+    if (!path) return [];
+    return [
+      {
+        path,
+        linked: r.linked === true,
+        label: str(r.label),
+        email: str(r.email),
+        organization: str(r.organization),
+        platform: r.platform === "bedrock" || r.platform === "vertex" ? r.platform : null,
+      },
+    ];
+  });
+}
+
+export async function linkClaudeFolder(
+  config: DaemonConfig,
+  input: { label: string; path: string },
+): Promise<Account | null> {
+  const raw = await accountsRequest(config, "POST", "/accounts/linked", {
+    provider: "claude",
+    ...input,
+  });
+  return parseAccount((raw as { account?: unknown } | null)?.account);
+}
+
+export async function unlinkClaudeFolder(config: DaemonConfig, label: string): Promise<void> {
+  await accountsRequest(config, "DELETE", `/accounts/linked/claude/${encodeURIComponent(label)}`);
+}
+
 export async function removeApiKeyAccount(config: DaemonConfig, accountId: string): Promise<void> {
   const [kind, provider, slug] = accountId.split("/");
   if (kind !== "api_key" || !provider || !slug) throw new Error("Not an API-key account id");
@@ -281,11 +303,6 @@ export async function fetchAccountSelection(
   };
 }
 
-/**
- * `threadStarted: false` tells the engine the chat has not run yet, which lifts the same-home rule
- * (#343). Omit it for a chat that has history: a switch to an account with a different config home
- * is then refused with {@link ACCOUNT_HOME_MISMATCH}.
- */
 export async function putSessionAccount(
   config: DaemonConfig,
   sessionId: string,
@@ -298,7 +315,6 @@ export async function putSessionAccount(
   });
 }
 
-/** How a session authenticates (#347), as the engine's driver status route reports it. */
 export type AuthMethod =
   | "subscription"
   | "api_key"
@@ -312,9 +328,7 @@ export interface SessionAuthMethod {
   method: AuthMethod;
   accountId: string | null;
   label: string | null;
-  /** Credential variables removed from the child environment under a managed profile (#344). */
   strippedEnv: string[];
-  /** Includes the warning that ANTHROPIC_API_KEY in the environment overrides a subscription. */
   warnings: string[];
 }
 
@@ -344,7 +358,6 @@ export function parseSessionAuthMethod(raw: unknown): SessionAuthMethod | null {
   };
 }
 
-/** The session's active auth method, from the driver status route's `auth` block (#347). */
 export async function fetchSessionAuthMethod(
   config: DaemonConfig,
   sessionId: string,
@@ -366,7 +379,6 @@ const AUTH_METHOD_TEXT: Record<AuthMethod, string> = {
   unavailable: "Unavailable",
 };
 
-/** One line for the UI: "Subscription login · Work". */
 export function describeAuthMethod(auth: SessionAuthMethod): string {
   return [AUTH_METHOD_TEXT[auth.method], auth.label].filter(Boolean).join(" · ");
 }
@@ -379,7 +391,6 @@ export async function putProjectDefaultAccount(
   await accountsRequest(config, "PUT", "/accounts/project-default", { project, accountId });
 }
 
-/** Plain-text handoff for "Continue on account Y": recent turns, newest last. */
 export function buildHandoffSummary(
   messages: { $kind: string; content?: unknown }[],
   cappedLabel: string,
@@ -404,6 +415,13 @@ export function buildHandoffSummary(
 export const accountKindLabel = (kind: AccountKind): string =>
   kind === "subscription" ? "Subscription" : "API key";
 
+export const accountMethodLabel = (account: Pick<Account, "kind" | "platform">): string =>
+  account.platform === "bedrock"
+    ? "Amazon Bedrock"
+    : account.platform === "vertex"
+      ? "Google Vertex AI"
+      : accountKindLabel(account.kind);
+
 export interface PickerAccountGroup {
   account: Account;
   heading: string;
@@ -415,7 +433,6 @@ export interface PickerProviderGroup {
   accounts: PickerAccountGroup[];
 }
 
-/** API keys for Anthropic belong with the Claude accounts. */
 export const isClaudeProvider = (p: string): boolean =>
   p.toLowerCase() === "claude" || p.toLowerCase() === "anthropic";
 
@@ -424,7 +441,6 @@ const providerLabel = (p: string) => {
   return key === "claude" ? "Claude" : key === "codex" ? "Codex" : p;
 };
 
-/** provider > account > models. Accounts keep input order; providers sort by name. */
 export function groupPickerAccounts(
   accounts: Account[],
   models: { id: string; label: string }[],
@@ -439,7 +455,7 @@ export function groupPickerAccounts(
       .filter(Boolean)
       .join(" · ");
     const list = byProvider.get(key) ?? [];
-    list.push({ account, heading: `${name} (${accountKindLabel(account.kind)})`, models });
+    list.push({ account, heading: `${name} (${accountMethodLabel(account)})`, models });
     byProvider.set(key, list);
   }
   return [...byProvider.entries()]

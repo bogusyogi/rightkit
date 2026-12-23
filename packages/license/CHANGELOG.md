@@ -1,3 +1,8 @@
+## 0.3.7
+
+- `isLicenseConfigured(view)`. Additive.
+- `scripts/mint-license.mjs` takes the product, tiers, server and store as arguments.
+
 ## 0.3.6
 Additive; existing exports and behaviour unchanged.
 

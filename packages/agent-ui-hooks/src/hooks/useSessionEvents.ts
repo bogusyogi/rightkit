@@ -19,9 +19,9 @@ import type {
 } from "@rightkit/agent-ui-core/lib/types";
 import {
   isInternalRunFailure,
-  isInternalTranscriptMessage,
   visibleTranscriptMessages,
 } from "@rightkit/agent-ui-core/lib/transcriptMessages";
+import { runFailureTitle } from "@rightkit/agent-ui-core/lib/runFailure";
 import {
   insertOrchestrationNotice,
   insertOrchestrationNoticeFromRoster,
@@ -36,9 +36,22 @@ import {
   shouldFlushBeforeEvent,
   type StreamScope,
 } from "@rightkit/agent-ui-core/lib/daemon/streamReconcile";
+import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 import { createStreamDeltaBatcher, type StreamDeltaBatcher } from "@rightkit/agent-ui-core/lib/streamDeltaBatcher";
 import { parseRateLimitEvent } from "@rightkit/agent-ui-core/lib/accounts/accounts";
 import { useRateLimitStore } from "@rightkit/agent-ui-core/state/rateLimitStore";
+import { useSessionAttentionStore } from "@rightkit/agent-ui-core/state/sessionAttentionStore";
+import {
+  historyPollWanted,
+  shouldShowStreamReconnecting,
+  type NativeStreamState,
+  type NativeStreamStatus,
+} from "@rightkit/agent-ui-core/lib/streamStatus";
+import {
+  HISTORY_POLL_INTERVAL_MS,
+  STREAM_REVISION_2_ENABLED,
+  shouldCatchUpOnStreamState,
+} from "@rightkit/agent-ui-core/lib/connection/streamRevision2";
 
 interface TransportDelivery {
   subscriptionId: string;
@@ -104,9 +117,7 @@ export function useSessionEvents({
 }: UseSessionEventsOptions) {
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
   const [events, setEvents] = useState<ProtocolEvent[]>([]);
-  // Streaming state is mirrored to useStreamingStore so the transcript subtree
-  // can subscribe per-field. Internal state stays as the canonical writer so
-  // the hook's return shape is unchanged for its current App.tsx consumers.
+  const [readySessionId, setReadySessionId] = useState<string | null>(null);
   const [streamingText, setStreamingText] = useState("");
   const [streamingReasoning, setStreamingReasoning] = useState("");
   const [reasoningExpanded, setReasoningExpanded] = useState(false);
@@ -120,10 +131,6 @@ export function useSessionEvents({
   } | null>(null);
   const [streamingToolName, setStreamingToolName] = useState<string | null>(null);
   const [dispatchDecision, setDispatchDecision] = useState<DispatchDecision | null>(null);
-  // Visible failure propagation: surfaced to the user so a missed
-  // append_event_at_seq or a stalled catch-up is not silent. The SSE
-  // handler reports it, the catch-up loop reports it, and
-  // TranscriptStream renders it as a status banner.
   const [lastError, setLastError] = useState<string | null>(null);
   const lastSeq = useRef(0);
   const pendingUserMessageNonces = useRef<Set<string>>(new Set());
@@ -222,6 +229,10 @@ export function useSessionEvents({
   const addPendingUserNonce = useCallback((nonce: string) => {
     pendingUserMessageNonces.current.add(nonce);
   }, []);
+  const dropPendingUserNonce = useCallback(
+    (nonce: string) => pendingUserMessageNonces.current.delete(nonce),
+    [],
+  );
 
   const handleRuntimeEvent = useCallback(
     (event: ProtocolEvent) => {
@@ -235,7 +246,7 @@ export function useSessionEvents({
           handlers.onSessionTitleUpdated(event.sessionId, event.title);
           break;
         case "assistantDelta":
-          streamBatcher.current?.queueDelta(
+          streamBatcher.current?.enqueue(
             event.sessionId,
             event.isReasoning ? "reasoning" : "assistant",
             event.text,
@@ -273,6 +284,7 @@ export function useSessionEvents({
           useStreamingStore.getState().setStreamingToolName(event.call.name);
           break;
         case "toolApprovalRequested":
+        case "toolApprovalResolved":
           handlers.onApprovalEvent(event);
           break;
         case "runInterrupted":
@@ -285,7 +297,9 @@ export function useSessionEvents({
           clearStreaming();
           handlers.onWorking(false, event.sessionId);
           handlers.onRunFailed?.(event.sessionId);
-          handlers.onStatus(event.hint ? `${event.error}: ${event.hint}` : event.error);
+          handlers.onStatus(
+            [runFailureTitle(event.kind), event.error, event.hint].filter(Boolean).join(": "),
+          );
           break;
         case "usageUpdated":
           handlers.onUsageUpdated({
@@ -305,6 +319,20 @@ export function useSessionEvents({
           handlers.onStatus(
             `Budget exceeded: $${event.currentUsd.toFixed(4)} / $${event.ceilingUsd.toFixed(4)}`,
           );
+          break;
+        case "hookError":
+          setMessages((rows) => [
+            ...rows,
+            {
+              $kind: "system",
+              id: `hook-error-${event.seq}`,
+              createdAt: event.createdAt,
+              content: event.error.trim()
+                ? `Hook error (the turn went on): ${event.error.trim()}`
+                : `${event.hookEvent} hook failed; the turn went on.`,
+              pinned: false,
+            },
+          ]);
           break;
         case "sessionCompacted":
           setMessages((rows) => [
@@ -354,9 +382,6 @@ export function useSessionEvents({
           break;
         case "taskGraphUpdated":
         case "taskStatusUpdated":
-          // Task rows are a daemon-owned projection. Refresh after both a
-          // complete graph snapshot and a single lifecycle transition so the
-          // Tasks pane cannot remain stale between turn completions.
           void handlers.onLoadTasks();
           break;
         case "accountRateLimited": {
@@ -365,7 +390,6 @@ export function useSessionEvents({
           break;
         }
         case "accountUsageReported":
-          // Per-account usage is informational; the status line already tracks session cost.
           break;
         case "dispatchDecided":
           setDispatchDecision({
@@ -382,6 +406,7 @@ export function useSessionEvents({
               {
                 $kind: "user",
                 id: `sse-${event.seq}`,
+                nonce: event.nonce,
                 createdAt: event.createdAt,
                 content: event.text,
                 pinned: false,
@@ -397,9 +422,11 @@ export function useSessionEvents({
           });
           handlers.onStatus("Question for you");
           handlers.onWorking(false, event.sessionId);
+          useSessionAttentionStore.getState().markNeedsInput(event.sessionId, "question");
           break;
         case "userQuestionAnswered":
           setPendingQuestion(null);
+          useSessionAttentionStore.getState().markRunning(event.sessionId);
           break;
         case "planPresented":
           setPendingPlan({ planId: event.planId, plan: event.plan });
@@ -429,6 +456,7 @@ export function useSessionEvents({
     const activeSessionId = sessionId;
     const runtimeScope = runtimeGuards.current.openSession(activeSessionId);
     activeBatchSessionId.current = activeSessionId;
+    setReadySessionId(null);
     clearStreaming();
     handlersRef.current.onWorking(false, activeSessionId);
     handlersRef.current.onResetApproval();
@@ -471,9 +499,6 @@ export function useSessionEvents({
           event.$kind === "taskGraphUpdated" ||
           event.$kind === "taskStatusUpdated"
         ) {
-          // Agent startup often races ahead of the first SSE subscription.
-          // Replay the selected session's complete worker lifecycle even though
-          // ordinary transcript-bearing events are loaded through getTranscript().
           projectAcceptedEvent(event);
         }
       }
@@ -483,13 +508,12 @@ export function useSessionEvents({
     let stopStream: (() => void) | null = null;
     let transportConnectionId: string | null = null;
     let transportUnlisten: UnlistenFn | null = null;
+    let statusUnlisten: UnlistenFn | null = null;
+    let nativeStreamState: NativeStreamState = "unknown";
     let stopPollTimer: (() => void) | null = null;
     const resyncAbort = new AbortController();
     let resyncing = false;
 
-    // The daemon ring overflowed for the native transport: page
-    // /events/replay from the cursor, apply in order, then move the Rust
-    // cursor so its reconnect resumes live from `next`.
     async function resyncNative(connectionId: string) {
       if (resyncing || cancelled) return;
       resyncing = true;
@@ -517,23 +541,46 @@ export function useSessionEvents({
     }
 
     const streamError = (error: unknown, fallback: string) => {
-      if (cancelled || !runtimeGuards.current.acceptsFrame(runtimeScope, { sessionId: activeSessionId })) return;
+      if (
+        cancelled ||
+        !runtimeGuards.current.acceptsFrame(runtimeScope, { sessionId: activeSessionId })
+      )
+        return;
       const handlers = handlersRef.current;
       const message = handlers.formatError(error, fallback);
       setLastError(message);
       handlers.onStatus(message);
     };
 
+    function catchUpOnce() {
+      if (cancelled) return;
+      catchUpEvents(true).catch((err) => {
+        if (!cancelled) streamError(err, "Event history reconnecting...");
+      });
+    }
+
     async function openNativeStream(): Promise<() => void> {
       const connectionId = await tauriInvoke<string>("stream_transport_connect", {
-        address: activeConfig.url,
-        token: activeConfig.token,
         resumeFrom: [
           { sessionId: activeSessionId, runtimeId: "", epoch: "", sequence: lastSeq.current },
         ],
       });
       transportConnectionId = connectionId;
       const subscriptionId = `${connectionId}:${activeSessionId}:`;
+      statusUnlisten = await listen<NativeStreamStatus>("coderight-stream-status", (event) => {
+        const status = event.payload;
+        if (cancelled || status.sessionId !== activeSessionId) return;
+        const previous = nativeStreamState;
+        nativeStreamState = status.state;
+        if (shouldShowStreamReconnecting(status)) {
+          streamError(null, "Event stream reconnecting...");
+        } else if (status.state === "connected" && previous !== "connected") {
+          handlersRef.current.onStatus("Ready");
+        }
+        if (STREAM_REVISION_2_ENABLED && previous !== status.state && shouldCatchUpOnStreamState(status.state)) {
+          catchUpOnce();
+        }
+      });
       transportUnlisten = await listen<TransportDelivery>("coderight-stream-event", (event) => {
         const delivery = event.payload;
         if (
@@ -544,7 +591,6 @@ export function useSessionEvents({
           return;
         }
         if ((delivery.event.event.$kind as string) === "streamResyncRequired") {
-          // Synthetic seq: never feed it to the reconciler or advance the cursor.
           void resyncNative(connectionId);
           return;
         }
@@ -586,7 +632,8 @@ export function useSessionEvents({
       try {
         rows = await getTranscript(activeConfig, activeSessionId);
       } catch (err) {
-        if (runtimeGuards.current.isCurrent(transcriptRequest)) streamError(err, "Transcript failed");
+        if (runtimeGuards.current.isCurrent(transcriptRequest))
+          streamError(err, "Transcript failed");
         return;
       }
       if (cancelled || !runtimeGuards.current.isCurrent(transcriptRequest)) return;
@@ -617,35 +664,45 @@ export function useSessionEvents({
             activeSessionId,
             lastSeq.current,
             applyEvent,
-            (reconnectError) => streamError(reconnectError, "Event stream reconnecting..."),
+            (reconnectError) => {
+              streamError(reconnectError, "Event stream reconnecting...");
+              if (STREAM_REVISION_2_ENABLED) catchUpOnce();
+            },
           );
         }
         let catchUpFailing = false;
-        stopPollTimer = setVisibleInterval(() => {
-          void catchUpEvents(true)
-            .then((ok) => {
-              if (ok && !cancelled && catchUpFailing) {
-                catchUpFailing = false;
-                handlersRef.current.onStatus("Ready");
-              }
-            })
-            .catch((err) => {
-              if (!cancelled) {
-                catchUpFailing = true;
-                streamError(err, "Event history reconnecting...");
-              }
-            });
-        }, 1000);
+        if (!STREAM_REVISION_2_ENABLED) {
+          stopPollTimer = setVisibleInterval(() => {
+            if (isTauriHost() && !historyPollWanted(nativeStreamState)) return;
+            void catchUpEvents(true)
+              .then((ok) => {
+                if (ok && !cancelled && catchUpFailing) {
+                  catchUpFailing = false;
+                  handlersRef.current.onStatus("Ready");
+                }
+              })
+              .catch((err) => {
+                if (!cancelled) {
+                  catchUpFailing = true;
+                  streamError(err, "Event history reconnecting...");
+                }
+              });
+          }, HISTORY_POLL_INTERVAL_MS);
+        }
       } catch (err) {
         streamError(err, "Event stream failed");
       }
     }
 
-    void bootstrap();
+    void bootstrap().finally(() => {
+      if (!cancelled) setReadySessionId(activeSessionId);
+    });
 
     return () => {
       cancelled = true;
       resyncAbort.abort();
+      statusUnlisten?.();
+      statusUnlisten = null;
       stopStream?.();
       if (transportConnectionId !== null) {
         const connectionId = transportConnectionId;
@@ -668,6 +725,7 @@ export function useSessionEvents({
   }, [clearStreaming, config, handleRuntimeEvent, isConnected, sessionId]);
 
   return {
+    readySessionId,
     messages,
     setMessages,
     events,
@@ -684,8 +742,8 @@ export function useSessionEvents({
     dispatchDecision,
     streamingToolName,
     addPendingUserNonce,
+    dropPendingUserNonce,
     lastError,
     setLastError,
   };
 }
-

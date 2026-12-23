@@ -726,3 +726,93 @@ pub fn http_fetch(url: &str, sha256: &str, dest: &Path) -> Result<(), String> {
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
+
+/// Build-script entry point: provision the runtime from a `build.rs` of an app that opts in. Every
+/// name and path is the caller's; this crate owns none of them.
+pub mod build_script {
+    use std::fmt::Display;
+    use std::path::{Path, PathBuf};
+
+    use super::{provision_runtime, ProvisionTarget};
+
+    /// The caller's names and paths.
+    #[derive(Debug, Clone, Copy)]
+    pub struct Config<'a> {
+        /// Opt-in variable: provisioning runs only when it is `1`.
+        pub opt_in_var: &'a str,
+        /// Release variable: when it is `release` (trimmed), a failure stops the build. Otherwise a
+        /// failure is a warning and the build goes on.
+        pub release_var: &'a str,
+        /// Bundle directory under `CARGO_MANIFEST_DIR`, components separated by `/`.
+        pub dest_dir: &'a str,
+        /// The words after `not provisioned, ` in the warning.
+        pub off_note: &'a str,
+    }
+
+    /// `cargo:warning=` line for a bundle that is ready.
+    pub fn ready_line(platform: impl Display, version: impl Display, reused: bool) -> String {
+        format!("cargo:warning=onnxruntime {platform} {version} ready (reused: {reused})")
+    }
+
+    /// `cargo:warning=` line for a bundle that was not provisioned.
+    pub fn off_line(off_note: &str, error: impl Display) -> String {
+        format!("cargo:warning=onnxruntime not provisioned, {off_note}: {error}")
+    }
+
+    /// Print the `cargo:` lines for `config`. Returns `Err` only for a release build whose
+    /// provisioning failed. Call it after the caller's own target-OS gate.
+    pub fn run(config: &Config<'_>) -> Result<(), String> {
+        println!("cargo:rerun-if-changed=build.rs");
+        println!("cargo:rerun-if-env-changed={}", config.opt_in_var);
+        if std::env::var(config.opt_in_var).ok().as_deref() != Some("1") {
+            return Ok(());
+        }
+        let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+        let dest: PathBuf = config
+            .dest_dir
+            .split('/')
+            .fold(PathBuf::from(&manifest), |path, part| path.join(part));
+        let manifest_json = dest.join("manifest.json");
+        if manifest_json.is_file() {
+            println!("cargo:rerun-if-changed={}", manifest_json.display());
+        }
+        let Some(target) = ProvisionTarget::from_cargo_env() else {
+            return Ok(());
+        };
+        let out = std::env::var("OUT_DIR").unwrap_or_else(|_| ".".into());
+        let cache = Path::new(&out).join("onnxruntime-archives");
+        let release = std::env::var(config.release_var)
+            .ok()
+            .is_some_and(|v| v.trim() == "release");
+        match provision_runtime(target, &dest, &cache) {
+            Ok(outcome) => println!(
+                "{}",
+                ready_line(
+                    &outcome.runtime.platform,
+                    &outcome.runtime.onnxruntime.version,
+                    outcome.reused
+                )
+            ),
+            Err(error) if release => return Err(format!("provision ONNX Runtime: {error}")),
+            Err(error) => println!("{}", off_line(config.off_note, &error)),
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn lines_keep_the_wording_of_the_app_build_script() {
+            assert_eq!(
+                ready_line("macos-arm64", "1.30.0", true),
+                "cargo:warning=onnxruntime macos-arm64 1.30.0 ready (reused: true)"
+            );
+            assert_eq!(
+                off_line("semantic search stays off", "no row"),
+                "cargo:warning=onnxruntime not provisioned, semantic search stays off: no row"
+            );
+        }
+    }
+}

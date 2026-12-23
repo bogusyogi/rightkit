@@ -46,35 +46,7 @@ function createScrollSpy({ onActive }: { onActive: (turnId: string) => void }): 
     };
 }
 
-// ──────────────────────────────────────────────────────────────────────────
-// Chat timeline scroll ownership.
-//
-// The virtualized list owns the scroll position; this hook only decides which
-// of three mutually exclusive modes is active and, when a mode calls for it,
-// issues ONE deterministic scroll command:
-//
-//   • `following-end`      — pinned to the live edge. The list keeps us there
-//     through `maintainScrollAtEnd`; we only re-assert after a data change.
-//   • `anchoring-new-turn` — the just-sent user message is parked near the TOP
-//     of the viewport and the reply streams into the reserved end space below
-//     it. The viewport does NOT move while the turn still fits; once the turn
-//     outgrows the usable viewport we scroll by the exact delta needed to keep
-//     its end visible.
-//   • `free-scrolling`     — the user took over. Nothing moves until they opt
-//     back in by returning to the end.
-//
-// Opting out of automatic movement is driven by REAL gestures (wheel /
-// touchmove / pointerdown), not by inferring intent from scroll positions. Each
-// gesture bumps a generation counter; any in-flight automatic movement compares
-// its captured generation against the current one and aborts if they differ.
-// That comparison replaces the timer windows the previous implementation needed
-// to tell its own writes apart from the user's, which is why there are no
-// guard/settle/entry-stick timers here.
-// ──────────────────────────────────────────────────────────────────────────
 
-// The subset of the list ref this hook drives. Declared structurally so the
-// hook stays testable without a renderer and does not hard-depend on the list
-// implementation.
 export interface TimelineListHandle {
     getState: () => TimelineListMeasurementState & {
         readonly scroll: number;
@@ -99,24 +71,18 @@ export interface UseChatTimelineScrollOptions {
     currentSessionKey: string | null;
     sessionMessageCount: number;
     composerOverlayHeight: number;
-    // Id of the newest user message in the rendered timeline. When a send has
-    // armed the anchor, the next new id here becomes the anchored row.
     lastUserMessageId: string | null;
     onActiveTurnChange?: (turnId: string | null) => void;
-    /** Optional renderer persistence seam; no viewport store is assumed. */
     onViewportAnchorChange?: (sessionId: string, anchor: number, metrics: {
         scrollTop: number;
         scrollHeight: number;
         clientHeight: number;
     }) => void;
-    /** Mirrors the UI preference without importing a renderer-global store. */
     streamingAutoFollowEnabled?: boolean;
 }
 
 export interface UseChatTimelineScrollResult {
     scrollRef: React.RefObject<HTMLDivElement | null>;
-    // The live scroll element, as state, so effects that must re-bind when the
-    // list remounts (session switch) can depend on it.
     scrollNode: HTMLDivElement | null;
     isPinned: boolean;
     registerList: (list: TimelineListHandle | null) => void;
@@ -127,7 +93,6 @@ export interface UseChatTimelineScrollResult {
     onManualNavigation: () => void;
     onTimelineDataChange: () => void;
     showScrollButton: boolean;
-    /** A real gesture took the scroll; flips back on any explicit opt-in. */
     userOwnsScroll: boolean;
     isFollowingProgrammatically: boolean;
     goToBottom: (mode?: 'instant' | 'smooth') => void;
@@ -136,18 +101,10 @@ export interface UseChatTimelineScrollResult {
     restoreSnapshot: () => Promise<boolean>;
 }
 
-// Showing the pill is debounced so it does not flash while a thread switch
-// settles (the list reports isAtEnd=false until its initial end-scroll lands).
-// Hiding is always immediate.
 const SHOW_SCROLL_BUTTON_DELAY_MS = 150;
 const SAVE_DEBOUNCE_MS = 150;
-// The anchor scroll is animated; `scrollend` is the authoritative completion
-// signal, and this bounds the wait for browsers that drop it.
 const ANCHOR_SETTLE_FALLBACK_MS = 750;
-// Re-running the anchor positioning while the list is still mounting rows.
 const ANCHOR_POSITION_ATTEMPTS = 12;
-// Anchor restores only correct sub-pixel drift; anything larger is the user or
-// a genuine relayout and must not be undone.
 const ANCHOR_RESTORE_TOLERANCE_PX = 2;
 
 export const useChatTimelineScroll = ({
@@ -166,24 +123,16 @@ export const useChatTimelineScroll = ({
     const [scrollNode, setScrollNode] = React.useState<HTMLDivElement | null>(null);
     const [anchorMessageId, setAnchorMessageId] = React.useState<string | null>(null);
     const [showScrollButton, setShowScrollButton] = React.useState(false);
-    // "Pinned" is the live edge, which history pagination uses to decide whether
-    // it may load older pages without disturbing the read position.
     const [isPinned, setIsPinned] = React.useState(true);
     const [isFollowingProgrammatically, setIsFollowingProgrammatically] = React.useState(false);
-    // True after a real gesture until an explicit opt back in; drives the
-    // overlay scrollbar suppression instead of the anchor's mere existence.
     const [userOwnsScroll, setUserOwnsScroll] = React.useState(false);
     const userOwnsScrollRef = React.useRef(userOwnsScroll);
     userOwnsScrollRef.current = userOwnsScroll;
 
     const modeRef = React.useRef<TimelineScrollMode>('following-end');
     const isAtEndRef = React.useRef(true);
-    // Incremented by every real user gesture. Automatic movement is only valid
-    // while `liveFollowGenerationRef` still equals it.
     const userGenerationRef = React.useRef(0);
     const liveFollowGenerationRef = React.useRef<number | null>(0);
-    // Anchor lifecycle: armed on send → pending until the row exists → positioned
-    // while the animated scroll runs → settled once it has come to rest.
     const armedForNextUserMessageRef = React.useRef(false);
     const pendingAnchorRef = React.useRef<string | null>(null);
     const positionedAnchorRef = React.useRef<string | null>(null);
@@ -241,19 +190,11 @@ export const useChatTimelineScroll = ({
         setAnchorMessageId(null);
     }, []);
 
-    // A real gesture: stop every automatic movement until the user opts back
-    // in. The anchored END SPACE stays — collapsing it mid-gesture clamps the
-    // viewport back to the end — only the anchor machinery is disarmed.
     const onManualNavigation = React.useCallback(() => {
         userGenerationRef.current += 1;
         modeRef.current = 'free-scrolling';
         liveFollowGenerationRef.current = null;
         setUserOwnsScroll(true);
-        // The end may already have been left by our own movement, in which
-        // case no further at-end transition will fire — and while an animated
-        // follow glide trails the live edge, isAtEndRef is deliberately not
-        // updated, so measure the real distance instead of trusting it. This
-        // is an explicit gesture — show the pill immediately, no debounce.
         const listState = listRef.current?.getState();
         const atEndNow = (listState ? resolveTimelineIsAtEnd(listState) : undefined) ?? isAtEndRef.current;
         isAtEndRef.current = atEndNow;
@@ -277,7 +218,6 @@ export const useChatTimelineScroll = ({
         liveFollowGenerationRef.current === userGenerationRef.current
     ), []);
 
-    // ── snapshot persistence ────────────────────────────────────────────────
     const pendingSaveRef = React.useRef<{ sessionId: string; anchor: number } | null>(null);
     const saveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -325,7 +265,6 @@ export const useChatTimelineScroll = ({
         flushSave();
     }, [flushSave]);
 
-    // ── scroll commands ─────────────────────────────────────────────────────
     const goToBottomReassertTimersRef = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
     const clearGoToBottomReasserts = React.useCallback(() => {
         for (const timer of goToBottomReassertTimersRef.current) clearTimeout(timer);
@@ -337,15 +276,10 @@ export const useChatTimelineScroll = ({
         setIsPinned(true);
         setUserOwnsScroll(false);
         modeRef.current = 'following-end';
-        // Returning to the end is an explicit opt back IN to live follow.
         liveFollowGenerationRef.current = userGenerationRef.current;
         clearAnchor();
         hideScrollButton();
         void listRef.current?.scrollToEnd({ animated: mode === 'smooth' });
-        // While a stream is growing the content, a single jump lands on the
-        // end as of that moment and the list's own follow may not have
-        // re-armed yet — re-assert a few times until the edge holds, then the
-        // library follows onward. A new user gesture invalidates the window.
         clearGoToBottomReasserts();
         const generation = userGenerationRef.current;
         for (const delay of [150, 400, 800]) {
@@ -359,13 +293,6 @@ export const useChatTimelineScroll = ({
         }
     }, [clearAnchor, clearGoToBottomReasserts, hideScrollButton]);
 
-    // Sending arms the anchor. The message id is not known here (the optimistic
-    // row is created by the store), so the next new user message id claims it.
-    // Whether the send-time anchor positioning may animate. Sending from the
-    // live edge parks the new message with a short smooth scroll; sending
-    // from mid-history teleports — a long smooth scroll through the
-    // virtualized timeline gets cancelled by rows mounting and measuring
-    // along the way and dies partway there.
     const anchorPositionInstantRef = React.useRef(false);
 
     const scrollToBottomOnSend = React.useCallback(() => {
@@ -375,9 +302,6 @@ export const useChatTimelineScroll = ({
         modeRef.current = 'anchoring-new-turn';
         liveFollowGenerationRef.current = userGenerationRef.current;
         armedForNextUserMessageRef.current = true;
-        // The optimistic row is not committed yet; the next NEW user message id
-        // relative to this baseline claims the anchor, independent of whether
-        // the commit lands before or after this call.
         armBaselineUserMessageIdRef.current = lastArmedUserMessageIdRef.current;
         pendingAnchorRef.current = null;
         positionedAnchorRef.current = null;
@@ -386,10 +310,6 @@ export const useChatTimelineScroll = ({
         hideScrollButton();
     }, [hideScrollButton]);
 
-    // Claim the anchor as soon as the sent row exists in the timeline. The
-    // comparison is against the baseline captured when the send armed the
-    // anchor, so the claim works whether the optimistic row committed before
-    // or after the arming call.
     const lastArmedUserMessageIdRef = React.useRef<string | null>(lastUserMessageId);
     const armBaselineUserMessageIdRef = React.useRef<string | null>(lastUserMessageId);
     React.useEffect(() => {
@@ -405,8 +325,6 @@ export const useChatTimelineScroll = ({
         const sessionKey = currentSessionKeyRef.current;
         if (!sessionKey) return false;
 
-        // Entering a session always returns to the live edge. Late async growth
-        // is handled by the list staying at the end, not by a timed hold.
         isAtEndRef.current = true;
         setUserOwnsScroll(false);
         modeRef.current = 'following-end';
@@ -417,7 +335,6 @@ export const useChatTimelineScroll = ({
         return false;
     }, [clearAnchor, hideScrollButton]);
 
-    // ── list callbacks ──────────────────────────────────────────────────────
     const registerList = React.useCallback((list: TimelineListHandle | null) => {
         listRef.current = list;
         const node = (list?.getScrollableNode() as HTMLDivElement | null) ?? null;
@@ -426,10 +343,6 @@ export const useChatTimelineScroll = ({
     }, []);
 
     const onIsAtEndChange = React.useCallback((isAtEnd: boolean) => {
-        // While an automatic movement owns the viewport, leaving the end is our
-        // own doing (the anchored turn parks mid-timeline, the glide trails its
-        // target between corrections) — not a reason to offer the pill. Only a
-        // real gesture (free-scrolling) shows it.
         if (!isAtEnd && isLiveFollowActive()) {
             hideScrollButton();
             return;
@@ -452,11 +365,7 @@ export const useChatTimelineScroll = ({
         queueSave();
     }, [hideScrollButton, isLiveFollowActive, queueSave, scheduleShowScrollButton]);
 
-    // Park the anchored row near the top once the list has measured it.
     const onAnchorReady = React.useCallback((messageId: string, anchorIndex: number) => {
-        // The anchored end space can be remeasured long after the send (turn
-        // completion, images decoding). Only the send-time anchoring mode may
-        // position the viewport.
         if (modeRef.current !== 'anchoring-new-turn') return;
         if (pendingAnchorRef.current === messageId) {
             pendingAnchorRef.current = null;
@@ -487,8 +396,6 @@ export const useChatTimelineScroll = ({
                     clearTimeout(fallbackTimer);
                     scrollNode.removeEventListener('scrollend', finishPositioning);
                     if (positionedAnchorRef.current !== messageId) return;
-                    // Re-assert the resting offset without animation so the
-                    // smooth scroll's own momentum cannot drift past it.
                     const scrollOffset = list.getState().scroll;
                     void list.scrollToOffset({ offset: scrollOffset, animated: false });
                     settledAnchorRef.current = messageId;
@@ -508,9 +415,6 @@ export const useChatTimelineScroll = ({
         requestAnimationFrame(() => positionAnchor(ANCHOR_POSITION_ATTEMPTS));
     }, []);
 
-    // The anchored row can still change height after it settles (an image
-    // decoding, a code block highlighting). Hold the resting offset, but only
-    // against sub-pixel drift and only while the user has not taken over.
     const onAnchorSizeChanged = React.useCallback((messageId: string) => {
         if (settledAnchorRef.current !== messageId) return;
         if (!isLiveFollowActive()) return;
@@ -548,9 +452,6 @@ export const useChatTimelineScroll = ({
         });
     }, [isLiveFollowActive]);
 
-    // Whether the real rows (ignoring any reserved anchored end space) are tall
-    // enough to scroll. Without this, entering a short session would scroll into
-    // the reserved space and strand the content above the viewport.
     const realContentOverflowsViewport = React.useCallback((list: TimelineListHandle): boolean => {
         const state = list.getState();
         if (state.data.length === 0) return false;
@@ -575,28 +476,13 @@ export const useChatTimelineScroll = ({
         return realContentBottom > visibleScrollLength;
     }, []);
 
-    // One deterministic correction per data change, two frames out so the list
-    // has measured the new rows. Nothing runs while the user owns the scroll.
     const dataChangeFramesRef = React.useRef<{ first: number | null; second: number | null }>({
         first: null,
         second: null,
     });
-    // User preference: with auto-follow off, streaming growth never moves the
-    // viewport — the anchored user message still parks at the top on send, but
-    // no glide or end-follow correction runs afterwards.
     const streamingAutoFollowEnabledRef = React.useRef(streamingAutoFollowEnabled);
     streamingAutoFollowEnabledRef.current = streamingAutoFollowEnabled;
 
-    // While the list width is resizing, every pinning write fights the
-    // per-frame row re-measure and the pinned viewport shakes. Corrections
-    // stand down for the whole resize and the visible content is held by the
-    // list's size compensation instead. Deliberately NO snap back to the end
-    // afterwards for a mid-conversation reader: a slow drag settles
-    // repeatedly, and each snap reads as the very jump this suspension
-    // removes. A reader who WAS at the end is the exception — after rows
-    // re-wrap, stale cached sizes can leave a large phantom gap below the
-    // last row, so re-asserting the end once on settle is what "staying
-    // where the reader is" means for them.
     const widthResizingRef = React.useRef(false);
     React.useEffect(() => {
         if (!scrollNode || typeof ResizeObserver === 'undefined') return;
@@ -631,13 +517,6 @@ export const useChatTimelineScroll = ({
     const onTimelineDataChange = React.useCallback(() => {
         if (widthResizingRef.current) return;
 
-        // Stranded-viewport rescue, independent of any follow mode or
-        // preference: when off-screen size estimates settle smaller than
-        // estimated, the measured content can end ABOVE the viewport while
-        // the scroll offset stays at the stale end — the reader faces a blank
-        // phantom tail with every row out of reach above. That state is never
-        // intentional, so it is corrected even when auto-follow is off. Only
-        // a fully blank viewport qualifies; partial visibility is left alone.
         if (!userOwnsScrollRef.current) {
             const list = listRef.current;
             if (list) {
@@ -659,12 +538,6 @@ export const useChatTimelineScroll = ({
         }
 
         if (!streamingAutoFollowEnabledRef.current) {
-            // With auto-follow off nothing moves the viewport, so a growing
-            // reply slides below the visible area without a single scroll
-            // event — and the at-end transition that offers the pill never
-            // fires. Content growth is the signal here: once the real last
-            // row extends past what the composer leaves visible, the reader
-            // is factually behind and the pill must say so.
             const list = listRef.current;
             if (list && isAtEndRef.current) {
                 const state = list.getState();
@@ -683,11 +556,6 @@ export const useChatTimelineScroll = ({
         }
         if (!isLiveFollowActive()) return;
 
-        // Since @legendapp/list 3.3.x, maintainScrollAtEnd follows content
-        // growth on its own — including a tail row growing in place — and
-        // releases when the user scrolls away. Following the end therefore
-        // needs no correction here; this handler only serves the
-        // anchored-turn glide below.
         if (modeRef.current === 'following-end') return;
 
         const frames = dataChangeFramesRef.current;
@@ -699,8 +567,6 @@ export const useChatTimelineScroll = ({
             frames.second = requestAnimationFrame(() => {
                 frames.second = null;
                 if (!isLiveFollowActive()) return;
-                // An anchor that exists but has not come to rest yet owns the
-                // viewport; correcting now would fight its animation.
                 if (pendingAnchorRef.current !== null) return;
                 if (
                     positionedAnchorRef.current !== null
@@ -721,13 +587,7 @@ export const useChatTimelineScroll = ({
                         composerOverlayHeight: composerOverlayHeightRef.current,
                         anchorOffset: CHAT_LIST_ANCHOR_OFFSET,
                     });
-                    // The turn still fits: leave the viewport exactly where the
-                    // user is reading.
                     if (!metrics || metrics.scrollDeltaToRevealEnd <= 1) return;
-                    // Animated: successive corrections restart the smooth scroll
-                    // from the current position, so streaming reads as one
-                    // continuous glide instead of a per-line hop. A real user
-                    // gesture interrupts the native smooth scroll on its own.
                     void list.scrollToOffset({
                         offset: list.getState().scroll + metrics.scrollDeltaToRevealEnd,
                         animated: true,
@@ -739,10 +599,6 @@ export const useChatTimelineScroll = ({
         });
     }, [isLiveFollowActive, scheduleShowScrollButton]);
 
-    // The streaming tail grows inside one row without changing the entries
-    // array, so data-change callbacks are silent for the entire stream. The
-    // list's total content size is the authoritative growth signal; every
-    // change re-runs the same guarded correction.
     const onTimelineDataChangeRef = React.useRef(onTimelineDataChange);
     onTimelineDataChangeRef.current = onTimelineDataChange;
     React.useEffect(() => {
@@ -755,20 +611,12 @@ export const useChatTimelineScroll = ({
         return unsubscribe;
     }, [scrollNode]);
 
-    // ── gesture opt-out ─────────────────────────────────────────────────────
     const onManualNavigationRef = React.useRef(onManualNavigation);
     onManualNavigationRef.current = onManualNavigation;
 
     React.useEffect(() => {
         if (!scrollNode) return;
 
-        // A gesture is meaningful when the viewport can move up AT ALL:
-        // either the real rows overflow the viewport, or there is scrolled
-        // history above (an anchored turn parks mid-conversation with
-        // reserved space below — the real rows may not overflow yet, but
-        // wheel-up is still a genuine opt-out; swallowing it left live-follow
-        // armed, which suppressed the pill and kept corrections armed under a
-        // viewport the user had taken).
         const canScrollUp = () => {
             const list = listRef.current;
             if (!list) return false;
@@ -779,14 +627,8 @@ export const useChatTimelineScroll = ({
             onManualNavigationRef.current();
         };
         const handleWheel = (event: WheelEvent) => {
-            // Scrolling toward the end is not opting out of follow.
             if (event.deltaY < 0 && canScrollUp()) gesture();
         };
-        // Touch mirrors wheel by finger direction, not by having already left
-        // the end: while a stream keeps re-pinning the viewport, waiting for
-        // an at-end transition means the drag never registers — the user
-        // cannot scroll, the pill never appears, and live-follow stays armed
-        // under a viewport they are fighting for.
         let touchLastY: number | null = null;
         const handleTouchStart = (event: TouchEvent) => {
             touchLastY = event.touches[0]?.clientY ?? null;
@@ -796,7 +638,6 @@ export const useChatTimelineScroll = ({
             const lastY = touchLastY;
             touchLastY = y;
             if (y === null) return;
-            // A downward finger drags the content up — the touch wheel-up.
             const draggedUp = lastY !== null && y > lastY;
             if ((draggedUp || !isAtEndRef.current) && canScrollUp()) gesture();
         };
@@ -804,8 +645,6 @@ export const useChatTimelineScroll = ({
             touchLastY = null;
         };
         const handlePointerDown = (event: PointerEvent) => {
-            // The scrollbar track is the scroll node itself; a tap on a row
-            // only breaks follow when the viewport already left the end.
             if ((event.target === scrollNode || !isAtEndRef.current) && canScrollUp()) gesture();
         };
         const handleKeyDown = (event: KeyboardEvent) => {
@@ -838,14 +677,12 @@ export const useChatTimelineScroll = ({
         };
     }, [queueSave, realContentOverflowsViewport, scrollNode]);
 
-    // ── session lifecycle ───────────────────────────────────────────────────
     const lastSessionKeyRef = React.useRef<string | null>(null);
     React.useEffect(() => {
         if (!currentSessionId || !currentSessionKey || currentSessionKey === lastSessionKeyRef.current) {
             return;
         }
         lastSessionKeyRef.current = currentSessionKey;
-        // Persist the outgoing session's position before the new one takes over.
         flushSave();
         isAtEndRef.current = true;
         setUserOwnsScroll(false);
@@ -855,8 +692,6 @@ export const useChatTimelineScroll = ({
         hideScrollButton();
     }, [clearAnchor, currentSessionId, currentSessionKey, flushSave, hideScrollButton]);
 
-    // Suppress the overlay scrollbar thumb while automatic movement owns the
-    // scroll position, so it does not jump on each correction.
     React.useEffect(() => {
         setIsFollowingProgrammatically(!showScrollButton && !userOwnsScroll);
     }, [showScrollButton, userOwnsScroll]);
@@ -870,10 +705,6 @@ export const useChatTimelineScroll = ({
         if (frames.second !== null) cancelAnimationFrame(frames.second);
     }, [cancelShowButtonTimer]);
 
-    // ── active-turn spy ─────────────────────────────────────────────────────
-    // Reads turn positions straight from the DOM, so it is unaffected by which
-    // list implementation owns the container. Rows mounting and unmounting
-    // during virtualized scrolling are tracked through the mutation observer.
     React.useEffect(() => {
         if (!onActiveTurnChange) return;
         const container = scrollNode;

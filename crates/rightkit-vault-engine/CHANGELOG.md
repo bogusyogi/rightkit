@@ -4,6 +4,7 @@
 
 - New `host`: starts the vault host, refuses to start without a running idle lock, and shuts down in order (lock the keys, close SSH, stop the sibling services, then the exit code).
 - `sibling_file` follows `rightkit_daemon::executable_name`.
+- New feature `assembly`: `assembly::run` is the whole engine process (stdio sidecar and one-shot command line) over names, file layout, signers and words the app gives, and `assembly::window_methods` is the window's method list. Moved from an app.
 
 ## 0.2.0
 

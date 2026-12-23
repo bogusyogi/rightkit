@@ -14,6 +14,8 @@ plugins {
 
 // Opt in only when native bindings were generated with the Cargo models feature.
 val modelsEnabled = providers.gradleProperty("rightkit.models").orNull == "true"
+// Opt in for the Credential Manager base classes (the `credentials` package); it adds androidx.credentials.
+val credentialsEnabled = providers.gradleProperty("rightkit.credentials").orNull == "true"
 
 android {
     namespace = "com.orthiclabs.rightkit.android"
@@ -51,11 +53,16 @@ kotlin {
     if (!modelsEnabled) {
         sourceSets.configureEach { kotlin.exclude("com/orthiclabs/rightkit/android/models/**") }
     }
+    if (!credentialsEnabled) {
+        sourceSets.configureEach { kotlin.exclude("com/orthiclabs/rightkit/android/credentials/**") }
+    }
 }
 
 // Each feature configuration locks its own resolved dependencies.
 dependencyLocking {
-    if (!modelsEnabled) lockFile.set(file("gradle-core.lockfile"))
+    val lockName = if (modelsEnabled) "gradle" else "gradle-core"
+    val lockSuffix = if (credentialsEnabled) "-credentials" else ""
+    lockFile.set(file("$lockName$lockSuffix.lockfile"))
     lockAllConfigurations()
 }
 
@@ -70,6 +77,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // android.jar only has a stub of org.json in a JVM test.
     testImplementation("org.json:json:20250107")
+    if (credentialsEnabled) {
+        // CredentialProviderService and CallingAppInfo are in the public signatures of the `credentials` package.
+        api("androidx.credentials:credentials:1.5.0")
+    }
     if (modelsEnabled) {
         // Reuse the module's existing locked coroutine version (compatible with Kotlin 2.0.21).
         api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")

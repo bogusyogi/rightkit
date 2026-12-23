@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/license",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "packageManager": "pnpm@12.29.0",
   "description": "Native licence invoke client & safe display views for Right Suite apps.",
   "license": "MIT OR Apache-2.0",
@@ -35,7 +35,8 @@
   "scripts": {
     "build": "tsc",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

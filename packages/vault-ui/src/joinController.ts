@@ -138,6 +138,15 @@ export function createJoinController({ sync, words, copyText, onJoined, pollMs =
     start: () => { running = true; arm(); },
     stop: () => { running = false; arm(); },
     reset,
+    /** Whether the fields this step requires are filled. A step that requires none is always ready. */
+    ready: (): boolean => {
+      const { step, invitation, account, input, typed, password, secretKey } = store.get();
+      if (step === "start") return invitation.trim() !== "" || account.trim() !== "";
+      if (step === "request" || step === "draft" || step === "bundle") return input.trim() !== "";
+      if (step === "code") return typed.trim() !== "";
+      if (step === "password") return password.length > 0 && secretKey.trim() !== "";
+      return true;
+    },
     type: (field: JoinField, value: string) => set({ [field]: value }),
     begin: () => run(async (current) => {
       const { invitation, account, host: server, token } = store.get();

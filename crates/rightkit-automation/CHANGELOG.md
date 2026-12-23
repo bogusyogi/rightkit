@@ -2,6 +2,7 @@
 
 ## 0.7.14
 
+- Additive. `desktop::quick_fill::{Menu, MenuWords}` turn an `Offer` into picker entries in the app's words and read the choice back as a `Pick`. Moved from an app.
 - Additive. `desktop::quick_fill` makes its own `vault.matches` and `vault.reveal` calls and reads their refusals, over a connection the app supplies.
 
 ## 0.7.13
