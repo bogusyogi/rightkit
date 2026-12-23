@@ -50,6 +50,7 @@ class DictationController(
     )
         private set
     private var closed = false
+    private var startWanted = false
     private val capture = captureFactory(
         { holder.get().pushPcm(it.toList()) },
         { failure -> main.execute { captureFailed(failure) } },
@@ -78,7 +79,9 @@ class DictationController(
         update(state.copy(microphoneGranted = microphoneGranted(), modelPresent = holder.modelDir.isDirectory))
     }
 
+    /** Ends a recording. One still waiting for the model does not open the microphone afterwards. */
     fun onStop() {
+        startWanted = false
         if (state.recording) stop()
     }
 
@@ -87,6 +90,7 @@ class DictationController(
         if (closed || !state.microphoneGranted) return
         if (state.stoppedBy != null) update(state.copy(stoppedBy = null))
         if (state.recording || state.busy || state.status == DictationStatus.LoadingModel) return
+        startWanted = true
         update(state.copy(status = DictationStatus.LoadingModel))
         worker.execute {
             val ready = runCatching { holder.ensureModel().sessionStart() }
@@ -94,6 +98,10 @@ class DictationController(
                 if (closed) return@execute
                 ready.onFailure {
                     update(state.copy(status = DictationStatus.NotReady(it.message)))
+                    return@execute
+                }
+                if (!startWanted) {
+                    update(state.copy(status = DictationStatus.Idle))
                     return@execute
                 }
                 update(
