@@ -932,7 +932,7 @@
     "rightkit-mail": "0.1.4",
     "rightkit-mail-agent-cli": "0.1.0",
     "rightkit-mail-engine": "0.2.0",
-    "rightkit-mail-gateway": "0.2.0",
+    "rightkit-mail-gateway": "0.2.1",
     "rightkit-mail-store": "0.4.0",
     "rightkit-mail-tauri": "0.3.0",
     "rightkit-mcp": "0.11.0",
@@ -2284,7 +2284,8 @@
     ],
     "rightkit-mail-gateway": [
       "0.1.0",
-      "0.1.1"
+      "0.1.1",
+      "0.2.0"
     ],
     "rightkit-mail-store": [
       "0.2.1",

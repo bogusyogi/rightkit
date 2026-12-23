@@ -5003,7 +5003,7 @@
       "pkId": "PK230",
       "id": "ci/consumers/rightkit-mail-gateway/src/main.rs",
       "files": {
-        "Cargo.toml": "5657f8f18e9e8a6223b7a16f9b856428c381d64da04e01fa0d450ce3c68cc9b0",
+        "Cargo.toml": "3185aa4e1ba9d857a9f53d26267f4bf20b7d5eb29464c51c194f4854b22226ae",
         "README.md": "bce65e0005cd3a5748955ce76aa12adb1442df232a4b28dc1f0841efdc809a75",
         "src/main.rs": "01fe54be9b5f3a7e2466621dc2ce28e404af4ed37ed582e17328343eb2eeb42c"
       }
