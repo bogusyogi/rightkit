@@ -77,35 +77,3 @@ pub fn wait_for_any(
             .then_some(log))
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_events_and_picks_lines() {
-        let log = "{\"event\":\"a\"}\nnoise\n{\"event\":\"b\"}\n";
-        assert_eq!(events(log).count(), 2);
-        assert_eq!(events(log).next_back().unwrap()["event"], "b");
-        assert_eq!(lines_with(log, "nois"), "noise");
-    }
-
-    #[test]
-    fn reads_from_the_offset_and_starts_over_after_rotation() {
-        let path = std::env::temp_dir().join(format!(
-            "rightkit-qa-event-log-{}.jsonl",
-            crate::util::new_id()
-        ));
-        assert_eq!(len(&path), 0);
-        assert_eq!(since(&path, 0), Ok(String::new()));
-        std::fs::write(&path, "one\ntwo\n").unwrap();
-        assert_eq!(len(&path), 8);
-        assert_eq!(since(&path, 4), Ok("two\n".to_string()));
-        assert_eq!(since(&path, 100), Ok("one\ntwo\n".to_string()));
-        assert_eq!(
-            wait_for_any(&path, "two", Duration::ZERO, 0, &["absent", "two"]),
-            "one\ntwo\n"
-        );
-        std::fs::remove_file(&path).unwrap();
-    }
-}

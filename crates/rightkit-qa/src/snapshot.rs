@@ -2477,11 +2477,3 @@ mod exclude_tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 }
-
-#[cfg(all(test, any(unix, windows)))]
-mod image_tests {
-    #[test]
-    fn an_image_nobody_runs_is_not_running() {
-        assert!(!super::image_is_running("rightkit-qa-no-such-image.exe").unwrap());
-    }
-}

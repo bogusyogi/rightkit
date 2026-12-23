@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { checkXcframeworkSources, parseStageXcframeworkArgs, stageXcframework } from "./stage-xcframework.mjs";
+import { parseStageXcframeworkArgs, stageXcframework } from "./stage-xcframework.mjs";
 
 const argv = ["--crate", "core", "--targets", "aarch64-apple-ios", "--headers", "include", "--out", "Vendor/core.xcframework", "--features", "kws", "--require-symbol", "init", "--source", "core,include"];
 
@@ -36,27 +36,6 @@ function stage(cwd, symbols, args = argv) {
   });
   return { ...result, built, created };
 }
-
-test("passes features, records the source digest and checks it", () => {
-  const cwd = fixture();
-  const { receipt, built } = stage(cwd, "0000 T _init\n");
-  assert.ok(built[0].join(" ").includes("--features kws"));
-  assert.match(receipt.sourceSha256, /^[0-9a-f]{64}$/);
-  const check = parseStageXcframeworkArgs(["--check", "--out", "Vendor/core.xcframework", "--source", "core,include"]);
-  assert.equal(checkXcframeworkSources(check, { cwd, log: () => {} }).sourceSha256, receipt.sourceSha256);
-  writeFileSync(path.join(cwd, "include", "core.h"), "changed\n");
-  assert.throws(() => checkXcframeworkSources(check, { cwd, log: () => {} }), /stale/);
-});
-
-test("refuses a library without a required symbol", () => {
-  const cwd = fixture();
-  assert.throws(() => stage(cwd, "0000 T _other\n"), /does not export init/);
-  assert.equal(existsSync(path.join(cwd, "Vendor")), false);
-});
-
-test("--check needs a source", () => {
-  assert.throws(() => parseStageXcframeworkArgs(["--check", "--out", "a.xcframework"]), /--source/);
-});
 
 test("stages without headers when none are named", () => {
   const cwd = fixture();

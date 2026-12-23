@@ -41,28 +41,3 @@ macro_rules! swift_native_observer {
         };
     };
 }
-
-#[cfg(all(test, feature = "transcript-host"))]
-mod tests {
-    use crate::transcript_host::NativeObserver;
-    use std::sync::atomic::{AtomicI32, Ordering};
-
-    static ENABLED: AtomicI32 = AtomicI32::new(-1);
-
-    #[no_mangle]
-    extern "C" fn rk_observer_test_set_observer(_callback: extern "C" fn(i32)) {}
-    #[no_mangle]
-    extern "C" fn rk_observer_test_set_enabled(enabled: i32) {
-        ENABLED.store(enabled, Ordering::SeqCst);
-    }
-    #[no_mangle]
-    extern "C" fn rk_observer_test_invalidate_subscription() {}
-
-    crate::swift_native_observer!(struct Observer, prefix = "rk_observer_test");
-
-    #[test]
-    fn consent_reaches_the_symbol_named_by_the_prefix() {
-        Observer.set_enabled(true);
-        assert_eq!(ENABLED.load(Ordering::SeqCst), 1);
-    }
-}

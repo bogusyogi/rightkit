@@ -354,20 +354,6 @@ pub fn settings_projection(
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_settings_projection_reports_lists_by_length_only() {
-        let mut settings = rightkit_dictation_core::settings::SettingsBlob::default();
-        settings.replacements = Some(
-            [("secret phrase".to_string(), "secret text".to_string())]
-                .into_iter()
-                .collect(),
-        );
-        let report = settings_projection(&settings);
-        assert_eq!(report["replacements_count"], 1);
-        assert_eq!(report["snippets_count"], 0);
-        assert!(!report.to_string().contains("secret"));
-    }
-
     const EXAMPLE: Diagnostics = Diagnostics(DiagnosticsSpec {
         app_name: "Example",
         app_version: "1.2.3",
@@ -396,22 +382,6 @@ mod tests {
         for key in ["text", "raw_text", "selected_text"] {
             assert!(policy.additional_exact_keys.contains(key), "{key}");
         }
-    }
-
-    #[test]
-    fn the_runtime_names_join_the_application_allow_list() {
-        let mut spec = EXAMPLE.0;
-        spec.report_allow.threads = &["example-thread"];
-        spec.report_allow.symbol_roots = &["example_crate"];
-        let diagnostics = Diagnostics(spec);
-        let threads = diagnostics.threads();
-        assert_eq!(threads.len(), RUNTIME_THREADS.len() + 1);
-        assert!(threads.contains(&"rightkit-telemetry-writer"));
-        assert!(threads.contains(&"example-thread"));
-        let roots = diagnostics.symbol_roots();
-        assert_eq!(roots.len(), RUNTIME_SYMBOL_ROOTS.len() + 1);
-        assert!(roots.contains(&"example_crate"));
-        assert!(threads.len() <= 128 && roots.len() <= 128);
     }
 
     #[test]

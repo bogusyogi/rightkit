@@ -236,6 +236,14 @@ This package drives no native app and no WebView2 window it never replaces the R
 ## UI checks
 
 `@rightkit/qa/ui-checks` holds source-level checks an app runs with its own paths and data: `checkA11yContract`, `checkMarkupContract`, `checkTargetSize`, `checkMotion`, `checkContrast`, `checkOrphanModules`. Each prints its findings and returns the exit code.
+## iOS Shortcut and trace tooling
+
+`rightkit-qa-ios <command> --config <file>` (macOS for the device and signing commands). The config file holds the app's values:
+
+- `shortcut-e2e` runs the installed app through its real Shortcut and microphone with `devicectl` and writes `receipt.json`. Section `shortcutE2e`: `bundleId`, `appGroup`, `processName`, `shortcutName`, `cancelUrl`, `traceFile`, `trace`.
+- `trace-summary` prints a JSONL trace summary and applies evidence gates. Section `traceSummary`: `title`, `resultEvents`, `successEvent`, `localEnginePrefixes`, `coverage` (rules `all`, `any`, `sameSession`, `positiveAfter`, `startsAfter`, `sessionEnds`).
+- `shortcut-build` writes a signed Shortcut. Section `shortcut`: `output` (relative to the config), `name`, `appName`, `bundleId`, `teamId`, `clientVersion`, `minimumClientVersion`, `icon`, `types`, `actions`.
+
 ## iOS device and screenshot evidence
 
 `parseIosDevices(json)` reads `devicectl list devices --json-output`; `iosDeviceReadiness`, `findIosDevice` and `selectOneIosDevice` judge the result. `checkScreenshotEvidence(evidence, { requiredStates, maxAgeMinutes })` checks a `{ screenshots: [{ state, path, width, height, timestamp }] }` list; the app owns the state names. PNGs must be 8-bit and not interlaced.

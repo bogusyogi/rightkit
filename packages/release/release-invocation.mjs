@@ -122,7 +122,9 @@ export function iosPackageSpecOf(target) {
 }
 
 export function isNativeIosTarget({ appRoot, target, exists } = {}) {
-  return iosPackageSpecOf(target) !== null && !hasDefaultTauriManifest({ appRoot, exists });
+  const spec = iosPackageSpecOf(target);
+  // A projectRoot names an Xcode project outside the app folder, so the app's Tauri manifest is not the iOS app.
+  return spec !== null && (Boolean(spec.projectRoot) || !hasDefaultTauriManifest({ appRoot, exists }));
 }
 
 export function assertNativeIosPrepareHasManifest(iosSpec, config, appRoot) {
