@@ -232,7 +232,11 @@ func checkEntry(entry *object, at string, seen map[string]bool, allowFileURLs bo
 		urlOk := isText && strings.IndexFunc(text, isJSSpace) < 0 &&
 			(httpsURLPattern.MatchString(text) || (allowFileURLs && fileURLPattern.MatchString(text)))
 		if !urlOk {
-			bad(at+".url must be a public https git URL", quoted(url, hasURL), "for example https://github.com/Orthic-Labs/pulse.git")
+			shown := quoted(url, hasURL)
+			if found := credentialPattern.FindStringIndex(shown); found != nil { // a refused URL is still evidence: never print its userinfo
+				shown = shown[:found[0]] + "//***@" + shown[found[1]:]
+			}
+			bad(at+".url must be a public https git URL", shown, "for example https://github.com/Orthic-Labs/pulse.git")
 		} else if userinfoPattern.MatchString(text) {
 			masked := text
 			if found := credentialPattern.FindStringIndex(text); found != nil {

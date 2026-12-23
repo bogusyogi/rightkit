@@ -106,7 +106,9 @@ func TestEnvironmentIsScrubbed(t *testing.T) {
 func TestUnsolicitedMessagesAreBounded(t *testing.T) {
 	session := open(t, "flood")
 	kept := session.Unsolicited()
-	if !kept.Truncated || len(kept.Messages)+kept.DroppedCount != 2000 || len(session.Tools) != 3 {
+	// The fixture floods 2000 notifications before every tools/list page; the session keeps its bound and counts the rest.
+	total := len(kept.Messages) + kept.DroppedCount
+	if !kept.Truncated || len(kept.Messages) != 100 || total == 0 || total%2000 != 0 || len(session.Tools) != 3 {
 		t.Fatalf("kept %d, dropped %d, truncated %t, tools %d", len(kept.Messages), kept.DroppedCount, kept.Truncated, len(session.Tools))
 	}
 }
