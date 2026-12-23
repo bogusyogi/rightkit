@@ -227,3 +227,21 @@ fn motion_render_refuses_a_network_folder() {
         }
     }
 }
+
+/// The user may keep the library on a share; its own files stay usable, its neighbours do not.
+#[test]
+fn a_file_of_the_library_on_a_share_is_accepted() {
+    let temp = Temp::new("library");
+    let ctx = Context::new(temp.0.clone()).with_library_dir(PathBuf::from("//server/media"));
+    let create = |path: &str| {
+        call(
+            &ctx,
+            "studio.pipelines.run_create",
+            json!({ "workflow": workflow(), "inputs": { "source_media": path } }),
+        )
+    };
+    create("//server/media/a/a.mp4").unwrap();
+    for bad in ["//server/media/../other/a.mp4", "//server/other/a.mp4"] {
+        refused(create(bad), "source_media");
+    }
+}

@@ -229,8 +229,25 @@ fn check_command(name: &str, input: &Value) -> GenResult<()> {
     Ok(())
 }
 
+/// [`local`], except that a file of the app's own data or library folder passes: the user may keep
+/// either on a share, and the engine hands those paths out itself.
+fn local_or_own(ctx: &Context, key: &str, raw: &str) -> GenResult<()> {
+    let path = Path::new(raw);
+    let own = |root: std::path::PathBuf| {
+        path.starts_with(&root) || root.canonicalize().is_ok_and(|real| path.starts_with(real))
+    };
+    let climbs = path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir));
+    match local(key, raw) {
+        Err(_) if !climbs && (own(ctx.data_dir.clone()) || own(ctx.library_dir())) => Ok(()),
+        judged => judged,
+    }
+}
+
 /// The path-valued run inputs under `run["inputs"]`, refused as a whole.
-fn check_inputs(run: &Value) -> GenResult<()> {
+fn check_inputs(ctx: &Context, run: &Value) -> GenResult<()> {
+    let local = |key: &str, raw: &str| local_or_own(ctx, key, raw);
     for key in [
         "source_media",
         "audio_path",
@@ -257,14 +274,12 @@ fn check_inputs(run: &Value) -> GenResult<()> {
 /// begins, because a stored run may predate the check. A file under the data folder was written by
 /// the engine (the folder itself may be a redirected profile on a share).
 fn check_run(ctx: &Context, run: &Value) -> GenResult<()> {
-    check_inputs(run)?;
+    check_inputs(ctx, run)?;
     for step in run["steps"].as_array().into_iter().flatten() {
         local("steps.id", &tstr(step, "id"))?;
         for asset in step["assets"].as_array().into_iter().flatten() {
             let path = tstr(asset, "path");
-            if !Path::new(&path).starts_with(&ctx.data_dir) {
-                local("assets.path", &path)?;
-            }
+            local_or_own(ctx, "assets.path", &path)?;
         }
     }
     Ok(())
@@ -2921,7 +2936,7 @@ fn step_settle(ctx: &Context, input: &Value) -> GenResult<Value> {
                     };
                     let mut clean_assets = Vec::new();
                     for a in assets {
-                        local("assets.path", &tstr(&a, "path"))?;
+                        local_or_own(ctx, "assets.path", &tstr(&a, "path"))?;
                         let kind = clean(a.get("kind").or_else(|| a.get("media")));
                         if !want.is_empty() && !kind.is_empty() && kind != want {
                             return Err(invalid(format!(
@@ -2994,7 +3009,7 @@ fn accrue_spend(run: &mut Value) {
 fn step_retry(ctx: &Context, input: &Value) -> GenResult<Value> {
     mutate_run(ctx, input, |run, cancels| {
         let step_id = req_id(input, "step_id")?;
-        check_inputs(input)?;
+        check_inputs(ctx, input)?;
         {
             let s = run_step_mut(run, &step_id)
                 .ok_or_else(|| invalid(format!("no step: {step_id}")))?;
