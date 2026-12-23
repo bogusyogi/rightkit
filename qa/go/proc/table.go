@@ -9,6 +9,9 @@ type ProcessEntry struct {
 	CommandLine     string
 	WorkingSetBytes OptU64
 	PGID            uint32
+	// Created is the creation time in FILETIME ticks on Windows. It is zero
+	// elsewhere, and for a process that cannot be opened.
+	Created int64
 }
 
 // ProcessUsage is the memory a process holds.

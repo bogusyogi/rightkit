@@ -28,11 +28,31 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 `stepplugin` is the plugin side of the step protocol that `rightkit-qa`'s runner drives over stdio: `Serve` answers the runner, a `Product` names the installed app, and a `Plugin` adds the app's own step kinds. It carries the shared steps `ClipboardText`, `MCP`, `OSRead`, `ObjectsStep` and `ScreenStep`. Nothing is removed on its own at the end: a scenario calls the `remove`, `restore` and `close` steps, and removals touch only what the test made.
 
+`installed` checks an installed app's engine from outside: its signature and delivery receipt, a staged copy, the engine's requests over its pipes, and a stop that proves nothing is left running.
+
 `legalgate` passes an app's first-run agreement in a `rightctl` session: it checks the boxes the caller names, agrees, sees the gate close, and can go on to the main view.
 
 `synthetic` makes the logins of import, speed and memory journeys at run time and writes them as a Chrome password export. Remove that file in a defer: it holds the made-up passwords in plain text.
 
 `desktopinput` is real desktop input: `PressChord` and `HoldKey` send keys only while the test's own paste window has the focus (or through `ShowDesktop`, while the desktop has it), `PlayWAV` plays on the default speakers and restores their volume, and `RecordFrames` saves PNG pictures of one screen region. Call `desktopinput.Main()` first in `TestMain`: the paste window is a second process of the test binary (`cmd/paste-target` is the same program on its own). macOS needs Accessibility and Screen Recording permission for the test runner, and `ShowDesktop` needs Finder to show no window. It uses no cgo and no script host; other systems get a "not supported" error.
+
+## Running journeys
+
+`journeys` (command `cmd/qa-journeys`) runs the Go journeys that an app lists in `journeys.toml`. It compiles nothing. An entry names its test next to its other keys:
+
+```toml
+[[journey]]
+id = "J-001"
+title = "..."
+platforms = ["macos", "windows"]
+go = { output = "qa-go/journeys-go", dir = "qa-e2e/go", test = "TestJ001" }
+```
+
+`output` is `<gate workspace>/<stored program>` without `.exe`, `dir` is the package's folder, `test` is one name or a list. `qa-journeys check` reads the file and finds each test in its folder. `qa-journeys run --commit SHA --stored FILE --out NEWDIR` takes the reply of `gate stored --commit SHA --to build`, checks each program against the gate's digest for that commit, and runs the journeys one after another without a time limit. It writes one log per test and `result.json` (`rightkit.journeys.go/1`). It sets no switch: set the app's own in the environment.
+
+Only a journey whose test passed, with no part skipped, is `passed`. A test whose every error, or whose skip, starts with `BLOCKED:` is `blocked`, unless it also panics or a second part fails: then it is `failed`, and a journey is as good as its worst test. Without `--id` every journey of the platform that is not `state = "declared"` is chosen, and one that names no Go test is `missing`. An unknown id, another commit or a changed program is refused before anything starts. `release_critical` is not read: QA informs the owner and never blocks a release (`docs/design/SUITE-QA-ARCHITECTURE.md`). Run it in a checkout of that commit: the runner reads `journeys.toml` and the start folders from disk and does not compare them with the commit; the result names the file's digest. Do not skip inside `synctest.Test`: Go reports no skip there.
+
+Give all of an app's runnable entries their `go` key in one change. The Rust `rightkit-qa` runner refuses a `journeys.toml` that has the key, and `right-release qa` with it. The result is not the receipt of the Rust `rightkit-qa` runner, and `right-release qa` does not accept it.
 
 ## Journeys that write
 
