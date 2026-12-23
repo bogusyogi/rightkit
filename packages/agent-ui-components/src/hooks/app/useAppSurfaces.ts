@@ -4,27 +4,47 @@
 // session side effects, no canonical state ownership.
 // It receives the values App.tsx already holds and returns the eight surface
 // prop bundles AppBody renders, delegating to the section helpers under
-// ./surfaces so this coordinator stays a thin composition root.
+// ./surfaces so this coordinator stays a thin composition root. The host supplies
+// the builders for the settings pane and the composer.
 
-import { useMemo } from "react";
+import { useRef } from "react";
 import { buildShellSurfaces } from "./surfaces/shellSurfaces.js";
-import { buildSettingsSurface } from "./surfaces/settingsSurface.js";
-import { buildSessionSurfaces } from "./surfaces/sessionSurfaces.js";
+import { buildSettingsSurface, type SettingsSurfaceParams } from "./surfaces/settingsSurface.js";
+import { buildSessionSurfaces, type ComposerSurfaceParams } from "./surfaces/sessionSurfaces.js";
 import type { AppSurfaceInputs } from "./surfaces/types.js";
 import type { ShellSurfaces } from "./surfaces/shellSurfaces.js";
 import type { SessionSurfaces } from "./surfaces/sessionSurfaces.js";
+import type { buildComposerProps, buildSettingsPaneProps } from "../../lib/appSurfaceProps/index.js";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { SettingsTab } from "../../components/settings/types.js";
 
 export type { AppSurfaceInputs } from "./surfaces/types.js";
 
-export interface UseAppSurfaces extends ShellSurfaces, SessionSurfaces {
-  settingsPaneProps: ReturnType<typeof buildSettingsSurface>;
+export interface SurfaceBuilders<
+  Runtime extends RuntimeTab,
+  Settings extends string,
+  PaneProps,
+  ComposerProps,
+> {
+  settingsPane: (params: SettingsSurfaceParams<Runtime, Settings>) => PaneProps;
+  composer: (params: ComposerSurfaceParams) => ComposerProps;
+}
+
+export interface UseAppSurfaces<
+  PaneProps = ReturnType<typeof buildSettingsPaneProps>,
+  ComposerProps = ReturnType<typeof buildComposerProps>,
+  Runtime extends RuntimeTab = RuntimeTab,
+> extends ShellSurfaces, SessionSurfaces<ComposerProps, Runtime> {
+  settingsPaneProps: PaneProps;
 }
 
 // App.tsx passes a fresh args object every render. We compute
 // a shallow key over the fields the surfaces read and re-build only when one
 // of those fields changes by identity. The shallow-stable object refs come
 // from the per-slice Zustand selectors in src/state/storeSelectors.
-function surfaceInputsKey(args: AppSurfaceInputs): unknown[] {
+function surfaceInputsKey<Runtime extends RuntimeTab, Settings extends string>(
+  args: AppSurfaceInputs<Runtime, Settings>,
+): unknown[] {
   return [
     args.goalState,
     args.runtimePanels.tasks,
@@ -110,6 +130,7 @@ function surfaceInputsKey(args: AppSurfaceInputs): unknown[] {
     args.usageContextTokens,
     args.cacheReadTokens,
     args.usageCacheCreationTokens,
+    args.usageNote,
     args.awaySummary,
     args.awaySummaryPending,
     args.awaySummaryCursor,
@@ -131,14 +152,30 @@ function surfaceInputsKey(args: AppSurfaceInputs): unknown[] {
   ];
 }
 
-export function useAppSurfaces(args: AppSurfaceInputs): UseAppSurfaces {
-  // useMemo over the per-field key list keeps the surfaces object identity
-  // stable across renders that don't change any surface-reading field.
-  return useMemo(() => {
+function sameInputs(previous: readonly unknown[], next: readonly unknown[]): boolean {
+  return previous.length === next.length && previous.every((value, index) => Object.is(value, next[index]));
+}
+
+export function useAppSurfaces<
+  Runtime extends RuntimeTab,
+  Settings extends string,
+  PaneProps,
+  ComposerProps,
+>(
+  args: AppSurfaceInputs<Runtime, Settings>,
+  builders: SurfaceBuilders<Runtime, Settings, PaneProps, ComposerProps>,
+): UseAppSurfaces<PaneProps, ComposerProps, Runtime> {
+  // A ref, not useMemo: the surfaces object keeps its identity until a surface-reading field changes.
+  const cache = useRef<{
+    inputs: readonly unknown[];
+    surfaces: UseAppSurfaces<PaneProps, ComposerProps, Runtime>;
+  } | null>(null);
+  const inputs = surfaceInputsKey(args);
+  if (!cache.current || !sameInputs(cache.current.inputs, inputs)) {
     const shell = buildShellSurfaces(args);
-    const settingsPaneProps = buildSettingsSurface(args);
-    const session = buildSessionSurfaces(args);
-    return { ...shell, settingsPaneProps, ...session };
-    // biome-ignore lint/correctness/useExhaustiveDependencies: deps are the explicit per-field surfaceInputsKey(args); a full-args dep would defeat the identity-stability memo.
-  }, surfaceInputsKey(args));
+    const settingsPaneProps = buildSettingsSurface(args, builders.settingsPane);
+    const session = buildSessionSurfaces(args, builders.composer);
+    cache.current = { inputs, surfaces: { ...shell, settingsPaneProps, ...session } };
+  }
+  return cache.current.surfaces;
 }

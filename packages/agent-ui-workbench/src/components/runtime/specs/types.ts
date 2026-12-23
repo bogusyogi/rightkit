@@ -74,6 +74,7 @@ export interface SpecExecutionActionsProps {
   onImplement: () => void;
   onBindSessionSpec: () => void;
   onClearSessionSpec: () => void;
+  actionClassName?: string;
 }
 
 export interface SpecMetricStripProps {

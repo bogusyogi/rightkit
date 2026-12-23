@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { frozenContentProblems, globMatcher, isPackaged, packageGlobs, publishedVersions } from "./published-contents.mjs";
+import { frozenContentProblems, globMatcher, isPackaged, moduleParents, packageGlobs, publishedVersions, withoutTestCode } from "./published-contents.mjs";
 
 const manifest = (version, extra = "") => `[package]\nname = "rightkit-http"\nversion = "${version}"\n${extra}\n[dependencies]\nserde = "1"\n`;
 const INCLUDE = 'include = ["src/**", "README.md", "CHANGELOG.md"]\n';
@@ -84,4 +84,72 @@ test("a raised version, an unpublished version, a change outside the package or 
 test("a file the old include list shipped and the new one drops still counts", () => {
   const p = { beforeDir: "crates/rightkit-http", afterDir: "crates/rightkit-http", before: manifest("0.4.0", 'include = ["src/**", "data/**"]\n'), after: manifest("0.4.0", 'include = ["src/**"]\n'), files: ["data/table.json"] };
   assert.deepEqual(run(p).map((x) => x.files), [["data/table.json"]]);
+});
+
+// Owner ruling, 2026-12-23: a change that is only test code needs no version.
+const LIB = "pub fn double(n: u32) -> u32 {\n    n * 2\n}\n";
+const BLOCK = "\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn doubles() {\n        assert_eq!(double(2), 4);\n    }\n}\n";
+const texts = (before, after) => (side, rel) => (side === "before" ? before : after)[rel];
+const judged = (before, after, version = "0.4.0") => run({ ...pair(version, version, [...new Set([...Object.keys(before), ...Object.keys(after)])], { extra: "" }), read: texts(before, after) }).flatMap((p) => p.files);
+test("a test block added to a published crate passes; one product line changed beside it is refused", () => {
+  assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + BLOCK }), []);
+  assert.deepEqual(judged({ "src/lib.rs": LIB + BLOCK }, { "src/lib.rs": LIB }), []);
+  assert.deepEqual(judged({ "src/lib.rs": LIB + BLOCK }, { "src/lib.rs": LIB + BLOCK.replace("double(2), 4", "double(3), 6") }), []);
+  assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB.replace("n * 2", "n + n") + BLOCK }), ["src/lib.rs"]);
+});
+test("a raw string with a closing brace in column 0 inside the block is refused, not passed", () => {
+  const sly = "\n#[cfg(test)]\nmod tests {\n    const S: &str = r#\"\n}\n\"#;\n}\npub fn extra() {}\n";
+  assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + sly }), ["src/lib.rs"]);
+  assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + "\n#[cfg(test)]\nmod tests {\n    const S: &str = r#\"\n}\n\"#;\n}\n" }), ["src/lib.rs"]);
+});
+test("no other test form is excepted: a cfg(test) fn, use or const, an attribute and mod line at two depths, or a block that never closes", () => {
+  for (const added of ["\n#[cfg(test)]\nfn helper() {}\n", "\n#[cfg(test)]\nuse std::fmt;\n", "\n#[cfg(test)]\nconst N: u32 = 1;\n", "\n    #[cfg(test)]\nmod tests {\n}\n", "\n#[cfg(test)]\nmod tests {\n    fn open() {}\n", "\n#[cfg(not(test))]\nmod tests {\n}\n"])
+    assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + added }), ["src/lib.rs"], added);
+});
+test("a test module declared on two lines and its own file pass; the same file under a plain mod line is refused", () => {
+  const decl = LIB + "\n#[cfg(test)]\nmod tests;\n";
+  assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": decl, "src/tests.rs": "use super::*;\n" }), []);
+  assert.deepEqual(judged({ "src/lib.rs": decl, "src/tests.rs": "use super::*;\n" }, { "src/lib.rs": decl, "src/tests.rs": "use super::*;\n// more\n" }), []);
+  assert.deepEqual(judged({ "src/net.rs": "pub fn a() {}\n" }, { "src/net.rs": "pub fn a() {}\n\n#[cfg(test)]\nmod checks;\n", "src/net/checks.rs": "" + "// t\n" }), []);
+  assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + "\nmod tests;\n", "src/tests.rs": "use super::*;\n" }), ["src/lib.rs", "src/tests.rs"]);
+  // Product at the old revision, a test module at the new one: the product code it held is gone, so it counts.
+  assert.deepEqual(judged({ "src/lib.rs": LIB + "\nmod tests;\n", "src/tests.rs": "pub fn real() {}\n" }, { "src/lib.rs": decl, "src/tests.rs": "pub fn real() {}\n" }), ["src/lib.rs", "src/tests.rs"]);
+  // A file below the test module's own file is not excepted.
+  assert.deepEqual(judged({ "src/lib.rs": decl, "src/tests.rs": "mod deep;\n" }, { "src/lib.rs": decl, "src/tests.rs": "mod deep;\n", "src/tests/deep.rs": "// x\n" }), ["src/tests/deep.rs"]);
+});
+test("Cargo.toml: a [dev-dependencies] change passes; a dependency change or any other dev form is refused", () => {
+  const toml = (tail) => manifest("0.4.0") + tail;
+  assert.deepEqual(judged({ "Cargo.toml": toml("") }, { "Cargo.toml": toml("\n[dev-dependencies]\ntempfile = \"3\"\n") }), []);
+  assert.deepEqual(judged({ "Cargo.toml": toml("\n[dev-dependencies]\ntempfile = \"3\"\n\n[features]\nx = []\n") }, { "Cargo.toml": toml("\n[dev-dependencies]\ntempfile = \"3.1\"\n\n[features]\nx = []\n") }), []);
+  assert.deepEqual(judged({ "Cargo.toml": toml("") }, { "Cargo.toml": toml("\n[dev-dependencies]\ntempfile = \"3\"\n\n[features]\nx = []\n") }), ["Cargo.toml"]);
+  assert.deepEqual(judged({ "Cargo.toml": toml("") }, { "Cargo.toml": toml("").replace('serde = "1"', 'serde = "1.0.200"') }), ["Cargo.toml"]);
+  assert.deepEqual(judged({ "Cargo.toml": toml("") }, { "Cargo.toml": toml("\n[target.'cfg(unix)'.dev-dependencies]\nlibc = \"0.2\"\n") }), ["Cargo.toml"]);
+  assert.deepEqual(judged({ "Cargo.toml": toml("") }, { "Cargo.toml": toml("\n[dev-dependencies.tempfile]\nversion = \"3\"\n") }), ["Cargo.toml"]);
+});
+test("files that are neither Rust nor Cargo.toml, and callers that give no texts, are judged by their bytes as before", () => {
+  assert.deepEqual(judged({ "README.md": "a\n" }, { "README.md": "b\n" }), ["README.md"]);
+  assert.equal(withoutTestCode("README.md", "#[cfg(test)]\nmod t {\n}\n"), "#[cfg(test)]\nmod t {\n}\n");
+  assert.deepEqual(moduleParents("src/net/checks.rs"), { name: "checks", parents: ["src/net/mod.rs", "src/net.rs"] });
+  assert.deepEqual(moduleParents("src/tests/mod.rs"), { name: "tests", parents: ["src/mod.rs", "src.rs", "src/lib.rs", "src/main.rs"] });
+  assert.equal(moduleParents("build.rs"), null);
+});
+test("a test block inside a platform module passes at its own depth; a raw string with a brace at that depth is refused", () => {
+  const host = (inner) => `#[cfg(unix)]\nmod unix {\n    pub fn id() -> u32 {\n        1\n    }\n${inner}}\n`;
+  const block = "\n    #[cfg(test)]\n    mod tests {\n        #[test]\n        fn one() {\n            assert_eq!(super::id(), 1);\n        }\n    }\n";
+  assert.deepEqual(judged({ "src/host_identity.rs": host("") }, { "src/host_identity.rs": host(block) }), []);
+  assert.deepEqual(judged({ "src/host_identity.rs": host("") }, { "src/host_identity.rs": host("\n    #[cfg(test)]\n    mod tests;\n") }), []);
+  assert.deepEqual(judged({ "src/host_identity.rs": host("") }, { "src/host_identity.rs": host(block).replace("        1\n", "        2\n") }), ["src/host_identity.rs"]);
+  const sly = "\n    #[cfg(test)]\n    mod tests {\n        const S: &str = r#\"\n    }\n\"#;\n    }\n";
+  assert.deepEqual(judged({ "src/host_identity.rs": host("") }, { "src/host_identity.rs": host(sly) }), ["src/host_identity.rs"]);
+});
+test("a Rust file under the crate's tests/ needs no version unless src or build.rs names it; other files there count as before", () => {
+  const src = (lib, build = "fn main() {}\n") => () => [lib, build];
+  const tried = (files, lib, build) => run({ ...pair("0.4.0", "0.4.0", files, { extra: "" }), read: texts(Object.fromEntries(files.map((f) => [f, "a\n"])), Object.fromEntries(files.map((f) => [f, "b\n"]))), sources: src(lib, build) }).flatMap((p) => p.files);
+  assert.deepEqual(tried(["tests/journey.rs", "tests/common/mod.rs"], LIB), []);
+  assert.deepEqual(tried(["tests/journey.rs", "tests/fixtures/input.json", "src/lib.rs"], LIB), ["src/lib.rs", "tests/fixtures/input.json"]);
+  assert.deepEqual(tried(["tests/shared.rs"], LIB + '#[cfg(test)]\n#[path = "../tests/shared.rs"]\nmod shared;\n'), ["tests/shared.rs"]);
+  assert.deepEqual(tried(["tests/table.rs"], LIB + 'const T: &str = include_str!(\n    "../tests/table.rs"\n);\n'), ["tests/table.rs"]);
+  assert.deepEqual(tried(["tests/gen.rs"], LIB, 'fn main() {\n    include!("tests/gen.rs");\n}\n'), ["tests/gen.rs"]);
+  // No source texts given (an older caller): judged like any other file.
+  assert.deepEqual(run({ ...pair("0.4.0", "0.4.0", ["tests/journey.rs"], { extra: "" }), read: texts({ "tests/journey.rs": "a\n" }, { "tests/journey.rs": "b\n" }) }).flatMap((p) => p.files), ["tests/journey.rs"]);
 });

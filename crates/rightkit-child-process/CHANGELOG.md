@@ -2,6 +2,8 @@
 
 ## 0.5.20
 
+- Fixed: jobs of a terminal could outlive a killed host when the shell died before the session watchdog had recorded them. On macOS a job is now proven by its original parent; everywhere the first second is scanned every 25 ms.
+
 - Additive, moved from a host. `JobKeeper` (Windows): one kill-on-close job per adopted process. Not compiled or run.
 
 - Additive, moved from a host: `adopted_stop::stop_adopted` asks an adopted process to close, then forces it, and says what happened. Not compiled or run.

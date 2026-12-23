@@ -1,6 +1,6 @@
 export { diagnosticsLabel, diagnosticsStatusClass } from "../shared.js";
 import { diagnosticsLabel, diagnosticsStatusClass } from "../shared.js";
-import type { DiagnosticsReport } from "@rightkit/agent-ui-core/lib/types";
+import type { DiagnosticsReport, DiagnosticsStatus } from "@rightkit/agent-ui-core/lib/types";
 
 export function RemoteStatusCard({
   title,
@@ -17,7 +17,7 @@ export function RemoteStatusCard({
   detail: string;
   frameClassName?: string;
   chipClassName?: string;
-  statusClass?: typeof diagnosticsStatusClass;
+  statusClass?: (status: DiagnosticsStatus) => string;
 }) {
   return (
     <div className={`flex items-start justify-between gap-3 p-4 ${frameClassName}`}>

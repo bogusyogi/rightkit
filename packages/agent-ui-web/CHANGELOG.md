@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- Every input and icon button has an accessible name; keyboard focus is visible; motion stops under `prefers-reduced-motion`.
 - `App` takes `daemonUrl` and `token` from the host. The client no longer reads `VITE_RIGHTKIT_DAEMON_*` or `window.__CR_TOKEN`.
 - Daemon calls time out after 30 s (`daemonFetch`); streams are exempt.
 - Sending is held while a turn is running; a stream event that fails to apply is logged by error name.

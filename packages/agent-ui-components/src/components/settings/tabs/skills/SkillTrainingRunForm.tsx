@@ -2,6 +2,7 @@ import { Select } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { BenchmarkGateKind, SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import type { SkillTrainingPanelProps } from "./types.js";
+import { skillsTabClasses, type SkillsTabLook } from "./skillsTabLook.js";
 
 export default function SkillTrainingRunForm({
   runDraft,
@@ -9,25 +10,28 @@ export default function SkillTrainingRunForm({
   createPending,
   onRunDraft,
   onCreateRun,
+  look,
 }: {
   runDraft: SkillTrainingPanelProps["runDraft"];
   skills: SkillItem[];
   createPending: boolean;
   onRunDraft: SkillTrainingPanelProps["onRunDraft"];
   onCreateRun: SkillTrainingPanelProps["onCreateRun"];
+  look?: SkillsTabLook;
 }) {
+  const classes = skillsTabClasses(look);
   return (
-    <div className="rounded-xl border border-line p-4">
+    <div className={classes.runFormCard}>
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h4 className="text-[13px] font-semibold text-text">New training run</h4>
+          <h4 className={classes.runFormTitle}>New training run</h4>
           <p className="truncate text-[12px] text-text-3">
             SkillOpt target, optimizer split, and first benchmark gate.
           </p>
         </div>
         <button
           type="button"
-          className="inline-flex h-9 items-center gap-2 rounded-lg border-0 bg-accent px-4 text-[13px] font-semibold text-on-accent cursor-pointer hover:opacity-90 disabled:border disabled:border-line disabled:bg-panel-2 disabled:text-text-3"
+          className={classes.primaryButton}
           disabled={createPending}
           onClick={onCreateRun}
         >
@@ -38,7 +42,7 @@ export default function SkillTrainingRunForm({
         <label className="flex flex-col gap-1 text-[12px] text-text-2">
           Name
           <input
-            className="h-9 rounded-lg border border-line bg-panel px-3 text-[13px] text-text outline-none"
+            className={classes.runField}
             value={runDraft.name}
             onChange={(event) => onRunDraft({ ...runDraft, name: event.target.value })}
             placeholder="Review Tightening"
@@ -47,7 +51,7 @@ export default function SkillTrainingRunForm({
         <label className="flex flex-col gap-1 text-[12px] text-text-2">
           Skill
           <input
-            className="h-9 rounded-lg border border-line bg-panel px-3 text-[13px] text-text outline-none"
+            className={classes.runField}
             value={runDraft.skillId}
             onChange={(event) => onRunDraft({ ...runDraft, skillId: event.target.value })}
             list="skill-training-skill-ids"
@@ -62,7 +66,7 @@ export default function SkillTrainingRunForm({
         <label className="col-span-2 flex flex-col gap-1 text-[12px] text-text-2">
           Objective
           <input
-            className="h-9 rounded-lg border border-line bg-panel px-3 text-[13px] text-text outline-none"
+            className={classes.runField}
             value={runDraft.objective}
             onChange={(event) => onRunDraft({ ...runDraft, objective: event.target.value })}
             placeholder="Reduce missed regression comments"
@@ -71,7 +75,7 @@ export default function SkillTrainingRunForm({
         <label className="flex flex-col gap-1 text-[12px] text-text-2">
           Optimizer
           <input
-            className="h-9 rounded-lg border border-line bg-panel px-3 text-[13px] text-text outline-none"
+            className={classes.runField}
             value={runDraft.optimizer}
             onChange={(event) => onRunDraft({ ...runDraft, optimizer: event.target.value })}
             placeholder="gpt-5"
@@ -80,7 +84,7 @@ export default function SkillTrainingRunForm({
         <label className="flex flex-col gap-1 text-[12px] text-text-2">
           Target model
           <input
-            className="h-9 rounded-lg border border-line bg-panel px-3 text-[13px] text-text outline-none"
+            className={classes.runField}
             value={runDraft.targetModel}
             onChange={(event) => onRunDraft({ ...runDraft, targetModel: event.target.value })}
             placeholder="session/default"
@@ -89,7 +93,7 @@ export default function SkillTrainingRunForm({
         <label className="flex flex-col gap-1 text-[12px] text-text-2">
           Gate
           <input
-            className="h-9 rounded-lg border border-line bg-panel px-3 text-[13px] text-text outline-none"
+            className={classes.runField}
             value={runDraft.gateName}
             onChange={(event) => onRunDraft({ ...runDraft, gateName: event.target.value })}
             placeholder="held-out validation"
@@ -101,12 +105,12 @@ export default function SkillTrainingRunForm({
             <Select value={runDraft.gateKind} options={[{ value: "hard", label: "hard" }, { value: "soft", label: "soft" }, { value: "mixed", label: "mixed" }]} onChange={(value) => onRunDraft({
                   ...runDraft,
                   gateKind: value as BenchmarkGateKind,
-                })} label="Kind" className="h-9 rounded-lg border border-line bg-panel px-3 text-[13px] text-text outline-none" />
+                })} label="Kind" className={classes.runField} />
           </label>
           <label className="flex flex-col gap-1 text-[12px] text-text-2">
             Threshold
             <input
-              className="h-9 rounded-lg border border-line bg-panel px-3 text-[13px] text-text outline-none"
+              className={classes.runField}
               value={runDraft.gateThreshold}
               onChange={(event) => onRunDraft({ ...runDraft, gateThreshold: event.target.value })}
               placeholder="0.8"
