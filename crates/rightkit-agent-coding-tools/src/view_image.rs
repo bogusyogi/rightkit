@@ -7,36 +7,42 @@
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
-use rightkit_fs::{canonicalize_plain, contain};
+use rightkit_fs::{canonicalize_plain, contain, is_within};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-/// The image a path names, relative to the workspace root or absolute inside it. The path is checked
-/// as text first: asking the disk about a network path already connects Windows to that server.
+/// The image a path names, relative to the workspace root or absolute inside it, in any spelling that
+/// resolves there. The text is checked first: asking the disk about a network path already connects
+/// Windows to that server, so one is followed only below a workspace that lies on it.
 fn resolve_in_workspace(raw: &str, workspace_root: &Path) -> Result<PathBuf, String> {
     let given = Path::new(raw);
-    let below = if given.is_absolute() {
-        let real_root = canonicalize_plain(workspace_root).ok();
-        given
-            .strip_prefix(workspace_root)
-            .ok()
-            .or_else(|| given.strip_prefix(real_root?).ok())
-            .map(Path::to_path_buf)
-            .ok_or_else(|| {
-                format!(
-                    "Path '{raw}' escapes the workspace root '{}'",
-                    workspace_root.display()
-                )
-            })?
-    } else {
-        given.to_path_buf()
-    };
-    contain(workspace_root, below).map_err(|e| {
+    let refused = |reason: &dyn std::fmt::Display| {
         format!(
-            "Cannot use path '{raw}' in the workspace root '{}': {e}",
+            "Cannot use path '{raw}' in the workspace root '{}': {reason}",
             workspace_root.display()
         )
-    })
+    };
+    if !given.is_absolute() {
+        return contain(workspace_root, given).map_err(|e| refused(&e));
+    }
+    let mut start = raw.chars();
+    let network = matches!(
+        (start.next(), start.next()),
+        (Some('/' | '\\'), Some('/' | '\\'))
+    );
+    if network && given.strip_prefix(workspace_root).is_err() {
+        return Err(refused(&"it is a network path outside the workspace"));
+    }
+    if given
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(refused(&"it contains `..`"));
+    }
+    if !is_within(workspace_root, given) {
+        return Err(refused(&"it escapes the workspace root"));
+    }
+    canonicalize_plain(given).map_err(|e| refused(&e))
 }
 
 /// Supported image extensions and their MIME types.
@@ -474,5 +480,23 @@ mod containment_tests {
         std::fs::write(dir.path().join("a.png"), b"x").expect("image");
         std::os::unix::fs::symlink(dir.path().join("a.png"), root.join("b.png")).expect("link");
         assert!(resolve_in_workspace("b.png", &root).is_err());
+        let absolute = root.join("b.png");
+        assert!(resolve_in_workspace(absolute.to_str().expect("utf-8"), &root).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_path_through_another_name_of_the_workspace_is_accepted() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("app");
+        std::fs::create_dir(&root).expect("folder");
+        std::fs::write(root.join("a.png"), b"x").expect("image");
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&root, &alias).expect("link");
+        let given = alias.join("a.png");
+        assert_eq!(
+            resolve_in_workspace(given.to_str().expect("utf-8"), &root),
+            canonicalize_plain(root.join("a.png")).map_err(|e| e.to_string())
+        );
     }
 }
