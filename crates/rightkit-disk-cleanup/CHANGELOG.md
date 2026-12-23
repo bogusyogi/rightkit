@@ -2,6 +2,7 @@
 
 ## 0.2.7
 
+- `item_actions::choose_folder`: the system folder chooser with the host's prompt, from Prana. `rightkit-child-process` is now a dependency on every platform. Not compiled.
 - A scan at the default limit of 100,000 entries can be saved: the snapshot cap is 128 MiB, not 64. History reads the newest snapshots first, so a spent read budget leaves out the oldest instead of the latest, and `prune` also removes snapshots too old to fit that budget (Prana issue #291). Not compiled.
 - A scan holds 16 bytes per file and per folder to recognise ones already counted, not a digest with an empty path (lean scans) or the folder's identity strings. Results are unchanged. Not compiled.
 - The cleanup scan walks (size, clone-aware size, newest write) keep only the folders still to read, not every file path, so a wide tree no longer costs memory per file. Results of complete walks are unchanged; a walk stopped by its entry cap may visit a different part of the tree. Not compiled.

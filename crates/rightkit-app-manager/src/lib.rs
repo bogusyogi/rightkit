@@ -9,6 +9,7 @@
 
 #[cfg(unix)]
 pub mod app_manager;
+pub mod app_pick;
 pub mod apps;
 #[cfg(windows)]
 pub mod apps_windows;

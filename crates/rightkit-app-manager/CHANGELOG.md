@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- New module `app_pick`, from Prana: the system app chooser and app identity (bundle id, program or shortcut target). The host passes its name and prompt. Not compiled.
 - New module `permissions`, from Prana: Full Disk Access state, grants left by removed apps and their reset (macOS), and the Windows notification and startup status. The host passes its home folder, bundle identifier and app path fragment. Not compiled.
 - Breaking: `updates::previous_package_verified` is removed.
 
