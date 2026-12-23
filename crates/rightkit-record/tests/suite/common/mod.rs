@@ -18,10 +18,6 @@ impl Scratch {
         Scratch(root)
     }
 
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-
     pub fn bundle(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }

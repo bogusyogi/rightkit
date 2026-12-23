@@ -7,6 +7,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::client_support::*;
+use crate::common;
 use rightkit_credentials::{
     Backend, ConditionalDelete, Config, Interaction, Namespace, Result as CredResult, Secret, Store,
 };

@@ -1,6 +1,5 @@
 use super::*;
 use rightkit_browser::{InterceptFailure, InterceptStage, InterceptedRequest};
-use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
 fn request(resource_type: &str, stage: InterceptStage) -> InterceptedRequest {
