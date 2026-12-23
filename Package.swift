@@ -154,6 +154,7 @@ let package = Package(
         .testTarget(name: "RightKitIntentsTests", dependencies: ["RightKitIntents"], path: "swift/RightKitSwift/Tests/RightKitIntentsTests"),
         .target(name: "RightKitAppleCredentials", path: "swift/RightKitSwift/Sources/RightKitAppleCredentials"),
         .target(name: "RightKitCredentialProvider", path: "swift/RightKitSwift/Sources/RightKitCredentialProvider"),
+        .testTarget(name: "RightKitCredentialProviderTests", dependencies: ["RightKitCredentialProvider"], path: "swift/RightKitSwift/Tests/RightKitCredentialProviderTests"),
         // Credential-provider core for the Apple apps (see swift/RightKitSwift/Package.swift; keep the two in step).
         .target(name: "RightKitVaultProvider", dependencies: ["RightKitCredentials", "RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitVaultProvider", swiftSettings: [.swiftLanguageMode(.v5)]),
         // The Swift side of crate rightkit-vault-provider-ffi. A host links that crate's static library; without it these
@@ -238,6 +239,7 @@ let package = Package(
         .target(name: "RightKitJobQueue", path: "swift/RightKitSwift/Sources/RightKitJobQueue"),
         .target(name: "RightKitCLIProtocol", path: "swift/RightKitSwift/Sources/RightKitCLIProtocol"),
         .target(name: "RightKitURLPolicy", path: "swift/RightKitSwift/Sources/RightKitURLPolicy"),
+        .testTarget(name: "RightKitURLPolicyTests", dependencies: ["RightKitURLPolicy"], path: "swift/RightKitSwift/Tests/RightKitURLPolicyTests"),
         .target(name: "CRightKitDarwinNotify", path: "swift/RightKitSwift/Sources/CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"], path: "swift/RightKitSwift/Sources/RightKitDaemonClient"),
         .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitDaemonClient", "RightKitJobQueue", "RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitAgentClient"),
@@ -288,7 +290,9 @@ let package = Package(
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAgentLoop"),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore"], path: "swift/RightKitSwift/Tests/RightKitClipboardStoreTests"),
         // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
         .target(name: "RightKitAIUsage", path: "swift/RightKitSwift/Sources/RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage"], path: "swift/RightKitSwift/Tests/RightKitAIUsageTests"),
     ],
 )
