@@ -235,7 +235,7 @@ fn description_bytes(text: &str) -> Vec<u8> {
 }
 
 /// True only when `bytes` carries at least one `teamid:<team_id>` token and no other partition
-/// token (`teamid:` of another team, `cdhash:`, `apple-tool:`, `apple:`). A token is found at every
+/// token (`teamid:` of another team, `unsigned:`, `cdhash:`, `apple-tool:`, `apple:`). A token is found at every
 /// byte offset, so the length byte a binary property list puts before a string cannot hide it.
 fn partition_is_only(bytes: &[u8], team_id: &str) -> bool {
     const OTHER: [&[u8]; 4] = [b"cdhash:", b"apple-tool:", b"apple:", b"unsigned:"];

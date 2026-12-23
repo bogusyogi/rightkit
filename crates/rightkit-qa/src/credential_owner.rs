@@ -150,7 +150,7 @@
 //!   declared team. Anything unreadable or unrecognised is not proven, and a refused or failed
 //!   proof is `isolation_not_established` for the gate and a failed slot operation after it. A
 //!   same-user process of another team that pre-creates a slot with its own access can therefore
-//!   only make the owner refuse. A program of the same team can still replace a stored value: the
+//!   only make the owner refuse, where the keychain keeps partition lists. A program of the same team can still replace a stored value: the
 //!   proof limits who reads a slot, not who wrote it.
 //! * Windows: refused, always, with `snapshot_store_unisolated`. Credential Manager entries are
 //!   readable by any process of the same user; a value sealed with a key kept in that store is
