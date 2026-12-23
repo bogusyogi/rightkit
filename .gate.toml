@@ -276,7 +276,7 @@ dir = "qa/go"
 kind = "go"
 toolchain = "go1.27.5"
 build = ["go build ./..."]
-tests = ["go vet ./..."]
+tests = ["go vet ./...", "go test ./..."]
 
 [workspace.vault-extension-core]
 dir = "packages/vault-extension-core"
