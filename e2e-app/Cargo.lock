@@ -6395,7 +6395,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-credentials",
@@ -6682,7 +6682,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-overlay-win"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "rightkit-overlay",
  "windows-sys 0.61.2",

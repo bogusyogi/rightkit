@@ -76,9 +76,41 @@ pub fn event_for_state(state: &AppState, labels: &PillLabels) -> PillEvent {
     }
 }
 
+/// The pill event after the pill's visibility setting changed: a session in progress is drawn
+/// again, anything else hides the pill.
+pub fn event_for_visibility_refresh(state: &AppState, labels: &PillLabels) -> PillEvent {
+    match state {
+        AppState::Recording { .. } | AppState::Transcribing { .. } | AppState::Pasting { .. } => {
+            event_for_state(state, labels)
+        }
+        _ => PillEvent::Hide,
+    }
+}
+
+/// Redraw or hide the pill from the runtime's committed state.
+pub fn refresh_after_visibility_change(
+    labels: &PillLabels,
+    show: impl FnOnce(PillEvent),
+) -> Result<(), String> {
+    let state = crate::runtime_lock::runtime_lock_for_commands()?.app_state();
+    show(event_for_visibility_refresh(&state, labels));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visibility_change_hides_a_pill_with_no_session_in_progress() {
+        assert_eq!(
+            format!(
+                "{:?}",
+                event_for_visibility_refresh(&AppState::Armed, &LABELS)
+            ),
+            format!("{:?}", PillEvent::Hide)
+        );
+    }
 
     fn succeeded(action: &str, detail: Option<&str>) -> String {
         format!("{action}:{}", detail.unwrap_or_default())

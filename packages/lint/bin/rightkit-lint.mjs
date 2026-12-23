@@ -7,6 +7,7 @@
 //   rightkit-lint comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>]
 //   rightkit-lint docs <check|report> [--update] [--root <dir>]
 //   rightkit-lint admission [--root <dir>] [--json]
+//   rightkit-lint deadcode check [--root <dir>] [--baseline <file>]
 //
 // admission checks every crate and npm package against its rightkit-ownership.json, the one admission
 // source; manifest rightkit metadata is optional and never admits a unit (W1 blocker 1, 7 December 2026).
@@ -20,9 +21,10 @@ import path from "node:path";
 import { CliError, usageError } from "../lib/cli-error.mjs";
 import { runComments } from "../lib/comments.mjs";
 import { runDocs } from "../lib/docs.mjs";
+import { runDeadcode } from "../lib/deadcode.mjs";
 
 const USAGE =
-  "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>] | admission [--root <dir>] [--json]";
+  "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>] | deadcode check [--root <dir>] [--baseline <file>] | admission [--root <dir>] [--json]";
 
 function parseSub(argv) {
   const [command, ...rest] = argv;
@@ -32,6 +34,9 @@ function parseSub(argv) {
     if (arg === "--root") {
       if (rest[i + 1] === undefined) return null;
       options.root = path.resolve(rest[++i]);
+    } else if (arg === "--baseline") {
+      if (rest[i + 1] === undefined) return null;
+      options.baseline = rest[++i];
     } else if (arg === "--update") options.update = true;
     else if (arg.startsWith("--")) return null;
     else options.paths.push(arg);
@@ -42,7 +47,9 @@ function parseSub(argv) {
 function runSub(group, argv) {
   const options = parseSub(argv);
   if (!options) throw usageError(USAGE);
-  const report = group === "comments" ? runComments(options.command, options) : runDocs(options.command, options);
+  if (options.baseline !== undefined && group !== "deadcode") throw usageError(USAGE);
+  const run = { comments: runComments, docs: runDocs, deadcode: runDeadcode }[group];
+  const report = run(options.command, options);
   return report.flush(process.stdout, process.stderr);
 }
 
@@ -99,7 +106,7 @@ async function runAdmission(argv) {
 
 async function main() {
   const argv = process.argv.slice(2);
-  if (argv[0] === "comments" || argv[0] === "docs") return runSub(argv[0], argv.slice(1));
+  if (argv[0] === "comments" || argv[0] === "docs" || argv[0] === "deadcode") return runSub(argv[0], argv.slice(1));
   if (argv[0] === "admission") return runAdmission(argv.slice(1));
   const options = parse(argv);
   if (!options) {

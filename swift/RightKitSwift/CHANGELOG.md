@@ -22,6 +22,21 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - RightKitHTTP: `NetPolicy.publicPages` (`Rules.page`), a page-load rule that allows public plain HTTP and URL credentials and refuses local names and addresses. Existing policies are unchanged. Additive.
 - RightKitIngestSync: `ProSyncModel` (Apple-sync switch, conflict count, resolve after licence and purchase actions); the target now depends on RightKitLicense. Additive.
 - RightKitIngest: `PhotosPickerItem.loadImportedMedia()` (iOS). Additive.
+- RightKitDictationPill and new target `RightKitPillCABI` (bogusyogi/heardright#349): the C callback table, `RIGHTKIT_PILL_DEFINE_C_ABI` (exports under host-named prefixes), `RightKitPillCABIHost` and `RightKitPillHost.cCallbackTable()`; `RightKitPillLevelBars`; `RightKitPillClipDraft`. Additive. Written, not compiled.
+- RightKitUI (bogusyogi/heardright#349): `RightKitEqualGapLayout`, `RightKitFlowLayout`, `RightKitHoverIconButton`, `RightKitHoverTextButton`, `RightKitPressScaleButtonStyle`, `RightKitHaptics`, `RightKitToast`, `RightKitDevice`, `RightKitLevelBarDriver`, `RightKitBrandFont`. Additive. Written, not compiled.
+
+Logic moved from HeardRight's iPhone app (bogusyogi/heardright#349). Additive.
+
+- RightKitLLM: `OnDevicePolishProfile`, typed provider selection over `BYOKPolishKeyStore`, `CloudPolishConsentFlow`, `CoreTextPolisher` (the host passes its engine functions) and `TranscriptPolishRun`.
+- RightKitStore: `TranscriptRow`, `TranscriptDeviceSource`, `TranscriptHistory.remove`, ZIP export to a file, `SearchDebounce` and `RecordingAgeText`.
+- RightKitImportQueue: `DocumentImport` and `PendingImportProcessor.processPendingInBackground`.
+- RightKitCloudSync: `TranscriptCloudSyncDriver`, `TranscriptLibrarySyncRunner`, `AppleSyncStatusText`, `TranscriptDeletionSync` and `OnceOnlyCompletion`.
+- RightKitPurchases: `TieredProOwnership`.
+- RightKitLicense: `LicenseController.requestWindowsLinkCode` and optional guard messages (`emptyKey`, `noActivationToken`); unset, `activate` and `refresh` behave as before.
+- RightKitLiveActivity: `RecordingActivityPhase.displayed` and `StaticWaveformGeometry`.
+- New target RightKitOnboarding: `OnboardingFlow`.
+- RightKitVoiceCommand, RightKitAudio (bogusyogi/heardright#349): `DictationStopReason`, `DictationCapturePipeline.finishFromSystem`, `DictationDeferredWork`, `DictationLaunchRecovery`, `RecordingOwnership`, `DictationPlatformActions`; off-actor journal recovery, `RecordingAudioPolicy.isAppActive`, `RecordingSessionErrorPolicy.captureRecovery`, `WarmAudioCapture.meterReading` and `drain`. Additive.
+- RightKitSpeech, RightKitIntents, RightKitWatchBridge (bogusyogi/heardright#349): `KeywordSpotterLibrary` and `LibraryKeywordSpotting`, `SpeechNativeTextCore`, `ParakeetOptions.apply(environment:keys:)`, `ModelDownloadAuthorization.grantOrEntitledBearer`, `RecordingIntentActions`, `WatchElapsedText`, `WatchPrewarmPolicy`, `WatchRecordingInbox.deliver`. Additive. No spotter or text library is linked; the host passes its calls in.
 
 ## 0.12.0 - 2026-12-22
 

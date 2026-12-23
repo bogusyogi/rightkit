@@ -2,6 +2,8 @@
 
 ## 0.3.4
 
+- `compose::compose_capsule` (the capsule's chrome, content cross-fade and whole-pill opacity from a `PillScene`), `widgets` (hover disc and glyph colours, copy-flash icon, two-icon cross-fade), `ClipView::{shows_single, copy_feedback}`, `look::{chip_amounts, row_entrance}`. Moved from HeardRight. (bogusyogi/heardright#349)
+- Uses `rightkit-overlay-win` 0.1.9.
 - `clip_report` (Windows): the shown clip card's mode, loaded row count and close-control rect on screen, for QA journeys. Additive.
 
 ## 0.3.3

@@ -163,3 +163,39 @@ export function deliveryRow(item: DeliveryRecordLike, config: DeliveryRowConfig)
     readOnly: !isLocallyDeletable(item, config),
   };
 }
+
+export interface RecentDeliveryOptions {
+  /** Outcome kinds left out, for example `cancelled` and `draft`. */
+  excludeKinds: readonly string[];
+  /** Default 5. */
+  limit?: number;
+}
+
+/** The newest rows made on this device, in the order given, without the excluded outcomes. */
+export function selectRecentDeliveries<R extends DeliveryRecordLike>(
+  items: readonly R[],
+  config: Pick<DeliveryRowConfig, "localDevice" | "knownDevices">,
+  options: RecentDeliveryOptions,
+): R[] {
+  return items
+    .filter(
+      (item) =>
+        recordDevice(item, config as DeliveryRowConfig) === config.localDevice &&
+        !options.excludeKinds.includes(item.outcome.kind),
+    )
+    .slice(0, options.limit ?? 5);
+}
+
+export interface RecentDeliveryText {
+  /** The record has an original transcript that differs from the delivered one. */
+  hasAiEdit: boolean;
+  /** The original when asked for and present, else the delivered transcript. */
+  shownText: string;
+}
+
+export function recentDeliveryText(item: DeliveryRecordLike, showingRaw: boolean): RecentDeliveryText {
+  return {
+    hasAiEdit: !!item.raw_transcript && item.raw_transcript !== item.transcript,
+    shownText: showingRaw && item.raw_transcript ? item.raw_transcript : item.transcript,
+  };
+}

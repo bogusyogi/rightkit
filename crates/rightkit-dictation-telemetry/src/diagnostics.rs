@@ -258,9 +258,56 @@ impl Diagnostics {
     }
 }
 
+/// The non-secret dictation settings a diagnostics report carries: the platform and an allow list
+/// of settings values. Lists are reported by their length only.
+pub fn settings_projection(
+    settings: &rightkit_dictation_core::settings::SettingsBlob,
+) -> serde_json::Value {
+    let platform_snapshot = crate::system_identity::current().diagnostics_json();
+    serde_json::json!({
+        "platform": platform_snapshot,
+        "diagnostics_enabled": settings.diagnostics_enabled,
+        "developer_mode": settings.developer_mode,
+        "asr_compute_profile": settings.asr_compute_profile,
+        "asr_detailed_telemetry": settings.asr_detailed_telemetry,
+        "diagnostic_audio_capture": settings.diagnostic_audio_capture,
+        "diagnostic_unredacted_logs": settings.diagnostic_unredacted_logs,
+        "asr_backend": settings.asr_backend,
+        "dictation_language": settings.dictation_language,
+        "transcript_cleanup": settings.transcript_cleanup,
+        "ai_polish_enabled": settings.ai_polish_enabled,
+        "ai_polish_mode": settings.ai_polish_mode,
+        "delivery_method": settings.delivery_method,
+        "screenshot_destination": settings.screenshot_destination,
+        "audio_conditioning": settings.audio_conditioning,
+        "push_to_talk": settings.push_to_talk,
+        "middle_mouse_recording": settings.middle_mouse_recording,
+        "onboarding_complete": settings.onboarding_complete,
+        "onboarding_version": settings.onboarding_version,
+        "settings_schema_version": settings.schema_version,
+        "snippets_count": settings.snippets.as_ref().map_or(0, |items| items.len()),
+        "replacements_count": settings.replacements.as_ref().map_or(0, |items| items.len()),
+        "extra_key_count": settings.extras.len()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_projection_reports_lists_by_length_only() {
+        let mut settings = rightkit_dictation_core::settings::SettingsBlob::default();
+        settings.replacements = Some(
+            [("secret phrase".to_string(), "secret text".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        let report = settings_projection(&settings);
+        assert_eq!(report["replacements_count"], 1);
+        assert_eq!(report["snippets_count"], 0);
+        assert!(!report.to_string().contains("secret"));
+    }
 
     const EXAMPLE: Diagnostics = Diagnostics(DiagnosticsSpec {
         app_name: "Example",

@@ -346,6 +346,7 @@
         "./engine-sandbox.mjs",
         "./forbidden-literals.mjs",
         "./github-release.mjs",
+        "./installer-art.mjs",
         "./legal-contract.mjs",
         "./linux-setup.mjs",
         "./macos-file-evidence.mjs",
@@ -365,6 +366,7 @@
         "./signing-agent-client.mjs",
         "./stage-binary.mjs",
         "./stage-sidecar.mjs",
+        "./stage-xcframework.mjs",
         "./supply-chain-evidence.mjs",
         "./tauri-bundle-marker.mjs",
         "./web-csp.mjs",
@@ -2047,6 +2049,7 @@
       "surface": [
         ".",
         "./comments",
+        "./deadcode",
         "./docs",
         "./rules/rust.toml",
         "./waivers"
@@ -2339,7 +2342,7 @@
       "pkId": "PK05",
       "id": "ci/consumers/rightkit-device/src/main.rs",
       "files": {
-        "Cargo.toml": "baa904f5abc4b882bf1ee9e75364a7eb0a3b7aef364a339bcb838a16040fbd4e",
+        "Cargo.toml": "9fe4f48304ad485e518e609eb54f7b2d4f7e4305c9beced4d1f328bfa464d458",
         "README.md": "5e34d2ab7752e36c863d81e788b7cd795ef60b85fc135741b580c51844ba5f03",
         "src/main.rs": "24a8d0ad3a59f612d938ff7708687b6c44bac0e8c8a8f8e235fad9900b02f8de"
       }
@@ -2649,7 +2652,7 @@
       "gateEvidence": "no assets needed; pure geometry, animation, colour, path and offscreen painting only, so it builds and runs on the macOS runner; no window, HWND, owner thread, DWM call, timer or file on any host (OverlayWindow::create is only refused: InvalidConfig everywhere, Unsupported off Windows)",
       "consumes": "PK08 overlay consumers (same family as rightkit-overlay; reviewed recipe, named product consumers not re-read here); rightkit-overlay-win public items used: Easing and Animation (src/anim.rs), Rgba (src/color.rs), scale_for_dpi, device_size, client_to_logical, hit_test, device_regions, HitRegion (src/geometry.rs), rounded_rect_path, parse_svg_path, transform_path (src/path.rs), bar_rects and BarStyle, PaintCtx::offscreen (src/paint.rs), OverlayWindow::create and OverlayConfig (src/window.rs), response_layout::excerpt (src/response_layout.rs, since 0.1.5)",
       "files": {
-        "Cargo.toml": "77e7feb94b19be11631882676f7aff681fdf5e1fa259adb4e5d788a4547fafd3",
+        "Cargo.toml": "6673a07861f8f2be8762ed3626fac0573b990da7b2bd4ec042543eb8862a39fd",
         "README.md": "0e0713bef0c610b4c4de95f59ef17c245a72c777e6188d42f0f1c15c001e6655",
         "src/main.rs": "85d8904eae35b1f289f9fe32144fa9015099faff51d4ead8de0978d055b104ad"
       },
@@ -3859,7 +3862,7 @@
       "pkId": "PK146",
       "id": "ci/consumers/rightkit-dictation-telemetry/src/main.rs",
       "files": {
-        "Cargo.toml": "12d5b15e020053c85ee20cf839a73518a578f7559f86d76c48b41f1ee89b7373",
+        "Cargo.toml": "07a7970b894e04937d3a084404b5bd10dd63e827bc1f4fb8926854cd29be51b8",
         "README.md": "a5b5087164f70739458685cec61c5e018d871ddfc4aaf852f870763181ac79e5",
         "src/main.rs": "14c75b6c4fa711ce954c315ae91eed48ddc6a084e373f5ce59f748978b45faeb"
       }

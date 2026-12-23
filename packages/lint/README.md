@@ -144,6 +144,10 @@ Agent-facing prose is read on every session, so it has a byte budget. The files 
 
 `include`, `generated` (paths or globs) and `ignoreRefs` (regular-expression sources for reference text to skip) are optional and kept by `--update`.
 
+## deadcode: the knip and jscpd ratchet
+
+`rightkit-lint deadcode check [--root <dir>] [--baseline <file>]` runs `pnpm exec knip` and `pnpm exec jscpd` in the root and fails when any knip category, the jscpd clone count or the duplication percentage is above the baseline (default `ci/deadcode-baseline.json`: `{ "knip": { <every category>: n }, "jscpd": { "clones": n, "percentage": n } }`). The app lists `knip` and `jscpd` in its own devDependencies.
+
 ## Tests
 
 From `packages/lint`: `node --test test/comments.test.mjs test/docs.test.mjs test/cli.test.mjs` (the package `test` script). The tests build throwaway git repositories under the system temp directory.

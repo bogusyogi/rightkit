@@ -1103,6 +1103,16 @@ public struct LicenseMessages: Equatable, Sendable {
     /// license; the owed removal is queued only after the delete succeeded. Default nil: the
     /// removal is queued first and a failed local delete is ignored.
     public var removeFailedPrefix: String? = nil
+    /// When set, `activate`/`activateLease` trim the key and answer a blank one with this text
+    /// without a request. Default nil: the key is sent as given.
+    public var emptyKey: String? = nil
+    /// When set, `refresh` on a record with no activation token does nothing but (when not silent)
+    /// show this text. Default nil: the refresh is attempted.
+    public var noActivationToken: String? = nil
+    /// Shown by `requestWindowsLinkCode` when no license is stored.
+    public var linkNeedsLicense = "Activate a license on this device first."
+    /// Shown by `requestWindowsLinkCode` when the stored license has no renewable lease.
+    public var linkNeedsLease = "Reconnect on this device to create a renewable lease first."
     public init() {}
 }
 
@@ -1264,12 +1274,43 @@ public final class LicenseController: ObservableObject {
 
     /// Activation through the renewable device-lease endpoint. Clears bridge suppression on
     /// success: an explicit activation is the user's way back after a removal.
+    /// Nil when the key is blank and ``LicenseMessages/emptyKey`` says to refuse it.
+    private func acceptedKey(_ key: String) -> String? {
+        guard let refusal = messages.emptyKey else { return key }
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            message = refusal
+            return nil
+        }
+        message = ""
+        return trimmed
+    }
+
+    /// A code that links a Windows device to this device's lease; nil with ``message`` set on failure.
+    public func requestWindowsLinkCode() async -> WindowsLinkCode? {
+        guard let current = await client.load() else {
+            message = messages.linkNeedsLicense
+            return nil
+        }
+        guard current.leaseId?.isEmpty == false else {
+            message = messages.linkNeedsLease
+            return nil
+        }
+        isBusy = true; message = ""
+        defer { isBusy = false }
+        do { return try await client.requestWindowsLinkCode() } catch {
+            message = error.localizedDescription
+            return nil
+        }
+    }
+
     public func activateLease(_ key: String, deviceLabel: String? = nil) async {
+        guard let sent = acceptedKey(key) else { return }
         mutationGeneration &+= 1
         await serialized {
             self.isBusy = true; defer { self.isBusy = false }
             do {
-                self.license = try await self.client.activateLease(key: key, deviceLabel: deviceLabel)
+                self.license = try await self.client.activateLease(key: sent, deviceLabel: deviceLabel)
                 self.bridgeConsumption?.allow()
                 self.message = self.outcomeMessage(for: self.license, pro: self.messages.activatedPro, fallback: self.messages.activated)
             } catch { self.message = error.localizedDescription }
@@ -1290,11 +1331,12 @@ public final class LicenseController: ObservableObject {
     public var isProCandidate: Bool { verifiesPro(license) }
 
     public func activate(_ key: String) async {
+        guard let sent = acceptedKey(key) else { return }
         mutationGeneration &+= 1
         await serialized {
             self.isBusy = true; defer { self.isBusy = false }
             do {
-                self.license = try await self.client.activate(key: key)
+                self.license = try await self.client.activate(key: sent)
                 self.bridgeConsumption?.allow()
                 self.message = self.outcomeMessage(for: self.license, pro: self.messages.activatedPro, fallback: self.messages.activated)
             }
@@ -1309,6 +1351,13 @@ public final class LicenseController: ObservableObject {
     /// - Parameter silent: for background refreshes (launch, foreground). Leaves `message` and
     ///   `isBusy` untouched (success or failure) and republishes `license` only when it changed.
     public func refresh(silent: Bool = false) async {
+        if let refusal = messages.noActivationToken {
+            guard await client.load()?.activationToken?.isEmpty == false else {
+                if !silent { message = refusal }
+                return
+            }
+            if !silent { message = "" }
+        }
         await serialized { await self.performRefresh(silent: silent) }
     }
 

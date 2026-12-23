@@ -50,6 +50,13 @@ Additive. Existing exports and wire behaviour are unchanged. Not compiled; each 
 
 # Changelog
 
+## 0.3.7
+
+Additive; existing exports and behaviour unchanged.
+
+- `./react`: `useProState`/`proState` (null while checking), `accountDeviceState` (words as input), `formatLastSeen`, `formatSessionExpiry`.
+- `createAppLicense({ trialDays? })`, read back as `.trialDays`: the trial length the app's copy states. The server owns the real length.
+
 ## 0.2.1 — unpublished staging
 
 - Repairs license refresh and lifecycle handling.

@@ -46,3 +46,10 @@ export function languageOptions(
     .map((code) => ({ code, name: languageDisplayName(code, { locale, overrides }) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/** English names of the languages the NVIDIA Parakeet TDT v3 model transcribes. */
+export const PARAKEET_TDT_LANGUAGE_NAMES: readonly string[] = [
+  "English", "Spanish", "French", "German", "Italian", "Portuguese", "Dutch", "Russian", "Ukrainian", "Polish",
+  "Czech", "Slovak", "Slovenian", "Croatian", "Bulgarian", "Romanian", "Hungarian", "Greek", "Finnish", "Swedish",
+  "Danish", "Estonian", "Latvian", "Lithuanian", "Maltese",
+];
