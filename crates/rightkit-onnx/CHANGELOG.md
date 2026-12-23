@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.4
+- New, additive (`provision` feature): `provision::build_script::run(&Config)` and the pure line builders `ready_line` and `off_line`. A build script that opts in by an environment variable provisions the runtime into a bundle directory, caches the archives under `OUT_DIR`, and prints the `cargo:` lines the app build script printed before. Every variable name, path and warning word is the caller's `Config`.
+
 ## 0.3.3
 
 - `configure_bundled_runtime`: points ONNX Runtime at the copy bundled with the app. Moved from HeardRight. (bogusyogi/heardright#349)

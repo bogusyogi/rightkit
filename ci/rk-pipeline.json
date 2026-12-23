@@ -111,7 +111,7 @@
         "reason": "ci/asset-gated.json: Chrome for Testing for the end-to-end tests; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-onnx": {
-        "version": "0.3.3",
+        "version": "0.3.4",
         "allow": [
           "allow_missing_assets"
         ],
@@ -167,7 +167,7 @@
         "reason": "ci/asset-gated.json: the macOS sandbox storage tests need private IPC storage (RIGHTKIT_CI_IPC_STORAGE) the publish workflow does not provision; they print SKIP markers recorded in the receipts, and the crate's compile, clippy, doc and remaining tests still qualify it."
       },
       "@rightkit/qa": {
-        "version": "0.7.0",
+        "version": "0.7.1",
         "allow": [
           "allow_missing_assets"
         ],

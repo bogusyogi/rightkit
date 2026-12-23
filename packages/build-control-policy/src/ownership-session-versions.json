@@ -47,7 +47,7 @@
     "@rightkit/outdated": "0.3.1",
     "@rightkit/pdf-ui": "0.3.2",
     "@rightkit/platform-ui": "0.4.7",
-    "@rightkit/qa": "0.7.0",
+    "@rightkit/qa": "0.7.1",
     "@rightkit/qa-chrome": "0.2.0",
     "@rightkit/react-shell": "0.9.3",
     "@rightkit/release": "0.6.120-rc.36",
@@ -58,13 +58,13 @@
     "@rightkit/tauri": "0.4.8",
     "@rightkit/tauri-shell": "0.1.5",
     "@rightkit/terminal-ui": "0.1.0",
-    "@rightkit/theme": "0.3.5",
+    "@rightkit/theme": "0.3.6",
     "@rightkit/vault-extension-core": "0.3.0",
     "@rightkit/vault-ui": "0.2.0",
     "@rightkit/vault-web": "0.3.0",
     "@rightkit/video-ui": "0.2.2",
     "@rightkit/waitlist-worker": "0.1.1",
-    "@rightkit/workspace-ui": "0.4.0"
+    "@rightkit/workspace-ui": "0.4.1"
   },
   "legacyNpm": {
     "@rightkit/agent-ui-approvals": [
@@ -413,7 +413,8 @@
       "0.5.0",
       "0.5.1",
       "0.5.2",
-      "0.6.1"
+      "0.6.1",
+      "0.7.0"
     ],
     "@rightkit/qa-chrome": [
       "0.1.0",
@@ -680,10 +681,22 @@
       "0.2.4",
       "0.3.0",
       "0.3.1",
-      "0.3.4"
+      "0.3.4",
+      "0.3.5"
     ],
     "@rightkit/updates": [
       "0.2.4"
+    ],
+    "@rightkit/vault-extension-core": [
+      "0.1.0",
+      "0.2.0"
+    ],
+    "@rightkit/vault-ui": [
+      "0.1.1"
+    ],
+    "@rightkit/vault-web": [
+      "0.1.0",
+      "0.2.0"
     ],
     "@rightkit/video-ui": [
       "0.2.1"
@@ -693,18 +706,8 @@
     ],
     "@rightkit/workspace-ui": [
       "0.2.1",
-      "0.3.0"
-    ],
-    "@rightkit/vault-extension-core": [
-      "0.1.0",
-      "0.2.0"
-    ],
-    "@rightkit/vault-web": [
-      "0.1.0",
-      "0.2.0"
-    ],
-    "@rightkit/vault-ui": [
-      "0.1.1"
+      "0.3.0",
+      "0.4.0"
     ]
   },
   "cargo": {
@@ -784,6 +787,7 @@
     "rightkit-bench": "0.2.1",
     "rightkit-bot-messaging": "0.4.0",
     "rightkit-browser": "0.3.16",
+    "rightkit-build-script": "0.1.0",
     "rightkit-cache": "0.2.5",
     "rightkit-captions": "0.1.1",
     "rightkit-catalog": "0.1.0",
@@ -902,7 +906,7 @@
     "rightkit-now-playing": "0.1.0",
     "rightkit-oauth": "0.11.2",
     "rightkit-ocr": "0.3.0",
-    "rightkit-onnx": "0.3.3",
+    "rightkit-onnx": "0.3.4",
     "rightkit-overlay": "0.2.5",
     "rightkit-overlay-win": "0.1.8",
     "rightkit-owner-approvals": "0.1.5",
@@ -921,7 +925,7 @@
     "rightkit-prompt-recipes": "0.2.2",
     "rightkit-pty": "0.1.3",
     "rightkit-qa": "0.10.31",
-    "rightkit-qa-host": "0.1.0",
+    "rightkit-qa-host": "0.1.1",
     "rightkit-record": "0.4.1",
     "rightkit-reframe": "0.2.1",
     "rightkit-remote-compute": "0.2.2",
@@ -2327,7 +2331,8 @@
       "0.2.3",
       "0.2.6",
       "0.2.7",
-      "0.3.2"
+      "0.3.2",
+      "0.3.3"
     ],
     "rightkit-ort": [
       "0.1.4",
@@ -2477,6 +2482,9 @@
       "0.5.0",
       "0.6.0",
       "0.7.0"
+    ],
+    "rightkit-qa-host": [
+      "0.1.0"
     ],
     "rightkit-qts": [
       "0.2.0",
@@ -2763,6 +2771,9 @@
       "0.1.1",
       "0.2.0"
     ],
+    "rightkit-vault-mcp": [
+      "0.1.0"
+    ],
     "rightkit-vault-native-host": [
       "0.1.0",
       "0.1.1",
@@ -2788,6 +2799,9 @@
       "0.1.3",
       "0.1.6"
     ],
+    "rightkit-vault-workload": [
+      "0.1.0"
+    ],
     "rightkit-video-project": [
       "0.1.3"
     ],
@@ -2812,12 +2826,6 @@
       "0.1.0",
       "0.2.0",
       "0.2.3"
-    ],
-    "rightkit-vault-mcp": [
-      "0.1.0"
-    ],
-    "rightkit-vault-workload": [
-      "0.1.0"
     ]
   }
 }

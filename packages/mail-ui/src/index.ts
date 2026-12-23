@@ -61,6 +61,7 @@ export * from "./lib/shortcuts.js";
 export * from "./lib/sound.js";
 export * from "./lib/syncReloadGate.js";
 export * from "./lib/telemetry.js";
+export * from "./lib/diagnosticsLogs.js";
 export { configureMailAppearance } from "./lib/theme.js";
 export type { MailAppearanceConfig } from "./lib/theme.js";
 export * from "./lib/threadLoadGate.js";
@@ -109,10 +110,10 @@ export {
 export type { InboxEmptyKind, InboxEmptyStateInput, InboxToolbarInput } from "./models/inboxParts.js";
 export { useThreadRow, highlightSegments } from "./models/useThreadRow.js";
 export type { HighlightSegment, ThreadRowOptions } from "./models/useThreadRow.js";
-export { useReaderView } from "./models/useReaderView.js";
+export { useReaderView, useOpenMessageScroll } from "./models/useReaderView.js";
 export { useReaderToolbar } from "./models/useReaderToolbar.js";
 export { useReaderMessage } from "./models/useReaderMessage.js";
-export { useMessageInvite } from "./models/useMessageInvite.js";
+export { useMessageInvite, type InviteCardModel } from "./models/useMessageInvite.js";
 export { useMessageMenu } from "./models/useMessageMenu.js";
 export type { MessageMenuId, MessageMenuItem, SnoozePreset } from "./models/useMessageMenu.js";
 export {
@@ -149,13 +150,14 @@ export { useMailtoSetting } from "./models/useMailtoSetting.js";
 export { useMailSidebar } from "./models/useMailSidebar.js";
 export type { MailSidebarOptions } from "./models/useMailSidebar.js";
 export { useAccountSettings } from "./models/useAccountSettings.js";
-export type { AccountSettingsOptions } from "./models/useAccountSettings.js";
+export type { AccountSettingsOptions, AccountSyncState, AccountsEmptyState } from "./models/useAccountSettings.js";
 export {
   usePrivacySettings,
   useLocalDataSettings,
   useSemanticSettings,
   useRuntimeHealth,
 } from "./models/usePrivacySettings.js";
+export type { StatusTone, ArchiveState, ArchiveAction } from "./models/usePrivacySettings.js";
 export {
   useLabelVisibility,
   useForwardingSettings,
