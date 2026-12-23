@@ -58,7 +58,7 @@ pub struct AgSession {
 }
 
 fn gemini_dir() -> PathBuf {
-    rightkit_app_host::account_home().join(".gemini")
+    crate::chat::account_home().join(".gemini")
 }
 
 /// The two index files, CLI first.
@@ -73,7 +73,7 @@ fn index_paths() -> [PathBuf; 2] {
 
 /// agy's executable, when it is installed where its installer puts it.
 pub fn agy_path() -> Option<PathBuf> {
-    let home = rightkit_app_host::account_home();
+    let home = crate::chat::account_home();
     let candidates = if cfg!(windows) {
         vec![
             home.join("AppData")

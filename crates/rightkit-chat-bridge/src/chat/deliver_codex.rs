@@ -136,9 +136,9 @@ const ARGV_LIMIT: usize = 100_000;
 
 /// `~/.codex`, or `$CODEX_HOME`.
 pub fn codex_home() -> PathBuf {
-    match std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
+    match crate::chat::env_folder("CODEX_HOME") {
         Some(dir) => PathBuf::from(dir),
-        None => rightkit_app_host::account_home().join(".codex"),
+        None => crate::chat::account_home().join(".codex"),
     }
 }
 
@@ -1453,7 +1453,7 @@ fn start_turn(
     let folder = if !cwd.is_empty() && Path::new(cwd).is_dir() {
         PathBuf::from(cwd)
     } else {
-        rightkit_app_host::account_home()
+        crate::chat::account_home()
     };
     let mut command = OwnedCommand::new(binary);
     command
@@ -1719,7 +1719,7 @@ mod app_ipc {
 
     fn socket_path() -> Option<std::path::PathBuf> {
         Some(
-            rightkit_app_host::account_home()
+            crate::chat::account_home()
                 .join(".codex")
                 .join("ipc")
                 .join("ipc.sock"),

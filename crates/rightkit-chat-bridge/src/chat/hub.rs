@@ -442,7 +442,7 @@ fn register_in(dir: &std::path::Path, alias: &str, primary: bool) {
     let record = json!({
         "pid": pid,
         "sessionId": rightkit_logs::identity::random_uuid(),
-        "cwd": rightkit_app_host::account_home().to_string_lossy().into_owned(),
+        "cwd": crate::chat::account_home().to_string_lossy().into_owned(),
         "startedAt": now,
         "version": format!("{} {}", super::brand::brand().cli, super::brand::brand().app_version),
         "peerProtocol": super::deliver_claude::PEER_PROTOCOL,

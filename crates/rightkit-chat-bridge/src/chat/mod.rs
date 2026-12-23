@@ -3412,6 +3412,37 @@ fn process_listed(pid: u32) -> bool {
 /// offline-reply proofs read.
 const OFFLINE_CONFIGS_MAX: usize = 64;
 
+/// The account's own home folder. A unit test gets an empty scratch folder instead, so none of them
+/// reads this computer's chats, its Codex queue or its Claude Desktop folders.
+#[cfg(not(test))]
+pub(crate) fn account_home() -> std::path::PathBuf {
+    rightkit_app_host::account_home()
+}
+
+#[cfg(test)]
+pub(crate) fn account_home() -> std::path::PathBuf {
+    let home = std::env::temp_dir().join("rk-chat-test-home");
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    home
+}
+
+/// The folder the environment variable `name` names, when it is set. A unit test takes only one inside
+/// the temp folder: a variable of the shell that runs the tests can name the user's real folder.
+pub(crate) fn env_folder(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .filter(|v| !cfg!(test) || std::path::Path::new(v).starts_with(std::env::temp_dir()))
+}
+
+/// `%APPDATA%` of the account; in a unit test, a folder of the scratch home.
+#[cfg(windows)]
+pub(crate) fn app_data_folder() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        return Some(account_home().join("AppData").join("Roaming"));
+    }
+    rightkit_app_host::env_var("APPDATA").map(std::path::PathBuf::from)
+}
+
 /// The Claude config folders the offline-reply proofs read, and no others: the account's own
 /// `.claude`, and, while `claudeProfiles` is on, `<account home>/ClaudeProfiles/<profile>/.claude`
 /// and `.../claude-config` for each profile folder (a plain folder, never a link) and the folders
@@ -3423,7 +3454,7 @@ fn offline_claude_configs(
     store: &Store,
     budget: &mut ScanBudget,
 ) -> Option<Vec<std::path::PathBuf>> {
-    let account = rightkit_app_host::account_home();
+    let account = crate::chat::account_home();
     let mut configs = vec![account.join(".claude")];
     if store.claude_profiles() {
         let profiles = account.join("ClaudeProfiles");
