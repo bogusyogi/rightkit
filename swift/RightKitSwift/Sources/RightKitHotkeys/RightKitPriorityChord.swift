@@ -87,13 +87,19 @@ public final class RightKitChordTap: @unchecked Sendable {
 
     private let stopQueue: DispatchQueue
     private let onNotice: @Sendable (RightKitEventTapNotice) -> Void
+    private let willPress: @Sendable () -> Void
     private var hub: RightKitWatchedEventTap?
     private var token: RightKitEventTapToken?
     private var combo: RightKitHotkeyCombo?
     private let lock = NSLock()
     private var chordDown = false
 
-    public init(onNotice: @escaping @Sendable (RightKitEventTapNotice) -> Void = { _ in }) {
+    /// `willPress` runs on the tap's thread as the chord goes down, before `onPress` reaches the main queue.
+    public init(
+        onNotice: @escaping @Sendable (RightKitEventTapNotice) -> Void = { _ in },
+        willPress: @escaping @Sendable () -> Void = {}
+    ) {
+        self.willPress = willPress
         stopQueue = DispatchQueue(label: "rightkit.chord-tap-stop", qos: .utility)
         self.onNotice = onNotice
     }
@@ -140,6 +146,7 @@ public final class RightKitChordTap: @unchecked Sendable {
             self.chordDown = true
             self.lock.unlock()
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                self.willPress()
                 DispatchQueue.main.async { onPress() }
             }
             return .swallow
@@ -204,8 +211,11 @@ public final class RightKitPriorityChord {
     /// The permission may have changed while the wanted chord is not running; call `start` again.
     public var onRetry: (@MainActor (RightKitHotkeyCombo) -> Void)?
 
-    public init(onNotice: @escaping @Sendable (RightKitEventTapNotice) -> Void = { _ in }) {
-        tap = RightKitChordTap(onNotice: onNotice)
+    public init(
+        onNotice: @escaping @Sendable (RightKitEventTapNotice) -> Void = { _ in },
+        willPress: @escaping @Sendable () -> Void = {}
+    ) {
+        tap = RightKitChordTap(onNotice: onNotice, willPress: willPress)
     }
 
     public var isRunning: Bool { tap.isRunning }
