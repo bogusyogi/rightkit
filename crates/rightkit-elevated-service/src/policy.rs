@@ -1,6 +1,7 @@
 use std::ffi::c_void;
+use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
 
@@ -13,7 +14,9 @@ use windows::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce,
     OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
 };
-use windows::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+use windows::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, FILE_SHARE_READ, GetFileInformationByHandle,
+};
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::config;
@@ -34,6 +37,9 @@ pub struct Resolved {
     pub argv: Vec<String>,
     pub cwd: String,
     pub program_id: String,
+    /// The program and every pinned file, open without write or delete sharing. Keep it until the
+    /// process has ended: while it lives nobody can change, delete or rename those files.
+    pub held: Vec<File>,
 }
 
 const TRUSTED: [&str; 4] = [
@@ -150,7 +156,10 @@ pub fn locked_down(path: &Path, is_dir: bool) -> bool {
 }
 
 pub fn file_id(path: &Path) -> Option<String> {
-    let file = std::fs::File::open(path).ok()?;
+    handle_id(&File::open(path).ok()?)
+}
+
+fn handle_id(file: &File) -> Option<String> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }
@@ -174,36 +183,7 @@ fn system_root() -> PathBuf {
     PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string()))
 }
 
-const DATA_TOOLS: [&str; 26] = [
-    "arp",
-    "attrib",
-    "driverquery",
-    "findstr",
-    "fsutil",
-    "getmac",
-    "gpupdate",
-    "hostname",
-    "icacls",
-    "ipconfig",
-    "net",
-    "net1",
-    "netstat",
-    "nslookup",
-    "ping",
-    "robocopy",
-    "route",
-    "shutdown",
-    "systeminfo",
-    "takeown",
-    "taskkill",
-    "tasklist",
-    "tracert",
-    "where",
-    "whoami",
-    "xcopy",
-];
-
-const LAUNCHERS: [&str; 50] = [
+const LAUNCHERS: [&str; 56] = [
     "powershell",
     "cmd",
     "python*",
@@ -254,6 +234,12 @@ const LAUNCHERS: [&str; 50] = [
     "xargs",
     "powershell_ise",
     "winrs",
+    "reg",
+    "netsh",
+    "diskshadow",
+    "certutil",
+    "deno",
+    "bun",
 ];
 
 const HASH_MAX: u64 = 256 * 1024 * 1024;
@@ -296,21 +282,31 @@ struct Pin {
     path: String,
     id: String,
     hash: String,
+    held: Option<File>,
 }
 
-fn file_hash(path: &Path) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
+/// Opens a file for reading and shares it for reading only, so that while the handle lives nobody
+/// can write, delete or rename it. `CreateProcess` still starts an image held this way: it asks to
+/// read and execute, which read sharing allows. Fails if someone already has it open for writing.
+fn hold(path: &Path) -> Option<File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ.0)
+        .open(path)
+        .ok()
+}
+
+/// The identity and hash are read through the handle that is kept, so they are of the held file.
+fn pin_file(path: &Path) -> Option<Pin> {
+    let mut file = hold(path)?;
     if file.metadata().ok()?.len() > HASH_MAX {
         return None;
     }
-    sha256_reader(&mut file).ok()
-}
-
-fn pin_file(path: &Path) -> Option<Pin> {
     Some(Pin {
         path: path.to_str()?.to_ascii_lowercase(),
-        id: file_id(path)?,
-        hash: file_hash(path)?,
+        id: handle_id(&file)?,
+        hash: sha256_reader(&mut file).ok()?,
+        held: Some(file),
     })
 }
 
@@ -355,337 +351,194 @@ fn same_spelling(a: &Path, b: &Path) -> bool {
     trim(a) == trim(b)
 }
 
-/// The most files and folders a directory argument may hold, at every depth together.
-const DIR_ENTRIES: usize = 256;
-
-fn agent_can_change(path: &Path) -> bool {
-    std::fs::symlink_metadata(path)
-        .map(|m| m.file_attributes() & ATTR_REPARSE_POINT != 0)
-        .unwrap_or(true)
-        || writable_by_others(path, STRICT)
-}
-
-/// Pins the name and identity of everything under `dir`, so the approval covers what the folder
-/// stands for. The walk is whole or the folder is refused: more than `cap` entries, an entry
-/// `changeable` says is not administrator-only, or one that cannot be read.
-fn bind_contents(
-    dir: &Path,
-    cap: usize,
-    changeable: &dyn Fn(&Path) -> bool,
-    pins: &mut Vec<Pin>,
-) -> Result<(), Refusal> {
-    let unread = || not_locked("a folder the command names cannot be read in full");
-    let mut folders = vec![dir.to_path_buf()];
-    let mut count = 0usize;
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).map_err(|_| unread())? {
-            let path = entry.map_err(|_| unread())?.path();
-            count += 1;
-            if count > cap {
-                return Err(not_locked(
-                    "a folder the command names holds too much to be checked and bound to the approval; name the files instead",
-                ));
-            }
-            if changeable(&path) {
-                return Err(not_locked(
-                    "a folder the command names holds a file, folder or link that is not one only administrators can change",
-                ));
-            }
-            let is_dir = std::fs::symlink_metadata(&path)
-                .map_err(|_| unread())?
-                .is_dir();
-            let id = if is_dir {
-                "dir".to_string()
-            } else {
-                file_id(&path).ok_or_else(unread)?
-            };
-            pins.push(Pin {
-                path: path.to_str().ok_or_else(unread)?.to_ascii_lowercase(),
-                id,
-                hash: String::new(),
-            });
-            if is_dir {
-                folders.push(path);
-            }
-        }
-    }
-    Ok(())
-}
-
 fn pin_existing(typed: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
     let canonical = typed
         .canonicalize()
         .ok()
         .and_then(|p| plain(&p))
         .ok_or_else(|| {
-            not_locked("a path in the command cannot be resolved to a local file or folder")
+            not_locked("a path in the command cannot be resolved to an existing local file")
         })?;
     if !same_spelling(&canonical, &lexical(typed)) {
         return Err(not_locked(
             "a path in the command goes through a link, a short name or a .. that leaves its folder",
         ));
     }
-    let is_dir = canonical.is_dir();
-    if !locked_down(&canonical, is_dir) {
+    if canonical.is_dir() {
         return Err(not_locked(
-            "every file or folder the command names must be one only Administrators, SYSTEM and TrustedInstaller can change (for example under C:\\Windows or C:\\Program Files): the agent could change it after the owner approves, and the new contents would run as administrator",
+            "a folder is refused: what is in it is not pinned; name the files instead",
         ));
     }
-    if is_dir {
-        pins.push(Pin {
-            path: canonical.to_string_lossy().to_ascii_lowercase(),
-            id: "dir".to_string(),
-            hash: String::new(),
-        });
-        return bind_contents(&canonical, DIR_ENTRIES, &agent_can_change, pins);
+    if !locked_down(&canonical, false) {
+        return Err(not_locked(
+            "every file the command names must be one only Administrators, SYSTEM and TrustedInstaller can change (for example under C:\\Windows or C:\\Program Files): the agent could change it after the owner approves, and the new contents would run as administrator",
+        ));
     }
     let pin = pin_file(&canonical).ok_or_else(|| {
         not_locked(
-            "a file the command names cannot be read, or is over 256 MB, so it cannot be pinned",
+            "a file the command names cannot be read, is open for writing, or is over 256 MB, so it cannot be pinned",
         )
     })?;
     pins.push(pin);
     Ok(())
 }
 
-fn creatable_only_by_admins(typed: &Path) -> Result<(), Refusal> {
-    let clean = lexical(typed);
-    let mut up = clean.parent();
-    while let Some(dir) = up {
-        if std::fs::symlink_metadata(dir).is_ok() {
-            let canonical = dir
-                .canonicalize()
-                .ok()
-                .and_then(|p| plain(&p))
-                .filter(|p| p.is_dir())
-                .ok_or_else(|| not_locked("a path in the command cannot be resolved"))?;
-            return if locked_down(&canonical, true) {
-                Ok(())
-            } else {
-                Err(not_locked(
-                    "a path in the command is in a folder the agent could create files in; it must be in one only Administrators, SYSTEM and TrustedInstaller can change, or already exist in one",
-                ))
-            };
-        }
-        up = dir.parent();
-    }
-    Err(not_locked("a path in the command cannot be resolved"))
-}
-
-fn ends_path(c: char) -> bool {
-    matches!(
-        c,
-        '"' | '\''
-            | '<'
-            | '>'
-            | '|'
-            | '*'
-            | '?'
-            | ';'
-            | ','
-            | '&'
-            | '^'
-            | '`'
-            | '%'
-            | '$'
-            | '\t'
-            | '\r'
-            | '\n'
-    )
-}
-
 const PATH_MAX: usize = 260;
 
-/// Proves a path as written. The longest existing part before a space is pinned, and unless that
-/// is the whole path, the whole is proven too. A path that does not exist passes only when its
-/// nearest existing folder is strictly locked down: nobody but administrators can add a file or a
-/// folder there, or swap a folder above it, so it cannot appear after this check.
-fn prove_segment(segment: &str, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
-    let whole = segment.trim_end_matches([' ', '.']);
-    let mut cuts: Vec<usize> = whole.match_indices(' ').map(|(at, _)| at).collect();
-    cuts.push(whole.len());
-    for cut in cuts.iter().rev() {
-        let candidate = whole[..*cut].trim_end_matches([' ', '.']);
-        if candidate.len() > 3 && std::fs::symlink_metadata(candidate).is_ok() {
-            pin_existing(Path::new(candidate), pins)?;
-            if candidate.len() == whole.len() {
-                return Ok(());
-            }
-            break;
-        }
-    }
-    creatable_only_by_admins(Path::new(whole))
+/// What one argument can be, read from its text alone. Anything that is none of these is refused.
+enum Shape {
+    /// One name with no separator: a file in the working folder, or not a path.
+    Word,
+    /// `/name`: a switch, or `name` at the root of the drive.
+    SlashName(String),
+    /// A whole argument that is `X:\...`.
+    Absolute(String),
+    /// A whole argument that is a path below the working folder.
+    Relative(String),
 }
 
-/// Where the path that starts at `from` ends.
-fn path_end(chars: &[char], from: usize) -> usize {
-    let mut depth = 0i32;
-    let mut end = from;
-    while end < chars.len() && !ends_path(chars[end]) {
-        match chars[end] {
-            '(' => depth += 1,
-            ')' if depth == 0 => break,
-            ')' => depth -= 1,
-            _ => {}
-        }
-        end += 1;
-    }
-    end
+fn word(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+'))
 }
 
-fn starts_value(c: char) -> bool {
-    c.is_whitespace() || ends_path(c) || matches!(c, '=' | ':' | '(' | ')')
+fn registry_looking(flat: &str) -> bool {
+    let head = flat
+        .split(['\\', ':'])
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('-')
+        .to_ascii_uppercase();
+    matches!(head.as_str(), "HKLM" | "HKCU" | "HKCR" | "HKU" | "HKCC") || head.starts_with("HKEY_")
 }
 
-fn bare_root() -> Refusal {
-    not_locked(
-        "a bare drive, a drive root or a drive-relative path is refused: it is never one only administrators can change",
-    )
-}
-
-/// Every path an argument is or holds must be proven administrator-only.
-fn scan_paths(text: &str, cwd: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
-    if text == "/?" || text == "-?" {
-        return Ok(());
+fn shape(arg: &str) -> Result<Shape, Refusal> {
+    if arg.chars().count() > PATH_MAX {
+        return Err(not_locked("an argument is too long to be checked"));
     }
-    let flat = text.replace('/', "\\");
-    let lower = flat.to_ascii_lowercase();
-    if lower.contains("file:\\") {
-        return Err(not_locked("a file: address is refused"));
+    if arg.is_empty() {
+        return Err(not_locked("an empty argument is refused"));
     }
-    if flat.contains("\\\\") {
+    if arg.contains(['%', '$']) {
         return Err(not_locked(
-            "a network or device path (\\\\host\\share, \\\\?\\) is refused, also when it is attached to a switch",
+            "an environment variable is refused: what it stands for cannot be pinned",
         ));
     }
-    if flat.contains(['*', '?']) {
+    if arg.contains(['*', '?']) {
         return Err(not_locked(
             "a wildcard is refused: what it matches cannot be pinned",
         ));
     }
-    let typed: Vec<char> = text.chars().collect();
-    let chars: Vec<char> = flat.chars().collect();
-    let drive: String = cwd.to_string_lossy().chars().take(2).collect();
-    let switch = matches!(typed.first(), Some('-' | '/'));
-    let name_char = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
-
-    // `X:`, whatever is written before it.
-    for i in 0..chars.len() {
-        if !chars[i].is_ascii_alphabetic() || chars.get(i + 1) != Some(&':') {
-            continue;
-        }
-        let at_start = i == 0 || starts_value(chars[i - 1]);
-        if chars.get(i + 2) != Some(&'\\') {
-            if at_start || i + 2 == chars.len() {
-                return Err(bare_root());
-            }
-            continue;
-        }
-        let end = path_end(&chars, i);
-        let first: String = chars[i + 3..end.max(i + 3)]
-            .iter()
-            .take_while(|&&c| c != '\\')
-            .collect();
-        if first.trim_matches([' ', '.']).is_empty() {
-            return Err(bare_root());
-        }
-    }
-
-    let mut masked = chars.clone();
-    let mut had_drive = false;
-    let mut covered = 0;
-    for i in 0..chars.len() {
-        let drive_path = chars[i].is_ascii_alphabetic()
-            && chars.get(i + 1) == Some(&':')
-            && chars.get(i + 2) == Some(&'\\');
-        if drive_path {
-            let end = path_end(&chars, i);
-            let segment: String = chars[i..end].iter().collect();
-            prove_segment(&segment, pins)?;
-            // `;`, `,`, `&` and the like are legal in names: the rest as written is proven too.
-            if end < chars.len() {
-                let rest: String = chars[i..].iter().collect();
-                prove_segment(&rest, pins)?;
-            }
-            had_drive = true;
-            covered = covered.max(end);
-            masked[i..end].fill(' ');
-            // Glued to a switch or a word (`/out:\x`), it may also be read from the root.
-            if i > 0 && !starts_value(chars[i - 1]) {
-                let rest: String = chars[i + 2..end].iter().collect();
-                prove_segment(&format!("{drive}{rest}"), pins)?;
-            }
-            continue;
-        }
-        if chars[i] != '\\' || (i < covered && chars[i - 1] == ')') {
-            continue;
-        }
-        // A path from the root: at the start, after a separator of values, or glued to a switch.
-        let after_drive = i >= 2 && chars[i - 1] == ':' && chars[i - 2].is_ascii_alphabetic();
-        let glued = switch && i > 1 && chars[1..i].iter().all(name_char);
-        if after_drive || !(i == 0 || starts_value(chars[i - 1]) || glued) {
-            continue;
-        }
-        let named = chars[i + 1..].iter().take_while(|c| name_char(c)).count();
-        let is_switch = typed[i] == '/'
-            && named > 0
-            && chars
-                .get(i + 1 + named)
-                .is_none_or(|&c| c.is_whitespace() || matches!(c, ':' | '='));
-        if is_switch {
-            continue;
-        }
-        let end = chars[i..]
-            .iter()
-            .position(|&c| c == ':')
-            .map_or(chars.len(), |n| i + n)
-            .min(path_end(&chars, i));
-        let segment: String = chars[i..end].iter().collect();
-        if segment.trim_matches(['\\', ' ', '.']).is_empty() {
-            return Err(bare_root());
-        }
-        prove_segment(&format!("{drive}{segment}"), pins)?;
-        if chars.get(end).is_some_and(|&c| c != ':') {
-            let rest: String = chars[i..].iter().collect();
-            prove_segment(&format!("{drive}{rest}"), pins)?;
-        }
-    }
-
-    let masked: String = masked.into_iter().collect();
-    let mut tokens: Vec<&str> = masked
-        .split(|c: char| c.is_whitespace() || ends_path(c) || matches!(c, '(' | ')' | '=' | ':'))
-        .filter(|t| !t.is_empty())
-        .collect();
-    if tokens.iter().any(|t| t.len() > PATH_MAX)
-        || (!had_drive && flat.len() > PATH_MAX && flat.contains('\\'))
-    {
+    let flat = arg.replace('/', "\\");
+    if flat.contains("\\\\") {
         return Err(not_locked(
-            "a part of an argument is too long to be checked as a path",
+            "a network or device path (\\\\host\\share, \\\\?\\) is refused",
         ));
     }
-    if !had_drive && flat.len() <= PATH_MAX {
-        tokens.push(flat.as_str());
+    if registry_looking(&flat) {
+        return Err(not_locked(
+            "a registry path is refused: it cannot be pinned",
+        ));
     }
-    for token in tokens {
-        let (rooted, tail) = match token.strip_prefix('\\') {
-            Some(tail) => (true, tail),
-            None => (false, token),
-        };
-        if tail.is_empty() {
-            continue;
+    if arg.ends_with(['.', ' ']) {
+        return Err(not_locked(
+            "a trailing dot or space is refused: Windows drops it from a file name",
+        ));
+    }
+    let bytes = flat.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let rest = &flat[2..];
+        if !rest.starts_with('\\')
+            || rest.trim_matches(['\\', ' ', '.']).is_empty()
+            || rest.contains(':')
+        {
+            return Err(not_locked(
+                "a bare drive, a drive root, a drive-relative path or a second colon is refused",
+            ));
         }
-        let candidate = if rooted {
-            PathBuf::from(format!("{drive}\\{tail}"))
+        return Ok(Shape::Absolute(flat));
+    }
+    if flat.contains(':') {
+        return Err(not_locked(
+            "a colon is refused outside a whole drive path: a path attached to a switch, a stream, a drive-relative path or an address cannot be ruled out",
+        ));
+    }
+    if let Some(rest) = flat.strip_prefix('\\') {
+        return if arg.strip_prefix('/').is_some_and(word) {
+            Ok(Shape::SlashName(rest.to_string()))
         } else {
-            cwd.join(tail)
+            Err(not_locked("a path from the root of a drive is refused"))
         };
-        if std::fs::symlink_metadata(&candidate).is_ok() {
-            pin_existing(&candidate, pins)?;
-        } else if !rooted && (tail.contains('\\') || tail == "..") {
-            creatable_only_by_admins(&candidate)?;
+    }
+    if flat.contains('\\') {
+        if flat.starts_with('-') || flat.contains('=') {
+            return Err(not_locked(
+                "a path attached to a switch or a name is refused",
+            ));
+        }
+        return Ok(Shape::Relative(flat));
+    }
+    if word(arg) {
+        Ok(Shape::Word)
+    } else {
+        Err(not_locked(
+            "an argument that cannot be proven not to be a path is refused: only letters, digits and - _ . + pass",
+        ))
+    }
+}
+
+/// `-Iname` may be read as the switch `-I` with the file `name` in the working folder.
+fn no_attached_file(switch: &str, cwd: &Path) -> Result<(), Refusal> {
+    let body = switch.trim_start_matches(['-', '/']);
+    for (at, _) in body.char_indices().skip(1) {
+        if std::fs::symlink_metadata(cwd.join(&body[at..])).is_ok() {
+            return Err(not_locked(
+                "the end of a switch names something in the working folder, so it may be a path attached to the switch",
+            ));
         }
     }
     Ok(())
+}
+
+/// Accepts an argument only if it is proven not to be a path, or is a pinned administrator-only
+/// file. `root_closed` says whether only administrators can create names at a drive root.
+fn prove_argument(
+    arg: &str,
+    cwd: &Path,
+    root_closed: &dyn Fn(&Path) -> bool,
+    pins: &mut Vec<Pin>,
+) -> Result<(), Refusal> {
+    match shape(arg)? {
+        Shape::Absolute(path) => pin_existing(Path::new(&path), pins),
+        Shape::Relative(path) => pin_existing(&cwd.join(path), pins),
+        Shape::Word => {
+            if arg.starts_with('-') {
+                no_attached_file(arg, cwd)?;
+            }
+            let here = cwd.join(arg);
+            if std::fs::symlink_metadata(&here).is_ok() {
+                pin_existing(&here, pins)?;
+            }
+            Ok(())
+        }
+        Shape::SlashName(name) => {
+            no_attached_file(arg, cwd)?;
+            let drive: String = cwd.to_string_lossy().chars().take(2).collect();
+            let root = PathBuf::from(format!("{drive}\\"));
+            let at_root = root.join(name);
+            if std::fs::symlink_metadata(&at_root).is_ok() {
+                pin_existing(&at_root, pins)
+            } else if root_closed(&root) {
+                Ok(())
+            } else {
+                Err(not_locked(
+                    "a /name argument is also a path at the drive root, where this computer lets ordinary users create it after the approval",
+                ))
+            }
+        }
+    }
 }
 
 /// Whether any word of an argument, not only its last path part, names an interpreter or launcher.
@@ -825,39 +678,38 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
     if names.iter().any(|n| is_launcher(n)) {
         return Err(interpreter());
     }
-    let data_tool = program
-        .parent()
-        .is_some_and(|dir| same_spelling(dir, &system_root().join("System32")))
-        && names.iter().any(|n| DATA_TOOLS.contains(&n.as_str()));
-
     let rest = &argv[1..];
     let mut run = vec![program_text];
     let mut pins: Vec<Pin> = Vec::new();
-    if !data_tool {
-        for arg in rest {
-            if arg.starts_with('@') || holds_launcher(arg) || arg.contains("://") {
-                return Err(refuse(
-                    "unsupported_interpreter",
-                    &format!(
-                        "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
-                        config().app_name
-                    ),
-                ));
-            }
+    for arg in rest {
+        if arg.starts_with('@') || holds_launcher(arg) || arg.contains("://") {
+            return Err(refuse(
+                "unsupported_interpreter",
+                &format!(
+                    "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
+                    config().app_name
+                ),
+            ));
         }
     }
+    let root_closed = |root: &Path| locked_down(root, true);
     for arg in rest {
-        scan_paths(arg, &folder, &mut pins)?;
+        prove_argument(arg, &folder, &root_closed, &mut pins)?;
     }
     run.extend(rest.iter().cloned());
     pins.sort_by(|a, b| a.path.cmp(&b.path));
     pins.dedup_by(|a, b| a.path == b.path && a.id == b.id && a.hash == b.hash);
     let program_id = pins_digest(&program_pin, &pins);
     let cwd = folder.to_str().ok_or_else(folder_unsafe)?.to_string();
+    let held = std::iter::once(program_pin)
+        .chain(pins)
+        .filter_map(|pin| pin.held)
+        .collect();
     Ok(Resolved {
         argv: run,
         cwd,
         program_id,
+        held,
     })
 }
 
@@ -963,6 +815,7 @@ mod tests {
             path: path.to_string(),
             id: id.to_string(),
             hash: hash.to_string(),
+            held: None,
         }
     }
 
@@ -1085,13 +938,6 @@ mod tests {
     }
 
     #[test]
-    fn ends_path_stops_on_shell_and_quote_characters_only() {
-        assert!(ends_path('"') && ends_path('|') && ends_path('&') && ends_path('%'));
-        assert!(!ends_path('a'));
-        assert!(!ends_path('\\'));
-    }
-
-    #[test]
     fn lexical_resolves_dot_and_dot_dot_without_touching_the_disk() {
         assert_eq!(
             lexical(Path::new(r"C:\a\.\b\..\c")),
@@ -1132,46 +978,98 @@ mod tests {
         assert_eq!(plain(Path::new(r"relative\x")), None);
     }
 
-    #[test]
-    fn scan_paths_refuses_network_device_and_file_addresses() {
-        let cwd = Path::new(r"C:\Windows\System32");
+    /// Proves one argument against System32 with the answer about the drive root given.
+    fn prove(arg: &str, root_closed: bool) -> Result<Vec<Pin>, Refusal> {
+        crate::install_test_config();
         let mut pins = Vec::new();
-        for text in [
-            r"type \\server\share\x.txt",
-            r"type \\?\C:\Windows\win.ini",
-            "type file:///C:/Windows/win.ini",
-        ] {
+        let answer = move |_: &Path| root_closed;
+        prove_argument(arg, Path::new(&system32()), &answer, &mut pins)?;
+        Ok(pins)
+    }
+
+    fn assert_refused_even_with_a_closed_root(inputs: &[&str]) {
+        for input in inputs {
             assert_eq!(
-                scan_paths(text, cwd, &mut pins).err().map(|r| r.code),
+                prove(input, true).err().map(|r| r.code),
                 Some("argument_not_locked_down"),
-                "{text}"
+                "{input}"
             );
         }
     }
 
-    #[test]
-    fn scan_paths_still_refuses_a_network_path_with_doubled_backslashes() {
-        let cwd = Path::new(r"C:\Windows\System32");
-        let mut pins = Vec::new();
-        let text = r"print(open('\\\\server\\share\\x.txt').read())";
-        assert_eq!(
-            scan_paths(text, cwd, &mut pins).err().map(|r| r.code),
-            Some("argument_not_locked_down")
-        );
+    fn assert_accepted(input: &str, pinned: usize) {
+        match prove(input, true) {
+            Ok(pins) => assert_eq!(pins.len(), pinned, "{input}"),
+            Err(refusal) => panic!("{input}: {}", refusal.message),
+        }
     }
 
     #[test]
-    fn scan_paths_pins_nothing_for_plain_words() {
-        let mut pins = Vec::new();
-        assert!(
-            scan_paths(
-                "echo hello world",
-                Path::new(r"C:\Windows\System32"),
-                &mut pins
-            )
-            .is_ok()
-        );
-        assert!(pins.is_empty());
+    fn plain_words_and_dash_switches_pin_nothing() {
+        for input in ["query", "spooler", "10.0.0.1", "-n", "-all", "--verbose"] {
+            assert_accepted(input, 0);
+        }
+    }
+
+    #[test]
+    fn a_word_or_whole_path_that_names_an_admin_only_file_pins_it() {
+        assert_accepted("kernel32.dll", 1);
+        assert_accepted(r"drivers\etc\hosts", 1);
+        assert_accepted("drivers/etc/hosts", 1);
+        assert_accepted(&format!(r"{}\whoami.exe", system32()), 1);
+    }
+
+    #[test]
+    fn what_cannot_be_proven_not_to_be_a_path_is_refused() {
+        assert_refused_even_with_a_closed_root(&[
+            "",
+            "Users:R",
+            "start=auto",
+            "two words",
+            "PROGRA~1",
+            "a,b",
+            "name.",
+            "name ",
+        ]);
+    }
+
+    #[test]
+    fn network_addresses_variables_and_registry_paths_are_refused() {
+        assert_refused_even_with_a_closed_root(&[
+            r"\\server\share\x.txt",
+            r"\\?\C:\Windows\win.ini",
+            "//server/share",
+            "file:///C:/Windows/win.ini",
+            "%TEMP%",
+            "$env:USERPROFILE",
+            r"HKLM\Software\X",
+            "HKCU",
+            r"HKEY_LOCAL_MACHINE\Software",
+        ]);
+    }
+
+    #[test]
+    fn a_slash_name_is_a_switch_only_where_the_drive_root_is_closed() {
+        for input in ["/f10-newname", "/all"] {
+            assert_accepted(input, 0);
+            assert_eq!(
+                prove(input, false).err().map(|r| r.code),
+                Some("argument_not_locked_down"),
+                "{input}"
+            );
+        }
+        assert_refused_even_with_a_closed_root(&["/Windows", "/a/b", "/?", r"\f10-missing"]);
+    }
+
+    #[test]
+    fn a_switch_whose_end_names_something_in_the_working_folder_is_refused() {
+        assert_refused_even_with_a_closed_root(&["-Idrivers", "/Idrivers"]);
+        assert_accepted("-If10-missing", 0);
+    }
+
+    #[test]
+    fn a_drive_relative_path_attached_to_a_switch_is_refused() {
+        assert_refused_even_with_a_closed_root(&["-oC:foo", "/out:C:foo", "xC:foo"]);
     }
 
     #[test]
@@ -1202,9 +1100,9 @@ mod tests {
         let id = file_id(&cmd).expect("cmd.exe has a file identity");
         assert_eq!(id.len(), 25);
         assert_eq!(file_id(&cmd), Some(id));
-        let hash = file_hash(&cmd).expect("cmd.exe can be hashed");
+        let hash = pin_file(&cmd).expect("cmd.exe can be pinned").hash;
         assert_eq!(hash.len(), 64);
-        assert_eq!(file_hash(&cmd), Some(hash));
+        assert_eq!(pin_file(&cmd).map(|pin| pin.hash), Some(hash));
     }
 
     #[test]
@@ -1433,13 +1331,14 @@ mod tests {
     fn resolve_accepts_a_pinned_program_with_plain_arguments_and_is_stable() {
         crate::install_test_config();
         let folder = system32();
-        let first = resolved(resolve(&args(&["whoami", "/all"]), Some(folder.as_str())));
+        let first = resolved(resolve(&args(&["whoami", "-all"]), Some(folder.as_str())));
         assert!(
             first.argv[0]
                 .to_ascii_lowercase()
                 .ends_with(r"\system32\whoami.exe")
         );
-        assert_eq!(&first.argv[1..], &["/all"]);
+        assert_eq!(&first.argv[1..], &["-all"]);
+        assert_eq!(first.held.len(), 1);
         assert!(first.cwd.to_ascii_lowercase().ends_with(r"\system32"));
         let second = resolved(resolve(&first.argv, Some(first.cwd.as_str())));
         assert_eq!(second.argv, first.argv);
@@ -1463,7 +1362,11 @@ mod tests {
     }
 
     #[test]
-    fn a_drive_path_attached_to_a_switch_is_checked_as_written() {
+    fn a_drive_path_attached_to_a_switch_is_refused_even_when_it_is_admin_only() {
+        let file = format!(r"{}\cmd.exe", system32());
+        for input in [format!("/out:{file}"), format!("-o={file}")] {
+            assert!(whoami(&input).is_err(), "{input}");
+        }
         assert_unproven(&[
             r"/out:D:\x\y.exe",
             r"-o=C:\Users\Public\a",
@@ -1485,6 +1388,7 @@ mod tests {
             r"C:\f10-missing\x.exe",
             r"C:\Windows f10\x.exe",
             r"\Windows f10\x.exe",
+            r"f10-missing\x.exe",
         ]);
     }
 
@@ -1529,56 +1433,57 @@ mod tests {
     }
 
     #[test]
-    fn switches_and_administrator_only_paths_attached_to_them_are_accepted() {
-        let file = format!(r"{}\cmd.exe", system32());
-        for input in [
-            "/all".to_string(),
-            "/?".to_string(),
-            format!("/out:{file}"),
-            format!("-o={file}"),
-        ] {
-            resolved(whoami(&input));
-        }
-    }
-
-    fn tree(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("f10-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("inner")).unwrap();
-        std::fs::write(root.join("a.txt"), "a").unwrap();
-        std::fs::write(root.join("inner").join("user.txt"), "b").unwrap();
-        root
-    }
-
-    #[test]
-    fn a_folder_with_a_descendant_the_agent_can_change_is_refused() {
-        let root = tree("writable");
-        let mut pins = Vec::new();
-        let one = |p: &Path| p.ends_with("user.txt");
-        let injected = bind_contents(&root, DIR_ENTRIES, &one, &mut pins);
-        let real = bind_contents(&root, DIR_ENTRIES, &agent_can_change, &mut pins);
-        std::fs::remove_dir_all(&root).unwrap();
-        for result in [injected, real] {
-            assert!(matches!(result, Err(ref r) if r.code == "argument_not_locked_down"));
-        }
-    }
-
-    #[test]
-    fn a_folder_over_the_entry_cap_is_refused_and_one_at_the_cap_is_bound() {
-        let root = tree("cap");
-        let none = |_: &Path| false;
-        let mut pins = Vec::new();
-        let over = bind_contents(&root, 2, &none, &mut Vec::new());
-        let at = bind_contents(&root, 3, &none, &mut pins);
-        std::fs::remove_dir_all(&root).unwrap();
-        assert!(matches!(over, Err(ref r) if r.code == "argument_not_locked_down"));
-        assert!(at.is_ok());
-        assert_eq!(pins.len(), 3);
-    }
-
-    #[test]
-    fn system_folders_given_as_arguments_are_refused() {
+    fn folders_are_refused() {
         let windows = system_root().to_string_lossy().into_owned();
         let system32 = system32();
-        assert_unproven(&[windows.as_str(), system32.as_str(), "."]);
+        assert_unproven(&[windows.as_str(), system32.as_str(), ".", "..", "drivers"]);
+    }
+
+    #[test]
+    fn resolve_holds_the_program_and_each_named_file() {
+        let held = resolved(whoami(r"drivers\etc\hosts")).held;
+        assert_eq!(held.len(), 2);
+    }
+
+    #[test]
+    fn a_held_file_cannot_be_written_deleted_or_renamed_until_it_is_dropped() {
+        let path = std::env::temp_dir().join(format!("f10-held-{}", std::process::id()));
+        let other = path.with_extension("moved");
+        std::fs::write(&path, "a").unwrap();
+        let held = hold(&path).unwrap();
+        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+        assert!(std::fs::rename(&path, &other).is_err());
+        assert!(std::fs::remove_file(&path).is_err());
+        assert!(File::open(&path).is_ok());
+        drop(held);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_held_program_still_starts() {
+        let program = PathBuf::from(system32()).join("whoami.exe");
+        let held = hold(&program).unwrap();
+        let status = std::process::Command::new(&program)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        drop(held);
+        assert!(status.success());
+    }
+
+    #[test]
+    fn the_added_launchers_are_refused_as_programs_and_arguments() {
+        crate::install_test_config();
+        let folder = system32();
+        let f = Some(folder.as_str());
+        for name in ["reg", "netsh", "diskshadow", "certutil", "deno", "bun"] {
+            for argv in [args(&[name]), args(&["whoami", name])] {
+                assert_eq!(
+                    refusal_code(resolve(&argv, f)),
+                    "unsupported_interpreter",
+                    "{argv:?}"
+                );
+            }
+        }
     }
 }

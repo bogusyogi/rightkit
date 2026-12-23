@@ -304,11 +304,12 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
         }
     }
 
-    let still_same = || {
+    let resolve_same = || {
         policy::resolve(&argv, Some(cwd))
-            .is_ok_and(|r| r.argv == argv && r.cwd == cwd && r.program_id == program)
+            .ok()
+            .filter(|r| r.argv == argv && r.cwd == cwd && r.program_id == program)
     };
-    if !still_same() {
+    if resolve_same().is_none() {
         return refusal(
             "program_changed",
             "the program or folder is not the one that was approved; nothing ran",
@@ -398,12 +399,14 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
         }
     };
 
-    if !still_same() {
+    // `approved.held` keeps the program and the named files unchangeable from this check until
+    // `run::execute` has seen the process end; it is dropped after that call, below.
+    let Some(approved) = resolve_same() else {
         return refusal(
             "program_changed",
             "the program or folder changed after it was approved; nothing ran",
         );
-    }
+    };
     match consume(id) {
         Ok(true) => {}
         Ok(false) => {
@@ -428,7 +431,9 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
     );
     let line = policy::command_line(&argv);
     let env = policy::environment(&run::temp_dir(&data_dir()));
-    match run::execute(&token, &argv[0], &line, cwd, &env, secret.as_bytes()) {
+    let result = run::execute(&token, &argv[0], &line, cwd, &env, secret.as_bytes());
+    drop(approved.held);
+    match result {
         Ok(out) => {
             log(
                 "ran",
@@ -1077,13 +1082,22 @@ mod tests {
     #[test]
     fn unknown_and_missing_operations_are_refused() {
         crate::install_test_config();
-        assert_eq!(handle_line(br#"{"op":"reboot"}"#, 1)["message"], "unknown request");
-        assert_eq!(handle_line(br#"{"argv":["cmd"]}"#, 1)["message"], "unknown request");
+        assert_eq!(
+            handle_line(br#"{"op":"reboot"}"#, 1)["message"],
+            "unknown request"
+        );
+        assert_eq!(
+            handle_line(br#"{"argv":["cmd"]}"#, 1)["message"],
+            "unknown request"
+        );
     }
 
     #[test]
     fn ping_answers_with_the_protocol_version() {
-        assert_eq!(handle_line(br#"{"op":"ping"}"#, 1), json!({ "ok": true, "v": 1 }));
+        assert_eq!(
+            handle_line(br#"{"op":"ping"}"#, 1),
+            json!({ "ok": true, "v": 1 })
+        );
     }
 
     #[test]
@@ -1106,7 +1120,10 @@ mod tests {
         let two_lines = handle_line(br#"{"op":"run","password":"two\nlines"}"#, 1);
         assert_eq!(two_lines["code"], "password_required");
         let too_long = format!(r#"{{"op":"run","password":"{}"}}"#, "x".repeat(513));
-        assert_eq!(handle_line(too_long.as_bytes(), 1)["code"], "password_required");
+        assert_eq!(
+            handle_line(too_long.as_bytes(), 1)["code"],
+            "password_required"
+        );
     }
 
     #[test]
@@ -1120,7 +1137,10 @@ mod tests {
     #[test]
     fn a_check_without_a_usable_command_list_is_refused() {
         crate::install_test_config();
-        assert_eq!(handle_line(br#"{"op":"check"}"#, 1)["message"], "the command is missing");
+        assert_eq!(
+            handle_line(br#"{"op":"check"}"#, 1)["message"],
+            "the command is missing"
+        );
         assert_eq!(
             handle_line(br#"{"op":"check","argv":[]}"#, 1)["message"],
             "the command is missing"
@@ -1129,8 +1149,14 @@ mod tests {
             handle_line(br#"{"op":"check","argv":["cmd", 4]}"#, 1)["message"],
             "the command is missing"
         );
-        let too_many = format!(r#"{{"op":"check","argv":[{}]}}"#, vec!["\"x\""; 65].join(","));
-        assert_eq!(handle_line(too_many.as_bytes(), 1)["message"], "the command is missing");
+        let too_many = format!(
+            r#"{{"op":"check","argv":[{}]}}"#,
+            vec!["\"x\""; 65].join(",")
+        );
+        assert_eq!(
+            handle_line(too_many.as_bytes(), 1)["message"],
+            "the command is missing"
+        );
     }
 
     #[test]
@@ -1144,7 +1170,10 @@ mod tests {
             Some(vec!["cmd".to_string(), "/c".to_string()])
         );
         let full: Vec<Value> = (0..64).map(|i| json!(format!("a{i}"))).collect();
-        assert_eq!(string_list(Some(&Value::Array(full))).map(|v| v.len()), Some(64));
+        assert_eq!(
+            string_list(Some(&Value::Array(full))).map(|v| v.len()),
+            Some(64)
+        );
         let over: Vec<Value> = (0..65).map(|i| json!(format!("a{i}"))).collect();
         assert_eq!(string_list(Some(&Value::Array(over))), None);
     }
@@ -1172,8 +1201,14 @@ mod tests {
         crate::install_test_config();
         let now = now_ms();
         let hash = "0".repeat(64);
-        assert_eq!(run_checked(&request("other-0001", now, &hash), "pw", 1)["code"], "invalid");
-        assert_eq!(run_checked(&request("req-0001_x", now, &hash), "pw", 1)["code"], "invalid");
+        assert_eq!(
+            run_checked(&request("other-0001", now, &hash), "pw", 1)["code"],
+            "invalid"
+        );
+        assert_eq!(
+            run_checked(&request("req-0001_x", now, &hash), "pw", 1)["code"],
+            "invalid"
+        );
     }
 
     #[test]

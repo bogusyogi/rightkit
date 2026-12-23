@@ -26,8 +26,8 @@ use windows::Win32::System::JobObjects::{
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
-    GetExitCodeProcess, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOW,
-    TerminateProcess, WaitForSingleObject,
+    GetExitCodeProcess, INFINITE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
+    STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -383,6 +383,9 @@ pub fn execute(
         if AssignProcessToJobObject(job.0, process.0).is_err() {
             if let Err(error) = TerminateProcess(process.0, 1) {
                 crate::service::log("warn", &format!("the program was not stopped: {error}"));
+            } else {
+                // The caller holds the program's file until the process has ended.
+                WaitForSingleObject(process.0, INFINITE);
             }
             return Err(failed("could not put the program in its job"));
         }
@@ -412,6 +415,9 @@ pub fn execute(
         if let Err(error) = TerminateJobObject(job.0, 1) {
             crate::service::log("warn", &format!("the job was not ended: {error}"));
         }
+        // Ending a job is not immediate. Return only once the process is gone: the caller releases
+        // the pinned files when this function returns.
+        WaitForSingleObject(process.0, INFINITE);
         let (mut stdout, cut_out) = out_reader.join().unwrap_or_default();
         let (mut stderr, cut_err) = err_reader.join().unwrap_or_default();
         scrub(&mut stdout, secret);
@@ -452,7 +458,10 @@ mod tests {
 
     #[test]
     fn a_wrong_password_is_told_apart_from_a_refused_logon() {
-        assert!(matches!(map_logon(logon_failure(1326)), RunError::WrongPassword));
+        assert!(matches!(
+            map_logon(logon_failure(1326)),
+            RunError::WrongPassword
+        ));
         assert_eq!(mapped(1327), Some("account_restricted"));
     }
 
