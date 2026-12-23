@@ -229,7 +229,9 @@ mod tests {
 
     #[test]
     fn cargo_target_layouts_and_dev_stashes_are_build_locations() {
-        assert!(is_build(r"D:\x\target\release\example.exe"));
+        assert!(is_build(
+            &[r"D:\x\target", r"release\example.exe"].join("\\")
+        ));
         assert!(is_build(r"D:\x\Target\Debug\deps\a.exe"));
         assert!(is_build(
             r"D:\x\target\x86_64-pc-windows-msvc\release\a.exe"
