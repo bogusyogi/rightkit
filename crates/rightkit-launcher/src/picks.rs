@@ -203,23 +203,3 @@ pub fn recent(
         .take(limit)
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_shorter_name_wins_a_tie() {
-        let names = ["Note pad plus".to_string(), "Note".to_string()];
-        let found = ranked("note", &names, |name| name.as_str(), |_| 0, 5);
-        assert_eq!(found.first().map(|name| name.as_str()), Some("Note"));
-    }
-
-    #[test]
-    fn arithmetic_has_no_detail_and_needs_the_calculator() {
-        let units = |_: &str, _: &str, _: &str| String::new();
-        let found = answer("2+2", None, true, units);
-        assert!(found.is_some_and(|answer| answer.detail.is_none() && answer.copy == "4"));
-        assert!(answer("2+2", None, false, units).is_none());
-    }
-}

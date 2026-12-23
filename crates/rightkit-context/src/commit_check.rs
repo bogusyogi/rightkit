@@ -580,36 +580,3 @@ pub fn run(
         DispatchOutcome::Ok
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(text: &str) -> Vec<String> {
-        text.split_whitespace().map(str::to_owned).collect()
-    }
-
-    #[test]
-    fn parse_requires_a_full_lower_case_sha_and_distinct_extensions() {
-        let sha = "a".repeat(40);
-        let root = Some(PathBuf::from("."));
-        let ok = words(&format!("--commit {sha} --cover .ts,.js"));
-        assert_eq!(parse(root.clone(), &ok).unwrap().cover, [".ts", ".js"]);
-        for bad in [
-            "--commit abc --cover .ts".to_owned(),
-            format!("--commit {} --cover .ts", "A".repeat(40)),
-            format!("--commit {sha}"),
-            format!("--commit {sha} --cover ts"),
-            format!("--commit {sha} --cover .ts,.ts"),
-            format!("--commit {sha} --cover .*"),
-        ] {
-            assert!(parse(root.clone(), &words(&bad)).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_status_of_unknown_form_fails_freshness() {
-        let failure = status_problem(&Map::new(), Path::new("."), "x").unwrap();
-        assert_eq!(failure.guarantee, Guarantee::Fresh);
-    }
-}

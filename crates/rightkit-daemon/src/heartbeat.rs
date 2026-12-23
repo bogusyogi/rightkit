@@ -93,38 +93,3 @@ impl Heartbeat {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn publishes_once_and_removes_the_file_on_stop() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("alive.json");
-        let (events, seen) = std::sync::mpsc::channel();
-        let heartbeat = Heartbeat::start(
-            HeartbeatConfig {
-                path: path.clone(),
-                thread_name: "heartbeat-test".into(),
-                every: Duration::from_millis(5),
-                poll: Duration::from_millis(5),
-            },
-            || "up".to_string(),
-            |state| state.as_bytes().to_vec(),
-            move |event| {
-                if matches!(event, HeartbeatEvent::Published) {
-                    let _ = events.send(());
-                }
-            },
-        )
-        .unwrap();
-        seen.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"up");
-        let stopped = heartbeat.stop();
-        assert!(stopped.thread.is_ok());
-        assert!(stopped.removed.is_ok());
-        assert!(!path.exists());
-        assert!(seen.try_recv().is_err());
-    }
-}

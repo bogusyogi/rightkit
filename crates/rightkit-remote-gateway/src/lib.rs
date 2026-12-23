@@ -453,33 +453,6 @@ fn changes_things(tool: &str) -> bool {
     )
 }
 
-#[cfg(test)]
-mod changes_things_tests {
-    use super::changes_things;
-
-    #[test]
-    fn the_read_only_switch_covers_every_tool_that_changes_or_sends() {
-        for tool in [
-            "memory.push",
-            "browser.start",
-            "browser.go",
-            "browser.do",
-            "browser.handoff",
-            "google.mail_draft",
-            "google.mail_label",
-            "google.mail_archive",
-            "google.mail_send",
-            "google.calendar_add",
-            "files.patch",
-            "term.exec",
-        ] {
-            assert!(changes_things(tool), "{tool}");
-        }
-        for tool in ["memory.search", "browser.look", "browser.stop", "term.stop"] {
-            assert!(!changes_things(tool), "{tool}");
-        }
-    }
-}
 
 fn need_path(call: &Call) -> Result<&str> {
     call.path

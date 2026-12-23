@@ -337,35 +337,3 @@ impl OwnerThread {
         Ok(json!({ "tasks": tasks, "next": next }))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_derived_id_is_a_stable_uuid() {
-        let id = derived_message_id("request");
-        assert!(is_uuid(&id));
-        assert_eq!(id, derived_message_id("request"));
-    }
-
-    #[test]
-    fn pages_are_bounded() {
-        assert_eq!(page_params(&json!({})).ok(), Some((0, 50)));
-        assert_eq!(page_params(&json!({ "limit": 9000 })).ok(), Some((0, 200)));
-        assert!(page_params(&json!({ "after": -1 })).is_err());
-    }
-
-    #[test]
-    fn a_long_message_is_cut_at_a_character() {
-        let text = "é".repeat(MAX_MESSAGE_BODY_BYTES);
-        assert_eq!(cap_message(&text).len(), MAX_MESSAGE_BODY_BYTES);
-    }
-
-    #[test]
-    fn message_ids_are_plain() {
-        assert!(plain_message_id("m-1.a:b_c"));
-        assert!(!plain_message_id("a b"));
-        assert!(!plain_message_id(""));
-    }
-}

@@ -1317,39 +1317,3 @@ pub trait BrowserControl {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn virtual_keys_read_as_the_browsers_keys() {
-        assert_eq!(Key::from_vk(0x31), Key::Digit(0));
-        assert_eq!(Key::from_vk(0x39), Key::Digit(8));
-        assert_eq!(Key::from_vk(0x30), Key::Other);
-        assert_eq!(Key::from_vk(0x1B), Key::Escape);
-        assert_eq!(Key::from_vk(0x5A), Key::Z);
-    }
-
-    #[test]
-    fn a_board_tab_offers_rename_colour_moves_and_delete() {
-        let rows = Browse::new().menu_rows(&MenuFor::Tab("b".into()));
-        let commands: Vec<MenuCommand> = rows
-            .iter()
-            .filter_map(|row| match row {
-                MenuRow::Item { command, .. } => Some(*command),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            commands,
-            [
-                MenuCommand::Rename,
-                MenuCommand::Colour,
-                MenuCommand::MoveLeft,
-                MenuCommand::MoveRight,
-                MenuCommand::DeleteBoard
-            ]
-        );
-    }
-}

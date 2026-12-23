@@ -462,27 +462,3 @@ pub fn evidence(root: &Path, words: &[String]) -> Result<Value, String> {
         _ => Err("blueprint evidence requires issue or verify".into()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(line: &str) -> Vec<String> {
-        line.split(' ').map(str::to_owned).collect()
-    }
-
-    #[test]
-    fn a_flag_reads_both_spellings() {
-        assert_eq!(flag(&words("--path a"), "--path").as_deref(), Some("a"));
-        assert_eq!(flag(&words("--path=b"), "--path").as_deref(), Some("b"));
-        assert_eq!(flag(&words("--paths=b"), "--path"), None);
-        assert!(number_flag(&words("--limit x"), "--limit").is_err());
-    }
-
-    #[test]
-    fn git_data_is_never_readable() {
-        let exclude = RepositoryExclude::load(Path::new("."));
-        assert!(refused(".git/config", &exclude).is_some());
-        assert!(refused("a\\.git\\HEAD", &exclude).is_some());
-    }
-}

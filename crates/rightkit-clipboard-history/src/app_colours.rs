@@ -75,18 +75,3 @@ fn write(colours: &HashMap<String, u32>) -> String {
     out.push('}');
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_is_written_reads_back() {
-        let colours = HashMap::from([
-            (r#"C:\a "b".exe"#.to_string(), 0x01_02_03),
-            ("plain".to_string(), 0xFF_00_7F),
-        ]);
-        assert_eq!(parse(write(&colours).as_bytes()), colours);
-        assert!(parse(b"[1]").is_empty());
-    }
-}

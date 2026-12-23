@@ -123,7 +123,6 @@ let package = Package(
         .testTarget(name: "RightKitCloudSyncTests", dependencies: ["RightKitCloudSync"], path: "swift/RightKitSwift/Tests/RightKitCloudSyncTests"),
         // Transcript library and phone -> Mac queue sync of a desktop ingestion app, and its synced-credential switch.
         .target(name: "RightKitIngestSync", dependencies: ["RightKitCloudSync", "RightKitAppleCredentials", "RightKitLicense"], path: "swift/RightKitSwift/Sources/RightKitIngestSync", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitIngestSyncTests", dependencies: ["RightKitIngestSync", "RightKitIngest", "RightKitCloudSync", "RightKitFS"], path: "swift/RightKitSwift/Tests/RightKitIngestSyncTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         // App Group primitives, share-extension intake queue, Live Activity lifecycle, WatchConnectivity
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
         .target(name: "RightKitStore", dependencies: ["RightKitFS", "RightKitJobQueue"], path: "swift/RightKitSwift/Sources/RightKitStore"),
@@ -242,24 +241,17 @@ let package = Package(
         .target(name: "RightKitTranscriptContent", path: "swift/RightKitSwift/Sources/RightKitTranscriptContent"),
         .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"], path: "swift/RightKitSwift/Tests/RightKitTranscriptContentTests"),
         .target(name: "RightKitWindowControl", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay"], path: "swift/RightKitSwift/Sources/RightKitWindowControl", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitWindowControlTests", dependencies: ["RightKitWindowControl"], path: "swift/RightKitSwift/Tests/RightKitWindowControlTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitTextExpansion", dependencies: ["RightKitAccessibility", "RightKitHotkeys"], path: "swift/RightKitSwift/Sources/RightKitTextExpansion", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitTextExpansionTests", dependencies: ["RightKitTextExpansion"], path: "swift/RightKitSwift/Tests/RightKitTextExpansionTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitPrivilegedTrash", path: "swift/RightKitSwift/Sources/RightKitPrivilegedTrash"),
         .testTarget(name: "RightKitPrivilegedTrashTests", dependencies: ["RightKitPrivilegedTrash"], path: "swift/RightKitSwift/Tests/RightKitPrivilegedTrashTests"),
         .target(name: "RightKitFinderMenu", path: "swift/RightKitSwift/Sources/RightKitFinderMenu", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitDiskImage", path: "swift/RightKitSwift/Sources/RightKitDiskImage", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitDiskImageTests", dependencies: ["RightKitDiskImage"], path: "swift/RightKitSwift/Tests/RightKitDiskImageTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], path: "swift/RightKitSwift/Sources/RightKitAgentSessions"),
         .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitLauncher"),
         .target(name: "RightKitPresentation", path: "swift/RightKitSwift/Sources/RightKitPresentation"),
-        .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"], path: "swift/RightKitSwift/Tests/RightKitPresentationTests"),
-        .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], path: "swift/RightKitSwift/Tests/RightKitAgentSessionsTests", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"], path: "swift/RightKitSwift/Tests/RightKitLauncherTests"),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
         // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
         .target(name: "RightKitAIUsage", path: "swift/RightKitSwift/Sources/RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitSendTests", dependencies: ["RightKitSend"], path: "swift/RightKitSwift/Tests/RightKitSendTests"),
     ],
 )

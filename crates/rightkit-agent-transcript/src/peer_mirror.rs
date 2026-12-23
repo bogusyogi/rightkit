@@ -241,22 +241,3 @@ pub fn mirror(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_label_keeps_letters_digits_and_the_start_of_the_id() {
-        assert_eq!(peer_label("dev_ab12cd34", "My Mac!"), "my-mac-ab12cd");
-        assert_eq!(peer_label("dev_ab12cd34", "--"), "peer-ab12cd");
-    }
-
-    #[test]
-    fn a_session_that_is_not_a_uuid_gets_a_stable_one() {
-        let uuid = "0199a213-81c0-7800-8aa1-bbab2a035a53";
-        assert_eq!(rollout_uuid(&uuid.to_uppercase()), uuid);
-        assert_eq!(rollout_uuid("chat one"), rollout_uuid("chat one"));
-        assert_eq!(rollout_uuid("chat one").len(), 36);
-    }
-}

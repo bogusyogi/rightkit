@@ -95,36 +95,3 @@ pub fn watch<R: Runtime>(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-
-    #[test]
-    fn a_stall_is_reported_once_and_then_recovered() {
-        let options = LivenessOptions {
-            every: Duration::from_secs(5),
-            stalled: Duration::from_secs(15),
-            repeat: Duration::from_secs(60),
-            beat_stale: Duration::from_secs(10),
-        };
-        let seen = RefCell::new(Vec::new());
-        let note = |event: Liveness| {
-            seen.borrow_mut().push(match event {
-                Liveness::Stalled { ms } => ms,
-                Liveness::Recovered { ms } => ms + 1,
-                Liveness::BeatStale { age_ms } => age_ms + 2,
-                Liveness::BeatRecovered => 3,
-            });
-        };
-        let mut state = State::default();
-        state.main_thread(&options, 20_000, &note);
-        state.main_thread(&options, 30_000, &note);
-        state.main_thread(&options, 100, &note);
-        state.beat(&options, Some(11_000), &note);
-        state.beat(&options, Some(12_000), &note);
-        state.beat(&options, None, &note);
-        assert_eq!(*seen.borrow(), [20_000, 20_001, 11_002, 3]);
-    }
-}

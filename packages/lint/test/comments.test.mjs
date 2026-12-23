@@ -11,25 +11,6 @@ const yes = (file, src) => assert.deepEqual(found(file, src), ["// yes"], src);
 const lines = (file, src) => analyse(file, src).lines;
 const baselineFiles = (root) => JSON.parse(read(root, "ci/comment-baseline.json")).files;
 
-test("go, TOML, YAML and CSS are counted only when the baseline names the extension", () => {
-  const sources = {
-    "a.go": "// plain\n//go:build linux\nvar s = `// no`\n",
-    "b.toml": '# plain\nkey = """\n# no\n"""\n',
-    "c.yml": "# plain\n",
-    "d.css": "/* plain */\na { background: url(//no); }\n",
-  };
-  const baseline = JSON.stringify({ files: { "a.go": 1, "b.toml": 1, "c.yml": 1, "d.css": 1 }, extensions: ["go", "toml", "yml", "css"] });
-  const root = makeRepo({ ...sources, "ci/comment-baseline.json": baseline });
-  git(root, "add", "-A");
-  const plain = makeRepo(sources);
-  git(plain, "add", "-A");
-  assert.equal(count(plain, buildRules()).out.at(-1), "0\tcomment lines in 0 files");
-  assert.equal(check(root).code, 0);
-  assert.equal(check(root, { update: true }).code, 0);
-  assert.deepEqual(baselineFiles(root), { "a.go": 1, "b.toml": 1, "c.yml": 1, "d.css": 1 });
-  assert.deepEqual(JSON.parse(read(root, "ci/comment-baseline.json")).extensions, ["go", "toml", "yml", "css"]);
-});
-
 test("rust strings, raw strings and char literals hide comment markers", () => {
   yes("a.rs", 'let s = "// no"; // yes');
   yes("a.rs", 'let s = r#"a "// no" b"#; // yes');

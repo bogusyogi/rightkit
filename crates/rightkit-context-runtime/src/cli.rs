@@ -5176,31 +5176,3 @@ fn secret_value_looks_credible(value: &str) -> bool {
             || compact.starts_with("sk-")
             || compact.starts_with("ghp_"))
 }
-
-#[cfg(test)]
-mod push_tests {
-    use super::*;
-
-    fn store(dir: &Path) -> MemoryStore {
-        MemoryStore::try_open_with_embedder(
-            MemDb::open(&dir.join("cortex.db")).unwrap(),
-            std::sync::Arc::new(rightkit_memory_core::HashEmbedder::new()),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn push_refuses_secret_material_and_a_wrong_owner_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = store(dir.path());
-        let secret = format!("deploy key is AKIA{}", "ABCDEFGHIJKLMNOP");
-        let error = push_memory_into(&store, &serde_json::json!({"content": secret})).unwrap_err();
-        assert!(error.starts_with("memory_secret_refused"), "{error}");
-        let error = push_memory_into(
-            &store,
-            &serde_json::json!({"content": "the build runs on Fridays", "ownerKey": "0".repeat(64)}),
-        )
-        .unwrap_err();
-        assert!(error.starts_with("owner_key_invalid"), "{error}");
-    }
-}

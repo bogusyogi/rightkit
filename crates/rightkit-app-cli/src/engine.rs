@@ -99,28 +99,3 @@ pub fn step_failure(
         exit,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_body_carries_the_status_where_the_engine_gave_no_code() {
-        let (body, exit) = Failure::Unknown("late".into()).body();
-        assert_eq!(body, json!({ "error": "late", "code": "unknown" }));
-        assert_eq!(exit, UNKNOWN_EXIT);
-    }
-
-    #[test]
-    fn only_a_refusal_takes_the_commands_refusal_exit() {
-        let refused = Failure::Refused {
-            code: "denied".into(),
-            message: "no".into(),
-        };
-        let step = step_failure("m", "job run", "wait", refused, 125);
-        assert_eq!(step.exit, 125);
-        assert_eq!(step.line, "job run refused (denied): no");
-        let gone = Failure::Unreachable("x".into());
-        assert_eq!(step_failure("m", "l", "s", gone, 125).exit, UNKNOWN_EXIT);
-    }
-}

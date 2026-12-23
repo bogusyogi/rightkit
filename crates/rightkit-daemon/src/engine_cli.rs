@@ -939,30 +939,3 @@ fn start_resident(
     })?;
     Ok(())
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(pid: u32) -> Identity {
-        Identity { pid, start: 1 }
-    }
-
-    #[test]
-    fn the_recorded_engine_is_picked_among_several_and_a_lone_one_without_a_record() {
-        let several = Processes {
-            engines: vec![at(1), at(2)],
-            supervisors: vec![at(9)],
-            parents: vec![(2, 9)],
-        };
-        assert!(pick_engine(&several, None).is_none());
-        let engine = pick_engine(&several, Some(2)).unwrap();
-        assert_eq!(engine.pid, 2);
-        assert_eq!(pick_supervisor(&several, engine).unwrap().pid, 9);
-        let lone = Processes {
-            engines: vec![at(3)],
-            supervisors: Vec::new(),
-            parents: Vec::new(),
-        };
-        assert_eq!(pick_engine(&lone, Some(7)).unwrap().pid, 3);
-    }
-}

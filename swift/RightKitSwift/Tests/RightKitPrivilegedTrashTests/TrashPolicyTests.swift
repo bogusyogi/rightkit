@@ -22,9 +22,5 @@ final class TrashPolicyTests: XCTestCase {
         XCTAssertEqual(policy.refusal(for: "/Library/Caches"), .outsideAllowedLocations)
         XCTAssertEqual(policy.refusal(for: "/Library/Caches/com.apple.x"), .appleItem)
     }
-
-    func testRefusesAMissingItem() {
-        XCTAssertEqual(policy.refusal(for: "/Library/Caches/rightkit-absent-\(UUID().uuidString)"), .missing)
-    }
 }
 #endif

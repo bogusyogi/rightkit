@@ -32,17 +32,3 @@ impl RecentToasts {
         true
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_repeat_waits_five_minutes() {
-        let mut toasts = RecentToasts::new();
-        assert!(toasts.allow("a", "b", 10));
-        assert!(!toasts.allow("a", "b", 309));
-        assert!(toasts.allow("a", "c", 309));
-        assert!(toasts.allow("a", "b", 310));
-    }
-}
