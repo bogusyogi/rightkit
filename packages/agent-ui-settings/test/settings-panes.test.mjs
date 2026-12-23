@@ -6,6 +6,7 @@ import { settleShortcutRecordingState, updateShortcutRecordingState } from "../d
 import { readShortcutOverrides, SHORTCUT_OVERRIDES_STORAGE_KEY } from "../dist/components/settings/keyboard/shortcutOverrides.js";
 import { diagnosticsCardStatusClass, diagnosticsLabel, diagnosticsStatusClass } from "../dist/components/settings/tabs/shared.js";
 import { summarizeAppleSync } from "../dist/hooks/useAppleSync.js";
+import { telegramReadiness } from "../dist/components/settings/tabs/remote/telegramRules.js";
 import CliUpdatePanel from "../dist/components/settings/cliUpdate/CliUpdatePanel.js";
 import { largestGpuMemoryMb, localModelVram } from "../dist/components/settings/tabs/models/localModelVram.js";
 const render = (component, props) => renderToStaticMarkup(h(component, props));
@@ -103,4 +104,11 @@ test("a model's VRAM target is the recommended size, else the minimum", () => {
   assert.deepEqual(localModelVram({ recommendedVramMb: 12000, minVramMb: 8000, detectedVramMb: 16000 }), { targetMb: 12000, detectedMb: 16000 });
   assert.deepEqual(localModelVram({ recommendedVramMb: null, minVramMb: 8000, detectedVramMb: null }), { targetMb: 8000, detectedMb: null });
   assert.deepEqual(localModelVram({ recommendedVramMb: null, minVramMb: null, detectedVramMb: 0 }), { targetMb: null, detectedMb: null });
+});
+test("Telegram without a token is blocked, and bindings follow the store rather than their number", () => {
+  const status = { tokenConfigured: false, allowedUserCount: 0, longPollRequested: false, bindingStoreReadable: true, bindingCount: 0, runtime: null };
+  const readiness = telegramReadiness(status);
+  assert.deepEqual([readiness.bot, readiness.bindings, readiness.activeChats], ["block", "pass", "warn"]);
+  assert.equal(telegramReadiness({ ...status, tokenConfigured: true }).bot, "warn");
+  assert.equal(telegramReadiness({ ...status, tokenConfigured: true, allowedUserCount: 1 }).bot, "pass");
 });

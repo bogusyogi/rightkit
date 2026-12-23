@@ -96,6 +96,11 @@ export function parseCommaList(value: string, options: { dedupe?: boolean } = {}
   });
 }
 
+/** Splits a typed tool list on spaces and commas. */
+export function parseToolList(value: string): string[] {
+  return value.split(/[\s,]+/).filter(Boolean);
+}
+
 /** A score held to 0..1. */
 export function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));

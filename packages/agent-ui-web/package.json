@@ -51,7 +51,8 @@
     "./markdownSecurity": {
       "types": "./dist/markdownSecurity.d.ts",
       "import": "./dist/markdownSecurity.js"
-    }
+    },
+    "./offlineShell.js": "./dist/offlineShell.js"
   },
   "files": [
     "dist",
@@ -82,7 +83,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
