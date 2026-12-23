@@ -1,23 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { moveIndex, useDismiss } from "@rightkit/platform-ui/headless";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { moveIndex } from "@rightkit/platform-ui/headless";
 import { ConfirmDialog, Popover } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { IconName } from "@rightkit/agent-ui-core/components/Icon";
 import AccountModelPicker from "./AccountModelPicker.js";
-import { isClaudeProvider, type Account } from "@rightkit/agent-ui-core/lib/accounts/accounts";
+import type { Account } from "@rightkit/agent-ui-core/lib/accounts/accounts";
 import type {
-  Attachment,
   CommandInfo,
   PermissionMode,
-  WorkspaceMention,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DriverKind, ExternalDriverKind, SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import type { GoalSnapshotV1 } from "@rightkit/agent-ui-core/lib/types";
 import type { ConductorRuntimeModel } from "@rightkit/agent-ui-core/lib/conductorModels";
 import type { ConductorOption as LibConductorOption } from "@rightkit/agent-ui-core/lib/conductorOptions";
 import {
-  inferenceSelectionKey,
-  selectionForCatalogModel,
   type CatalogModel,
   type CatalogGroup,
   type InferenceSelection,
@@ -26,12 +22,9 @@ import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
 import { permissionLabel, workspaceMenuLabel } from "@rightkit/agent-ui-core/lib/utils";
 import {
   useComposerStore,
-  type ComposerEffort,
   type ComposerMode,
 } from "@rightkit/agent-ui-core/state/composerStore";
-import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 import { useEnvironmentsStore } from "@rightkit/agent-ui-core/state/environmentsStore";
-import { createSkillReference, type ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
 import ReferenceChipStrip from "@rightkit/agent-ui-workbench/components/workbench/references/ReferenceChipStrip";
 // Composer-specific helpers are kept in this component's existing utility import.
 import { WorkspaceStrip } from "./composerIsland/Chips.js";
@@ -40,22 +33,24 @@ import { ContextUsageMeterInline } from "./composerIsland/ContextUsageMeterInlin
 import RichComposerEditor, { type ComposerEditorHandle } from "../composer/RichComposerEditor.js";
 import AttachmentStagingStrip from "../composer/AttachmentStagingStrip.js";
 import ComposerCompletionMenu from "../composer/ComposerCompletionMenu.js";
-import { MentionPopover, type PopoverItem } from "./composerIsland/MentionPopover.js";
+import { MentionPopover } from "./composerIsland/MentionPopover.js";
 import TemplatePicker from "../composer/TemplatePicker.js";
 import VoiceConversation from "../voice/VoiceConversation.js";
-import { useAttachmentStaging, toDaemonAttachments } from "@rightkit/agent-ui-hooks/hooks/useAttachmentStaging";
-import { useComposerCompletions } from "../../hooks/useComposerCompletions.js";
+import { ACCEPTED_MEDIA_TYPES } from "../../lib/composer/attachmentFiles.js";
+import { useElapsedSeconds } from "../../hooks/composer/useElapsedSeconds.js";
+import { useComposerMenus } from "../../hooks/composer/useComposerMenus.js";
+import { useComposerPicking } from "../../hooks/composer/useComposerPicking.js";
 import {
-  BUILT_IN_TEMPLATES,
-  type PromptTemplate,
-} from "@rightkit/agent-ui-core/lib/promptTemplates/templates";
-import { BUILT_IN_ROLES } from "@rightkit/agent-ui-core/lib/promptTemplates/roles";
-import { BUILT_IN_STYLES } from "@rightkit/agent-ui-core/lib/promptTemplates/styles";
-import {
-  compilePrompt,
-  EMPTY_FIELDS,
-  type ComposerFields,
-} from "@rightkit/agent-ui-core/lib/promptTemplates/compilePrompt";
+  accountModelGroups,
+  catalogChoices,
+  EFFORT_TIERS,
+  effortTier,
+  modelMenuActions,
+  resolveModelSelection,
+  type EffortTier,
+} from "../../hooks/composer/useComposerSelection.js";
+import { useComposerSubmit } from "../../hooks/composer/useComposerSubmit.js";
+import { downloadJson, useTemplateLibrary } from "../../hooks/useTemplateLibrary.js";
 import { formatElapsed, formatTokens } from "./composerIsland/format.js";
 import { hostAppName } from "../../appName.js";
 
@@ -68,109 +63,23 @@ import { hostAppName } from "../../appName.js";
 
 const MODE_PILLS: readonly ComposerMode[] = ["read", "edit", "plan"];
 const AUTO_SIZE_MAX_ROWS = 7;
-export const ACCEPTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-export const ACCEPTED_AUDIO_TYPES = [
-  "audio/mpeg",
-  "audio/wav",
-  "audio/ogg",
-  "audio/webm",
-  "audio/mp3",
-  "audio/flac",
-];
-export const ACCEPTED_VIDEO_TYPES = [
-  "video/mp4",
-  "video/webm",
-  "video/ogg",
-  "video/quicktime",
-  "video/x-msvideo",
-];
-export const ACCEPTED_FILE_TYPES = [
-  "text/plain",
-  "application/pdf",
-  "application/json",
-  "text/markdown",
-  "text/csv",
-];
-export const ACCEPTED_MEDIA_TYPES: readonly string[] = [
-  ...ACCEPTED_IMAGE_TYPES,
-  ...ACCEPTED_AUDIO_TYPES,
-  ...ACCEPTED_VIDEO_TYPES,
-  ...ACCEPTED_FILE_TYPES,
-];
-// Governance: 20 MB per file, 8 files max, MIME allowlist enforced before read.
-export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
-export const MAX_ATTACHMENTS = 8;
-
-export function isAcceptedMediaType(mime: string): boolean {
-  if (ACCEPTED_MEDIA_TYPES.includes(mime)) return true;
-  // Allow audio/* and video/* generically — model routing can still reject unknowns.
-  if (mime.startsWith("audio/") || mime.startsWith("video/") || mime.startsWith("image/"))
-    return true;
-  return false;
-}
-
-export function validateAttachment(file: File): string | null {
-  if (!isAcceptedMediaType(file.type)) return `Unsupported type: ${file.type || "unknown"}`;
-  if (file.size > MAX_ATTACHMENT_BYTES)
-    return `File too large: ${file.size} > ${MAX_ATTACHMENT_BYTES}`;
-  return null;
-}
+export {
+  ACCEPTED_AUDIO_TYPES,
+  ACCEPTED_FILE_TYPES,
+  ACCEPTED_IMAGE_TYPES,
+  ACCEPTED_MEDIA_TYPES,
+  ACCEPTED_VIDEO_TYPES,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+  isAcceptedMediaType,
+  validateAttachment,
+} from "../../lib/composer/attachmentFiles.js";
 
 // Re-exported so callers (and this file's own test) can keep importing the
 // conductor option shape from the component instead of reaching into
 // lib/conductorOptions directly — the two used to be independent duplicate
 // interfaces that had to be kept in sync by hand.
 export type ConductorOption = LibConductorOption;
-
-function compileTemplate(template: PromptTemplate): string {
-  const fields = template.fields;
-  const roleIds = [...new Set([...template.recommendedRoles, ...(fields.roleIds ?? [])])];
-  const styleSelections = [...template.recommendedStyles, ...(fields.styleSelections ?? [])];
-  const completeFields: ComposerFields = {
-    ...EMPTY_FIELDS,
-    ...fields,
-    roleIds,
-    styleSelections,
-  };
-  return compilePrompt(completeFields, BUILT_IN_ROLES, BUILT_IN_STYLES);
-}
-
-function isPromptTemplate(value: unknown): value is PromptTemplate {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<PromptTemplate>;
-  return (
-    typeof candidate.id === "string" &&
-    typeof candidate.name === "string" &&
-    typeof candidate.category === "string" &&
-    typeof candidate.builtIn === "boolean" &&
-    Array.isArray(candidate.recommendedRoles) &&
-    candidate.recommendedRoles.every((role) => typeof role === "string") &&
-    Array.isArray(candidate.recommendedStyles) &&
-    typeof candidate.fields === "object" &&
-    candidate.fields !== null
-  );
-}
-
-function importedTemplates(value: unknown): PromptTemplate[] {
-  const source = Array.isArray(value)
-    ? value
-    : value && typeof value === "object" && "templates" in value
-      ? (value as { templates?: unknown }).templates
-      : [];
-  if (!Array.isArray(source)) return [];
-  return source.filter(isPromptTemplate).map((template) => ({ ...template, builtIn: false }));
-}
-
-function downloadJson(filename: string, value: unknown): void {
-  if (typeof document === "undefined") return;
-  const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 function catalogModelCopy(group: CatalogGroup, model: CatalogModel) {
   return {
@@ -188,7 +97,7 @@ function CatalogModelGroup({
   activeSelection: InferenceSelection | null;
   onSelect: (selection: InferenceSelection) => void;
 }) {
-  const models = group.models.filter((model) => !model.id.startsWith("auto/"));
+  const choices = catalogChoices(group, activeSelection);
   const heading = `Direct · ${group.name}`;
 
   return (
@@ -199,12 +108,9 @@ function CatalogModelGroup({
       <p className="px-3 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-text-3">
         {heading}
       </p>
-      {models.length > 0 ? (
+      {choices.length > 0 ? (
         <div>
-          {models.map((model) => {
-            const selection = selectionForCatalogModel(group, model.id);
-            const selected =
-              inferenceSelectionKey(selection) === inferenceSelectionKey(activeSelection);
+          {choices.map(({ model, selection, selected, disabled }) => {
             const copy = catalogModelCopy(group, model);
             return (
               <button
@@ -214,7 +120,7 @@ function CatalogModelGroup({
                 tabIndex={-1}
                 aria-checked={selected}
                 title={model.id}
-                disabled={!model.selectable || group.state !== "ready"}
+                disabled={disabled}
                 onClick={() => onSelect(selection)}
                 className="flex w-full items-start gap-2 px-3 py-1.5 text-left text-[13px] text-text-2 hover:bg-panel-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:opacity-50"
               >
@@ -232,71 +138,11 @@ function CatalogModelGroup({
   );
 }
 
-async function fileToAttachment(file: File): Promise<Attachment | null> {
-  const validation = validateAttachment(file);
-  if (validation) return null;
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result ?? "");
-      const base64 = dataUrl.split(",", 2)[1];
-      if (!base64) {
-        resolve(null);
-        return;
-      }
-      // Legacy Attachment is typed as image only; media other than image is
-      // carried via ReferenceObject (chip strip) with replay-safe attachment:// refs.
-      // For non-image governors we still emit an image-typed shell so the legacy
-      // thumbnail path stays mounted, casting to the broader runtime shape.
-      const shell: Attachment = {
-        type: "image",
-        data: base64,
-        mimeType: file.type,
-      } as unknown as Attachment;
-      resolve(shell);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
 export function getMediaPreviewKind(mime: string): "image" | "audio" | "video" | "file" {
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("audio/")) return "audio";
   if (mime.startsWith("video/")) return "video";
   return "file";
-}
-
-function newAttachmentId(): string {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `attachment-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-function stagedImageReference(attachment: {
-  id: string;
-  name: string;
-  mimeType: string;
-  size: number;
-  data?: string;
-}): ReferenceObject {
-  return {
-    id: attachment.id,
-    kind: "image",
-    destination: `attachment://${attachment.id}/${encodeURIComponent(attachment.name)}`,
-    mime: attachment.mimeType,
-    filename: attachment.name,
-    sizeBytes: attachment.size,
-    provenance: {
-      source: "composer.attachment",
-      createdAt: new Date().toISOString(),
-      trust: "user",
-    },
-    actions: ["remove", "preview"],
-    previewUrl: attachment.data
-      ? `data:${attachment.mimeType};base64,${attachment.data}`
-      : undefined,
-  };
 }
 
 export interface ComposerIslandProps {
@@ -479,63 +325,37 @@ export default function ComposerIsland(props: ComposerIslandProps) {
   // and removes the old composerState prop-drill in App.tsx.
   const composer = useComposerStore((s) => s.composer);
   const changeComposer = useComposerStore((s) => s.changeComposer);
-  const navigateHistory = useComposerStore((s) => s.navigateHistory);
-  const rememberPrompt = useComposerStore((s) => s.rememberPrompt);
-  const attachments = useComposerStore((s) => s.attachments);
-  const addAttachments = useComposerStore((s) => s.addAttachments);
-  const removeAttachment = useComposerStore((s) => s.removeAttachment);
   const mode = useComposerStore((s) => s.mode);
   const setMode = useComposerStore((s) => s.setMode);
   const effort = useComposerStore((s) => s.effort);
   const setEffort = useComposerStore((s) => s.setEffort);
-  const composerReferences = useReferenceStore((s) => s.references);
   const selectedEnvironmentLabel = useEnvironmentsStore((state) => {
     const selected = state.list?.environments.find((entry) => entry.id === state.selectedId);
     return selected?.label ?? "Local";
   });
 
-  const normalizedPrimaryModel = (primaryModelLabel ?? "").toLowerCase().replace(/[^a-z0-9.]/g, "");
-  const activeModel = modelOptions.find((option) => {
-    const candidates = [option.id, option.label, ...option.aliases];
-    return candidates.some(
-      (candidate) => candidate.toLowerCase().replace(/[^a-z0-9.]/g, "") === normalizedPrimaryModel,
-    );
+  const {
+    activeModel,
+    selectedModelLabel,
+    modelStateUnavailable,
+    concreteCatalogGroups,
+    hasConcreteCatalogModels,
+  } = resolveModelSelection({
+    primaryModelLabel,
+    driverModelLabel,
+    modelUnavailable,
+    modelOptions,
+    catalogGroups,
+    activeSelection,
   });
-  // The active inference or config-route selection names a model the catalog
-  // lists: show it (a config.toml route session has no entry in modelOptions).
-  const activeCatalogModelId =
-    activeSelection &&
-    catalogGroups.some(
-      (group) =>
-        group.authority === activeSelection.authority &&
-        group.connectionId === activeSelection.connectionId &&
-        group.models.some((model) => model.id === activeSelection.modelId),
-    )
-      ? activeSelection.modelId
-      : null;
   const modelStateLabel =
-    driverModelLabel ??
-    activeModel?.label ??
-    activeCatalogModelId ??
+    selectedModelLabel ??
     (modelUnavailable
       ? "Model unavailable"
       : modelOptions.length === 0
         ? "Models unavailable"
         : "Select model");
-  // "Model unavailable" / "Models unavailable" mean the composer has no working
-  // model right now — that must never read as the same passive prompt as
-  // "Select model" (nothing wrong, just pick one), and must never look like it
-  // agrees with a nearby healthy/connected indicator. Render it as an explicit
-  // amber state, not plain muted text.
-  const modelStateUnavailable =
-    !driverModelLabel &&
-    !activeModel &&
-    !activeCatalogModelId &&
-    (modelUnavailable || modelOptions.length === 0);
   const activeConductorOption = conductorOptions.find((option) => option.kind === activeConductor);
-  const hasConcreteCatalogModels = catalogGroups.some((group) =>
-    group.models.some((model) => !model.id.startsWith("auto/")),
-  );
 
   const editorHandleRef = useRef<ComposerEditorHandle | null>(null);
   const setEditorHandle = useCallback(
@@ -545,244 +365,119 @@ export default function ComposerIsland(props: ComposerIslandProps) {
     },
     [composerRefProp],
   );
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const templateInputRef = useRef<HTMLInputElement | null>(null);
-  const usageDetailsRef = useRef<HTMLDetailsElement | null>(null);
   const [workspaceSearch, setWorkspaceSearch] = useState("");
-  const [userTemplates, setUserTemplates] = useState<PromptTemplate[]>([]);
-  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
-  const [pinnedTemplateIds, setPinnedTemplateIds] = useState<Set<string>>(() => new Set());
-  const [templateGroups, setTemplateGroups] = useState<string[]>([]);
-  const [showModelMenu, setShowModelMenu] = useState(false);
-  // Which conductor row's nested model submenu is open, if any. Reset
-  // whenever the model menu itself closes (see the effect below) so a
-  // reopened menu never resumes mid-submenu.
-  const [expandedConductorKind, setExpandedConductorKind] = useState<string | null>(null);
-  /**
-   * The conductor whose models are showing in the side panel, if any.
-   *
-   * Derived rather than stored so a conductor that becomes unavailable, or
-   * whose model list empties, cannot leave an orphaned panel open beside a row
-   * that no longer offers anything.
-   */
-  const expandedFlyout = conductorOptions.find(
-    (option) =>
-      option.kind === expandedConductorKind && option.available && (option.models?.length ?? 0) > 0,
-  );
-  // The vendor submenu is its own panel. Popover focuses the panel, so move focus to its first row.
-  useEffect(() => {
-    if (!expandedFlyout || hasConcreteCatalogModels) return;
-    flyoutMenuRef.current?.querySelector<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')?.focus();
-  }, [expandedFlyout, hasConcreteCatalogModels]);
-  const [showEffortMenu, setShowEffortMenu] = useState(false);
+  const {
+    templatePickerOpen,
+    userTemplates,
+    builtInTemplates,
+    pinnedTemplateIds,
+    templateGroups,
+    toggleTemplatePicker,
+    selectTemplate,
+    toggleTemplatePin,
+    createTemplateGroup,
+    renameTemplateGroup,
+    deleteTemplateGroup,
+    moveTemplateToGroup,
+    deleteUserTemplate,
+    importTemplateBundle,
+  } = useTemplateLibrary(changeComposer);
   const [confirmCompact, setConfirmCompact] = useState(false);
-  const [showPermissionMenu, setShowPermissionMenu] = useState(false);
   const [legacyModeExpanded, setLegacyModeExpanded] = useState(false);
-
-  // FM-157: store trigger for focus restoration after menu closes.
-  const modelPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const modelMenuRef = useRef<HTMLDivElement | null>(null);
-  const flyoutMenuRef = useRef<HTMLDivElement | null>(null);
-  const effortPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const permissionTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const [modelMenuInitialFocus, setModelMenuInitialFocus] = useState<"first" | "last" | null>(null);
-
-  const modelMenuItems = useCallback(
-    () => [
-      ...Array.from(
-        modelMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [],
-      ),
-      ...Array.from(
-        flyoutMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [],
-      ),
-    ],
-    [],
-  );
-
-  const onModelMenuKeyDown = (event: React.KeyboardEvent) => {
-    const items = modelMenuItems();
-    const current = items.indexOf(event.target as HTMLButtonElement);
-    if (current < 0) return;
-    const focusAt = (index: number) => items[(index + items.length) % items.length]?.focus();
-    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
-      event.preventDefault();
-      focusAt(current + 1);
-    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      focusAt(current - 1);
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      items[0]?.focus();
-    } else if (event.key === "End") {
-      event.preventDefault();
-      items.at(-1)?.focus();
-    }
-  };
-
-  const openModelMenu = (edge: "first" | "last" = "first") => {
-    setShowEffortMenu(false);
-    setModelMenuInitialFocus(edge);
-    setShowModelMenu(true);
-  };
-
-  const closeModelMenu = (restoreFocus = true) => {
-    if (restoreFocus) modelPickerTriggerRef.current?.focus();
-    setShowModelMenu(false);
-  };
-
-  // Passive effect on purpose: Popover moves focus into its panel in a passive effect, and this must run after it.
-  useEffect(() => {
-    if (!showModelMenu || !modelMenuInitialFocus) return;
-    const items = modelMenuItems();
-    items[modelMenuInitialFocus === "first" ? 0 : items.length - 1]?.focus();
-    setModelMenuInitialFocus(null);
-  }, [modelMenuInitialFocus, modelMenuItems, showModelMenu]);
-
-  function dismissMenus(restoreFocusEl: HTMLElement | null = null, restoreFocus = true) {
-    const hadModel = showModelMenu;
-    const hadEffort = showEffortMenu;
-    const hadPermission = showPermissionMenu;
-    setShowModelMenu(false);
-    setShowEffortMenu(false);
-    setShowPermissionMenu(false);
-    setLegacyModeExpanded(false);
-    if (usageDetailsRef.current) usageDetailsRef.current.open = false;
-    onDismissMenus();
-    // Restore focus to the trigger that opened the menu so Tab continues
-    // logically — a keyboard user who pressed Escape should land back on the
-    // control they invoked, not on body.
-    if (!restoreFocus) return;
-    if (restoreFocusEl) {
-      restoreFocusEl.focus();
-    } else if (hadModel) {
-      modelPickerTriggerRef.current?.focus();
-    } else if (hadEffort) {
-      effortPickerTriggerRef.current?.focus();
-    } else if (hadPermission) {
-      // permission menu trigger is inside data-composer-menu; find it
-      const el = document.querySelector<HTMLElement>('[aria-label^="Permission mode"]');
-      el?.focus();
-    }
-  }
-
-  // Escape dismisses every composer popover (RightKit useDismiss). It is always
-  // armed: Escape with no menu open still resets the legacy mode strip and
-  // notifies the parent, and only swallows the key when a menu was open.
-  useDismiss(
-    (reason, event) => {
-      if (reason === "escape" && (showModelMenu || showEffortMenu || showPermissionMenu || legacyModeExpanded)) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      // FM-157: focus leaving an open popover (Tab) closes it without stealing focus back.
-      if (reason === "focus") {
-        if (showModelMenu || showEffortMenu || showPermissionMenu) dismissMenus(null, false);
-        return;
-      }
-      dismissMenus();
-    },
-    {
-      outside: "mousedown",
-      onFocusOut: true,
-      isInside: (target) =>
-        target instanceof Element && (target.closest("[data-composer-menu]") != null || target.closest(".rk-popover") != null),
-      preventDefault: false,
-      stopPropagation: false,
-    },
-  );
-
-  useEffect(() => {
-    if (!supportsThinkingLevels) setShowEffortMenu(false);
-  }, [supportsThinkingLevels]);
-
-  // The nested conductor-models submenu is scoped to one open model menu —
-  // whatever closed the menu (outside click, a pick, Escape) must also
-  // collapse the submenu, or reopening the menu resumes mid-submenu.
-  useEffect(() => {
-    if (!showModelMenu) setExpandedConductorKind(null);
-  }, [showModelMenu]);
-
-  const completion = useComposerCompletions({
-    value: composer,
-    commands,
-    skills,
-    workspaceRoot,
-    historyActive,
+  const {
+    showModelMenu,
+    setShowModelMenu,
+    showEffortMenu,
+    setShowEffortMenu,
+    showPermissionMenu,
+    setShowPermissionMenu,
+    expandedConductorKind,
+    setExpandedConductorKind,
+    expandedFlyout,
+    modelPickerTriggerRef,
+    modelMenuRef,
+    flyoutMenuRef,
+    effortPickerTriggerRef,
+    permissionTriggerRef,
+    usageDetailsRef,
+    openModelMenu,
+    closeModelMenu,
+    toggleEffortMenu,
+    onModelMenuKeyDown,
+    onModelTriggerKeyDown,
+    onEffortTriggerKeyDown,
+  } = useComposerMenus({
+    supportsThinkingLevels,
+    conductorOptions,
+    hasConcreteCatalogModels,
+    onDismissMenus,
+    extra: { open: legacyModeExpanded, close: () => setLegacyModeExpanded(false) },
   });
-  const mentionTrigger = completion.trigger;
-  const mentionItems = useMemo<PopoverItem[]>(
-    () => completion.items.flatMap((item) => {
-      if (item.kind === "command" && item.command) return [{ kind: "command", key: item.key, command: item.command } as PopoverItem];
-      if (item.kind === "mention" && item.mention) return [{ kind: "mention", key: item.key, mention: item.mention } as PopoverItem];
-      if (item.kind === "skill" && item.skill) return [{ kind: "skill", key: item.key, skill: item.skill } as PopoverItem];
-      return [];
-    }),
-    [completion.items],
-  );
+  const {
+    chooseSelection,
+    chooseConductor,
+    chooseNativeModel,
+    chooseConductorModel,
+    chooseAccountModel,
+  } = modelMenuActions({
+    activeConductor,
+    close: () => closeModelMenu(),
+    onSelectionChange,
+    onConductorChange,
+    onConductorModelChange,
+    onConductorModelSelect,
+    onSelectAccount: accountPicker?.onSelectAccount,
+  });
+  const { completion, mentionItems, pickCommand, pickMention, pickSkill, pickCompletion } =
+    useComposerPicking({
+      composer,
+      changeComposer,
+      commands,
+      skills,
+      workspaceRoot,
+      historyActive,
+      showGoalComposer,
+      onToggleGoalComposer,
+      focusEditor: () => editorHandleRef.current?.focus(),
+    });
   void ComposerCompletionMenu;
-
-  const attachmentStaging = useAttachmentStaging({
+  const {
+    attachmentStaging,
+    fileInputRef,
+    openFilePicker: handleAttachClick,
+    addFiles: handleAttachmentFiles,
+    references: composerReferences,
+    unrepresentedAttachments,
+    removeReference,
+    removeUnrepresented,
+    hasOutgoingPayload,
+    sendAction,
+    sendIsDisabled,
+    submit: handleSubmitClick,
+    onKeyDown: handleKeyDown,
+  } = useComposerSubmit({
+    editorHandleRef,
     workspaceRoot,
-    onInsertInlineRefs: (refs) => {
-      const editor = editorHandleRef.current;
-      if (!refs.length || !editor) return false;
-      editor.insertText(`${refs.join(" ")} `);
-      return true;
+    disabled,
+    isWorking,
+    showGoalComposer,
+    completion,
+    completionNav: {
+      activeIndex: completion.selectedIndex,
+      move: (event) => {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? "next" : "prev";
+        completion.setSelectedIndex(
+          Math.max(0, moveIndex(completion.selectedIndex, completion.items.length, step, true)),
+        );
+      },
     },
+    onPickCompletion: pickCompletion,
+    onSubmit,
+    onInterrupt,
+    onCreateGoal,
   });
-  const toggleTemplatePicker = useCallback(
-    () => setTemplatePickerOpen((open) => !open),
-    [],
-  );
-  const selectTemplate = useCallback(
-    (template: PromptTemplate) => changeComposer(compileTemplate(template)),
-    [changeComposer],
-  );
-  const toggleTemplatePin = useCallback((id: string) => {
-    setPinnedTemplateIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
-  const createTemplateGroup = useCallback((name: string) => {
-    setTemplateGroups((current) => current.includes(name) ? current : [...current, name]);
-  }, []);
-  const renameTemplateGroup = useCallback((oldName: string, newName: string) => {
-    setTemplateGroups((current) => current.map((name) => name === oldName ? newName : name));
-    setUserTemplates((current) => current.map((template) =>
-      template.group === oldName ? { ...template, group: newName } : template,
-    ));
-  }, []);
-  const deleteTemplateGroup = useCallback((name: string) => {
-    setTemplateGroups((current) => current.filter((group) => group !== name));
-    setUserTemplates((current) => current.map((template) =>
-      template.group === name ? { ...template, group: undefined } : template,
-    ));
-  }, []);
-  const moveTemplateToGroup = useCallback((templateId: string, group: string | null) => {
-    setUserTemplates((current) => current.map((template) =>
-      template.id === templateId ? { ...template, group: group ?? undefined } : template,
-    ));
-  }, []);
-  const deleteUserTemplate = useCallback((id: string) => {
-    setUserTemplates((current) => current.filter((template) => template.id !== id));
-    setPinnedTemplateIds((current) => {
-      const next = new Set(current);
-      next.delete(id);
-      return next;
-    });
-  }, []);
-  const importTemplateBundle = useCallback(async (file: File) => {
-    try {
-      const parsed = JSON.parse(await file.text()) as unknown;
-      const imported = importedTemplates(parsed);
-      if (imported.length) setUserTemplates((current) => [...current, ...imported]);
-    } catch {
-      // Invalid bundles are ignored; no partial template state is installed.
-    }
-  }, []);
 
   const shownWorkspaces = useMemo(() => {
     const trimmed = workspaceSearch.trim();
@@ -792,24 +487,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
     );
   }, [workspaceSearch, workspaces]);
 
-  const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  useEffect(() => {
-    if (isWorking && streamStartedAt === null) setStreamStartedAt(Date.now());
-    if (!isWorking && streamStartedAt !== null) {
-      setStreamStartedAt(null);
-      setElapsedSeconds(0);
-    }
-  }, [isWorking, streamStartedAt]);
-  useEffect(() => {
-    if (!isWorking || streamStartedAt === null) return;
-    const tick = window.setInterval(() => {
-      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - streamStartedAt) / 1000)));
-    }, 1000);
-    return () => window.clearInterval(tick);
-  }, [isWorking, streamStartedAt]);
-
-
+  const elapsedSeconds = useElapsedSeconds(isWorking);
 
   const tokensTotal =
     usageContextTokens +
@@ -818,257 +496,18 @@ export default function ComposerIsland(props: ComposerIslandProps) {
     cacheReadTokens +
     usageCacheCreationTokens;
   const hasUsage = tokensTotal > 0 || costUsd > 0;
-  const stagedReadyAttachments = useMemo(
-    () => toDaemonAttachments(attachmentStaging.stagedAttachments),
-    [attachmentStaging.stagedAttachments],
-  );
-  const stagedImageReferences = useMemo(
-    () =>
-      attachmentStaging.stagedAttachments.filter(
-        (attachment) => attachment.kind === "image" && attachment.state === "ready" && Boolean(attachment.data),
-      ),
-    [attachmentStaging.stagedAttachments],
-  );
-  const hasOutgoingPayload =
-    composer.trim().length > 0 ||
-    attachments.length > 0 ||
-    stagedReadyAttachments.length > 0 ||
-    composerReferences.length > 0;
-  const unrepresentedAttachments = useMemo(
-    () =>
-      attachments
-        .map((attachment, index) => ({ attachment, index }))
-        .filter(
-          ({ attachment }) =>
-            !attachment.id ||
-            !composerReferences.some((reference) => reference.id === attachment.id),
-        ),
-    [attachments, composerReferences],
-  );
-  const isQueuing = isWorking && hasOutgoingPayload;
-
-  const sendLabel = isWorking
-    ? hasOutgoingPayload
-      ? "Queue"
-      : "Stop"
-    : showGoalComposer
-      ? "Start goal"
-      : "Send";
+  const isQueuing = sendAction === "queue";
+  const sendLabel = { stop: "Stop", queue: "Queue", goal: "Start goal", send: "Send" }[sendAction];
   const sendIsPrimary = !isWorking && hasOutgoingPayload && !disabled;
-  const sendIsDisabled = !isWorking && (disabled || !hasOutgoingPayload);
-  const submitIsStop = isWorking && !hasOutgoingPayload;
-
-  function pickMention(mention: WorkspaceMention) {
-    if (!mentionTrigger) return;
-    const before = composer.slice(0, mentionTrigger.start);
-    const spacer = before && !/\s$/.test(before) ? " " : "";
-    changeComposer(`${before}${spacer}${mention.insertText} `);
-  }
-
-  function pickCommand(command: CommandInfo) {
-    if (command.name.toLowerCase() === "goal") {
-      changeComposer("");
-      if (!showGoalComposer) onToggleGoalComposer();
-      window.setTimeout(() => editorHandleRef.current?.focus(), 0);
-      return;
-    }
-    changeComposer(`/${command.name} `);
-  }
-
-  function pickSkill(skill: SkillItem) {
-    const reference = createSkillReference(skill);
-    if (reference) useReferenceStore.getState().addReferences([reference]);
-    if (completion.state.mode === "slash-command") {
-      changeComposer(`/${skill.slug} `);
-      return;
-    }
-    if (mentionTrigger?.kind === "skill") {
-      const before = composer.slice(0, mentionTrigger.start);
-      const spacer = before && !/\s$/.test(before) ? " " : "";
-      changeComposer(`${before}${spacer}@${skill.slug} `);
-      return;
-    }
-    const prefix = composer && !/\s$/.test(composer) ? " " : "";
-    changeComposer(`${composer}${prefix}@${skill.slug} `);
-  }
-
-  function pickCompletion(item: import("@rightkit/agent-ui-core/lib/composer/completionRanking").ComposerCompletion) {
-    if (item.kind === "command" && item.command) pickCommand(item.command);
-    else if (item.kind === "skill" && item.skill) pickSkill(item.skill);
-    else if (item.kind === "mention" && item.mention) pickMention(item.mention);
-    completion.close();
-  }
-
-  function mergeStagedAttachments() {
-    if (stagedReadyAttachments.length > 0) {
-      // Keep the legacy byte payload and the typed reference paired. Without
-      // this, paste/drop images reached the daemon but disappeared from the
-      // local transcript because only paperclip-picked files registered a
-      // ReferenceObject before submit.
-      addAttachments(stagedReadyAttachments);
-      useReferenceStore
-        .getState()
-        .addReferences(stagedImageReferences.map(stagedImageReference));
-    }
-    attachmentStaging.clearAttachments();
-  }
-
-  function handleSubmitClick() {
-    if (isWorking && !hasOutgoingPayload) {
-      onInterrupt();
-      return;
-    }
-    if (showGoalComposer) {
-      const text = composer.trim();
-      if (!text) return;
-      rememberPrompt(text);
-      onCreateGoal(text);
-      changeComposer("");
-      return;
-    }
-    mergeStagedAttachments();
-    rememberPrompt(composer);
-    onSubmit();
-  }
-
-  function handleAttachClick() {
-    fileInputRef.current?.click();
-  }
-
-  async function handleAttachmentFiles(files: FileList | null) {
-    const selectedFiles = Array.from(files ?? []);
-    if (selectedFiles.length === 0) return;
-    // Governance: enforce max count and per-file MIME/size checks before read.
-    const remainingSlots = Math.max(0, MAX_ATTACHMENTS - attachments.length);
-    const toProcess = selectedFiles.slice(0, remainingSlots);
-    const converted = await Promise.all(
-      toProcess.map(async (file) => {
-        try {
-          const validation = validateAttachment(file);
-          if (validation) return null;
-          const attachment = await fileToAttachment(file);
-          if (!attachment) return null;
-          const id = newAttachmentId();
-          const enriched: Attachment = {
-            ...attachment,
-            id,
-            filename: file.name,
-            sizeBytes: file.size,
-          };
-          const kind = file.type.startsWith("image/")
-            ? "image"
-            : file.type.startsWith("audio/")
-              ? "audio"
-              : file.type.startsWith("video/")
-                ? "video"
-                : "workspace_file";
-          const ref: ReferenceObject = {
-            id,
-            kind,
-            destination: `attachment://${id}/${encodeURIComponent(file.name)}`,
-            mime: file.type,
-            filename: file.name,
-            sizeBytes: file.size,
-            provenance: {
-              source: "composer.attachment",
-              createdAt: new Date().toISOString(),
-              trust: "user",
-            },
-            actions: ["remove", "preview"],
-            previewUrl: `data:${file.type};base64,${attachment.data}`,
-          };
-          return { attachment: enriched, ref };
-        } catch {
-          // One unreadable file must not discard the other files in the same
-          // picker selection. The next selection remains available for retry.
-          return null;
-        }
-      }),
-    );
-    const valid = converted.filter(
-      (value): value is { attachment: Attachment; ref: ReferenceObject } => value !== null,
-    );
-    if (valid.length > 0) {
-      addAttachments(valid.map((v) => v.attachment));
-      useReferenceStore.getState().addReferences(valid.map((v) => v.ref));
-    }
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }
-
-  function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (disabled) return;
-    const target = event.currentTarget;
-
-    // An IME (Japanese/Chinese/Korean input, etc.) uses Enter to confirm the
-    // composition, not to submit or to accept a popover selection. Letting
-    // this Enter through untouched — no preventDefault, no popover accept,
-    // no send — is what keeps composed text usable. `isComposing` is the
-    // modern signal; `keyCode === 229` is the legacy fallback some browsers
-    // still emit for the same event during composition.
-    if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
-      return;
-    }
-
-    if (completion.items.length > 0) {
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        completion.setSelectedIndex(Math.max(0, moveIndex(completion.selectedIndex, completion.items.length, "next", true)));
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        completion.setSelectedIndex(Math.max(0, moveIndex(completion.selectedIndex, completion.items.length, "prev", true)));
-        return;
-      }
-      if (event.key === "Enter" || event.key === "Tab") {
-        event.preventDefault();
-        const item = completion.items[completion.selectedIndex];
-        if (item) pickCompletion(item);
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        completion.close();
-        return;
-      }
-    }
-
-    if (!event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && completion.state.mode !== "slash-command") {
-      const atStart = target.selectionStart === 0 && target.selectionEnd === 0;
-      const atEnd =
-        target.selectionStart === target.value.length &&
-        target.selectionEnd === target.value.length;
-      if (event.key === "ArrowUp" && atStart) {
-        event.preventDefault();
-        navigateHistory(-1);
-        return;
-      }
-      if (event.key === "ArrowDown" && atEnd) {
-        event.preventDefault();
-        navigateHistory(1);
-        return;
-      }
-    }
-
-    // Enter sends; Shift+Enter inserts a newline (the textarea's own default
-    // behaviour, so it needs no handling here — only NOT calling
-    // preventDefault matters). Cmd/Ctrl+Enter keeps working as a send too,
-    // since neither modifier sets shiftKey. This covers the normal composer
-    // and Goal mode identically — handleSubmitClick already branches on
-    // showGoalComposer internally.
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      handleSubmitClick();
-    }
-  }
+  const submitIsStop = sendAction === "stop";
 
   const submitIcon: IconName =
-    isWorking && !hasOutgoingPayload ? "stop" : isQueuing ? "queue" : "send";
+    submitIsStop ? "stop" : isQueuing ? "queue" : "send";
 
   const tokenEstimate = hasUsage
     ? `${formatTokens(tokensTotal)} tokens`
     : `${formatTokens(usageContextTokens)} ctx`;
-  const effortLabel = composerEffortLabel(effort);
+  const effortLabel = EFFORT_LABELS[effortTier(effort)];
 
   return (
     <footer className="relative z-40 mx-auto w-full max-w-[calc(var(--cr-measure)+8rem)] flex-shrink-0 px-3 pb-3 pt-1">
@@ -1143,14 +582,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
             <div className="px-3 pt-2">
               <ReferenceChipStrip
                 references={composerReferences}
-                onRemove={(id) => {
-                  // Drop the matching legacy attachment by id, so the
-                  // chip-strip remove and the legacy thumbnail remove stay
-                  // in lock-step.
-                  const idx = attachments.findIndex((a) => a.id === id);
-                  if (idx >= 0) removeAttachment(idx);
-                  useReferenceStore.getState().removeReference(id);
-                }}
+                onRemove={removeReference}
               />
             </div>
           ) : null}
@@ -1195,11 +627,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                     <button
                       type="button"
                       className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full border border-line bg-panel text-text-3 hover:text-text"
-                      onClick={() => {
-                        const paired = attachment.id;
-                        if (paired) useReferenceStore.getState().removeReference(paired);
-                        removeAttachment(index);
-                      }}
+                      onClick={() => removeUnrepresented(attachment.id, index)}
                       title={`Remove ${kind}`}
                       aria-label={`Remove ${kind} attachment`}
                     >
@@ -1388,7 +816,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
             <Icon name="attachment" size={13} />
           </button>
           <TemplatePicker
-            builtInTemplates={BUILT_IN_TEMPLATES}
+            builtInTemplates={builtInTemplates}
             userTemplates={userTemplates}
             onSelect={selectTemplate}
             onDeleteUser={deleteUserTemplate}
@@ -1457,21 +885,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                 if (showModelMenu) closeModelMenu(false);
                 else openModelMenu();
               }}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowDown" && !showModelMenu) {
-                  e.preventDefault();
-                  openModelMenu("first");
-                } else if (e.key === "ArrowUp" && !showModelMenu) {
-                  e.preventDefault();
-                  openModelMenu("last");
-                } else if ((e.key === "Enter" || e.key === " ") && !showModelMenu) {
-                  e.preventDefault();
-                  openModelMenu("first");
-                } else if (e.key === "Escape" && showModelMenu) {
-                  e.preventDefault();
-                  closeModelMenu();
-                }
-              }}
+              onKeyDown={onModelTriggerKeyDown}
             >
               {modelStateUnavailable ? <Icon name="alert" size={12} /> : null}
               <span className="max-w-[140px] truncate @[560px]:max-w-[240px]">
@@ -1503,21 +917,8 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                 aria-haspopup="menu"
                 aria-expanded={showEffortMenu}
                 data-testid="composer-effort-picker"
-                onClick={() => {
-                  setShowModelMenu(false);
-                  setShowEffortMenu((open) => !open);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowDown" && !showEffortMenu) {
-                    e.preventDefault();
-                    setShowModelMenu(false);
-                    setShowEffortMenu(true);
-                  } else if (e.key === "Escape" && showEffortMenu) {
-                    e.preventDefault();
-                    setShowEffortMenu(false);
-                    requestAnimationFrame(() => effortPickerTriggerRef.current?.focus());
-                  }
-                }}
+                onClick={toggleEffortMenu}
+                onKeyDown={onEffortTriggerKeyDown}
               >
                 <span>{effortLabel}</span>
                 <span className="h-3 w-3 rounded-full border border-line-2" aria-hidden="true" />
@@ -1544,17 +945,12 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                   onKeyDown={onModelMenuKeyDown}
                   className="max-h-[320px] w-full overflow-y-auto rounded-lg border border-line bg-panel py-1 shadow-app"
                 >
-                  {catalogGroups
-                    .filter((group) => group.models.some((model) => !model.id.startsWith("auto/")))
-                    .map((group) => (
-                      <CatalogModelGroup
+                  {concreteCatalogGroups.map((group) => (
+                    <CatalogModelGroup
                         key={`${group.authority}:${group.connectionId}`}
                         group={group}
                         activeSelection={activeSelection}
-                        onSelect={(selection) => {
-                          onSelectionChange?.(selection);
-                          closeModelMenu();
-                        }}
+                        onSelect={chooseSelection}
                       />
                     ))}
                   {!hasConcreteCatalogModels ? (
@@ -1606,8 +1002,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                                     );
                                     return;
                                   }
-                                  onConductorChange(option.kind);
-                                  closeModelMenu();
+                                  chooseConductor(option.kind);
                                 }}
                               >
                                 <span className="min-w-0 flex-1">
@@ -1683,9 +1078,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                                 }`}
                                 onClick={() => {
                                   if (blocked) return;
-                                  if (activeConductor !== "native") onConductorChange("native");
-                                  onConductorModelChange(option.id);
-                                  closeModelMenu();
+                                  chooseNativeModel(option.id);
                                 }}
                               >
                                 <span className="min-w-0 flex-1">
@@ -1707,16 +1100,12 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                         )}
                       </fieldset>
                       {accountPicker && accountPicker.accounts.length > 0
-                        ? (["claude", "codex"] as const).map((providerKind) => {
-                            const providerAccounts = accountPicker.accounts.filter((a) =>
-                              providerKind === "claude"
-                                ? isClaudeProvider(a.provider)
-                                : a.provider.toLowerCase() === "codex",
-                            );
-                            if (providerAccounts.length === 0) return null;
-                            const providerOption = conductorOptions.find(
-                              (o) => o.kind === providerKind,
-                            );
+                        ? accountModelGroups(
+                            ["claude", "codex"],
+                            accountPicker.accounts,
+                            conductorOptions,
+                            activeConductor,
+                          ).map(({ providerKind, accounts, models, selectedModelId }) => {
                             return (
                               <div
                                 key={providerKind}
@@ -1728,26 +1117,14 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                                 }
                               >
                                 <AccountModelPicker
-                                  accounts={providerAccounts}
-                                  models={(providerOption?.models ?? []).map((m) => ({
-                                    id: m.id,
-                                    label: m.label,
-                                  }))}
-                                  selectedAccountId={accountPicker.selectedAccountId}
-                                  selectedModelId={
-                                    activeConductor === providerKind
-                                      ? (providerOption?.selectedModelId ?? null)
-                                      : null
+                                  accounts={accounts}
+                                  models={models}
+                                    selectedAccountId={accountPicker.selectedAccountId}
+                                  selectedModelId={selectedModelId}
+                                    projectDefaultAccountId={accountPicker.projectDefaultAccountId}
+                                  onSelect={(accountId, modelId) =>
+                                    chooseAccountModel(providerKind, accountId, modelId)
                                   }
-                                  projectDefaultAccountId={accountPicker.projectDefaultAccountId}
-                                  onSelect={(accountId, modelId) => {
-                                    accountPicker.onSelectAccount(accountId);
-                                    if (activeConductor !== providerKind) {
-                                      onConductorChange(providerKind);
-                                    }
-                                    onConductorModelSelect(providerKind, modelId);
-                                    closeModelMenu();
-                                  }}
                                   onSetProjectDefault={accountPicker.onSetProjectDefault}
                                 />
                               </div>
@@ -1798,9 +1175,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                           data-model-id={model.id}
                           className="flex w-full items-start gap-2 px-3 py-1.5 text-left text-[13px] text-text-2 hover:bg-panel-2 hover:text-text focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60"
                           onClick={() => {
-                            onConductorChange(expandedFlyout.kind);
-                            onConductorModelSelect(expandedFlyout.kind, model.id);
-                            closeModelMenu();
+                            chooseConductorModel(expandedFlyout.kind, model.id);
                           }}
                         >
                           <span className="min-w-0 flex-1">
@@ -1842,33 +1217,27 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                 aria-label="Thinking level"
                 className="py-1"
               >
-                {(
-                  [
-                    ["faster", "Low"],
-                    ["balanced", "Medium"],
-                    ["deeper", "High"],
-                  ] as const satisfies readonly [ComposerEffort, string][]
-                ).map(([option, label]) => (
+                {EFFORT_TIERS.map((option) => (
                   <button
                     key={option}
                     type="button"
                     role="menuitemradio"
-                    aria-checked={composerEffortLabel(effort) === label}
+                    aria-checked={effortTier(effort) === option}
                     className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-text-2 hover:bg-panel-2 hover:text-text"
                     onClick={() => {
                       setEffort(option);
                       setShowEffortMenu(false);
                     }}
                   >
-                    <span className="flex-1">{label}</span>
-                    {composerEffortLabel(effort) === label ? (
+                    <span className="flex-1">{EFFORT_LABELS[option]}</span>
+                    {effortTier(effort) === option ? (
                       <span className="text-text-3">✓</span>
                     ) : null}
                   </button>
                 ))}
               </div></Popover>
             ) : null}
-            {isWorking && streamStartedAt !== null ? (
+            {isWorking ? (
               <span className="sr-only">
                 <span>{formatElapsed(elapsedSeconds * 1000)}</span>
                 <span>est. ${costUsd.toFixed(4)}</span>
@@ -1946,17 +1315,11 @@ export {
   skillTriggerLabel,
 } from "./composerBarHelpers.js";
 
-function composerEffortLabel(effort: ComposerEffort) {
-  switch (effort) {
-    case "faster":
-      return "Low";
-    case "balanced":
-      return "Medium";
-    case "deeper":
-    case "smarter":
-      return "High";
-  }
-}
+const EFFORT_LABELS: Record<EffortTier, string> = {
+  faster: "Low",
+  balanced: "Medium",
+  deeper: "High",
+};
 
 function permissionDescription(mode: PermissionMode) {
   switch (mode) {

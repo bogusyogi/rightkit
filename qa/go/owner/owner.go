@@ -474,40 +474,8 @@ func (m DomMatch) Attr(name string) (string, bool) {
 // Center is DomMatch::center: the middle of the box (an [x,y,w,h] array or an object with
 // x|left, y|top, width|w, height|h), or ok false when there is no box or it is empty.
 func (m DomMatch) Center() (x, y float64, ok bool) {
-	var bx, by, bw, bh float64
-	switch b := m.Bounds.(type) {
-	case []any:
-		var n []float64
-		for _, e := range b {
-			if f, isNum := e.(float64); isNum {
-				n = append(n, f)
-			}
-		}
-		if len(n) < 4 {
-			return 0, 0, false
-		}
-		bx, by, bw, bh = n[0], n[1], n[2], n[3]
-	case map[string]any:
-		find := func(keys ...string) (float64, bool) {
-			for _, k := range keys {
-				if f, isNum := b[k].(float64); isNum {
-					return f, true
-				}
-			}
-			return 0, false
-		}
-		var okx, oky, okw, okh bool
-		bx, okx = find("x", "left")
-		by, oky = find("y", "top")
-		bw, okw = find("width", "w")
-		bh, okh = find("height", "h")
-		if !(okx && oky && okw && okh) {
-			return 0, 0, false
-		}
-	default:
-		return 0, 0, false
-	}
-	if bw > 0 && bh > 0 {
+	bx, by, bw, bh, ok := m.Rect()
+	if ok && bw > 0 && bh > 0 {
 		return bx + bw/2, by + bh/2, true
 	}
 	return 0, 0, false
