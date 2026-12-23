@@ -41,8 +41,13 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn dispatch(root: &Path, method: Operation, input: Value) -> BlueprintResponse {
+    let deadline_ms = if matches!(method, Operation::Build) {
+        120_000
+    } else {
+        30_000
+    };
     let mut request = BlueprintRequest::new("scope", method, root.to_string_lossy().into_owned());
-    request.deadline_ms = 120_000;
+    request.deadline_ms = deadline_ms;
     for (key, value) in input.as_object().expect("input object") {
         request.input[key] = value.clone();
     }
