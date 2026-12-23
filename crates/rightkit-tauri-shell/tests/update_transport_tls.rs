@@ -9,9 +9,9 @@
 //!
 //! Not covered here: an accepted TLS request. That needs the client to trust the fixture, and the
 //! transport takes no root certificate. The signature and download path is tested in
-//! `src/update/transport_socket_tests.rs`. On macOS the two untrusted-certificate cases do not run:
-//! there the system trust service judges the certificate and searches the user's keychain, and a test
-//! must not touch it. Windows and Linux run them.
+//! `src/update/transport_socket_tests.rs`. The two untrusted-certificate cases run on Linux only. On
+//! macOS and Windows the system judges the certificate: macOS searches the user's keychain, and
+//! Windows may fetch its root list from the network, and a test must do neither.
 //!
 //! `harness = false`: a Wry app must be built on the main thread on macOS, and the proxy
 //! environment must be set before any other thread exists.
@@ -110,7 +110,7 @@ fn answer(mut stream: TcpStream, config: Arc<rustls::ServerConfig>) -> Option<Se
 }
 
 /// Whether this system may be asked to judge the fixture's certificate (see the module docs).
-const JUDGES_CERTIFICATES: bool = cfg!(not(target_os = "macos"));
+const JUDGES_CERTIFICATES: bool = cfg!(target_os = "linux");
 
 /// Sends this process's requests to the fixture. Called before the first other thread starts.
 fn use_as_proxy(port: u16) {
