@@ -8,11 +8,11 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 1.
+Flagged mismatches: 6.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (264)
+## Rust crates (265)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -75,6 +75,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-bench` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | benchmark-harness | Benchmark harness building blocks: warmup-and-percentile timing, concurrent load driver, real-data SQLite probes and EXPLAIN QUERY PLAN checks (read-only; writes only under a rightkit-qa snapshot), and article-quality corpus scoring. |
 | `rightkit-bot-messaging` | crates.io | 0.4.0 | 0.3.3 | 0.4.0 | staged, not yet published | bot-messaging | Bot messaging bridge: remote chat channels (Telegram, Slack, Discord style) relaying agent sessions with policy-checked commands |
 | `rightkit-browser` | crates.io | 0.3.16 | 0.3.16 | 0.3.16 | ok | browser-automation | Shared Chrome DevTools Protocol browser runtime for Right Suite: multi-page sessions, named profiles, real CDP input, observations with stale-ref checks. |
+| `rightkit-build-helpers` | crates.io | 0.1.0 | none recorded |  | **MISMATCH public package has no release record** |  | Build-script helpers: Cargo environment reads, Windows manifest and icon embedding, cross-target Tauri config and SwiftPM static libraries. |
 | `rightkit-build-script` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Build-script helpers for Right Suite apps: the build identity variables, the Cargo profile name and the Windows and macOS link arguments, as pure line builders. No dependencies. |
 | `rightkit-cache` | crates.io | 0.2.5 | 0.2.5 | 0.2.5 | ok | disk-cache | Disk cache primitive with a hard size cap, LRU eviction that survives restarts, atomic writes and group invalidation, plus stable-prefix prompt-cache keys. |
 | `rightkit-captions` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | video-captions | Captions for Right Suite video apps: caption styles, per-language caption sets, cue layout and placement, font measurement, and swatch rendering through rightkit-typeset. |
@@ -113,7 +114,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-decimal` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | decimal-compare | Exact decimal owner: parse a decimal string, canonical form, total ordering and lt/le/eq/ge/gt comparison with no floats, bounded input, std only. |
 | `rightkit-deep-link` | crates.io | 0.1.2 | 0.1.2 | 0.1.2 | ok | deep-link | Deep-link queue without Tauri: scheme validation, argv extraction and a bounded queue that holds links until the app is ready to take them. |
 | `rightkit-desktop-tweaks` | crates.io | 0.3.1 | 0.3.1 | 0.3.1 | ok | desktop-tweaks | Desktop tweaks for Windows: Mac-style editing shortcuts (left Alt as Ctrl, terminal-aware) on the rightkit-hotkeys hook hub, with tagged key injection. |
-| `rightkit-device` | crates.io | 0.5.3 | 0.5.3 | 0.5.3 | ok | tauri-host-adapters | Native host services for Right Suite Tauri license and device adapters. |
+| `rightkit-device` | crates.io | 0.5.4 | 0.5.3 | 0.5.3 | **MISMATCH staged 0.5.3 != source 0.5.4** | tauri-host-adapters | Native host services for Right Suite Tauri license and device adapters. |
 | `rightkit-device-link` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | device-link-reliable | Reliable ordered message delivery between linked devices over a relay: sequence numbers, cumulative ACK on handler accept, bounded fragments and buffers, replay after reconnect, skip markers, version fail-closed. Sans-IO, std only. |
 | `rightkit-device-link-core` | crates.io | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published | device-link-core | Transport-agnostic device link: pairing, the paired-device registry, the device circle, revocation, resume tickets, per-request authorization, phone policy and host helpers. No iroh, no tokio, no async runtime. |
 | `rightkit-device-link-types` | crates.io | 0.1.4 | 0.1.4 | 0.1.4 | ok | device-link-types | Record types of the device link: device reference, effect classes, principals, paired-device registry records and the signed device-circle records. |
@@ -127,7 +128,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-dictation-pill` | crates.io | 0.3.4 | 0.3.3 | 0.3.4 | staged, not yet published | dictation-pill | The dictation pill: a recording capsule, a hint card and a clip card drawn as native layered overlays (Windows backend), plus the platform-neutral session logic around a pill (the full-screen and foreground guardian, the generation-stamped event queue, native-view bridge helpers). Controller and logic only: every painter, layout size, font, colour, motion curve, label, window name, policy, persisted key and file name is supplied by the host. |
 | `rightkit-dictation-runtime` | crates.io | 0.3.3 | 0.3.2 | 0.3.3 | staged, not yet published | dictation-runtime | Dictation engine runtime: the JSON-RPC sidecar worker (recording, finalize, polish, delivery decisions), speech service, IPC, crash capture and engine paths for a push-to-talk dictation engine. |
 | `rightkit-dictation-tauri` | crates.io | 0.4.5 | 0.4.4 | 0.4.5 | staged, not yet published | dictation-shell-runtime | Dictation runtime for a desktop shell: recording state machine over the engine sidecar, history sequencing, transcribe watchdog and start-sequence liveness, behind a host trait. |
-| `rightkit-dictation-telemetry` | crates.io | 0.2.6 | 0.2.6 | 0.2.6 | ok | dictation-telemetry | Dictation telemetry: local utterance timelines, telemetry writer, crash dump capture, feedback and HTTP client for diagnostics, redacted before anything is written. |
+| `rightkit-dictation-telemetry` | crates.io | 0.2.7 | 0.2.6 | 0.2.6 | **MISMATCH staged 0.2.6 != source 0.2.7** | dictation-telemetry | Dictation telemetry: local utterance timelines, telemetry writer, crash dump capture, feedback and HTTP client for diagnostics, redacted before anything is written. |
 | `rightkit-dictation-text-pipeline` | crates.io | 0.2.9 | 0.2.8 | 0.2.9 | staged, not yet published | dictation-text-pipeline | Dictation text pipeline: LLM cleanup (L1-L3) with provider transports and policy, provider keys, runtime settings, screen-context vocabulary and the text polish orchestration. |
 | `rightkit-disk-cleanup` | crates.io | 0.2.6 | 0.2.5 | 0.2.6 | staged, not yet published | disk-cleanup | Disk usage scanning and safe cleanup: symlink-safe bounded scan, cleanup rules with evidence, duplicates, folder growth, crash-safe snapshot store and an undoable cleanup journal. |
 | `rightkit-docs` | crates.io | 0.1.9 | 0.1.8 | 0.1.9 | staged, not yet published | document, document-io, docx, spreadsheet, xlsx | Product-neutral DOCX, XLSX and PDF read and write: format detection from content, typed reads with caps, typed write ops through an atomic writer, honest loss receipts, hardened against hostile files |
@@ -202,7 +203,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-ocr` | crates.io | 0.3.1 | 0.3.0 | 0.3.1 | staged, not yet published | ocr | Product-neutral OCR: Apple Vision / Windows.Media.Ocr native backends with per-line geometry, isolated worker, and verified two-stage ONNX fallback |
 | `rightkit-onnx` | crates.io | 0.3.4 | 0.3.3 | 0.3.4 | staged, not yet published | onnx-runtime | Product-neutral ONNX Runtime dynamic-library resolution, environment, execution-provider and session setup (single suite ort pin) |
 | `rightkit-overlay` | crates.io | 0.2.5 | 0.2.4 | 0.2.5 | staged, not yet published | desktop-overlay | Shared overlay state, hit testing, and placement policy for Right Suite apps |
-| `rightkit-overlay-win` | crates.io | 0.1.8 | 0.1.8 | 0.1.8 | ok | windows-native-overlay-renderer | Native Win32 layered-window overlays for Right Suite apps: software painter, DWM-paced animation, hover and hit regions, per-monitor DPI, no WebView. |
+| `rightkit-overlay-win` | crates.io | 0.1.9 | 0.1.8 | 0.1.8 | **MISMATCH staged 0.1.8 != source 0.1.9** | windows-native-overlay-renderer | Native Win32 layered-window overlays for Right Suite apps: software painter, DWM-paced animation, hover and hit regions, per-monitor DPI, no WebView. |
 | `rightkit-owner-approvals` | crates.io | 0.1.5 | 0.1.5 | 0.1.5 | ok | owner-approvals | Signed owner approvals for privileged and reserved actions: owner-check and approver keys, key bindings and the security audit trail. |
 | `rightkit-ownership` | crates.io | 0.4.8 | 0.4.7 | 0.4.8 | staged, not yet published | appkit-autorelease-pool, ownership-scanner | RightKit ownership scanner, verdict and admission: the single Rust implementation the RustRight broker links. |
 | `rightkit-passkeys` | crates.io | 0.2.4 | 0.2.3 | 0.2.4 | staged, not yet published | passkeys | Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record. The plugin module adds the codec, ceremonies, host rules, daemon connection and Windows COM glue of a platform passkey plugin. |
@@ -310,7 +311,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/legal-ui` | npm | 0.4.2 | 0.4.2 | 0.4.2 | ok |  | legal-ui | The one first-run / re-acceptance legal gate screen for Right Suite desktop apps. |
 | `@rightkit/library-ui` | npm | 0.2.7 | 0.2.6 | 0.2.7 | staged, not yet published |  | library-ui | Library list and reader over a host-supplied LibrarySource (no IPC); ScrapeRight queue screens on ./queue. |
 | `@rightkit/license` | npm | 0.3.7 | 0.3.6 | 0.3.7 | staged, not yet published |  | licensing | Native licence invoke client & safe display views for Right Suite apps. |
-| `@rightkit/lint` | npm | 0.2.3 | 0.2.3 | 0.2.3 | ok | rightkit-lint | lint-rules | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
+| `@rightkit/lint` | npm | 0.2.4 | 0.2.3 | 0.2.3 | **MISMATCH staged 0.2.3 != source 0.2.4** | rightkit-lint | lint-rules | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
 | `@rightkit/logs` | npm | 0.1.10 | 0.1.9 | 0.1.10 | staged, not yet published |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
 | `@rightkit/mail-ui` | npm | 0.4.6 | 0.4.5 | 0.4.6 | staged, not yet published |  | mail-ui | Headless mail client: models, store, IPC client, sandboxed email frame and compose editor core. Screens belong to the app. |
 | `@rightkit/markdown-editor` | npm | 0.4.3 | 0.4.3 | 0.4.3 | ok |  | markdown-editor | Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel. |
