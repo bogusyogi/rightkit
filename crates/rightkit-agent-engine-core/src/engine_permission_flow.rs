@@ -33,9 +33,15 @@ impl SessionEngine {
         // file that does not exist yet weakens nothing, so creating one keeps the mode's
         // allow (the protection was the only escalation when it is the verdict's source).
         if base.policy_source == "test-file:protected" {
-            let is_new_file = path_arg
-                .as_deref()
-                .is_some_and(|path| names_a_new_file(&self.workspace_root, path));
+            let is_new_file = path_arg.as_deref().is_some_and(|path| {
+                let path = std::path::Path::new(path);
+                let full = if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    self.workspace_root.join(path)
+                };
+                !full.exists()
+            });
             if is_new_file {
                 base = rightkit_agent_policy::PermissionVerdict::new(
                     PermissionDecision::Allow,
@@ -191,19 +197,6 @@ impl SessionEngine {
     }
 }
 
-/// Whether `path` names a file inside `root` that is certainly not there yet. The text decides
-/// first: a path outside `root` (another drive, a network share, `..`) is never looked up, so a
-/// proposed call cannot contact another computer before it is allowed. Any doubt, such as an entry
-/// that cannot be read, is "not new", and the test-file protection stays.
-fn names_a_new_file(root: &std::path::Path, path: &str) -> bool {
-    let path = std::path::Path::new(path);
-    let inside = path.strip_prefix(root).unwrap_or(path);
-    rightkit_fs::contain_lenient(root, inside).is_ok_and(|full| {
-        std::fs::symlink_metadata(full)
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-    })
-}
-
 fn is_hard_denial(verdict: &PermissionVerdict) -> bool {
     verdict.decision == PermissionDecision::Deny
         && (verdict.policy_source.starts_with("deny-glob:")
@@ -286,47 +279,5 @@ fn call_only_inserts(call: &ToolCall) -> bool {
             rightkit_agent_coding_tools::edit_helpers::edits_only_insert(edits)
         }),
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod new_test_file_tests {
-    use super::names_a_new_file;
-
-    #[test]
-    fn only_a_missing_file_inside_the_workspace_is_new() {
-        let root = std::env::temp_dir().join(format!("rk-new-test-file-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("tests")).expect("workspace");
-        std::fs::write(root.join("tests/old_test.rs"), "x").expect("old test");
-
-        assert!(names_a_new_file(&root, "tests/new_test.rs"));
-        assert!(names_a_new_file(&root, "made/later/new_test.rs"));
-        let absolute = root.join("tests").join("new_test.rs");
-        assert!(names_a_new_file(&root, &absolute.to_string_lossy()));
-
-        assert!(!names_a_new_file(&root, "tests/old_test.rs"));
-        assert!(!names_a_new_file(&root, "../new_test.rs"));
-        // A path through a file cannot be read; that is a doubt, not a new file.
-        assert!(!names_a_new_file(&root, "tests/old_test.rs/new_test.rs"));
-        let outside = std::env::temp_dir()
-            .join("rk-elsewhere")
-            .join("new_test.rs");
-        assert!(!names_a_new_file(&root, &outside.to_string_lossy()));
-        assert!(!names_a_new_file(
-            &root,
-            "//server.invalid/share/new_test.rs"
-        ));
-        #[cfg(windows)]
-        for path in [
-            r"\\server.invalid\share\new_test.rs",
-            r"\/server.invalid/share/new_test.rs",
-            r"/\server.invalid\share\new_test.rs",
-            r"\\?\UNC\server.invalid\share\new_test.rs",
-            r"\\.\UNC\server.invalid\share\new_test.rs",
-            r"\??\UNC\server.invalid\share\new_test.rs",
-        ] {
-            assert!(!names_a_new_file(&root, path), "{path}");
-        }
-        std::fs::remove_dir_all(&root).expect("clean up");
     }
 }

@@ -12,9 +12,10 @@
 //! other host. Uploads are cached by content hash for seven days in
 //! `<data>/characters/_uploads.json`.
 //!
-//! Consent for NanoBanana references is per run: see [`require_confirmation`].
-//! The `confirm_fal_upload` request field is never defaulted, stored or inferred.
+//! No request field allows an upload. Each run needs a one-time token that the app mints when the
+//! user approves it, bound to the files and the SHA-256 of their bytes: see [`Upload`].
 
+use crate::host::approval::Consent;
 use crate::host::http::{Http, HttpError, Request, Response};
 use crate::library::sha256_hex;
 use crate::{credentials, store, Context, GenError, GenResult};
@@ -25,10 +26,10 @@ use std::time::Duration;
 /// How long a cached upload URL is reused (fal's CDN files outlive this).
 pub const UPLOAD_TTL_S: u64 = 7 * 24 * 3600;
 
-/// Request field that authorises one upload run. Must be the JSON boolean `true`.
-pub const CONFIRM_FIELD: &str = "confirm_fal_upload";
+/// Approval kind of the local files of one `generate` run.
+pub const UPLOAD_KIND: &str = "fal_upload";
 
-/// Error code returned when a local reference needs consent that was not given.
+/// Error code returned when local files need an approval that was not given.
 pub const CONFIRMATION_REQUIRED: &str = "upload_confirmation_required";
 
 /// Where to add the key, as the UI words it (Settings > Providers > API keys).
@@ -233,21 +234,103 @@ fn read_cache(path: &Path) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-/// Upload a local image to the user's fal storage (free), cached by content hash for 7 days.
-///
-/// The fal key is checked first, so a missing key refuses before any file is read
-/// or any request is made, whether or not the image is cached.
-pub fn upload_file(ctx: &Context, path: &Path) -> GenResult<String> {
-    let key = fal_key(ctx)?;
-    crate::caller_path::caller_path(&path.to_string_lossy())?;
-    if !path.is_file() || !is_image(path) {
-        return Err(err(
-            "invalid_input",
-            format!("reference is not an image file: {}", path.display()),
-        ));
+/// Local images one run sends to the user's fal storage, with the SHA-256 of each as approved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Upload {
+    files: Vec<(PathBuf, String)>,
+    pub consent: Consent,
+}
+
+impl Upload {
+    /// Hash `paths` for an approval of `kind`. Sends nothing.
+    pub fn of(ctx: &Context, kind: &'static str, paths: &[PathBuf]) -> GenResult<Self> {
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let path = crate::caller_path::caller_or_own(ctx, &path.to_string_lossy())?;
+            if !path.is_file() || !is_image(&path) {
+                return Err(err(
+                    "invalid_input",
+                    format!("reference is not an image file: {}", path.display()),
+                ));
+            }
+            let sha = rightkit_fs::digest::sha256_file(&path).map_err(store::io_err)?;
+            files.push((path, sha));
+        }
+        let shown: Vec<Value> = files
+            .iter()
+            .map(|(path, sha)| json!({"path": path.to_string_lossy(), "sha256": sha}))
+            .collect();
+        let consent = Consent::new(kind, json!({"kind": kind, "files": shown}));
+        Ok(Self { files, consent })
     }
+
+    /// Refuse with `upload_confirmation_required`, naming the files, unless `request` brings a
+    /// token. `reader` names who reads the files afterwards. No network.
+    pub fn require_token(&self, request: &Value, reader: &str) -> GenResult<()> {
+        if self.consent.is_presented(request) {
+            return Ok(());
+        }
+        let count = self.files.len();
+        let names: Vec<String> = self
+            .files
+            .iter()
+            .map(|(p, _)| {
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        let paths: Vec<String> = self
+            .files
+            .iter()
+            .map(|(p, _)| p.to_string_lossy().into_owned())
+            .collect();
+        Err(err(
+            CONFIRMATION_REQUIRED,
+            format!(
+                "{} uploads local files to your fal storage so {reader} can read them ({count} local file{}: {}). Approve this run in the app; no request field allows it.",
+                crate::host::app_or("This app"),
+                if count == 1 { "" } else { "s" },
+                names.join(", ")
+            ),
+        )
+        .with_details(json!({
+            "destination": "your fal storage",
+            "provider": reader,
+            "count": count,
+            "paths": paths,
+            "approval": self.consent.details(),
+        })))
+    }
+
+    /// Use up the approval in `request`, then upload each file; returns the URLs in the order of
+    /// the paths. A file whose bytes are no longer the approved ones is not sent.
+    ///
+    /// The fal key is checked first, so a missing key costs no approval.
+    pub fn send(&self, ctx: &Context, request: &Value) -> GenResult<Vec<String>> {
+        let key = fal_key(ctx)?;
+        self.consent.take(ctx, request)?;
+        self.files
+            .iter()
+            .map(|(path, sha)| upload_file(ctx, &key, path, sha))
+            .collect()
+    }
+}
+
+/// Upload one approved image to the user's fal storage (free), cached by content hash for 7 days.
+fn upload_file(ctx: &Context, key: &str, path: &Path, approved: &str) -> GenResult<String> {
     let bytes = std::fs::read(path).map_err(store::io_err)?;
     let sha = sha256_hex(&bytes);
+    if sha != approved {
+        return Err(err(
+            "approval_input_changed",
+            format!(
+                "{} changed after it was approved; approve it again.",
+                path.display()
+            ),
+        ));
+    }
     let cache_file = cache_path(ctx);
     let mut cache = read_cache(&cache_file);
     if let Some(e) = cache.get(&sha) {
@@ -261,7 +344,7 @@ pub fn upload_file(ctx: &Context, path: &Path) -> GenResult<String> {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("reference.png");
-    let url = upload_bytes(&key, &bytes, name, mime_for(path))?;
+    let url = upload_bytes(key, &bytes, name, mime_for(path))?;
     cache[&sha] = json!({"url": url, "at": epoch_s()});
     if let Some(dir) = cache_file.parent() {
         std::fs::create_dir_all(dir).map_err(store::io_err)?;
@@ -275,11 +358,11 @@ pub fn upload_file(ctx: &Context, path: &Path) -> GenResult<String> {
 }
 
 // ---------------------------------------------------------------------------
-// NanoBanana references: local file -> user's fal storage, with per-run consent
+// NanoBanana references: local file -> user's fal storage
 // ---------------------------------------------------------------------------
 
 /// A local reference: `file://` URL or an absolute path (POSIX, drive letter, or a Windows
-/// UNC or verbatim path such as `\\?\D:\x.png`). [`upload_file`] refuses a UNC one unread.
+/// UNC or verbatim path such as `\\?\D:\x.png`). [`Upload::of`] refuses a UNC one unread.
 /// `http://` and `https://` values are never local.
 pub fn local_path(u: &str) -> Option<PathBuf> {
     if u.starts_with("http://") || u.starts_with("https://") {
@@ -320,56 +403,9 @@ pub fn local_image_refs(params: &Value) -> Vec<LocalRef> {
         .unwrap_or_default()
 }
 
-/// True only for the JSON boolean `true` in the request. No default, no inference.
-pub fn confirmed(input: &Value) -> bool {
-    input.get(CONFIRM_FIELD).and_then(Value::as_bool) == Some(true)
-}
-
-/// Refuse, with `upload_confirmation_required`, unless this run is confirmed.
-/// Pure: no network, no file read, no ledger access.
-pub fn require_confirmation(refs: &[LocalRef], confirmed: bool) -> GenResult<()> {
-    if refs.is_empty() || confirmed {
-        return Ok(());
-    }
-    let names: Vec<String> = refs
-        .iter()
-        .map(|r| {
-            r.path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("image")
-                .to_string()
-        })
-        .collect();
-    let paths: Vec<String> = refs
-        .iter()
-        .map(|r| r.path.to_string_lossy().into_owned())
-        .collect();
-    Err(err(
-        CONFIRMATION_REQUIRED,
-        format!(
-            "{} uploads this image to your fal storage so NanoBanana can read it ({} local image{}: {}). Send {CONFIRM_FIELD}: true to allow this for this run only.",
-            crate::host::app_or("This app"),
-            refs.len(),
-            if refs.len() == 1 { "" } else { "s" },
-            names.join(", ")
-        ),
-    )
-    .with_details(json!({
-        "destination": "your fal storage",
-        "provider": "nanobanana",
-        "count": refs.len(),
-        "paths": paths,
-        "confirm_field": CONFIRM_FIELD,
-    })))
-}
-
-/// Upload every local reference to the user's fal storage and rewrite
-/// `params.image_urls` in place. Call only after [`require_confirmation`] and
-/// [`fal_key`] have passed.
-pub fn upload_refs(ctx: &Context, params: &mut Value, refs: &[LocalRef]) -> GenResult<()> {
-    for r in refs {
-        let url = upload_file(ctx, &r.path)?;
+/// Put the uploaded URLs into `params.image_urls`, in the order of `refs`.
+pub fn set_image_urls(params: &mut Value, refs: &[LocalRef], urls: Vec<String>) {
+    for (r, url) in refs.iter().zip(urls) {
         if let Some(slot) = params
             .get_mut("image_urls")
             .and_then(Value::as_array_mut)
@@ -378,7 +414,6 @@ pub fn upload_refs(ctx: &Context, params: &mut Value, refs: &[LocalRef]) -> GenR
             *slot = Value::String(url);
         }
     }
-    Ok(())
 }
 
 /// Stand-in URL used only to price a request whose local references have not
@@ -462,57 +497,11 @@ fn set_param(params: &mut Value, r: &ParamRef, url: &str) {
     }
 }
 
-/// Refuse with `upload_confirmation_required` (listing the files) unless this run is confirmed.
-/// `provider` names the row's provider in the message. Pure: no network, no file read.
-pub fn require_param_confirmation(
-    refs: &[ParamRef],
-    confirmed: bool,
-    provider: &str,
-) -> GenResult<()> {
-    if refs.is_empty() || confirmed {
-        return Ok(());
-    }
-    let names: Vec<String> = refs
-        .iter()
-        .map(|r| {
-            r.path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("image")
-                .to_string()
-        })
-        .collect();
-    let paths: Vec<String> = refs
-        .iter()
-        .map(|r| r.path.to_string_lossy().into_owned())
-        .collect();
-    Err(err(
-        CONFIRMATION_REQUIRED,
-        format!(
-            "{} uploads local files to your fal storage so {provider} can read them ({} local file{}: {}). Send {CONFIRM_FIELD}: true to allow this for this run only.",
-            crate::host::app_or("This app"),
-            refs.len(),
-            if refs.len() == 1 { "" } else { "s" },
-            names.join(", ")
-        ),
-    )
-    .with_details(json!({
-        "destination": "your fal storage",
-        "provider": provider,
-        "count": refs.len(),
-        "paths": paths,
-        "confirm_field": CONFIRM_FIELD,
-    })))
-}
-
-/// Upload every local param file to the user's fal storage and rewrite the params in place.
-/// Call only after [`require_param_confirmation`] and [`fal_key`] have passed.
-pub fn upload_param_refs(ctx: &Context, params: &mut Value, refs: &[ParamRef]) -> GenResult<()> {
-    for r in refs {
-        let url = upload_file(ctx, &r.path)?;
+/// Put the uploaded URLs into the params that held the files, in the order of `refs`.
+pub fn set_param_urls(params: &mut Value, refs: &[ParamRef], urls: Vec<String>) {
+    for (r, url) in refs.iter().zip(urls) {
         set_param(params, r, &url);
     }
-    Ok(())
 }
 
 /// A copy of `params` with each local file replaced by [`PRICING_PLACEHOLDER`] (pricing only).

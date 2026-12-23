@@ -13,7 +13,8 @@
 //!   lora/flux-character-fal.json, lora/training-log.json}`
 //! - `_references/` shared reference images, `_uploads.json` upload cache
 //!   (written by `rightkit_media_gen::fal_storage`, the only upload code; images go to the
-//!   user's own fal storage and only when `lock` is called with `upload:true`),
+//!   user's own fal storage and only when `lock` with `upload:true` brings the app's one-time
+//!   token for exactly these images, kind [`UPLOAD_KIND`]),
 //!   `_trainings/<training_id>.json` training jobs.
 //!
 //! Training spends real money on fal. `train` runs only with an app-minted
@@ -45,7 +46,7 @@ use rightkit_media_gen::{credentials, ledger, store};
 use crate::recipe_catalogue::registry_served;
 #[cfg(feature = "commands")]
 use rightkit_media_gen::fal_storage::{
-    fal_get, fal_key, fal_post_checked, http_error, is_image, redact, upload_bytes, upload_file,
+    fal_get, fal_key, fal_post_checked, http_error, is_image, redact, upload_bytes, Upload,
 };
 
 #[cfg(feature = "commands")]
@@ -749,7 +750,8 @@ fn create(ctx: &Context, input: &Value) -> RecipeResult<Value> {
 
 #[cfg(feature = "commands")]
 fn add_image(ctx: &Context, input: &Value) -> RecipeResult<Value> {
-    let src = rightkit_media_gen::caller_path::caller_path(
+    let src = rightkit_media_gen::caller_path::caller_or_own(
+        ctx,
         text(input, "path").ok_or_else(|| err("invalid_input", "path is required"))?,
     )?;
     if !src.is_file() {
@@ -1320,22 +1322,37 @@ fn lock_with(
                 refs.clear();
             }
             Some((param, _, is_array)) => {
-                let mut urls = Vec::new();
-                for r in &refs {
-                    if r.starts_with("http://") || r.starts_with("https://") {
-                        urls.push(r.clone());
-                    } else if flag(input, "upload") {
-                        urls.push(upload_file(ctx, Path::new(r))?);
-                    } else {
-                        pending.push(r.clone());
-                    }
+                let remote = |r: &&String| r.starts_with("http://") || r.starts_with("https://");
+                let local: Vec<PathBuf> = refs
+                    .iter()
+                    .filter(|r| !remote(r))
+                    .map(PathBuf::from)
+                    .collect();
+                let mut sent = Vec::new();
+                if flag(input, "upload") && !local.is_empty() {
+                    let upload = Upload::of(ctx, UPLOAD_KIND, &local)?;
+                    upload.require_token(input, provider)?;
+                    sent = upload.send(ctx, input)?;
+                } else {
+                    pending.extend(refs.iter().filter(|r| !remote(r)).cloned());
                 }
+                let mut sent = sent.into_iter();
+                let urls: Vec<String> = refs
+                    .iter()
+                    .filter_map(|r| {
+                        if remote(&r) {
+                            Some(r.clone())
+                        } else {
+                            sent.next()
+                        }
+                    })
+                    .collect();
                 if !pending.is_empty() {
                     diag(
                         &mut diagnostics,
                         "warning",
                         format!(
-                            "{} local reference(s) are not uploaded. Lock with upload:true uploads each image to your own fal storage under your fal key so the provider can read it; nothing is sent to any other host.",
+                            "{} local reference(s) are not uploaded. Lock with upload:true, approved in the app, uploads each image to your own fal storage under your fal key so the provider can read it; nothing is sent to any other host.",
                             pending.len()
                         ),
                     );
@@ -1654,6 +1671,37 @@ fn training_approval_view(plan: &Value) -> Value {
         "dataset_hash": plan["dataset"]["hash"],
         "photo_count": plan["dataset"]["photo_count"],
     })
+}
+
+#[cfg(feature = "commands")]
+/// Approval kind of a lock with `upload:true`.
+pub const UPLOAD_KIND: &str = "character_upload";
+
+#[cfg(feature = "commands")]
+/// For `studio.approvals.challenge` (kind [`UPLOAD_KIND`]): the images the lock `params` would
+/// upload now, and the id the user was shown. A host registers it with `register_kind`.
+pub fn upload_approval_inputs(
+    ctx: &Context,
+    params: &Value,
+    draft_id: &str,
+) -> RecipeResult<(Value, String)> {
+    if !params.is_object() {
+        return Err(err("invalid_input", "params must be the lock request"));
+    }
+    let mut preview = params.clone();
+    preview["upload"] = json!(false);
+    let pending: Vec<PathBuf> = lock(ctx, &preview)?["pending_upload"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str().map(PathBuf::from))
+        .collect();
+    if pending.is_empty() {
+        return Err(err("invalid_input", "this lock uploads no local image"));
+    }
+    Ok(Upload::of(ctx, UPLOAD_KIND, &pending)?
+        .consent
+        .for_challenge(draft_id)?)
 }
 
 #[cfg(feature = "commands")]

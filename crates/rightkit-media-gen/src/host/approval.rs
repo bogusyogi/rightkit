@@ -273,3 +273,79 @@ pub fn eyes_record_bound(decision: &Value, current: Option<&str>) -> bool {
         && text("approved_at").is_some()
         && matches!((text("legacy_hash"), current), (Some(bound), Some(now)) if bound == now)
 }
+
+// ---------------------------------------------------------------------------
+// Consent to one action: a flag in a request approves nothing, only the app's token does
+// ---------------------------------------------------------------------------
+
+/// Checks the token in `request` against the challenge issued for `(kind, id, inputs)` and uses it
+/// up. `rightkit_media_gen_approvals::install_consent_check` installs the one hosts use.
+pub type ConsentCheck = fn(
+    ctx: &crate::Context,
+    kind: &str,
+    id: &str,
+    inputs: &Value,
+    request: &Value,
+) -> crate::GenResult<()>;
+
+static CONSENT_CHECK: std::sync::OnceLock<ConsentCheck> = std::sync::OnceLock::new();
+
+/// Install the host's check once at startup. Without one, every action that needs consent is
+/// refused. Returns the rejected check when one is already installed.
+pub fn set_consent_check(check: ConsentCheck) -> Result<(), ConsentCheck> {
+    CONSENT_CHECK.set(check)
+}
+
+/// The request fields that carry the app's token. They are never stored with a job.
+pub const TOKEN_FIELDS: [&str; 2] = ["approval_token", "approval_nonce"];
+
+/// An action the user must approve in the app, bound to what they were shown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Consent {
+    pub kind: &'static str,
+    /// The hash of `inputs`: the draft id and displayed hash of the approval.
+    pub id: String,
+    pub inputs: Value,
+}
+
+impl Consent {
+    pub fn new(kind: &'static str, inputs: Value) -> Self {
+        let id = input_hash(&inputs);
+        Self { kind, id, inputs }
+    }
+
+    /// The approval inputs and displayed hash for `studio.approvals.challenge`, refused when
+    /// `draft_id` is not what the user was shown.
+    pub fn for_challenge(self, draft_id: &str) -> crate::GenResult<(Value, String)> {
+        if self.id != draft_id {
+            return Err(crate::GenError::new(
+                "draft_changed",
+                "What was shown for approval has changed; ask again.",
+            ));
+        }
+        Ok((self.inputs, self.id))
+    }
+
+    /// Whether `request` brings a token this app can check. Pure, so an action is refused before
+    /// anything else happens; only [`Consent::take`] checks and uses the token.
+    pub fn is_presented(&self, request: &Value) -> bool {
+        let given = |key: &&str| request[*key].as_str().is_some_and(|s| !s.trim().is_empty());
+        CONSENT_CHECK.get().is_some() && TOKEN_FIELDS.iter().all(|k| given(&k))
+    }
+
+    /// Check the token and use it up. Call it directly before the action.
+    pub fn take(&self, ctx: &crate::Context, request: &Value) -> crate::GenResult<()> {
+        let check = CONSENT_CHECK.get().ok_or_else(|| {
+            crate::GenError::new(
+                "approval_requires_app",
+                "This action needs an approval that only the app can give.",
+            )
+        })?;
+        check(ctx, self.kind, &self.id, &self.inputs, request)
+    }
+
+    /// `details` of a refusal: what the app passes to its approve command.
+    pub fn details(&self) -> Value {
+        json!({"kind": self.kind, "id": self.id})
+    }
+}

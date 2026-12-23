@@ -15,8 +15,8 @@
 //! both the HTTP status and the body `code` are mapped. Reference images
 //! (`params.image_urls`) turn the same endpoint into an editor/compositor. The API
 //! reads only public http(s) URLs, so `api::generate` uploads a local reference to
-//! the user's own fal storage first (`fal_storage`, only with the per-run
-//! `confirm_fal_upload: true`); a local path that still reaches this adapter is refused.
+//! the user's own fal storage first (`fal_storage`, only with the
+//! app's one-time token for that file); a local path that still reaches this adapter is refused.
 use super::{
     request_may_have_reached, unknown_outcome, Durations, GenRequest, Kind, ModelInfo, Output,
     PollOutcome, Provider, ProviderError, ReferenceInput, SubmitOutcome,
@@ -31,10 +31,10 @@ pub const BASE: &str = "https://api.nanobananaapi.ai";
 
 /// Defensive refusal for a local reference that was not swapped for an uploaded URL.
 /// NanoBananaAPI documents no file upload or inline image data; `api::generate`
-/// uploads to the user's own fal storage (after confirmation) before the job exists,
+/// uploads to the user's own fal storage (after approval) before the job exists,
 /// so this is reached only by a caller that bypassed that step.
 const LOCAL_REFERENCE_REFUSED: &str =
-    "a local reference image reached NanoBanana without being uploaded; send it through generate with confirm_fal_upload: true so it is uploaded to your fal storage first";
+    "a local reference image reached NanoBanana without being uploaded; send it through generate and approve the upload in the app, so it is uploaded to your fal storage first";
 
 const MODEL: &str = "nano-banana-2";
 const GENERATE_PATH: &str = "/api/v1/nanobanana/generate-2";

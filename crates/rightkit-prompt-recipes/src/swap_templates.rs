@@ -202,7 +202,7 @@ fn save(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             .ok_or_else(|| bad("base.url must end in an image or video extension"))?;
         (json!({"url": url}), t)
     } else if let Some(path) = text(base, "path") {
-        let src = rightkit_media_gen::caller_path::caller_path(&path)?;
+        let src = rightkit_media_gen::caller_path::caller_or_own(ctx, &path)?;
         if !src.is_file() {
             return Err(RecipeError::new(
                 "file_not_found",
@@ -507,7 +507,8 @@ fn swap_preflight(ctx: &Context, input: &Value) -> RecipeResult<Value> {
                         ),
                     ));
                 }
-                if !is_url(v) && !rightkit_media_gen::caller_path::caller_path(v)?.is_file() {
+                if !is_url(v) && !rightkit_media_gen::caller_path::caller_or_own(ctx, v)?.is_file()
+                {
                     return Err(RecipeError::new(
                         "file_not_found",
                         format!("slot \"{name}\": file not found: {v}"),
@@ -596,7 +597,7 @@ fn swap_preflight(ctx: &Context, input: &Value) -> RecipeResult<Value> {
     Ok(json!({
         "ok": true, "template_id": id, "route": route, "est_usd": est, "considered": considered,
         "unserved_routes": unserved(), "draft": draft,
-        "upload_confirmation": {"required": !locals.is_empty(), "paths": locals, "confirm_field": "confirm_fal_upload", "note": "Local media is uploaded to fal storage by generate only with this per-run confirmation."},
+        "upload_confirmation": {"required": !locals.is_empty(), "paths": locals, "approval_kind": rightkit_media_gen::fal_storage::UPLOAD_KIND, "note": "generate uploads local media to fal storage only when the run is approved in the app."},
         "next": "Approve with studio.recipes.template_approve, then run its `generate` request through the engine generate command."
     }))
 }

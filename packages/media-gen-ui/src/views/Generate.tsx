@@ -406,7 +406,7 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
           const names = refs.filter((r): r is string => typeof r === 'string' && !/^https?:\/\//i.test(r)).map((r) => baseName(r, 'image'));
           // The engine's details.paths and details.count name what would be uploaded; the request's own names are the fallback.
           if (!(await falUpload.confirm(falUploadNames(e, names), falUploadCount(e) ?? undefined))) return;
-          job = await app.submitCloud({ ...request, confirm_fal_upload: true }, displayName(current.name), effAspect || undefined);
+          job = await app.submitCloud(request, displayName(current.name), effAspect || undefined, e);
         }
         if (kind === 'upscale' || kind === 'lipsync') {
           const ins = kind === 'upscale' ? [imageUrl.trim()] : [videoUrl.trim(), audioUrl.trim()];

@@ -5,8 +5,6 @@ import { useConfirm } from '../lib/confirm.js';
 /** Engine error code for a local reference image that has not been approved for upload. */
 export const FAL_UPLOAD_CONFIRM_CODE = 'upload_confirmation_required';
 
-/** Request field that approves one run's upload. Send the boolean `true` per run; never store or default it. */
-export const FAL_UPLOAD_CONFIRM_FIELD = 'confirm_fal_upload';
 
 export const FAL_UPLOAD_CONFIRM_TEXT = 'This uploads this image to your fal storage so NanoBanana can read it.';
 

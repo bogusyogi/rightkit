@@ -932,7 +932,7 @@ fn image_ext(path: &Path) -> bool {
 }
 
 #[cfg(feature = "commands")]
-fn normalize_references(refs: Option<&Value>) -> RecipeResult<Vec<String>> {
+fn normalize_references(ctx: &Context, refs: Option<&Value>) -> RecipeResult<Vec<String>> {
     let bad = |m: String| RecipeError::new("invalid_input", m);
     let Some(refs) = refs.filter(|v| !v.is_null()) else {
         return Ok(vec![]);
@@ -953,7 +953,7 @@ fn normalize_references(refs: Option<&Value>) -> RecipeResult<Vec<String>> {
         let Some(s) = r.as_str().filter(|s| !s.trim().is_empty()) else {
             return Err(bad("Image references must be non-empty path strings".into()));
         };
-        let p = rightkit_media_gen::caller_path::caller_path(s)?;
+        let p = rightkit_media_gen::caller_path::caller_or_own(ctx, s)?;
         if !p.exists() {
             return Err(bad(format!("Image reference does not exist: {s}")));
         }
@@ -997,7 +997,7 @@ struct ImageRequest {
 }
 
 #[cfg(feature = "commands")]
-fn normalize_request(input: &Value) -> RecipeResult<ImageRequest> {
+fn normalize_request(ctx: &Context, input: &Value) -> RecipeResult<ImageRequest> {
     let bad = |m: &str| RecipeError::new("invalid_input", m.to_string());
     let g = |k: &str| get(input, k);
     let prompt = opt_string(g("prompt"));
@@ -1060,7 +1060,7 @@ fn normalize_request(input: &Value) -> RecipeResult<ImageRequest> {
     let brand = opt_string(g("brand"))
         .filter(|b| catalog::brands().contains(b))
         .unwrap_or_else(|| "NA".into());
-    let references = normalize_references(g("references"))?;
+    let references = normalize_references(ctx, g("references"))?;
     let mode = match opt_string(g("mode")).as_deref() {
         Some(m @ ("text_to_image" | "image_to_image")) => m.to_string(),
         _ if !references.is_empty() => "image_to_image".into(),
@@ -1430,7 +1430,7 @@ fn draft_path(ctx: &Context, id: &str) -> RecipeResult<PathBuf> {
 
 #[cfg(feature = "commands")]
 fn make_draft(ctx: &Context, input: &Value, persist: bool) -> RecipeResult<Value> {
-    let req = normalize_request(input)?;
+    let req = normalize_request(ctx, input)?;
     let built = match build(&req) {
         Ok(b) => b,
         Err(e) => return Ok(e.to_json()),

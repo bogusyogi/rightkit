@@ -25,9 +25,8 @@
 //! Creation cost is account/plan gated: HeyGen publishes no API price. Results carry
 //! `est_usd:null` plus [`price_notice`] (`cost_notice`, `price_published:false`), never an
 //! invented amount and never a reservation. Because the app cannot cap an unpriced spend, a real
-//! (non-dry-run) create needs the explicit per-run `confirm_unpublished_price:true`
-//! ([`CONFIRM_FIELD`]; same pattern as `confirm_fal_upload`; never defaulted, stored or inferred),
-//! else it is refused with `price_confirmation_required` before any key lookup or network call.
+//! (non-dry-run) create needs the one-time token the app mints when the user approves exactly this
+//! request ([`price_approval_inputs`]; no request field allows it), else it is refused with `price_confirmation_required` before any key lookup or network call.
 //! `dry_run:true` validates the input and returns the exact request body with no network call.
 //!
 //! Commands:
@@ -73,6 +72,7 @@ fn models_handler(ctx: &Context, name: &str, input: &Value) -> GenResult<Value> 
         )),
     }
 }
+use crate::host::approval::{Consent, TOKEN_FIELDS};
 use crate::host::http::{Http, HttpError, Request, Response};
 use crate::{ledger, store};
 
@@ -88,8 +88,40 @@ pub const COMMANDS: &[&str] = &[
     "studio.avatars.review",
 ];
 
-/// Per-run consent for an unpriced spend. Only the JSON boolean `true` counts.
-pub const CONFIRM_FIELD: &str = "confirm_unpublished_price";
+/// Approval kinds of an unpriced spend, one for each create command: `avatar_twin` approves
+/// `studio.avatars.create_twin`, and so on.
+pub const PRICE_KINDS: [&str; 3] = ["avatar_twin", "avatar_photo", "avatar_prompt"];
+
+fn price_consent(kind: Kind, input: &Value) -> Consent {
+    let mut request = input.clone();
+    if let Some(o) = request.as_object_mut() {
+        for k in ["dry_run"].iter().chain(&TOKEN_FIELDS) {
+            o.remove(*k);
+        }
+    }
+    let name = match kind {
+        Kind::Twin => PRICE_KINDS[0],
+        Kind::Photo => PRICE_KINDS[1],
+        Kind::Prompt => PRICE_KINDS[2],
+    };
+    Consent::new(name, json!({"kind": name, "request": request}))
+}
+
+/// For `studio.approvals.challenge` (one of [`PRICE_KINDS`]): the create request the user approves
+/// and the id they were shown, which the engine's refusal names in `details.approval`.
+pub fn price_approval_inputs(
+    kind: &str,
+    request: &Value,
+    draft_id: &str,
+) -> GenResult<(Value, String)> {
+    let kind = match PRICE_KINDS.iter().position(|k| *k == kind) {
+        Some(0) => Kind::Twin,
+        Some(1) => Kind::Photo,
+        Some(2) => Kind::Prompt,
+        _ => return Err(bad(format!("unknown approval kind \"{kind}\""))),
+    };
+    price_consent(kind, request).for_challenge(draft_id)
+}
 /// The notice with the neutral wording ("the app"); what [`price_notice`] returns when the host
 /// set no `app_name`.
 pub const PRICE_NOTICE: &str = "Price not published: HeyGen does not publish an API price for avatar creation, so the app cannot estimate or reserve it. It may use your HeyGen plan credits or bill your account, and it is not counted against the app's daily cap.";
@@ -408,7 +440,13 @@ fn content_type(path: &Path, want_video: bool) -> GenResult<&'static str> {
 }
 
 /// Exactly one of `<prefix>_path|_url|_asset_id` (or the keys in `keys`).
-fn source_from(v: &Value, keys: [&str; 3], label: &str, want_video: bool) -> GenResult<Source> {
+fn source_from(
+    ctx: &Context,
+    v: &Value,
+    keys: [&str; 3],
+    label: &str,
+    want_video: bool,
+) -> GenResult<Source> {
     let given: Vec<(usize, &str)> = keys
         .iter()
         .enumerate()
@@ -423,7 +461,7 @@ fn source_from(v: &Value, keys: [&str; 3], label: &str, want_video: bool) -> Gen
     let (which, value) = given[0];
     match which {
         0 => {
-            let path = crate::caller_path::caller_path(value)?;
+            let path = crate::caller_path::caller_or_own(ctx, value)?;
             let ct = content_type(&path, want_video)?;
             let meta = std::fs::metadata(&path)
                 .map_err(|_| bad(format!("{} does not exist", path.display())))?;
@@ -457,7 +495,7 @@ fn source_from(v: &Value, keys: [&str; 3], label: &str, want_video: bool) -> Gen
 }
 
 /// Reference images: `[{path|url|asset_id}]`, at most three.
-fn references_from(input: &Value) -> GenResult<Vec<Source>> {
+fn references_from(ctx: &Context, input: &Value) -> GenResult<Vec<Source>> {
     let Some(list) = input.get("reference_images") else {
         return Ok(vec![]);
     };
@@ -473,6 +511,7 @@ fn references_from(input: &Value) -> GenResult<Vec<Source>> {
         .enumerate()
         .map(|(i, r)| {
             source_from(
+                ctx,
                 r,
                 ["path", "url", "asset_id"],
                 &format!("reference_images[{i}]"),
@@ -547,12 +586,14 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
     }
     let plan = match kind {
         Kind::Twin => Plan::File(source_from(
+            ctx,
             input,
             ["video_path", "video_url", "video_asset_id"],
             "training video",
             true,
         )?),
         Kind::Photo => Plan::File(source_from(
+            ctx,
             input,
             ["image_path", "image_url", "image_asset_id"],
             "source image",
@@ -567,7 +608,7 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
             }
             Plan::Prompt {
                 prompt: prompt.to_string(),
-                refs: references_from(input)?,
+                refs: references_from(ctx, input)?,
             }
         }
     };
@@ -589,18 +630,25 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
         .and_then(Value::as_bool)
         .unwrap_or(kind.needs_consent());
 
-    if !dry_run && input.get(CONFIRM_FIELD).and_then(Value::as_bool) != Some(true) {
+    let price = price_consent(kind, input);
+    if !dry_run && !price.is_presented(input) {
         return Err(GenError::new(
             "price_confirmation_required",
-            format!("{} Send {CONFIRM_FIELD}: true to create this avatar for this run only.", price_notice()),
+            format!(
+                "{} Approve this one creation in the app; no request field allows it.",
+                price_notice()
+            ),
         )
-        .with_details(json!({"confirm_field": CONFIRM_FIELD, "price_published": false, "cost_notice": price_notice()})));
+        .with_details(json!({"approval": price.details(), "price_published": false, "cost_notice": price_notice()})));
     }
 
     let client = if dry_run {
         None
     } else {
-        Some(Client::new(base, key(ctx)?))
+        let client = Client::new(base, key(ctx)?);
+        // Directly before the first call, which uploads the sources.
+        price.take(ctx, input)?;
+        Some(client)
     };
     let mut uploaded = Vec::new();
     let mut body = Map::new();
@@ -653,7 +701,6 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
             "est_usd": null,
             "price_published": false,
             "cost_notice": price_notice(),
-            "confirm_field": CONFIRM_FIELD,
             "note": "Nothing was sent. HeyGen avatar creation cost is account/plan gated.",
         }));
     };
@@ -663,10 +710,9 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
     // refusal that sends nothing leaves no row.
     ledger::audit_setting(
         &store::open(ctx)?,
-        "avatar.confirm_unpublished_price",
+        "avatar.approve_unpublished_price",
         &json!({
-            "confirm_field": CONFIRM_FIELD,
-            "confirmed": true,
+            "approval": price.details(),
             "avatar_type": kind.api_type(),
             "name": name,
             "avatar_group_id": group,
@@ -1204,7 +1250,7 @@ fn prepared(ctx: &Context, input: &Value, kind: GenKind, mode: &str) -> GenResul
         let audio = text(input, "audio_path")
             .ok_or_else(|| bad(format!("{model} needs a local audio_path")))?;
         for (k, v) in [("image_path", image), ("audio_path", audio)] {
-            if !crate::caller_path::caller_path(v)?.is_file() {
+            if !crate::caller_path::caller_or_own(ctx, v)?.is_file() {
                 return Err(bad(format!("{k} not found: {v}")));
             }
         }

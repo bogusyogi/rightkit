@@ -5,6 +5,7 @@
 use serde_json::{json, Value};
 use std::io::Write as _;
 
+use crate::host::approval::TOKEN_FIELDS;
 use crate::providers::{self, GenRequest, Provider};
 use crate::routing::{self, EngineRoute};
 use crate::{credentials, fal_storage, jobs, ledger, library, store, Context, GenError, GenResult};
@@ -143,18 +144,18 @@ pub fn models_with(ctx: &Context, providers: Providers, _input: &Value) -> GenRe
 ///
 /// NanoBanana reads only https URLs. A local file in `params.image_urls` is
 /// uploaded to the user's own fal storage (`fal_storage`) before the job is
-/// created, and only when this call carries `confirm_fal_upload: true` (the JSON
-/// boolean, per run, never stored). Without it the call fails with
+/// created, and only when this call carries the app's one-time token for exactly these files
+/// (`approval_token`, `approval_nonce`; never stored). Without it the call fails with
 /// `upload_confirmation_required` before any network call or spend reservation;
 /// without a fal key it fails with `no_key`. A dry run neither uploads nor needs
-/// the confirmation: it reports `requires_fal_upload_confirmation` and the paths.
+/// the approval: it reports `requires_fal_upload_confirmation` and the paths.
 pub fn generate(ctx: &Context, input: &Value, dry_run: bool) -> GenResult<Value> {
     generate_with(ctx, &providers::registry(), input, dry_run)
 }
 
 /// Top-level keys `generate` accepts: the request fields, plus the engine controls
 /// the CLI and sidecar add or strip (`request_id`, `dry_run`, `wait`, `wait_timeout_s`),
-/// the per-run upload consent `confirm_fal_upload` (never stored in the job), and the optional
+/// the app's one-time token for an upload (`approval_token`, `approval_nonce`), and the optional
 /// scope ids `venture`, `channel`, `account` (all three together; stored on the job as `scope`).
 /// `route` is not here: only the engine writes it (see `routing::EngineRoute`), and a caller's
 /// `route` is refused before this check.
@@ -168,7 +169,8 @@ pub const GENERATE_KEYS: &[&str] = &[
     "dry_run",
     "wait",
     "wait_timeout_s",
-    "confirm_fal_upload",
+    "approval_token",
+    "approval_nonce",
     "venture",
     "channel",
     "account",
@@ -210,6 +212,78 @@ pub fn generate_with(
     generate_routed_with(ctx, providers, input, dry_run, None)
 }
 
+/// The provider's request in a `generate` input, without the engine's own fields.
+fn parse_request(input: &Value) -> GenResult<GenRequest> {
+    let mut body = input.clone();
+    if let Some(o) = body.as_object_mut() {
+        for k in [
+            "caller_budget",
+            "request_id",
+            "dry_run",
+            "wait",
+            "wait_timeout_s",
+            "venture",
+            "channel",
+            "account",
+        ]
+        .iter()
+        .chain(&TOKEN_FIELDS)
+        {
+            o.remove(*k);
+        }
+    }
+    serde_json::from_value(body)
+        .map_err(|e| GenError::new("invalid_input", format!("bad generate request: {e}")))
+}
+
+/// The local files a request names: NanoBanana's references, or the files in the url params a
+/// catalogue row declares. Never both.
+fn local_files(req: &GenRequest) -> (Vec<fal_storage::LocalRef>, Vec<fal_storage::ParamRef>) {
+    if req.provider == "nanobanana" {
+        return (fal_storage::local_image_refs(&req.params), Vec::new());
+    }
+    if providers::is_builtin(&req.provider, &req.model) {
+        return (Vec::new(), Vec::new());
+    }
+    let params = crate::catalogue::Catalogue::get()
+        .find(&req.provider, &req.model)
+        .map(|e| fal_storage::local_param_refs(&req.params, &e.url_params()))
+        .unwrap_or_default();
+    (Vec::new(), params)
+}
+
+fn upload_of(
+    ctx: &Context,
+    refs: &[fal_storage::LocalRef],
+    params: &[fal_storage::ParamRef],
+) -> GenResult<Option<fal_storage::Upload>> {
+    let paths: Vec<_> = refs
+        .iter()
+        .map(|r| r.path.clone())
+        .chain(params.iter().map(|r| r.path.clone()))
+        .collect();
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    fal_storage::Upload::of(ctx, fal_storage::UPLOAD_KIND, &paths).map(Some)
+}
+
+/// For `studio.approvals.challenge` (kind [`fal_storage::UPLOAD_KIND`]): the files `request`, a
+/// `generate` input, would upload now, and the id the user was shown. The engine's refusal names
+/// that id in `details.approval`.
+pub fn upload_approval_inputs(
+    ctx: &Context,
+    request: &Value,
+    draft_id: &str,
+) -> GenResult<(Value, String)> {
+    reject_unknown_keys(request)?;
+    let (refs, params) = local_files(&parse_request(request)?);
+    upload_of(ctx, &refs, &params)?
+        .ok_or_else(|| GenError::new("invalid_input", "this request uploads no local file"))?
+        .consent
+        .for_challenge(draft_id)
+}
+
 /// [`generate_with`] carrying the engine's own routing record, which only `routing::route_generate`
 /// creates. The record is never read from `input`: a `route` key in `input` is refused.
 pub fn generate_routed_with(
@@ -231,22 +305,8 @@ pub fn generate_routed_with(
         .get("request_id")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
-    let mut body = input.clone();
-    if let Some(o) = body.as_object_mut() {
-        o.remove("caller_budget");
-        o.remove("request_id");
-        o.remove("dry_run");
-        o.remove("wait");
-        o.remove("wait_timeout_s");
-        o.remove(fal_storage::CONFIRM_FIELD);
-        for k in ["venture", "channel", "account"] {
-            o.remove(k);
-        }
-    }
     let route = route.map(|r| r.value().clone());
-    let upload_confirmed = fal_storage::confirmed(input);
-    let mut req: GenRequest = serde_json::from_value(body)
-        .map_err(|e| GenError::new("invalid_input", format!("bad generate request: {e}")))?;
+    let mut req = parse_request(input)?;
     // A prompt is required unless the request names audio instead (HeyGen and WaveSpeed avatar
     // families take `params.audio_url` in place of a script). Those providers then judge the
     // request themselves, so an audio-only avatar gets its own refusal, never this generic one.
@@ -269,22 +329,9 @@ pub fn generate_routed_with(
             format!("{} has no {:?} model {}", req.provider, req.kind, req.model),
         ));
     }
-    // Local NanoBanana references and local files in catalogue-declared url params are priced as if
-    // uploaded; the upload itself happens below, after consent, the fal key and the spend check.
-    let local_refs = if req.provider == "nanobanana" {
-        fal_storage::local_image_refs(&req.params)
-    } else {
-        Vec::new()
-    };
-    let param_refs =
-        if req.provider != "nanobanana" && !providers::is_builtin(&req.provider, &req.model) {
-            crate::catalogue::Catalogue::get()
-                .find(&req.provider, &req.model)
-                .map(|e| fal_storage::local_param_refs(&req.params, &e.url_params()))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+    // Local files are priced as if uploaded; the upload itself happens below, after the approval,
+    // the fal key and the spend check.
+    let (local_refs, param_refs) = local_files(&req);
     let priced = if !local_refs.is_empty() {
         let mut copy = req.clone();
         copy.params = fal_storage::priced_params(&req.params, &local_refs);
@@ -335,11 +382,11 @@ pub fn generate_routed_with(
         return Ok(out);
     }
 
-    // Consent and the user's own fal key come before any network call, key lookup
+    // The approval and the user's own fal key come before any network call, key lookup
     // for the provider, or ledger access.
-    fal_storage::require_confirmation(&local_refs, upload_confirmed)?;
-    fal_storage::require_param_confirmation(&param_refs, upload_confirmed, &req.provider)?;
-    if !local_refs.is_empty() || !param_refs.is_empty() {
+    let upload = upload_of(ctx, &local_refs, &param_refs)?;
+    if let Some(upload) = &upload {
+        upload.require_token(input, &req.provider)?;
         fal_storage::fal_key(ctx)?;
     }
 
@@ -362,12 +409,14 @@ pub fn generate_routed_with(
     } else {
         ledger::check(&db, est)?;
     }
-    // Confirmed, keyed and within the cap: only now does the image leave this machine.
-    if !local_refs.is_empty() {
-        fal_storage::upload_refs(ctx, &mut req.params, &local_refs)?;
-    }
-    if !param_refs.is_empty() {
-        fal_storage::upload_param_refs(ctx, &mut req.params, &param_refs)?;
+    // Approved, keyed and within the cap: only now do the files leave this machine.
+    if let Some(upload) = &upload {
+        let urls = upload.send(ctx, input)?;
+        if param_refs.is_empty() {
+            fal_storage::set_image_urls(&mut req.params, &local_refs, urls);
+        } else {
+            fal_storage::set_param_urls(&mut req.params, &param_refs, urls);
+        }
     }
     // The scope rides in the stored request beside the GenRequest fields (providers ignore it);
     // the job record reads it back as `scope`.

@@ -1076,7 +1076,7 @@ pub fn delete_asset_command(
     {
         (id.to_string(), None)
     } else if let Some(p) = input["path"].as_str() {
-        let path = crate::caller_path::caller_path(p)?;
+        let path = crate::caller_path::caller_or_own(ctx, p)?;
         if !path.is_absolute() {
             return Err(invalid("path must be absolute"));
         }

@@ -7,7 +7,7 @@ templates and production panels.
 | Item | Value |
 |---|---|
 | Where it runs | App webview UI (React) |
-| Version | 0.2.1 |
+| Version | 0.3.0 |
 | License | MIT OR Apache-2.0 |
 
 ## Entry points

@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.2.2 (2026-11-16)
+## 0.3.0
 
+- **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
+- **Breaking**, security: locking a character with `upload: true` needs the user's one-time approval of its images (`character_upload`; the host registers `characters::upload_approval_inputs`). `confirm_fal_upload` grants nothing.
+- The swap preflight names the approval kind (`approval_kind`) in place of `confirm_field`.
 - Security: character images, image references, template base files, swap slots and `content_root` refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.
 - Added `register_approval_kinds()` (feature `commands`): registers the `recipes`, `recipe_templates` and `video_templates` approval kinds, so `studio.approvals.challenge` resolves a stored draft's inputs (#1516).
 

@@ -46,9 +46,6 @@ pub struct GenerateRequest {
     /// Idempotency key: the same id always maps to the same job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// Per-run consent to upload a local reference to the user's own fal storage (never stored).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confirm_fal_upload: Option<bool>,
     /// Scope ids (all three together), stored on the job and its assets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<Scope>,
@@ -76,7 +73,6 @@ impl GenerateRequest {
             prompt: prompt.into(),
             params: Map::new(),
             request_id: None,
-            confirm_fal_upload: None,
             scope: None,
         }
     }
@@ -96,11 +92,6 @@ impl GenerateRequest {
         self
     }
 
-    pub fn confirm_fal_upload(mut self, confirmed: bool) -> Self {
-        self.confirm_fal_upload = Some(confirmed);
-        self
-    }
-
     /// The `generate` command input this request is.
     pub fn to_input(&self) -> Value {
         let mut v = json!({
@@ -112,9 +103,6 @@ impl GenerateRequest {
         });
         if let Some(id) = &self.request_id {
             v["request_id"] = json!(id);
-        }
-        if let Some(c) = self.confirm_fal_upload {
-            v[crate::fal_storage::CONFIRM_FIELD] = json!(c);
         }
         if let Some(s) = &self.scope {
             v["venture"] = json!(s.venture);

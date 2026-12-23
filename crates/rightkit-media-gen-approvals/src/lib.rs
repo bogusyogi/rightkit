@@ -65,6 +65,7 @@ use serde_json::{json, Map, Value};
 use rightkit_approvals::{
     rules, Binding, Error, FileStore, Proof, Record, Refusal, Request, Store,
 };
+use rightkit_media_gen::avatars::{price_approval_inputs, PRICE_KINDS};
 use rightkit_media_gen::{Context, GenError, GenResult};
 
 /// The token primitives (mint, verify, input hash, challenge and receipt files) shared by the
@@ -723,11 +724,28 @@ pub fn consume(
     }))
 }
 
+/// Let `rightkit-media-gen` ask for these approvals before it uploads a local file or starts an
+/// unpriced spend. Call it once at startup; without it both are refused. Returns `false` when a
+/// check is already installed.
+pub fn install_consent_check() -> bool {
+    proto::set_consent_check(take_consent).is_ok()
+}
+
+fn take_consent(
+    ctx: &Context,
+    kind: &str,
+    id: &str,
+    inputs: &Value,
+    request: &Value,
+) -> GenResult<()> {
+    consume(ctx, &gate(request)?, kind, id, inputs, id).map(drop)
+}
+
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
 
-/// `studio.approvals.challenge {kind, draft_id, params?}` (`params` only for `character_training` and `eyes`): a fresh single-use challenge for the draft as it
+/// `studio.approvals.challenge {kind, draft_id, params?}` (`params` for the kinds that need the request itself): a fresh single-use challenge for the draft as it
 /// stands. Anyone may ask; the challenge alone approves nothing.
 /// Resolves a host draft kind's approval inputs: `(ctx, draft_id, params)` to
 /// `(inputs, legacy hash)`, where `inputs` is the kind's approval-input view of the draft as it
@@ -742,8 +760,8 @@ fn resolvers() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, I
 }
 
 /// Register the inputs resolver of a host draft kind (`recipes`, `eyes`, ...). A later
-/// registration of the same kind replaces the earlier one. `blender_finish` and `eyes` are built
-/// in.
+/// registration of the same kind replaces the earlier one. `blender_finish`, `eyes`, `fal_upload` and
+/// the avatar price kinds are built in.
 pub fn register_kind(kind: &str, resolver: InputsResolver) {
     resolvers()
         .lock()
@@ -766,6 +784,10 @@ fn handle_challenge(ctx: &Context, input: &Value) -> GenResult<Value> {
         blender_inputs(params, id).map(|(_, inputs, hash)| (inputs, hash))?
     } else if kind == eyes::KIND {
         eyes::approval_inputs(ctx, params, id)?
+    } else if kind == rightkit_media_gen::fal_storage::UPLOAD_KIND {
+        rightkit_media_gen::api::upload_approval_inputs(ctx, params, id)?
+    } else if PRICE_KINDS.contains(&kind) {
+        price_approval_inputs(kind, params, id)?
     } else {
         let resolver = resolvers()
             .lock()
@@ -783,6 +805,8 @@ fn handle_challenge(ctx: &Context, input: &Value) -> GenResult<Value> {
                     .collect();
                 known.push(proto::BLENDER_KIND.to_string());
                 known.push(eyes::KIND.to_string());
+                known.push(rightkit_media_gen::fal_storage::UPLOAD_KIND.to_string());
+                known.extend(PRICE_KINDS.map(String::from));
                 return Err(GenError::new(
                     "invalid_input",
                     format!("unknown approval kind \"{kind}\" ({})", known.join(", ")),
@@ -1000,5 +1024,106 @@ mod app_program_tests {
             None,
             Some("demo-engine")
         ));
+    }
+}
+
+#[cfg(test)]
+mod upload_consent_tests {
+    use super::*;
+    use rightkit_media_gen::fal_storage::{Upload, UPLOAD_KIND};
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "rightkit-upload-token-{name}-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn upload(ctx: &Context, path: &Path) -> Upload {
+        Upload::of(ctx, UPLOAD_KIND, &[path.to_path_buf()]).unwrap()
+    }
+
+    /// What the app does when the user approves `request`: the engine's challenge and a token for it.
+    fn approve(ctx: &Context, request: &Value, id: &str) -> Gate {
+        let challenge = handle(
+            ctx,
+            "studio.approvals.challenge",
+            &json!({"kind": UPLOAD_KIND, "draft_id": id, "params": request}),
+        )
+        .unwrap();
+        let text = |key: &str| challenge[key].as_str().unwrap().to_string();
+        assert_eq!(text("legacy_hash"), id);
+        let nonce = text("nonce");
+        Gate {
+            secret: SECRET.into(),
+            channel: CHANNEL_TEST,
+            origin: Origin::default(),
+            token: proto::mint_token(SECRET, UPLOAD_KIND, id, &text("input_hash"), &nonce),
+            nonce,
+        }
+    }
+
+    fn request(path: &Path) -> Value {
+        json!({
+            "kind": "image", "provider": "nanobanana", "model": "nano-banana-2", "prompt": "a cup",
+            "params": {"image_urls": [path.to_string_lossy()]},
+        })
+    }
+
+    fn take(ctx: &Context, gate: &Gate, upload: &Upload) -> GenResult<Value> {
+        let asked = &upload.consent;
+        consume(ctx, gate, asked.kind, &asked.id, &asked.inputs, &asked.id)
+    }
+
+    #[test]
+    fn a_token_serves_its_own_file_once() {
+        let temp = Temp::new("once");
+        let ctx = Context::new(temp.0.join("data"));
+        let (a, b) = (temp.file("a.png", b"one"), temp.file("b.png", b"one"));
+        let approved = upload(&ctx, &a);
+        let gate = approve(&ctx, &request(&a), &approved.consent.id);
+
+        assert!(take(&ctx, &gate, &upload(&ctx, &b)).is_err());
+        take(&ctx, &gate, &approved).unwrap();
+        let again = take(&ctx, &gate, &approved).unwrap_err();
+        assert_eq!(again.code, "approval_token_used");
+    }
+
+    #[test]
+    fn a_token_does_not_serve_a_file_changed_since() {
+        let temp = Temp::new("changed");
+        let ctx = Context::new(temp.0.join("data"));
+        let a = temp.file("a.png", b"one");
+        let shown = upload(&ctx, &a).consent.id;
+        let gate = approve(&ctx, &request(&a), &shown);
+
+        temp.file("a.png", b"two");
+        assert!(take(&ctx, &gate, &upload(&ctx, &a)).is_err());
+        let stale = handle(
+            &ctx,
+            "studio.approvals.challenge",
+            &json!({"kind": UPLOAD_KIND, "draft_id": shown, "params": request(&a)}),
+        );
+        assert_eq!(stale.unwrap_err().code, "draft_changed");
     }
 }

@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::caller_path::caller_path;
+use crate::caller_path::{caller_or_own, caller_path};
 use crate::providers::qts::qts_models as models;
 use crate::providers::{self, qts, GenRequest, Kind, Output, Provider, SubmitOutcome};
 use crate::{api, credentials, jobs, library, store};
@@ -986,8 +986,10 @@ fn clone_with(ctx: &Context, el_base: &str, input: &Value) -> GenResult<Value> {
     if name.chars().count() > 100 {
         return Err(bad("name is longer than 100 characters"));
     }
-    let audio =
-        caller_path(str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?)?;
+    let audio = caller_or_own(
+        ctx,
+        str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?,
+    )?;
     let ext = audio
         .extension()
         .and_then(|e| e.to_str())
@@ -1510,8 +1512,10 @@ fn clone_local(ctx: &Context, input: &Value) -> GenResult<Value> {
     if name.chars().count() > 100 {
         return Err(bad("name is longer than 100 characters"));
     }
-    let audio =
-        caller_path(str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?)?;
+    let audio = caller_or_own(
+        ctx,
+        str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?,
+    )?;
     let ext = audio
         .extension()
         .and_then(|e| e.to_str())

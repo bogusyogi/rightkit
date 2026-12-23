@@ -4,7 +4,7 @@ export { mediaGenClient, setMediaGenClient, tauriClient, type MediaGenClient } f
 
 /** True when the host's client reaches an engine on this machine (desktop-only features). */
 export const isTauri = (): boolean => mediaGenClient().isDesktop();
-import { toError } from './engine-error.js';
+import { errorDetails, toError } from './engine-error.js';
 import { priceFactsFromModalities, type ModelFacts, type ModelPriceFacts } from './gen-params.js';
 export type { ModelPriceFacts } from './gen-params.js';
 import type { RentalsEnforceReport, RentalsListing, RentalWorkerRecord } from '../views/rentals-logic.js';
@@ -203,12 +203,6 @@ export interface GenerateRequest {
   prompt: string;
   params?: Record<string, unknown>;
   request_id?: string;
-  /**
-   * Per-run approval to upload local reference images to the person's own fal storage.
-   * Send `true` only for the run the person just confirmed; the engine refuses a local
-   * NanoBanana reference with `upload_confirmation_required` without it.
-   */
-  confirm_fal_upload?: boolean;
 }
 
 /** Latest `job.progress` event from the engine. */
@@ -270,7 +264,11 @@ async function engine<T>(method: string, params: Record<string, unknown> = {}): 
   }
 }
 
-export type ApprovalKind = 'recipes' | 'video_templates' | 'recipe_templates' | 'character_training' | 'eyes' | 'blender_finish';
+export type ApprovalKind = 'recipes' | 'video_templates' | 'recipe_templates' | 'character_training' | 'eyes' | 'blender_finish' | EngineApprovalKind;
+
+/** Kinds the engine itself asks for: it refuses the action and names the approval in `details.approval`. */
+export type EngineApprovalKind = 'fal_upload' | 'character_upload' | 'avatar_twin' | 'avatar_photo' | 'avatar_prompt';
+const ENGINE_APPROVALS: readonly string[] = ['fal_upload', 'character_upload', 'avatar_twin', 'avatar_photo', 'avatar_prompt'] satisfies EngineApprovalKind[];
 
 /**
  * Approve a preflight draft as the user. Call it only from the approve button's click handler: the
@@ -291,6 +289,17 @@ export async function approveDraft<T>(kind: ApprovalKind, draftId: string, displ
   } catch (error) {
     throw toError(error);
   }
+}
+
+/**
+ * Run a request the engine refused until the user approves it, such as an upload of local files. Call it
+ * only once the user agreed to what the refusal names: the app mints a one-time token for exactly those
+ * files, or that request, and runs it. A refusal that asks for no approval is thrown again.
+ */
+export async function approveRefused<T>(refusal: unknown, request: Record<string, unknown>): Promise<T> {
+  const asked = errorDetails(refusal)?.approval as { kind?: unknown; id?: unknown } | undefined;
+  if (typeof asked?.kind !== 'string' || typeof asked.id !== 'string' || !ENGINE_APPROVALS.includes(asked.kind)) throw refusal;
+  return approveDraft<T>(asked.kind as EngineApprovalKind, asked.id, asked.id, request);
 }
 
 /** Call a `studio.<area>.<verb>` engine command (the studio crates: rightkit-prompt-recipes, rightkit-media-gen-models, ...). */
@@ -392,8 +401,15 @@ export const setCredential = (provider: string, apiKey: string) =>
   command<unknown>('credentials.set', { provider, api_key: apiKey });
 export const testCredential = (provider: string) =>
   command<{ ok: boolean; message: string }>('credentials.test', { provider });
-export const submitGeneration = (request: GenerateRequest) =>
-  command<{ job_id: string; status: string; est_usd: number }>('generate', { ...request });
+export interface Submitted {
+  job_id: string;
+  status: string;
+  est_usd: number;
+}
+
+/** `refusal` is the engine's refusal of this request that the user has just agreed to. */
+export const submitGeneration = (request: GenerateRequest, refusal?: unknown) =>
+  refusal ? approveRefused<Submitted>(refusal, { ...request }) : command<Submitted>('generate', { ...request });
 /** The engine's own reserved estimate for these exact params: `generate` with `dry_run`, which stores and sends nothing. */
 export const estimateGeneration = (request: GenerateRequest) =>
   command<{ dry_run: boolean; est_usd: number }>('generate', { ...request, dry_run: true });
