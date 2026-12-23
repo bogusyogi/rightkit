@@ -2,6 +2,9 @@
 
 ## 0.8.23
 
+- Additive. Feature `cli-accounts` (off by default): `cli_accounts`, the `list_cli_account_profiles` and `login_cli_provider` Tauri commands, moved from an app.
+- Additive. `script_actions`: the `execute_script_action` command; the host manages `ScriptActionAllowlist` with its action names.
+- Requires `rightkit-deep-link` 0.1.3.
 - Additive. Feature `daemon-host`: `daemon_host::{DaemonHost, DaemonHostSpec, DaemonConnection}`, the supervisor for a detached loopback daemon. The host gives the daemon discovery, the command and the presence names.
 - `pending_route::PendingRoute`: the section a window was asked to show before its page was ready.
 - `site`: containment of relative paths and links in a site root (`resolve_relative_in_root`, `resolve_link_in_root`, `is_safe_document_link`, `authorize_relative_document`). An `index.html` link that leaves the root is refused, and so are links to `.env.*` and `.netrc`.
