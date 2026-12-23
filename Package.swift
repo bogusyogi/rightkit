@@ -273,7 +273,7 @@ let package = Package(
         .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"], path: "swift/RightKitSwift/Tests/RightKitPresentationTests"),
         .target(name: "RightKitFinderMenu", path: "swift/RightKitSwift/Sources/RightKitFinderMenu", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitDiskImage", path: "swift/RightKitSwift/Sources/RightKitDiskImage", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], path: "swift/RightKitSwift/Sources/RightKitAgentSessions"),
+        .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], path: "swift/RightKitSwift/Sources/RightKitAgentSessions", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitLauncher"),
         .target(name: "RightKitPresentation", path: "swift/RightKitSwift/Sources/RightKitPresentation"),
         .target(name: "RightKitStorageClient", dependencies: ["RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitStorageClient", swiftSettings: [.swiftLanguageMode(.v5)]),
