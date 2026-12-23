@@ -1,15 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { Checkbox, Popover, Select } from "@rightkit/react-shell/react";
 
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 import type { InferenceSelection } from "@rightkit/agent-ui-core/lib/types/inference";
-import {
-  useConnectionProfilesStore,
-  type ConnectionProfile,
-  type ConnectionProfileKind,
-  type EditableConnectionInput,
+import type {
+  ConnectionProfile,
+  ConnectionProfileKind,
 } from "@rightkit/agent-ui-core/state/connectionProfiles";
+import { useConnectionSwitcher, type ConnectionEditorState as EditorState } from "../hooks/useConnectionSwitcher.js";
 
 export interface ConnectionSwitcherProps {
   config: DaemonConfig | null;
@@ -17,40 +16,6 @@ export interface ConnectionSwitcherProps {
   disabled?: boolean;
   onSelectionChange?: (selection: InferenceSelection) => void;
   onOpenConnectionSettings?: () => void;
-}
-
-interface EditorState {
-  id: string | null;
-  name: string;
-  normalizedBaseUrl: string;
-  protocol: "anthropic_compatible" | "openai_compatible";
-  authKind: "api_key_header" | "bearer" | "none" | "x_api_key";
-  authHeaderName: string;
-  secret: string;
-  trustPrivateNetwork: boolean;
-}
-
-const EMPTY_EDITOR: EditorState = {
-  id: null,
-  name: "",
-  normalizedBaseUrl: "",
-  protocol: "openai_compatible",
-  authKind: "none",
-  authHeaderName: "",
-  secret: "",
-  trustPrivateNetwork: false,
-};
-
-function editorForProfile(profile: ConnectionProfile): EditorState {
-  return {
-    ...EMPTY_EDITOR,
-    id: profile.connectionId,
-    name: profile.label,
-    normalizedBaseUrl: profile.url ?? "",
-    protocol: profile.protocol,
-    authKind: profile.authKind,
-    authHeaderName: profile.authHeaderName ?? "",
-  };
 }
 
 function kindLabel(kind: ConnectionProfileKind): string {
@@ -72,66 +37,28 @@ export function ConnectionSwitcher({
   onSelectionChange,
   onOpenConnectionSettings,
 }: ConnectionSwitcherProps) {
-  const profiles = useConnectionProfilesStore((state) => state.profiles);
-  const storeActiveProfileId = useConnectionProfilesStore((state) => state.activeProfileId);
-  const loading = useConnectionProfilesStore((state) => state.loading);
-  const pendingAction = useConnectionProfilesStore((state) => state.pendingAction);
-  const error = useConnectionProfilesStore((state) => state.error);
-  const load = useConnectionProfilesStore((state) => state.load);
-  const selectProfile = useConnectionProfilesStore((state) => state.selectProfile);
-  const save = useConnectionProfilesStore((state) => state.save);
-  const remove = useConnectionProfilesStore((state) => state.remove);
-  const probe = useConnectionProfilesStore((state) => state.probe);
-  const [open, setOpen] = useState(false);
+  const {
+    profiles,
+    storeActiveProfileId,
+    loading,
+    pendingAction,
+    error,
+    probe,
+    open,
+    setOpen,
+    editor,
+    setEditor,
+    removeTarget,
+    choose,
+    newProfile,
+    editProfile,
+    submitEditor,
+    confirmRemove,
+  } = useConnectionSwitcher({ config, activeSelection, onSelectionChange });
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [editor, setEditor] = useState<EditorState | null>(null);
-  const [removeTarget, setRemoveTarget] = useState<string | null>(null);
-
-  const selectionKey = activeSelection ? JSON.stringify(activeSelection) : "";
-  const configRef = useRef(config);
-  const selectionRef = useRef(activeSelection);
-  configRef.current = config;
-  selectionRef.current = activeSelection;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: stable scalar keys intentionally reload ref-backed config & selection.
-  useEffect(() => {
-    void load(configRef.current, selectionRef.current);
-  }, [config?.token, config?.url, load, selectionKey]);
 
   const activeProfile =
     profiles.find((profile) => profile.id === storeActiveProfileId) ?? profiles[0] ?? null;
-
-  const choose = (profileId: string) => {
-    const selection = selectProfile(profileId);
-    if (selection) onSelectionChange?.(selection);
-    setOpen(false);
-  };
-
-  const submitEditor = async () => {
-    if (!editor) return;
-    const input: EditableConnectionInput = {
-      id: editor.id ?? undefined,
-      name: editor.name.trim(),
-      normalizedBaseUrl: editor.normalizedBaseUrl.trim(),
-      protocol: editor.protocol,
-      authKind: editor.authKind,
-      authHeaderName: editor.authHeaderName.trim() || null,
-      publicHeaders: {},
-      manualModelIds: [],
-      trustPrivateNetwork: editor.trustPrivateNetwork,
-    };
-    if (!input.name || !input.normalizedBaseUrl) return;
-    if (editor.authKind === "api_key_header" && !editor.authHeaderName.trim()) return;
-    if (await save(config, input, editor.secret)) setEditor(null);
-  };
-
-  const confirmRemove = async (profile: ConnectionProfile) => {
-    if (removeTarget !== profile.id) {
-      setRemoveTarget(profile.id);
-      return;
-    }
-    setRemoveTarget(null);
-    if (await remove(config, profile.id)) setEditor(null);
-  };
 
   return (
     <div className="relative" data-testid="connection-switcher">
@@ -200,7 +127,7 @@ export function ConnectionSwitcher({
                           type="button"
                           aria-label={`Edit ${profile.label}`}
                           className="rounded px-1.5 py-1 text-[11px] text-text-3 hover:bg-panel hover:text-text"
-                          onClick={() => setEditor(editorForProfile(profile))}
+                          onClick={() => editProfile(profile)}
                         >
                           <Icon name="edit" size={12} />
                         </button>
@@ -303,7 +230,7 @@ export function ConnectionSwitcher({
               <button
                 type="button"
                 className="flex-1 rounded px-2 py-1.5 text-left text-[11px] text-text-2 hover:bg-panel-2"
-                onClick={() => setEditor({ ...EMPTY_EDITOR })}
+                onClick={newProfile}
               >
                 <Icon name="plus" size={12} /> Add connection
               </button>

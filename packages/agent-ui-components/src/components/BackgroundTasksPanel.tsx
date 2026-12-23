@@ -1,30 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import {
+  agentElapsedSeconds,
+  agentNeedsAttention,
+  agentOutcome,
+  formatAgentElapsed,
+  formatAgentTokens,
+  isAgentStale,
+  useBackgroundTasks,
+  type AgentOutcome,
+} from "../hooks/useBackgroundTasks.js";
 import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { hostAppName } from "../appName.js";
-
-function fmtTokens(value: number | undefined): string {
-  const n = value ?? 0;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
-
-function fmtElapsed(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const tail = `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
-  return hours > 0 ? `${hours}h ${tail}` : tail;
-}
-
-function liveElapsed(agent: SubAgentState, now: number): number {
-  const reported = agent.elapsedMs ?? 0;
-  const locallyElapsed = agent.status === "running" ? now - agent.startedAt : 0;
-  return Math.max(0, Math.floor(Math.max(reported, locallyElapsed) / 1000));
-}
-
-const LIVENESS_GRACE_MS = 5_000;
 
 function hasRunningDescendant(node: AgentTreeNode): boolean {
   return node.children.some(
@@ -32,27 +19,21 @@ function hasRunningDescendant(node: AgentTreeNode): boolean {
   );
 }
 
-function isStale(agent: SubAgentState, now: number): boolean {
-  return (
-    agent.status === "running" &&
-    agent.lastUpdatedAt !== undefined &&
-    now - agent.lastUpdatedAt >= LIVENESS_GRACE_MS
-  );
-}
+const STATUS_LABELS: Record<AgentOutcome, string> = {
+  running: "Running",
+  cancelled: "Stopped",
+  succeeded: "Succeeded",
+  failed: "Failed",
+  finished: "Finished",
+};
 
-function statusLabel(agent: SubAgentState): string {
-  if (agent.status === "running") return "Running";
-  if (agent.status === "cancelled") return "Stopped";
-  if (agent.success === true) return "Succeeded";
-  return agent.success === false ? "Failed" : "Finished";
-}
-
-function statusDot(agent: SubAgentState): string {
-  if (agent.status === "running") return "bg-accent";
-  if (agent.status === "cancelled") return "bg-warning";
-  if (agent.success === true) return "bg-success";
-  return agent.success === false ? "bg-danger" : "bg-line-2";
-}
+const STATUS_DOTS: Record<AgentOutcome, string> = {
+  running: "bg-accent",
+  cancelled: "bg-warning",
+  succeeded: "bg-success",
+  failed: "bg-danger",
+  finished: "bg-line-2",
+};
 
 interface AgentTreeNode {
   agent: SubAgentState;
@@ -87,10 +68,6 @@ function buildAgentForest(agents: SubAgentState[]): AgentTreeNode[] {
   return roots.map((agent) => build(agent, new Set()));
 }
 
-function needsAttention(agent: SubAgentState): boolean {
-  return agent.status === "completed" && agent.success === false;
-}
-
 const COLLAPSE_CHILDREN_THRESHOLD = 3;
 
 export interface BackgroundTasksPanelProps {
@@ -115,17 +92,9 @@ export default function BackgroundTasksPanel({
   onCancelAll,
   onOpenAgentSession,
 }: BackgroundTasksPanelProps) {
-  const [showFinished, setShowFinished] = useState(false);
-  const [expandedAgents, setExpandedAgents] = useState<Set<string>>(() => new Set());
+  const { running, finished, showFinished, setShowFinished, expandedAgents, toggleAgent, now } =
+    useBackgroundTasks(agents);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
-  const [now, setNow] = useState(() => Date.now());
-  const running = useMemo(() => agents.filter((agent) => agent.status === "running"), [agents]);
-  useEffect(() => {
-    if (running.length === 0) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [running.length]);
-  const finished = useMemo(() => agents.filter((agent) => agent.status !== "running"), [agents]);
   const forest = useMemo(() => buildAgentForest(agents), [agents]);
   const runningRoots = useMemo(
     () =>
@@ -138,15 +107,6 @@ export default function BackgroundTasksPanel({
     () => forest.filter((node) => !hasRunningDescendant(node) && node.agent.status !== "running"),
     [forest],
   );
-  const toggleAgent = (id: string) => {
-    setExpandedAgents((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
   const toggleGroup = (parentId: string) => {
     setExpandedGroups((current) => {
       const next = new Set(current);
@@ -159,7 +119,7 @@ export default function BackgroundTasksPanel({
   const renderAgentRow = (agent: SubAgentState) => {
     const expanded = expandedAgents.has(agent.subSessionId);
     const title = agent.taskTitle || agent.role;
-    const stale = isStale(agent, now);
+    const stale = isAgentStale(agent, now);
     return (
       <div
         className="overflow-hidden rounded-md border border-line/80 bg-panel-2"
@@ -174,11 +134,11 @@ export default function BackgroundTasksPanel({
             onClick={() => toggleAgent(agent.subSessionId)}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(agent)}`} />
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOTS[agentOutcome(agent)]}`} />
               <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-text">
                 {title}
               </span>
-              {needsAttention(agent) ? (
+              {agentNeedsAttention(agent) ? (
                 <span
                   data-testid={`agent-attention-${agent.subSessionId}`}
                   className="inline-flex shrink-0 items-center gap-1 rounded border border-danger/40 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-danger"
@@ -190,10 +150,10 @@ export default function BackgroundTasksPanel({
               <Icon name="chevron" size={11} />
             </span>
             <span className="mt-1 grid grid-cols-[minmax(52px,auto)_minmax(44px,auto)_minmax(50px,auto)] gap-2 pl-3.5 font-mono text-[10px] tabular-nums text-text-3">
-              <span>{fmtTokens((agent.tokensIn ?? 0) + (agent.tokensOut ?? 0))} tok</span>
+              <span>{formatAgentTokens((agent.tokensIn ?? 0) + (agent.tokensOut ?? 0))} tok</span>
               <span>{agent.toolUses ?? 0} tools</span>
               <span data-testid={`agent-elapsed-${agent.subSessionId}`}>
-                {fmtElapsed(liveElapsed(agent, now))}
+                {formatAgentElapsed(agentElapsedSeconds(agent, now))}
               </span>
             </span>
             {stale ? (
@@ -229,7 +189,7 @@ export default function BackgroundTasksPanel({
               <Icon name="stop" size={11} />
             </button>
           ) : (
-            <span className="px-1 text-[10px] text-text-3">{statusLabel(agent)}</span>
+            <span className="px-1 text-[10px] text-text-3">{STATUS_LABELS[agentOutcome(agent)]}</span>
           )}
         </div>
         {expanded ? (

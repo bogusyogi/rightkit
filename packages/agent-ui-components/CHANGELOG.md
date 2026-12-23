@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3
+- `ConnectionSwitcher`, `HarnessStatus` and `BackgroundTasksPanel` use the hooks of the same name instead of private copies.
 - New: `components/useSessionListRows` (virtualised row placement and what a session row says). `components/sessionRowState` gains `hasPinTag`, `shortModel` and `selectRowOnKey`.
 - New: `lib/shellLayout` and `hooks/app/useShellShortcuts`, `useSessionDialogs`, `useShellPanels`, `useWaitingFilter`, `useShellAccounts`, `useFrameState` (the desk shell's rules and state). `useDockSurfaces` gains `toggleRail` and `foldRail`.
 
