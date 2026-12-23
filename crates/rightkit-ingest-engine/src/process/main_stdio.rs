@@ -15,7 +15,7 @@ const MAX_FRAME_BYTES: usize = ENGINE_FRAME_LIMIT;
 /// How long the engine waits for its tools to die once its parent is gone.
 const PARENT_GONE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// The parent (the shell) is gone: end the tools this engine started, so they
+/// The parent (the shell) is gone or quitting: end the tools this engine started, so they
 /// do not outlive the app. Jobs they belonged to stay recoverable
 /// (`Shared::finish`). A killed app closes stdin and stdout together, so the request loop and
 /// an answering thread can both come here: the later one waits until the tools are gone, and
@@ -303,6 +303,9 @@ pub(super) fn run_stdio_mode() {
                 };
 
                 if matches!(method, EngineRequest::Shutdown) {
+                    // Before the answer: the shell stops waiting once it has it, and its own
+                    // kill does not reach the tools, which lead their own process groups.
+                    terminate_tools_for_parent_gone(Some(&eng));
                     let _ = write_frame_stdout(&ok_response(id, serde_json::json!({})));
                     emit_bye_stdout("shutdown requested");
                     return;

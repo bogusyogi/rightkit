@@ -603,14 +603,24 @@ impl Shared {
 
     /// The job as a worker thread starts a stage: `None` when it was removed
     /// (or is unknown), so nothing runs and nothing is announced.
-    pub(super) fn start_run(&self, uuid: &str) -> Option<Run> {
-        lock(&self.jobs)
+    ///
+    /// `Err` with the retryable handoff error once the engine is going down: ending one job's
+    /// tool frees its slot, and the next job must not start a tool that nobody ends. A cancelled
+    /// job still runs to its Cancelled end.
+    pub(super) fn start_run(&self, uuid: &str) -> JobResult<Option<Run>> {
+        let run = lock(&self.jobs)
             .iter()
             .find(|e| has_uuid(e, uuid))
             .map(|e| Run {
                 info: e.info.clone(),
                 cancel: e.cancel.clone(),
-            })
+            });
+        match run {
+            Some(run) if !run.cancel.load(Ordering::SeqCst) && self.gate.handoff_requested() => {
+                Err(JobError::handoff())
+            }
+            run => Ok(run),
+        }
     }
 
     /// The job's info and whether it was cancelled (flag or outcome in memory).
@@ -2282,6 +2292,32 @@ CREATE TRIGGER IF NOT EXISTS gate_delete BEFORE DELETE ON jobs
             Stage::Queued,
             "nothing terminal was recorded"
         );
+    }
+
+    // Ending a running job's tool frees its slot: the job waiting behind it must stay waiting,
+    // or it starts a tool after the tools were ended.
+    #[test]
+    fn a_waiting_job_does_not_start_during_shutdown() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (store, _) = open_store(&dir.path().join("queue.db"), None).expect("store");
+        let shared = shared_on(Arc::new(store));
+        let stored = |id: &str| match shared.submit(&queued_job(id)).expect("submit") {
+            Admission::Stored(uuid) => uuid,
+            _ => panic!("storage is up: the job is stored"),
+        };
+        let (waiting, cancelled) = (stored("waiting"), stored("cancelled"));
+        assert!(matches!(shared.start_run(&waiting), Ok(Some(_))));
+
+        shared.cancel_job("cancelled");
+        shared.gate.request_handoff();
+        let Err(err) = shared.start_run(&waiting) else {
+            panic!("a job started while the engine was going down");
+        };
+        assert_eq!(err.code, rightkit_job_queue::HOST_HANDOFF);
+        assert!(err.retryable);
+        assert_eq!(shared.info(&waiting).expect("info").stage, Stage::Queued);
+        // A cancelled job is let through to its Cancelled end.
+        assert!(shared.start_run(&cancelled).is_ok());
     }
 
     // A user cancel still ends Cancelled while the engine is shutting down.

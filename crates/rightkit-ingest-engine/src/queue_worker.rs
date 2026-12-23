@@ -43,7 +43,7 @@ impl StagedHandler for QueueHandler {
         let uuid = job.job_id.as_str();
         // The job's own cancel flag for its whole life: set by cancel and by
         // remove, shared by both stages and by the child processes.
-        let Some(Run { mut info, cancel }) = sh.start_run(uuid) else {
+        let Some(Run { mut info, cancel }) = sh.start_run(uuid)? else {
             // Removed before it started: nothing to run and no event.
             return Err(JobError::cancelled());
         };
@@ -194,7 +194,7 @@ impl StagedHandler for QueueHandler {
         let sh = &self.shared;
         let uuid = job.job_id.as_str();
         let (info, work) = work;
-        let Some(Run { cancel, .. }) = sh.start_run(uuid) else {
+        let Some(Run { cancel, .. }) = sh.start_run(uuid)? else {
             // Removed while buffered: release the scratch the work item still
             // carries; no event.
             if let ComputeWork::Prepared(artifact) = &work {
