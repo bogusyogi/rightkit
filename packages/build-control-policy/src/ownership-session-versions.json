@@ -777,7 +777,7 @@
   },
   "stagedCargo": {
     "rightkit-a11y-win": "0.1.0",
-    "rightkit-adapt": "0.2.1",
+    "rightkit-adapt": "0.2.2",
     "rightkit-adapt-taste": "0.1.3",
     "rightkit-agent-alerts": "0.1.0",
     "rightkit-agent-coding-tools": "0.3.0",
@@ -1389,7 +1389,8 @@
   },
   "legacyCargo": {
     "rightkit-adapt": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-agent-coding-tools": [
       "0.2.1",

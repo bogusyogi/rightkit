@@ -17,7 +17,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
 | `rightkit-a11y-win` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | windows-uia-provider | UI Automation provider for self-painted Win32 windows: publish an element tree and answer WM_GETOBJECT. |
-| `rightkit-adapt` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | adapt, governed-behavioral-learning | Governed behavioural learning from agent transcripts (Pulse's Membrane Adapt): taste preferences and insights, deterministic and model-free. |
+| `rightkit-adapt` | crates.io | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published | adapt, governed-behavioral-learning | Governed behavioural learning from agent transcripts (Pulse's Membrane Adapt): taste preferences and insights, deterministic and model-free. |
 | `rightkit-adapt-taste` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | adapt-taste, adaptive-learning | Deprecated name of rightkit-adapt (governed behavioural learning: taste and insights); re-exports it unchanged. |
 | `rightkit-agent-alerts` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | usage-limit-alerts | Decides when AI provider usage meters cross a threshold, reset or run out. |
 | `rightkit-agent-coding-tools` | crates.io | 0.3.0 | 0.2.9 | 0.3.0 | staged, not yet published | agent-coding-tools | The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`. |

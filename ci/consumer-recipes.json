@@ -3555,7 +3555,7 @@
       "pkId": "PK62",
       "id": "ci/consumers/rightkit-adapt/src/main.rs",
       "files": {
-        "Cargo.toml": "2913e6962c5a006d53e6c5472506e351145909bb73041fb3795f78c3806d251c",
+        "Cargo.toml": "9bfcc00dd75f650168ede9df8896a70fc9d44ca56178b108410b231a9e3cdde7",
         "README.md": "c33acc6def8304864aac820e76a47b0023b08a9fc909ab3efa2f36913c3711f1",
         "src/main.rs": "aa611ac8fe03dcbe97bcac3edff3f66db22c70672eab19d71ffac6ede2a24d64"
       }

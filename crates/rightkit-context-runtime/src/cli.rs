@@ -1769,7 +1769,7 @@ pub(crate) enum AdaptCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Recall active, applicable Taste records from Cortex.
+    /// Recall the active, applicable Taste records whose rule shares a word with the query.
     Recall {
         query: String,
         #[arg(short, default_value_t = 6)]
@@ -3528,14 +3528,16 @@ pub(crate) fn execute_adapt_command(
             }))
         }
         AdaptCmd::Recall {
-            query: _,
+            query,
             k,
             scope,
             dimensions,
         } => {
             let store = resident.ok_or("membrane_unavailable { hub_inactive }")?;
             let dimensions = adapt_scope_dimensions(&dimensions)?;
-            crate::adapt_service::inspect_preferences(store, &scope, dimensions, None, None, k)
+            crate::adapt_service::inspect_preferences(
+                store, &query, &scope, dimensions, None, None, k,
+            )
         }
         AdaptCmd::Status { scope } => crate::adapt_service::status(
             resident.ok_or("membrane_unavailable { hub_inactive }")?,

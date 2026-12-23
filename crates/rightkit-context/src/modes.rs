@@ -1551,7 +1551,7 @@ pub fn adapt_observe(args: &AdaptObserveArgs) -> DispatchOutcome {
 }
 
 /// `membrane adapt recall <query> [-k n] [--scope s] [--dimension K=V]… [--json]`: the Taste
-/// records that apply. A read.
+/// records that apply and share a word with the query. A read.
 pub fn adapt_recall(args: &AdaptRecallArgs) -> DispatchOutcome {
     if args.query.trim().is_empty() {
         return DispatchOutcome::UserError("adapt recall: the query is empty".into());

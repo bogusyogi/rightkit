@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Additive: `delivery::select_delivery_candidates_matching` leaves out records whose rule shares no whole word with the query.
+
 ## 0.2.1
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).
