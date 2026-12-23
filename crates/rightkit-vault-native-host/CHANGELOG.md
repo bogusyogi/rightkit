@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.6
+- New module `register::command_line`: `parse`, `execute` and `run` install, uninstall and report a host from the command line, headless, with explicit extension ids; host name, description and lockdown names come from the caller.
+- Fixed: on Linux the Firefox manifest goes to `~/.mozilla/native-messaging-hosts`, the folder Firefox reads; it went to `~/.mozilla/NativeMessagingHosts`.
 
 - New feature `commands`: `browser.status`, `browser.install` and `browser.remove` as a command set for an app's engine. Only the window may change a registration, and only when the app says this copy may. Off by default.
 

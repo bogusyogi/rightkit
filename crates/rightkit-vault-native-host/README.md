@@ -28,10 +28,24 @@ A browser finds the host through a per-user manifest it reads from its own folde
 
 * Source: a folder holding the bundled manifests `CHROMIUM_MANIFEST_FILE` and/or `FIREFOX_MANIFEST_FILE` (see `src/identity.rs`). Both checks (allowlist, lockdown) run before anything is written. A wildcard, a placeholder id, an empty allowlist or a bad manifest writes nothing. Neither file present is an error.
 * Host: an absolute path to an existing regular file.
-* Places, per user only: macOS under `Application Support` (`Google/Chrome`, `Chromium`, `BraveSoftware/Brave-Browser`, `Microsoft Edge`, `Mozilla`), Linux under `~/.config` and `~/.mozilla`, and on Windows a caller-given folder plus `HKCU\Software\<vendor>\NativeMessagingHosts\<name>` default values. On Windows the Firefox file is `<name>.firefox.json`.
+* Places, per user only: macOS under `Application Support` (`Google/Chrome`, `Chromium`, `BraveSoftware/Brave-Browser`, `Microsoft Edge`, `Mozilla`), Linux under `~/.config` and `~/.mozilla/native-messaging-hosts`, and on Windows a caller-given folder plus `HKCU\Software\<vendor>\NativeMessagingHosts\<name>` default values. On Windows the Firefox file is `<name>.firefox.json`.
 * A browser whose profile folder is absent (macOS, Linux) is reported as `Skipped`; its profile folder is never created.
 * Writes are atomic (temporary file in the same folder, then rename; mode 0644 on Unix). A target that is a symbolic link is refused.
 * `Locations::current_user()` gives the real folders; tests pass temporary ones.
+
+## Command line (`register::command_line`)
+
+For a package or an install script with no bundled manifests. Call `run(&Registration { host_name, description, lockdown }, args)` from an executable:
+
+```text
+--host <absolute path> [--chrome-id <id>]... [--firefox-id <id>]
+[--host <absolute path>] --uninstall
+--host <absolute path> --status
+```
+
+`parse` and `execute` are the typed halves. Unlike `register::install`, it creates the browser folders, replaces or removes the entry of the host name whatever it pointed at, removes a family it was given no id for, and writes `<name>.json` and `<name>.firefox.json` beside the resolved host (that folder must be writable). On Unix the path may use only letters, digits and `. _ / + -`. Exit codes: 0 done, 2 refused, 1 an operation failed.
+
+The host reads the files beside it under the names fixed in `src/identity.rs`, so only that host name gives it an allowlist.
 
 ## What it refuses
 

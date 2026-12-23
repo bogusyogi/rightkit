@@ -148,6 +148,7 @@ test("background: a login fill writes to exactly the checked document, with no f
   assert.equal(write?.message.passwordKey, "pass");
   assert.equal(write?.message.usernameKey, "user");
   assert.equal(write?.message.password, "synthetic-pass");
+  assert.deepEqual(f.asked("fill")[0]?.params, { origin: ORIGIN, top_origin: ORIGIN, frame_id: 0, item_id: "i1" });
 });
 
 test("background: an agent session refuses a fill before the host is asked for the secret", async () => {
