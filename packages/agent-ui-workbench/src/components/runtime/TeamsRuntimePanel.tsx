@@ -1,9 +1,9 @@
 import { EmptyState } from "@rightkit/react-shell/react";
-import { useState } from "react";
 import type { TeamDefinition } from "@rightkit/agent-ui-core/lib/types";
 import { formatTeamPresets } from "./runtimeUtils.js";
 import { ConfirmDialog } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
+import { useTeamActions } from "./useTeamActions.js";
 
 export default function TeamsRuntimePanel({
   teams,
@@ -22,9 +22,19 @@ export default function TeamsRuntimePanel({
   onDelete: (name: string) => void;
   onRun: (name: string, goal: string) => void;
 }) {
-  const [expandedTeam, setExpandedTeam] = useState<string | null>(null);
-  const [goalDrafts, setGoalDrafts] = useState<Record<string, string>>({});
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const {
+    expandedTeam,
+    pendingDelete,
+    goal,
+    setGoal,
+    toggle,
+    canOpen,
+    canRun,
+    run,
+    requestDelete,
+    cancelDelete,
+    confirmDelete,
+  } = useTeamActions({ selectedSessionId, runPendingName, onRun, onDelete });
 
   if (teams.length === 0) {
     return (
@@ -60,10 +70,8 @@ export default function TeamsRuntimePanel({
             <button
               type="button"
               className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-panel text-text-2 hover:text-accent hover:border-accent cursor-pointer disabled:opacity-50"
-              disabled={!selectedSessionId || runPendingName === team.name}
-              onClick={() =>
-                setExpandedTeam((current) => (current === team.name ? null : team.name))
-              }
+              disabled={!canOpen(team.name)}
+              onClick={() => toggle(team.name)}
               title={`Run team ${team.name}`}
               aria-label={`Run team ${team.name}`}
             >
@@ -74,7 +82,7 @@ export default function TeamsRuntimePanel({
               type="button"
               className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-panel text-text-2 hover:text-danger hover:border-danger cursor-pointer disabled:opacity-50"
               disabled={pendingName === team.name}
-              onClick={() => setPendingDelete(team.name)}
+              onClick={() => requestDelete(team.name)}
               title={`Delete team ${team.name}`}
               aria-label={`Delete team ${team.name}`}
             >
@@ -85,28 +93,16 @@ export default function TeamsRuntimePanel({
               <div className="col-span-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-lg border border-line bg-panel-2 p-3">
                 <textarea
                   className="min-h-[70px] rounded-lg border border-line bg-panel px-3 py-2 text-[12px] text-text outline-none resize-y focus:border-focus"
-                  value={goalDrafts[team.name] ?? ""}
-                  onChange={(e) =>
-                    setGoalDrafts((drafts) => ({
-                      ...drafts,
-                      [team.name]: e.target.value,
-                    }))
-                  }
+                  value={goal(team.name)}
+                  onChange={(e) => setGoal(team.name, e.target.value)}
                   placeholder="team goal"
                   aria-label={`Goal for team ${team.name}`}
                 />
                 <button
                   type="button"
                   className="inline-flex items-center justify-center h-8 px-3 rounded-lg border-0 bg-accent text-on-accent text-[12px] font-semibold cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:border disabled:border-line disabled:bg-panel-2 disabled:text-text-3 self-start"
-                  disabled={
-                    !selectedSessionId ||
-                    runPendingName === team.name ||
-                    !(goalDrafts[team.name] ?? "").trim()
-                  }
-                  onClick={() => {
-                    onRun(team.name, (goalDrafts[team.name] ?? "").trim());
-                    setExpandedTeam(null);
-                  }}
+                  disabled={!canRun(team.name)}
+                  onClick={() => run(team.name)}
                 >
                   {runPendingName === team.name ? "Running" : "Run"}
                 </button>
@@ -121,11 +117,8 @@ export default function TeamsRuntimePanel({
           description={`Delete team "${pendingDelete ?? ""}"? This can't be undone.`}
           confirmLabel="Delete"
           danger
-          onCancel={() => setPendingDelete(null)}
-          onConfirm={() => {
-            if (pendingDelete) onDelete(pendingDelete);
-            setPendingDelete(null);
-          }}
+          onCancel={cancelDelete}
+          onConfirm={confirmDelete}
         />
       ) : null}
     </div>
