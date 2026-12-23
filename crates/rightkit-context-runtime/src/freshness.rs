@@ -1052,6 +1052,9 @@ pub fn canonical_repo_root(
     requested: &Path,
     configured_workspace: &Path,
 ) -> Result<PathBuf, String> {
+    if !crate::outside_path::accepted(&requested.to_string_lossy()) {
+        return Err(crate::outside_path::REFUSED.to_owned());
+    }
     let allowed = configured_workspace
         .canonicalize()
         .map_err(|_| "configured workspace is unavailable".to_string())?;
@@ -1171,4 +1174,18 @@ pub fn committed_writes_matching(
         .take(limit)
         .map(|(_, write)| write)
         .collect()
+}
+
+#[cfg(all(test, windows))]
+mod outside_path_tests {
+    use super::*;
+
+    #[test]
+    fn a_network_repo_root_is_refused_by_its_text() {
+        let answer = canonical_repo_root(
+            Path::new(r"\\name.invalid\share"),
+            Path::new(env!("CARGO_MANIFEST_DIR")),
+        );
+        assert_eq!(answer, Err(crate::outside_path::REFUSED.to_owned()));
+    }
 }

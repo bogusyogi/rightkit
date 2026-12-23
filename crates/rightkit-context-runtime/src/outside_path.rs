@@ -3,7 +3,8 @@
 //! On Windows, looking at `\\server\share` contacts that server and can send it the user's login.
 //! A network path is therefore accepted only when it is, or lies below, a root the user enrolled
 //! in the installation registry. Device paths are never accepted. Only text is compared: no path,
-//! enrolled or asked for, is looked at here.
+//! enrolled or asked for, is looked at here. Elsewhere than on Windows every path is local:
+//! `//home/me/repo` is an ordinary folder there.
 
 /// Why a path was refused.
 pub(crate) const REFUSED: &str =
@@ -17,8 +18,13 @@ enum Kind {
 }
 
 /// A drive path and a relative path are local. A mapped drive letter is a drive path here, although
-/// `canonicalize` later names its share.
+/// `canonicalize` later names its share. The text is judged trimmed, because readers further on trim
+/// it.
 fn kind(raw: &str) -> Kind {
+    if !cfg!(windows) {
+        return Kind::Local;
+    }
+    let raw = raw.trim();
     let text = raw.replace('/', "\\");
     if text.starts_with(r"\??\") {
         return Kind::Refused;
@@ -47,11 +53,7 @@ fn kind(raw: &str) -> Kind {
         if part.trim_end_matches(['.', ' ']).is_empty() {
             return Kind::Refused;
         }
-        parts.push(if cfg!(windows) {
-            part.to_lowercase()
-        } else {
-            part.to_owned()
-        });
+        parts.push(part.to_lowercase());
     }
     if parts.len() < 2 {
         return Kind::Refused;
@@ -85,10 +87,100 @@ pub(crate) fn accepted(raw: &str) -> bool {
     })
 }
 
+/// The texts inside one query word that a verb may open as a path: the word, what follows each `=`
+/// or `,` (`--path=..`, `--repo <id>=<root>`, `--paths a,b`), and what is attached to a short flag
+/// (`-f..`).
+fn word_paths(word: &str) -> impl Iterator<Item = &str> {
+    let attached = word
+        .strip_prefix('-')
+        .filter(|rest| !rest.starts_with('-'))
+        .and_then(|rest| rest.get(1..));
+    let after = word
+        .match_indices(['=', ','])
+        .map(move |(at, _)| &word[at + 1..]);
+    std::iter::once(word).chain(attached).chain(after)
+}
+
+/// Two slashes with nothing or a space after them name no server: a `// TODO` search, not a path.
+fn is_comment_marker(text: &str) -> bool {
+    let mut chars = text.trim().chars();
+    let slash = |c: Option<char>| matches!(c, Some('/' | '\\'));
+    slash(chars.next()) && slash(chars.next()) && chars.next().is_none_or(char::is_whitespace)
+}
+
+/// Whether every path a query's words can name may be looked at. A verb's words are checked before
+/// the verb reads them, so a search for text that looks like a network path is refused too.
+pub(crate) fn accepted_words(words: &[String]) -> bool {
+    words
+        .iter()
+        .flat_map(|word| word_paths(word))
+        .all(|text| is_comment_marker(text) || accepted(text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
+    #[test]
+    fn two_leading_slashes_are_a_local_folder_off_windows() {
+        for raw in ["//tmp/repo", "//home/me/repo", r"\\tmp\repo"] {
+            assert!(
+                decide(raw, || unreachable!("registry read for {raw}")),
+                "{raw}"
+            );
+        }
+    }
+
+    fn words(line: &[&str]) -> Vec<String> {
+        line.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_network_path_inside_a_query_word_is_refused() {
+        for line in [
+            &["doctor", "--repo-root", r"\\name.invalid\share"][..],
+            &["doctor", r"--repo-root=\\name.invalid\share"],
+            &["federate", "q", "--repo", r"a=\\name.invalid\share"],
+            &["federate", "q", r"--repo=a=//name.invalid/share"],
+            &["read_exact", r"--path=\\name.invalid\share\a"],
+            &["list", "--path", "//name.invalid/share"],
+            &["grant_check", "--paths", r"src,\\name.invalid\share"],
+            &["grep", "x", r"\\name.invalid\share"],
+            &["grep", r"-f\\name.invalid\share\p", "x"],
+            &["read", " //name.invalid/share/a"],
+        ] {
+            assert!(!accepted_words(&words(line)), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_comment_search_and_a_local_query_are_accepted() {
+        for line in [
+            &["grep", "// TODO", "src"][..],
+            &["grep", "//"],
+            &["search", "how is a/b read // see"],
+            &["doctor", "--repo-root", r"C:\code\repo"],
+            &["read", "src/a.rs:1-9"],
+        ] {
+            assert!(accepted_words(&words(line)), "{line:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_leading_space_does_not_make_a_share_local() {
+        for raw in [
+            r" \\name.invalid\share\other",
+            "\t//name.invalid/share/other",
+            r"  \\.\C:\repo",
+        ] {
+            assert!(!decide(raw, enrolled), "{raw:?}");
+        }
+    }
+
+    #[cfg(windows)]
     fn enrolled() -> Vec<String> {
         vec![
             r"C:\code\repo".to_owned(),
@@ -96,6 +188,7 @@ mod tests {
         ]
     }
 
+    #[cfg(windows)]
     #[test]
     fn an_enrolled_share_is_accepted_in_every_slash_form() {
         for raw in [
@@ -113,11 +206,10 @@ mod tests {
         }
         let long = || vec![r"\\?\UNC\name.invalid\share\repo".to_owned()];
         assert!(decide(r"\\name.invalid\share\repo", long));
-        if cfg!(windows) {
-            assert!(decide(r"\\NAME.INVALID\Share\Repo", enrolled));
-        }
+        assert!(decide(r"\\NAME.INVALID\Share\Repo", enrolled));
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_network_path_that_is_not_below_an_enrolled_root_is_refused() {
         for raw in [
@@ -137,6 +229,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_device_path_is_refused_whatever_is_enrolled() {
         let everything = || {

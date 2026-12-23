@@ -3761,6 +3761,7 @@ mod request_root_tests {
 
     /// The network refusal has its own text: a look at the disk would answer "must be an
     /// existing directory".
+    #[cfg(windows)]
     #[test]
     fn a_network_or_device_repo_is_refused_before_the_disk_is_asked() {
         for raw in [
