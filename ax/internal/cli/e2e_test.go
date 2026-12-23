@@ -393,7 +393,7 @@ func (p *project) matrix(adapterKind string, judge bool) object {
 	return matrix
 }
 
-func behavioral(t *testing.T, adapterKind string, judge bool, expected object) (int, object) {
+func runBehavioral(t *testing.T, adapterKind string, judge bool, expected object) (int, object) {
 	t.Helper()
 	p := newProject(t)
 	p.manifest(t, object{}, object{"matrix": p.matrix(adapterKind, judge), "gates": object{"behavioral": "hard"}})
