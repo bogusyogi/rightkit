@@ -1,6 +1,19 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/workbench/calendarDay`: whole calendar days between two dates.
+- Add `components/workbench/references/useReferenceChip`: chip keyboard and action handlers.
+- Add `components/runtime/useLabViewPicker`: lab view visibility for a host tab picker.
+- Add `components/runtime/useTeamActions`: team run drafts and delete confirmation.
+- Add `components/runtime/observationCounts`: observations counted per span.
+- Add `components/runtime/harnessRadar`: capability, change and validation derivations.
+- Add `components/runtime/finetuningFraction`.
+- Add `components/runtime/useBenchmarkForm`: benchmark form state, run rules and row summary.
+- Add `components/runtime/specs/derivations`: spec selection and session binding, completion gate state, verdict counts and workflow rows.
+- Add `components/workbench/useQuestionCardKeys`: submit shortcut, Escape to cancel, cancel on an empty question set and the platform modifier label.
+- Add `components/workbench/useQuestionCardKeys`: submit shortcut, Escape to cancel, cancel on an empty question set and the platform modifier label.
+- Add `components/workbench/useToolApproval` (approve or deny over a host resolver, closed requests) and `editedFileTotals` in `transcriptParsing`.
+- Add `components/workbench/useCopyState`: clipboard write with timed copied and failed flags.
 - Add `components/workbench/runPlacement`.
 - Add `components/workbench/useResultSummary`.
 - Add `components/workbench/useCompetingResults`.

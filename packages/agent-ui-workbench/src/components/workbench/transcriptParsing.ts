@@ -168,3 +168,13 @@ export function sameBubbleProps(prev: BubbleProps, next: BubbleProps): boolean {
   }
   return prev.onEdit === next.onEdit;
 }
+
+export function editedFileTotals(files: ReadonlyArray<{ additions?: number; deletions?: number }>) {
+  return files.reduce(
+    (acc, file) => ({
+      additions: acc.additions + (file.additions ?? 0),
+      deletions: acc.deletions + (file.deletions ?? 0),
+    }),
+    { additions: 0, deletions: 0 },
+  );
+}
