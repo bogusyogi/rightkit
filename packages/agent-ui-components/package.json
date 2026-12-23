@@ -217,6 +217,10 @@
       "types": "./dist/lib/composer/attachmentFiles.d.ts",
       "import": "./dist/lib/composer/attachmentFiles.js"
     },
+    "./hooks/app/useDockSurfaces": {
+      "types": "./dist/hooks/app/useDockSurfaces.d.ts",
+      "import": "./dist/hooks/app/useDockSurfaces.js"
+    },
     "./hooks/useTemplateLibrary": {
       "types": "./dist/hooks/useTemplateLibrary.d.ts",
       "import": "./dist/hooks/useTemplateLibrary.js"

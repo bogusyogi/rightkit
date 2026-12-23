@@ -3,6 +3,7 @@
 ## 0.1.3
 
 - New entry points `hooks/app/useCliAccountProfiles`, `hooks/composer/useElapsedSeconds`, `hooks/composer/useMenuNavigation` and `lib/composer/attachmentFiles`.
+- New entry point `hooks/app/useDockSurfaces`.
 - New entry point `hooks/useSkillsRuntime`. It also returns `runSelectedSkillProposalBenchmark`, which has the engine run the proposal benchmark.
 - Add `components/review/undoRunFiles`.
 - New: `useSearchPanel`, `useAttentionPanel` and `useSkillsPicker`, which the panels of the same names now use.
