@@ -108,6 +108,12 @@ features = "driver"
 [workspace.rightkit-vault-workload]
 features = "owner,broker"
 
+[workspace.rightkit-vault-cli]
+features = "client"
+
+[workspace.rightkit-vault-native-host]
+features = "commands"
+
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
 [workspace.rightkit-agent-coding-tools]
 features = "host"

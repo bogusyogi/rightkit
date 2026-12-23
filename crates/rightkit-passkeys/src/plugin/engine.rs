@@ -1,5 +1,5 @@
-//! The seam between the ceremonies and the platform's signing service: the [`Engine`] trait the app implements over its
-//! connection, the method names the app supplies ([`Methods`]), the wire parameters, and the strict parsing of the
+//! The seam between the ceremonies and the platform's signing service: the [`Engine`] trait (implemented over a daemon
+//! connection by `daemon`), the method names the app supplies ([`Methods`]), the wire parameters, and the strict parsing of the
 //! service's answers.
 //!
 //! The package holds no key and no stored credential. It sends what the OS asked for plus the proof the person gave
@@ -20,6 +20,8 @@
 //!
 //! `user_proof` is always [`PROOF_VERIFICATION`] from this package. The transaction id is the package's replay guard
 //! only; it is never sent to the service.
+
+#![forbid(unsafe_code)]
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use serde_json::{json, Value};
@@ -76,7 +78,8 @@ pub enum EngineFailure {
 }
 
 /// The failure an error code from the signing service stands for. The codes are the values of the vault's passkey
-/// errors and of the daemon's error constants, written out here because this package does not depend on the daemon.
+/// errors and of the daemon's error constants, written out here because this module also builds on targets where the
+/// package does not depend on the daemon.
 /// A code not listed is [`EngineFailure::Transport`].
 pub fn classify(code: &str) -> EngineFailure {
     match code {
@@ -95,7 +98,7 @@ pub fn classify(code: &str) -> EngineFailure {
     }
 }
 
-/// The signing service as the ceremonies see it. The app implements it over its connection, one call at a time.
+/// The signing service as the ceremonies see it. One call at a time.
 pub trait Engine: Send + Sync {
     fn call(&self, method: &str, params: Value) -> Result<Value, EngineFailure>;
 }

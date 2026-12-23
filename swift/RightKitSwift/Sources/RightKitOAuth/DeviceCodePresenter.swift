@@ -14,6 +14,8 @@ public final class SystemDeviceCodePresenter: NSObject, DeviceCodePresenting, AS
     private let anchor: @MainActor @Sendable () -> ASPresentationAnchor
     private let lock = NSLock()
     private var session: ASWebAuthenticationSession?
+    private var closedDeviceCode: String?
+    private var pasteboardChangeCount: Int?
 
     public init(anchor: @escaping @MainActor @Sendable () -> ASPresentationAnchor = SystemWebAuthRunner.defaultAnchor) {
         self.anchor = anchor
@@ -24,7 +26,11 @@ public final class SystemDeviceCodePresenter: NSObject, DeviceCodePresenting, AS
     }
 
     public func dismiss(_ authorization: DeviceAuthorization) async {
-        await finish(authorization)
+        await finish()
+    }
+
+    public func isClosedByUser(_ authorization: DeviceAuthorization) async -> Bool {
+        lock.withLock { closedDeviceCode == authorization.deviceCode }
     }
 
     @MainActor
@@ -37,33 +43,51 @@ public final class SystemDeviceCodePresenter: NSObject, DeviceCodePresenting, AS
                 .expirationDate: Date().addingTimeInterval(TimeInterval(authorization.expiresIn)),
             ]
         )
+        let changeCount = UIPasteboard.general.changeCount
+        let deviceCode = authorization.deviceCode
+        lock.withLock {
+            self.pasteboardChangeCount = changeCount
+            self.closedDeviceCode = nil
+        }
         let session = ASWebAuthenticationSession(
             url: authorization.verificationURIComplete ?? authorization.verificationURI,
             callbackURLScheme: nil
-        ) { _, _ in }
+        ) { @Sendable [weak self] _, error in
+            guard (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin else { return }
+            self?.markClosed(deviceCode)
+        }
         session.presentationContextProvider = self
         session.prefersEphemeralWebBrowserSession = false
         lock.withLock { self.session = session }
         guard session.start() else {
             lock.withLock { self.session = nil }
-            clearPasteboard(ifHolding: authorization.userCode)
+            clearPasteboardIfUnchanged()
             throw OAuthError.invalidConfig("could not open the sign-in page")
         }
     }
 
+    private func markClosed(_ deviceCode: String) {
+        lock.withLock { closedDeviceCode = deviceCode }
+    }
+
     @MainActor
-    private func finish(_ authorization: DeviceAuthorization) {
+    private func finish() {
         let session = lock.withLock { () -> ASWebAuthenticationSession? in
             defer { self.session = nil }
             return self.session
         }
         session?.cancel()
-        clearPasteboard(ifHolding: authorization.userCode)
+        clearPasteboardIfUnchanged()
     }
 
     @MainActor
-    private func clearPasteboard(ifHolding userCode: String) {
-        if UIPasteboard.general.string == userCode { UIPasteboard.general.items = [] }
+    private func clearPasteboardIfUnchanged() {
+        // The change count, not the contents: reading the pasteboard can raise the Allow Paste prompt.
+        let written = lock.withLock { () -> Int? in
+            defer { pasteboardChangeCount = nil }
+            return pasteboardChangeCount
+        }
+        if written == UIPasteboard.general.changeCount { UIPasteboard.general.items = [] }
     }
 
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

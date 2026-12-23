@@ -29,6 +29,8 @@
 //! nothing about which item exists, is echoed.
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "commands")]
+pub mod commands;
 pub mod frame;
 pub mod identity;
 pub mod protocol;

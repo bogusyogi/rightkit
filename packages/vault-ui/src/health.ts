@@ -92,3 +92,31 @@ export function createHealthClient(call: EngineCall<HealthCommand>) {
 }
 
 export type HealthClient = ReturnType<typeof createHealthClient>;
+
+/** What counts as a problem with an item. A breach that was not checked (`null`) is not counted as one. */
+export const hasIssue = (h: ItemHealth): boolean =>
+  h.weak || Boolean(h.reused_group) || Boolean(h.duplicate_group) || h.old || h.missing_2fa_hint || h.breached === true;
+
+export type HealthFilter = "all" | "breached" | "weak" | "reused" | "old" | "2fa";
+
+/** The items a filter lists. `all` lists every item with a problem. */
+export function filterHealth(items: readonly ItemHealth[], filter: HealthFilter): ItemHealth[] {
+  return items.filter((h) => {
+    if (filter === "breached") return h.breached === true;
+    if (filter === "weak") return h.weak;
+    if (filter === "reused") return Boolean(h.reused_group) || Boolean(h.duplicate_group);
+    if (filter === "old") return h.old;
+    if (filter === "2fa") return h.missing_2fa_hint;
+    return hasIssue(h);
+  });
+}
+
+/** The step and its reason from the engine's externally tagged `Advice`. */
+export function adviceParts(advice: Advice): { step: string; reason: string } {
+  const [step, reason] = Object.entries(advice)[0] ?? ["none", "nothing_due"];
+  return { step, reason: String(reason) };
+}
+
+/** A finding's kind, and for an expired token the time it expired (unix seconds). */
+export const findingParts = (kind: FindingKind): { kind: string; expiredAt?: number } =>
+  typeof kind === "string" ? { kind } : { kind: "expired_token", expiredAt: kind.expired_token.at };

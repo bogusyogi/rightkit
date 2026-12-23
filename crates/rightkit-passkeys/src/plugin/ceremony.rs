@@ -15,7 +15,10 @@
 //! 7. the engine's answer is cross-checked (`engine::parse_*`) and encoded.
 //!
 //! Nothing here reads a key, a clock or a file. The app supplies the engine's method names and the response framing in
-//! [`Deps`], and the platform glue (COM, the signature call, the prompt) behind the three seams.
+//! [`Deps`]. The platform glue behind the three seams (COM, the signature call, the prompt, the daemon connection) is
+//! in [`super::host`], `super::daemon` and `super::win`.
+
+#![forbid(unsafe_code)]
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};

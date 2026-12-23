@@ -3085,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.13"
+version = "0.7.14"
 dependencies = [
  "windows 0.62.2",
 ]
@@ -3157,7 +3157,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.8"
+version = "0.9.10"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",

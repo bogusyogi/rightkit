@@ -1,7 +1,9 @@
 /**
  * A login captured by the browser extension, turned into the vault write the owner confirms. A capture is never saved on
- * its own: this plans the write, and the host sends it after the owner's confirmation.
+ * its own: this plans the write, and the host asks for it to be sent only after the owner's confirmation.
  */
+import type { DefaultsClient } from "./defaults.js";
+import type { Collection, ItemSummary, VaultClient } from "./vault.js";
 
 /** A captured login as the engine hands it over. The password is a secret: it goes only into the write. */
 export interface CapturedLoginLike {
@@ -96,4 +98,29 @@ export function planCapturedLogin<T extends StoredLoginLike>(
       secrets: { password: capture.password },
     },
   };
+}
+
+/** The engine calls a confirmed capture can need. */
+export interface CaptureWriter {
+  update: VaultClient["update"];
+  save: VaultClient["save"];
+  newItemCollection: DefaultsClient["newItemCollection"];
+}
+
+/**
+ * Plans and sends the write for a capture the owner confirmed: an update of the stored login it names, else a new login
+ * in the default collection. With no collection nothing is sent.
+ */
+export async function saveCapturedLogin(
+  capture: CapturedLoginLike,
+  items: readonly ItemSummary[],
+  collections: readonly Collection[],
+  engine: CaptureWriter,
+): Promise<{ op: "update" | "create" } | { error: "no_collection" }> {
+  const matched = matchCapture(capture, items);
+  const plan = planCapturedLogin(capture, matched, matched ? undefined : await engine.newItemCollection(collections));
+  if ("error" in plan) return plan;
+  if (plan.op === "update") await engine.update(plan.current, plan.edit);
+  else await engine.save(plan.input);
+  return { op: plan.op };
 }

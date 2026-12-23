@@ -252,6 +252,23 @@ impl SessionDeclaration {
         args
     }
 
+    /// Removes a program's own `name value` pair from `args`, ahead of [`from_args`](Self::from_args), and
+    /// returns the value. A name without a value is refused.
+    pub fn take_flag(
+        args: &mut Vec<String>,
+        name: &str,
+    ) -> Result<Option<String>, crate::VaultMcpError> {
+        let Some(at) = args.iter().position(|a| a == name) else {
+            return Ok(None);
+        };
+        if at + 1 >= args.len() {
+            return Err(crate::VaultMcpError::Declaration);
+        }
+        let value = args.remove(at + 1);
+        args.remove(at);
+        Ok(Some(value))
+    }
+
     /// Parse [`to_args`](Self::to_args). Anything else is refused.
     pub fn from_args(args: &[String]) -> Result<SessionDeclaration, crate::VaultMcpError> {
         let mut principal = None;
@@ -271,5 +288,32 @@ impl SessionDeclaration {
         };
         declaration.check()?;
         Ok(declaration)
+    }
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::SessionDeclaration;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn a_program_flag_is_removed_with_its_value() {
+        let mut args = words("--principal p --broker /state");
+        let taken = SessionDeclaration::take_flag(&mut args, "--broker");
+        assert!(matches!(taken, Ok(Some(value)) if value == "/state"));
+        assert_eq!(args, words("--principal p"));
+        assert!(matches!(
+            SessionDeclaration::take_flag(&mut args, "--broker"),
+            Ok(None)
+        ));
+    }
+
+    #[test]
+    fn a_program_flag_without_a_value_is_refused() {
+        let mut args = words("--principal p --broker");
+        assert!(SessionDeclaration::take_flag(&mut args, "--broker").is_err());
     }
 }

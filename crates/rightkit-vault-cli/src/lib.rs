@@ -30,16 +30,24 @@
     clippy::indexing_slicing
 )]
 
+#[cfg(feature = "client")]
+pub mod client;
 pub mod completions;
 pub mod envfile;
+#[cfg(feature = "client")]
+pub mod grammar;
 pub mod inject;
 pub mod owner;
 pub mod reference;
 pub mod run;
 pub mod template;
 
+#[cfg(feature = "client")]
+pub use client::{inject_failure, owner_failure, Failure};
 pub use completions::{completions, Command, Shell};
 pub use envfile::{Entry, EnvError, Profile, Setting};
+#[cfg(feature = "client")]
+pub use grammar::{parse, Invocation};
 pub use inject::{inject, InjectError, Output};
 pub use owner::{ask, Action, Engine, EngineError, OwnerError, Request, POLL_INTERVAL};
 pub use reference::{Reference, ReferenceError};

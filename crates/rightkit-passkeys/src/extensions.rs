@@ -8,6 +8,8 @@
 //! authenticator extension map and never sets the `ED` flag (0x80). The values are computed here from the
 //! credential, because this core holds the secrets a software authenticator keeps internally.
 
+#![forbid(unsafe_code)]
+
 use core::fmt;
 
 use hmac::{Hmac, KeyInit, Mac};

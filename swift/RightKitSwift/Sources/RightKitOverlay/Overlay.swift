@@ -377,6 +377,10 @@ public struct RightKitOverlayPanelConfiguration: Sendable {
     /// activated). Drop `.nonactivatingPanel` for a panel that activates the app when it becomes key
     /// (an unlock or text-entry panel). Combine with `canBecomeKey: true`.
     public var styleMask: NSWindow.StyleMask
+    /// Keeps the panel out of screenshots and screen recordings (`NSWindow.sharingType = .none`),
+    /// the counterpart of `OverlayStyle::exclude_from_capture` on Windows. From macOS 15 a
+    /// ScreenCaptureKit-based recorder may still include it. Defaults to `false`.
+    public var excludesFromCapture: Bool
 
     public init(
         level: NSWindow.Level = .statusBar,
@@ -391,7 +395,8 @@ public struct RightKitOverlayPanelConfiguration: Sendable {
         startsClickThrough: Bool = false,
         hitRegionOrigin: RightKitOverlayCoordinateOrigin = .lowerLeft,
         hidesOnDeactivate: Bool = false,
-        styleMask: NSWindow.StyleMask = RightKitOverlayPanelConfiguration.standardStyleMask
+        styleMask: NSWindow.StyleMask = RightKitOverlayPanelConfiguration.standardStyleMask,
+        excludesFromCapture: Bool = false
     ) {
         self.level = level
         self.collectionBehavior = collectionBehavior
@@ -406,6 +411,7 @@ public struct RightKitOverlayPanelConfiguration: Sendable {
         self.hitRegionOrigin = hitRegionOrigin
         self.hidesOnDeactivate = hidesOnDeactivate
         self.styleMask = styleMask
+        self.excludesFromCapture = excludesFromCapture
     }
 
     /// `.borderless` + `.nonactivatingPanel`, the style the panel has always used.
@@ -464,6 +470,7 @@ open class RightKitOverlayPanel: NSPanel {
         animationBehavior = configuration.animationBehavior
         isReleasedWhenClosed = false
         ignoresMouseEvents = configuration.startsClickThrough
+        if configuration.excludesFromCapture { sharingType = .none }
     }
 
     public convenience init(contentRect: NSRect, kind: RightKitOverlayKind = .pill, level: NSWindow.Level = .statusBar) {

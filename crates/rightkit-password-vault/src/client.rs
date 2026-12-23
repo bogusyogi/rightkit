@@ -114,6 +114,11 @@ impl Status {
     }
 }
 
+/// Written only if an outcome cannot be serialised, which its field types rule out. It keeps the one-line
+/// contract without a panic. Its status is transport_failure.
+const UNSERIALISABLE_LINE: &str =
+    r#"{"version":1,"request_id":"0","status":"transport_failure","error_code":"host_error"}"#;
+
 /// The CLI output contract. Optional fields are left out of the JSON when absent.
 #[derive(Clone, PartialEq, Serialize)]
 pub struct Outcome {
@@ -166,6 +171,27 @@ impl Outcome {
     /// The exit code for this outcome's status.
     pub fn exit_code(&self) -> u8 {
         self.status.exit_code()
+    }
+
+    /// A failure decided by the program itself, before any call. Its request id only correlates log lines.
+    pub fn local(status: Status, code: &str) -> Outcome {
+        Outcome::failure(new_request_id(), status, code)
+    }
+
+    /// Writes the outcome to `out` as its single JSON line and returns the exit code. A write failure means
+    /// the caller never saw the answer, so it is a transport failure.
+    pub fn write_line(&self, out: &mut impl std::io::Write) -> u8 {
+        let (line, code) = match self.to_json() {
+            Some(line) => (line, self.exit_code()),
+            None => (
+                UNSERIALISABLE_LINE.to_string(),
+                Status::TransportFailure.exit_code(),
+            ),
+        };
+        match writeln!(out, "{line}").and_then(|()| out.flush()) {
+            Ok(()) => code,
+            Err(_) => Status::TransportFailure.exit_code(),
+        }
     }
 
     /// The JSON line to print. `None` only if serialising failed, which the field types cannot cause.
@@ -527,6 +553,46 @@ mod tests {
             );
         }
         assert_eq!(Status::from_exit_code(1), None);
+    }
+
+    struct Closed;
+
+    impl std::io::Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_local_failure_is_one_line_with_its_exit_code() {
+        let outcome = Outcome::local(Status::InvalidRequest, "invalid");
+        assert_eq!(outcome.request_id.len(), 32);
+        let mut out = Vec::new();
+        assert_eq!(outcome.write_line(&mut out), 14);
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.ends_with('\n') && text.lines().count() == 1);
+        assert_eq!(Some(text.trim_end()), outcome.to_json().as_deref());
+    }
+
+    #[test]
+    fn a_line_nobody_received_is_a_transport_failure() {
+        let outcome = Outcome::local(Status::InvalidRequest, "invalid");
+        assert_eq!(outcome.write_line(&mut Closed), 15);
+    }
+
+    #[test]
+    fn the_unserialisable_line_keeps_the_contract() {
+        let line: Option<Value> = serde_json::from_str(UNSERIALISABLE_LINE).ok();
+        assert_eq!(
+            line,
+            Outcome::failure("0".to_owned(), Status::TransportFailure, "host_error")
+                .to_json()
+                .and_then(|text| serde_json::from_str(&text).ok())
+        );
     }
 
     #[test]

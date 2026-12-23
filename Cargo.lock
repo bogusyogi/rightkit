@@ -10686,7 +10686,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -10882,7 +10882,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.13"
+version = "0.7.14"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -11424,7 +11424,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.8"
+version = "0.9.10"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
@@ -12901,22 +12901,25 @@ dependencies = [
 
 [[package]]
 name = "rightkit-passkeys"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
  "hmac",
  "p256",
+ "rightkit-daemon",
  "rightkit-password-vault",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "zeroize",
 ]
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -13732,9 +13735,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-child-process",
+ "rightkit-password-vault",
  "serde_json",
  "zeroize",
 ]
@@ -13753,7 +13757,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64ct",
  "psl",
@@ -13807,7 +13811,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-daemon",
  "rightkit-mcp",
@@ -13818,7 +13822,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-native-host"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "rightkit-daemon",
  "rightkit-password-vault",
@@ -13896,7 +13900,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-workload"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",

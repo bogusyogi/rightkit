@@ -49,6 +49,12 @@ export {
   type ListNavState,
   type ListNavigation,
   type ListNavigationOptions,
+  pagedIndex,
+  scrollToRow,
+  useWindowedList,
+  windowRange,
+  windowTabStop,
+  type WindowedListOptions,
 } from "./list.js";
 export { matchScore, rankCommands, rankItems, type Rankable, type RankOptions } from "./rank.js";
 export {

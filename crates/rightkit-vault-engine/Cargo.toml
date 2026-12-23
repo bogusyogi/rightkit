@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-engine"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "What an app's engine process adds around the vault command set: import and export, vault health, a passkey provider service, a browser lock signal and one SSH agent endpoint per paired agent."
@@ -20,7 +20,7 @@ rightkit-passkeys = { version = "0.2.1", path = "../rightkit-passkeys" }
 rightkit-vault-agent = { version = "0.2.1", path = "../rightkit-vault-agent" }
 rightkit-power = { version = "0.2.0", path = "../rightkit-power" }
 rightkit-vault-ssh = { version = "0.2.0", path = "../rightkit-vault-ssh" }
-rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon" }
+rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon" }
 rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", features = ["fs"] }
 base64ct = { version = "1.8", features = ["alloc"] }
 psl = "2"

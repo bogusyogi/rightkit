@@ -1,7 +1,7 @@
 // One test per failure an app or a publisher reported against RightKit's own checks on 22 December 2026
 // (ids: RUSTRIGHT-GATE-ARCHITECTURE-SSOT.md section 2).
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -86,9 +86,9 @@ test("L265: every system function this repository's document crate declares exis
   assert.equal(Boolean(answer.notRun), process.platform !== "darwin" || answer.notRun === "no Apple SDK is installed");
 });
 
-test("L278: every CI job stores the folder the gate compiles into, never its live lock, and no shard takes another's store", () => {
+test("L278: every CI job stores the folder the gate compiles into, never its live lock, and a Rust job without a store of its own takes another Rust job's", () => {
   const ci = parseYaml(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
-  const stores = Object.values(ci.jobs).flatMap((job) => job.steps ?? []).filter((s) => /gate and its build store/.test(s.name ?? ""));
+  const stores = Object.entries(ci.jobs).flatMap(([job, { steps }]) => (steps ?? []).map((s) => ({ ...s, job }))).filter((s) => /gate and its build store/.test(s.name ?? ""));
   assert.ok(stores.length >= 8, `${stores.length} store steps`);
   for (const step of stores) {
     const paths = step.with.path.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -96,10 +96,33 @@ test("L278: every CI job stores the folder the gate compiles into, never its liv
       assert.ok(paths.includes(dir), `${step.name}: ${dir}`);
       assert.ok(paths.some((p) => p.startsWith(`!${dir}/`)), `${step.name}: the lock in ${dir} stays out`);
     }
-    for (const line of String(step.with["restore-keys"] ?? "").split("\n").map((l) => l.trim()).filter(Boolean)) assert.ok(line.includes("${{ matrix.cacheKey }}"), `${step.name}: ${line} would take another shard's store`);
+    if (!/^Restore/.test(step.name)) continue;
+    // The gate compiles every crate into one folder, so any Rust store of the host helps. An npm job (empty cacheKey) must match none.
+    const [own, any, ...rest] = String(step.with["restore-keys"]).split("\n").map((l) => l.trim()).filter(Boolean);
+    assert.deepEqual(rest, []);
+    const prefix = step.with.key.slice(0, step.with.key.indexOf("${{ matrix.cacheKey }}"));
+    assert.ok(prefix.includes("${{ runner.os }}") && prefix.includes("hashFiles('rust-toolchain.toml')"), `${step.name}: per host and toolchain`);
+    assert.equal(own, `${prefix}\${{ matrix.cacheKey }}-`);
+    // A closure job runs plain `cargo check` into target/, so another job's gate store is of no use to it.
+    assert.equal(any, /^closure-/.test(step.job) ? undefined : `${prefix}\${{ matrix.rust && 'rk-' || 'no-rust' }}`, step.job);
   }
 });
 
+test("a closure job caches the repository's target/ once when it checks a root-workspace crate", () => {
+  const ci = parseYaml(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  const manifests = { "Cargo.toml": "[workspace]\n", "crates/a/Cargo.toml": "[package]\n", "crates/b/Cargo.toml": "[package]\n", "crates/own/Cargo.toml": "[workspace]\n" };
+  for (const job of ["closure-windows", "closure-macos"]) {
+    const { run } = ci.jobs[job].steps.find((s) => s.id === "crate-workspaces");
+    const named = (tokens) => {
+      const cwd = folder(manifests);
+      const done = spawnSync("bash", ["-c", run], { cwd, encoding: "utf8", env: { ...process.env, GATE_TOKENS: tokens, GITHUB_OUTPUT: "out.txt" } });
+      assert.equal(done.status, 0, done.stderr);
+      return fs.readFileSync(path.join(cwd, "out.txt"), "utf8").trim().split("\n").slice(1, -1);
+    };
+    assert.deepEqual(named("rust-check:a rust-check:b rust-check:own"), ["crates/own -> target", ". -> target"], job);
+    assert.deepEqual(named("rust-check:own"), ["crates/own -> target"], job);
+  }
+});
 test("L283: the repository preflight finds its parser in the folder it runs in, with no copy's link file", () => {
   const dir = folder({ "packages/release/node_modules/smol-toml/package.json": fs.readFileSync(path.join(root, "packages/release/node_modules/smol-toml/package.json"), "utf8") });
   const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();

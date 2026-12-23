@@ -12,6 +12,8 @@
 //! sample accepts any blob CNG imports; this accepts only those two and refuses every other shape (fail closed): an
 //! unrecognised key is never "close enough". A P-384 key would be refused, and the refusal is the symptom to look for.
 
+#![forbid(unsafe_code)]
+
 use sha2::{Digest, Sha256};
 
 /// `BCRYPT_RSAPUBLIC_MAGIC`, "RSA1", little endian.

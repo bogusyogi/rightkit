@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- New `host`: starts the vault host, refuses to start without a running idle lock, and shuts down in order (lock the keys, close SSH, stop the sibling services, then the exit code).
+- `sibling_file` follows `rightkit_daemon::executable_name`.
+
 ## 0.2.0
 
 - New `agent_ssh`: the SSH side of the agent module, with a hook that wakes the endpoints when pairing changes.

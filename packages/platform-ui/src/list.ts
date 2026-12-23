@@ -269,3 +269,105 @@ export function useListNavigation(options: ListNavigationOptions): ListNavigatio
     }),
   };
 }
+
+/** The rows to draw of a list whose rows all have `rowHeight`: `first` up to, not including, `last`. */
+export function windowRange(scrollTop: number, viewHeight: number, rowHeight: number, count: number, overscan: number): { first: number; last: number } {
+  return {
+    first: Math.max(0, Math.floor(scrollTop / rowHeight) - overscan),
+    last: Math.min(count, Math.ceil((scrollTop + viewHeight) / rowHeight) + overscan),
+  };
+}
+
+/** Where a key takes the selection from `at`, a page being `page` rows; undefined for a key that does not move it. */
+export function pagedIndex(key: string, at: number, count: number, page: number): number | undefined {
+  if (count <= 0) return undefined;
+  if (key === "ArrowDown") return Math.min(count - 1, at + 1);
+  if (key === "ArrowUp") return Math.max(0, at - 1);
+  if (key === "PageDown") return Math.min(count - 1, at + page);
+  if (key === "PageUp") return Math.max(0, at - page);
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return undefined;
+}
+
+/** The one Tab stop of a windowed list: the selected row, or the first one in view when that is not drawn. */
+export function windowTabStop(selected: number, first: number, last: number, scrollTop: number, rowHeight: number, count: number): number {
+  return selected >= first && selected < last ? selected : Math.min(count - 1, Math.ceil(scrollTop / rowHeight));
+}
+
+/** The scroll position that brings row `index` wholly into a view now at `scrollTop`. */
+export function scrollToRow(index: number, scrollTop: number, viewHeight: number, rowHeight: number): number {
+  const top = index * rowHeight;
+  if (top < scrollTop) return top;
+  return top + rowHeight > scrollTop + viewHeight ? top + rowHeight - viewHeight : scrollTop;
+}
+
+export interface WindowedListOptions {
+  count: number;
+  /** The height of every row, in pixels. Place row `i` at `i * rowHeight`. */
+  rowHeight: number;
+  /** Rows drawn above and below the visible part. Default 8. */
+  overscan?: number;
+  /** The selected row, or -1. */
+  selectedIndex: number;
+  /** A key moved the selection to `index`. */
+  onSelect: (index: number) => void;
+  /** The view height assumed until the list is measured. Default 600. */
+  initialViewHeight?: number;
+}
+
+/**
+ * A long list of equal rows where only the rows in view exist in the page. Attach `ref` and the handlers to the scrolling
+ * element and give each drawn row `data-index`; a keyboard move to a row not drawn yet scrolls to it and then focuses it.
+ */
+export function useWindowedList(options: WindowedListOptions) {
+  const { count, rowHeight, overscan = 8, selectedIndex, onSelect, initialViewHeight = 600 } = options;
+  const ref = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewHeight, setViewHeight] = useState(initialViewHeight);
+  const pendingFocus = useRef<number | undefined>(undefined);
+  const shown = count > 0;
+
+  // Measure the list's height so the window covers the visible rows.
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const measure = () => setViewHeight(box.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [shown]);
+
+  useEffect(() => {
+    const index = pendingFocus.current;
+    const box = ref.current;
+    if (index === undefined || !box) return;
+    const next = scrollToRow(index, box.scrollTop, box.clientHeight, rowHeight);
+    if (next !== box.scrollTop) box.scrollTop = next;
+    const row = box.querySelector<HTMLElement>(`[data-index="${index}"]`);
+    if (row) {
+      pendingFocus.current = undefined;
+      row.focus();
+    }
+  });
+
+  const { first, last } = windowRange(scrollTop, viewHeight, rowHeight, count, overscan);
+
+  return {
+    ref,
+    first,
+    last,
+    totalHeight: count * rowHeight,
+    tabStop: windowTabStop(selectedIndex, first, last, scrollTop, rowHeight, count),
+    onScroll: (event: { currentTarget: { scrollTop: number } }) => setScrollTop(event.currentTarget.scrollTop),
+    onKeyDown: (event: { key: string; preventDefault(): void }) => {
+      const page = Math.max(1, Math.floor(viewHeight / rowHeight) - 1);
+      const next = pagedIndex(event.key, Math.max(0, selectedIndex), count, page);
+      if (next === undefined) return;
+      event.preventDefault();
+      onSelect(next);
+      pendingFocus.current = next;
+    },
+  };
+}

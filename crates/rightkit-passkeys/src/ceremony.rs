@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use zeroize::Zeroizing;
