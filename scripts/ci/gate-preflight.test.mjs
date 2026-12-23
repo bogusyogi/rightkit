@@ -112,9 +112,10 @@ test("a named build's preflight refuses a private key planted in the named folde
   if (fs.existsSync(path.join(path.dirname(objects), "shallow"))) return t.skip("a shallow checkout has no parent commit to compare");
   const copy = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "planted-key-"));
   t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
-  git(root, "clone", "-q", "--shared", "--no-local", path.dirname(objects), copy);
-  git(copy, "checkout", "-q", "--detach", git(root, "rev-parse", "HEAD"));
+  // An empty repository that borrows this one's objects: the files of HEAD, no second copy of the history.
+  git(copy, "init", "-q");
   fs.writeFileSync(path.join(copy, ".git/objects/info/alternates"), objects + "\n");
+  git(copy, "reset", "-q", "--hard", git(root, "rev-parse", "HEAD"));
   const preflight = () => {
     const env = { ...process.env, GATE_LANE: "check", GATE_COMMIT: git(copy, "rev-parse", "HEAD"), GATE_WORKSPACES: "ax-go" };
     delete env.NODE_TEST_CONTEXT;
