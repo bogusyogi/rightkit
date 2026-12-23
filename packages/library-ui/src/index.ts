@@ -25,6 +25,7 @@ export {
   ImageGrid,
   MediaPlayer,
   readingMinutes,
+  splitSlideText,
   textForTab,
   TranscriptBody,
 } from "./reader/ReaderParts.js";
