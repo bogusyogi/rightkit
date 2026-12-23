@@ -1049,28 +1049,7 @@ mod ffi_abi_tests {
     static SERIAL: Mutex<()> = Mutex::new(());
 
     fn fixture() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let examples = exe.parent().unwrap().parent().unwrap().join("examples");
-        let exact = if cfg!(windows) {
-            "engine_fixture.exe"
-        } else {
-            "engine_fixture"
-        };
-        if examples.join(exact).is_file() {
-            return examples.join(exact);
-        }
-        std::fs::read_dir(&examples)
-            .unwrap()
-            .filter_map(Result::ok)
-            .find(|entry| {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let binary = cfg!(windows) && name.ends_with(".exe")
-                    || !cfg!(windows) && !name.contains('.');
-                name.starts_with("engine_fixture-") && binary && entry.path().is_file()
-            })
-            .map(|entry| entry.path())
-            .unwrap_or_else(|| examples.join(exact))
+        crate::test_programs::path("engine_fixture")
     }
 
     struct Fx {
