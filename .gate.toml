@@ -578,7 +578,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-agent-ui-web.tgz\"", outputs = ["rightkit-agent-ui-web.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-agent-ui-web.tgz\"", outputs = ["rightkit-agent-ui-web.tgz"] },

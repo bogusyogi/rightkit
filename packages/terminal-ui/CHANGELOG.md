@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- New `terminalControls`: what a terminal surface may do now, read from the pending action. `useTerminalPaneLayout` and `useTerminalOverlay` return its flags.
+- Changed: `useTerminalOverlay` also owns the selected process, the stop candidate and the input keys, and returns at most five suggestions. It needs `hasSession` and the full persistent terminal state.
 - New `selectTerminalProcess`.
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API.
 - New: `useTerminalOverlay` (keep-alive overlay, suggestions, ghost text) and `useTerminalPaneLayout` (resizable process list; storage key passed in). The package components use them.

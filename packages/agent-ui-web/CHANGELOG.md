@@ -2,6 +2,9 @@
 
 ## 0.2.0
 
+- Added `useTranscriptSearch`, `matchingMessageIds`, `stepMatch`, `matchCommands`, `filesToAttachments`, `imageFilesFromClipboard`, `visibleDiffLines` and `gutterNumber`.
+- Added `offlineShell.js`, a service worker script that caches only the shell and asset paths the host names and never a daemon call.
+- Breaking: removed `commandActionKind` and `CommandResult` from `components/inputBarHelpers`; use `runCommand` from `@rightkit/agent-ui-core/lib/daemon`.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - `./styles.css` and the unpublished dev host are gone with the client's page.
 - New subpaths for the Markdown parser, diff parser, input helpers, transcript window, link rule and the daemon and session contexts, so a host can render its own screens.
