@@ -200,7 +200,7 @@ features = "legion"
 features = "llmlingua-onnx"
 
 [workspace.rightkit-agents]
-features = "driver_host,session"
+features = "driver_host,session,agent_acp"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"
