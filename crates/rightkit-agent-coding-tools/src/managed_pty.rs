@@ -177,6 +177,14 @@ fn finish_unix_spawn(
         output_drain: Arc::new(AtomicBool::new(false)),
         exit_code: None,
     };
+    // With `set_anchor_children_to_parent` an operator terminal dies with the host too: the PTY
+    // child leads its own session, so that whole session is tied to this process. A child that
+    // cannot be tied is killed and the launch fails.
+    if crate::shell::anchor_children_to_parent() {
+        if let Some(pid) = pid {
+            tie_pty_child(pid)?;
+        }
+    }
     let (output, drain) =
         spawn_reader_bridge(reader).map_err(|_| EffectExecutionError::SpawnFailed)?;
     managed.output = Some(output);
@@ -186,6 +194,25 @@ fn finish_unix_spawn(
     managed.input = Some(input);
     managed.input_shutdown = stop;
     Ok(Box::new(managed))
+}
+
+/// Tie a PTY child's session to this process. A command may exit before this runs: the system may
+/// then answer `ESRCH`, and there is nothing left to tie. Any other failure is a live
+/// child that stays untied (its group has been killed), so the launch fails.
+#[cfg(unix)]
+fn tie_pty_child(pid: u32) -> Result<(), EffectExecutionError> {
+    let tied = rightkit_child_process::tie_session_to_parent(pid).inspect_err(|_| {
+        if let Some(group) = libc::pid_t::try_from(pid).ok().filter(|group| *group > 1) {
+            // SAFETY: `group` is above 1 and names the child's own group, when it leads one.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+    });
+    match tied {
+        Err(error) if error.raw_os_error() != Some(libc::ESRCH) => {
+            Err(EffectExecutionError::SpawnFailed)
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(unix)]
@@ -725,6 +752,12 @@ mod streamed_backend {
             .map_err(map_pty_error)?;
 
         let pid = streamed.id();
+        // The same tie as the other PTY backends (see `finish_unix_spawn`): the streamed PTY child
+        // leads its own session. A failure drops `streamed`, which kills the child's tree.
+        #[cfg(unix)]
+        if crate::shell::anchor_children_to_parent() {
+            super::tie_pty_child(pid)?;
+        }
         let reader = streamed
             .take_reader()
             .map_err(|_| EffectExecutionError::SpawnFailed)?
@@ -933,5 +966,32 @@ mod streamed_backend {
             self.exit_code = Some(exit_code_of(&status));
             Ok(())
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tie_tests {
+    use super::tie_pty_child;
+    use std::os::unix::process::CommandExt;
+
+    #[test]
+    fn an_exited_child_passes_and_a_live_untiable_child_fails() {
+        let mut exited = std::process::Command::new("true")
+            .process_group(0)
+            .spawn()
+            .expect("spawn");
+        // Exited but not reaped, as a PTY command that ends at once.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(tie_pty_child(exited.id()).is_ok());
+        let _ = exited.wait();
+
+        // Still in this process's group, so it cannot be tied.
+        let mut live = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn");
+        assert!(tie_pty_child(live.id()).is_err());
+        let _ = live.kill();
+        let _ = live.wait();
     }
 }

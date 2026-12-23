@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- `clip_report` (Windows): the shown clip card's mode, loaded row count and close-control rect on screen, for QA journeys. Additive.
+
 ## 0.3.3
 
 - `painted_bars`, `hint_catalog`, `hover_button_count`, `splash_reveal`, `PayloadPolicy::trimmed_differ`. Moved from HeardRight. (bogusyogi/heardright#349)

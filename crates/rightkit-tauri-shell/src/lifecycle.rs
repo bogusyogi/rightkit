@@ -510,16 +510,19 @@ pub(crate) fn on_menu_event(app: &AppHandle<Wry>, id: &str) {
     }
 }
 
-/// Let the next close request of the window `label` past the close hook. A repeated request leaves
-/// one approval, not two.
-pub(crate) fn approve_close(state: &ShellState, label: &str) {
+/// Let the next close request of the window `label` past the close hook. Returns `false` when an
+/// approval is already waiting for that window's close, so a repeated request leaves one, not two.
+#[must_use]
+pub(crate) fn approve_close(state: &ShellState, label: &str) -> bool {
     let mut approved = state
         .close_approved
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if !approved.iter().any(|l| l == label) {
-        approved.push(label.to_owned());
+    if approved.iter().any(|l| l == label) {
+        return false;
     }
+    approved.push(label.to_owned());
+    true
 }
 
 /// Drop an unused approval: the close failed or its window is gone, so a later window with the same

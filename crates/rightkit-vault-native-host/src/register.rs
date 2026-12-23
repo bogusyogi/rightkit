@@ -8,7 +8,7 @@
 //! Places, per user only:
 //! * macOS: `Application Support/<Google/Chrome | Chromium | BraveSoftware/Brave-Browser | Microsoft Edge>/NativeMessagingHosts`
 //!   and `Application Support/Mozilla/NativeMessagingHosts`.
-//! * Linux: the same folders the `install-native-hosts.sh` script uses (`~/.config/...` and `~/.mozilla/...`).
+//! * Linux: the same browsers under the XDG config folder (`~/.config/...`), and `~/.mozilla/native-messaging-hosts`.
 //! * Windows: the manifest files go to [`Locations::manifest_dir`], and the default value of
 //!   `HKCU\<registry_root>\<vendor>\NativeMessagingHosts\<name>` is set to the file's path. The Firefox file is named
 //!   `<name>.firefox.json` there, so it does not collide with the Chromium-family file.
@@ -413,7 +413,7 @@ fn profile_dir(target: BrowserTarget, locations: &Locations) -> PathBuf {
     }
 }
 
-/// The profile folder of a browser on Linux, matching `packaging/linux/install-native-hosts.sh`.
+/// The profile folder of a browser on Linux, under the XDG config folder; Firefox has its own.
 #[cfg(all(not(windows), not(target_os = "macos")))]
 fn profile_dir(target: BrowserTarget, locations: &Locations) -> PathBuf {
     match target {

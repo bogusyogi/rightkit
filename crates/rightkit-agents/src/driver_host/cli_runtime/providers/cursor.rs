@@ -449,6 +449,7 @@ fn translate_acp_notification(
                 "turnInterrupted" => NormalizedEventKind::TurnInterrupted,
                 "turnFailed" => NormalizedEventKind::TurnFailed {
                     message: string_field(&update_object, "message"),
+                    reason: None,
                 },
                 "gatewayReady" => NormalizedEventKind::GatewayReady,
                 other => {
@@ -482,6 +483,7 @@ fn translate_acp_notification(
                 vendor_method: method.to_string(),
                 kind: NormalizedEventKind::TurnFailed {
                     message: message.to_string(),
+                    reason: None,
                 },
             }))
         }

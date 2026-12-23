@@ -55,6 +55,7 @@ include!("api_contract/response_schemas.rs");
 include!("api_contract/path_helpers.rs");
 
 include!("api_contract/served_schemas.rs");
+include!("api_contract/cli_provider_schemas.rs");
 
 #[cfg(test)]
 #[path = "api_contract/served_routes_check.rs"]

@@ -1142,6 +1142,7 @@ async fn fold_turn_result_with_identity(
                 completion_tokens: completion,
                 cache_read_tokens: cache_read,
                 cache_creation_tokens: cache_creation,
+                ..
             } => {
                 return Ok(FoldedTurn {
                     status: AgentTurnStatus::Completed,
@@ -1166,7 +1167,7 @@ async fn fold_turn_result_with_identity(
                     cache_creation_tokens,
                 });
             }
-            NormalizedEventKind::TurnFailed { message } => {
+            NormalizedEventKind::TurnFailed { message, .. } => {
                 let combined = if final_text.is_empty() {
                     message
                 } else {
@@ -1206,8 +1207,14 @@ async fn fold_turn_result_with_identity(
             | NormalizedEventKind::ToolResult { .. }
             | NormalizedEventKind::ApprovalRequested { .. }
             | NormalizedEventKind::RateLimit { .. }
+            | NormalizedEventKind::Notice { .. }
             | NormalizedEventKind::TurnCostReported { .. }
-            | NormalizedEventKind::GatewayReady => {
+            | NormalizedEventKind::GatewayReady
+            | NormalizedEventKind::ApprovalWithdrawn { .. }
+            | NormalizedEventKind::ThinkingDelta { .. }
+            | NormalizedEventKind::ThinkingCompleted { .. }
+            | NormalizedEventKind::ToolArgumentsDelta { .. }
+            | NormalizedEventKind::AssistantError { .. } => {
                 // Tool/approval/gateway events are surfaced via the
                 // agent rail, not the executor's turn result.
             }

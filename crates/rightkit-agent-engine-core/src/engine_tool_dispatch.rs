@@ -10,21 +10,61 @@ mod single_execute;
 #[path = "engine_tool_dispatch_result.rs"]
 mod single_result;
 
-/// Let the `PostToolUse` hooks that declare `"rewrite": true` replace or add to a tool result
-/// before it is stored or published. Other `PostToolUse` hooks stay fire-and-forget (the daemon
-/// runner serves them); with no bus or no rewrite hook this does nothing.
-async fn rewrite_tool_result_with_hooks(
+/// Run the `PostToolUse` hooks (and `PostToolUseFailure` after a failed call) on a finished call
+/// and wait for them, as Claude Code does. A `"rewrite": true` hook may change the result before
+/// it is stored; the returned report carries the other hooks' feedback for the model. Stopping the
+/// turn stops the hooks and keeps the result as the tool produced it.
+async fn run_post_tool_hooks(
     bus: &Option<rightkit_hooks::agent_hooks::HookBus>,
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
     session_id: &str,
-    tool: &str,
+    call: &ToolCall,
     result: &mut rightkit_agent_coding_tools::ToolResult,
-) {
-    let Some(bus) = bus else { return };
-    if let Some(text) = bus
-        .rewrite_post_tool_result(session_id, tool, result.is_error, &result.content)
-        .await
-    {
+) -> rightkit_hooks::agent_hooks::PostToolUseReport {
+    let Some(bus) = bus else {
+        return Default::default();
+    };
+    let tool_input = serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
+    let tool = crate::tool_policy::hook_tool_name(call);
+    let hooks = bus.run_post_tool_use(rightkit_hooks::agent_hooks::PostToolUseCall {
+        session_id,
+        tool: &tool,
+        tool_use_id: &call.id,
+        tool_input: &tool_input,
+        content: &result.content,
+        is_error: result.is_error,
+    });
+    let stopped = async {
+        match interrupt {
+            Some(rx) => super::engine_loop::wait_for_interrupt_signal(rx).await,
+            None => std::future::pending().await,
+        }
+    };
+    let mut report = tokio::select! {
+        report = hooks => report,
+        () = stopped => return Default::default(),
+    };
+    if let Some(text) = report.content.take() {
         result.content = text;
+    }
+    report
+}
+
+impl SessionEngine {
+    /// Keep a finished call's hook feedback for the model's next request and store its hook errors.
+    fn settle_post_tool_hooks(
+        &mut self,
+        sid: &str,
+        call: &ToolCall,
+        report: rightkit_hooks::agent_hooks::PostToolUseReport,
+    ) {
+        for text in report.feedback {
+            self.pending_hook_notes
+                .push((format!("PostToolUse {}", call.name), text));
+        }
+        for (event, error) in &report.errors {
+            self.emit_hook_error(sid, event, Some(&call.id), error);
+        }
     }
 }
 

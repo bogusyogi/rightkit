@@ -593,7 +593,7 @@ pub(crate) fn trigger_run_admission(
 /// `features.workflows_enabled = false`; the daemon-side mount decides
 /// whether to even merge these routes.
 pub fn router() -> Router<DaemonState> {
-    let v1 = Router::new()
+    Router::new()
         .route("/workflows", get(list_workflows).post(create_workflow))
         .route("/workflows/{id}", get(get_workflow))
         .route("/workflows/{id}/versions", get(list_versions))
@@ -666,8 +666,7 @@ pub fn router() -> Router<DaemonState> {
                 .patch(update_mcp_task)
                 .delete(cancel_mcp_task),
         )
-        .route("/openapi.json", get(openapi_handler));
-    Router::new().nest("/v1", v1.clone()).merge(v1)
+        .route("/openapi.json", get(openapi_handler))
 }
 
 // ─── Feature gate ────────────────────────────────────────────────────────────
@@ -2612,4 +2611,31 @@ fn sse_event(row: rightkit_agent_engine_storage::WorkflowJournalRow) -> Event {
 
 async fn openapi_handler() -> Json<Value> {
     Json(openapi_v1_schema())
+}
+
+#[cfg(test)]
+mod mount_tests {
+    use tower::ServiceExt as _;
+
+    #[tokio::test]
+    async fn workflow_routes_are_served_once_without_a_v1_copy() {
+        let router = super::router().with_state(crate::api::DaemonState::new("test-token"));
+        let status = |path: &'static str| {
+            let router = router.clone();
+            async move {
+                let request = axum::http::Request::get(path)
+                    .body(axum::body::Body::empty())
+                    .expect("request");
+                router.oneshot(request).await.expect("response").status()
+            }
+        };
+        assert_ne!(
+            status("/workflows").await,
+            axum::http::StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            status("/v1/workflows").await,
+            axum::http::StatusCode::NOT_FOUND
+        );
+    }
 }

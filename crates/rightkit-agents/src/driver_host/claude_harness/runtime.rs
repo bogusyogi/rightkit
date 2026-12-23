@@ -77,6 +77,9 @@ crate::driver_host::wire_keys::session_keyed_serde!(HarnessProgressEvent);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HarnessProgressKind {
+    Notice {
+        notice: crate::event::SessionNotice,
+    },
     SessionBound {
         vendor_session_id: String,
     },
@@ -116,6 +119,24 @@ pub enum HarnessProgressKind {
     TurnInterrupted,
     TurnFailed {
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<crate::event::TurnFailureReason>,
+    },
+    /// The CLI withdrew an approval request.
+    ApprovalWithdrawn {
+        request_id: String,
+    },
+    ThinkingDelta {
+        text: String,
+    },
+    ThinkingCompleted {
+        text: String,
+    },
+    ToolArgumentsDelta {
+        index: Option<u64>,
+        call_id: Option<String>,
+        tool_name: Option<String>,
+        partial_json: String,
     },
     GatewayReady,
     /// Vendor rate-limit telemetry; the account is stamped by the host.
@@ -194,9 +215,36 @@ pub fn project_progress_kinds(kind: &NormalizedEventKind) -> Vec<HarnessProgress
             vec![HarnessProgressKind::TurnCompleted]
         }
         NormalizedEventKind::TurnInterrupted => vec![HarnessProgressKind::TurnInterrupted],
-        NormalizedEventKind::TurnFailed { message } => vec![HarnessProgressKind::TurnFailed {
-            message: message.clone(),
+        NormalizedEventKind::TurnFailed { message, reason } => {
+            vec![HarnessProgressKind::TurnFailed {
+                message: message.clone(),
+                reason: reason.clone(),
+            }]
+        }
+        NormalizedEventKind::ApprovalWithdrawn { request_id } => {
+            vec![HarnessProgressKind::ApprovalWithdrawn {
+                request_id: request_id.clone(),
+            }]
+        }
+        NormalizedEventKind::ThinkingDelta { text } => {
+            vec![HarnessProgressKind::ThinkingDelta { text: text.clone() }]
+        }
+        NormalizedEventKind::ThinkingCompleted { text } => {
+            vec![HarnessProgressKind::ThinkingCompleted { text: text.clone() }]
+        }
+        NormalizedEventKind::ToolArgumentsDelta {
+            index,
+            call_id,
+            tool_name,
+            partial_json,
+        } => vec![HarnessProgressKind::ToolArgumentsDelta {
+            index: *index,
+            call_id: call_id.clone(),
+            tool_name: tool_name.clone(),
+            partial_json: partial_json.clone(),
         }],
+        // Reported with the failed turn's reason.
+        NormalizedEventKind::AssistantError { .. } => Vec::new(),
         NormalizedEventKind::GatewayReady => vec![HarnessProgressKind::GatewayReady],
         NormalizedEventKind::RateLimit {
             status,
@@ -209,6 +257,9 @@ pub fn project_progress_kinds(kind: &NormalizedEventKind) -> Vec<HarnessProgress
             rate_limit_type: rate_limit_type.clone(),
             resets_at: *resets_at,
             utilization: *utilization,
+        }],
+        NormalizedEventKind::Notice { notice } => vec![HarnessProgressKind::Notice {
+            notice: notice.clone(),
         }],
         // Cost is attributed per account by the daemon reader, not the harness.
         NormalizedEventKind::TurnCostReported { .. } => Vec::new(),
@@ -224,6 +275,7 @@ pub fn steer_frame(text: &str) -> String {
         "session_id": "",
         "message": {"role": "user", "content": text},
         "parent_tool_use_id": Value::Null,
+        "uuid": rightkit_agent_engine_protocol::uuid_v7(),
     })
     .to_string()
 }
@@ -250,7 +302,20 @@ pub enum ControlKind {
     Interrupt,
     SetModel,
     SetPermissionMode,
+    /// A [`crate::claude::ControlQuery`]; see [`ClaudeRootRuntime::query`].
+    Query,
+    /// A [`crate::claude::SessionControl`]; see [`ClaudeRootRuntime::control`].
+    Control,
 }
+
+/// Answers kept for a host that has not taken them yet; the oldest is dropped first.
+const MAX_HELD_ANSWERS: usize = 32;
+
+type QueryAnswer = Result<crate::claude::ControlAnswer, String>;
+type ControlReply = Result<crate::claude::SessionReply, String>;
+
+/// Answers one `hook_callback` with the hook's JSON output.
+pub type HookHandler = Arc<dyn Fn(&crate::claude::HookCallback) -> Value + Send + Sync>;
 
 /// A control request the CLI answered with an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,6 +337,29 @@ pub struct ControlState {
     pub rejected: Vec<ControlRejection>,
     /// Successful `set_model` / `set_permission_mode` answers, in order.
     pub acknowledged: Vec<(String, ControlKind)>,
+}
+
+/// A main-thread assistant line without an `error`: whatever failed before it was recovered.
+fn is_good_main_reply(value: &Value) -> bool {
+    value.get("type").and_then(Value::as_str) == Some("assistant")
+        && !value
+            .get("parent_tool_use_id")
+            .is_some_and(Value::is_string)
+        && !value.get("error").is_some_and(Value::is_string)
+}
+
+/// The id of the request already sent from `slot`, or the one `send` writes now. A failed
+/// send leaves the slot empty.
+fn send_once(
+    slot: &mut Option<String>,
+    send: impl FnOnce() -> Result<String, HarnessError>,
+) -> Result<String, HarnessError> {
+    if let Some(request_id) = slot {
+        return Ok(request_id.clone());
+    }
+    let request_id = send()?;
+    *slot = Some(request_id.clone());
+    Ok(request_id)
 }
 
 /// Refuse a durable binding whose authority-bearing identity differs
@@ -324,6 +412,17 @@ pub struct ClaudeRootRuntime {
     /// Control requests written and not yet answered: `request_id` to what was asked.
     pending_controls: Mutex<std::collections::HashMap<String, ControlKind>>,
     control_state: Mutex<ControlState>,
+    /// Queries written and not yet answered, by `request_id`.
+    pending_queries: Mutex<std::collections::HashMap<String, crate::claude::ControlQuery>>,
+    answers: Mutex<std::collections::VecDeque<(String, QueryAnswer)>>,
+    pending_session_controls:
+        Mutex<std::collections::HashMap<String, crate::claude::SessionControl>>,
+    replies: Mutex<std::collections::VecDeque<(String, ControlReply)>>,
+    /// The `initialize` hooks value and the host's handler for them.
+    hooks: Mutex<Option<(Value, HookHandler)>>,
+    /// The `initialize` request of the running process.
+    initialize_request: Mutex<Option<String>>,
+    reply_error: Mutex<Option<crate::event::AssistantError>>,
 }
 
 impl ClaudeRootRuntime {
@@ -383,6 +482,13 @@ impl ClaudeRootRuntime {
             pending_events: Mutex::new(std::collections::VecDeque::new()),
             pending_controls: Mutex::new(std::collections::HashMap::new()),
             control_state: Mutex::new(ControlState::default()),
+            pending_queries: Mutex::default(),
+            answers: Mutex::default(),
+            pending_session_controls: Mutex::default(),
+            replies: Mutex::default(),
+            hooks: Mutex::new(None),
+            initialize_request: Mutex::new(None),
+            reply_error: Mutex::new(None),
         });
         Ok((runtime, progress_rx))
     }
@@ -396,8 +502,7 @@ impl ClaudeRootRuntime {
     }
 
     /// Steering diagnostics: `(steers accepted, interrupt requested)`.
-    /// `interrupt_requested` clears when the vendor's interrupted
-    /// turn completes.
+    /// `interrupt_requested` clears when the turn ends, however it ends.
     pub fn steering_state(&self) -> (u64, bool) {
         let steering = self
             .steering
@@ -436,6 +541,7 @@ impl ClaudeRootRuntime {
             record.updated_at_unix_ms = now_unix_ms();
             Ok(())
         })?;
+        self.initialize_new_process()?;
         Ok(info)
     }
 
@@ -482,6 +588,7 @@ impl ClaudeRootRuntime {
             record.updated_at_unix_ms = now_unix_ms();
             Ok(())
         })?;
+        self.initialize_new_process()?;
         Ok(info)
     }
 
@@ -516,6 +623,15 @@ impl ClaudeRootRuntime {
     /// Interrupt the in-flight turn with the donor control frame. The
     /// vendor acknowledges through a `TurnInterrupted` result event.
     pub fn interrupt(&self) -> Result<(), HarnessError> {
+        self.interrupt_with(crate::claude::interrupt_frame)
+    }
+
+    /// [`Self::interrupt`] that also drops the queued user messages.
+    pub fn interrupt_cancelling_queued(&self) -> Result<(), HarnessError> {
+        self.interrupt_with(crate::claude::interrupt_cancel_queued_frame)
+    }
+
+    fn interrupt_with(&self, build: fn(&str) -> String) -> Result<(), HarnessError> {
         let status = self.binding_snapshot().status;
         if !matches!(
             status,
@@ -526,7 +642,7 @@ impl ClaudeRootRuntime {
             )));
         }
         let request_id = crate::claude::next_request_id("interrupt");
-        let frame = crate::claude::interrupt_frame(&request_id);
+        let frame = build(&request_id);
         self.write_control(ControlKind::Interrupt, &request_id, frame.trim_end())?;
         {
             let mut steering = self
@@ -577,14 +693,204 @@ impl ClaudeRootRuntime {
         }
     }
 
-    /// Ask the CLI for its `initialize` answer (account info and models, issue #337). Returns
-    /// the request id; the typed answer lands in [`Self::control_state`] when it arrives.
+    /// Forget what the previous process was asked and answered, then send `initialize`.
+    fn initialize_new_process(&self) -> Result<(), HarnessError> {
+        let poisoned = |_| HarnessError::InvalidState("control mutex poisoned".to_string());
+        self.pending_controls.lock().map_err(poisoned)?.clear();
+        self.pending_queries
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?
+            .clear();
+        self.pending_session_controls
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?
+            .clear();
+        if let Ok(mut state) = self.control_state.lock() {
+            state.initialize = None;
+        }
+        if let Ok(mut error) = self.reply_error.lock() {
+            *error = None;
+        }
+        if let Ok(mut sent) = self.initialize_request.lock() {
+            *sent = None;
+        }
+        // Not through `request_initialize`: a resumed binding is still `Resuming` here.
+        self.send_initialize().map(|_| ())
+    }
+
+    /// The `initialize` request of the running process (account, models and commands, issue
+    /// #337). It is sent once, by [`Self::start`] and [`Self::resume`]; a later call returns
+    /// the same id. The typed answer lands in [`Self::control_state`] when it arrives.
     pub fn request_initialize(&self) -> Result<String, HarnessError> {
         self.require_live_session("initialize")?;
-        let request_id = crate::claude::next_request_id("initialize");
-        let frame = crate::claude::initialize_frame(&request_id, None);
-        self.write_control(ControlKind::Initialize, &request_id, frame.trim_end())?;
+        self.send_initialize()
+    }
+
+    /// Write `initialize` unless this process already has it.
+    fn send_initialize(&self) -> Result<String, HarnessError> {
+        let mut sent = self
+            .initialize_request
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?;
+        send_once(&mut sent, || {
+            let request_id = crate::claude::next_request_id("initialize");
+            let hooks = self
+                .hooks
+                .lock()
+                .map_err(|_| HarnessError::InvalidState("hook mutex poisoned".to_string()))?
+                .as_ref()
+                .map(|(value, _)| value.clone());
+            let frame = crate::claude::initialize_frame(&request_id, hooks.as_ref());
+            self.write_control(ControlKind::Initialize, &request_id, frame.trim_end())?;
+            Ok(request_id)
+        })
+    }
+
+    /// Register hooks as host callbacks. Call before [`Self::start`] or [`Self::resume`]: the
+    /// CLI takes them in `initialize`. `handler` runs on the thread that calls
+    /// [`Self::next_event`], and the CLI waits for it.
+    pub fn set_hooks(
+        &self,
+        matchers: &[crate::claude::HookMatcher],
+        handler: HookHandler,
+    ) -> Result<(), HarnessError> {
+        let value = crate::claude::hooks_value(matchers).map_err(HarnessError::InvalidState)?;
+        let sent = self
+            .initialize_request
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?;
+        if sent.is_some() {
+            return Err(HarnessError::InvalidState(
+                "hooks must be set before the session starts".to_string(),
+            ));
+        }
+        *self
+            .hooks
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("hook mutex poisoned".to_string()))? =
+            Some((value, handler));
+        Ok(())
+    }
+
+    /// Answer a `hook_callback` line. `None` when the line is not one or no hooks are set.
+    fn answer_hook(&self, value: &Value) -> Option<String> {
+        let callback = crate::claude::parse_hook_callback(value)?;
+        let handler = self.hooks.lock().ok()?.as_ref()?.1.clone();
+        let output = handler(&callback);
+        Some(
+            crate::claude::hook_reply_frame(&callback.request_id, &output).unwrap_or_else(
+                |reason| crate::claude::control_error_frame(&callback.request_id, &reason),
+            ),
+        )
+    }
+
+    /// Send a typed session control. Its reply is taken with [`Self::take_control_reply`]
+    /// once [`Self::next_event`] has read it.
+    pub fn control(&self, control: crate::claude::SessionControl) -> Result<String, HarnessError> {
+        self.require_live_session("control")?;
+        let request_id = crate::claude::next_request_id("control");
+        let frame = crate::claude::session_control_frame(&request_id, &control)
+            .map_err(HarnessError::InvalidState)?;
+        self.pending_session_controls
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?
+            .insert(request_id.clone(), control);
+        if let Err(error) = self.write_control(ControlKind::Control, &request_id, &frame) {
+            if let Ok(mut pending) = self.pending_session_controls.lock() {
+                pending.remove(&request_id);
+            }
+            return Err(error);
+        }
         Ok(request_id)
+    }
+
+    /// The reply to a [`Self::control`], once. `None` while it has not arrived.
+    pub fn take_control_reply(&self, request_id: &str) -> Option<ControlReply> {
+        let mut replies = self.replies.lock().ok()?;
+        let at = replies.iter().position(|(id, _)| id == request_id)?;
+        replies.remove(at).map(|(_, reply)| reply)
+    }
+
+    fn finish_control(&self, request_id: &str, outcome: Result<Value, String>) {
+        let control = self
+            .pending_session_controls
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.remove(request_id));
+        let Some(control) = control else {
+            return;
+        };
+        let reply = outcome.and_then(|payload| {
+            crate::claude::parse_session_reply(&control, &payload).map_err(|error| error.0)
+        });
+        if let Ok(mut replies) = self.replies.lock() {
+            if replies.len() >= MAX_HELD_ANSWERS {
+                replies.pop_front();
+            }
+            replies.push_back((request_id.to_string(), reply));
+        }
+    }
+
+    /// Send a typed control query. Its answer is taken with [`Self::take_control_answer`]
+    /// once [`Self::next_event`] has read it.
+    pub fn query(&self, query: crate::claude::ControlQuery) -> Result<String, HarnessError> {
+        self.require_live_session("query")?;
+        let request_id = crate::claude::next_request_id("query");
+        let frame = crate::claude::control_query_frame(&request_id, &query)
+            .map_err(HarnessError::InvalidState)?;
+        self.pending_queries
+            .lock()
+            .map_err(|_| HarnessError::InvalidState("control mutex poisoned".to_string()))?
+            .insert(request_id.clone(), query);
+        if let Err(error) = self.write_control(ControlKind::Query, &request_id, &frame) {
+            if let Ok(mut pending) = self.pending_queries.lock() {
+                pending.remove(&request_id);
+            }
+            return Err(error);
+        }
+        Ok(request_id)
+    }
+
+    /// The answer to a [`Self::query`], once. `None` while it has not arrived.
+    pub fn take_control_answer(&self, request_id: &str) -> Option<QueryAnswer> {
+        let mut answers = self.answers.lock().ok()?;
+        let at = answers.iter().position(|(id, _)| id == request_id)?;
+        answers.remove(at).map(|(_, answer)| answer)
+    }
+
+    fn finish_query(&self, request_id: &str, outcome: Result<Value, String>) {
+        let query = self
+            .pending_queries
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.remove(request_id));
+        let Some(query) = query else {
+            return;
+        };
+        let answer = outcome.and_then(|payload| {
+            crate::claude::parse_control_answer(&query, &payload).map_err(|error| error.0)
+        });
+        if let Ok(mut answers) = self.answers.lock() {
+            if answers.len() >= MAX_HELD_ANSWERS {
+                answers.pop_front();
+            }
+            answers.push_back((request_id.to_string(), answer));
+        }
+    }
+
+    /// Send a user message with images or documents to the running session.
+    pub fn send_user_content(
+        &self,
+        content: &[crate::claude::UserContent],
+        uuid: Option<&str>,
+    ) -> Result<(), HarnessError> {
+        self.require_live_session("send_user_content")?;
+        let mut message =
+            crate::claude::user_content_value(content, uuid).map_err(HarnessError::InvalidState)?;
+        message["session_id"] = Value::String(String::new());
+        message["parent_tool_use_id"] = Value::Null;
+        self.supervisor.io()?.write_line(&message.to_string())?;
+        Ok(())
     }
 
     /// Switch the running session's model (`None` selects the CLI default). The id is validated
@@ -649,8 +955,16 @@ impl ClaudeRootRuntime {
                 ControlKind::SetModel | ControlKind::SetPermissionMode => {
                     state.acknowledged.push((response.request_id, kind));
                 }
+                ControlKind::Query => self.finish_query(&response.request_id, Ok(payload)),
+                ControlKind::Control => self.finish_control(&response.request_id, Ok(payload)),
             },
             crate::event::ControlOutcome::Error { message } => {
+                if kind == ControlKind::Query {
+                    self.finish_query(&response.request_id, Err(message.clone()));
+                }
+                if kind == ControlKind::Control {
+                    self.finish_control(&response.request_id, Err(message.clone()));
+                }
                 state.rejected.push(ControlRejection {
                     request_id: response.request_id,
                     kind,
@@ -721,6 +1035,25 @@ impl ClaudeRootRuntime {
                         self.handle_control_response(&value);
                         continue;
                     }
+                    if is_good_main_reply(&value) {
+                        if let Ok(mut error) = self.reply_error.lock() {
+                            *error = None;
+                        }
+                    }
+                    if let Some(reply) = self.answer_hook(&value) {
+                        io.write_line(&reply)?;
+                        continue;
+                    }
+                    // A request this harness does not handle still gets its one answer.
+                    if let Some((request_id, subtype)) =
+                        crate::claude::parse_unhandled_control_request(&value)
+                    {
+                        io.write_line(&crate::claude::unhandled_control_reply(
+                            &request_id,
+                            &subtype,
+                        ))?;
+                        continue;
+                    }
                     // The shared donor parser consumes a `&str`; serialize the
                     // frame back exactly like `ClaudeAdapter::normalize_provider_event`
                     // does (serde_json's default map keeps this deterministic).
@@ -740,7 +1073,7 @@ impl ClaudeRootRuntime {
                     };
                     // Parallel tool calls: queue the second and later `tool_use` blocks of this line.
                     let siblings =
-                        crate::driver_host::claude::claude_extra_tool_use_events(&line, offset)
+                        crate::driver_host::claude::claude_followup_events(&line, offset)
                             .map_err(HarnessError::from)?;
                     if !siblings.is_empty() {
                         self.pending_events
@@ -772,8 +1105,43 @@ impl ClaudeRootRuntime {
                 })?;
                 continue;
             }
+            let mut event = event;
+            self.attach_reply_error(&mut event.kind);
             self.apply_event(&event)?;
             return Ok(Some(event));
+        }
+    }
+
+    /// Remember a reply error until its turn ends, and state it on a failed turn.
+    fn attach_reply_error(&self, kind: &mut NormalizedEventKind) {
+        let Ok(mut held) = self.reply_error.lock() else {
+            return;
+        };
+        match kind {
+            NormalizedEventKind::AssistantError { error } => *held = Some(*error),
+            NormalizedEventKind::TurnFailed { reason, .. } => {
+                if let Some(reason) = reason {
+                    reason.error = held.take();
+                }
+            }
+            NormalizedEventKind::TurnCompleted
+            | NormalizedEventKind::TurnCompletedWithUsage { .. }
+            | NormalizedEventKind::TurnInterrupted => *held = None,
+            NormalizedEventKind::SessionStarted { .. }
+            | NormalizedEventKind::TurnStarted { .. }
+            | NormalizedEventKind::AssistantDelta { .. }
+            | NormalizedEventKind::AssistantCompleted { .. }
+            | NormalizedEventKind::ThinkingDelta { .. }
+            | NormalizedEventKind::ThinkingCompleted { .. }
+            | NormalizedEventKind::ToolArgumentsDelta { .. }
+            | NormalizedEventKind::ToolCallStarted { .. }
+            | NormalizedEventKind::ToolResult { .. }
+            | NormalizedEventKind::ApprovalRequested { .. }
+            | NormalizedEventKind::ApprovalWithdrawn { .. }
+            | NormalizedEventKind::GatewayReady
+            | NormalizedEventKind::RateLimit { .. }
+            | NormalizedEventKind::Notice { .. }
+            | NormalizedEventKind::TurnCostReported { .. } => {}
         }
     }
 
@@ -787,6 +1155,18 @@ impl ClaudeRootRuntime {
         {
             if let Ok(mut state) = self.control_state.lock() {
                 state.capabilities = init.capabilities.clone();
+            }
+        }
+        // Any end of the turn answers a pending interrupt.
+        if matches!(
+            event.kind,
+            NormalizedEventKind::TurnCompleted
+                | NormalizedEventKind::TurnCompletedWithUsage { .. }
+                | NormalizedEventKind::TurnInterrupted
+                | NormalizedEventKind::TurnFailed { .. }
+        ) {
+            if let Ok(mut steering) = self.steering.lock() {
+                steering.interrupt_requested = false;
             }
         }
         self.with_binding(|record| {
@@ -833,9 +1213,6 @@ impl ClaudeRootRuntime {
                     // A completed turn does not complete the binding:
                     // the persistent runtime stays ready for the next
                     // turn (session-level status unchanged).
-                    if let Some(mut steering) = self.steering.try_lock().ok() {
-                        steering.interrupt_requested = false;
-                    }
                     if matches!(
                         record.status,
                         HarnessBindingStatus::Interrupted
@@ -849,10 +1226,20 @@ impl ClaudeRootRuntime {
                         record.status = HarnessBindingStatus::Ready;
                     }
                 }
+                NormalizedEventKind::ApprovalWithdrawn { .. } => {
+                    if record.status == HarnessBindingStatus::WaitingForApproval {
+                        record.status = HarnessBindingStatus::Running;
+                    }
+                }
                 NormalizedEventKind::AssistantDelta { .. }
                 | NormalizedEventKind::AssistantCompleted { .. }
+                | NormalizedEventKind::ThinkingDelta { .. }
+                | NormalizedEventKind::ThinkingCompleted { .. }
+                | NormalizedEventKind::ToolArgumentsDelta { .. }
+                | NormalizedEventKind::AssistantError { .. }
                 | NormalizedEventKind::ToolResult { .. }
                 | NormalizedEventKind::RateLimit { .. }
+                | NormalizedEventKind::Notice { .. }
                 | NormalizedEventKind::TurnCostReported { .. } => {
                     // Presentation/telemetry content: cursor advances, no
                     // binding-status change.
@@ -943,5 +1330,140 @@ impl ClaudeRootRuntime {
             event_key: event_key.to_string(),
             kind,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initialize_is_sent_once_per_process() {
+        let mut slot = None;
+        assert_eq!(send_once(&mut slot, || Ok("a".into())).unwrap(), "a");
+        let again = send_once(&mut slot, || panic!("sent twice")).unwrap();
+        assert_eq!(again, "a");
+        // A new process starts with an empty slot.
+        slot = None;
+        assert_eq!(send_once(&mut slot, || Ok("b".into())).unwrap(), "b");
+    }
+}
+
+#[cfg(test)]
+mod initialize_tests {
+    use std::process::Stdio;
+
+    use super::*;
+    use crate::driver_host::claude_harness::{
+        harness_denied_env_vars, InMemoryBindingMetadataStore,
+    };
+    use crate::driver_host::cli_runtime::{CliProviderId, CliTransportKind};
+
+    /// A vendor stand-in that reads stdin until it closes and says nothing that is read.
+    fn quiet_process() -> std::io::Result<rightkit_child_process::OwnedCommand> {
+        let mut command =
+            rightkit_child_process::command_std(if cfg!(windows) { "findstr" } else { "cat" });
+        if cfg!(windows) {
+            command.arg("x");
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        Ok(rightkit_child_process::OwnedCommand::from_command(command))
+    }
+
+    #[test]
+    fn each_process_is_sent_initialize_once() {
+        let root = std::env::temp_dir();
+        let (runtime, _progress) = ClaudeRootRuntime::open(
+            "binding-init",
+            "session-init",
+            "agent-init",
+            TrustBoundary::grant(&root, now_unix_ms()).expect("trust"),
+            "test",
+            root.join("claude-home"),
+            Arc::new(InMemoryBindingMetadataStore::new()),
+            Box::new(|_: &CliLaunchSpec| quiet_process()),
+        )
+        .expect("open");
+        let argv = [
+            "--tools".to_string(),
+            String::new(),
+            "--allowedTools".to_string(),
+            host_names::mcp_tool_scope(),
+            "--strict-mcp-config".to_string(),
+            "--mcp-config".to_string(),
+            "{}".to_string(),
+            "--append-system-prompt".to_string(),
+            host_names::run_scoped_policy(),
+        ];
+        let launch = CliLaunchSpec {
+            provider_id: CliProviderId::new("claude"),
+            transport: CliTransportKind::ClaudeStreamJson,
+            executable: "claude".into(),
+            argv: argv.to_vec(),
+            env_keep: Vec::new(),
+            env_remove: harness_denied_env_vars()
+                .iter()
+                .map(|name| name.to_string())
+                .collect(),
+            env: Vec::new(),
+            cwd: root,
+            mcp_server: None,
+            profile_hash: "test".into(),
+            session_id: "session-init".into(),
+        };
+        runtime.start(&launch).expect("start");
+        let first = runtime.request_initialize().expect("initialize");
+        assert_eq!(runtime.request_initialize().expect("again"), first);
+        let asked = runtime
+            .pending_controls
+            .lock()
+            .expect("controls")
+            .values()
+            .filter(|kind| matches!(kind, ControlKind::Initialize))
+            .count();
+        assert_eq!(asked, 1);
+        runtime.stop().expect("stop");
+    }
+
+    #[test]
+    fn an_interrupted_or_failed_turn_clears_the_interrupt_flag() {
+        let root = std::env::temp_dir();
+        let (runtime, _progress) = ClaudeRootRuntime::open(
+            "binding-stop",
+            "session-stop",
+            "agent-stop",
+            TrustBoundary::grant(&root, now_unix_ms()).expect("trust"),
+            "test",
+            root.join("claude-home"),
+            Arc::new(InMemoryBindingMetadataStore::new()),
+            Box::new(|_: &CliLaunchSpec| quiet_process()),
+        )
+        .expect("open");
+        for kind in [
+            NormalizedEventKind::TurnInterrupted,
+            NormalizedEventKind::TurnFailed {
+                message: "failed".into(),
+                reason: None,
+            },
+        ] {
+            runtime
+                .steering
+                .lock()
+                .expect("steering")
+                .interrupt_requested = true;
+            runtime
+                .apply_event(&NormalizedEvent {
+                    event_key: "stop".into(),
+                    driver: crate::driver_host::contracts::DriverKind::Claude,
+                    source_offset: 0,
+                    vendor_method: "result".into(),
+                    kind,
+                })
+                .expect("apply");
+            assert!(!runtime.steering_state().1);
+        }
     }
 }

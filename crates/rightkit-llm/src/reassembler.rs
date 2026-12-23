@@ -185,6 +185,32 @@ impl ToolCallChunkReassembler {
         out
     }
 
+    /// [`Self::drain_completed`] without the arguments check, for a reply the provider finished
+    /// whose consumer answers a call with bad arguments itself. Id and name are still required.
+    #[cfg(feature = "agent_providers")]
+    pub(crate) fn drain_unchecked_arguments(
+        &mut self,
+    ) -> Result<Vec<ReassembledToolCall>, ReassembleError> {
+        for (index, p) in &self.pending {
+            let missing = match (&p.id, &p.name) {
+                (None, _) => "id",
+                (_, None) => "name",
+                _ => continue,
+            };
+            return Err(ReassembleError::Incomplete {
+                index: *index,
+                missing,
+            });
+        }
+        let pending = std::mem::take(&mut self.pending);
+        let mut out = Vec::with_capacity(pending.len());
+        for (index, p) in pending {
+            self.released.insert(index);
+            out.push(p.finish(index));
+        }
+        Ok(out)
+    }
+
     /// Call once the stream has ended. Releases every call not yet released, in index order.
     /// Fails, and releases nothing, when a call lacks its id or name or has arguments that are
     /// not JSON.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.8
+
+- Acceptance tests for per-class retention with the privacy scan (#1278) and for child-process snapshots and pid reuse (#1279). Fixed: on macOS `handle_count` reported the size of the descriptor table, not the open descriptors.
+
 ## 0.4.7
 
 - `source_guard`: a build-time check that log calls carry no private text. Moved from HeardRight. (bogusyogi/heardright#349)

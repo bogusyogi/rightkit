@@ -233,6 +233,30 @@ fn invalid(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, what.to_string())
 }
 
+/// The file name of the program `program` on this platform (`.exe` on Windows).
+pub fn executable_name(program: &str) -> String {
+    format!("{program}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// The program `program` beside this executable when that file exists, else the one in the folder
+/// `fallback` names. `fallback` is asked only when there is no file beside this executable, and its
+/// file is not checked: the caller's start of it fails if it is not there.
+pub fn locate_program(
+    program: &str,
+    fallback: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<PathBuf> {
+    let name = executable_name(program);
+    let exe = std::env::current_exe()?;
+    let beside = exe
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no executable folder"))?
+        .join(&name);
+    if beside.is_file() {
+        return Ok(beside);
+    }
+    Ok(fallback()?.join(name))
+}
+
 fn current_exe_canonical() -> io::Result<PathBuf> {
     std::fs::canonicalize(std::env::current_exe()?)
 }
@@ -1444,5 +1468,41 @@ mod windows_impl {
         // Released only now: every check above saw one process.
         drop(process);
         Ok(host)
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    use super::{executable_name, locate_program};
+    use std::io;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_program_name_gets_exe_only_on_windows() {
+        let expected = if cfg!(windows) {
+            "engine.exe"
+        } else {
+            "engine"
+        };
+        assert_eq!(executable_name("engine"), expected);
+    }
+
+    #[test]
+    fn the_program_beside_this_one_wins_over_the_fallback() -> io::Result<()> {
+        let exe = std::env::current_exe()?;
+        let own = exe.file_stem().and_then(|name| name.to_str()).unwrap_or("");
+        let found = locate_program(own, || Err(io::Error::other("the fallback was asked")))?;
+        assert_eq!(found, exe);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_program_is_looked_for_in_the_fallback_folder() -> io::Result<()> {
+        let folder = PathBuf::from("elsewhere");
+        let found = locate_program("rk-no-such-program", || Ok(folder.clone()))?;
+        assert_eq!(found, folder.join(executable_name("rk-no-such-program")));
+        let refused = locate_program("rk-no-such-program", || Err(io::Error::other("none")));
+        assert!(refused.is_err());
+        Ok(())
     }
 }

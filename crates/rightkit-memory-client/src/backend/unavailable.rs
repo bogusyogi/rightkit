@@ -118,6 +118,15 @@ impl MemoryBackend for UnavailableMemoryBackend {
     ) -> Result<Vec<(MemoryEntry, Score)>, MemoryBackendError> {
         Err(self.failure())
     }
+    async fn recall_for_repository(
+        &self,
+        _: &CallContext,
+        _: &str,
+        _: usize,
+        _: &std::path::Path,
+    ) -> Result<Vec<(MemoryEntry, Score)>, MemoryBackendError> {
+        Err(self.failure())
+    }
     async fn record_injections(
         &self,
         _: &CallContext,

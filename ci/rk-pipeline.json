@@ -83,21 +83,21 @@
         "reason": "ci/asset-gated.json: its tests need FFmpeg and ffprobe development builds the publish workflow does not provision; those tests skip hosted and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-motion": {
-        "version": "0.4.1",
+        "version": "0.4.2",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: the #[ignore]d tests/encode_e2e.rs needs an ffmpeg binary and encoders the publish workflow does not provision; a missing ffmpeg prints SKIP hosted."
       },
       "rightkit-asr": {
-        "version": "0.5.4",
+        "version": "0.5.5",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: Whisper library (RIGHTKIT_WHISPER_LIB), ASR models and audio fixtures; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-automation": {
-        "version": "0.7.13",
+        "version": "0.7.14",
         "allow": [
           "allow_missing_assets"
         ],
@@ -118,14 +118,14 @@
         "reason": "ci/asset-gated.json: ONNX Runtime and model files; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-qa": {
-        "version": "0.10.30",
+        "version": "0.10.31",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: FFmpeg binary for the media cross-check (tests/media_ffmpeg.rs); its skip-handling tests also print SKIP markers by design; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it. On Linux the crate drives an app through the owner door of rightkit-control 0.6.4 (owner_launch, linux_session, 0.10.26); its snapshot, installed-app and native tests stay cfg-gated to macOS and Windows, so the Linux direct-origin lane runs the platform-neutral unit tests only, and the macOS and Windows verify jobs run every test."
       },
       "@rightkit/legal": {
-        "version": "0.6.4",
+        "version": "0.6.5",
         "allow": [
           "allow_missing_assets"
         ],

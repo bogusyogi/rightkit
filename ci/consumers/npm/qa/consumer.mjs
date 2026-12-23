@@ -157,6 +157,18 @@ try {
   });
 
   await scenario('ts-hooks-extensionless-and-json-resolution', async () => {
+    // #1088: what rightkit-qa accepts (a native-ui scenario journey with [build] and [tests]) passes the Node reader too.
+    const journeys = await import('@rightkit/qa/journeys');
+    const parsedManifest = journeys.parseManifest([
+      'version = 1', 'app = "fixture"',
+      '[build]', 'command = ["cargo", "build", "--features", "qa-native"]', 'features = ["qa-native"]',
+      '[[build.artifacts]]', 'role = "ui"', 'cargo_target = "fixture"',
+      '[tests]', 'untagged_baseline = 0',
+      '[[journey]]', 'id = "smoke.launch-1"', 'title = "launch"', 'platforms = ["macos"]', 'surface = "native-ui"',
+      'runner = "scenario"', 'entry = "tests/launch.rs"', 'tier = "fast"', 'release_critical = true',
+    ].join('\n'));
+    assert.deepEqual(parsedManifest.problems, []);
+    assert.deepEqual(journeys.validateManifest(parsedManifest.value, { root: tmp, exists: () => true }), []);
     const dir = path.join(tmp, 'hooks');
     mkdirSync(dir);
     writeFileSync(path.join(dir, 'widget.ts'), 'export const x = 1;\n');

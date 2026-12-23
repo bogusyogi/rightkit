@@ -1,6 +1,13 @@
 # Changelog
+## 0.6.120-rc.36
+
+- Fixed: a RightKit pin is judged as of the commit, for three days, and then as of now. A newer version counts once it is 24 hours old, and that was read off the clock: a version that reached 24 hours while a build stood in line refused the commit that preflight had passed (CodeRight and ViewRight, 23 December 2026).
+- Fixed: a lockfile that Git checked out with Windows line endings is no longer refused as changed (ViewRight and MailRight, 22 December 2026). One whose content differs is refused as before.
+- Fixed: `right-release session-run` ended a command at its first line on stderr, so `gate build` never ran to its end in the desktop session of a Windows machine.
+
 ## 0.6.120-rc.35
 
+- Fixed (rightkit#1532): without a budget from RustRight, the disk check warned about the Windows compiler cache at 55 GB, below the 64.4 GB the cache enforces on itself. The `win-sccache` fallback cap is now 64,424,509,440 bytes.
 - Fixed: on Windows, the signed-policy check of a Mac app's nested code compared `\` paths with the `/` paths a config writes, and refused a correct receipt.
 - Fixed: a version sealed from another commit was reported twice when the checkout's folder had two names (a Windows short name).
 
@@ -20,6 +27,10 @@
 ## 0.6.120-rc.31
 - Fixed: `right-release before-compile` runs in a git worktree and at a detached commit. Since rc.28 it asked for the main checkout, which only a build or a release needs (CodeRight).
 - Fixed: `publish-local npm` on Windows unpacks with Windows' own `tar`, as `publish-local cargo` does. From Git Bash it took the shell's `tar`, which cannot read a `C:\` path (HeardRight, "unpacking the commit's tree failed").
+- Added: Class A rule `cargo-profile-extra` (GC-A15). A `[profile.<name>]` table other than release fails the check in every app root, and in RightKit's own crates.
+- Fixed: on Windows an app directory typed in another casing is still matched to its committed path by `source-switch-inventory`.
+- Fixed: the `bogusyogi/prana` and `orthic-labs/cockpit` dependency allowlist rows now carry the crates decided in rightkit#846.
+- Changed: the header of `ownership-mandatory-set.json` says what `registryMax` records.
 
 ## 0.6.120-rc.30
 - Fixed: `right-release before-compile` no longer asks for the R2 upload token or the other machine. Since rc.28 an app that uploads to R2 could not start a build on a host whose token was not readable (ScrapeRight, RightPass and ViewRight, all refused at `release-root`). Both rows now say NOT RUN there; `right-release doctor` and the upload still ask.

@@ -44,6 +44,21 @@ enum ListingOutcome {
     Listed { tools: usize },
     /// The listing returned an error (the error text is not kept).
     Failed,
+    /// The server refused for want of sign-in.
+    NeedsAuth,
+}
+
+impl ListingOutcome {
+    fn of_error(error: &McpError) -> Self {
+        match error {
+            McpError::Transport(message)
+                if message.starts_with(crate::agent_mcp::transport::UNAUTHORIZED) =>
+            {
+                Self::NeedsAuth
+            }
+            _ => Self::Failed,
+        }
+    }
 }
 
 /// Authenticated identity of the single canonical Membrane installation used
@@ -412,9 +427,10 @@ impl McpManager {
     ///
     /// A server whose listing is still running is `Starting`; one whose last completed listing
     /// returned tools is `Connected { tools }` (zero tools stays `Connected { tools: 0 }`); one
-    /// whose last listing errored is `Failed`; one that has not been listed yet is `Starting`
-    /// (it connects lazily on first use). The manager has no per-server disabled switch and
-    /// its error type carries no sign-in kind, so it never reports `Disabled` or `NeedsAuth`.
+    /// whose last listing was refused for want of sign-in is `NeedsAuth`, and one whose last
+    /// listing errored otherwise is `Failed`; one that has not been listed yet is `Starting`
+    /// (it connects lazily on first use). The manager has no per-server disabled switch, so it
+    /// never reports `Disabled`.
     /// Servers are sorted by name.
     pub fn connection_states(&self) -> Vec<EngineSource> {
         let starting = self.starting_servers();
@@ -435,6 +451,7 @@ impl McpManager {
                             EngineConnection::Connected { tools: *tools }
                         }
                         Some(ListingOutcome::Failed) => EngineConnection::Failed,
+                        Some(ListingOutcome::NeedsAuth) => EngineConnection::NeedsAuth,
                         None => EngineConnection::Starting,
                     }
                 };
@@ -984,7 +1001,7 @@ impl McpManager {
                         self.clear_required_failure(server);
                     }
                     Err(e) => {
-                        self.record_listing(server, ListingOutcome::Failed);
+                        self.record_listing(server, ListingOutcome::of_error(e));
                         self.note_required_failure(server, &e.to_string());
                     }
                 }
@@ -1087,7 +1104,7 @@ impl McpManager {
                     t
                 }
                 Some(Err(e)) => {
-                    self.record_listing(server, ListingOutcome::Failed);
+                    self.record_listing(server, ListingOutcome::of_error(&e));
                     eprintln!("[mcp] list_tools failed for server '{server}': {e}");
                     self.note_required_failure(server, &e.to_string());
                     continue;

@@ -1978,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.18"
+version = "0.5.19"
 dependencies = [
  "libc",
  "windows",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "libc",
  "sha2",
@@ -2006,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "getrandom 0.4.3",
  "libc",

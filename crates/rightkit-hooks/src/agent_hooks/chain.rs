@@ -232,6 +232,11 @@ fn restrictive_prefix_result(stdout: &str) -> HookResult {
 
 fn result_from_map(map: &serde_json::Map<String, Value>) -> HookResult {
     let specific = map.get("hookSpecificOutput").and_then(Value::as_object);
+    let is_allow = |value: &Value| {
+        value.as_str().is_some_and(|text| {
+            text.eq_ignore_ascii_case("allow") || text.eq_ignore_ascii_case("approve")
+        })
+    };
     let lookup = |top: &str, nested: &str| -> Option<&Value> {
         map.get(top)
             .or_else(|| specific.and_then(|s| s.get(nested)))
@@ -247,7 +252,12 @@ fn result_from_map(map: &serde_json::Map<String, Value>) -> HookResult {
         }
     }
 
-    let decision = lookup("decision", "permissionDecision");
+    // A top-level allow (Claude Code's deprecated form) never outranks the event-specific answer.
+    let nested = specific.and_then(|s| s.get("permissionDecision"));
+    let decision = match (map.get("decision"), nested) {
+        (Some(top), Some(nested)) if is_allow(top) => Some(nested),
+        (top, nested) => top.or(nested),
+    };
     if let Some(decision) = decision {
         result.decision = Some(
             match decision.as_str().map(str::to_ascii_lowercase).as_deref() {
@@ -329,6 +339,10 @@ pub struct HookSpec {
     /// the event instead of being a non-blocking error. Without it, only a fail-closed event
     /// (`PreToolUse`) denies on those failures.
     pub block_on_failure: bool,
+    /// `"stdin": true`: this command hook reads the event JSON on standard input, so tool
+    /// arguments too large for the environment are sent there instead of being refused. Every
+    /// command hook is sent the JSON when the launcher can deliver it.
+    pub stdin: bool,
 }
 
 impl HookSpec {
@@ -340,7 +354,13 @@ impl HookSpec {
             kind: HookKind::Command,
             rewrite: false,
             block_on_failure: false,
+            stdin: false,
         }
+    }
+
+    pub fn with_stdin_input(mut self) -> Self {
+        self.stdin = true;
+        self
     }
 
     pub fn with_block_on_failure(mut self) -> Self {
@@ -435,6 +455,10 @@ fn spec_from_entry(entry: &Value, inherited_matcher: Option<&str>) -> Result<Hoo
     if block_on_failure && kind != HookKind::Command {
         return Err("only a command hook can set \"onFailure\"".to_string());
     }
+    let stdin = entry.get("stdin").and_then(Value::as_bool).unwrap_or(false);
+    if stdin && kind != HookKind::Command {
+        return Err("only a command hook can set \"stdin\"".to_string());
+    }
     Ok(HookSpec {
         matcher,
         command: command.to_string(),
@@ -442,6 +466,7 @@ fn spec_from_entry(entry: &Value, inherited_matcher: Option<&str>) -> Result<Hoo
         kind,
         rewrite,
         block_on_failure,
+        stdin,
     })
 }
 
@@ -656,10 +681,83 @@ impl ChainReport {
 /// whole environment block to 32 Ki characters; 120 KiB leaves room for the variable name.
 const MAX_HOOK_ARGS_ENV_BYTES: usize = if cfg!(windows) { 32 * 1024 } else { 120 * 1024 };
 
+/// Events whose target is a tool name (`tool_name` in the event JSON).
+const TOOL_EVENTS: &[&str] = &[
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionRequest",
+    "PermissionDenied",
+];
+
+/// `path` without Windows' verbatim prefix (backslash backslash `?` backslash), which most
+/// programs cannot open.
+fn plain_path(path: &str) -> String {
+    for (prefix, unc) in [(r"\\?\", r"UNC\"), ("//?/", "UNC/")] {
+        if let Some(rest) = path.strip_prefix(prefix) {
+            return match rest.strip_prefix(unc) {
+                Some(share) => format!("{}{share}", &prefix[..2]),
+                None => rest.to_string(),
+            };
+        }
+    }
+    path.to_string()
+}
+
+/// The JSON a command hook reads on standard input, in Claude Code's field names: `session_id`,
+/// `transcript_path` (always null: a session's transcript is not a file), `cwd`,
+/// `hook_event_name`, `tool_name` for a tool event, what `extra_envs` says under Claude Code's
+/// name for it, then `fields`.
+pub(crate) fn event_payload(
+    event: &str,
+    session_id: &str,
+    workspace_root: &str,
+    target: Option<&str>,
+    extra_envs: &[(&'static str, String)],
+    fields: &Value,
+) -> Value {
+    let mut payload = serde_json::json!({
+        "session_id": session_id,
+        "transcript_path": null,
+        "cwd": plain_path(workspace_root),
+        "hook_event_name": event,
+    });
+    if let Some(tool) = target.filter(|_| TOOL_EVENTS.contains(&event)) {
+        payload["tool_name"] = tool.into();
+    }
+    for (name, value) in extra_envs {
+        let Some((_, name)) = name.split_once("_HOOK_") else {
+            continue;
+        };
+        match name {
+            "CALL_ID" => payload["tool_use_id"] = value.as_str().into(),
+            "MESSAGE" => payload["message"] = value.as_str().into(),
+            "SOURCE" => payload["source"] = value.as_str().into(),
+            "TRIGGER" => {
+                payload["trigger"] = if value == "manual" { "manual" } else { "auto" }.into();
+            }
+            "ROLE" => {
+                payload["agent_id"] = session_id.into();
+                payload["agent_type"] = value.as_str().into();
+            }
+            _ => {}
+        }
+    }
+    if let Some(fields) = fields.as_object() {
+        for (name, value) in fields {
+            payload[name.as_str()] = value.clone();
+        }
+    }
+    payload
+}
+
 /// Run `specs` in order for `event`.
 ///
 /// `input` is the mutable payload (tool arguments for `PreToolUse`); it is
-/// exposed to each hook as `RIGHTKIT_HOOK_ARGS_JSON` after earlier mutations.
+/// exposed to each hook as `RIGHTKIT_HOOK_ARGS_JSON` after earlier mutations, and as
+/// `tool_input` of the event JSON on standard input ([`event_payload`]). Arguments too large for
+/// the environment reach only a hook that declares `"stdin": true`, without the variable; any
+/// other hook cannot inspect them. `fields` (a JSON object, or null) is merged into the event JSON.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_chain(
     launcher: &Arc<dyn ProcessLaunchAdapter>,
@@ -670,6 +768,7 @@ pub async fn run_chain(
     target: Option<&str>,
     input: Option<&Value>,
     extra_envs: &[(&'static str, String)],
+    fields: &Value,
 ) -> ChainReport {
     let mut report = ChainReport::default();
     let mut current = input.cloned();
@@ -694,10 +793,22 @@ pub async fn run_chain(
         if let Some(tool) = target {
             envs.push(("RIGHTKIT_HOOK_TOOL", tool.to_string()));
         }
+        let mut payload = event_payload(
+            event,
+            session_id,
+            &launch_context.workspace_root,
+            target,
+            extra_envs,
+            fields,
+        );
         if let Some(value) = &current {
+            payload["tool_input"] = value.clone();
             let args_json = value.to_string();
-            // execve fails with E2BIG on an oversized environment; refuse up front with a cause.
-            if args_json.len() > MAX_HOOK_ARGS_ENV_BYTES {
+            // execve fails with E2BIG on an oversized environment. A hook that reads stdin gets
+            // the arguments there; any other is refused up front with a cause.
+            if args_json.len() <= MAX_HOOK_ARGS_ENV_BYTES {
+                envs.push(("RIGHTKIT_HOOK_ARGS_JSON", args_json));
+            } else if !(spec.stdin && launcher.accepts_stdin()) {
                 let message = format!(
                     "{event} hook `{}` cannot inspect {}-byte tool arguments (limit {} bytes); pass large content another way",
                     hook_label(&spec.command),
@@ -711,7 +822,6 @@ pub async fn run_chain(
                 report.errors.push(message);
                 continue;
             }
-            envs.push(("RIGHTKIT_HOOK_ARGS_JSON", args_json));
         }
         envs.extend(extra_envs.iter().cloned());
         for (name, _) in envs.iter_mut() {
@@ -721,7 +831,12 @@ pub async fn run_chain(
         report.ran += 1;
         let run = tokio::time::timeout(
             spec.timeout,
-            launcher.run(spec.command.clone(), envs, launch_context.clone()),
+            launcher.run_with_stdin(
+                spec.command.clone(),
+                envs,
+                launch_context.clone(),
+                payload.to_string().into_bytes(),
+            ),
         )
         .await;
         let parsed = match run {

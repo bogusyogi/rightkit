@@ -379,6 +379,7 @@ pub(crate) async fn governed_tool_call(
         .send(DriverToolRequest {
             call,
             permission_only: false,
+            details: None,
             response,
         })
         .await
@@ -412,17 +413,11 @@ pub(crate) async fn memory_recall(
     // result set and return it verbatim. The host keeps no provenance of its own, so every item
     // is labelled unverified.
     let context = rightkit_memory_client::api_memright::current_memory_call_context();
-    let workspace_scope =
-        rightkit_memory_client::backend::path_to_scope(live.workspace_root.trim());
-    let scopes = state
-        .memory_backend
-        .scopes(&context)
-        .await
-        .unwrap_or_default();
-    let scope_chain = rightkit_memory_client::backend::scope_chain(&workspace_scope, &scopes);
+    // The memory engine scopes the recall from the repository; the host derives no scopes.
+    let repository = std::path::Path::new(live.workspace_root.trim());
     let items = match state
         .memory_backend
-        .recall_scored(&context, query, limit, &scope_chain)
+        .recall_for_repository(&context, query, limit, repository)
         .await
     {
         Ok(items) => items,
@@ -825,4 +820,182 @@ pub(crate) fn capability_annotations(read_only: bool) -> Value {
         "idempotentHint": read_only,
         "openWorldHint": false,
     })
+}
+
+#[cfg(test)]
+mod memory_recall_tests {
+    use rightkit_memory_client::backend::types::{
+        BackendBinding, FullMemoryRecord, JsonValue, MemoryEntry, MemoryId, MemoryListRow,
+        MemoryTier, Score,
+    };
+    use rightkit_memory_client::backend::{CallContext, MemoryBackend, MemoryBackendError};
+
+    #[derive(Default)]
+    struct RepositoryRecorder(std::sync::Mutex<Vec<(String, usize, std::path::PathBuf)>>);
+
+    #[async_trait::async_trait]
+    impl MemoryBackend for RepositoryRecorder {
+        fn binding(&self) -> &BackendBinding {
+            unimplemented!()
+        }
+        async fn recall_for_repository(
+            &self,
+            _: &CallContext,
+            query: &str,
+            limit: usize,
+            repository: &std::path::Path,
+        ) -> Result<Vec<(MemoryEntry, Score)>, MemoryBackendError> {
+            self.0.lock().expect("calls").push((
+                query.to_string(),
+                limit,
+                repository.to_path_buf(),
+            ));
+            Ok(Vec::new())
+        }
+        async fn activity_json(
+            &self,
+            _: &CallContext,
+            _: usize,
+        ) -> Result<JsonValue, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn delete(&self, _: &CallContext, _: &str) -> Result<bool, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn embedder_dim(&self, _: &CallContext) -> Result<usize, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn entries(
+            &self,
+            _: &CallContext,
+            _: usize,
+        ) -> Result<Vec<MemoryEntry>, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn get_full(
+            &self,
+            _: &CallContext,
+            _: &str,
+        ) -> Result<FullMemoryRecord, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn log_recall_with_replay(
+            &self,
+            _: &CallContext,
+            _: &str,
+            _: Option<&str>,
+            _: usize,
+            _: usize,
+            _: usize,
+            _: usize,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<(), MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn metrics_json(&self, _: &CallContext) -> Result<JsonValue, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn put(
+            &self,
+            _: &CallContext,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: MemoryTier,
+        ) -> Result<MemoryId, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn recall_scored(
+            &self,
+            _: &CallContext,
+            _: &str,
+            _: usize,
+            _: &[String],
+        ) -> Result<Vec<(MemoryEntry, Score)>, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn record_injections(
+            &self,
+            _: &CallContext,
+            _: &[String],
+        ) -> Result<(), MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn remember(
+            &self,
+            _: &CallContext,
+            _: &str,
+            _: Vec<String>,
+        ) -> Result<MemoryEntry, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn scopes(&self, _: &CallContext) -> Result<Vec<String>, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn search(
+            &self,
+            _: &CallContext,
+            _: &str,
+            _: usize,
+        ) -> Result<Vec<MemoryEntry>, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn try_put(
+            &self,
+            _: &CallContext,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: MemoryTier,
+        ) -> Result<MemoryId, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn list(
+            &self,
+            _: &CallContext,
+            _: Option<&str>,
+        ) -> Result<Vec<MemoryListRow>, MemoryBackendError> {
+            unimplemented!()
+        }
+        async fn remember_consolidated(
+            &self,
+            _: &CallContext,
+            _: &str,
+            _: &str,
+            _: Vec<String>,
+            _: Score,
+        ) -> Result<Option<MemoryEntry>, MemoryBackendError> {
+            unimplemented!()
+        }
+    }
+
+    #[tokio::test]
+    async fn memory_recall_scopes_the_search_by_the_session_repository() {
+        let backend = std::sync::Arc::new(RepositoryRecorder::default());
+        let workspace = tempfile::tempdir().expect("workspace");
+        let root = workspace.path().to_string_lossy().into_owned();
+        let state = super::DaemonState::new("test-token").with_memory_backend(backend.clone());
+        let _live = state.create_session("recall-repo", None, &root, "recall", None);
+        super::memory_recall(
+            &state,
+            "recall-repo",
+            &serde_json::json!({"query": "build"}),
+        )
+        .await
+        .expect("recall");
+        assert_eq!(
+            *backend.0.lock().expect("calls"),
+            vec![("build".to_string(), 5, std::path::PathBuf::from(&root))]
+        );
+    }
 }

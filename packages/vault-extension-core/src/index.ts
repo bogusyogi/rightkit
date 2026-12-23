@@ -1,5 +1,5 @@
-// Public entry point. Every export here is pure: no chrome.* or browser API is called by this package. The extension app
-// implements the browser side and passes plain values in; the app renders every string it shows.
+// Public entry point. The rules are pure. startBackground (background.ts) and startPageAgent (page.ts) drive an extension
+// through the browser ports the app passes in; the app renders every string it shows.
 
 export * from "./frames.js";
 export * from "./lockdown.js";
@@ -31,3 +31,5 @@ export * from "./refusal.js";
 export * from "./host.js";
 export * from "./fill.js";
 export * from "./page.js";
+export * from "./wire.js";
+export * from "./background.js";

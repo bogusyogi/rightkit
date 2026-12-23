@@ -6,7 +6,6 @@
 //! The crate also provides evaluation-gated workflow optimization proposals.
 
 pub mod analyzer;
-pub mod deployer;
 pub mod error;
 pub mod eval_gate;
 pub mod evaluation;
@@ -24,7 +23,6 @@ pub mod store;
 pub mod types;
 
 pub use analyzer::{AnalyzerSource, DailyAnalyzer, DailyReport, ReviewCandidate};
-pub use deployer::{DeploymentSink, ProposalDeployer, RecordingSink};
 pub use error::LearningError;
 pub use eval_gate::{EvalEvidence, EvalGate, GateOutcome};
 pub use evaluation::{EvaluationConfig, EvaluationEngine};

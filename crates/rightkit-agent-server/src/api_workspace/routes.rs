@@ -19,6 +19,10 @@ use std::path::Path;
 use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
+use super::entries::{
+    post_workspace_entry_handler, post_workspace_entry_rename_handler,
+    post_workspace_trash_handler, post_workspace_trash_restore_handler,
+};
 use super::policy::{
     derive_trust_root, format_mode, looks_binary, permission_mode,
     resolve_directory_within_trust_root, resolve_within_trust_root,
@@ -29,8 +33,8 @@ use super::types::{
     modified_iso, pretty_path, PolicyError, WorkspaceArtifact, WorkspaceArtifactsResponse,
     WorkspaceEntry, WorkspaceEntryKind, WorkspaceFileKind, WorkspaceFileQuery,
     WorkspaceFileResponse, WorkspaceFileSaveRequest, WorkspaceFileSaveResponse,
-    WorkspaceRecentResponse, WorkspaceTreeQuery, WorkspaceTreeResponse, MAX_CHILDREN_PER_LIST,
-    MAX_TEXT_BYTES,
+    WorkspaceRecentEntry, WorkspaceRecentResponse, WorkspaceTreeQuery, WorkspaceTreeResponse,
+    MAX_CHILDREN_PER_LIST, MAX_TEXT_BYTES,
 };
 use super::watcher::get_workspace_watch_handler;
 
@@ -45,6 +49,16 @@ pub fn workspace_routes() -> Router<DaemonState> {
         )
         .route("/workspace/file", get(get_workspace_file_handler))
         .route("/workspace/file", put(put_workspace_file_handler))
+        .route("/workspace/entries", post(post_workspace_entry_handler))
+        .route(
+            "/workspace/entries/rename",
+            post(post_workspace_entry_rename_handler),
+        )
+        .route("/workspace/trash", post(post_workspace_trash_handler))
+        .route(
+            "/workspace/trash/restore",
+            post(post_workspace_trash_restore_handler),
+        )
         .route("/workspace/search", post(post_workspace_search_handler))
         .route("/workspace/artifacts", get(get_workspace_artifacts_handler))
         .route("/workspace/recent", get(get_workspace_recent_handler))
@@ -428,12 +442,109 @@ async fn get_workspace_recent_handler(
     State(state): State<DaemonState>,
     Query(query): Query<WorkspaceTreeQuery>,
 ) -> Result<Json<WorkspaceRecentResponse>, StatusCode> {
-    let _ = state;
     enforce_trusted_source_authority(&headers)?;
     let trust_root = derive_trust_root(&query.workspace_root).map_err(|e| e.status())?;
-    let recents = Vec::new();
+    let rows = match state.storage.as_ref() {
+        Some(storage) => storage
+            .lock()
+            .await
+            .list_sessions()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        None => Vec::new(),
+    };
+    // A folder that is gone, or that nobody ever decided to trust or not, is not offered.
+    let recents = recent_projects(rows, |root| {
+        let root = Path::new(root);
+        root.is_dir() && crate::api_stores::is_workspace_registered(root)
+    });
     Ok(Json(WorkspaceRecentResponse {
         workspace_root: trust_root.to_string_lossy().replace('\\', "/"),
         recents,
     }))
+}
+
+/// Most projects one answer lists.
+const MAX_RECENT_PROJECTS: usize = 50;
+
+/// One entry per workspace folder of the stored root sessions, newest activity first. `keep`
+/// says whether a folder is offered.
+fn recent_projects(
+    rows: Vec<rightkit_agent_engine_storage::SessionRow>,
+    keep: impl Fn(&str) -> bool,
+) -> Vec<WorkspaceRecentEntry> {
+    let mut latest = std::collections::HashMap::<String, String>::new();
+    for row in rows {
+        if row.parent_session_id.is_some() || row.workspace_root.trim().is_empty() {
+            continue;
+        }
+        let at = if row.updated_at.is_empty() {
+            row.created_at
+        } else {
+            row.updated_at
+        };
+        let root = row.workspace_root.replace('\\', "/");
+        let slot = latest.entry(root).or_default();
+        if at > *slot {
+            *slot = at;
+        }
+    }
+    let mut ordered: Vec<(String, String)> = latest.into_iter().collect();
+    ordered.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    ordered
+        .into_iter()
+        .filter(|(path, _)| keep(path))
+        .take(MAX_RECENT_PROJECTS)
+        .map(|(path, opened_at)| WorkspaceRecentEntry {
+            name: Path::new(&path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone()),
+            path,
+            opened_at,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::recent_projects;
+
+    fn row(
+        root: &str,
+        updated: &str,
+        parent: Option<&str>,
+    ) -> rightkit_agent_engine_storage::SessionRow {
+        serde_json::from_value(serde_json::json!({
+            "id": format!("{root}-{updated}"),
+            "title": "t",
+            "workspace_root": root,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": updated,
+            "parent_session_id": parent,
+            "config_json": "{}",
+        }))
+        .expect("session row")
+    }
+
+    #[test]
+    fn recents_are_one_per_root_session_folder_newest_first() {
+        let rows = vec![
+            row("/w/a", "2026-02-01T00:00:00Z", None),
+            row("/w/b", "2026-03-01T00:00:00Z", None),
+            row("/w/a", "2026-04-01T00:00:00Z", None),
+            row("/w/child", "2026-05-01T00:00:00Z", Some("p")),
+            row("/w/hidden", "2026-06-01T00:00:00Z", None),
+        ];
+        let listed: Vec<(String, String)> = recent_projects(rows, |root| root != "/w/hidden")
+            .into_iter()
+            .map(|entry| (entry.name, entry.opened_at))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("a".to_string(), "2026-04-01T00:00:00Z".to_string()),
+                ("b".to_string(), "2026-03-01T00:00:00Z".to_string()),
+            ]
+        );
+    }
 }

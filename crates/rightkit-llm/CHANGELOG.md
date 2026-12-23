@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0
+- #2309: added `model_profile` (bundled, sourced model profiles and `resolve`, which layers safe defaults, family, profile, measured and explicit values under provider and app limits). Additive. Not compiled.
+
+- #1128: the ChatGPT sign-in builds its pasted-code and callback exchange with `rightkit-oauth` (`authorization_request_for`, `exchange_form`), still sent through the host's `FormPoster`; its own request body and token parser are removed. Needs the `rightkit-oauth` release that adds `exchange_form`. Not compiled.
+- **Breaking:** `ProviderHostOptions` gains `forward_malformed_tool_calls` (exhaustive struct literals must add it): a finished streamed reply delivers a call with bad JSON arguments instead of failing (bogusyogi/coderight#756).
+- `ProviderHostOptions::surface_cut_tool_calls` (new field, off by default): an Anthropic stream delivers each closed tool block at once, so a cut stream names the calls it carried (bogusyogi/coderight#556).
+- With `truncated_tool_call_recovery`, a Codex Responses reply cut inside a call's arguments drops that call and ends with the limit reason instead of failing (bogusyogi/coderight#548).
+- Requires `rightkit-agent-config` 0.2.0.
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+
 ## 0.8.0
 
 - **Breaking:** `codex_originator()` returns `Option<&str>`, and the `pi` fallback is gone. Without `set_codex_originator` or `with_originator`, ChatGPT sign-in refuses (`login` and `to_auth` return an OAuth error naming the fix), and chatgpt.com requests carry no `originator`. No host is sent under another product's name. Hosts that already set their own label (CodeRight: `coderight`) are unaffected. A blank `with_originator` is not a name. Tests: the refusal, the host's own label on the credential, and no borrowed header without a setter.

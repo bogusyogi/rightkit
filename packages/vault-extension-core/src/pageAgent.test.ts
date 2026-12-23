@@ -1,0 +1,209 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PAGE_MESSAGES, startPageAgent } from "./page.js";
+
+// Just enough of a page for the agent: one form with a user name and a password field.
+class FakeForm {
+  isConnected = true;
+  actionValue = "https://site.example/in";
+  inputs: FakeInput[] = [];
+  get action(): string {
+    return this.actionValue;
+  }
+  querySelectorAll(): FakeInput[] {
+    return this.inputs.filter((input) => input.type === "password");
+  }
+}
+
+class FakeInput {
+  disabled = false;
+  readOnly = false;
+  name = "";
+  id = "";
+  #value = "";
+  readonly type: string;
+  readonly form: FakeForm;
+  constructor(type: string, form: FakeForm) {
+    this.type = type;
+    this.form = form;
+  }
+  get value(): string {
+    return this.#value;
+  }
+  set value(next: string) {
+    this.#value = next;
+  }
+  getAttribute(): null {
+    return null;
+  }
+  getBoundingClientRect() {
+    return { left: 10, top: this.type === "password" ? 50 : 10, width: 100, height: 20 };
+  }
+  contains(): boolean {
+    return false;
+  }
+  dispatchEvent(): boolean {
+    return true;
+  }
+}
+
+type Reply = { ok: boolean; reason?: string; result?: { documentOrder: string[] } };
+
+function page(protocol = "https:", framed = false) {
+  const form = new FakeForm();
+  const user = new FakeInput("text", form);
+  const password = new FakeInput("password", form);
+  form.inputs = [user, password];
+  const sent: Array<Record<string, unknown>> = [];
+  const banners: boolean[] = [];
+  let listener: ((m: unknown, s: { id?: string; tab?: unknown }, r: (reply: unknown) => void) => unknown) | null = null;
+  let submit: (event: unknown) => void = () => {};
+  const window = { innerWidth: 800, innerHeight: 600, top: null as unknown };
+  window.top = framed ? {} : window;
+  Object.assign(globalThis, {
+    window,
+    location: { protocol, origin: "https://site.example" },
+    HTMLInputElement: FakeInput,
+    HTMLFormElement: FakeForm,
+    getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+    document: {
+      visibilityState: "visible",
+      forms: [form],
+      querySelectorAll: (selector: string) => (selector === "input" ? form.inputs : []),
+      elementFromPoint: (_x: number, y: number) => (y > 40 ? password : user),
+      addEventListener: (_name: string, handler: (event: unknown) => void) => void (submit = handler),
+    },
+  });
+  startPageAgent({
+    runtime: {
+      id: "ext",
+      sendMessage: async (message) => {
+        sent.push(message as Record<string, unknown>);
+        return { ok: true, result: { state: "open" } };
+      },
+      onMessage: { addListener: (next) => void (listener = next) },
+    },
+    showBanner: (show) => void banners.push(show),
+  });
+  const send = (message: unknown, id = "ext", tab?: unknown): Reply | undefined => {
+    let reply: Reply | undefined;
+    listener?.(message, { id, tab },(value) => void (reply = value as Reply));
+    return reply;
+  };
+  return { window, form, user, password, sent, banners, send, listening: () => listener !== null, submit: (e: unknown) => submit(e) };
+}
+
+function writeOf(keys: string[]) {
+  return {
+    type: PAGE_MESSAGES.write,
+    origin: "https://site.example",
+    formId: "form0",
+    steps: keys.map((fieldKey) => ({ fieldKey, value: "synthetic" })),
+  };
+}
+
+function fillOf(keys: string[]) {
+  return {
+    type: PAGE_MESSAGES.fill,
+    origin: "https://site.example",
+    formId: "form0",
+    usernameKey: keys[0],
+    passwordKey: keys[1],
+    username: "sam",
+    password: "synthetic-pass",
+  };
+}
+
+test("page agent: a frame that is not the top one is left alone, and a fill there is refused", () => {
+  assert.equal(page("https:", true).listening(), false);
+  const p = page();
+  const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
+  p.window.top = {};
+  assert.equal(p.send(fillOf(keys))?.reason, "not_top_frame");
+  assert.equal(p.password.value, "");
+});
+
+test("page agent: a message from a sender that has a tab is ignored", () => {
+  const p = page();
+  const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
+  assert.equal(p.send(fillOf(keys), "ext", { id: 1 }), undefined);
+  assert.equal(p.password.value, "");
+});
+
+test("page agent: a login fill is refused for another origin, a stale key, a read-only field and a changed form", () => {
+  const p = page();
+  const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
+  assert.equal(p.send({ ...fillOf(keys), origin: "https://other.example" })?.reason, "navigated");
+  assert.equal(p.send({ ...fillOf(keys), passwordKey: "gone" })?.reason, "stale_field");
+  p.password.readOnly = true;
+  assert.equal(p.send(fillOf(keys))?.reason, "field_not_usable");
+  p.password.readOnly = false;
+  p.form.actionValue = "https://other.example/in";
+  assert.equal(p.send(fillOf(keys))?.reason, "form_changed");
+  assert.equal(p.user.value, "");
+  assert.equal(p.password.value, "");
+  p.form.actionValue = "https://site.example/in";
+  assert.equal(p.send(fillOf(keys))?.ok, true);
+  assert.equal(p.user.value, "sam");
+  assert.equal(p.password.value, "synthetic-pass");
+});
+
+test("page agent: a locked state refuses a login fill", () => {
+  const p = page();
+  const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
+  p.send({ type: PAGE_MESSAGES.lock, state: "locked" });
+  assert.equal(p.send(fillOf(keys))?.reason, "locked");
+  assert.equal(p.password.value, "");
+});
+
+test("page agent: a page that is not https is left alone", () => {
+  assert.equal(page("http:").listening(), false);
+  assert.equal(page().listening(), true);
+});
+
+test("page agent: a message from another extension is ignored", () => {
+  const p = page();
+  assert.equal(p.send({ type: PAGE_MESSAGES.describe }, "other"), undefined);
+  assert.equal(p.send({ type: PAGE_MESSAGES.describe })?.ok, true);
+});
+
+test("page agent: a write is all or nothing, and stale handles, another origin and a changed form are refused", () => {
+  const p = page();
+  const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
+  assert.equal(p.send(writeOf([keys[0] ?? "", "gone"]))?.reason, "stale_field");
+  assert.equal(p.user.value, "");
+  assert.equal(p.send({ ...writeOf(keys), origin: "https://other.example" })?.reason, "navigated");
+  p.password.readOnly = true;
+  assert.equal(p.send(writeOf(keys))?.reason, "field_not_usable");
+  assert.equal(p.user.value, "");
+  p.password.readOnly = false;
+  p.form.actionValue = "https://other.example/in";
+  assert.equal(p.send(writeOf(keys))?.reason, "form_changed");
+  p.form.actionValue = "https://site.example/in";
+  assert.equal(p.send(writeOf(keys))?.ok, true);
+  assert.equal(p.password.value, "synthetic");
+});
+
+test("page agent: a locked state shows the notice and refuses describing and writing", () => {
+  const p = page();
+  const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
+  p.send({ type: PAGE_MESSAGES.lock, state: "locked" });
+  assert.equal(p.banners.at(-1), true);
+  assert.equal(p.send({ type: PAGE_MESSAGES.describe })?.reason, "locked");
+  assert.equal(p.send(writeOf(keys))?.reason, "locked");
+});
+
+test("page agent: only a trusted submit in the open state is reported", async () => {
+  const p = page();
+  p.user.value = "sam";
+  p.password.value = "synthetic-pass";
+  const captured = () => p.sent.filter((message) => message.type === PAGE_MESSAGES.captured);
+  await Promise.resolve();
+  p.submit({ isTrusted: false, target: p.form });
+  assert.equal(captured().length, 0);
+  p.submit({ isTrusted: true, target: p.form });
+  assert.equal(captured()[0]?.password, "synthetic-pass");
+  p.send({ type: PAGE_MESSAGES.lock, state: "unconfirmed" });
+  p.submit({ isTrusted: true, target: p.form });
+  assert.equal(captured().length, 1);
+});

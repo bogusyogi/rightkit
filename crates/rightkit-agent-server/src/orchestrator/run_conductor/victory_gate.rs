@@ -33,6 +33,29 @@ fn completion_arbitrated_event(
     }
 }
 
+/// The first line of a run's report. `terminal_sse_exit_code` reads these openings.
+fn outcome_line(
+    state: rightkit_agent_orchestration::coding::CompletionState,
+    gds: f64,
+    approvals: usize,
+    reviewers: usize,
+) -> String {
+    use rightkit_agent_orchestration::coding::CompletionState;
+    let votes = format!("{approvals} of {reviewers} reviewers approved");
+    match state {
+        CompletionState::Accepted => format!("Run finished. Sign-off passed and {votes}."),
+        CompletionState::PartiallyComplete => format!(
+            "Run partly finished: {:.0}% of the tasks are done. Sign-off passed and {votes}.",
+            gds * 100.0
+        ),
+        CompletionState::NeedsReview => {
+            format!("Run needs your review: the reviewers did not agree. {votes}.")
+        }
+        CompletionState::Rejected => format!("Run not finished: {votes}."),
+        CompletionState::Escalate => format!("Run needs you: {votes}."),
+    }
+}
+
 /// The arbiter's answer when the same unresolved criterion survives repeated
 /// independent verifications: an explicit escalation (orchestration rule 11).
 fn stalled_verification_arbitration(gds: f64) -> rightkit_agent_orchestration::coding::Arbitration {
@@ -245,9 +268,7 @@ impl DaemonState {
                 return (
                     arb.state,
                     format!(
-                        "{}: goal paused after {count} consecutive independent verifications \
-                 reported the same unresolved criterion/evidence set.\n{}",
-                        arb.state.as_str(),
+                        "Run paused: sign-off found the same problem {count} times in a row.\n{}",
                         truncate(&verification, 400)
                     ),
                 );
@@ -266,8 +287,7 @@ impl DaemonState {
             return (
                 arb.state,
                 format!(
-                    "{} (GDS {gds:.2}): independent verification failed.\n{}",
-                    arb.state.as_str(),
+                    "Run not finished: sign-off did not pass.\n{}",
                     truncate(&verification, 400)
                 ),
             );
@@ -393,13 +413,7 @@ impl DaemonState {
                 "failed".into()
             };
         }
-        let mut summary = format!(
-            "{} (GDS {gds:.2}). Verification passed; auto-jury {approve_count}/{} approve, \
-         decision {decision:?}. {}",
-            arb.state.as_str(),
-            verdicts.len(),
-            arb.rationale,
-        );
+        let mut summary = outcome_line(arb.state, gds, approve_count, verdicts.len());
 
         for line in &missing_jurors {
             summary.push('\n');
@@ -425,5 +439,27 @@ impl DaemonState {
         }
 
         (arb.state, summary)
+    }
+}
+
+#[cfg(test)]
+mod outcome_line_tests {
+    use super::outcome_line;
+    use rightkit_agent_orchestration::coding::CompletionState;
+
+    #[test]
+    fn a_run_report_opens_in_plain_words() {
+        assert_eq!(
+            outcome_line(CompletionState::Accepted, 1.0, 2, 2),
+            "Run finished. Sign-off passed and 2 of 2 reviewers approved."
+        );
+        assert_eq!(
+            outcome_line(CompletionState::PartiallyComplete, 0.75, 2, 2),
+            "Run partly finished: 75% of the tasks are done. Sign-off passed and 2 of 2 reviewers approved."
+        );
+        assert_eq!(
+            outcome_line(CompletionState::Rejected, 1.0, 0, 2),
+            "Run not finished: 0 of 2 reviewers approved."
+        );
     }
 }

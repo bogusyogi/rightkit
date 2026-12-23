@@ -23,6 +23,11 @@ mod hosted_run_session {
     // file no longer contains an executable daemon-only run loop.
     include!("main_runtime_run_session_service.rs");
 
+    /// Wait before reopening the event stream: 250 ms, doubled for each further attempt.
+    fn reconnect_delay(reconnects: u8) -> std::time::Duration {
+        std::time::Duration::from_millis(250 << reconnects.saturating_sub(1))
+    }
+
     /// Canonical Refactor-1 run path. Both InlineHost and ServiceHost enter the
     /// same prompt normalization, output projection, semantic event handling,
     /// resync, terminal disposition, and exit-code logic here.
@@ -1025,6 +1030,7 @@ mod hosted_run_session {
                             "[{host_label}] reconnect {reconnects}/2 after event stream closed"
                         );
                     }
+                    tokio::time::sleep(reconnect_delay(reconnects)).await;
                     match host.open_event_stream(&session_id, after, human).await {
                         Ok(new_stream) => stream = new_stream,
                         Err(error) => {
@@ -1043,6 +1049,7 @@ mod hosted_run_session {
                             "[{host_label}] reconnect {reconnects}/2 after event read failure: {error}"
                         );
                     }
+                    tokio::time::sleep(reconnect_delay(reconnects)).await;
                     match host.open_event_stream(&session_id, after, human).await {
                         Ok(new_stream) => stream = new_stream,
                         Err(error) => {
@@ -1117,6 +1124,15 @@ mod hosted_run_session {
                 kind.display_name(),
                 unsupported.join(", ")
             ))
+        }
+    }
+
+    #[cfg(test)]
+    mod reconnect_backoff_tests {
+        #[test]
+        fn each_reconnect_waits_twice_as_long_as_the_one_before() {
+            let millis = |attempt| super::reconnect_delay(attempt).as_millis();
+            assert_eq!((millis(1), millis(2)), (250, 500));
         }
     }
 }

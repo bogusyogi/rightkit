@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- End-to-end test of capture exclusion (#413).
+
 ## 0.2.4
 
 - Add `create_message_only_window_with_title(class_name, title) -> Result<isize, MessageOnlyWindowError>` (`InvalidClassName`, `InvalidTitle`, `CreateFailed(win32_code)`, `Unavailable` off Windows): a message-only window with a caller-chosen title that keeps the native error code. `create_message_only_window` is built on it and returns the same errors as before.

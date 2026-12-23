@@ -126,6 +126,15 @@ impl EngineRuntime {
         &mut self,
         path: std::path::PathBuf,
     ) -> Result<rightkit_dictation_core::engine::FileTranscript, String> {
+        self.transcribe_file_options(path, false)
+    }
+
+    /// [`Self::transcribe_file`] with the choice of a verbatim transcript (no text pipeline).
+    pub fn transcribe_file_options(
+        &mut self,
+        path: std::path::PathBuf,
+        verbatim: bool,
+    ) -> Result<rightkit_dictation_core::engine::FileTranscript, String> {
         self.ensure_engine_ready()?;
         let timeout = sidecar_file_transcribe_timeout(&path);
         let sidecar = &self.sidecar;
@@ -136,6 +145,7 @@ impl EngineRuntime {
             None,
             Some(EnginePayload::FileTranscriptionRequest {
                 path: path.to_string_lossy().to_string(),
+                verbatim,
             }),
         );
         let response = match self.sidecar_call_with_timeout(frame, timeout) {

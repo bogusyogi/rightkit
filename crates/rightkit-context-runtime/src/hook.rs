@@ -750,7 +750,7 @@ fn outcome_from_response(response: &Value) -> RecallOutcome {
             "deliveredResponse": response.get("deliveredResponse"),
             "cortexRecall": response.get("cortexRecall"),
             "sources": packet.get("blocks").and_then(Value::as_array).into_iter().flatten()
-                .map(|block| json!({"id":block.get("id"),"sourceRef":block.get("sourceRef"),"sourceHash":block.get("sourceHash")})).collect::<Vec<_>>(),
+                .map(|block| json!({"id":block.get("id"),"sourceRef":block.get("sourceRef"),"sourceHash":block.get("sourceHash"),"trustClass":block.get("trustClass"),"instructionPolicy":block.get("instructionPolicy")})).collect::<Vec<_>>(),
         }),
     }
 }

@@ -3,6 +3,27 @@ use std::{
     process::{Command, ExitStatus},
 };
 
+/// A `std::process::Command` for a child that writes to the user's terminal (rightkit#1849).
+///
+/// Unlike [`command_std`](crate::command_std) it sets no Windows creation flag, so a console
+/// child stays attached to this process's console. On Unix the child keeps descriptors 0, 1 and
+/// 2 as the command wires them (inherited by default for `spawn` and `status`) and no other: add
+/// more with `SanitizeDescriptors::sanitize_descriptors(&[fd])`, or the jobserver pair with
+/// `keep_jobserver`. [`status_inherited_terminal`] sweeps again and drops those additions, so
+/// run such a command with its own `spawn` or `status`. The async variant is
+/// `tokio_support::command_terminal` (feature `tokio`).
+pub fn command_terminal(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    // windowless: not applied on purpose, this child writes to the caller's console
+    let command = Command::new(program);
+    #[cfg(unix)]
+    let command = {
+        let mut command = command;
+        crate::SanitizeDescriptors::sanitize_descriptors(&mut command, &[]);
+        command
+    };
+    command
+}
+
 /// Run a foreground terminal pass-through & wait without an execution deadline.
 ///
 /// Preserves arguments, environment, working directory & stdio. Unconfigured stdio inherits

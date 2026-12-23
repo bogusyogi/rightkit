@@ -41,6 +41,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use rightkit_agent_engine_core::credential_request::{
+    CredentialRequest, CredentialResume, PendingCredentialRequests, SecretValue,
+};
+
 /// Explicit, host-owned HTTPS connectors. Tokens stay in process memory.
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -367,6 +371,13 @@ pub struct MobileRuntime {
     /// starts watching it — so this must be reset per turn, not left `true`
     /// after one interrupted call.
     interrupt_tx: tokio::sync::watch::Sender<bool>,
+    /// The running turn's steering channel; `None` while no turn runs, so guidance
+    /// can never wait and land in a later turn.
+    steer_tx: Mutex<Option<tokio::sync::mpsc::Sender<String>>>,
+    /// Accepted steering no turn delivered, until the host collects it.
+    undelivered_steers: Mutex<Vec<String>>,
+    /// Credential requests the engine is blocked on, shared with the engine.
+    credentials: Arc<Mutex<PendingCredentialRequests>>,
     /// Shared with the engine so the host can answer an approval the agent is
     /// blocked on. Without this the session would simply hang the first time a
     /// tool asked — which is why `Bypass` is tempting and wrong.
@@ -702,6 +713,8 @@ impl MobileRuntime {
         }
         let approvals = Arc::new(Mutex::new(HashMap::new()));
         engine.set_approval_store(approvals.clone());
+        let credentials = Arc::new(Mutex::new(PendingCredentialRequests::new()));
+        engine.set_credential_request_store(credentials.clone());
         let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
         // ENG-29 / ENG-37: the on-device operator bridge and the sub-agent spawner, wired only
         // when the host turned the option on. The permission-mode watch starts at the configured
@@ -773,6 +786,9 @@ impl MobileRuntime {
             plans,
             cursor: AtomicI64::new(high_water),
             interrupt_tx,
+            steer_tx: Mutex::new(None),
+            undelivered_steers: Mutex::new(Vec::new()),
+            credentials,
             journal: Mutex::new(journal),
             audit_log,
             journal_cursor: AtomicI64::new(high_water),
@@ -820,10 +836,16 @@ impl MobileRuntime {
         );
 
         let mut engine = self.engine.lock().await;
+        // One channel per turn. Closing first keeps what a turn that unwound left behind.
+        self.close_steering(&mut engine);
+        let (steer_tx, steer_rx) = tokio::sync::mpsc::channel(16);
+        engine.set_steer_receiver(steer_rx);
+        self.set_steer_sender(Some(steer_tx));
         let result = engine
             .submit_user_message(text)
             .await
             .map_err(|error| RuntimeError::Engine(error.to_string()));
+        self.close_steering(&mut engine);
         drop(engine);
         // ENG-18/33: mirror every event this turn published — including tool
         // outcomes, which is what makes an effect durable in the journal, not
@@ -1355,6 +1377,95 @@ impl MobileRuntime {
         sender.is_some_and(|tx| tx.send(approved).is_ok())
     }
 
+    fn set_steer_sender(&self, sender: Option<tokio::sync::mpsc::Sender<String>>) {
+        *self
+            .steer_tx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = sender;
+    }
+
+    /// Stop accepting steering and keep what was not delivered. `steer` sends under the
+    /// same lock, so nothing can be accepted between the two.
+    fn close_steering(&self, engine: &mut SessionEngine) {
+        let mut sender = self
+            .steer_tx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        sender.take();
+        self.undelivered_steers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .extend(engine.close_steer_channel());
+    }
+
+    /// Steering that was accepted but no turn delivered, oldest first; each text is
+    /// returned once. Call after every `submit` and send it as a normal turn.
+    pub fn take_undelivered_steers(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .undelivered_steers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    /// Give the running turn guidance without stopping it. Returns false when `text`
+    /// is blank, no turn is running, or its queue is full. Never takes the engine
+    /// mutex, which the in-flight `submit` holds.
+    pub fn steer(&self, text: &str) -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
+        self.steer_tx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(SessionEngine::steer_message(text)).is_ok())
+    }
+
+    /// Credential requests the agent is blocked on, ordered by tool-call id.
+    pub fn pending_credentials(&self) -> Vec<CredentialRequest> {
+        let mut pending = self
+            .credentials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pending();
+        pending.sort_by(|a, b| a.tool_call_id.cmp(&b.tool_call_id));
+        pending
+    }
+
+    /// Answer a credential request; `None` declines it. Returns `1` when a waiter
+    /// was released, `0` when nothing was waiting under that id, and `-1` when the
+    /// secret is blank or over 64 KiB (the request stays pending).
+    pub fn resolve_credential(&self, tool_call_id: &str, secret: Option<&str>) -> i32 {
+        let (resume, outcome) = match secret {
+            Some(value) if value.trim().is_empty() || value.len() > 64 * 1024 => return -1,
+            Some(value) => (
+                CredentialResume::Supplied(SecretValue::new(value)),
+                "supplied",
+            ),
+            None => (CredentialResume::Declined, "declined"),
+        };
+        let resolved = self
+            .credentials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take_and_resolve(tool_call_id, resume);
+        if !resolved {
+            return 0;
+        }
+        self.conduit.emit(|seq| {
+            rightkit_agent_engine_protocol::ProtocolEvent::CredentialResolved {
+                session_id: self.session_id.clone(),
+                seq,
+                created_at: rightkit_agent_engine_protocol::now_iso(),
+                tool_call_id: tool_call_id.to_string(),
+                outcome: outcome.to_string(),
+            }
+        });
+        1
+    }
+
     /// Tool-call ids currently blocked on the user.
     pub fn pending_approvals(&self) -> Vec<String> {
         self.approvals
@@ -1506,4 +1617,88 @@ fn is_mobile_supported_tool(
         && (name != "cloudflare" || cloudflare_configured)
         && (!matches!(name, "ask_user" | "exit_plan_mode") || host_options::interactive_tools())
         && (name != "spawn_subagent" || host_options::subagents())
+}
+
+#[cfg(test)]
+mod steer_and_credential_tests {
+    use super::*;
+
+    fn runtime(name: &str) -> MobileRuntime {
+        let root = std::env::temp_dir().join(format!("mobile-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("workspace");
+        let config: RuntimeConfig = serde_json::from_value(serde_json::json!({
+            "sessionId": name,
+            "workspaceRoot": root,
+            "storageDir": root.join("state"),
+            "provider": {
+                "protocol": "openai",
+                "baseUrl": "https://example.invalid/v1",
+                "model": "test-model",
+                "apiKey": "test-key",
+            },
+        }))
+        .expect("config");
+        MobileRuntime::new(config).expect("runtime")
+    }
+
+    #[tokio::test]
+    async fn steer_reaches_only_a_running_turn() {
+        let runtime = runtime("steer");
+        assert!(!runtime.steer("go left"), "no turn is running");
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        runtime.set_steer_sender(Some(tx));
+        assert!(!runtime.steer("  "));
+        assert!(runtime.steer("go left"));
+        assert_eq!(rx.try_recv().as_deref(), Ok("go left"));
+    }
+
+    #[tokio::test]
+    async fn a_steer_left_at_turn_end_is_handed_back_once_and_in_order() {
+        let runtime = runtime("steer-left");
+        let mut engine = runtime.engine.lock().await;
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        engine.set_steer_receiver(rx);
+        runtime.set_steer_sender(Some(tx));
+        assert!(runtime.steer("first"));
+        assert!(
+            runtime.steer("/stop"),
+            "control-looking text is still guidance"
+        );
+        runtime.close_steering(&mut engine);
+        assert!(!runtime.steer("third"), "the turn is over");
+        assert_eq!(runtime.take_undelivered_steers(), ["first", "/stop"]);
+        assert!(runtime.take_undelivered_steers().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pending_credential_is_listed_then_supplied_or_declined() {
+        let runtime = runtime("credential");
+        let ask = |id: &str| {
+            runtime
+                .credentials
+                .lock()
+                .expect("store")
+                .insert(CredentialRequest::new(
+                    id,
+                    rightkit_agent_engine_core::credential_request::CredentialKind::FlyIo,
+                    "deploy",
+                ))
+        };
+        let mut supplied = ask("a");
+        let mut declined = ask("b");
+        assert_eq!(runtime.pending_credentials().len(), 2);
+        assert_eq!(runtime.resolve_credential("a", Some("")), -1);
+        assert_eq!(runtime.resolve_credential("a", Some("secret")), 1);
+        assert_eq!(runtime.resolve_credential("b", None), 1);
+        assert_eq!(runtime.resolve_credential("b", None), 0);
+        assert!(matches!(
+            supplied.try_recv(),
+            Ok(CredentialResume::Supplied(value)) if value.expose() == "secret"
+        ));
+        assert!(matches!(
+            declined.try_recv(),
+            Ok(CredentialResume::Declined)
+        ));
+        assert!(runtime.pending_credentials().is_empty());
+    }
 }

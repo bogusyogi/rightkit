@@ -66,14 +66,11 @@ fn openapi_response_schema(method: &str, path: &str) -> Option<Value> {
         }
         ("delete", "/provider-auth/{provider}") => Some(json!({"type": "object"})),
         // Vendor CLI providers answer JSON objects.
-        ("get", "/cli-providers")
-        | ("get", "/cli-providers/{provider}/discovery")
-        | ("get", "/cli-providers/{provider}/auth-status")
-        | ("get", "/cli-providers/{provider}/models")
-        | ("get", "/cli-providers/{provider}/attestation")
-        | ("post", "/cli-providers/{provider}/login")
-        | ("post", "/cli-providers/{provider}/logout")
-        | ("post", "/cli-providers/{provider}/verify-harness") => Some(json!({"type": "object"})),
+        (_, path)
+            if path.starts_with("/cli-providers") || path.ends_with("/cli-delegation-policy") =>
+        {
+            cli_provider_response_schema(method, path)
+        }
         // Browser consent and the worktree pool answer JSON objects.
         ("get", "/browser/consent/sources")
         | ("get", "/browser/consents")
@@ -221,6 +218,12 @@ fn openapi_response_schema(method: &str, path: &str) -> Option<Value> {
         | ("post", "/sessions/{id}/driver/interrupt")
         | ("post", "/sessions/{id}/driver/resume") => {
             Some(crate::api_drivers::driver_request_response_schema())
+        }
+        ("post", "/sessions/{id}/driver/model") => {
+            Some(crate::api_drivers::driver_model_response_schema())
+        }
+        ("post", "/sessions/{id}/driver/query") => {
+            Some(crate::api_drivers::driver_query_response_schema())
         }
         ("post", "/sessions/{id}/driver/stop") => {
             Some(crate::api_drivers::stop_driver_response_schema())

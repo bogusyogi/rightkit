@@ -1,6 +1,8 @@
+use super::file_drop;
 use super::native_input;
 use super::native_window::{self, NativeTarget};
 use super::orders::{self, png_reply, Out, ViewportCtx};
+use super::position;
 use super::session::{self, Opened};
 use super::token;
 use super::viewport::{PlacementGate, ViewportCfg, PLACEMENT_EVENT};
@@ -42,6 +44,8 @@ const OWNER_METHODS: &[&str] = &[
     "screenshot",
     "native_input",
     "set_viewport",
+    "set_position",
+    "drop_file",
     "focus",
     "batch",
     "lease_acquire",
@@ -135,12 +139,11 @@ fn gate_params(params: &Value) -> String {
 
 fn effect_kind(method: &str) -> Option<EffectKind> {
     match method {
-        "click" | "move" | "drag" | "pointer" | "wheel" | "key" | "type" | "native_input" => {
-            Some(EffectKind::Input)
-        }
+        "click" | "move" | "drag" | "pointer" | "wheel" | "key" | "type" | "native_input"
+        | "drop_file" => Some(EffectKind::Input),
         "wait" => Some(EffectKind::Script),
         "screenshot" => Some(EffectKind::Capture),
-        "set_viewport" | "focus" => Some(EffectKind::Command),
+        "set_viewport" | "set_position" | "focus" => Some(EffectKind::Command),
         _ => None,
     }
 }
@@ -307,6 +310,12 @@ impl<R: Runtime> OwnerService<R> {
         if method == "set_viewport" {
             orders::viewport_size(params).map_err(|e| ServiceError::new("bad_request", e))?;
         }
+        if method == "set_position" {
+            position::position_of(params).map_err(|e| ServiceError::new("bad_request", e))?;
+        }
+        if method == "drop_file" {
+            file_drop::dropped_file(params).map_err(|e| ServiceError::new("bad_request", e))?;
+        }
         let native = native_label(method, params);
         let label = match params.get("window").and_then(Value::as_str) {
             Some(l) if !l.trim().is_empty() => l.trim().to_string(),
@@ -317,7 +326,7 @@ impl<R: Runtime> OwnerService<R> {
             None => Some(self.window(&label)?),
         };
         let resolved: Cow<Value> = match (&win, method) {
-            (Some(w), "click") => Cow::Owned(orders::resolve_click(w, params)?),
+            (Some(w), "click" | "drop_file") => Cow::Owned(orders::resolve_click(w, params)?),
             _ => Cow::Borrowed(params),
         };
         let params = resolved.as_ref();

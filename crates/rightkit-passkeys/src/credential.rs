@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use core::fmt;
 
 use base64ct::{Base64UrlUnpadded, Encoding};

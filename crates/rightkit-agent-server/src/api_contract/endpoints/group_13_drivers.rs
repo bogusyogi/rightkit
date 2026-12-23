@@ -1,6 +1,6 @@
 use super::ApiEndpoint;
 
-pub(super) const ENDPOINT_GROUP_13_DRIVERS: [ApiEndpoint; 31] = [
+pub(super) const ENDPOINT_GROUP_13_DRIVERS: [ApiEndpoint; 33] = [
     ApiEndpoint {
         method: "GET",
         path: "/drivers/{kind}/discovery",
@@ -35,6 +35,16 @@ pub(super) const ENDPOINT_GROUP_13_DRIVERS: [ApiEndpoint; 31] = [
         method: "POST",
         path: "/sessions/{id}/driver/prompt",
         summary: "Send a prompt to the session driver",
+    },
+    ApiEndpoint {
+        method: "POST",
+        path: "/sessions/{id}/driver/model",
+        summary: "Change the model of a running Claude Code session (owner only)",
+    },
+    ApiEndpoint {
+        method: "POST",
+        path: "/sessions/{id}/driver/query",
+        summary: "Read a running Claude Code session's context usage, cost, models, tool-server status or initialize answer (owner only)",
     },
     ApiEndpoint {
         method: "POST",

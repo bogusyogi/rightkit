@@ -187,6 +187,7 @@ pub(crate) fn insert_session_components_01(schemas: &mut Map<String, Value>) {
                 "nonce": {"type": ["string", "null"], "description": format!("Durable idempotency key. Identical retries replay the original response; conflicting reuse returns {app}.error.v1.", app = crate::host_identity::app())},
                 "attachments": {"type": "array", "items": {"$ref": "#/components/schemas/MessageAttachment"}},
                 "references": {"type": "array", "items": {"$ref": "#/components/schemas/ReferenceMeta"}},
+                "uploadIds": {"type": "array", "items": {"type": "string"}, "description": "Committed attachment uploads, added after `attachments`."},
                 "workspaceRoot": {"type": ["string", "null"]}
             },
             "additionalProperties": false

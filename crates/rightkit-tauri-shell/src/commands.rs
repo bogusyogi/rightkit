@@ -232,8 +232,10 @@ pub fn rk_shell_force_close(
     state: State<'_, ShellState>,
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_force_close").map_err(|e| e.to_string())?;
-    if state.close_hook.is_some() {
-        crate::lifecycle::approve_close(&state, window.label());
+    if state.close_hook.is_some() && !crate::lifecycle::approve_close(&state, window.label()) {
+        // The approved close is already on its way. A second one would find the approval used up and
+        // ask the hook again.
+        return Ok(());
     }
     window.close().map_err(|e| {
         // No close request will come to use the approval up.

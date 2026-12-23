@@ -872,6 +872,7 @@ impl AnthropicCompatClient {
             let mut decoder = AnthropicSseDecoder::new();
             let mut total = 0usize;
             let mut tools: Vec<(String, String, String, bool)> = Vec::new();
+            let mut tool_index: Option<u64> = None;
             let mut emitted_tool_call_ids = std::collections::HashSet::new();
             let mut finish_reason = None;
             let mut prompt_tokens = 0;
@@ -908,6 +909,7 @@ impl AnthropicCompatClient {
                                 if value.pointer("/content_block/type").and_then(Value::as_str) == Some("tool_use") =>
                             {
                                 let block = &value["content_block"];
+                                tool_index = value.get("index").and_then(Value::as_u64);
                                 tools.push((
                                     block.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
                                     block.get("name").and_then(Value::as_str).unwrap_or_default().to_string(),
@@ -948,7 +950,29 @@ impl AnthropicCompatClient {
                             "content_block_stop" => {
                                 // Tool calls are buffered until `message_stop` with a
                                 // stop_reason; a stream cut after a block stop must
-                                // not surface an executable call (issue #63).
+                                // not surface an executable call (issue #63). A host
+                                // whose consumer runs nothing before `Finished` may
+                                // ask for them here (`surface_cut_tool_calls`).
+                                if options.surface_cut_tool_calls {
+                                    let index = value.get("index").and_then(Value::as_u64);
+                                    if let Some((id, name, arguments, emitted)) = tools.last_mut() {
+                                        // `tool_index` keeps a text block's stop from
+                                        // releasing the previous tool block twice: `emitted`.
+                                        let call = closed_tool_call(id, name, arguments, options.truncated_tool_call_recovery)
+                                            .filter(|_| !*emitted && index == tool_index);
+                                        if let Some(call) = call {
+                                            if !emitted_tool_call_ids.insert(call.id.clone()) {
+                                                Err(ProviderError::Sse(format!(
+                                                    "provider emitted duplicate tool call id `{}`",
+                                                    call.id
+                                                )))?;
+                                            }
+                                            *emitted = true;
+                                            partial.tool_calls.push(call.clone());
+                                            yield ProviderStreamEvent::ToolCall(call);
+                                        }
+                                    }
+                                }
                             }
                             "message_delta" => {
                                 finish_reason = value.pointer("/delta/stop_reason").and_then(Value::as_str).map(str::to_string);
@@ -1007,7 +1031,12 @@ impl AnthropicCompatClient {
                 } else {
                     arguments.as_str()
                 };
-                if !emitted {
+                // A safety-stopped reply hands a forwarding consumer no call.
+                let refused = options.forward_malformed_tool_calls
+                    && finish_reason
+                        .as_deref()
+                        .is_some_and(crate::agent_providers::client::is_safety_finish_reason);
+                if !emitted && !refused {
                     if serde_json::from_str::<Value>(arguments).is_ok() && !id.is_empty() && !name.is_empty() {
                         if !emitted_tool_call_ids.insert(id.clone()) {
                             Err(ProviderError::Sse(format!(
@@ -1024,6 +1053,20 @@ impl AnthropicCompatClient {
                         // is never executed or continued; the turn keeps its
                         // partial text and ends with the limit reason.
                         dropped_tool.store(true, std::sync::atomic::Ordering::SeqCst);
+                    } else if options.forward_malformed_tool_calls && !id.is_empty() && !name.is_empty() {
+                        // The reply finished: the consumer answers the bad arguments.
+                        if !emitted_tool_call_ids.insert(id.clone()) {
+                            Err(ProviderError::Sse(format!(
+                                "provider emitted duplicate tool call id `{id}`"
+                            )))?;
+                        }
+                        let call = rightkit_agent_engine_protocol::ToolCall {
+                            id: id.clone(),
+                            name: name.clone(),
+                            arguments_json: if arguments.trim().is_empty() { "{}".into() } else { arguments.to_string() },
+                        };
+                        partial.tool_calls.push(call.clone());
+                        yield ProviderStreamEvent::ToolCall(call);
                     } else {
                         Err(ProviderError::Sse("stream ended with an incomplete tool call".into()))?;
                     }
@@ -2231,6 +2274,28 @@ fn cache_usage(usage: &Value) -> (u32, u32) {
     )
 }
 
+/// The call of a closed `tool_use` block, when it is complete on its own: id, name and JSON
+/// arguments (empty ones read as `{}` under `truncated_tool_call_recovery`).
+fn closed_tool_call(
+    id: &str,
+    name: &str,
+    arguments: &str,
+    empty_as_object: bool,
+) -> Option<rightkit_agent_engine_protocol::ToolCall> {
+    let arguments = if empty_as_object && arguments.trim().is_empty() {
+        "{}"
+    } else {
+        arguments
+    };
+    (!id.is_empty() && !name.is_empty() && serde_json::from_str::<Value>(arguments).is_ok()).then(
+        || rightkit_agent_engine_protocol::ToolCall {
+            id: id.to_string(),
+            name: name.to_string(),
+            arguments_json: arguments.to_string(),
+        },
+    )
+}
+
 #[cfg(test)]
 mod thinking_binding_tests {
     use super::*;
@@ -2398,5 +2463,18 @@ mod thinking_binding_tests {
         assert!(!is_thinking_binding_mismatch(&ProviderError::RateLimited {
             retry_after_secs: 1
         }));
+    }
+}
+
+#[cfg(test)]
+mod cut_tool_call_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_whole_closed_tool_block_is_surfaced() {
+        assert!(closed_tool_call("t1", "read_file", "{\"path\":\"a\"}", false).is_some());
+        assert!(closed_tool_call("t1", "read_file", "{\"path\":", false).is_none());
+        assert!(closed_tool_call("t1", "read_file", "", false).is_none());
+        assert!(closed_tool_call("", "read_file", "{}", false).is_none());
     }
 }

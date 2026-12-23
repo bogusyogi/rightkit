@@ -8,6 +8,8 @@
 //! every response, the first thing to try is [`ResponseFraming::WithStatusByte`], which prepends 0x00. Both are
 //! produced from the same maps; the caller picks the framing.
 
+#![forbid(unsafe_code)]
+
 use super::cbor::{array_header, boolean, bstr, int, map_header, tstr, uint};
 
 /// How a response is framed on the wire.

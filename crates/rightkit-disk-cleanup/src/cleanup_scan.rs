@@ -106,6 +106,28 @@ pub struct CleanupRule {
     /// many browser profiles hold a folder with the same name.
     #[serde(default)]
     pub label_parent: bool,
+    /// A recently written descendant protects the whole item, whatever the
+    /// liveness check: nothing inside may be newer than `quiet_days`. Without
+    /// `quiet_days` the item is unknown, so never eligible.
+    #[serde(default)]
+    pub deep_recency: bool,
+    /// Removing it resets a cache that is slow to rebuild: listed, never
+    /// preselected. A `safe` rule's findings are reported as `review`.
+    #[serde(default)]
+    pub cache_reset: bool,
+    /// Needs administrator rights: listed, never offered and never moved.
+    #[serde(default)]
+    pub needs_admin: bool,
+}
+
+const NEEDS_ADMIN_REASON: &str = "Needs administrator rights; not moved";
+
+/// The risk a finding carries: a cache reset is never `safe`, so no caller preselects it.
+fn finding_risk(rule: &CleanupRule) -> RuleRisk {
+    match rule.risk {
+        RuleRisk::Safe if rule.cache_reset => RuleRisk::Review,
+        risk => risk,
+    }
 }
 
 fn current_platform() -> &'static str {
@@ -799,10 +821,11 @@ fn deep_age_days(path: &Path, md: &fs::Metadata, at_least: u64) -> Option<u64> {
     Some(now.saturating_sub(newest) / 86_400)
 }
 
-/// Beyond the process check: a `name` rule's item must also be quiet, because
-/// no matching process is not proof that nothing owns it.
+/// Beyond the process check: the item of a `name` rule, or of a `deep_recency`
+/// rule, must also be quiet, because no matching process is not proof that
+/// nothing owns it.
 fn proven_idle(rule: &CleanupRule, path: &Path, md: &fs::Metadata) -> Result<(), String> {
-    if rule.liveness != LivenessCheck::Name {
+    if rule.liveness != LivenessCheck::Name && !rule.deep_recency {
         return Ok(());
     }
     let unknown = || "Can't tell whether its app is using this".to_string();
@@ -1033,8 +1056,9 @@ pub fn scan(home: &Path, running: &[String]) -> Result<Report, String> {
                 let (kind, safety) = describe(rule);
                 seen.insert(path.clone());
                 let path_text = path.to_string_lossy().into_owned();
+                let risk = finding_risk(rule);
                 if eligible {
-                    match rule.risk {
+                    match risk {
                         RuleRisk::Safe => report.safe_bytes += bytes,
                         _ => report.review_bytes += bytes,
                     }
@@ -1062,9 +1086,9 @@ pub fn scan(home: &Path, running: &[String]) -> Result<Report, String> {
                     apparent_bytes,
                     partial,
                     upper_bound,
-                    risk: rule.risk,
+                    risk,
                     eligible,
-                    preselected: eligible && rule.risk == RuleRisk::Safe,
+                    preselected: eligible && risk == RuleRisk::Safe,
                     reason,
                     action: rule.action.clone(),
                     dev: dev.to_string(),
@@ -1159,6 +1183,9 @@ fn judge(
 ) -> (bool, String) {
     if rule.risk == RuleRisk::Info {
         return (false, rule.reason.clone());
+    }
+    if rule.needs_admin {
+        return (false, NEEDS_ADMIN_REASON.into());
     }
     if is_dataless(md) {
         return (false, "Stored in the cloud; not touched".into());
@@ -2546,6 +2573,9 @@ fn revalidate(
         .ok_or("Unknown rule")?;
     if rule.risk == RuleRisk::Info {
         return Err("Not something to move".into());
+    }
+    if rule.needs_admin {
+        return Err(NEEDS_ADMIN_REASON.into());
     }
     if !applies_here(rule) {
         return Err("Not a rule for this system".into());

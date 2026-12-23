@@ -44,12 +44,20 @@ pub struct ClaudePermissionRequest {
     pub tool_use_id: Option<String>,
     pub agent_id: Option<String>,
     pub blocked_path: Option<String>,
+    /// The CLI's wording, reason and suggested rules, for the approval card.
+    pub details: crate::event::ApprovalDetails,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClaudePermissionDecision {
-    Allow { updated_input: Value },
-    Deny { message: String },
+    Allow {
+        updated_input: Value,
+        /// Rules to save with the allow ("always allow"). Empty allows this call only.
+        updated_permissions: Vec<Value>,
+    },
+    Deny {
+        message: String,
+    },
 }
 
 impl ClaudePermissionDecision {
@@ -73,8 +81,18 @@ impl ClaudePermissionDecision {
                 .filter(|input| input.is_object())
                 .cloned()
                 .unwrap_or_else(|| original_input.clone());
+            // Updates this host refuses (an `auto` or bypass mode, an unknown shape) are
+            // dropped; the call itself stays allowed.
+            let updated_permissions = answer
+                .get("updatedPermissions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|update| rk::rebuild_permission_update(update).ok())
+                .collect();
             return Self::Allow {
                 updated_input: updated,
+                updated_permissions,
             };
         }
         let message = answer
@@ -95,7 +113,7 @@ impl ClaudePermissionDecision {
 
     fn to_rightkit(&self) -> rk::PermissionDecision {
         match self {
-            Self::Allow { updated_input } => rk::PermissionDecision::Allow {
+            Self::Allow { updated_input, .. } => rk::PermissionDecision::Allow {
                 updated_input: updated_input.clone(),
             },
             Self::Deny { message } => rk::PermissionDecision::Deny {
@@ -140,6 +158,7 @@ pub fn parse_claude_can_use_tool(
         tool_use_id: request.tool_use_id,
         agent_id: request.agent_id,
         blocked_path: request.blocked_path,
+        details: request.details,
     }))
 }
 
@@ -148,5 +167,35 @@ pub fn claude_permission_response_frame(
     request_id: &str,
     decision: &ClaudePermissionDecision,
 ) -> Value {
-    serde_json::from_str(decision.to_rightkit().frame(request_id).trim_end()).unwrap_or(Value::Null)
+    let with_updates = match decision {
+        ClaudePermissionDecision::Allow {
+            updated_input,
+            updated_permissions,
+        } => {
+            rk::permission_allow_with_updates_frame(request_id, updated_input, updated_permissions)
+                .ok()
+        }
+        ClaudePermissionDecision::Deny { .. } => None,
+    };
+    // A refused update falls back to the plain allow of this one call.
+    let frame = with_updates.unwrap_or_else(|| decision.to_rightkit().frame(request_id));
+    serde_json::from_str(frame.trim_end()).unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn always_allow_sends_rules_and_drops_refused_modes() {
+        let answer = serde_json::json!({"behavior": "allow", "updatedPermissions": [
+            {"type": "setMode", "mode": "auto", "destination": "session"},
+            {"type": "addRules", "rules": [], "behavior": "allow", "destination": "session"}
+        ]});
+        let decision = ClaudePermissionDecision::from_answer(&answer, &serde_json::json!({}));
+        let frame = claude_permission_response_frame("r", &decision);
+        let sent = &frame["response"]["response"]["updatedPermissions"];
+        assert_eq!(sent.as_array().map(Vec::len), Some(1));
+        assert_eq!(sent[0]["type"], "addRules");
+    }
 }

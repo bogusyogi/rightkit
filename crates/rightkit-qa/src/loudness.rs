@@ -248,8 +248,8 @@ impl TruePeak {
     }
 }
 
-/// ffmpeg `ebur128=peak=true` summary (integrated, LRA, true peak), the measurement GenRight's
-/// engine uses. `ffmpeg` is the binary path; nothing is looked up on `PATH`.
+/// ffmpeg `ebur128=peak=sample+true` summary (integrated, LRA, sample peak, true peak), the
+/// measurement GenRight's engine uses. `ffmpeg` is the binary path; nothing is looked up on `PATH`.
 pub fn ebur128_ffmpeg(ffmpeg: &Path, input: &Path, tracker: &Tracker) -> Result<Loudness> {
     let args: Vec<String> = [
         "-hide_banner",
@@ -258,7 +258,7 @@ pub fn ebur128_ffmpeg(ffmpeg: &Path, input: &Path, tracker: &Tracker) -> Result<
         "-i",
         &input.to_string_lossy(),
         "-filter_complex",
-        "ebur128=peak=true",
+        "ebur128=peak=sample+true",
         "-f",
         "null",
         "-",
@@ -286,28 +286,34 @@ pub fn ebur128_ffmpeg(ffmpeg: &Path, input: &Path, tracker: &Tracker) -> Result<
     parse_ebur128_summary(&out.stderr)
 }
 
-/// Parse the `Summary:` block ffmpeg's `ebur128` filter prints at the end of a run.
+/// Parse the `Summary:` block ffmpeg's `ebur128` filter prints at the end of a run, through
+/// [`rightkit_ffmpeg::ebur128`]. A peak the filter did not report is negative infinity.
 pub fn parse_ebur128_summary(text: &str) -> Result<Loudness> {
-    let summary = match text.rfind("Summary:") {
-        Some(i) => &text[i..],
-        None => return err("ffmpeg ebur128 printed no Summary block"),
+    let Some(summary) = rightkit_ffmpeg::ebur128::parse_ebur128_summary(text) else {
+        return err("ffmpeg ebur128 printed no Summary block");
     };
-    let value = |key: &str| -> Option<f64> {
-        summary.lines().find_map(|l| {
-            let rest = l.trim().strip_prefix(key)?;
-            rest.split_whitespace().next()?.parse::<f64>().ok()
-        })
-    };
-    let integrated = value("I:");
-    let Some(i) = integrated else {
+    let Some(i) = summary.integrated_lufs else {
         return err("ffmpeg ebur128 summary has no integrated loudness (no audio stream?)");
     };
-    let peak = value("Peak:").unwrap_or(f64::NEG_INFINITY);
     Ok(Loudness {
         // ffmpeg prints -70.0 for an all-gated signal.
         integrated_lufs: (i > ABS_GATE_LUFS).then_some(i),
-        loudness_range_lu: value("LRA:"),
-        sample_peak_dbfs: peak,
-        true_peak_dbtp: peak,
+        loudness_range_lu: summary.loudness_range_lu,
+        sample_peak_dbfs: summary.sample_peak_dbfs.unwrap_or(f64::NEG_INFINITY),
+        true_peak_dbtp: summary.true_peak_dbtp.unwrap_or(f64::NEG_INFINITY),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_and_true_peak_stay_apart() {
+        let stderr = "[Parsed_ebur128_0 @ 0x1] Summary:\n\n  Integrated loudness:\n    I:         -16.0 LUFS\n\n  Loudness range:\n    LRA:         3.0 LU\n\n  Sample peak:\n    Peak:       -2.0 dBFS\n\n  True peak:\n    Peak:       -1.5 dBFS\n";
+        let parsed = parse_ebur128_summary(stderr).unwrap();
+        assert_eq!(parsed.integrated_lufs, Some(-16.0));
+        assert_eq!(parsed.sample_peak_dbfs, -2.0);
+        assert_eq!(parsed.true_peak_dbtp, -1.5);
+    }
 }

@@ -11,6 +11,8 @@
 //! Sherpa on request. The decoder, unlike the joiner, computes each row independently of
 //! its batch (fp32), so `decoder_cache` reuses rows across frames without changing a bit.
 
+use std::collections::VecDeque;
+
 use super::context_graph::{ContextGraph, ROOT};
 use super::math::Math;
 use super::model::{EncoderOut, Zipformer2Transducer};
@@ -256,6 +258,27 @@ pub(crate) struct Firing {
     pub onset_unavailable: Option<&'static str>,
 }
 
+/// Most detections a beam keeps behind its newest one for the caller to drain; past it the
+/// oldest is dropped.
+const MAX_EARLIER_DETECTIONS: usize = 16;
+
+/// One firing as the caller reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Detected {
+    pub tokens: Vec<i64>,
+    pub keyword: String,
+    pub timestamps: Vec<i32>,
+    pub firing: Option<Firing>,
+}
+
+/// Sherpa's once-only gate: a result is new when it starts after the last reported one.
+fn is_unreported(reported_last_frame: Option<i32>, timestamps: &[i32]) -> bool {
+    match (reported_last_frame, timestamps.first()) {
+        (Some(reported), Some(first)) => *first > reported,
+        _ => true,
+    }
+}
+
 /// Per-stream decoder state (`TransducerKeywordResult`).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DecoderResult {
@@ -268,6 +291,8 @@ pub(crate) struct DecoderResult {
     pub hyps: Hypotheses,
     /// The firing `tokens`/`timestamps` describe; `None` before the first.
     pub firing: Option<Firing>,
+    /// Firings a later one replaced, oldest first, at most [`MAX_EARLIER_DETECTIONS`].
+    pub earlier: VecDeque<Detected>,
     /// Keywords fired since the last reset.
     pub firings: u64,
     /// Paths dropped by the stale-token gap guard since the last reset.
@@ -284,23 +309,94 @@ impl DecoderResult {
             timestamps: Vec::new(),
             hyps: Hypotheses::single(Hypothesis::blank(context_size)),
             firing: None,
+            earlier: VecDeque::new(),
             firings: 0,
             gap_drops: 0,
         }
     }
 
-    pub(crate) fn empty() -> Self {
-        Self {
-            frame_offset: 0,
-            tokens: Vec::new(),
-            keyword: String::new(),
-            num_trailing_blanks: 0,
-            timestamps: Vec::new(),
-            hyps: Hypotheses::default(),
-            firing: None,
-            firings: 0,
-            gap_drops: 0,
+    fn newest(&self) -> Detected {
+        Detected {
+            tokens: self.tokens.clone(),
+            keyword: self.keyword.clone(),
+            timestamps: self.timestamps.clone(),
+            firing: self.firing.clone(),
         }
+    }
+
+    /// Queue the newest firing before the next one replaces it.
+    fn keep_newest(&mut self) {
+        if self.firing.is_none() {
+            return;
+        }
+        if self.earlier.len() == MAX_EARLIER_DETECTIONS {
+            self.earlier.pop_front();
+        }
+        let newest = self.newest();
+        self.earlier.push_back(newest);
+    }
+
+    /// The oldest detection not reported yet, now marked reported.
+    pub(crate) fn take_unreported(
+        &mut self,
+        reported_last_frame: &mut Option<i32>,
+    ) -> Option<Detected> {
+        while let Some(earlier) = self.earlier.pop_front() {
+            if is_unreported(*reported_last_frame, &earlier.timestamps) {
+                *reported_last_frame = earlier.timestamps.last().copied();
+                return Some(earlier);
+            }
+        }
+        if !is_unreported(*reported_last_frame, &self.timestamps) {
+            return None;
+        }
+        *reported_last_frame = self.timestamps.last().copied();
+        Some(self.newest())
+    }
+
+    /// The trailing blanks upstream's silence reset reads: `0` once the newest result has
+    /// been reported, and reading it counts as reporting it. While an earlier detection is
+    /// still queued nothing is marked, so the queue stays drainable.
+    pub(crate) fn trailing_blanks_for_reset(
+        &self,
+        reported_last_frame: &mut Option<i32>,
+    ) -> i32 {
+        let reported = *reported_last_frame;
+        if self
+            .earlier
+            .iter()
+            .any(|earlier| is_unreported(reported, &earlier.timestamps))
+        {
+            return self.num_trailing_blanks;
+        }
+        if !is_unreported(reported, &self.timestamps) {
+            return 0;
+        }
+        *reported_last_frame = self.timestamps.last().copied();
+        self.num_trailing_blanks
+    }
+
+    /// The last `count` firings, oldest first: each one's tokens, their frames and its record.
+    pub(crate) fn last_fired_mut(
+        &mut self,
+        count: u64,
+    ) -> impl Iterator<Item = (&[i64], &[i32], &mut Firing)> {
+        let queued = usize::try_from(count.saturating_sub(1)).unwrap_or(usize::MAX);
+        let skip = self.earlier.len().saturating_sub(queued);
+        let tokens = self.tokens.as_slice();
+        let timestamps = self.timestamps.as_slice();
+        self.earlier
+            .iter_mut()
+            .skip(skip)
+            .filter_map(|detected| {
+                let firing = detected.firing.as_mut()?;
+                Some((
+                    detected.tokens.as_slice(),
+                    detected.timestamps.as_slice(),
+                    firing,
+                ))
+            })
+            .chain(self.firing.as_mut().map(|firing| (tokens, timestamps, firing)))
     }
 }
 
@@ -525,6 +621,7 @@ pub(crate) fn decode_chunk(
                 && ys_prob >= end.ac_threshold
             {
                 let first = best.ys.len().saturating_sub(end.level);
+                result.keep_newest();
                 result.tokens = best.ys[first..].to_vec();
                 result.timestamps =
                     best.timestamps[best.timestamps.len().saturating_sub(end.level)..].to_vec();
@@ -768,6 +865,36 @@ mod tests {
         // Too many rows: no table, so the decoder runs as usual.
         assert_eq!(keyword_context_table(&[5, 6], 2, 6), None);
         assert_eq!(keyword_context_table(&[5, 6], 2, 7).map(|f| f.len() / 2), Some(7));
+    }
+
+    /// Two firings before the caller reads: both come out, oldest first, each once.
+    #[test]
+    fn every_firing_is_drained_in_order() {
+        let mut result = DecoderResult::new(2);
+        let mut reported = None;
+        for (keyword, frame) in [("first", 3), ("second", 9)] {
+            result.keep_newest();
+            result.keyword = keyword.into();
+            result.timestamps = vec![frame];
+            result.firing = Some(Firing {
+                context: vec![-1, 0],
+                token_probs: vec![0.5],
+                score: 0.5,
+                threshold: 0.25,
+                frame,
+                gap_drops: 0,
+                gap_drops_chunk: 0,
+                max_gap_frames: 0,
+                gap_violation: false,
+                onset: None,
+                onset_unavailable: None,
+            });
+        }
+        assert_eq!(result.last_fired_mut(2).count(), 2);
+        let mut next = || result.take_unreported(&mut reported).map(|d| d.keyword);
+        assert_eq!(next().as_deref(), Some("first"));
+        assert_eq!(next().as_deref(), Some("second"));
+        assert_eq!(next(), None);
     }
 
     #[test]

@@ -118,7 +118,11 @@ impl CliProviderAdapter for ClaudeAdapter {
         &self,
         _profile: &CliAccountProfile,
     ) -> Result<CliModelCatalog, CliAdapterError> {
-        Err(CliAdapterError::new(self.provider_id.clone(), "claude_model_catalog_unavailable", "installed Claude CLI does not expose a supported account-scoped model catalogue; choose a model only after daemon discovery"))
+        Err(CliAdapterError::new(
+            self.provider_id.clone(),
+            "claude_model_catalog_unavailable",
+            "installed Claude CLI does not expose a supported account-scoped model catalogue; choose a model only after daemon discovery",
+        ))
     }
 
     async fn build_launch(

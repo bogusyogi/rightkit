@@ -99,7 +99,8 @@ pub(crate) async fn wait_status_retry(
 
 pub(crate) use wire::{
     can_continue_incomplete, continuation_messages, incomplete_output_error,
-    is_incomplete_finish_reason, merge_continuation, validate_complete_tool_calls,
+    is_incomplete_finish_reason, is_safety_finish_reason, merge_continuation,
+    validate_complete_tool_calls,
 };
 
 /// Assembled result of one streaming chat completion.

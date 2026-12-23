@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.7
+
+- **Added:** `fts::exact_and_match(terms)`, the `AND` counterpart of `exact_or_match` (#851).
+- **Added:** `Compiled::ranked_join_select(select_list, fts_table, join_sql)`, a `ranked_select` that can join another table while the `MATCH` stays in the outer query (#1133).
+
 ## 0.4.6
 
 - **Added (feature `workspace-grep`):** `grep_stream::stream_page`, a byte-streaming resumable workspace search with a per-file `authorize_read` hook, multiline mode, separate before/after context, a mid-file byte cursor and bounded oversized-line handling (#580).

@@ -865,11 +865,21 @@ impl WorkerHandle {
         path: PathBuf,
         cancel: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<FileTranscript, String> {
+        self.transcribe_file_own_options(path, cancel, false)
+    }
+
+    /// [`Self::transcribe_file_own`] with the choice of a verbatim transcript (no text pipeline).
+    pub fn transcribe_file_own_options(
+        &self,
+        path: PathBuf,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        verbatim: bool,
+    ) -> Result<FileTranscript, String> {
         let progress = Arc::new(FileProgress {
             own: true,
             ..FileProgress::default()
         });
-        self.transcribe_file_options(path, cancel, progress, false)
+        self.transcribe_file_options(path, cancel, progress, verbatim)
     }
 
     pub fn transcribe_file_options(

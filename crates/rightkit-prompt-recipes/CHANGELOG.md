@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 (2026-11-16)
+
+- Added `register_approval_kinds()` (feature `commands`): registers the `recipes`, `recipe_templates` and `video_templates` approval kinds, so `studio.approvals.challenge` resolves a stored draft's inputs (#1516).
+
 ## 0.2.1 (2026-11-16)
 
 - Added `host`: `host::set_options(HostOptions)` installs once per process (first call wins; a refused call installs nothing) the places where a media host's shipped behaviour differs from the defaults. Every field defaults to today's behaviour, so a host that never calls it is unchanged: `app_name` (default none: the character messages say "This app" / "the app"; a host passes its own name and they read "<name> does not upload LoRA weights" and "Only the <name> app can approve it"), `training_approval_prefix` (default `rightkit-train-v1`: the first segment of the text hashed into a character-training plan id, so the approval basis and every token minted over it is the host's), `content_root_env` (default `RIGHTKIT_CONTENT_ROOT`: the variable the video templates read their content root from), `preflight_source` (default `video_preflight`: the preflight meta `source`, stored in the draft's `composed_meta` and `request.composer_meta` and therefore bound by the draft's approval), `video_brand_order` (default the order given to `brands::set_brands`: the order the video brand error lists the codes in), `omit_node_depends_on` (default `false`: leave `depends_on` out of each node status of `studio.recipes.catalogue`) and `overlay`.

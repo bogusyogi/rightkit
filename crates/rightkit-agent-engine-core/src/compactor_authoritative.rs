@@ -238,6 +238,28 @@ fn canonicalize_authoritative_rebuild(
     ordered
 }
 
+/// `retained_turns` of an "approve and clear context" boundary: nothing before the newest user
+/// message survives it except the session's pinned system messages, live and on replay.
+pub(crate) const PLAN_CLEAR_RETAINED_TURNS: u32 = u32::MAX;
+
+/// Drops what an "approve and clear context" boundary archives. A rebuild on its own keeps
+/// obligations, skill reads and pinned messages from before its cut, so they are removed first.
+fn drop_cleared_context(messages: &[TranscriptMessage]) -> Vec<TranscriptMessage> {
+    let newest_user = messages
+        .iter()
+        .rposition(|message| matches!(message, TranscriptMessage::User { .. }))
+        .unwrap_or(0);
+    messages
+        .iter()
+        .enumerate()
+        .filter(|(index, message)| {
+            *index >= newest_user
+                || matches!(message, TranscriptMessage::System { pinned: true, .. })
+        })
+        .map(|(_, message)| message.clone())
+        .collect()
+}
+
 const MAX_RECENT_TOOL_SUMMARY_BYTES: usize = 6_000;
 const MAX_TOOL_EVIDENCE_BYTES: usize = 12_000;
 const MAX_TOOL_EVIDENCE_PER_RESULT_BYTES: usize = 1_200;
@@ -516,6 +538,89 @@ impl PreparedAuthoritativeCompaction {
     /// caller can measure gain before mutating anything.
     pub fn replacement_messages(&self) -> &[TranscriptMessage] {
         &self.replacement
+    }
+}
+
+const OPEN_TASKS_START: &str = "\n\n<open-tasks>\n";
+const OPEN_TASKS_END: &str = "\n</open-tasks>";
+const MAX_LISTED_TASKS: usize = 50;
+
+/// `summary` with the block of an earlier compaction removed and the currently open tasks appended.
+pub(crate) fn with_open_tasks(
+    summary: &str,
+    tasks: &[rightkit_agent_engine_protocol::TaskNode],
+) -> String {
+    use rightkit_agent_engine_protocol::TaskState;
+    let mut out = summary.to_string();
+    while let Some(start) = out.find(OPEN_TASKS_START) {
+        let Some(length) = out[start..].find(OPEN_TASKS_END) else {
+            break;
+        };
+        out.replace_range(start..start + length + OPEN_TASKS_END.len(), "");
+    }
+    let open: Vec<_> = tasks
+        .iter()
+        .filter(|task| match task.state {
+            TaskState::Open
+            | TaskState::InProgress
+            | TaskState::Blocked
+            | TaskState::Failed
+            | TaskState::Escalated => true,
+            TaskState::Done | TaskState::Cancelled | TaskState::Split | TaskState::Merged => false,
+        })
+        .collect();
+    if open.is_empty() {
+        return out;
+    }
+    out.push_str(OPEN_TASKS_START);
+    out.push_str("Tasks still open in the task store (task_list has the full records):");
+    for task in open.iter().take(MAX_LISTED_TASKS) {
+        let title: String = task.title.chars().take(200).collect();
+        out.push_str(&format!(
+            "\n- {} [{:?}] {}",
+            task.id,
+            task.state,
+            title.replace(['\n', '\r'], " ").replace('<', "(")
+        ));
+    }
+    if open.len() > MAX_LISTED_TASKS {
+        // Ids only, so ownership is still read back from the block.
+        out.push_str("\n- unlisted:");
+        for task in &open[MAX_LISTED_TASKS..] {
+            out.push(' ');
+            out.push_str(&task.id);
+        }
+    }
+    out.push_str(OPEN_TASKS_END);
+    out
+}
+
+/// The task ids an earlier [`with_open_tasks`] block in `summary` lists.
+pub(crate) fn pinned_task_ids(summary: &str) -> Vec<String> {
+    let Some((_, block)) = summary.split_once(OPEN_TASKS_START) else {
+        return Vec::new();
+    };
+    let block = block.split(OPEN_TASKS_END).next().unwrap_or_default();
+    let mut ids = Vec::new();
+    for line in block.lines().filter_map(|line| line.strip_prefix("- ")) {
+        match line.strip_prefix("unlisted: ") {
+            Some(rest) => ids.extend(rest.split_whitespace().map(str::to_string)),
+            None => ids.extend(line.split_whitespace().next().map(str::to_string)),
+        }
+    }
+    ids
+}
+
+impl PreparedAuthoritativeCompaction {
+    /// Ends the summary, and the replacement message that carries it, with the open tasks. A
+    /// replay rebuilds from the recorded summary, so it gets the same bytes.
+    pub(crate) fn pin_open_tasks(&mut self, tasks: &[rightkit_agent_engine_protocol::TaskNode]) {
+        self.summary = with_open_tasks(&self.summary, tasks);
+        for message in &mut self.replacement {
+            if let TranscriptMessage::Compact { summary, .. } = message {
+                *summary = with_open_tasks(summary, tasks);
+            }
+        }
     }
 }
 
@@ -900,9 +1005,14 @@ impl Compactor {
         session_id: &str,
         workspace_root: &std::path::Path,
     ) {
+        let mut keep_recent = self.keep_recent;
+        if keep_recent == PLAN_CLEAR_RETAINED_TURNS as usize {
+            transcript.replace(drop_cleared_context(transcript.messages()));
+            keep_recent = 1;
+        }
         let obligations = collect_open_obligation_messages(transcript.messages());
         let original = transcript.messages().to_vec();
-        let (_, kept) = partition_recent_turns(original.clone(), self.keep_recent);
+        let (_, kept) = partition_recent_turns(original.clone(), keep_recent);
         let kept = protect_open_obligation_messages(kept, &obligations);
         // Live compaction bounds oversized recent tool results; replay must
         // produce the identical retained tail.

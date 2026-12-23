@@ -20,12 +20,13 @@ impl SessionEngine {
             let status = status.to_string();
             // Tracked so a short-lived host process waits for it before exiting.
             rightkit_hooks::agent_hooks::track_pending(handle.spawn(async move {
-                bus.run_event_hooks(
+                bus.run_event_hooks_with_fields(
                     "SessionEnd",
                     &session_id,
                     None,
                     None,
                     &[("RIGHTKIT_HOOK_STATUS", status)],
+                    &serde_json::json!({ "reason": "other" }),
                 )
                 .await;
             }));

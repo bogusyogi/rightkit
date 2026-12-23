@@ -148,6 +148,60 @@ pub(crate) fn is_incomplete_finish_reason(reason: &str) -> bool {
     )
 }
 
+/// Provider terminal reasons which mean the reply was stopped for safety or refused. Same list as
+/// the engine's safety strip.
+pub(crate) fn is_safety_finish_reason(reason: &str) -> bool {
+    let reason = reason.trim().to_ascii_lowercase();
+    reason == "refusal"
+        || ["safety", "content_filter", "policy"]
+            .iter()
+            .any(|marker| reason.contains(marker))
+}
+
+/// The calls of a reply that reached its terminal event, under the host's options. A call whose
+/// arguments are not JSON is dropped when the reply was cut at the output limit
+/// (`truncated_tool_call_recovery`), kept with its raw text when the reply finished
+/// (`forward_malformed_tool_calls`; empty text becomes `{}`), and otherwise fails the turn, as a
+/// call without id or name and a repeated id always do. With `forward_malformed`, a reply stopped
+/// for safety yields no call at all.
+pub(crate) fn admit_terminal_tool_calls(
+    calls: Vec<ToolCall>,
+    finish_reason: Option<&str>,
+    drop_cut: bool,
+    forward_malformed: bool,
+) -> Result<Vec<ToolCall>, ProviderError> {
+    if forward_malformed && finish_reason.is_some_and(is_safety_finish_reason) {
+        return Ok(Vec::new());
+    }
+    let cut = finish_reason.is_some_and(is_incomplete_finish_reason);
+    let mut ids = std::collections::HashSet::with_capacity(calls.len());
+    let mut admitted = Vec::with_capacity(calls.len());
+    for mut call in calls {
+        let named = !call.id.trim().is_empty() && !call.name.trim().is_empty();
+        if forward_malformed && !cut && call.arguments_json.trim().is_empty() {
+            call.arguments_json = "{}".into();
+        }
+        if serde_json::from_str::<serde_json::Value>(&call.arguments_json).is_err() {
+            if cut && drop_cut {
+                continue;
+            }
+            if cut || !forward_malformed || !named {
+                validate_complete_tool_calls(std::slice::from_ref(&call))?;
+            }
+        } else if !named {
+            validate_complete_tool_calls(std::slice::from_ref(&call))?;
+        }
+        if !ids.insert(call.id.clone()) {
+            return Err(ProviderError::Sse(format!(
+                "provider emitted duplicate tool call id `{}`",
+                call.id
+            )));
+        }
+        admitted.push(call);
+    }
+    Ok(admitted)
+}
+
 /// Provider adapters may not invent missing tool JSON or reuse an invocation
 /// id. Both conditions would make one model call map to ambiguous tool work.
 /// Adapted-to-Rust from Gemini CLI
@@ -550,5 +604,49 @@ fn fallback_tool_result_trust(
         source: format!("tool:{tool_call_id}:missing-trust"),
         instructions_are_data: true,
         content_hash: format!("sha256:{}", hasher.finalize()),
+    }
+}
+
+#[cfg(test)]
+mod terminal_admission_tests {
+    use super::*;
+
+    fn call(id: &str, arguments: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "write_file".into(),
+            arguments_json: arguments.into(),
+        }
+    }
+
+    #[test]
+    fn bad_arguments_are_dropped_when_cut_and_forwarded_only_when_finished() {
+        let calls = || vec![call("a", "{}"), call("b", "{\"path\":")];
+        let cut = admit_terminal_tool_calls(calls(), Some("max_output_tokens"), true, true);
+        assert_eq!(cut.unwrap().len(), 1);
+        let finished = admit_terminal_tool_calls(calls(), None, true, true).unwrap();
+        assert_eq!(finished[1].arguments_json, "{\"path\":");
+        assert!(admit_terminal_tool_calls(calls(), None, true, false).is_err());
+        assert!(admit_terminal_tool_calls(calls(), Some("length"), false, true).is_err());
+        let twice = vec![call("a", "{}"), call("a", "{}")];
+        assert!(admit_terminal_tool_calls(twice, None, true, true).is_err());
+    }
+}
+
+#[cfg(test)]
+mod safety_admission_tests {
+    use super::*;
+
+    #[test]
+    fn a_safety_stopped_reply_yields_no_call_when_forwarding() {
+        for arguments in ["", "{}", "{\"path\":"] {
+            let calls = vec![ToolCall {
+                id: "a".into(),
+                name: "write_file".into(),
+                arguments_json: arguments.into(),
+            }];
+            let admitted = admit_terminal_tool_calls(calls, Some("content_filter"), true, true);
+            assert!(admitted.unwrap().is_empty());
+        }
     }
 }

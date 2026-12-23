@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.23
+
+- A repeated `rk_shell_force_close` queues one close, so the close hook is not asked again (#1685).
+- Tests: `tests/close_approval.rs` (real windows, a close approval stays with its window; bogusyogi/rightkit#1685) and `tests/update_busy.rs` (feature `update`, install deferred while busy; bogusyogi/rightkit#1019).
+- Additive. Feature `daemon-stream` (off by default): `daemon_stream`, the `stream_transport_*` Tauri commands over `rightkit_daemon::loopback::session_stream`, moved from CodeRight; the host passes event and thread names. Needs the `rightkit-daemon` release with feature `app-client`. Not compiled or run.
+- Requires `rightkit-daemon` 0.9.9.
+
+## 0.8.22
+
+- macOS: a double-click on the title bar zooms the window also when the pointer moves a little between the clicks, and on unmarked gaps inside a drag region. Needs `core:window:allow-internal-toggle-maximize` (part of `core:window:default`). (bogusyogi/mailright#59)
+
 ## 0.8.20
 
 - Fix: a Windows app that uses `webview2_env` or `boot` was refused by `right-release` for "remote-debugging enablement baked into the binary". `webview2_env` spelled the name of the WebView2 browser-arguments variable, which it only removes or sets after validation. The name is now put together at run time, like the ones in `devtools`. The constant `ENV_ADDITIONAL_BROWSER_ARGUMENTS` is replaced by the function `env_additional_browser_arguments()`. (rightkit#2472)

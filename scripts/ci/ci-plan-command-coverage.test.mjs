@@ -50,9 +50,9 @@ for (const host of Object.keys(NATIVE)) {
 }
 
 test("root-workspace crates are proven by the one gate build the shard records, naming each selected crate", () => {
-  const planned = requiredShardCommands("rust-check:rightkit-web-session rust-check:rightkit-remote-gateway", { nativePublication: NATIVE.macos });
+  const planned = requiredShardCommands("rust:rightkit-web-session rust:rightkit-remote-gateway", { nativePublication: NATIVE.macos });
   assert.deepEqual(planned, [{ unit: "gate:root", command: "gate build . --workspace rightkit-remote-gateway --workspace rightkit-web-session" }]);
-  const job = { artifact: "qa-evidence-xcode-27-closure-1", host: "macos", tokens: "rust-check:rightkit-web-session rust-check:rightkit-remote-gateway", steps: "closure", commands: planned };
+  const job = { artifact: "qa-evidence-xcode-27-test-1", host: "macos", tokens: "rust:rightkit-web-session rust:rightkit-remote-gateway", steps: "test", commands: planned };
   assert.deepEqual(evidenceVerdict([job], { [job.artifact]: reportFor("macos", job, planned) }, SHA), { ok: true, failures: [] });
   // A gate build that left a selected crate out does not prove it.
   const partial = [{ unit: "gate:root", command: "gate build . --workspace rightkit-web-session" }];
@@ -62,10 +62,31 @@ test("root-workspace crates are proven by the one gate build the shard records, 
   assert.match(runner, /recordAs: gateBuildCommand\(workspaces\)/);
 });
 
+// Every closure job of #2637 ended at its 20-minute limit: a dependent, which only has to keep compiling, got a full release build, lint and tests.
+test("a dependent is compiled with its default features and each set its config names, one crate to a command, and is not built or tested", () => {
+  const config = { rust: { "rightkit-web-session": { checkFeatureSets: [["--features", "a"], ["--features", "b"]] } } };
+  const planned = requiredShardCommands("rust-check:rightkit-web-session rust-check:rightkit-mesh-ffi", { config, nativePublication: NATIVE.macos });
+  assert.deepEqual(planned.map(({ unit }) => unit), ["rust:rightkit-web-session", "rust:rightkit-web-session", "rust:rightkit-web-session", "rust:rightkit-mesh-ffi", "rust:rightkit-mesh-ffi"]);
+  for (const { command, unit } of planned) assert.match(command, new RegExp(`^cargo check .*-p ${unit.slice(5)} --all-targets .*--locked`));
+  assert.deepEqual(planned.map(({ command }) => /--all-features|--features \w/.exec(command)?.[0]), [undefined, "--features a", "--features b", undefined, "--all-features"]);
+  const job = { artifact: "qa-evidence-xcode-27-closure-1", host: "macos", tokens: "rust-check:rightkit-web-session rust-check:rightkit-mesh-ffi", steps: "closure", commands: planned };
+  assert.deepEqual(evidenceVerdict([job], { [job.artifact]: reportFor("macos", job, planned) }, SHA), { ok: true, failures: [] });
+  assert.match(evidenceVerdict([job], { [job.artifact]: reportFor("macos", job, planned.slice(1)) }, SHA).failures.join("\n"), /command coverage differs from plan/);
+  // The runner runs the same list the plan freezes.
+  assert.equal(fs.readFileSync(path.join(ROOT, "scripts/ci/gate.mjs"), "utf8").split("of dependentChecks(name, ").length, 3);
+});
+
 test("ci-plan freezes each runner's commands for that runner's own platform; so does the dependent-closure check", () => {
   const plan = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
   assert.match(plan, /\{ key: "windows", host: "windows", label: "windows-2025", native: \{ platform: "win32", arch: "x64" \} \}/);
   assert.match(plan, /\{ key: "macos", host: "macos", label: "xcode-27", native: \{ platform: "darwin", arch: "arm64" \} \}/);
   assert.match(plan, /requiredShardCommands\(job\.tokens, \{ config, packages, swiftTests, nativePublication: runner\.native \}\)/);
   assert.match(fs.readFileSync(path.join(ROOT, "scripts/ci/gate-evidence.mjs"), "utf8"), /nativePublication: \{ platform: process\.platform, arch: process\.arch \}/);
+});
+
+test("the Windows jobs that build rightkit-tts install the Vulkan SDK, for a tested crate and for a dependent (rk#2371)", () => {
+  const workflow = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  const conditions = [...workflow.matchAll(/- name: Provision the pinned Vulkan SDK.*\r?\n\s+if: \$\{\{ contains\(matrix\.tokens, '([^']+)'\) \}\}/g)].map((step) => step[1]);
+  // shards-windows runs rust:<crate> tokens and closure-windows rust-check:<crate>; neither token contains the other.
+  assert.deepEqual(conditions, ["rust:rightkit-tts", "rust-check:rightkit-tts"]);
 });

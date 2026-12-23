@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- New `createVaultSession`, `runSyncPass`, `buildItemDraft`, `enrollPrf`, `createPairing`, `createRecovery` and `createRecoveryFinishing`.
+- New `hold`: the automatic locks also apply while an unfinished recovery is held after an unlock, a first-time recovery included, and to an unlock still under way. A failed recovery check locks the worker again.
+- `EnrollClient.stop` settles a call that waits for the worker to start.
+
 ## 0.2.0
 
 - **Breaking:** `openIndexedDb` takes the database name and the wording, and the lock channel name is a parameter. An app keeps its current names, or its browsers lose their stored vault.

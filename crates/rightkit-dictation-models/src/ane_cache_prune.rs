@@ -17,6 +17,9 @@
 //! several minutes — a live promotion touches them within seconds of a ~30 s
 //! compile). Finalized `<hash>.bundle` entries are never touched.
 //!
+//! At exit, [`prune_own_ane_temps`] also removes the staging directories named for this process,
+//! whatever their age: their promotion cannot finish once the process is gone.
+//!
 //! Every delete is confined to that verified cache directory (`confined_remove`): the cache
 //! path is opened one component at a time without following a link, each level below it is
 //! opened through the handle of the level above, and a removal is a handle-relative delete. A
@@ -72,11 +75,25 @@ fn bundle_identifier() -> Option<&'static str> {
 /// the cache path or at any level below it makes that part of the cache skipped, never entered.
 #[cfg(target_os = "macos")]
 pub fn prune_orphaned_ane_temps() {
+    prune_temps(None, Some(STALE_AFTER));
+}
+
+/// Remove the staging bundles this process left in the ANE compile cache, whatever their age.
+/// Call it at exit, after the last model load: it does not wait for a promotion still running.
+/// macOS-only; a no-op elsewhere. Another process's staging bundles are never touched.
+#[cfg(target_os = "macos")]
+pub fn prune_own_ane_temps() {
+    let marker = format!(".tmp.{}_", std::process::id());
+    prune_temps(Some(&marker), None);
+}
+
+#[cfg(target_os = "macos")]
+fn prune_temps(owner: Option<&str>, min_age: Option<std::time::Duration>) {
     let (Some(cache_root), Some(bundle_identifier)) = (dirs::cache_dir(), bundle_identifier())
     else {
         return;
     };
-    match prune_staging_bundles(&cache_root, bundle_identifier) {
+    match prune_staging_bundles(&cache_root, bundle_identifier, owner, min_age) {
         Ok((removed, freed)) if removed > 0 => {
             crate::telemetry::log_message(
                 "ane_cache_temps_pruned",
@@ -88,13 +105,16 @@ pub fn prune_orphaned_ane_temps() {
     }
 }
 
-/// Remove the stale staging bundles under `<cache_root>/<bundle_identifier>/<E5_CACHE_DIR>`;
+/// Remove the staging bundles under `<cache_root>/<bundle_identifier>/<E5_CACHE_DIR>` whose name
+/// holds `owner` (all of them when `None`) and that are at least `min_age` old;
 /// returns how many bundles went and the bytes freed. `bundle_identifier` was validated by
 /// [`configure_bundle_identifier`].
 #[cfg(target_os = "macos")]
 fn prune_staging_bundles(
     cache_root: &std::path::Path,
     bundle_identifier: &str,
+    owner: Option<&str>,
+    min_age: Option<std::time::Duration>,
 ) -> Result<(usize, u64), &'static str> {
     use crate::confined_remove::ConfinedDir;
 
@@ -123,12 +143,15 @@ fn prune_staging_bundles(
             };
             for name in names {
                 // Only staging dirs: `<hash>.tmp.<pid>_<inode>.bundle`.
-                if !name.contains(".tmp.") || !name.ends_with(".bundle") {
+                if !name.contains(".tmp.")
+                    || !name.ends_with(".bundle")
+                    || owner.is_some_and(|owner| !name.contains(owner))
+                {
                     continue;
                 }
-                // `STALE_AFTER` keeps anything a live compile might still be promoting; a
+                // `min_age` keeps anything a live compile might still be promoting; a
                 // modification time that cannot be read counts as recent.
-                let Ok(report) = key_dir.remove_dir_tree(&name, Some(STALE_AFTER)) else {
+                let Ok(report) = key_dir.remove_dir_tree(&name, min_age) else {
                     continue;
                 };
                 if report.retained == 0 && report.removed > 0 {
@@ -143,6 +166,9 @@ fn prune_staging_bundles(
 
 #[cfg(not(target_os = "macos"))]
 pub fn prune_orphaned_ane_temps() {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn prune_own_ane_temps() {}
 
 /// Result returned by the explicit developer cache-recompile action.
 #[derive(Clone, Debug, serde::Serialize)]

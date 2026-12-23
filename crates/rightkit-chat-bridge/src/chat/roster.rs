@@ -248,7 +248,7 @@ fn pid_running(pid: u32) -> bool {
     }
 }
 
-fn title_for(name: &str, cwd: &str, fallback: &str) -> String {
+pub(super) fn title_for(name: &str, cwd: &str, fallback: &str) -> String {
     let name = name.trim();
     if !name.is_empty() {
         return name.to_string();

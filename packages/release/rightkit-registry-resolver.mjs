@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -307,6 +308,7 @@ export async function resolveRightKitPins({
   cacheDir = defaultRegistryCacheDir(), requireLiveLatest = false, attempts = DEFAULT_ATTEMPTS, timeoutMs = DEFAULT_TIMEOUT_MS,
   warn = (message) => console.error(`right-release: ${message}`),
 }) {
+  const judgedAt = commitClock(root, now());
   const owned = ownedRightKitNames(versions, ownership);
   const { lockFiles, entries: locked, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
   const client = makeClient({ fetchImpl, sleep, attempts, timeoutMs });
@@ -401,7 +403,7 @@ export async function resolveRightKitPins({
       if (typeof value !== "string" || !EXACT_SEMVER.test(value)) throw new RightKitRegistryError("registry-outage", `${entry.name} registry answer carries no usable latest version`, { recoverable: true });
       const previous = cache.read("latest", entry.ecosystem, entry.name);
       const mark = previous?.highWater?.version ?? previous?.latest;
-      const settled = settledLatest(entry.ecosystem, body);
+      const settled = settledLatest(entry.ecosystem, body, { now: judgedAt });
       if (settled === null) throw new RightKitRegistryError("registry-outage", `${entry.name} registry answer carries no publish dates, so the 24-hour settle cannot be judged`, { recoverable: true });
       const bar = settled && EXACT_SEMVER.test(settled) && compareVersions(settled, value) < 0 ? settled : value;
       const row = { ecosystem: entry.ecosystem, name: entry.name, latest: bar, ...(bar !== value ? { liveLatest: value } : {}), observedAt, via: "live" };
@@ -583,6 +585,14 @@ export function verifiedVersionMaps(snapshot) {
 }
 
 export const SETTLE_MS = 24 * 60 * 60 * 1000;
+/** A commit's pins are judged as of the commit for three days, then as of now. Judged by the clock, a version that turned 24 hours old while a
+ * build stood in line refused the commit that preflight had passed (CodeRight and ViewRight, 23 December 2026). */
+export const COMMIT_CLOCK_MS = 3 * SETTLE_MS;
+export function commitClock(root, now = Date.now()) {
+  const git = spawnSync("git", ["-C", root, "log", "-1", "--format=%ct", "HEAD"], { encoding: "utf8", timeout: 10_000, windowsHide: true });
+  const made = git.status === 0 ? Number(git.stdout.trim()) * 1000 : Number.NaN;
+  return made > 0 && made <= now && now - made < COMMIT_CLOCK_MS ? made : now;
+}
 export function settledLatest(ecosystem, body, { now = Date.now(), settleMs = SETTLE_MS } = {}) {
   let rows;
   if (ecosystem === "npm") {

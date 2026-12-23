@@ -15,7 +15,7 @@ Moved into RightKit from `membrane-blueprint` (engine) on 2026-11-01.
 
 - Secret files are never read. A file named `.env`, `.env.*` (not `.env.example`, `.env.sample`, `.env.template`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `credentials` and `secrets` (bare, or with a `.json`, `.yaml`, `.yml`, `.toml`, `.ini`, `.xml` or `.txt` extension; source files such as `secrets.rs` stay in scope), `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `*.keystore` or `*.jks` gets no node, hash or text, in the full walk and in the watcher alike.
 - The git origin URL is stored without `user:password@` or `token@`.
-- `.blueprintignore`: a file in the repository root, gitignore syntax (`#` comments, `dir/`, `*.log`, `**/evidence/`), read at the start of every scan and reloaded by the watcher when it changes. It removes files and directories from the graph, for example generated evidence logs. It cannot bring back a file the secret list or `.gitignore` removes. Up to 256 KiB.
+- `.blueprintignore`: a file in the repository root, gitignore syntax (`#` comments, `dir/`, `*.log`, `**/evidence/`), read at the start of every scan and reloaded by the watcher when it changes. It removes files and directories from the graph, the manifest file list, the freshness observation and the working-tree overlay an answer carries, for example generated evidence logs. It cannot bring back a file the secret list or `.gitignore` removes. Up to 256 KiB.
 - Every labelled answer shows the scope in `answerLabel.scope`: the deny patterns, the `.blueprintignore` patterns and state, and counts of files skipped (never their paths).
 
 ## Operations new or changed in 0.3.5

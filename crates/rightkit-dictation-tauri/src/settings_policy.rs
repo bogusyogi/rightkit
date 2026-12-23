@@ -2,7 +2,7 @@
 //! normalisations over the dictation settings (language, polish mode).
 //!
 //! No model id, default or sentence is fixed here: the host supplies the default backend, the
-//! retired and legacy aliases, the supported list, the entitlement-gated prefix, and a sink for the
+//! legacy aliases, the supported list, the entitlement-gated prefix, and a sink for the
 //! one diagnostic line.
 
 /// Host event sink: `(event, detail)`.
@@ -13,9 +13,6 @@ pub type EventSink = fn(&str, &str);
 pub struct BackendPolicy<'a> {
     /// The backend used when nothing valid is stored.
     pub default_backend: &'a str,
-    /// A retired selection that keeps RUNNING until `replacement_installed` reports the default's
-    /// model on disk; flipping earlier would boot the engine at a missing model.
-    pub retired_until_replacement: &'a str,
     /// Aliases that predate the sidecar split; they normalise to the default immediately.
     pub legacy_aliases: &'a [&'a str],
     /// Backends kept as stored.
@@ -28,23 +25,12 @@ pub struct BackendPolicy<'a> {
 
 impl BackendPolicy<'_> {
     /// The stored backend as a registry alias (`stored` is the raw setting).
-    pub fn resolve(
-        &self,
-        stored: Option<&str>,
-        replacement_installed: impl FnOnce() -> bool,
-        sink: EventSink,
-    ) -> String {
+    pub fn resolve(&self, stored: Option<&str>, sink: EventSink) -> String {
         let value = stored
             .map(str::to_string)
             .unwrap_or_else(|| self.default_backend.to_string());
         let default_backend = self.default_backend;
-        if value == self.retired_until_replacement {
-            if replacement_installed() {
-                default_backend.to_string()
-            } else {
-                value
-            }
-        } else if self.legacy_aliases.contains(&value.as_str()) {
+        if self.legacy_aliases.contains(&value.as_str()) {
             default_backend.to_string()
         } else if self.supported.contains(&value.as_str()) {
             value

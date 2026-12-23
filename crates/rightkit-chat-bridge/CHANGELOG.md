@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.17
+
+- Requires `rightkit-hooks` 0.4.0.
+- Fix (#2469): a chat restarted under a new session id whose registry file has no name is recognised again by the reply route (`route_restarted` compares the roster title, which is the folder name for an unnamed chat, with the one the route recorded). The "no chat matches" error no longer quotes the name twice.
+- New (#2470): `chat inbox --id <message-id>` prints the text the calling chat's hook kept for one message (`codex_hook::kept_body`, new). The wake line and the "nothing new is waiting" note name the command. A hook's `claimed/` folder keeps files for 24 hours, down from 7 days, and every entry is examined when pruning, not only the first 200.
+
 ## 0.2.16
 
 - Fix (bogusyogi/rightkit#2359): a hidden Codex delivery (the body in the hook inbox, only a one-line wake in Codex's queue) no longer tells the sender `picked-up` for the wake line. `check_watches` reported `picked-up` when Codex removed the wake line's queue row; a watch made for a wake line (`receipts::watch_codex_wake_line`, `Watch::wake_only`, new) now only notes `wake_line_taken` in the trace when the row goes. The sender hears `seen` when the hook has written the body (its detail and `receipts::describe` now say it is not yet in the chat's transcript) and `picked-up` only when the chat's transcript or rollout shows the message header, `; id <id>; reply: ` (`envelope::body_marker`, new, the one string every header, a ChatGPT message's (`envelope::chatgpt_header`) included, and the check share; the wake line carries the id too and never has it). A wake line's watch no longer says anything at 24 hours either: it is dropped, noted in the trace as `wake_line_expired`, since the sender hears about the body, not the wake. No new receipt state: an older bridge on the sender's computer refuses an update whose state it does not know and the outbox retries it 50 times, so `seen` stays the "woken, body pending" word and `picked-up` the confirmed one. A Codex message queued whole (hooks off or hidden delivery off) is still `picked-up` when its queue row goes.

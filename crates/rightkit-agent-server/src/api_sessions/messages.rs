@@ -1,7 +1,7 @@
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::Json,
+    response::{IntoResponse, Json, Response},
 };
 
 use rightkit_agent_engine_core::agents::is_website_task;
@@ -82,8 +82,9 @@ pub(crate) async fn post_message(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<PostMessage>,
+    Json(mut body): Json<PostMessage>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    take_uploads(&mut body).await?;
     if let Some(refusal) = attachment_refusal(body.attachments.as_deref()) {
         return Err(machine_error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -753,6 +754,50 @@ const MAX_ATTACHMENT_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 /// ordinary screenshot.
 pub(crate) const MESSAGE_BODY_LIMIT: usize = 32 * 1024 * 1024;
 
+/// Turn `uploadIds` into attachments, so limits and replay see the bytes the model gets.
+async fn take_uploads(body: &mut PostMessage) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    let ids = std::mem::take(&mut body.upload_ids);
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let refuse = |status: StatusCode, code: &str, detail: &str| {
+        machine_error(
+            status,
+            code,
+            detail,
+            &rightkit_agent_engine_protocol::uuid_v7(),
+            status.is_server_error(),
+            "none",
+        )
+    };
+    // Checked before any file is read.
+    let count = ids.len() + body.attachments.as_ref().map_or(0, Vec::len);
+    if count > MAX_MESSAGE_ATTACHMENTS {
+        return Err(refuse(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "attachment_too_large",
+            &format!("a message carries at most {MAX_MESSAGE_ATTACHMENTS} attachments"),
+        ));
+    }
+    let loaded = tokio::task::spawn_blocking(move || {
+        let store = super::uploads::UploadStore::default();
+        ids.iter()
+            .map(|id| store.attachment(id))
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .await
+    .map_err(|error| {
+        refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "upload_storage_failed",
+            &error.to_string(),
+        )
+    })?
+    .map_err(|error| refuse(error.status(), error.code(), error.detail()))?;
+    body.attachments.get_or_insert_with(Vec::new).extend(loaded);
+    Ok(())
+}
+
 /// Why a message's attachments are refused (R39: at most 8, at most 20 MiB per image), or `None`.
 fn attachment_refusal(attachments: Option<&[crate::api::Attachment]>) -> Option<String> {
     let attachments = attachments.unwrap_or_default();
@@ -1229,14 +1274,15 @@ pub(crate) async fn rewind_session(
     Path(id): Path<String>,
     headers: HeaderMap,
     body: Option<Json<RewindSessionRequest>>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    enforce_trusted_source_authority(&headers)?;
+) -> Result<Json<serde_json::Value>, Response> {
+    enforce_trusted_source_authority(&headers).map_err(IntoResponse::into_response)?;
     // CR3 #57: each rewind removes another user turn, so a retry must replay
     // the first result rather than rewinding a second time.
     let nonce = super::idempotency::normalize_nonce(
         body.as_ref()
             .and_then(|Json(request)| request.nonce.as_deref()),
-    )?;
+    )
+    .map_err(IntoResponse::into_response)?;
     let canonical = match body.as_ref() {
         Some(Json(request)) => serde_json::json!({
             "point": request.point.as_ref().map(|point| serde_json::json!({
@@ -1254,10 +1300,22 @@ pub(crate) async fn rewind_session(
         .and_then(|live| live.storage.clone())
         .or_else(|| state.storage.clone());
     let scope_id = id.clone();
-    super::idempotency::run_idempotent(storage, &scope_id, "rewind_session", nonce, digest, || {
-        rewind_session_once(state, id, headers, body)
-    })
+    let lease = std::sync::OnceLock::new();
+    let slot = &lease;
+    super::idempotency::run_idempotent(
+        storage,
+        &scope_id,
+        "rewind_session",
+        nonce,
+        digest,
+        move || rewind_session_once(state, id, headers, body, slot),
+    )
     .await
+    // A lease refusal answers with its reason and holder; other refusals stay a bare status.
+    .map_err(|status| match lease.get() {
+        Some(refusal) => (status, Json(refusal.body())).into_response(),
+        None => status.into_response(),
+    })
 }
 
 async fn rewind_session_once(
@@ -1265,6 +1323,7 @@ async fn rewind_session_once(
     id: String,
     headers: HeaderMap,
     body: Option<Json<RewindSessionRequest>>,
+    lease: &std::sync::OnceLock<super::rewind::LeaseRefusal>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
     if let Some(Json(request)) = body {
@@ -1280,6 +1339,12 @@ async fn rewind_session_once(
                 nth_from_end: point.nth_from_end,
                 created_at: point.created_at,
             };
+            if mode != super::rewind::RewindMode::Conversation {
+                if let Some(refusal) = super::rewind::lease_refusal(&state, &id).await {
+                    let _ = lease.set(refusal);
+                    return Err(StatusCode::CONFLICT);
+                }
+            }
             let report = super::rewind::rewind_to_message(&state, &id, &point, mode)
                 .await
                 .map_err(|error| {

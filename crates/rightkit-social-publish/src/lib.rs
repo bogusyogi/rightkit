@@ -19,6 +19,7 @@
 //! - [`comment`]: the delayed `first_comment` follow-up phase and its per-platform requests.
 //! - [`refresh`]: OAuth refresh of an expired access token, per platform.
 //! - [`machine`]: the publish phase machine (`step_once`, `reconcile_once`) over a [`machine::MachineStore`].
+//! - [`lookup`]: reads the platform for the post a lost answer may have created.
 //! - [`resolve`]: a person closes an `outcome_unknown` job by hand.
 //! - [`calendar_time`]: UTC instants and local-time conversion for the supported zones.
 //! - [`util`]: error constructors, input checks and the channel lookup the store-bound modules share.
@@ -33,6 +34,7 @@ pub mod comment;
 pub mod deletion;
 pub mod http;
 pub mod jobs;
+pub mod lookup;
 pub mod machine;
 pub mod media;
 pub mod platform;

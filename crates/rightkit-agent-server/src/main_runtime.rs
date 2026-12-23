@@ -55,3 +55,7 @@ include!("main_runtime_daemon_actions.rs");
 include!("main_runtime_daemon_exports.rs");
 include!("main_runtime_server.rs");
 include!("main_runtime_config.rs");
+
+#[cfg(test)]
+#[path = "main_runtime_vendor_initialize_tests.rs"]
+mod vendor_initialize_tests;

@@ -247,6 +247,12 @@ impl AcousticRule {
 
 /// Onset candidates for one detection. Every candidate but `emission` is `None` when the
 /// retained history cannot support it (a stream younger than the window, say).
+///
+/// No candidate carries a calibrated confidence or uncertainty, and none is by itself a safe
+/// point to cut the keyword out of the audio. `aligned` locates token emissions, and an energy
+/// boundary in `acoustic` does not say which word starts there. With [`JoinerBatching::Beam`]
+/// the estimator scores all its rows in one joiner batch, not the live beam's batch, so its
+/// probabilities can differ from those of detection.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeywordOnset {
     /// The first token's emission frame (`frames[0]`): what Sherpa reports.

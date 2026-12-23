@@ -689,7 +689,7 @@ jobs:
   pack:
     needs: [guard, plan, build-swap, sign-swap]
     if: ${{ !cancelled() && needs.guard.result == 'success' && needs.plan.result == 'success' && needs.plan.outputs.count != '0' && ((needs.plan.outputs.registry == 'npm' && contains(format(' {0} ', needs.plan.outputs.units), ' @rightkit/release ') && needs.build-swap.result == 'success' && needs.sign-swap.result == 'success') || ((needs.plan.outputs.registry != 'npm' || !contains(format(' {0} ', needs.plan.outputs.units), ' @rightkit/release ')) && needs.build-swap.result == 'skipped' && needs.sign-swap.result == 'skipped')) }}
-    # A crate qualified on a direct Linux origin (qualify-direct) is packed on Linux, where it was qualified: the bind step below
+    # A crate qualified on a direct Linux origin is packed on Linux, where it was qualified: the bind step below
     # refuses any byte that differs from the qualified archive, and the scarce macOS slots stay free for verify. Broker-admitted
     # crates are packed on macOS as before.
     runs-on: ${{ needs.plan.outputs.registry == 'crates' && inputs.admission != 'direct' && 'xcode-27' || 'ubuntu-24.04' }}
@@ -733,7 +733,7 @@ jobs:
           install -d packages/release/bin/darwin
           install -m 0755 "$RUNNER_TEMP/swap-signed/rightkit-swap" packages/release/bin/darwin/rightkit-swap
       # The direct route packs on Linux, and `cargo package` compiles what it packs: a Tauri crate (or rightkit-qa) needs the
-      # same system libraries there that qualify-direct.yml installs for it. The xcode-27 pack needs none.
+      # same system libraries there that publish-crate-owner.yml installs for it. The xcode-27 pack needs none.
       - name: Install the GTK and WebKit development libraries for Tauri units, rightkit-qa, rightkit-agent-demo and the rightkit-dictation crates (ALSA; Linux pack)
         if: ${{ runner.os == 'Linux' && needs.plan.outputs.registry == 'crates' && (contains(needs.plan.outputs.units, 'tauri') || contains(needs.plan.outputs.units, 'rightkit-control') || contains(needs.plan.outputs.units, 'rightkit-qa') || contains(needs.plan.outputs.units, 'rightkit-agent-demo') || (contains(needs.plan.outputs.units, 'rightkit-dictation') && needs.plan.outputs.units != 'rightkit-dictation-core' && needs.plan.outputs.units != 'rightkit-dictation-telemetry' && needs.plan.outputs.units != 'rightkit-dictation-inference' && needs.plan.outputs.units != 'rightkit-dictation-pill' && needs.plan.outputs.units != 'rightkit-dictation-models' && needs.plan.outputs.units != 'rightkit-dictation-app-runtime')) }}
         run: |

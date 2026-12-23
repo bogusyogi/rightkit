@@ -141,8 +141,8 @@ mod uncapped_children_tests {
 }
 
 host_option!(
-    /// Claude Code housekeeping messages: the Agent SDK messages `tool_progress`,
-    /// `tool_use_summary`, `prompt_suggestion`, `active_goal`, `auth_status`,
+    /// Claude Code housekeeping messages: the Agent SDK messages
+    /// `prompt_suggestion`, `active_goal`, `auth_status`,
     /// `conversation_reset`, `system/permission_denied` and `system/mirror_error` carry nothing a
     /// turn depends on, and are skipped with one line on standard error instead of failing the
     /// stream as an unknown required message. Every other unknown message is still refused.

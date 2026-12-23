@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+- A binding row written before `parent_agent_id` existed no longer stops startup recovery for every session (#2588).
+
 ## 0.3.2
 
 - Durable effect receipts (EFX-2, rightkit#2106, rightkit#2148): `EffectReceiptStoreRow`, `append_effect_receipt`, `list_effect_receipts_for_session`, `delete_effect_receipts_for_session`. **Migration 35** adds the `effect_receipts` table (with a down migration); a database opened with 0.3.2 is at schema 35. Also: `set_backup_verification` and `backup_verification` (off by default), `WorkspaceLeaseHolder` and `list_workspace_leases_overlapping`, `list_interrupted_unknown_tool_invocations`, `prune_settled_tool_invocation_events` (OUT-2, #2025), and tests that a run-budget reservation written at admission survives a restart (rightkit#2107, rightkit#2142). Additive.

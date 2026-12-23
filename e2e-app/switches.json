@@ -17,6 +17,22 @@
       "anchor": "src-tauri/build.rs:4",
       "compiledOut": "feature:qa-native",
       "note": "Build script only (Cargo sets it when the qa-native feature is on, so the QA build skips the staged-sidecar check); build scripts are not part of the shipped binary."
+    },
+    {
+      "name": "RKE2E_PROVISIONED",
+      "class": "S6",
+      "channel": "env",
+      "anchor": "crates/engine/src/probes/mod.rs:199",
+      "valueType": "enum",
+      "note": "Comma list of need names (models, runtime, ...) the host profile says it provides: a probe that reports one of them missing is then a failure. It can only make a run stricter."
+    },
+    {
+      "name": "RKE2E_PROBE_DEADLINE_SECS",
+      "class": "S6",
+      "channel": "env",
+      "anchor": "crates/engine/src/probes/mod.rs:246",
+      "valueType": "int",
+      "note": "Seconds one probe may run before its process tree is killed; default 180."
     }
   ]
 }

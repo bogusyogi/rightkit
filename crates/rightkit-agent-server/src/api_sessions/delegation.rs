@@ -309,6 +309,7 @@ async fn start_session_once(
             sandbox_grant_prompts: Some(false),
             nonce: Some(body.idempotency_id.clone()),
             attachments: None,
+            upload_ids: Vec::new(),
             references: Vec::new(),
             workspace_root: Some(workspace_root.clone()),
             client_id: None,

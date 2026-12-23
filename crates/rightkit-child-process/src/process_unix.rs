@@ -211,9 +211,9 @@ pub(crate) fn set_utility_qos() {
 
 /// How long the parent-death watchdog waits for the child to leave after `SIGTERM` before `SIGKILL`.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-const WATCHDOG_GRACE_STEPS: u32 = 40; // 40 steps of 50 ms: 2 s
+pub(crate) const WATCHDOG_GRACE_STEPS: u32 = 40; // 40 steps of 50 ms: 2 s
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-const WATCHDOG_STEP_NANOS: libc::c_long = 50_000_000;
+pub(crate) const WATCHDOG_STEP_NANOS: libc::c_long = 50_000_000;
 /// How long the spawning side waits for the watchdog to report that it is armed.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 const WATCHDOG_ARM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -254,6 +254,19 @@ pub(crate) fn arm_parent_death_watch(child: u32) -> io::Result<()> {
     // SAFETY: getpid has no preconditions.
     let supervisor = unsafe { libc::getpid() };
     let child = child as libc::pid_t;
+    // Listed before the fork (allocation is not allowed after it) so the watchdog can close
+    // every descriptor it inherited: holding another child's pipe end would stop its reader
+    // from ever seeing EOF.
+    let inherited = open_descriptors();
+    fork_watchdog(|ack_read, ack_write| {
+        run_watchdog(supervisor, child, ack_read, ack_write, &inherited)
+    })
+}
+
+/// Forks a watchdog, re-parented away from this process, that runs `run(ack_read, ack_write)`,
+/// and waits until it reports that it is armed. `run` must not allocate and must not return.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn fork_watchdog(run: impl FnOnce(RawFd, RawFd)) -> io::Result<()> {
     let mut ends = [0 as libc::c_int; 2];
     // SAFETY: `ends` holds the two descriptors pipe(2) writes.
     if unsafe { libc::pipe(ends.as_mut_ptr()) } < 0 {
@@ -269,10 +282,6 @@ pub(crate) fn arm_parent_death_watch(child: u32) -> io::Result<()> {
             }
         }
     }
-    // Listed before the fork (allocation is not allowed after it) so the watchdog can close
-    // every descriptor it inherited: holding another child's pipe end would stop its reader
-    // from ever seeing EOF.
-    let inherited = open_descriptors();
     // SAFETY: the forked processes only make the async-signal-safe calls listed above.
     let middle = unsafe { libc::fork() };
     if middle < 0 {
@@ -288,7 +297,9 @@ pub(crate) fn arm_parent_death_watch(child: u32) -> io::Result<()> {
         // SAFETY: as above; the middle process only forks and exits.
         let watchdog = unsafe { libc::fork() };
         if watchdog == 0 {
-            run_watchdog(supervisor, child, ack_read, ack_write, &inherited);
+            run(ack_read, ack_write);
+            // SAFETY: `run` never returns; this only keeps a mistake from running on.
+            unsafe { libc::_exit(1) };
         }
         // SAFETY: _exit is async-signal-safe and runs no destructors.
         unsafe { libc::_exit(if watchdog < 0 { 1 } else { 0 }) }

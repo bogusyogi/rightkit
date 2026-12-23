@@ -60,7 +60,7 @@ test("(c) a legacy push cannot qualify main or mask a failed dispatch", () => {
 });
 
 test("(e) a qualifying or publishing run in progress refuses", () => {
-  refused(() => checkMain([ci(), { id: 20, name: "qualify-direct", event: "workflow_dispatch", head_branch: "main", status: "in_progress", path: ".github/workflows/qualify-direct.yml" }], MAIN), "e");
+  refused(() => checkMain([ci(), { id: 20, name: "publish-crate-owner", event: "workflow_dispatch", head_branch: "main", status: "in_progress", path: ".github/workflows/publish-crate-owner.yml" }], MAIN), "e");
   refused(() => checkMain([ci(), { id: 21, name: "publish-direct", event: "workflow_run", head_branch: "main", status: "queued", path: ".github/workflows/publish-direct.yml" }], MAIN), "e");
   assert.equal(checkMain([ci(), { id: 22, name: "publish", event: "workflow_dispatch", head_branch: "main", status: "completed", conclusion: "success", path: ".github/workflows/publish.yml" }], MAIN).id, 10);
 });

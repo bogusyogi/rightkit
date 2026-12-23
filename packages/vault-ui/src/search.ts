@@ -2,7 +2,10 @@
  * Search over the vault, as the engine answers it (`vault.search`). The engine does the matching, the filtering and the
  * ordering; this file only names the request. Results are item summaries: no secret values.
  */
+import { useEffect, useState } from "react";
 import type { EngineCall } from "./engine.js";
+import { createLatest } from "./latest.js";
+import type { ViewGuard } from "./records.js";
 import type { ItemKind, ItemSummary } from "./vault.js";
 
 /** The commands of the search client. */
@@ -36,6 +39,14 @@ export function scopeFor(destination: string): Pick<SearchRequest, "collection" 
   return {};
 }
 
+/** The items of a sidebar destination, by the same rule as `scopeFor`, for a list already in hand. */
+export function itemsIn<T extends Pick<ItemSummary, "collection" | "kind">>(items: readonly T[], destination: string): readonly T[] {
+  const { collection, kinds } = scopeFor(destination);
+  if (collection !== undefined) return items.filter((item) => item.collection === collection);
+  if (kinds) return items.filter((item) => kinds.includes(item.kind));
+  return items;
+}
+
 export function createSearchClient(call: EngineCall<SearchCommand>) {
   return {
     /** One search through the engine. The caller decides which reply is current. */
@@ -54,3 +65,38 @@ export function createSearchClient(call: EngineCall<SearchCommand>) {
 }
 
 export type SearchClient = ReturnType<typeof createSearchClient>;
+
+export type SearchStatus = "searching" | "ready" | "failed";
+
+export interface VaultSearchOptions {
+  search: SearchClient;
+  guard: ViewGuard;
+  request: SearchRequest;
+  /** How long typing settles before the engine is asked. */
+  delayMs: number;
+  /** A new value asks again, for when the vault changed. */
+  revision?: unknown;
+}
+
+/**
+ * The engine's answer to the newest request. `hits` is undefined until the first answer, and stays while a later request
+ * is under way or has failed. An earlier request's answer or failure is dropped.
+ */
+export function useVaultSearch({ search, guard, request, delayMs, revision }: VaultSearchOptions) {
+  const [latest] = useState(createLatest);
+  const [hits, setHits] = useState<readonly ItemSummary[] | undefined>();
+  const [status, setStatus] = useState<SearchStatus>("searching");
+  // The request by value: an equal request built on a later render does not ask again.
+  const asked = JSON.stringify(request);
+
+  useEffect(() => {
+    setStatus("searching");
+    return latest.run(
+      (current) => guard(() => search.items(JSON.parse(asked) as SearchRequest), () => { if (current()) setStatus("failed"); }),
+      (found) => { setHits(found); setStatus("ready"); },
+      delayMs,
+    );
+  }, [latest, search, guard, asked, delayMs, revision]);
+
+  return { hits, status } as const;
+}

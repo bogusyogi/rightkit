@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { pnpmBuildClosureArgs } from "./select.mjs";
 import { TEST_COMMAND } from "./test-results.mjs";
 import { oneOutput } from "../../packages/release/cross-targets.mjs";
+import { checkArgs } from "../../packages/release/deterministic-scans.mjs";
 import { defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
 
 // Pure shard planning for the RightKit CI workflow (.github/workflows/ci.yml): which GitHub Actions jobs a
@@ -516,6 +517,11 @@ export const ownsWorkspace = (name, root = REPO_ROOT) => /^\s*\[workspace([.][^\
 /** The one command a shard runs for its root-workspace crates, in the host-independent form gate.mjs records it under. */
 export const gateBuildCommand = (names) => ["gate", "build", ".", ...names.flatMap((name) => ["--workspace", name])].join(" ");
 
+/** The argv of each `cargo check` a dependent owes: it only has to keep compiling, with its default features and with each feature set its config names.
+ * One crate to a command, since a command for several would turn on a feature that one of them forgot. A full `gate build` of each (release build, lint and
+ * tests) ended every closure job of #2637 at the 20-minute limit after two to five crates. */
+export const dependentChecks = (name, entry = {}, platform = process.platform) => [[], ...(hostFeatureSets(entry, platform, "checkFeatureSets", name) ?? defaultCheckFeatureSets(entry, name)).filter((features) => features.length)]
+  .map((features) => checkArgs(name, { features, locked: true }));
 export function requiredShardCommands(tokens, { config = {}, packages = [], swiftTests = [], nativePublication } = {}) {
   const commands = [];
   // Every crate of the root Cargo workspace is its own gate workspace: a shard proves them with one `gate build` naming each
@@ -537,8 +543,9 @@ export function requiredShardCommands(tokens, { config = {}, packages = [], swif
   for (const [kind, name] of parts) {
     const unit = kind === "rust-check" ? `rust:${name}` : `${kind}:${name}`;
     const entry = config.rust?.[name] ?? {};
-    if ((kind === "rust" || kind === "rust-check") && !ownsWorkspace(name)) gateNames.add(name);
-    else if (kind === "rust" || kind === "rust-check") add(`rust:${name}`, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"]);
+    if (kind === "rust-check") for (const args of dependentChecks(name, entry, platform)) add(unit, "cargo", args);
+    else if (kind === "rust" && !ownsWorkspace(name)) gateNames.add(name);
+    else if (kind === "rust") add(`rust:${name}`, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"]);
     else if (kind === "npm") {
       if (npm.find((pkg) => pkg.dir === name).scripts?.test) add(unit, "pnpm", ["--dir", name, "run", "test"]);
     } else if (kind === "root") {

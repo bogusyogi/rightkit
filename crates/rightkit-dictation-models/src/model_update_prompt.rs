@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::retired_model_cleanup::{
-    replacement_pending, request_replacement_download, take_replacement_download_request,
+    request_replacement_download, take_replacement_download_request, tdt_replacement_pending,
 };
 
 const EVENT: &str = "model_update_prompt";
@@ -64,13 +64,32 @@ pub fn maybe_prompt_replacement(
     show: impl FnOnce() + Send + 'static,
     sink: fn(&str, &str),
 ) {
-    if !replacement_pending() || gate.0.swap(true, Ordering::SeqCst) {
+    maybe_prompt_replacement_when_idle(
+        gate,
+        move |limit| wait_for_idle(is_idle, limit, poll),
+        idle_wait,
+        show,
+        sink,
+    );
+}
+
+/// [`maybe_prompt_replacement`] for a host that is notified when it goes idle: the worker thread
+/// calls `wait_until_idle(idle_wait)` once, which blocks until the host is idle or the budget
+/// elapses and returns true when idle. Nothing is polled.
+pub fn maybe_prompt_replacement_when_idle(
+    gate: &'static PromptGate,
+    wait_until_idle: impl FnOnce(Duration) -> bool + Send + 'static,
+    idle_wait: Duration,
+    show: impl FnOnce() + Send + 'static,
+    sink: fn(&str, &str),
+) {
+    if !tdt_replacement_pending() || gate.0.swap(true, Ordering::SeqCst) {
         return;
     }
     let spawned = std::thread::Builder::new()
         .name("model-update-prompt".into())
         .spawn(move || {
-            if !wait_for_idle(is_idle, idle_wait, poll) {
+            if !wait_until_idle(idle_wait) {
                 sink(EVENT, "deferred_busy_timeout");
                 gate.0.store(false, Ordering::SeqCst);
                 return;

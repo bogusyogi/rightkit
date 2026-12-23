@@ -44,12 +44,12 @@ pub fn swap_paths(_a: &Path, _b: &Path) -> io::Result<()> {
 /// True when `error` means the volume or platform cannot swap atomically (`ENOTSUP`, `EINVAL`,
 /// `ENOSYS`, or [`io::ErrorKind::Unsupported`]), as opposed to a real failure such as a missing path.
 pub fn is_swap_unsupported(error: &io::Error) -> bool {
-    if error.kind() == io::ErrorKind::Unsupported {
-        return true;
-    }
     #[cfg(unix)]
-    if let Some(code) = error.raw_os_error() {
-        return code == libc::ENOTSUP || code == libc::EINVAL || code == libc::ENOSYS;
-    }
-    false
+    let code_says_so = matches!(
+        error.raw_os_error(),
+        Some(libc::ENOTSUP | libc::EINVAL | libc::ENOSYS)
+    );
+    #[cfg(not(unix))]
+    let code_says_so = false;
+    error.kind() == io::ErrorKind::Unsupported || code_says_so
 }

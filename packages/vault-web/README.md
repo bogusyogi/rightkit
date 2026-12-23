@@ -7,7 +7,7 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
 | Item | Value |
 | --- | --- |
 | Package | `@rightkit/vault-web` |
-| Version | 0.1.0 |
+| Version | 0.3.0 |
 | Module | ESM, `dist/index.js`, types in `dist/index.d.ts` |
 | Core | `rightkit-vault-wasm` (wasm-bindgen package), ABI 4: `VaultCore`, `VaultSync`, `RecoveryNew` |
 | Test | `pnpm run test` (compiles `dist-test/`, then `node --test`) |
@@ -48,6 +48,21 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
   `bindEnrollWasm` and `createRevocation`. The app passes the database name, relying-party name, sync origin and wording.
 - **`syncRefusal({ status, serverRefused })`** (`types.ts`): `self_revoked`, `server_contradicts_roster`, or the
   unverified `auth` when the server refused.
+- **`createVaultSession(options)`** (`session.ts`): the page's five phases, the lock order and the unlock. The app calls
+  `start()` and runs the function it returns. It passes `beforeLock`, which ends the exposure of anything shown or copied,
+  `recovery`, which holds the vault back while a recovery is unfinished, the idle time, the channel name and `idleReason`.
+  `needsSecretKey(error)` is true when the unlock was refused only because this browser holds no Secret Key.
+- **`runSyncPass({ pass, revocation, lock })`** (`sync-pass.ts`): one `sync.pass`, with the roster checked before the rest
+  of the answer is read. Resolves with a `SyncOutcome`; the app words it.
+- **`buildItemDraft(input)`** (`draft.ts`): what a save sends. Every secret not replaced is named in `keepSecrets`, and a
+  refused origin line gives `ok: false`.
+- **`enrollPrf(steps)`** (`enroll/prf.ts`): turns passkey unlock on. Nothing is stored unless a second fresh output opens
+  what the first sealed, and any failure aborts the passkey session. The app drops its password copies in `accepted`.
+- **`createPairing(options)`** (`enroll/pairing.ts`): the joining flow. The app calls `watch()` while its screen is shown
+  and runs the function it returns, and passes `describe` to word a failure.
+- **`createRecovery(options)`** and **`createRecoveryFinishing(options)`** (`enroll/recovery-flow.ts`): the two recovery
+  stage machines. The app calls `finished()` to open the vault, `start()` to begin the finishing run, and `saved()` only
+  when the person says the new code is kept. It passes `describe`, `exhaustedMessage` and `onSaved`.
 
 ## Offline rule
 

@@ -1,6 +1,6 @@
 # @rightkit/vault-extension-core
 
-Pure rules for the RightPass browser extension. The extension app implements the browser side (reads frames and tabs, writes fields, shows the popup and the page banner) and passes plain values in. This package decides. It calls no `chrome.*` or browser API, has no runtime dependency, and renders nothing: every string the owner sees is supplied by the app.
+Rules and the headless engine of a password-vault browser extension. The rules are pure. `startBackground(api, options)` (the background controller and the native host wire) and `startPageAgent({ runtime, showBanner })` (the content script's side) drive the browser through the APIs the app passes in; the agent's messages are `PAGE_MESSAGES`. No runtime dependency, and nothing is rendered: every string the owner sees is supplied by the app. The app keeps the popup, the page banner, the copy and the configuration (host name, limits, badge text).
 
 | Item | Value |
 |---|---|
@@ -28,6 +28,9 @@ Everything is exported from `@rightkit/vault-extension-core`.
 | `address` | `planAddressFill(input, selection, labels)`: an address and identity fill from the owner's profile. Only address tokens map to a value |
 | `generate` | `policyFor(field)`: reads `passwordrules`, `minlength` and `maxlength` (never `pattern`) into a `SitePolicy` (`min_length`, `max_length`, `allowed_symbols`, `require_lower`, `require_upper`, `require_digits`, `require_symbols`) |
 | `siteRules` | Per-site off switch (`disableSite`, `enableSite`), owner opt-in for localhost and private-network origins (`optInOrigin`, `withdrawOptIn`), `siteVerdict`, and the related-origins table: `parseRelatedTable` (strict, versioned, bounded), `relatedOrigins`, `BUILTIN_RELATED_TABLE` (empty) |
+| `page` | `visibleToPerson`, `originOf`, `submitTargetOf`, `capturedPassword`, `PAGE_MESSAGES`, and `startPageAgent`: the content script's side (describe, write, login fill, submit capture, lock notice). No runtime import, so it can be built into a classic script |
+| `wire` | The native host's request bodies and non-secret replies, and `fillLogin`, `fillCard`, `fillAddress` through the fill transaction |
+| `background` | `startBackground(api, options)`: the host port, the lockdown state on the toolbar and pages, popup and page messages, capture and save |
 
 ## Rules that hold everywhere
 

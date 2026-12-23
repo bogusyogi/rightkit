@@ -1,32 +1,22 @@
-//! One-time reclaim of the RETIRED Parakeet Unified model directory.
-//!
-//! Unified was retired on 2026-07-19 (TDT won 6.85% vs 7.02% WER on the
-//! canonical productivity-dictation corpus, at 2.5x the decode speed and 100 MB
-//! less disk). Installs that onboarded before that carry a ~500 MB Unified
-//! directory that nothing will ever load again.
+//! Reclaim of retired speech model revisions.
 //!
 //! This is deliberately NOT wired into the uninstaller: uninstallers frequently
 //! do not run at all, and reclaiming disk as the user leaves is the least useful
 //! moment to do it. Instead we reclaim on launch, but only once it is provably
-//! safe — TDT must already be installed, so a failure here can never leave the
-//! user with no working model.
-//!
-//! Guarded by a marker file so a user who deliberately re-installs Unified via
-//! the Settings rollback lane does not get it deleted out from under them on the
-//! next launch.
+//! safe: the replacement must already be verified and active, so a failure here
+//! can never leave the user with no working model.
 //!
 //! Every delete in this module is confined to the verified app-data models directory
 //! (`confined_remove`): the directory is opened one component at a time without following a
 //! link, the retired directory or marker is removed relative to that handle, and a link inside a
 //! tree is removed as the link itself. No path-based `remove_dir_all` or `remove_file` remains.
 
-use crate::confined_remove::{self, ConfinedDir};
-use std::path::{Path, PathBuf};
+use crate::confined_remove::ConfinedDir;
+use std::path::Path;
+#[cfg(not(target_os = "macos"))]
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Marker written after a successful (or unnecessary) reclaim. Presence means
-/// "we have already done this once; never touch Unified again".
-const MARKER: &str = "unified-retired-reclaimed";
 #[cfg(not(target_os = "macos"))]
 const WINDOWS_TDT_MARKER: &str = "windows-tdt-retired-reclaimed-20261022";
 /// Reclaim markers of earlier switches; removed once this one completes.
@@ -49,15 +39,6 @@ pub fn request_replacement_download() {
 /// while its webview is still mounting.
 pub fn take_replacement_download_request() -> bool {
     REPLACEMENT_DOWNLOAD_REQUESTED.swap(false, Ordering::SeqCst)
-}
-
-#[cfg(target_os = "macos")]
-const UNIFIED_SUBDIR: &str = "parakeet-unified-en-0.6b";
-#[cfg(not(target_os = "macos"))]
-const UNIFIED_SUBDIR: &str = "unified_static15_b128_sym_bits4_timestamp_hybrid";
-
-fn marker_path() -> PathBuf {
-    crate::app_paths::app_data_file(MARKER)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -257,10 +238,10 @@ pub fn reclaim_superseded_windows_tdt() -> Option<u64> {
             crate::model_paths::WINDOWS_TDT_OLDER_ACTIVATED_MARKER,
             crate::model_paths::WINDOWS_TDT_OLDER_ACTIVATING_MARKER,
         ] {
-            let _ = confined_remove::remove_file_at(&models.join(old_marker));
+            let _ = crate::confined_remove::remove_file_at(&models.join(old_marker));
         }
         for old_reclaim_marker in WINDOWS_TDT_PREVIOUS_RECLAIM_MARKERS {
-            let _ = confined_remove::remove_file_at(&crate::app_paths::app_data_file(
+            let _ = crate::confined_remove::remove_file_at(&crate::app_paths::app_data_file(
                 old_reclaim_marker,
             ));
         }
@@ -377,14 +358,12 @@ pub fn remove_retired_model_leftovers_for_root(models_root: &Path, retired: &[&s
     removed
 }
 
-/// [`remove_retired_model_leftovers_for_root`] for this install: every retired TDT revision and
-/// the retired Unified model.
+/// [`remove_retired_model_leftovers_for_root`] for this install: every retired TDT revision.
 pub fn remove_retired_model_leftovers() -> usize {
-    let mut retired: Vec<&str> = crate::model_paths::RETIRED_TDT_MODELS
+    let retired: Vec<&str> = crate::model_paths::RETIRED_TDT_MODELS
         .iter()
         .map(|(subdir, _)| *subdir)
         .collect();
-    retired.push(UNIFIED_SUBDIR);
     let removed =
         remove_retired_model_leftovers_for_root(&crate::model_paths::install_base(), &retired);
     if removed > 0 {
@@ -408,9 +387,8 @@ pub fn reclaim_superseded_tdt() -> Option<u64> {
     }
 }
 
-/// Whether the TDT model is installed and resolvable (path selection: the settings layer keeps a
-/// retired-Unified selection running until this is true). It may rest on the persisted activation
-/// record; the reclaim below uses [`tdt_installed_verified`] instead.
+/// Whether the TDT model is installed and resolvable. It may rest on the persisted activation
+/// record; a gate that deletes uses [`tdt_installed_verified`] instead.
 pub fn tdt_installed() -> bool {
     let subdir = crate::model_paths::subdir_for_backend("parakeet-tdt");
     crate::model_paths::resolve_model_dir(subdir).is_some()
@@ -422,82 +400,6 @@ pub fn tdt_installed() -> bool {
 pub fn tdt_installed_verified() -> bool {
     let subdir = crate::model_paths::subdir_for_backend("parakeet-tdt");
     crate::model_paths::resolve_model_dir_verified(subdir).is_some()
-}
-
-/// True when this install is still carrying the retired Unified model as its
-/// selected backend (i.e. an update from a pre-2026-07-19 build that has not
-/// yet downloaded TDT). Drives the in-app "model replaced" notice.
-pub fn unified_replacement_pending() -> bool {
-    crate::settings::snapshot_asr_backend_raw().as_deref() == Some("parakeet-unified")
-        && !tdt_installed()
-}
-
-pub fn replacement_pending() -> bool {
-    unified_replacement_pending() || tdt_replacement_pending()
-}
-
-/// Bytes freed by the last reclaim, for the caller to surface in the UI. `None`
-/// means nothing was reclaimed (already done, not present, or not yet safe).
-pub fn reclaim_retired_unified() -> Option<u64> {
-    if marker_path().exists() {
-        return None;
-    }
-
-    // Never delete the only working model: TDT must be resolvable first, and a shared Ultra copy
-    // counts only once it was verified in this process (the launch reclaim thread runs before the
-    // boot prepare does).
-    if !tdt_installed_verified() {
-        return None;
-    }
-
-    // TDT is present — a persisted retired-Unified selection can flip safely
-    // now (covers installs that already had both models on disk and therefore
-    // never pass through the download-complete hook).
-    if let Err(e) = crate::settings::finalize_retired_unified_switch() {
-        crate::telemetry::log_message("retired_unified_switch_error", &e);
-        return None; // retry next launch; don't delete while still selected
-    }
-
-    let Some(unified) = crate::model_paths::resolve_model_dir(UNIFIED_SUBDIR) else {
-        // Nothing to reclaim — mark so we stop checking on every launch.
-        let _ = rightkit_fs::atomic_write(&marker_path(), b"absent\n");
-        return None;
-    };
-    // Only the app-data copy is ever deleted here: a directory resolved anywhere else (the
-    // shared store) is not this function's to remove, and is left alone.
-    if unified != crate::model_paths::install_base().join(UNIFIED_SUBDIR) {
-        crate::telemetry::log_message(
-            "retired_unified_reclaim_skipped",
-            "resolved outside the app-data models directory",
-        );
-        return None;
-    }
-
-    match confined_remove::remove_tree_at(&unified, None) {
-        Ok(report) if report.retained == 0 => {
-            let freed = report.bytes_freed;
-            let _ =
-                rightkit_fs::atomic_write(&marker_path(), format!("freed {freed}\n").as_bytes());
-            crate::telemetry::log_message(
-                "retired_unified_reclaimed",
-                &format!("removed ({freed} bytes)"),
-            );
-            Some(freed)
-        }
-        Ok(_) => {
-            // Leave the marker absent so a later launch can retry (e.g. a file was locked by a
-            // still-shutting-down engine process).
-            crate::telemetry::log_message(
-                "retired_unified_reclaim_failed",
-                "some entries were left in place",
-            );
-            None
-        }
-        Err(reason) => {
-            crate::telemetry::log_message("retired_unified_reclaim_failed", reason);
-            None
-        }
-    }
 }
 
 /// The launch-time reclaim of an app at `app_version`: nothing while older installs still need the

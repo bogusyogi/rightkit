@@ -337,6 +337,9 @@ pub struct SessionEngine {
     /// Such a grant must present its digest at execution; absence denies.
     approval_required_calls: Arc<Mutex<std::collections::HashSet<String>>>,
     external_approval_times: HashMap<String, std::time::Instant>,
+    /// `(call id, card details)` of the vendor permission request being authorized.
+    external_approval_details:
+        Option<(String, rightkit_agent_engine_protocol::ApprovalCardDetails)>,
     /// Session-owned deferred tool resolutions (ENG-86).
     deferred_tool_calls:
         Arc<rightkit_agent_coding_tools::deferred_resolution::DeferredToolCallRegistry>,
@@ -451,6 +454,9 @@ pub struct SessionEngine {
     reported_optional_gaps: std::collections::HashSet<String>,
     /// SessionStart hooks fire once per engine, on the first user turn.
     session_start_hooks_fired: bool,
+    /// Notes from tool-call hooks (source, text), held until every call of the reply has its
+    /// result: a message between two results makes a provider drop the later one.
+    pending_hook_notes: Vec<(String, String)>,
     /// Host-owned H2 receipt projection. Sentinel/Beacon consumes this
     /// append-only projection; the model cannot write to it.
     assurance_broker: Option<Arc<Mutex<crate::assurance_broker::AssuranceBroker>>>,
@@ -528,6 +534,8 @@ pub struct SessionEngine {
     /// Call ids the counter flagged as the fourth-or-later identical call in a
     /// row; the permission path turns each into an Ask and removes it.
     pub repeated_call_ids: std::collections::HashSet<String>,
+    /// Ids of the durable tasks this session's own `task_create` calls made.
+    owned_task_ids: std::collections::BTreeSet<String>,
     /// Context folding store for archiving sub-trajectories. When enabled,
     /// fold(subtask_id, summary) replaces sub-trajectory messages with the
     /// outcome summary; full sub-trajectory archived to disk for on-demand retrieval.
@@ -1127,6 +1135,7 @@ impl SessionEngine {
             approved_effect_digests: Arc::new(Mutex::new(HashMap::new())),
             approval_required_calls: Arc::new(Mutex::new(std::collections::HashSet::new())),
             external_approval_times: HashMap::new(),
+            external_approval_details: None,
             deferred_tool_calls: Arc::new(
                 rightkit_agent_coding_tools::deferred_resolution::DeferredToolCallRegistry::new(),
             ),
@@ -1179,6 +1188,7 @@ impl SessionEngine {
             subagent_role: None,
             reported_optional_gaps: std::collections::HashSet::new(),
             session_start_hooks_fired: false,
+            pending_hook_notes: Vec::new(),
             assurance_broker: {
                 {
                     crate::assurance_broker::AssuranceBroker::open(assurance_broker_path)
@@ -1216,6 +1226,7 @@ impl SessionEngine {
             // `repeated_call` counter; the engine resets it on progress.
             stall_guardrail: crate::engine::stall_guardrail::StallGuardrail::default(),
             repeated_call_ids: std::collections::HashSet::new(),
+            owned_task_ids: std::collections::BTreeSet::new(),
             // Empty config.day_key → fill from the wall clock here (the only
             // site that does so). Tests pre-set `cfg.day_key` to avoid this.
             day_key: if config.day_key.is_empty() {
@@ -1402,3 +1413,7 @@ impl SessionEngine {
 // (FEATURE-MATRIX par §#141) to keep `engine.rs` under the 400-line
 // convention. Call sites are unchanged because the helpers inherit
 // `use super::*` from the engine module.
+
+#[cfg(test)]
+#[path = "engine_recovery_tests.rs"]
+mod recovery_tests;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- The wake-word result call is documented as it behaves: it returns the oldest unreported detection, so call until `keyword` is empty (#1529).
+
 ## 0.2.2
 
 - `polish_with_brand` and `strip_kws_onset_cut_residue`: Rust entry points for hosts that export their own C symbols. (bogusyogi/heardright#349)

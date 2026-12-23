@@ -180,6 +180,10 @@ const toPrincipal = (p: RawPrincipal): AgentPrincipal => ({
   grants: p.grants.map((g) => toGrant({ ...g, principal_id: p.id, display_name: p.display_name })),
 });
 
+/** The agents that may use an item: paired and active, with the item among theirs. */
+export const agentsForItem = <T extends Pick<AgentPrincipal, "status" | "item_ids">>(principals: readonly T[], itemId: string): T[] =>
+  principals.filter((p) => p.status === "active" && p.item_ids.includes(itemId));
+
 /** The typed calls over an injected engine call. */
 export function createAgentClient(call: EngineCall<AgentCommand>) {
   return {

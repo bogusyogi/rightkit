@@ -275,8 +275,14 @@ fn record_bad_schedule(
 /// R7: a run left `claimed`, `submitted` or `queued` by a daemon that died is closed as `failed`
 /// with the reason `daemon_restarted`, so a stale event never blocks a later occurrence under any
 /// overlap policy. Returns how many runs were closed. Call once per workspace when this daemon
-/// first sees it.
+/// first sees it. With `host_options::set_resumable_interrupted_runs`, a `submitted` run is closed
+/// as `interrupted` instead: it frees the next occurrence the same way, but is not retried by
+/// itself. A `claimed` or `queued` run never started, so it stays `failed`.
 pub(crate) fn reconcile_orphaned_runs(root: &Path) -> Result<usize, String> {
+    close_orphaned_runs(root, crate::host_options::resumable_interrupted_runs())
+}
+
+fn close_orphaned_runs(root: &Path, resumable: bool) -> Result<usize, String> {
     let mut run_state = load_run_state(root)?;
     let mut latest: HashMap<String, usize> = HashMap::new();
     for (index, event) in run_state.history.iter().enumerate() {
@@ -300,7 +306,12 @@ pub(crate) fn reconcile_orphaned_runs(root: &Path) -> Result<usize, String> {
             was = %closed.status,
             "closing a run left open by a daemon that stopped"
         );
-        closed.status = "failed".to_string();
+        closed.status = if resumable && closed.status == "submitted" {
+            "interrupted"
+        } else {
+            "failed"
+        }
+        .to_string();
         closed.message = "daemon_restarted".to_string();
         closed.finished_at = Some(crate::api::now_iso());
         run_state.history.push(closed);
@@ -390,6 +401,15 @@ pub fn claim_due_schedules(root: &Path, epoch_minute: i64) -> Result<Vec<Schedul
             .iter()
             .filter(|event| event.schedule_id == entry.id && event.status == "failed")
             .count() as u32;
+        // An interrupted run waits for the user: nothing here runs it again, neither a once-schedule
+        // (whatever failed before it) nor the minute it was claimed in.
+        if run_state.history.iter().any(|event| {
+            event.schedule_id == entry.id
+                && event.status == "interrupted"
+                && (is_once || event.epoch_minute == epoch_minute)
+        }) {
+            continue;
+        }
         let mut due_now = match trigger.clone() {
             ScheduleSpec::Once { at_unix_ms } => at_unix_ms.div_euclid(60_000) <= epoch_minute,
             ScheduleSpec::Cron {
@@ -644,4 +664,70 @@ pub fn claim_due_schedules(root: &Path, epoch_minute: i64) -> Result<Vec<Schedul
     }
     due.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(due)
+}
+
+#[cfg(test)]
+mod orphaned_run_tests {
+    use super::*;
+
+    #[test]
+    fn a_resumable_host_stores_a_submitted_orphan_as_interrupted() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let event = |id: &str, status: &str| {
+            serde_json::json!({
+                "scheduleId": id, "epochMinute": 1, "status": status,
+                "sessionId": format!("schedule-{id}"), "message": "",
+            })
+        };
+        let state: ScheduleRunState = serde_json::from_value(serde_json::json!({
+            "history": [event("ran", "submitted"), event("waiting", "claimed")],
+        }))
+        .expect("run state");
+        save_run_state(dir.path(), &state).expect("save");
+
+        assert_eq!(close_orphaned_runs(dir.path(), true), Ok(2));
+
+        let closed = load_run_state(dir.path()).expect("load");
+        let latest = |id: &str| {
+            closed
+                .history
+                .iter()
+                .rev()
+                .find(|event| event.schedule_id == id)
+                .map(|event| event.status.as_str())
+        };
+        assert_eq!(latest("ran"), Some("interrupted"));
+        assert_eq!(latest("waiting"), Some("failed"));
+    }
+    #[test]
+    fn an_interrupted_once_schedule_is_not_claimed_again_after_an_earlier_failure() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let schedules = schedules_path(dir.path());
+        std::fs::create_dir_all(schedules.parent().expect("state dir")).expect("state dir");
+        std::fs::write(
+            &schedules,
+            serde_json::json!({"once": {
+                "id": "once", "cron_expr": "* * * * *", "prompt": "p",
+                "trigger": {"kind": "once", "at_unix_ms": 60_000},
+                "lifecycle": {"paused": false, "overlap": "skip", "misfire": "skip", "retryLimit": 2},
+            }})
+            .to_string(),
+        )
+        .expect("schedules");
+        let event = |minute: i64, status: &str| {
+            serde_json::json!({
+                "scheduleId": "once", "epochMinute": minute, "status": status,
+                "sessionId": "schedule-once", "message": "",
+            })
+        };
+        let state: ScheduleRunState = serde_json::from_value(serde_json::json!({
+            "history": [event(1, "failed"), event(2, "interrupted")],
+        }))
+        .expect("run state");
+        save_run_state(dir.path(), &state).expect("save");
+
+        assert!(claim_due_schedules(dir.path(), 3)
+            .expect("claim")
+            .is_empty());
+    }
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.3
+
+- `data-theme="light"` and `data-theme="dark"` now set the mode tokens on any element, not only on the root, so a subtree (for example an onboarding root with `theme="light"`) draws in its own mode, scrollbars and native controls included. The app's brand stays. (bogusyogi/rightkit#2013)
+
 ## 0.9.2
 
 - `useHubSettings`, `useHubNavigation`, `playStateCue`, `createThemeAliases`, `markThemeMode`, `applyFontChoice` and headless `useTabList`. Moved from HeardRight; additive. (bogusyogi/heardright#349)

@@ -19,6 +19,7 @@
 pub mod agent_ssh;
 pub mod browser;
 pub mod health;
+pub mod host;
 pub mod import;
 pub mod passkey;
 pub mod session;

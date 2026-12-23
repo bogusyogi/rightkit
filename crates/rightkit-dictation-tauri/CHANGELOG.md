@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.5
+
+- BREAKING: `ModelPolicy::finalize_retired_switch`, `BackendPolicy::retired_until_replacement` and the installed-check argument of `BackendPolicy::resolve` are removed with the retired Unified lane.
+- `transcribe_file_options(path, verbatim)` on the runtime: a verbatim file transcript, with no text pipeline.
+
 ## 0.4.4
 
 - `focus_diagnostics`, `pill_looks`, `shell_events`, `onboarding_hotkeys`. Moved from HeardRight. (bogusyogi/heardright#349)

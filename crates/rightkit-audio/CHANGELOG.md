@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9
+
+- End-to-end test of `playback::play_once` (#413).
+
 ## 0.4.8
 
 - `setup::calibration_capture::Recorder::{active_session, cancel_when_hidden}` (moved from HeardRight, heardright#349): the recorder names the session it is recording and discards it when its window hides, so a host keeps no second copy of the session id. Additive.

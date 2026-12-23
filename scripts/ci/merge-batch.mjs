@@ -35,7 +35,7 @@ import { pathToFileURL } from "node:url";
 
 export const REPO = "bogusyogi/rightkit";
 export const BOARD = { repo: "bogusyogi/orthic", issue: 36 };
-const PUBLISH_WORKFLOWS = /^(qualify-direct|publish|publish-direct|publish-relay|publish-owner|publish-npm-owner|publish-reviewed|publish-swift|publish-app|registry-admin)$/;
+const PUBLISH_WORKFLOWS = /^(publish-crate-owner|publish|publish-direct|publish-relay|publish-owner|publish-npm-owner|publish-reviewed|publish-swift|publish-app|registry-admin)$/;
 const GATE_PASS = /rightkit-gate: --to preflight: pass \(RustRight gate, preflight\)/;
 
 class Refusal extends Error {}

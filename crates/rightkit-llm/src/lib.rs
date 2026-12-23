@@ -42,6 +42,7 @@ pub mod failover;
 pub mod generation;
 pub mod health;
 pub mod image;
+pub mod model_profile;
 pub mod openai;
 pub mod presets;
 pub mod pricing;

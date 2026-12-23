@@ -728,6 +728,8 @@ fn claude_stream_parser() {
                     name: "docs".into(),
                     status: "connected".into()
                 }],
+                claude_code_version: None,
+                api_key_source: None,
             }),
         ]
     );
@@ -849,7 +851,8 @@ fn claude_stream_parser() {
             input: json!({ "file_path": "/work/a.txt" }),
             tool_use_id: None,
             agent_id: None,
-            blocked_path: None
+            blocked_path: None,
+            details: Default::default()
         }]
     );
     assert_eq!(

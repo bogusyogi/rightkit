@@ -175,7 +175,7 @@ impl SkillSynthesisLoop {
     }
 
     /// Synchronous synthesis using only the deterministic stub path (no LLM callbacks).
-    /// Used by the sync ProposalDeployer. For real LLM synthesis use async `synthesize()`.
+    /// For real LLM synthesis use async `synthesize()`.
     ///
     /// This method runs the same loop but with stub methods only, avoiding the need for `.await`.
     pub fn synthesize_blocking(&self, proposals: &[&Proposal]) -> SkillBundle {

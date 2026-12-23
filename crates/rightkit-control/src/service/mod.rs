@@ -1,3 +1,5 @@
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod file_drop;
 mod handler;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod input;
@@ -17,6 +19,8 @@ mod native_window;
 mod orders;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod owner;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod position;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod probe;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

@@ -61,7 +61,7 @@ reads = ["package.json", "packages/release/gate/go-door.mjs", "packages/build-co
 [[check]]
 id = "ci-workflow-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/push-range.test.mjs scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
+cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/push-range.test.mjs scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
 reads = ["scripts", ".github/workflows", "packages/release", "packages/ci", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
 
 [[check]]
@@ -108,7 +108,16 @@ features = "driver"
 [workspace.rightkit-vault-workload]
 features = "owner,broker"
 
+[workspace.rightkit-vault-cli]
+features = "client"
+
+[workspace.rightkit-vault-native-host]
+features = "commands"
+
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
+[workspace.rightkit-mcp]
+features = "agent_mcp,advanced-http"
+
 [workspace.rightkit-agent-coding-tools]
 features = "host"
 
@@ -120,7 +129,7 @@ extra_build = [
 ]
 
 [workspace.rightkit-agents]
-features = "driver_host"
+features = "driver_host,session"
 
 [workspace.rightkit-android]
 features = "models"
@@ -129,10 +138,16 @@ features = "models"
 features = "remote-loopback"
 
 [workspace.rightkit-fs]
-features = "fs"
+features = "fs,app-dirs"
+
+[workspace.rightkit-audio]
+features = "playback"
 
 [workspace.rightkit-hooks]
 features = "agent_hooks-host-env"
+
+[workspace.rightkit-prompt-recipes]
+features = "commands"
 
 [workspace.rightkit-job-queue]
 features = "serve"
@@ -153,7 +168,7 @@ features = "store"
 features = "tauri"
 
 [workspace.rightkit-tauri-shell]
-features = "crash,host-services,image-pixels"
+features = "crash,host-services,image-pixels,update"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]

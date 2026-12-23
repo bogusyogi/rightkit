@@ -1,5 +1,14 @@
 # RightKitSwift changelog
 
+## 0.13.0 - 2026-12-23
+
+Password-vault copies (#2521), capture exclusion and one-shot sound (#413), device-code sign-in (#1705) and the control lint (#2011).
+
+- RightKitVaultProvider: `VaultCopyBackend`, `VaultCopyIdentitySource` and `VaultWriter`, generic over `VaultCopyLibrary`, the small protocol an app's own C functions satisfy. They own the order (refuse, verify, open, run, close, zero), the answer parsing and the login filter. A field with a NUL byte is refused before any prompt. Prompt text stays with the app.
+- RightKitOverlay and RightKitAudio (rightkit#413): `RightKitOverlayPanelConfiguration.excludesFromCapture` (default off) and `RightKitOneShotSound.play(contentsOf:)`. Additive.
+- RightKitOAuth (rightkit#1705): the device-code polling interval is capped at the code's lifetime and no wait runs past expiry; `verification_uri` must be HTTPS (loopback HTTP allowed), and a `verification_uri_complete` that is not is dropped; closing the iOS verification page now ends `signIn` as cancelled after one more poll (two when the first answers `slow_down`) (`DeviceCodePresenting.isClosedByUser`, default false); the presenter no longer reads the pasteboard. RightKitOverlay: `isOnScreen` answers false, not nil, for a found window that is not on screen.
+- Control lint (rightkit#2011): `Slider` is allowed, with SwiftRight block 37's caveats (stepped tick marks are not drawn on Windows); `proven-controls.json` refreshed from SwiftRight `672dd8b90`.
+
 ## 0.12.0 - 2026-12-22
 
 Additive: logic moved from HeardRight's iPhone, Watch and Mac apps (bogusyogi/heardright#349).

@@ -30,6 +30,28 @@ pub fn home() -> Option<PathBuf> {
     }
 }
 
+/// The home the host process was given, for tooling that must follow it (profile homes of other
+/// tools, redirected test runs): `HOME` when it is an absolute path, on Windows then
+/// `USERPROFILE`, and otherwise [`home`].
+///
+/// An app's own folders never come from here: [`AppDirs`](super::AppDirs) ignores these
+/// variables on purpose.
+pub fn host_home() -> Option<PathBuf> {
+    host_home_in(&|name| std::env::var_os(name)).or_else(home)
+}
+
+fn host_home_in(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) {
+        &["HOME", "USERPROFILE"]
+    } else {
+        &["HOME"]
+    };
+    names
+        .iter()
+        .filter_map(|name| env(name).map(PathBuf::from))
+        .find(|path| path.is_absolute())
+}
+
 /// The Desktop folder.
 pub fn desktop() -> Option<PathBuf> {
     folder(Kind::Desktop)

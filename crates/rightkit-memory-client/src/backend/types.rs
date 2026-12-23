@@ -8,6 +8,23 @@ pub type MemoryId = String;
 pub type AccessCount = u32;
 pub type Score = f64;
 
+/// What a save did, and the id of the memory the backend holds for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedMemory {
+    pub id: MemoryId,
+    pub outcome: SaveOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SaveOutcome {
+    /// The text was written.
+    Stored,
+    /// This exact text was submitted before; nothing was written.
+    AlreadySubmitted,
+    /// An older near-identical memory, the given id, was kept; the text was not stored.
+    OlderKept,
+}
+
 /// Preserve Cortex's stable scope encoding at the backend boundary so callers
 /// do not fork existing memories while migrating away from concrete store APIs.
 pub fn normalize_scope(scope: &str) -> String {

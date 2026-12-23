@@ -1,10 +1,9 @@
-// Adapt routes. Membrane lives in Pulse and the host is a CLI consumer (context contract rule
-// 39). `insights` is the route every host has: the `insights` command and the TUI call it, and it
-// answers a typed error until Pulse ships the Membrane CLI verb (Orthic-Labs/pulse#129). The
-// other six (`status`, `review-taste`, `adjudicate-taste`, `apply-insights`, `apply-taste`,
-// `recall`) are mounted only on a host whose `adapt_routes` option is on; the routes that name a
-// file read it only from inside a workspace the engine knows (`workspaceRoot`).
-
+// Adapt routes. Membrane is a CLI consumer's dependency (context contract rule 39): every route
+// is one bounded `membrane adapt ...` call and answers a typed error without Membrane. `insights`
+// is the route every host has: the `insights` command and the TUI call it. The other six
+// (`status`, `review-taste`, `adjudicate-taste`, `apply-insights`, `apply-taste`, `recall`) are
+// mounted only on a host whose `adapt_routes` option is on; the routes that name a file read it
+// only from inside a workspace the engine knows (`workspaceRoot`).
 use std::io::Write as _;
 
 fn default_adapt_scope() -> String {
@@ -26,7 +25,10 @@ struct ReviewTasteBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AdjudicateTasteBody {
+    /// A file inside `workspace_root`, as a path relative to it (or `manifest_value` inline).
     manifest: Option<std::path::PathBuf>,
+    /// The workspace `manifest` and `decisions` are in; it must be one the engine knows.
+    workspace_root: Option<String>,
     manifest_value: Option<Value>,
     decisions: std::path::PathBuf,
     validated_at: String,
@@ -49,8 +51,8 @@ struct ApplyInsightsBody {
 pub(crate) struct InsightsBody {
     #[serde(default)]
     pub(crate) session_ids: Vec<String>,
-    /// Sent by clients to scope the mining to one workspace; the route reports it only in its
-    /// debug line until the mining service exists (Orthic-Labs/pulse#129).
+    /// Sent by clients; `membrane adapt mine-session` takes no workspace, so only `scope` narrows
+    /// the mining.
     #[serde(default)]
     pub(crate) workspace_root: Option<String>,
     #[serde(default = "default_adapt_scope")]
@@ -127,11 +129,17 @@ struct RecallBody {
     dimensions: Vec<String>,
 }
 
-/// No Membrane CLI equivalent yet (Orthic-Labs/pulse#129).
-const ADAPT_NOT_AVAILABLE: &str = "not available via Membrane CLI (Orthic-Labs/pulse#129)";
+#[derive(Deserialize)]
+struct AdaptStatusQuery {
+    #[serde(default = "default_adapt_scope")]
+    scope: String,
+}
 
-async fn get_adapt_status() -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    Err(adapt_not_available())
+async fn get_adapt_status(
+    State(state): State<DaemonState>,
+    axum::extract::Query(query): axum::extract::Query<AdaptStatusQuery>,
+) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
+    run_adapt(&state, move |backend| backend.adapt_status(&query.scope)).await
 }
 
 async fn post_adapt_review_taste(
@@ -151,16 +159,23 @@ async fn post_adapt_review_taste(
 }
 
 async fn post_adapt_adjudicate_taste(
+    State(state): State<DaemonState>,
     Json(body): Json<AdjudicateTasteBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    tracing::debug!(
-        manifest_path = body.manifest.is_some(),
-        manifest_inline = body.manifest_value.is_some(),
-        decisions_given = !body.decisions.as_os_str().is_empty(),
-        validated_at = %body.validated_at,
-        "taste adjudication requested; the adjudication service is not available"
-    );
-    Err(adapt_not_available())
+    let manifest = manifest_input(body.manifest, body.manifest_value).map_err(adapt_bad_request)?;
+    let manifest = match manifest {
+        ManifestInput::Path(path) => {
+            ManifestInput::Path(confine_adapt_file(body.workspace_root.as_deref(), &path)?)
+        }
+        inline @ ManifestInput::Inline(_) => inline,
+    };
+    let decisions = confine_adapt_file(body.workspace_root.as_deref(), &body.decisions)?;
+    run_adapt(&state, move |backend| {
+        with_manifest_path(manifest, |path| {
+            backend.adapt_adjudicate_taste(&path, &decisions, &body.validated_at)
+        })
+    })
+    .await
 }
 
 async fn post_adapt_apply_insights(
@@ -174,10 +189,10 @@ async fn post_adapt_apply_insights(
     .await
 }
 
-/// `mine_session` has no Membrane CLI equivalent yet (Orthic-Labs/pulse#129); bounds are still
-/// validated so callers get a request error before the availability error.
+/// Mine committed sessions for insights (report only). Bounds are checked first, so a caller gets
+/// a request error before any availability error.
 pub(crate) async fn post_adapt_insights(
-    State(_state): State<DaemonState>,
+    State(state): State<DaemonState>,
     Json(body): Json<InsightsBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     if body.session_ids.len() > 128
@@ -190,9 +205,12 @@ pub(crate) async fn post_adapt_insights(
     tracing::debug!(
         sessions = body.session_ids.len(),
         workspace_scoped = body.workspace_root.is_some(),
-        "Insights mining requested; the mining service is not available"
+        "Insights mining requested"
     );
-    Err(adapt_not_available())
+    run_adapt(&state, move |backend| {
+        backend.adapt_mine_session(&body.session_ids, &body.scope, body.min_recurrence)
+    })
+    .await
 }
 
 async fn post_adapt_apply_taste(
@@ -262,17 +280,6 @@ fn adapt_unavailable() -> (axum::http::StatusCode, Json<Value>) {
     )
 }
 
-fn adapt_not_available() -> (axum::http::StatusCode, Json<Value>) {
-    (
-        axum::http::StatusCode::NOT_IMPLEMENTED,
-        Json(serde_json::json!({
-            "schemaVersion": crate::host_identity::schema("context-adapt.v1"),
-            "error": "adapt_not_available",
-            "reason": ADAPT_NOT_AVAILABLE
-        })),
-    )
-}
-
 fn adapt_error(
     error: rightkit_memory_client::membrane::MembraneError,
 ) -> (axum::http::StatusCode, Json<Value>) {
@@ -334,4 +341,25 @@ fn adapt_bad_request(message: String) -> (axum::http::StatusCode, Json<Value>) {
             "reason": message,
         })),
     )
+}
+
+#[cfg(test)]
+mod adapt_route_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn adjudication_reads_its_files_only_from_inside_a_named_workspace() {
+        let body: AdjudicateTasteBody = serde_json::from_value(serde_json::json!({
+            "manifestValue": {},
+            "decisions": "decisions.json",
+            "validatedAt": "2026-01-01T00:00:00Z",
+        }))
+        .expect("body");
+        let (status, Json(error)) =
+            post_adapt_adjudicate_taste(State(DaemonState::new("test-token")), Json(body))
+                .await
+                .expect_err("refused before Membrane is called");
+        assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(error["error"], "invalid_adapt_request");
+    }
 }

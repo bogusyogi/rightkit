@@ -12,7 +12,7 @@ public enum RightKitWindowVisibility {
               let rows = CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]],
               let row = rows.first(where: { ($0[kCGWindowNumber as String] as? UInt32) == id })
         else { return nil }
-        return row[kCGWindowIsOnscreen as String] as? Bool
+        return (row[kCGWindowIsOnscreen as String] as? Bool) ?? false
     }
 }
 #endif

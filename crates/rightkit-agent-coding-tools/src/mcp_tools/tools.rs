@@ -305,8 +305,8 @@ impl Tool for ListMcpSourcesTool {
     }
 
     fn description(&self) -> &str {
-        "Report the state of each MCP tool source in this session: ready, no-tools, failed, or \
-         pending (still starting or not connected yet), with the tool count. It reads state the \
+        "Report the state of each MCP tool source in this session: ready, no-tools, needs-auth \
+         (sign-in required), failed, or pending (still starting or not connected yet), with the tool count. It reads state the \
          session already holds; it does not start a server, call a tool, or show a URL, header \
          or token. Use it to tell a server that is not connected from one that has no tools. \
          Call list_mcp_tools for the tools themselves."

@@ -18,6 +18,8 @@ export const SESSION_WRAPPER = [
   "$code = 1",
   "try {",
   "  $argList = @(); if ($job.args) { $argList = @($job.args) }",
+  // Under Stop, Windows PowerShell takes a program's first line on stderr for an error and ends it: `gate build` died as it named its first log.
+  "  $ErrorActionPreference = 'Continue'",
   "  & $job.command @argList *> (Join-Path $dir 'output.log')",
   "  if ($null -ne $LASTEXITCODE) { $code = $LASTEXITCODE } else { $code = 0 }",
   "} catch { $_ | Out-String | Add-Content -LiteralPath (Join-Path $dir 'output.log'); $code = 1 }",

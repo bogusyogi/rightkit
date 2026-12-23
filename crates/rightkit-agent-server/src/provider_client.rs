@@ -52,9 +52,113 @@ struct PulledTaskContext {
     /// sha256 over session, task digest, workspace root, model, window and reserve: a cached
     /// entry is reused only when every part is equal.
     key: String,
-    /// Fully formed `<membrane_context>` envelope; `None` when Membrane had
-    /// nothing or context is off.
-    envelope: Option<String>,
+    /// The pulled context; `None` when Membrane had nothing or context is off.
+    context: Option<PulledContext>,
+}
+
+#[derive(Clone)]
+struct PulledContext {
+    /// Fully formed `<membrane_context>` envelope.
+    envelope: String,
+    delivery: ContextDelivery,
+}
+
+/// What one authorized request carried, kept to join provider submissions to it.
+#[derive(Clone, Default)]
+struct ContextDelivery {
+    /// sha256 of the exact envelope; set when it is recorded against a request.
+    digest: String,
+    /// Identity of each item the pull delivered.
+    sources: Vec<String>,
+    /// Request id of the receipted pull that is still to be marked delivered. Shared by every
+    /// request that reuses the pull, so it is marked once.
+    receipt: Option<Arc<Mutex<Option<String>>>>,
+}
+
+impl ContextDelivery {
+    fn of(pull: &rightkit_memory_client::membrane::ContextPull, receipt: Option<String>) -> Self {
+        if pull.text.trim().is_empty() {
+            return Self::default();
+        }
+        Self {
+            digest: String::new(),
+            sources: pull
+                .sources()
+                .into_iter()
+                .map(|source| match source.source_hash.as_str() {
+                    Some(hash) => format!("membrane-item:{}@{hash}", source.id),
+                    None => format!("membrane-item:{}", source.id),
+                })
+                .collect(),
+            receipt: receipt.map(|id| Arc::new(Mutex::new(Some(id)))),
+        }
+    }
+
+    /// The receipt id to mark, handed out once and only for an accepted submission.
+    fn take_receipt(
+        &self,
+        state: rightkit_agent_telemetry::evidence::ProviderSubmissionStateV1,
+    ) -> Option<String> {
+        if state != rightkit_agent_telemetry::evidence::ProviderSubmissionStateV1::Submitted {
+            return None;
+        }
+        lock_recover(self.receipt.as_ref()?, "context receipt id").take()
+    }
+}
+
+/// One context pull. With `receipted` the pull records a receipt under a new request id, which is
+/// returned. A `membrane` that refuses the receipt flags is pulled plain; any other failure is the
+/// pull's failure, so the turn never waits for a second timeout.
+fn pull_from(
+    backend: &dyn rightkit_memory_client::membrane::MembraneBackend,
+    root: &Path,
+    task: &str,
+    budget: Option<usize>,
+    receipted: Option<&ProviderRequestIdentityV1>,
+) -> Result<
+    (
+        rightkit_memory_client::membrane::ContextPull,
+        Option<String>,
+    ),
+    rightkit_memory_client::membrane::MembraneError,
+> {
+    if let Some(identity) = receipted {
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let id = rightkit_fs::digest::sha256_bytes(
+            format!(
+                "{}\n{}\n{}\n{}\n{}",
+                identity.session_id,
+                identity.request_id,
+                identity.generation,
+                current_unix_ms(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            )
+            .as_bytes(),
+        );
+        match backend.context_pull_receipted(root, task, budget, Some(root), &id) {
+            Ok(pull) => return Ok((pull, Some(id))),
+            Err(rightkit_memory_client::membrane::MembraneError::Usage(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    backend
+        .context_pull(root, task, budget, Some(root))
+        .map(|pull| (pull, None))
+}
+
+/// Tell Membrane the pulled context reached the provider. Off the caller's thread, bounded by the
+/// CLI timeout; a failure is only logged.
+fn mark_delivered(request_id: String) {
+    let spawned = std::thread::Builder::new()
+        .name("context-receipt".into())
+        .spawn(move || {
+            if let Err(error) = context_backend().receipts_mark(&request_id) {
+                tracing::debug!(%error, "context delivery receipt was not marked");
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::debug!(%error, "context delivery receipt was not marked");
+    }
 }
 
 mod workspace_memory;
@@ -70,9 +174,9 @@ const CONTEXT_PULL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 pub(crate) struct HostRequestAuthority {
     state: crate::api::DaemonState,
     pulled: Arc<Mutex<BTreeMap<String, PulledTaskContext>>>,
-    /// authorization id -> sha256 of the exact context envelope serialized
-    /// into that authorized request; joins H9/H10 evidence to delivered bytes.
-    delivered: Arc<Mutex<BTreeMap<String, String>>>,
+    /// authorization id -> what was serialized into that authorized request; joins H9/H10
+    /// evidence to delivered bytes.
+    delivered: Arc<Mutex<BTreeMap<String, ContextDelivery>>>,
     /// Requests that already carry a context-off receipt, so a request rebuilt for a retry
     /// records one, not one per attempt (contract rule 26).
     degraded_recorded: Arc<Mutex<std::collections::BTreeSet<(String, String)>>>,
@@ -374,7 +478,7 @@ impl HostRequestAuthority {
         input: &RequestAuthorityInputV1,
         body: &serde_json::Map<String, serde_json::Value>,
         task: &str,
-    ) -> Result<Option<String>, RequestAuthorityErrorV1> {
+    ) -> Result<Option<PulledContext>, RequestAuthorityErrorV1> {
         let Some(workspace) = self
             .state
             .get_session(&input.identity.session_id)
@@ -459,18 +563,21 @@ impl HostRequestAuthority {
         // R26: the first Membrane use while a hosting client is attached may start the resident
         // (off unless the host option is set). It returns at once; this pull stays one-shot.
         crate::membrane_binding::resident_host::on_membrane_use(&input.identity.session_id);
-        let first_pull = match backend.context_pull(root, task, pull_budget, Some(root)) {
-            Ok(pull) => pull,
-            Err(error) => {
-                self.record_context_off_typed(
-                    &input.identity,
-                    &error.to_string(),
-                    error.outcome().into(),
-                    None,
-                );
-                return Ok(None);
-            }
-        };
+        let receipted =
+            crate::host_options::membrane_context_delivery_receipt().then_some(&input.identity);
+        let (first_pull, first_receipt) =
+            match pull_from(backend.as_ref(), root, task, pull_budget, receipted) {
+                Ok(pull) => pull,
+                Err(error) => {
+                    self.record_context_off_typed(
+                        &input.identity,
+                        &error.to_string(),
+                        error.outcome().into(),
+                        None,
+                    );
+                    return Ok(None);
+                }
+            };
         // Rules 16 and 45: Membrane stores no memory provenance yet and the pull is one opaque
         // text, so the host cannot label its items one by one; the envelope says that any memory
         // in it is unverified. The host's own `<workspace_memory>` items carry the label each.
@@ -515,6 +622,7 @@ impl HostRequestAuthority {
             return Ok(None);
         }
         let mut envelope = envelope_of(&pulled_text);
+        let mut delivery = ContextDelivery::of(&first_pull, first_receipt);
         let mut drop_marker: Option<ContextDropMarkerV1> = None;
         // Rule 11: the injected text is measured; one that does not fit the budget is not cut
         // (rule 10: the host never trims Membrane's selection). Membrane is asked once more for a
@@ -524,13 +632,18 @@ impl HostRequestAuthority {
             let measured = measure(&envelope);
             if measured.is_none_or(|tokens| tokens > budget) {
                 let smaller = (pull_budget.unwrap_or(budget) / 2).max(1);
-                let retry = backend
-                    .context_pull(root, task, Some(smaller), Some(root))
+                let retry = pull_from(backend.as_ref(), root, task, Some(smaller), receipted)
                     .ok()
-                    .map(|pull| envelope_of(pull.text.trim()))
-                    .filter(|retried| measure(retried).is_some_and(|t| t <= budget));
+                    .map(|(pull, receipt)| {
+                        (
+                            envelope_of(pull.text.trim()),
+                            ContextDelivery::of(&pull, receipt),
+                        )
+                    })
+                    .filter(|(retried, _)| measure(retried).is_some_and(|t| t <= budget));
                 match retry {
-                    Some(retried) => {
+                    Some((retried, retried_delivery)) => {
+                        delivery = retried_delivery;
                         drop_marker = Some(ContextDropMarkerV1 {
                             requested_tokens: pull_budget.unwrap_or(budget) as u64,
                             measured_tokens: measured.map(|tokens| tokens as u64),
@@ -591,16 +704,19 @@ impl HostRequestAuthority {
                 receipt.as_ref(),
             );
         }
-        Ok(Some(envelope))
+        Ok(Some(PulledContext { envelope, delivery }))
     }
 
-    /// Remember the digest of the envelope delivered under `authorization_id`.
+    /// Remember what was delivered under `authorization_id`.
     /// Bounded: the oldest entries are dropped past `DELIVERED_CONTEXT_CAP`.
-    fn record_delivered_context(&self, authorization_id: &str, envelope: &str) {
+    fn record_delivered_context(&self, authorization_id: &str, context: &PulledContext) {
         let mut delivered = lock_recover(&self.delivered, "delivered context digests");
         delivered.insert(
             authorization_id.to_string(),
-            context_envelope_digest(envelope),
+            ContextDelivery {
+                digest: context_envelope_digest(&context.envelope),
+                ..context.delivery.clone()
+            },
         );
         while delivered.len() > DELIVERED_CONTEXT_CAP {
             let Some(oldest) = delivered.keys().next().cloned() else {
@@ -611,8 +727,8 @@ impl HostRequestAuthority {
     }
 
     /// Record transport-level provider evidence for one physical submission.
-    /// Retained-context identities are not tracked on the CLI path, so those
-    /// fields are reported unavailable rather than invented.
+    /// The loaded identities are the envelope digest and the items the pull named; an accepted
+    /// submission also marks the pull's delivery receipt.
     fn observe_submission(
         &self,
         submission: rightkit_llm::agent_providers::transport::ProviderSubmissionObservation,
@@ -661,11 +777,14 @@ impl HostRequestAuthority {
             },
             rightkit_agent_telemetry::evidence::ProviderEvidenceValueV1::complete,
         );
-        let delivered_digest = lock_recover(&self.delivered, "delivered context digests")
+        let delivery = lock_recover(&self.delivered, "delivered context digests")
             .get(authorization_id)
             .cloned();
+        if let Some(receipt) = delivery.as_ref().and_then(|d| d.take_receipt(state)) {
+            mark_delivered(receipt);
+        }
         let (loaded_context_identities, retained_representation_digest) =
-            context_evidence_values(state, delivered_digest, unavailable);
+            context_evidence_values(state, delivery, unavailable);
         let evidence = rightkit_agent_telemetry::evidence::ProviderTurnEvidenceV1 {
             schema_version: rightkit_agent_telemetry::evidence::PROVIDER_TURN_EVIDENCE_SCHEMA
                 .to_string(),
@@ -732,7 +851,7 @@ fn context_envelope_digest(envelope: &str) -> String {
 /// every other case stays typed-unavailable with `unavailable`.
 fn context_evidence_values(
     state: rightkit_agent_telemetry::evidence::ProviderSubmissionStateV1,
-    delivered_digest: Option<String>,
+    delivery: Option<ContextDelivery>,
     unavailable: rightkit_agent_telemetry::UnavailableReason,
 ) -> (
     rightkit_agent_telemetry::evidence::ProviderEvidenceValueV1<Vec<String>>,
@@ -741,11 +860,15 @@ fn context_evidence_values(
     use rightkit_agent_telemetry::evidence::{
         ProviderEvidenceValueV1 as Value, ProviderSubmissionStateV1,
     };
-    match (state, delivered_digest) {
-        (ProviderSubmissionStateV1::Submitted, Some(digest)) => (
-            Value::complete(vec![format!("membrane-cli:{digest}")]),
-            Value::complete(digest),
-        ),
+    match (state, delivery) {
+        (ProviderSubmissionStateV1::Submitted, Some(delivery)) => {
+            let mut identities = vec![format!("membrane-cli:{}", delivery.digest)];
+            identities.extend(delivery.sources);
+            (
+                Value::complete(identities),
+                Value::complete(delivery.digest),
+            )
+        }
         _ => (
             Value::unavailable(unavailable),
             Value::unavailable(unavailable),
@@ -916,27 +1039,27 @@ impl RequestAuthorityV1 for HostRequestAuthority {
             .get(&input.identity.session_id)
             .filter(|pulled| pulled.key == key)
             .cloned();
-        let envelope = match cached {
-            Some(pulled) => pulled.envelope,
+        let context = match cached {
+            Some(pulled) => pulled.context,
             None => {
-                let envelope = self.pull_context(&input, &body, &task)?;
+                let context = self.pull_context(&input, &body, &task)?;
                 lock_recover(&self.pulled, "pulled task context").insert(
                     input.identity.session_id.clone(),
                     PulledTaskContext {
                         key,
-                        envelope: envelope.clone(),
+                        context: context.clone(),
                     },
                 );
-                envelope
+                context
             }
         };
         let authorization_id = format!(
             "membrane-cli:{}:{}:{}",
             input.identity.session_id, input.identity.request_id, input.identity.generation
         );
-        if let Some(envelope) = envelope.as_deref() {
-            if append_context_to_task_message(&mut body, envelope)? {
-                self.record_delivered_context(&authorization_id, envelope);
+        if let Some(context) = context.as_ref() {
+            if append_context_to_task_message(&mut body, &context.envelope)? {
+                self.record_delivered_context(&authorization_id, context);
             }
         }
         Ok(RequestAuthorityResponseV1 {
@@ -4502,5 +4625,48 @@ mod plan_model_tests {
         let mut saved = None;
         apply_plan_model(&route, PermissionMode::Ask, "plan-model", &mut saved);
         assert_eq!(model_of(&route), "build-model");
+    }
+}
+
+#[cfg(test)]
+mod context_delivery_tests {
+    use super::{context_evidence_values, ContextDelivery};
+    use rightkit_agent_telemetry::evidence::ProviderSubmissionStateV1 as State;
+
+    fn delivery() -> ContextDelivery {
+        let pull = rightkit_memory_client::membrane::ContextPull {
+            text: "fact".into(),
+            off_reason: None,
+            reason: None,
+            detail: serde_json::json!({"sources": [{"id": "m1", "sourceHash": "h1"}]}),
+        };
+        ContextDelivery::of(&pull, Some("receipt-1".into()))
+    }
+
+    #[test]
+    fn a_receipt_is_taken_once_and_only_for_an_accepted_submission() {
+        let delivery = delivery();
+        let reused = delivery.clone();
+        assert_eq!(delivery.take_receipt(State::Rejected), None);
+        assert_eq!(delivery.take_receipt(State::SubmissionUnknown), None);
+        assert_eq!(
+            delivery.take_receipt(State::Submitted).as_deref(),
+            Some("receipt-1")
+        );
+        assert_eq!(reused.take_receipt(State::Submitted), None);
+    }
+
+    #[test]
+    fn the_pulled_items_are_loaded_context_identities() {
+        let mut delivery = delivery();
+        delivery.digest = "sha256:abc".into();
+        let (identities, _) = context_evidence_values(
+            State::Submitted,
+            Some(delivery),
+            rightkit_agent_telemetry::UnavailableReason::InputNotProvided,
+        );
+        let identities = serde_json::to_string(&identities).expect("evidence");
+        assert!(identities.contains("membrane-cli:sha256:abc"));
+        assert!(identities.contains("membrane-item:m1@h1"));
     }
 }

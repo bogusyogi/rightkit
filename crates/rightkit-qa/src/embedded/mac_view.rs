@@ -517,7 +517,12 @@ pub fn focus_window<R: Runtime>(win: &WebviewWindow<R>) -> Result<String, String
         let responder = msg!(bool; window, "makeFirstResponder:", Id = wk);
         let key = msg!(bool; window, "isKeyWindow");
         if !key {
-            return Err("window did not become key".to_string());
+            let active = msg!(bool; app, "isActive");
+            let visible = msg!(bool; window, "isVisible");
+            let can_be_key = msg!(bool; window, "canBecomeKeyWindow");
+            return Err(format!(
+                "window did not become key (app active: {active}, window visible: {visible}, window can become key: {can_be_key})"
+            ));
         }
         Ok(format!("key window, first responder set: {responder}"))
     })?

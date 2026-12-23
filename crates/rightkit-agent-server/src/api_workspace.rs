@@ -1,10 +1,10 @@
 // Standalone workspace files/artifacts module — D1 deliverable.
 //
-// Exposes eight typed daemon routes for the desktop "live workspace"
+// Exposes typed daemon routes for the desktop "live workspace"
 // surface: lazy list, lazy expand, bounded read, fingerprint-guarded
-// atomic write, cancellable search (cooperative request-id registry),
-// a workspace artifact list, a recents endpoint, and a coalesced SSE
-// watcher backed by a poll+snapshot state machine.
+// atomic write, entry create/rename/trash/restore, cancellable search
+// (cooperative request-id registry), a workspace artifact list, a recents
+// endpoint, and a coalesced SSE watcher backed by a poll+snapshot state machine.
 //
 // Policies enforced server-side (every path that resolves through the
 // trust-root check goes through `resolve_within_trust_root`):
@@ -49,12 +49,14 @@
 //                 permission, and binary/hash helpers
 //   - `routes`  — route registration plus the tree/file/artifact/recent
 //                 handlers
+//   - `entries` — create, rename, trash and restore
 //   - `search`  — the cancellation registry, the bounded streaming walker,
 //                 and the search handler
 //   - `watcher` — the coalesced SSE watcher registry/state-machine and the
 //                 watch handler
 //   - `openapi` — OpenAPI component/request/response schemas
 
+mod entries;
 mod openapi;
 mod policy;
 mod routes;

@@ -256,10 +256,10 @@ pub unsafe extern "C" fn rightkit_dictation_kws_stream_decode(
     }))
 }
 
-/// The newest detection as Sherpa `GetKeywordResultAsJson` reports it:
+/// The oldest unreported detection as Sherpa `GetKeywordResultAsJson` reports it:
 /// `{"keyword": "...", "timestamps": [0.28, ...], "tokens": [...]}` with timestamps
-/// in seconds printed to two decimals. A detection is reported once; later calls
-/// return an empty `keyword` until a newer detection. Returns null on failure;
+/// in seconds printed to two decimals. A detection is reported once: call until
+/// `keyword` is empty to read them all. Returns null on failure;
 /// release the string with `rightkit_dictation_string_free`.
 ///
 /// # Safety

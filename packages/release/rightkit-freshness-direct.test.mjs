@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evaluateRightKitFreshness, satisfiesRequirement } from "./rightkit-registry-resolver.mjs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { commitClock, evaluateRightKitFreshness, satisfiesRequirement, settledLatest } from "./rightkit-registry-resolver.mjs";
 
 const snapshot = {
   entries: [
@@ -52,4 +56,21 @@ test("requirements are read as each ecosystem reads them", () => {
   assert.equal(satisfiesRequirement("0.7.0", "~0.6.81", "npm"), false);
   assert.equal(satisfiesRequirement("0.5.3", ">=0.5.0, <0.6", "cargo"), true);
   assert.equal(satisfiesRequirement("1.0.0", "1.x || 2.x", "npm"), null);
+});
+
+test("a commit that preflight passed is not refused because a version turned 24 hours old while its build stood in line", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "pin-clock-"));
+  try {
+    const made = Date.parse("2026-12-23T02:11:00Z");
+    const env = { ...process.env, GIT_AUTHOR_DATE: `${made / 1000} +0000`, GIT_COMMITTER_DATE: `${made / 1000} +0000` };
+    for (const args of [["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"]]) {
+      assert.equal(spawnSync("git", args, { cwd: root, env }).status, 0);
+    }
+    const body = { versions: [{ num: "0.1.0", created_at: "2026-11-01T22:40:56Z" }, { num: "0.1.1", created_at: "2026-12-22T02:14:36Z" }] };
+    const latestAt = (time) => settledLatest("cargo", body, { now: commitClock(root, Date.parse(time)) });
+    assert.equal(latestAt("2026-12-23T02:12:00Z"), "0.1.0");
+    assert.equal(latestAt("2026-12-23T02:40:00Z"), "0.1.0", "the same commit, after its wait");
+    assert.equal(latestAt("2026-12-27T00:00:00Z"), "0.1.1", "an old commit is judged as of now");
+    assert.equal(commitClock(path.join(root, "none"), made), made, "no repository: as of now");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

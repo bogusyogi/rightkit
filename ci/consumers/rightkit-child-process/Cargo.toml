@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-child-process = { version = "=0.5.18" }
+rightkit-child-process = { version = "=0.5.19" }

@@ -2,7 +2,7 @@
 
 ## 0.2.6
 
-- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+- Requires `rightkit-llm` 0.9.0.
 
 ## 0.2.5
 

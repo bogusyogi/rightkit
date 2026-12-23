@@ -108,7 +108,20 @@ fn protocol_event_schema() -> Value {
             "$kind": {"type": "string", "enum": PROTOCOL_EVENT_KINDS.to_vec()},
             "sessionId": {"type": "string"},
             "seq": {"type": "integer", "format": "int64"},
-            "createdAt": {"type": "string"}
+            "createdAt": {"type": "string"},
+            "details": {
+                "type": ["object", "null"],
+                "description": "`toolApprovalRequested` only: the vendor CLI's wording for its request.",
+                "properties": {
+                    "title": {"type": "string"},
+                    "displayName": {"type": "string"},
+                    "description": {"type": "string"},
+                    "reason": {"type": "string"},
+                    "suggestions": {"type": "array", "items": {"type": "object"}},
+                    "defaultToNo": {"type": "boolean"}
+                },
+                "additionalProperties": false
+            }
         },
         "discriminator": {"propertyName": "$kind"},
         "additionalProperties": true

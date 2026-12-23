@@ -116,15 +116,93 @@ use std::os::unix::process::ExitStatusExt;
 #[cfg(windows)]
 use std::os::windows::process::ExitStatusExt;
 
-/// Bound on retained hook output. Hook stdout feeds deny/error messages and
-/// transform envelopes; a chatty hook must not grow daemon memory without
-/// limit. The stream is still drained to EOF so the child never stalls on a
-/// full pipe.
-const HOOK_STREAM_CAPTURE_LIMIT: u64 = 256 * 1024;
+use rightkit_hooks::agent_hooks::registry::{finish_capped, read_capped};
 
 /// Binding identity for the host-issued compaction decision (see
 /// `CompactionDecisionProvider`); stable across sessions of this host build.
 const HOST_LOCAL_COMPACTION_BINDING: &str = "host-local:compaction-decision:v1";
+
+fn hook_launch_spec(
+    command: String,
+    envs: Vec<(&'static str, String)>,
+    context: rightkit_sandbox::execution::ProcessLaunchContext,
+) -> rightkit_sandbox::execution::CommandLaunchSpec {
+    rightkit_sandbox::execution::CommandLaunchSpec {
+        program: if cfg!(windows) { "cmd" } else { "sh" }.to_string(),
+        argv: if cfg!(windows) {
+            vec!["/C".into(), command]
+        } else {
+            vec!["-c".into(), command]
+        },
+        cwd: context.workspace_root.clone(),
+        context,
+        env: envs
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect(),
+    }
+}
+
+/// Spawn one hook and collect its bounded output. `stdin` (the event JSON) is written while the
+/// output is drained and then closed; with `None` the pipe is closed at once. A hook that exits
+/// or times out without reading never holds up the caller.
+async fn run_hook_process(
+    launcher: &dyn rightkit_sandbox::execution::ProcessLaunchAdapter,
+    spec: rightkit_sandbox::execution::CommandLaunchSpec,
+    stdin: Option<Vec<u8>>,
+) -> Result<std::process::Output, String> {
+    let mut child = rightkit_sandbox::execution::ProcessLaunchAdapter::spawn(launcher, spec)
+        .await
+        .map_err(|error| format!("hook launch failed: {error:?}"))?;
+    let pipe = child.take_stdin();
+    let stdin_write = match (stdin, pipe) {
+        (Some(bytes), Some(mut pipe)) => Some(tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            // A hook may exit without reading; that is its choice, not a hook failure.
+            if pipe.write_all(&bytes).await.is_ok() {
+                let _ = pipe.shutdown().await;
+            }
+        })),
+        // Large arguments travel only here: a hook that cannot receive them must not run.
+        (Some(_), None) => return Err("hook standard input is unavailable".to_string()),
+        (None, _) => None,
+    };
+    // Both pipes are drained concurrently with the wait: an unread pipe
+    // can deadlock the child, and capture is bounded so a runaway hook
+    // cannot grow daemon memory without limit. After the hook exits the readers get a short
+    // grace, so a process it left in the background holding a pipe cannot stall the turn.
+    let stdout_read = child.take_stdout().map(read_capped);
+    let stderr_read = child.take_stderr().map(read_capped);
+    let code = child
+        .wait()
+        .await
+        .map_err(|error| format!("hook wait failed: {error:?}"))?;
+    if let Some(task) = stdin_write {
+        task.abort();
+    }
+    let (stdout, stderr) = tokio::join!(finish_capped(stdout_read), finish_capped(stderr_read));
+    // `ManagedChild::wait` returns a bare exit code, but Unix
+    // `ExitStatus::from_raw` expects a *wait status* — the raw waitpid
+    // word in which a normal exit encodes `code << 8`. Passing the code
+    // itself made every nonzero-exit hook report `code() == None`,
+    // which the outcome matcher treated like a clean exit — a deny
+    // (exit 2) would have been silently honored as Proceed. A negative
+    // code means the child died on a signal and no exit evidence exists.
+    #[cfg(windows)]
+    let status = std::process::ExitStatus::from_raw(code as u32);
+    #[cfg(unix)]
+    let status = {
+        if code < 0 {
+            return Err("hook terminated by signal (no exit status)".to_string());
+        }
+        std::process::ExitStatus::from_raw((code & 0xff) << 8)
+    };
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
 
 #[async_trait::async_trait]
 impl rightkit_hooks::agent_hooks::ProcessLaunchAdapter for DaemonHookProcessLauncher {
@@ -134,82 +212,35 @@ impl rightkit_hooks::agent_hooks::ProcessLaunchAdapter for DaemonHookProcessLaun
         envs: Vec<(&'static str, String)>,
         context: rightkit_sandbox::execution::ProcessLaunchContext,
     ) -> Result<std::process::Output, String> {
-        let spec = rightkit_sandbox::execution::CommandLaunchSpec {
-            program: if cfg!(windows) { "cmd" } else { "sh" }.to_string(),
-            argv: if cfg!(windows) {
-                vec!["/C".into(), command]
-            } else {
-                vec!["-c".into(), command]
-            },
-            cwd: context.workspace_root.clone(),
-            context,
-            env: envs
-                .into_iter()
-                .map(|(key, value)| (key.to_string(), value))
-                .collect(),
-        };
         let launcher = crate::main_runtime::governed_child_process_launcher()
             .map_err(|error| format!("hook process admission denied: {error}"))?;
-        let mut child =
-            rightkit_sandbox::execution::ProcessLaunchAdapter::spawn(launcher.as_ref(), spec)
-                .await
-                .map_err(|error| format!("hook launch failed: {error:?}"))?;
-        // Both pipes are drained concurrently with the wait: an unread pipe
-        // can deadlock the child, and capture is bounded so a runaway hook
-        // cannot grow daemon memory without limit.
-        let mut stdout_read = child.take_stdout().map(|stream| {
-            tokio::spawn(rightkit_sandbox::execution::capture_stream_bounded(
-                stream,
-                HOOK_STREAM_CAPTURE_LIMIT,
-            ))
-        });
-        let mut stderr_read = child.take_stderr().map(|stream| {
-            tokio::spawn(rightkit_sandbox::execution::capture_stream_bounded(
-                stream,
-                HOOK_STREAM_CAPTURE_LIMIT,
-            ))
-        });
-        let code = child
-            .wait()
-            .await
-            .map_err(|error| format!("hook wait failed: {error:?}"))?;
-        let stdout = match &mut stdout_read {
-            Some(task) => task
-                .await
-                .map_err(|error| error.to_string())?
-                .map(|(bytes, _truncated)| bytes)
-                .map_err(|error| error.to_string())?,
-            None => Vec::new(),
-        };
-        let stderr = match &mut stderr_read {
-            Some(task) => task
-                .await
-                .map_err(|error| error.to_string())?
-                .map(|(bytes, _truncated)| bytes)
-                .map_err(|error| error.to_string())?,
-            None => Vec::new(),
-        };
-        // `ManagedChild::wait` returns a bare exit code, but Unix
-        // `ExitStatus::from_raw` expects a *wait status* — the raw waitpid
-        // word in which a normal exit encodes `code << 8`. Passing the code
-        // itself made every nonzero-exit hook report `code() == None`,
-        // which the outcome matcher treated like a clean exit — a deny
-        // (exit 2) would have been silently honored as Proceed. A negative
-        // code means the child died on a signal and no exit evidence exists.
-        #[cfg(windows)]
-        let status = std::process::ExitStatus::from_raw(code as u32);
-        #[cfg(unix)]
-        let status = {
-            if code < 0 {
-                return Err("hook terminated by signal (no exit status)".to_string());
-            }
-            std::process::ExitStatus::from_raw((code & 0xff) << 8)
-        };
-        Ok(std::process::Output {
-            status,
-            stdout,
-            stderr,
-        })
+        run_hook_process(
+            launcher.as_ref(),
+            hook_launch_spec(command, envs, context),
+            None,
+        )
+        .await
+    }
+
+    fn accepts_stdin(&self) -> bool {
+        true
+    }
+
+    async fn run_with_stdin(
+        &self,
+        command: String,
+        envs: Vec<(&'static str, String)>,
+        context: rightkit_sandbox::execution::ProcessLaunchContext,
+        stdin: Vec<u8>,
+    ) -> Result<std::process::Output, String> {
+        let launcher = crate::main_runtime::governed_child_process_launcher()
+            .map_err(|error| format!("hook process admission denied: {error}"))?;
+        run_hook_process(
+            launcher.as_ref(),
+            hook_launch_spec(command, envs, context),
+            Some(stdin),
+        )
+        .await
     }
 }
 
@@ -2532,7 +2563,7 @@ impl DaemonState {
         let mut response = request.response;
         let result = if request.permission_only {
             tokio::select! {
-                result = engine.authorize_external_tool_call(request.call) => result,
+                result = engine.authorize_external_tool_call_with_details(request.call, request.details) => result,
                 _ = response.closed() => {
                     engine.revoke_external_tool_approval(&call_id);
                     continue;
@@ -2771,7 +2802,7 @@ impl DaemonState {
                 let mut response = request.response;
                 let result = if request.permission_only {
                     tokio::select! {
-                        result = engine.authorize_external_tool_call(request.call) => result,
+                        result = engine.authorize_external_tool_call_with_details(request.call, request.details) => result,
                         _ = response.closed() => {
                             engine.revoke_external_tool_approval(&call_id);
                             continue;
@@ -3212,10 +3243,64 @@ fn is_engine_isolation_worktree(workspace: &std::path::Path) -> bool {
     let Some(worktrees) = workspace.parent() else {
         return false;
     };
-    worktrees.file_name().is_some_and(|name| name == "worktrees")
+    worktrees
+        .file_name()
+        .is_some_and(|name| name == "worktrees")
         && worktrees
             .parent()
             .and_then(|state| state.file_name())
-            .is_some_and(|name| name == std::ffi::OsStr::new(&rightkit_agent_config::state_dir_name()))
+            .is_some_and(|name| {
+                name == std::ffi::OsStr::new(&rightkit_agent_config::state_dir_name())
+            })
         && rightkit_agent_coding_tools::repository_root::linked_worktree_source(workspace).is_some()
+}
+
+#[cfg(test)]
+mod hook_launch_tests {
+    async fn run_local(command: String, stdin: Vec<u8>) -> std::process::Output {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let context = rightkit_sandbox::execution::ProcessLaunchContext {
+            workspace_root: workspace.path().to_string_lossy().into_owned(),
+            sandbox_profile: None,
+            sandbox_required: false,
+            network_required: false,
+        };
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            super::run_hook_process(
+                &rightkit_agent_coding_tools::process_launch::LocalProcessLaunchAdapter,
+                super::hook_launch_spec(command, Vec::new(), context),
+                Some(stdin),
+            ),
+        )
+        .await
+        .expect("hook finishes")
+        .expect("hook runs")
+    }
+
+    #[tokio::test]
+    async fn a_daemon_hook_reads_the_event_on_stdin_and_one_that_ignores_it_finishes() {
+        let echo = if cfg!(windows) {
+            "findstr \"^\""
+        } else {
+            "cat"
+        };
+        let event = b"{\"tool_name\":\"write_file\"}\n".to_vec();
+        let output = run_local(echo.to_string(), event).await;
+        assert!(String::from_utf8_lossy(&output.stdout).contains("\"tool_name\":\"write_file\""));
+        let output = run_local("exit 2".to_string(), vec![b'x'; 1024 * 1024]).await;
+        assert_eq!(output.status.code(), Some(2));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_daemon_hook_with_a_quoted_path_keeps_its_quotes() {
+        let dir = tempfile::tempdir().expect("dir");
+        let folder = dir.path().join("with space");
+        std::fs::create_dir(&folder).expect("folder");
+        std::fs::write(folder.join("hook.cmd"), "@echo quoted-ran\r\n").expect("script");
+        let command = format!("\"{}\"", folder.join("hook.cmd").display());
+        let output = run_local(command, Vec::new()).await;
+        assert!(String::from_utf8_lossy(&output.stdout).contains("quoted-ran"));
+    }
 }

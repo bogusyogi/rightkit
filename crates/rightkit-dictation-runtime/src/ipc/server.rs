@@ -356,6 +356,7 @@ pub enum Request {
     },
     TranscribeFile {
         path: std::path::PathBuf,
+        verbatim: bool,
     },
     /// Stop the file transcription started by the request with this id.
     CancelFileTranscription {
@@ -524,9 +525,10 @@ pub(crate) fn decode_request(frame: EngineFrame) -> Option<Request> {
             release_age_ms,
             release_edge,
         }),
-        (FileTranscriptionRequest, EnginePayload::FileTranscriptionRequest { path }) => {
+        (FileTranscriptionRequest, EnginePayload::FileTranscriptionRequest { path, verbatim }) => {
             Some(Request::TranscribeFile {
                 path: std::path::PathBuf::from(path),
+                verbatim,
             })
         }
         (FileTranscriptionCancel, EnginePayload::FileTranscriptionCancel { request_id }) => {

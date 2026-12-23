@@ -17,11 +17,11 @@ fn adapt_manifest_request_schema(adjudicate: bool) -> Value {
     let mut properties = json!({
         "manifest": {"type":"null"},
         "manifestValue": {"type":"null"},
-        "workspaceRoot": {"type":"string","description":"The workspace a manifest file is in; required with the manifest path, and it must be a workspace the engine knows."},
+        "workspaceRoot": {"type":"string","description":"The workspace the named files are in; required with a file path, and it must be a workspace the engine knows."},
     });
     let mut required = Vec::new();
     if adjudicate {
-        properties["decisions"] = json!({"type":"string"});
+        properties["decisions"] = json!({"type":"string","description":"A file inside workspaceRoot, as a relative path."});
         properties["validatedAt"] = json!({"type":"string"});
         required.extend(["decisions", "validatedAt"]);
     } else {
@@ -88,12 +88,6 @@ pub(crate) fn runtime_openapi_response_schema(method: &str, path: &str) -> Optio
         ("get", "/runtime/context/status") => Some(
             json!({"type":"object","required":["schemaVersion","state","contextDegraded","degradedReason"],"properties":{"schemaVersion":{"type":"string","enum":[crate::host_identity::schema("context-status.v1")]},"state":{"type":"string"},"contextDegraded":{"type":"boolean"},"degradedReason":{"type":["string","null"]},"reason":{"type":"string"},"source":{"type":"string"},"snapshot":{"type":"object"}}}),
         ),
-        // Adapt insights has no Membrane CLI equivalent yet; the route answers a typed error.
-        ("post", "/runtime/context/adapt/insights") if !crate::host_options::adapt_routes() => {
-            Some(
-                json!({"type":"object","additionalProperties":true,"description":"Typed adapt_not_available error until Pulse ships the Membrane CLI verb."}),
-            )
-        }
         // Adapt payloads are SDK-owned JSON objects, forwarded without reshaping.
         ("get", "/runtime/context/adapt/status")
         | ("post", "/runtime/context/adapt/review-taste")

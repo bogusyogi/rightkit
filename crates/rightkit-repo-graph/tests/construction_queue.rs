@@ -270,6 +270,47 @@ fn a_second_process_cannot_build_a_repository_another_process_is_building() {
     );
 }
 
+/// rightkit#2500: while a first build holds its lease, before it has published anything, `status`
+/// answers `building`; once that builder is killed it answers `missing` again.
+#[test]
+fn status_reads_building_before_the_seed_and_missing_after_the_builder_is_killed() {
+    let _serial = serial();
+    let root = scratch("preseed");
+    large_repository(&root);
+    let state = |id: &str| {
+        let answer = native_blueprint_operation().dispatch(
+            request(&root, id, Operation::Status),
+            CancellationToken::new(),
+        );
+        assert!(answer.ok, "status failed: {:?}", answer.error);
+        answer.result.expect("status result")
+    };
+    assert_eq!(state("preseed-none")["state"], "missing");
+
+    let mut child = Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", "construction_child", "--nocapture"])
+        .env(CHILD_ROOT, &root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the building process");
+    // The started row is written under the lease, so from here the build is live.
+    wait_for_started(&root);
+    let early = state("preseed-early");
+    let again = state("preseed-again");
+    child.kill().expect("kill the building process");
+    child.wait().expect("reap the building process");
+
+    assert_eq!(early["state"], "building", "{early}");
+    assert!(
+        early["generationId"].is_null(),
+        "the first status came after the seed: {early}"
+    );
+    assert_eq!(again["state"], "building", "{again}");
+    let after = state("preseed-dead");
+    assert_eq!(after["state"], "missing", "{after}");
+}
+
 #[test]
 fn a_burst_wider_than_one_request_still_refreshes_every_path() {
     let _serial = serial();

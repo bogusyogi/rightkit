@@ -248,6 +248,16 @@ host_option!(
     default = false
 );
 
+host_option!(
+    /// A scheduled run that was executing when the daemon stopped is stored as `interrupted`, for
+    /// the user to resume from the session list, instead of `failed` (which `retryLimit` retries).
+    /// Default `false`.
+    RESUMABLE_INTERRUPTED_RUNS,
+    set_resumable_interrupted_runs,
+    resumable_interrupted_runs,
+    default = false
+);
+
 static ACTIVE_STREAM_LIMIT: OnceLock<u32> = OnceLock::new();
 
 /// The default cap on simultaneous cloud inference streams. Zero is refused (the default stays).
@@ -465,6 +475,16 @@ host_option!(
     MEMBRANE_CONTEXT_OFF_RECEIPT,
     set_membrane_context_off_receipt,
     membrane_context_off_receipt,
+    default = false
+);
+
+host_option!(
+    /// The turn's context pull records a receipt in Membrane (`--wire coderight --request-id`),
+    /// marked delivered once the provider accepts a request that carried it (coderight#265).
+    /// Default `false`.
+    MEMBRANE_CONTEXT_DELIVERY_RECEIPT,
+    set_membrane_context_delivery_receipt,
+    membrane_context_delivery_receipt,
     default = false
 );
 

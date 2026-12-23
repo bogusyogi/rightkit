@@ -155,6 +155,7 @@ final class OverlayPanelConfigurationTests: XCTestCase {
         XCTAssertEqual(pill.animationBehavior, .default)
         XCTAssertFalse(pill.startsClickThrough)
         XCTAssertEqual(pill.hitRegionOrigin, .lowerLeft)
+        XCTAssertFalse(pill.excludesFromCapture)
 
         let notch = RightKitOverlayPanelConfiguration.standard(kind: .notch, level: .popUpMenu)
         XCTAssertEqual(notch.level, .popUpMenu)

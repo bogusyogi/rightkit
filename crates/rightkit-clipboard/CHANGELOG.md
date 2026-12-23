@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Tests: the native clipboard test now covers the Windows backend end to end: owner window destroyed after each call, clipboard closed on success and error paths, and a custom format read back (#1479).
+
 ## 0.1.2
 
 - Added `copy_secret(text, clear_after)` and `SecretCopy::clear_now`: a concealed copy to the general clipboard, cleared by a timer after 5 seconds to 10 minutes only while the clipboard still holds that value. A later copy replaces an earlier pending timer. After the copy returns, the process keeps only a per-copy keyed digest; the text is wiped on a best-effort basis. A failed clear stays pending and is retried each second. Linux returns the crate's existing "not implemented" error.

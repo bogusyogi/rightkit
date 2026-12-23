@@ -216,6 +216,28 @@ pub struct PublishResolveUnknownInput {
     pub now: Option<String>,
 }
 
+/// One post a `publish.lookup_unknown` listing holds that may be the job's.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublishLookupPost {
+    /// The platform's id of the post, as `publish.resolve_unknown` takes it.
+    pub remote_id: String,
+    pub permalink: Option<String>,
+    pub created_at: Option<String>,
+    /// True when the post's text is the job's text (whitespace aside).
+    pub text_matches: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublishLookupUnknownOutput {
+    pub job: PublishJob,
+    /// `found`, `not_found`, `ambiguous` or `lookup_failed`.
+    pub verdict: String,
+    /// The one match for `found`; every post to check by hand for `ambiguous`.
+    pub posts: Vec<PublishLookupPost>,
+    pub detail: String,
+    pub calls: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PublishResolveUnknownOutput {
     pub job: PublishJob,

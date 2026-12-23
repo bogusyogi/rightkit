@@ -282,6 +282,22 @@ impl Compiled {
         ))
     }
 
+    /// [`Compiled::ranked_select`] with join clauses between the FTS table and the `WHERE`, for
+    /// select lists that read columns of another table. `join_sql` is interpolated as written, so
+    /// it must be caller-owned SQL with no placeholders.
+    pub fn ranked_join_select(
+        &self,
+        select_list: &str,
+        fts_table: &str,
+        join_sql: &str,
+    ) -> Option<String> {
+        self.fts_match.as_ref()?;
+        Some(format!(
+            "SELECT {select_list} FROM {fts_table} {join_sql} WHERE {fts_table} MATCH ? AND {} ORDER BY rank",
+            self.where_sql
+        ))
+    }
+
     /// [`Compiled::ranked_select`] with a weighted BM25 score: `ORDER BY bm25(...)` ascending
     /// (lower is the better match), bounded to `limit` rows. The MATCH and the binding order are
     /// those of `ranked_select`. `weights` must carry one weight per column of `fts_table`, in

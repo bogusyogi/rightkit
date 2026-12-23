@@ -60,6 +60,8 @@ let outcome = render_with_fallback(
 )?;
 ```
 
+`render_with_overrides` and `render_with_fallback_overrides` take an `EncodeOverrides` beside the job to set the VP9 alpha `-crf` (`vp9_crf`) or the audio codec (`audio_codec`; VP9 with audio needs `AudioCodec::Opus`). Without them the defaults apply.
+
 Tests: the unit tests need no ffmpeg (argument construction, fallback order, quality maps, PNG to PAM, and the driver against a shell stand-in for ffmpeg on Unix). `tests/encode_e2e.rs` holds `#[ignore]`d tests that run a real ffmpeg; a missing ffmpeg or encoder prints a `SKIP` line, and `RIGHTKIT_REQUIRE_ASSETS=1` turns that into a failure.
 
 Do not use it to decode media (`rightkit-ffmpeg`), render pages (`rightkit-browser`) or score sheets (`rightkit-review` takes measurements as data).

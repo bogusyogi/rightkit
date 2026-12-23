@@ -53,11 +53,11 @@ pub use state_root::{
 pub use types::{
     budget_defaults, set_budget_defaults, AgentOverride, BooleanSetting, BudgetConfig,
     BudgetDefaults, ChannelProfileConfig, CompactionConfig, ConfigSource, ContextLimits,
-    FeatureConfig, HooksConfig, HostConfig, LoopDetectorSettings, MemoryConfig, ModelConfig,
-    ModelLimitsConfig, ModelToolInterfaceConfig, OrchestrationConfig, PermissionsConfig,
-    PreGateCheckConfig, PromptConfig, Provenance, ProviderRouteConfig, RemoteConfig, RoutingConfig,
-    SessionConfig, ToolsConfig, ToolsetConfig, TuiConfig, TurnConfig, ValidationError,
-    WorkflowImportTrustedPublicKey,
+    DaemonConfig, FeatureConfig, HooksConfig, HostConfig, LoopDetectorSettings, MemoryConfig,
+    ModelConfig, ModelLimitsConfig, ModelToolInterfaceConfig, OrchestrationConfig,
+    PermissionsConfig, PreGateCheckConfig, PromptConfig, Provenance, ProviderRouteConfig,
+    RemoteConfig, RoutingConfig, SessionConfig, ToolsConfig, ToolsetConfig, TuiConfig, TurnConfig,
+    ValidationError, WorkflowImportTrustedPublicKey,
 };
 pub use workspace_trust::{
     is_workspace_registered, is_workspace_trusted, is_workspace_trusted_in, nearest_trust_record,

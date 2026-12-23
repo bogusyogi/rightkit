@@ -174,6 +174,15 @@ pub struct ProviderHostOptions {
     /// A routing-policy preset name (`agent_router`) matches ignoring case and surrounding
     /// whitespace (default: the exact lower-case name only; anything else is `conservative`).
     pub lenient_policy_names: bool,
+    /// A streamed call with an id and a name whose arguments are not valid JSON, in a reply the
+    /// provider finished (not cut at the output limit), is delivered as a tool call with its raw
+    /// text instead of failing the turn, so the consumer can answer it with an error result. Turn
+    /// this on only when the consumer never runs a call whose arguments do not parse.
+    pub forward_malformed_tool_calls: bool,
+    /// An Anthropic stream delivers each tool call when its block closes, before the reply is
+    /// known to be complete, so a cut stream still names the calls it carried. Turn this on only
+    /// when the consumer runs no call before `Finished`.
+    pub surface_cut_tool_calls: bool,
 }
 
 impl ProviderHostOptions {
@@ -203,6 +212,8 @@ impl ProviderHostOptions {
         ignore_keychain_disable_env: false,
         neutral_capacity_wording: false,
         lenient_policy_names: false,
+        forward_malformed_tool_calls: false,
+        surface_cut_tool_calls: false,
     };
 
     /// Every option on, with the connection jitter CodeRight ships (`0.1`).
@@ -231,6 +242,8 @@ impl ProviderHostOptions {
         ignore_keychain_disable_env: true,
         neutral_capacity_wording: true,
         lenient_policy_names: true,
+        forward_malformed_tool_calls: true,
+        surface_cut_tool_calls: true,
     };
 }
 

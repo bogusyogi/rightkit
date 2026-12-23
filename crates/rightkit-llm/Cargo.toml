@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-llm"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Brand-neutral BYOK LLM clients: Anthropic Messages and OpenAI-compatible chat, streaming, tool use, route failover with circuit breaker, pricing, and prompt-cache discipline, plus an opt-in provider for installed command-line assistants."
@@ -31,14 +31,14 @@ rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 rightkit-logs = {version = "0.4.0", default-features = false, features = ["tracing"], path = "../rightkit-logs", optional = true}
-rightkit-agent-engine-protocol = {version = "0.4.0", path = "../rightkit-agent-engine-protocol", optional = true}
+rightkit-agent-engine-protocol = {version = "0.5.0", path = "../rightkit-agent-engine-protocol", optional = true}
 rightkit-agent-policy = {version = "0.2.0", path = "../rightkit-agent-policy", optional = true}
-rightkit-agent-config = { version = "0.1.3", path = "../rightkit-agent-config", optional = true }
+rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", optional = true }
 thiserror = {version = "2", optional = true}
 tokio = {version = "1", features = ["full"], optional = true}
 futures = {version = "0.3", optional = true}
 rightkit-credentials = {version = "0.5.0", path = "../rightkit-credentials", optional = true}
-rightkit-oauth = {version = "0.11.0", default-features = false, path = "../rightkit-oauth", optional = true}
+rightkit-oauth = {version = "0.11.2", default-features = false, path = "../rightkit-oauth", optional = true}
 rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto", optional = true}
 rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction"], path = "../rightkit-fs", optional = true}
 rightkit-time = {version = "0.1.1", path = "../rightkit-time", optional = true}

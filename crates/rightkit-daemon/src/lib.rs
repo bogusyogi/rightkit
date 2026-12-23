@@ -63,6 +63,7 @@ pub mod install;
 /// and browsing for one (`lan-discovery` feature).
 #[cfg(feature = "lan-discovery")]
 pub mod lan_discovery;
+mod license_snapshot;
 pub mod lifecycle;
 /// Loopback-only HTTP host with a bearer token (`remote-loopback` feature). The remote HTTPS host
 /// is the `rightkit-daemon-remote` crate.
@@ -102,6 +103,7 @@ pub use discovery::{
     discover_installed_cli_candidates, InstalledCliCandidate, InstalledCliCandidateState,
     InstalledCliDiscovery, InstalledCliProbeFailure,
 };
+pub use license_snapshot::{deliver_license_snapshot, SnapshotDeliveryError};
 pub use private::{
     exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,
     SecretError, SECRET_BYTES, SECRET_HEX_LEN,
@@ -117,7 +119,10 @@ pub use error::{
     ERROR_SUITE_UNRESOLVED, ERROR_TIMEOUT, ERROR_UNAUTHENTICATED, ERROR_UNAVAILABLE,
 };
 pub use fail_limit::FailLimiter;
-pub use host_identity::{HostExpectation, HostIdentityError, HostIdentityReason, HostProcess};
+pub use host_identity::{
+    executable_name, locate_program, HostExpectation, HostIdentityError, HostIdentityReason,
+    HostProcess,
+};
 pub use incumbent::{stop_identity, stop_incumbent, IncumbentError, IncumbentStop, StopOptions};
 pub use lifecycle::{
     DaemonLifecycle, LifecycleError, Provenance, ERROR_NOT_OWNED, ERROR_RESTART_EXHAUSTED,
