@@ -101,7 +101,7 @@ pub fn commands() -> Vec<&'static str> {
     all
 }
 
-/// Register this crate's approval kinds (`recipes`, `recipe_templates`, `video_templates`) with
+/// Register this crate's approval kinds (`recipes`, `recipe_templates`, `video_templates`, `character_upload`) with
 /// `rightkit-media-gen-approvals`, so `studio.approvals.challenge {kind, draft_id}` resolves a
 /// stored draft's approval inputs. Call it once at host startup; calling it again is harmless.
 #[cfg(feature = "commands")]
@@ -115,6 +115,9 @@ pub fn register_approval_kinds() {
     });
     register_kind("video_templates", |ctx, id, _params| {
         video_templates::approval_inputs(ctx, id).map_err(Into::into)
+    });
+    register_kind(characters::UPLOAD_KIND, |ctx, id, params| {
+        characters::upload_approval_inputs(ctx, params, id).map_err(Into::into)
     });
 }
 
@@ -143,4 +146,24 @@ pub fn dispatch(
         return None;
     };
     Some(handled.map_err(Into::into))
+}
+
+// Keep OS credential stores and the real data folder out of test processes.
+#[cfg(test)]
+mod no_keychain_in_tests {
+    #[ctor::ctor(unsafe)]
+    fn guard() {
+        std::env::set_var("RIGHTKIT_NO_KEYCHAIN", "1");
+        if std::env::var_os("RIGHTKIT_APP_DATA")
+            .filter(|v| !v.is_empty())
+            .is_none()
+        {
+            let dir = std::env::temp_dir().join(format!(
+                "rightkit-prompt-recipes-unit-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).expect("isolated test data folder");
+            std::env::set_var("RIGHTKIT_APP_DATA", dir);
+        }
+    }
 }

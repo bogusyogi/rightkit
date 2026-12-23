@@ -120,3 +120,92 @@ pub fn build_session(model: &Path) -> Result<(Session, EpReport)> {
     };
     Ok((built.session, report))
 }
+
+#[cfg(test)]
+mod tests {
+    // Unit tests on purpose: a tampered library must be refused before anything loads it, and
+    // an end-to-end run cannot swap the bundled library without breaking the real bundle.
+    use super::*;
+
+    fn bundle(lib_bytes: &[u8], manifest_sha: &str, manifest_len: usize) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("libonnxruntime.dylib"), lib_bytes).unwrap();
+        let manifest = serde_json::json!({
+            "schema": 1,
+            "files": [{
+                "path": "libonnxruntime.dylib",
+                "sha256": manifest_sha,
+                "bytes": manifest_len,
+            }]
+        });
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        dir
+    }
+
+    fn sha(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[test]
+    fn matching_library_is_accepted() {
+        let good = b"genuine runtime";
+        let dir = bundle(good, &sha(good), good.len());
+        rightkit_onnx::verify_library_in_manifest(&dir.path().join("libonnxruntime.dylib"))
+            .unwrap();
+    }
+
+    #[test]
+    fn tampered_library_is_refused() {
+        let good = b"genuine runtime";
+        let dir = bundle(good, &sha(good), good.len());
+        let lib = dir.path().join("libonnxruntime.dylib");
+        let evil = b"evil    runtime";
+        assert_eq!(
+            evil.len(),
+            good.len(),
+            "the tamper must keep the manifest length"
+        );
+        std::fs::write(&lib, evil).unwrap(); // same length, different bytes
+        let err = rightkit_onnx::verify_library_in_manifest(&lib).unwrap_err();
+        assert!(matches!(
+            err,
+            rightkit_onnx::RuntimeError::BundleFileHash { .. }
+        ));
+        // the load path refuses it too, instead of falling through to a later candidate
+        let refused = rightkit_onnx::configure_runtime_verified(vec![RuntimeCandidate::new(
+            &lib,
+            CandidateSource::Explicit,
+        )]);
+        assert!(refused.is_err());
+    }
+
+    #[test]
+    fn resized_library_is_refused() {
+        let good = b"genuine runtime";
+        let dir = bundle(good, &sha(good), good.len());
+        let lib = dir.path().join("libonnxruntime.dylib");
+        std::fs::write(&lib, b"genuine runtime plus payload").unwrap();
+        assert!(matches!(
+            rightkit_onnx::verify_library_in_manifest(&lib),
+            Err(rightkit_onnx::RuntimeError::BundleFileSize { .. })
+        ));
+    }
+
+    #[test]
+    fn missing_manifest_or_entry_fails_closed() {
+        let good = b"genuine runtime";
+        let dir = bundle(good, &sha(good), good.len());
+        let lib = dir.path().join("libonnxruntime.dylib");
+        std::fs::remove_file(dir.path().join("manifest.json")).unwrap();
+        assert!(rightkit_onnx::verify_library_in_manifest(&lib).is_err());
+        std::fs::write(dir.path().join("manifest.json"), r#"{"files":[]}"#).unwrap();
+        assert!(rightkit_onnx::verify_library_in_manifest(&lib)
+            .unwrap_err()
+            .to_string()
+            .contains("not listed"));
+    }
+}

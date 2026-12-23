@@ -99,3 +99,34 @@ pub fn pin_interpreter_read_roots(
         .pin_read_roots(roots)
         .map_err(|error| std::io::Error::other(error.to_string()))
 }
+
+#[cfg(test)]
+mod read_roots_env_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn read_roots_round_trip_and_empty_is_no_entry() {
+        assert!(sandbox_read_roots_env(&[]).is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("Python311");
+        let base = dir.path().join("Base");
+        for root in [&install, &base] {
+            std::fs::create_dir_all(root).unwrap();
+            std::fs::write(root.join("python.exe"), b"x").unwrap();
+        }
+        let roots = vec![install, base];
+        let env = sandbox_read_roots_env(&roots);
+        assert_eq!(env.len(), 1);
+        assert_eq!(parse_sandbox_read_roots(&env), roots);
+    }
+
+    #[test]
+    fn read_roots_without_an_interpreter_are_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = dir.path().join("not-python");
+        std::fs::create_dir_all(&secrets).unwrap();
+        let env = sandbox_read_roots_env(&[secrets, PathBuf::from("C:/")]);
+        assert!(parse_sandbox_read_roots(&env).is_empty());
+    }
+}

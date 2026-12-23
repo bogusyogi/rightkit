@@ -2516,6 +2516,21 @@ impl EndpointHandler {
 
     fn blueprint(args: &serde_json::Value) -> rightkit_context_protocol::ResidentAnswerV1 {
         use rightkit_context_protocol::ResidentAnswerV1;
+        // Every path this op takes, by its text, before anything below looks at one.
+        let text = |name: &str| args.get(name).and_then(serde_json::Value::as_str);
+        let query = |index: usize| {
+            args.get("query")
+                .and_then(|query| query.get(index))
+                .and_then(serde_json::Value::as_str)
+        };
+        let checked_file = query(1).filter(|_| query(0) == Some("check"));
+        if [text("cwd"), text("file"), checked_file]
+            .into_iter()
+            .flatten()
+            .any(|path| !crate::outside_path::accepted(path))
+        {
+            return ResidentAnswerV1::failure("bad_request", crate::outside_path::REFUSED, false);
+        }
         crate::blueprint_wire::note_change(args);
         if let Some(checked) = crate::sensor_hub::resident_check(args) {
             return Self::fold(checked);

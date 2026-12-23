@@ -84,6 +84,11 @@ pub fn exec_reason(program: &str, args: &[String], cwd: &std::path::Path) -> Opt
         program.to_string()
     };
 
+    // Opening it would contact that computer, from outside the sandbox the command runs in.
+    if cfg!(windows) && crate::remote_path::names_other_computer(&candidate) {
+        return Some("a program on another computer cannot be inspected before it runs");
+    }
+
     let path: std::path::PathBuf = if candidate.contains('/') || candidate.contains('\\') {
         cwd.join(&candidate)
     } else {

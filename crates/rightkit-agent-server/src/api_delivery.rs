@@ -1547,6 +1547,7 @@ fn state_default_workspace_root(state: &DaemonState) -> String {
 fn enforce_workspace_root(root: &str) -> bool {
     let path = std::path::Path::new(root);
     !root.trim().is_empty()
+        && !crate::api_stores::is_unknown_network_root(root)
         && path.is_absolute()
         && !path
             .components()
@@ -1988,6 +1989,8 @@ mod worktree_listing_tests {
             let done = std::process::Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
                 .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .current_dir(&repo)
                 .status()
                 .expect("git runs");

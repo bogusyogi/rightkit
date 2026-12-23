@@ -91,4 +91,15 @@ agent_mcp = ["rightkit-fs/lock", "rightkit-fs/json", "rightkit-fs/transaction", 
 [[example]]
 name = "example_server"
 
+# The example again, as the server process of tests/e2e.rs and tests/lifecycle.rs. A test target, so that `--tests` builds
+# it; started bare it serves stdio until its input ends.
+[[test]]
+name = "example_server_program"
+path = "tests/support/example_server_program.rs"
+harness = false
+
 # One Cargo workspace and lock per crate (rightkit#1285).
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }

@@ -299,7 +299,7 @@ public struct CredentialDeletionOutcome: Equatable, Sendable {
 }
 
 /// Security.framework implementation. Queries explicitly disable UI interaction.
-public final class SecurityAppleCredentialBackend: AppleCredentialBackend, @unchecked Sendable {
+public final class SecurityAppleCredentialBackend: AppleCredentialBackend {
     private let accessGroup: String?
 
     public init(accessGroup: String? = nil) { self.accessGroup = accessGroup }
@@ -516,7 +516,7 @@ public final class SecurityAppleCredentialBackend: AppleCredentialBackend, @unch
     }
 }
 #else
-public final class SecurityAppleCredentialBackend: AppleCredentialBackend, @unchecked Sendable {
+public final class SecurityAppleCredentialBackend: AppleCredentialBackend {
     public init(accessGroup: String? = nil) {}
     public func status() -> Result<String?, AppleCredentialError> { .success("Security.framework unavailable") }
     public func read(service: String, account: String, scope: AppleCredentialScope) -> Result<Data?, AppleCredentialError> { .failure(.unavailable("Apple Keychain unavailable on this platform.")) }

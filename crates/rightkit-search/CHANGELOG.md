@@ -2,6 +2,7 @@
 
 ## 0.4.7
 
+- **Added:** `Syntax::with_text_prefix(is_text)`: words before a colon that are text and not an unknown operator (bogusyogi/mailright#81).
 - **Added:** `fts::exact_and_match(terms)`, the `AND` counterpart of `exact_or_match` (#851).
 - **Added:** `Compiled::ranked_join_select(select_list, fts_table, join_sql)`, a `ranked_select` that can join another table while the `MATCH` stays in the outer query (#1133).
 

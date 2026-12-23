@@ -160,7 +160,7 @@ mod session_row_permission_mode_tests {
         let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         );
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let workspace = std::env::temp_dir().to_string_lossy().to_string();
         let live = state.create_session("row-permission-mode", None, &workspace, "mode", None);
         let tx = live

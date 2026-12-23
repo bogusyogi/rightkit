@@ -88,3 +88,29 @@ fn system_answer() -> Option<bool> {
 fn system_answer() -> Option<bool> {
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Asks the real system, many times, from several threads: it must answer in time, without a
+    /// crash, and give the same answer while the connection does not change.
+    #[test]
+    fn the_system_answers_the_same_from_every_thread() {
+        let first = is_metered();
+        let answers: Vec<Option<bool>> = std::thread::scope(|scope| {
+            let running: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| (0..5).map(|_| is_metered()).collect::<Vec<_>>()))
+                .collect();
+            running
+                .into_iter()
+                .flat_map(|thread| thread.join().unwrap())
+                .collect()
+        });
+        println!("metered: {first:?}");
+        assert!(
+            answers.iter().all(|a| *a == first),
+            "{first:?} then {answers:?}"
+        );
+    }
+}

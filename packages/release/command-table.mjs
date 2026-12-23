@@ -192,6 +192,7 @@ export const SCRIPT_TABLE = Object.freeze({
   "upload-release.mjs": POLICY_TIERS.hostRefusedLiveUpload,
   "verifier.mjs": POLICY_TIERS.readOnly,
   "web-build.mjs": POLICY_TIERS.gateOnly,
+  "web-dist-check.mjs": POLICY_TIERS.hostLocalUtility,
   "windows-identity.mjs": POLICY_TIERS.gateOnly,
 });
 

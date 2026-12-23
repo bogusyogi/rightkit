@@ -19,7 +19,7 @@ private enum Choice: String, ModelSetupModel {
 
 final class ModelSelectionTests: XCTestCase {
     func testStoredChoiceFallsBackOnMissingOrUnknownValue() {
-        let suite = "rightkit.model-selection.\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "rightkit.model-selection.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 

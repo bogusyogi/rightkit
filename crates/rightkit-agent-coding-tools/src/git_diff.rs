@@ -127,3 +127,36 @@ impl Tool for GitDiffTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+
+    #[tokio::test]
+    async fn git_diff_includes_untracked_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
+        let tree_id = {
+            let mut index = repo.index().unwrap();
+            index.write_tree().unwrap()
+        };
+        let tree = repo.find_tree(tree_id).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+        std::fs::write(dir.path().join("new.txt"), "hello\n").unwrap();
+
+        let ctx = ToolContext::new(
+            "s1",
+            dir.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let result = GitDiffTool.execute(json!({}), &ctx).await;
+
+        assert!(!result.is_error, "{}", result.content);
+        assert!(result.content.contains("new.txt"), "{}", result.content);
+        assert!(result.content.contains("+hello"), "{}", result.content);
+    }
+}

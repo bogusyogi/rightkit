@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import RightKitOverlay
 
 /// Every constant of the level-bar motion; the host supplies all of them. The level shaping,
 /// envelope, flutter, smoothing and sweep are those of `bars.rs` in `rightkit-dictation-pill`.

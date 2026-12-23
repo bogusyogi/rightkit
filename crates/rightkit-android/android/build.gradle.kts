@@ -16,11 +16,14 @@ plugins {
 val modelsEnabled = providers.gradleProperty("rightkit.models").orNull == "true"
 // Opt in for the Credential Manager base classes (the `credentials` package); it adds androidx.credentials.
 val credentialsEnabled = providers.gradleProperty("rightkit.credentials").orNull == "true"
+// The NDK this module is pinned to. A machine with another NDK installed passes -Prightkit.ndkVersion=<version>
+// (the Windows Kotlin gate does); the default is the pin in scripts/toolchain.versions.
+val ndkPin = providers.gradleProperty("rightkit.ndkVersion").orElse("27.2.12479018").get()
 
 android {
     namespace = "com.orthiclabs.rightkit.android"
     compileSdk = 35
-    ndkVersion = "27.2.12479018"
+    ndkVersion = ndkPin
 
     defaultConfig {
         minSdk = 28

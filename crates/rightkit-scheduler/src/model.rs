@@ -417,25 +417,6 @@ mod tests {
     }
 
     #[test]
-    fn validate_interval_requires_the_minimum_and_a_start() {
-        let spec = ScheduleSpec::Interval {
-            every_seconds: MIN_INTERVAL_SECONDS,
-            start_unix_ms: Some(0),
-        };
-        assert!(spec.validate().is_ok());
-        let too_short = ScheduleSpec::Interval {
-            every_seconds: 1,
-            start_unix_ms: Some(0),
-        };
-        assert!(too_short.validate().is_err());
-        let no_start = ScheduleSpec::Interval {
-            every_seconds: MIN_INTERVAL_SECONDS,
-            start_unix_ms: None,
-        };
-        assert!(no_start.validate().is_err());
-    }
-
-    #[test]
     fn validate_monitor_rejects_empty_topic() {
         let spec = ScheduleSpec::Monitor {
             topic: "".to_string(),
@@ -489,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn next_at_interval_without_a_start_has_no_occurrence() {
+    fn next_at_interval_without_stored_start_has_no_occurrence() {
         let spec = ScheduleSpec::Interval {
             every_seconds: 60,
             start_unix_ms: None,

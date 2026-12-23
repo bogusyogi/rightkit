@@ -133,3 +133,44 @@ impl RuntimeService for OutboxService {
         h
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn record_tick_keeps_history_bounded() {
+        let svc = OutboxService::new();
+        for i in 0..(OUTBOX_TICK_HISTORY + 4) {
+            svc.record_tick(OutboxTickOutcome {
+                sent: i,
+                failed: 0,
+                at_ms: i as i64,
+            });
+        }
+        let recent = svc.recent.lock().unwrap();
+        assert_eq!(recent.len(), OUTBOX_TICK_HISTORY);
+        // Newest is at index 0; oldest at the end.
+        assert_eq!(recent[0].at_ms, (OUTBOX_TICK_HISTORY + 3) as i64);
+        assert_eq!(recent.last().unwrap().at_ms, 4);
+    }
+
+    #[test]
+    fn a_failed_tick_degrades_the_service_until_a_clean_one() {
+        let svc = OutboxService::new();
+        svc.record_tick(OutboxTickOutcome {
+            sent: 0,
+            failed: 1,
+            at_ms: 1,
+        });
+        assert_eq!(svc.health_snapshot().phase, "degraded");
+        assert!(svc.health_snapshot().last_error.is_some());
+        svc.record_tick(OutboxTickOutcome {
+            sent: 1,
+            failed: 0,
+            at_ms: 2,
+        });
+        assert_eq!(svc.health_snapshot().phase, "idle");
+        assert!(svc.health_snapshot().last_error.is_none());
+    }
+}

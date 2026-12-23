@@ -29,8 +29,10 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
-use crate::error::{broker_error, WorkspaceError};
+use crate::error::WorkspaceError;
+use crate::explorer::{entry_path, require_open_links, require_opened_folder};
 use crate::grants::PathGrants;
+use crate::store::Db;
 
 /// Longest accepted search text, in characters.
 pub const MAX_QUERY_CHARS: usize = 256;
@@ -198,6 +200,7 @@ impl FolderSearches {
 /// unless `emit` already returned `false`.
 pub fn run_folder_search(
     req: &FolderSearchRequest,
+    db: &Db,
     grants: &dyn PathGrants,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(FolderSearchBatch) -> bool,
@@ -214,10 +217,17 @@ pub fn run_folder_search(
     }
     let matcher = Matcher::new(req)?;
 
-    // Canonicalize only; this is not a grant check.
-    let root = grants
-        .normalize_existing_file(&req.root)
-        .map_err(broker_error)?;
+    // A network root is judged by its text, as listing a folder is, before anything looks at it.
+    require_opened_folder(db, grants, &req.root)?;
+    require_open_links(db, grants, &req.root)?;
+    // Canonicalize only; this is not a grant check. Not through the grants: a host's
+    // `normalize_existing_file` refuses a folder.
+    let root = std::fs::canonicalize(&req.root).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            WorkspaceError::FileNotFound(format!("folder not found: {}", req.root))
+        }
+        _ => e.into(),
+    })?;
     if root.parent().is_none() {
         return Err(WorkspaceError::Other(
             "Open a folder inside your files. The top of a drive cannot be searched.".to_string(),
@@ -305,7 +315,7 @@ pub fn run_folder_search(
         if !found.is_empty() {
             stats.matches += found.len() as u32;
             let hit = FolderFileHit {
-                path: grants.path_to_string(&canon),
+                path: hit_path(&req.root, &root, &canon, grants.path_to_string(&canon)),
                 matches: found,
             };
             if !batcher.push(hit, &stats, emit) {
@@ -319,6 +329,14 @@ pub fn run_folder_search(
 
     batcher.finish(&stats, end, emit);
     Ok(())
+}
+
+/// A hit is spelled as the folder list spells it, so that a hit on a mapped drive can be opened.
+fn hit_path(asked: &str, root: &Path, canon: &Path, real: String) -> String {
+    match canon.strip_prefix(root) {
+        Ok(below) => entry_path(asked, &below.to_string_lossy(), real),
+        Err(_) => real,
+    }
 }
 
 /// Literal text or a compiled pattern.
@@ -571,4 +589,25 @@ fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     Ok(Some(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hit_on_a_mapped_drive_keeps_the_drive() {
+        let (root, hit) = (Path::new("/share"), Path::new("/share/sub/a.md"));
+        let real = r"\\server\share\sub\a.md".to_string();
+        let mapped = hit_path("Z:", root, hit, real.clone());
+        assert!(
+            mapped.starts_with("Z:") && mapped.ends_with("a.md"),
+            "{mapped}"
+        );
+        assert_eq!(hit_path(r"\\server\share", root, hit, real.clone()), real);
+        assert_eq!(
+            hit_path("/share", root, hit, "/share/sub/a.md".into()),
+            "/share/sub/a.md"
+        );
+    }
 }

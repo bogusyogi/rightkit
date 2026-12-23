@@ -69,7 +69,11 @@ import Testing
         """.write(to: app.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
         try "import RightKitStore\nimport RightKitCloudSync\npublic let ok = true\n"
             .write(to: app.appendingPathComponent("Sources/App/App.swift"), atomically: true, encoding: .utf8)
-        let resolved = try run("swift", ["package", "resolve"], in: app)
+        // SwiftPM's shared cache, settings and security records stay out of the user's home folder.
+        let own = ["cache", "config", "security"].flatMap {
+            ["--\($0)-path", app.deletingLastPathComponent().appendingPathComponent("spm-\($0)").path]
+        }
+        let resolved = try run("swift", ["package"] + own + ["resolve"], in: app)
         #expect(resolved.status == 0, "\(resolved.output)")
         let pins = try String(contentsOf: app.appendingPathComponent("Package.resolved"), encoding: .utf8)
         #expect(pins.contains("\"version\" : \"\(version)\""), "resolved pin is the exact published tag")

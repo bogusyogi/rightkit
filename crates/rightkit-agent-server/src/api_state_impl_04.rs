@@ -3068,6 +3068,7 @@ mod abac_load_tests {
 
     #[test]
     fn unparseable_inline_policy_denies_every_tool_call() {
+        crate::scratch_state::use_scratch_state();
         let dir = tempfile::tempdir().unwrap();
         let pdp = load_session_abac_pdp(
             Some(BROKEN_POLICY),

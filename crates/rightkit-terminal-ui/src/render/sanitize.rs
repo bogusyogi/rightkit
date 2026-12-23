@@ -100,19 +100,39 @@ fn is_spoofing_format_char(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize;
+    use super::*;
 
     #[test]
-    fn title_setting_escape_in_tool_output_loses_its_control_bytes() {
-        let shown = sanitize("\u{1b}]0;PWNED-TITLE\u{7}visible-tail");
+    fn a_hostile_ansi_escape_sequence_cannot_reach_the_terminal() {
+        let hostile = "\x1b[31mRED\x1b[0m normal";
+        let sanitized = sanitize(hostile);
         assert!(
-            !shown.contains("\u{1b}]0;PWNED-TITLE"),
-            "title-set escape survived: {shown:?}"
+            !sanitized.contains('\u{1b}'),
+            "ESC byte survived sanitization"
         );
-        assert!(!shown.chars().any(char::is_control), "{shown:?}");
-        assert!(
-            shown.contains("visible-tail"),
-            "the printable part is shown: {shown:?}"
-        );
+        assert_eq!(sanitized, "[31mRED[0m normal");
+    }
+
+    #[test]
+    fn bell_and_carriage_return_are_removed() {
+        let hostile = "progress\rdone\x07";
+        let sanitized = sanitize(hostile);
+        assert!(!sanitized.contains('\r'));
+        assert!(!sanitized.contains('\u{7}'));
+    }
+
+    #[test]
+    fn newlines_and_tabs_survive_because_they_are_structural() {
+        let input = "line one\n\tindented";
+        assert_eq!(sanitize(input), input);
+    }
+
+    #[test]
+    fn c1_control_range_is_also_stripped() {
+        // U+009B is CSI in the C1 range -- a second, less obvious way to open
+        // an escape sequence that a naive "starts with 0x1b" filter would miss.
+        let hostile = "before\u{9b}31mafter";
+        let sanitized = sanitize(hostile);
+        assert!(!sanitized.contains('\u{9b}'));
     }
 }

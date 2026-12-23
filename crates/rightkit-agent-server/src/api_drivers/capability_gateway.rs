@@ -981,10 +981,13 @@ mod memory_recall_tests {
 
     #[tokio::test]
     async fn memory_recall_scopes_the_search_by_the_session_repository() {
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
         let backend = std::sync::Arc::new(RepositoryRecorder::default());
         let workspace = tempfile::tempdir().expect("workspace");
         let root = workspace.path().to_string_lossy().into_owned();
-        let state = super::DaemonState::new("test-token").with_memory_backend(backend.clone());
+        let state = crate::scratch_state::scratch_daemon().with_memory_backend(backend.clone());
         let _live = state.create_session("recall-repo", None, &root, "recall", None);
         super::memory_recall(
             &state,

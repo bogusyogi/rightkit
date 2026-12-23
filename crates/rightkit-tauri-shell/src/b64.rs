@@ -42,3 +42,17 @@ pub fn decode(s: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_round_trips_and_rejects_garbage() {
+        for data in [&b""[..], b"f", b"fo", b"foo", b"\x00\xff\x10binary"] {
+            assert_eq!(decode(&encode(data)).unwrap(), data);
+        }
+        assert_eq!(encode(b"foobar"), "Zm9vYmFy");
+        assert!(decode("not base64!").is_none());
+    }
+}

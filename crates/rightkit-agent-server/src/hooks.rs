@@ -641,6 +641,7 @@ mod hook_bus_revocation_tests {
 
     #[test]
     fn a_revoked_engine_run_hook_leaves_the_session_bus() {
+        crate::scratch_state::use_scratch_state();
         let workspace = tempfile::tempdir().unwrap();
         let bus = HookBus::new(1);
         configure_session_hooks(&bus, workspace.path());

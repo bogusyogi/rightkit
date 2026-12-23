@@ -299,13 +299,16 @@ mod tests {
 
     #[test]
     fn state_path_is_daemon_scoped() {
+        let base = std::env::temp_dir().join("rk-github-app");
+        let db = base.join("db.sqlite");
+        let state_root = base.join("state");
         assert_eq!(
-            github_app_state_path("/tmp/app/db.sqlite", Path::new("/tmp/state")),
-            PathBuf::from("/tmp/app/github-app-state.json")
+            github_app_state_path(&db.to_string_lossy(), &state_root),
+            base.join("github-app-state.json")
         );
         assert_eq!(
-            github_app_state_path("", Path::new("/tmp/state")),
-            PathBuf::from("/tmp/state").join("github-app-state.json")
+            github_app_state_path("", &state_root),
+            state_root.join("github-app-state.json")
         );
     }
 
@@ -360,11 +363,7 @@ mod tests {
         let backend = MemoryStateBackend::default();
         let store = GitHubAppStore::open(backend, 8, 300).unwrap();
         store.replace_binding(binding()).unwrap();
-        let _backend = MemoryStateBackend::default();
-        // Reuse same bytes so the second open sees the binding, but verify
-        // reserves under the original store's view.
-        let verifier =
-            super::super::webhook::WebhookVerifier::new(7, b"sixteen-byte-key!!".to_vec()).unwrap();
+        let verifier = WebhookVerifier::new(7, b"sixteen-byte-key!!".to_vec()).unwrap();
         let body = br#"{"action":"opened"}"#;
         let secret = b"sixteen-byte-key!!";
         let signature = format!(

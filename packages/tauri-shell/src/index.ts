@@ -492,12 +492,12 @@ export interface LegalReceiptRecord {
 
 /** Fixed message codes of the update host (the text lives in `@rightkit/app-update/native` `UPDATE_MESSAGES`). */
 export type UpdateHostMessage =
-  | 'none' | 'unconfigured' | 'busy' | 'unresolved' | 'networkUnavailable' | 'revoked' | 'expired'
+  | 'none' | 'unconfigured' | 'busy' | 'deferred' | 'restartRequired' | 'unresolved' | 'networkUnavailable' | 'revoked' | 'expired'
   | 'forbidden' | 'unsupported' | 'updateRefused' | 'updateFailed' | 'verifyFailed' | 'storeFailed' | 'unknown';
 export type UpdateHostRefusal =
   | 'notLicensed' | 'expired' | 'revoked' | 'tierIneligible' | 'busy' | 'unresolved' | 'disabledNoPublicPatch' | 'offline' | 'none';
 export type UpdateHostKind = 'patch' | 'update';
-export type UpdateHostState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'failed';
+export type UpdateHostState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'installed' | 'failed';
 export type UpdateHostErrorCode =
   | 'unconfigured' | 'busy' | 'unresolved' | 'network' | 'store' | 'verify' | 'forbidden' | 'unsupported' | 'unknown';
 

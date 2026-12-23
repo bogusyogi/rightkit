@@ -66,6 +66,12 @@ pub(crate) fn derive_trust_root(workspace_root: &str) -> Result<PathBuf, PolicyE
             "workspaceRoot must be an absolute path".into(),
         ));
     }
+    if crate::api_stores::is_unknown_network_root(trimmed) {
+        return Err(PolicyError::Forbidden(
+            "workspaceRoot is on another computer and is not a registered workspace of this engine; open and trust the folder first"
+                .into(),
+        ));
+    }
     let canonical = std::fs::canonicalize(p).map_err(|err| {
         PolicyError::BadRequest(format!("workspaceRoot could not be resolved: {err}"))
     })?;
@@ -134,6 +140,34 @@ fn default_path_deny() -> &'static rightkit_agent_policy::DenyGlobSet {
     DEFAULT.get_or_init(rightkit_agent_policy::DenyGlobSet::new)
 }
 
+/// `trimmed` as a path below the trust root: not rooted, no prefix, no `..`. Checked as text, because
+/// asking the disk about a network path already connects Windows to that server. Both slash forms are
+/// refused on every host: `Path::is_absolute` does not know `/etc/passwd` on Windows.
+fn relative_candidate(trimmed: &str) -> Result<&Path, PolicyError> {
+    if trimmed.starts_with(['/', '\\']) {
+        return Err(PolicyError::Forbidden(
+            "absolute paths are not permitted; use a path relative to workspaceRoot".into(),
+        ));
+    }
+    let candidate = Path::new(trimmed);
+    for component in candidate.components() {
+        match component {
+            Component::ParentDir => {
+                return Err(PolicyError::Forbidden(
+                    "path traversal (`..`) is not permitted".into(),
+                ))
+            }
+            Component::Prefix(_) => {
+                return Err(PolicyError::Forbidden(
+                    "Windows path prefixes are not permitted".into(),
+                ))
+            }
+            _ => {}
+        }
+    }
+    Ok(candidate)
+}
+
 /// Resolve a workspace path against the trust root and verify the result
 /// stays inside the root, rejecting traversal and symlink escapes.
 /// `binary_allowed` lets read-only callers opt back in when they only need
@@ -150,33 +184,7 @@ pub(crate) fn resolve_within_trust_root(
     if trimmed.contains('\0') {
         return Err(PolicyError::BadRequest("path contains NUL byte".into()));
     }
-    // Keep rooted-path policy host-independent. On Windows, `Path::is_absolute`
-    // does not classify every Unix-shaped rooted input (for example `/etc/passwd`)
-    // as absolute, so reject both slash forms before filesystem resolution.
-    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
-        return Err(PolicyError::Forbidden(
-            "absolute paths are not permitted; use a path relative to workspaceRoot".into(),
-        ));
-    }
-    let candidate = Path::new(trimmed);
-    let components: Vec<Component> = candidate.components().collect();
-    for component in &components {
-        if matches!(component, Component::ParentDir) {
-            return Err(PolicyError::Forbidden(
-                "path traversal (`..`) is not permitted".into(),
-            ));
-        }
-        if matches!(component, Component::Prefix(_)) {
-            return Err(PolicyError::Forbidden(
-                "Windows path prefixes are not permitted".into(),
-            ));
-        }
-    }
-    let joined = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        trust_root.join(candidate)
-    };
+    let joined = trust_root.join(relative_candidate(trimmed)?);
     let canonical = match std::fs::canonicalize(&joined) {
         Ok(p) => p,
         Err(_) => return Err(PolicyError::NotFound),
@@ -240,19 +248,7 @@ pub(crate) fn resolve_writable_within_trust_root(
     if trimmed.is_empty() || trimmed.contains('\0') {
         return Err(PolicyError::BadRequest("path is invalid".into()));
     }
-    let candidate = Path::new(trimmed);
-    for component in candidate.components() {
-        if matches!(component, Component::ParentDir) {
-            return Err(PolicyError::Forbidden(
-                "path traversal (`..`) is not permitted".into(),
-            ));
-        }
-    }
-    let joined = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        trust_root.join(candidate)
-    };
+    let joined = trust_root.join(relative_candidate(trimmed)?);
     let parent = joined.parent().unwrap_or(trust_root);
     if !parent.exists() {
         return Err(PolicyError::NotFound);
@@ -306,4 +302,28 @@ pub(crate) fn resolve_writable_within_trust_root(
         }
     }
     Ok(joined)
+}
+
+#[cfg(test)]
+mod network_root_tests {
+    use super::{derive_trust_root, PolicyError};
+
+    #[test]
+    fn a_workspace_on_another_computer_is_refused_by_its_text() {
+        for root in [
+            "//server.invalid/share/work",
+            "//?/UNC/server.invalid/share/work",
+            r"\\server.invalid\share\work",
+            r"\/server.invalid/share/work",
+        ] {
+            // An answer after a look at the disk would be "could not be resolved".
+            let refused_by_text = matches!(
+                derive_trust_root(root),
+                Err(PolicyError::Forbidden(message)) if message.contains("another computer")
+            );
+            assert_eq!(refused_by_text, cfg!(windows), "{root}");
+        }
+        let here = std::env::temp_dir().to_string_lossy().into_owned();
+        assert!(!crate::api_stores::is_unknown_network_root(&here));
+    }
 }

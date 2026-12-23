@@ -712,7 +712,7 @@ mod tests {
             );
         }
         // A sensitive profile still gets none of them.
-        let p = AppProfile::for_app(LOCKED_APP);
+        let p = AppProfile::for_app("heardright");
         for m in ["pointer", "set_viewport", "focus", "lease_acquire"] {
             assert!(!p.method_enabled(m), "{m}");
         }
@@ -720,12 +720,12 @@ mod tests {
 
     #[test]
     fn dictation_names_are_refused_only_for_a_dictation_profile() {
-        let heard = AppProfile::for_app(LOCKED_APP);
+        let heard = AppProfile::for_app("heardright");
         assert!(heard.dictation);
         for name in ["history", "delivery_status", "start_dictation"] {
             assert!(heard.command_forbidden(name), "{name}");
         }
-        let gen = AppProfile::standard("demo");
+        let gen = AppProfile::standard("genright");
         assert!(!gen.dictation);
         for name in ["history", "delivery_status"] {
             assert!(!gen.command_forbidden(name), "{name}");
@@ -739,7 +739,7 @@ mod tests {
 
     #[test]
     fn a_batch_cannot_smuggle_generic_reads_past_a_sensitive_profile() {
-        let p = AppProfile::for_app(LOCKED_APP);
+        let p = AppProfile::for_app("heardright");
         for m in ["eval", "dom", "ax", "screenshot", "wait", "batch", "click"] {
             assert!(!p.method_enabled(m), "{m}");
             assert!(check_batch(&p, &steps(&[m])).is_err(), "{m}");
@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn camel_case_names_are_refused_like_snake_case_in_profiles_and_batches() {
-        let heard = AppProfile::for_app(LOCKED_APP);
+        let heard = AppProfile::for_app("heardright");
         for name in [
             "startDictation",
             "chatHistory",
@@ -761,7 +761,7 @@ mod tests {
         ] {
             assert!(heard.command_forbidden(name), "{name}");
         }
-        let gen = AppProfile::standard("demo");
+        let gen = AppProfile::standard("genright");
         assert!(gen.command_forbidden("pasteText"));
         assert!(gen.command_forbidden("readPasteboard"));
         assert!(!gen.command_forbidden("chatHistory"));

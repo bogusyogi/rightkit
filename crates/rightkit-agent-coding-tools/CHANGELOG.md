@@ -2,9 +2,13 @@
 
 ## 0.3.0
 
+- **Security:** `view_image` compares whole folder names (a workspace `/work/app` no longer admits `/work/app-secret`) and refuses a path outside the workspace, or one with `..`. `worktree_enter` and `worktree_exit` refuse a network path and a path or branch that git would read as an option; on Windows a path needs a drive letter or is relative.
+- **Security, breaking:** the `lsp` tool no longer takes `server_path` and `server_args`; they started any program as a read-only call. No language server starts without the user: a server named in a workspace's `lsp.json` needs its own approval of exactly its path, arguments and extensions, and a server found on `PATH` needs the user's permission for the workspace. Both are set with `lsp_tool::save_lsp_settings` and kept outside the workspace. Until then the symbol index is used and the status source is `approval-needed` or `not-allowed`. `lsp_tool::load_lsp_workspace_config` returns an error for a file it cannot read. `LspStatusView` has `discovered_allowed` and `config_error`. Relative `PATH` entries are skipped.
 - Breaking: `browser_consent::imported_profile_name` is gone; `rightkit_browser::imported_profile_name` is the one rule for it. Two browser profiles never share one private copy. Requires `rightkit-browser` 0.3.17.
 - `list_mcp_sources` names the `needs-auth` state (#1245).
 - The capability catalog's `apply_patch` description is the tool's own, with its worked example (bogusyogi/coderight#554).
+- The capability catalog's `computer` description is the tool's own again.
+- `worktree_pool` refuses, with the reason and before git starts, a workspace whose git data lies outside the folder the sandbox lets git write to: a subfolder of a repository, or a linked worktree. New `repository_root::worktree_add_refusal` (feature `host`).
 - Breaking: `cloud_workspace::ExecutionTargetDisclosure` has six new fields (`shell_tools`, `background`, `spend`, `retention`, `deletion`, `credentials`), filled by `disclosure_for` (bogusyogi/coderight#581).
 - With `shell::set_anchor_children_to_parent`, a managed PTY child (an operator terminal) has its process group tied to the host, so it no longer survives a killed daemon (CodeRight cr#500).
 - That tie now covers the terminal's whole session, so jobs an interactive shell put in their own process groups die with the host too (coderight#448). Needs the `rightkit-child-process` release with `tie_session_to_parent`.

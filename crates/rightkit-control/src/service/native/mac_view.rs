@@ -833,3 +833,148 @@ pub fn screenshot_masked<R: Runtime>(
     rx.recv_timeout(Duration::from_secs(30))
         .map_err(|_| "screenshot timed out".to_string())?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scripted_readback(
+        target: Option<(f64, f64)>,
+        samples: &[Result<&str, &str>],
+    ) -> (Result<(f64, f64), String>, Duration, Vec<Duration>) {
+        let clock = Cell::new(Duration::ZERO);
+        let mut samples_iter = samples.iter();
+        let mut timeouts = Vec::new();
+        let result = poll_css_viewport(
+            target,
+            |timeout| {
+                timeouts.push(timeout);
+                let sample = samples_iter
+                    .next()
+                    .unwrap_or_else(|| samples.last().unwrap());
+                match sample {
+                    Ok(s) => parse_css_viewport(s),
+                    Err(e) => {
+                        if *e == "eval timed out" {
+                            clock.set(clock.get() + timeout);
+                        }
+                        Err(e.to_string())
+                    }
+                }
+            },
+            || clock.get(),
+            |delay| clock.set(clock.get() + delay),
+        );
+        (result, clock.get(), timeouts)
+    }
+
+    #[test]
+    fn css_readback_parses_real_dimensions_and_rejects_invalid_values() {
+        assert_eq!(
+            parse_css_viewport(" 1440, 1000 ").unwrap(),
+            (1440.0, 1000.0)
+        );
+        assert_eq!(parse_css_viewport("0,0").unwrap(), (0.0, 0.0));
+        for s in [
+            "", "1440", "1440,", "null", "NaN,1000", "1440,inf", "-1,1000",
+        ] {
+            assert!(parse_css_viewport(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn css_readback_retries_empty_errors_and_stale_layout_until_target() {
+        let samples = [
+            Ok("0,0"),
+            Ok(""),
+            Err("javascript error"),
+            Ok("900,640"),
+            Ok("1440,0"),
+            Ok("1440,1000"),
+        ];
+        let (result, elapsed, attempts) = scripted_readback(Some((1440.0, 1000.0)), &samples);
+        assert_eq!(result.unwrap(), (1440.0, 1000.0));
+        assert_eq!(attempts.len(), samples.len());
+        assert_eq!(elapsed, Duration::from_millis(100));
+    }
+
+    #[test]
+    fn css_initial_readback_waits_for_nonzero_dimensions() {
+        let (result, _, attempts) = scripted_readback(None, &[Ok("0,0"), Ok("900,640")]);
+        assert_eq!(result.unwrap(), (900.0, 640.0));
+        assert_eq!(attempts.len(), 2);
+    }
+
+    #[test]
+    fn css_readback_timeout_reports_measured_mismatch_and_empty_viewport() {
+        for (sample, measured) in [("900,640", "measured 900x640"), ("0,0", "measured 0x0")] {
+            let (result, elapsed, _) = scripted_readback(Some((1440.0, 1000.0)), &[Ok(sample)]);
+            let error = result.unwrap_err();
+            assert!(error.contains("requested 1440x1000"), "{error}");
+            assert!(error.contains(measured), "{error}");
+            assert_eq!(elapsed, VIEWPORT_TIMEOUT);
+        }
+    }
+
+    #[test]
+    fn css_missing_callbacks_share_deadline_instead_of_waiting_fifteen_seconds() {
+        let (result, elapsed, timeouts) =
+            scripted_readback(Some((1440.0, 1000.0)), &[Err("eval timed out")]);
+        let error = result.unwrap_err();
+        assert!(error.contains("no CSS viewport measurement"), "{error}");
+        assert!(error.contains("eval timed out"), "{error}");
+        assert_eq!(elapsed, VIEWPORT_TIMEOUT);
+        assert_eq!(timeouts.len(), 8);
+        assert_eq!(timeouts.last(), Some(&Duration::from_millis(110)));
+    }
+
+    #[test]
+    fn css_failed_readback_preserves_last_measured_dimensions() {
+        let (result, elapsed, _) = scripted_readback(
+            Some((1440.0, 1000.0)),
+            &[Ok("900,640"), Err("eval timed out")],
+        );
+        let error = result.unwrap_err();
+        assert!(error.contains("measured 900x640"), "{error}");
+        assert!(error.contains("eval timed out"), "{error}");
+        assert_eq!(elapsed, VIEWPORT_TIMEOUT);
+    }
+
+    #[test]
+    fn native_pointer_buttons_include_press_drag_and_release() {
+        for (button, mask) in [(Button::Left, 1), (Button::Right, 2)] {
+            assert_eq!(mouse_spec(Mouse::Down, button).3, mask);
+            assert_eq!(mouse_spec(Mouse::Drag, button).3, mask);
+            assert_eq!(mouse_spec(Mouse::Up, button).3, 0);
+            assert_eq!(mouse_spec(Mouse::Move, button).3, 0);
+        }
+    }
+
+    #[test]
+    fn pointer_state_is_nested_and_thread_local() {
+        // Exercise scope restoration without installing AppKit hooks in the test runner.
+        assert_eq!(POINTER_BUTTONS.with(Cell::get), None);
+        let view = 1usize as Id;
+        let outer = PointerButtons(
+            POINTER_BUTTONS.with(|s| s.replace(Some(1))),
+            POINTER_VIEW.with(|s| s.replace(view)),
+        );
+        let inner = PointerButtons(
+            POINTER_BUTTONS.with(|s| s.replace(Some(0))),
+            POINTER_VIEW.with(|s| s.replace(std::ptr::null_mut())),
+        );
+        assert_eq!(POINTER_BUTTONS.with(Cell::get), Some(0));
+        drop(inner);
+        assert_eq!(POINTER_BUTTONS.with(Cell::get), Some(1));
+        assert_eq!(POINTER_VIEW.with(Cell::get), view);
+        std::thread::spawn(|| {
+            assert_eq!(POINTER_BUTTONS.with(Cell::get), None);
+            assert!(POINTER_VIEW.with(Cell::get).is_null());
+        })
+        .join()
+        .unwrap();
+        drop(outer);
+        assert_eq!(POINTER_BUTTONS.with(Cell::get), None);
+        assert!(POINTER_VIEW.with(Cell::get).is_null());
+    }
+}

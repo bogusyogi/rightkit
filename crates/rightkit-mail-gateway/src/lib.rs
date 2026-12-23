@@ -57,3 +57,6 @@ pub mod registry;
 pub mod send_request;
 
 pub use outcome::{AgentError, Profile, Request};
+
+#[cfg(test)]
+mod tests;

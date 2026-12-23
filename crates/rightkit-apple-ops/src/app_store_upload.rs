@@ -703,3 +703,83 @@ fn effect_classification(execute: bool) -> Value {
         "executeExplicit": execute
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Without `execute: true` nothing is sent: the answer only names the requests it would make.
+    #[tokio::test]
+    async fn an_upload_without_execute_is_a_dry_run() {
+        let artifact =
+            std::env::temp_dir().join(format!("rightkit-dry-run-{}.ipa", std::process::id()));
+        std::fs::write(&artifact, b"ipa").unwrap();
+        let mut arguments = json!({
+            "artifact": artifact.to_str().unwrap(),
+            "appId": "1",
+            "version": "1.0",
+            "buildNumber": "7",
+        });
+        for execute in [None, Some(json!(false)), Some(json!("true"))] {
+            if let Some(value) = execute {
+                arguments["execute"] = value;
+            }
+            let answer = invoke(&arguments).await.unwrap();
+            assert_eq!(answer["dryRun"], true);
+            assert_eq!(answer["effects"]["classifications"], json!([]));
+            assert_eq!(answer["effects"]["executeExplicit"], false);
+        }
+        std::fs::remove_file(&artifact).unwrap();
+        assert!(parse_operations(Some(&json!([]))).is_err());
+    }
+
+    #[test]
+    fn operation_ranges_must_cover_exact_file() {
+        let url = Url::parse("https://uploads.example.invalid/chunk").unwrap();
+        let operation = UploadOperation {
+            method: Method::PUT,
+            url,
+            offset: 0,
+            length: 2,
+            headers: Vec::new(),
+        };
+        assert!(validate_operations(&[operation], 3).is_err());
+    }
+
+    #[test]
+    fn ambiguous_commit_status_is_reconciled_once() {
+        assert!(ApiFailure {
+            status: None,
+            message: String::new()
+        }
+        .is_ambiguous());
+        assert!(ApiFailure {
+            status: Some(500),
+            message: String::new()
+        }
+        .is_ambiguous());
+        assert!(!ApiFailure {
+            status: Some(422),
+            message: String::new()
+        }
+        .is_ambiguous());
+    }
+
+    #[test]
+    fn parent_fixture_preserves_processing_state_without_upload_urls() {
+        let fixture = json!({
+            "data": {"data": {"id": "upload-1", "attributes": {
+                "state": {"state": "PROCESSING"},
+                "uploadOperations": [{"url": "https://signed.invalid/token"}]
+            }}}
+        });
+        assert_eq!(parent_state(&fixture).as_deref(), Some("PROCESSING"));
+        let redacted = redacted_api_result(&fixture);
+        assert!(redacted.to_string().find("signed.invalid").is_none());
+        assert_eq!(
+            redacted.pointer("/data/data/id").and_then(Value::as_str),
+            Some("upload-1")
+        );
+    }
+}

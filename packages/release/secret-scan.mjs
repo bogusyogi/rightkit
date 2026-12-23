@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { cargoManifestState } from "./cargo-manifest-text.mjs";
 
 export const FORBIDDEN_PACKAGE_PATH = /(^|\/)(?:\.env(?:\.[^/]*)?|target(?:\/.*)?|node_modules(?:\/.*)?|[^/]+\.(?:p8|p12|pem|key))$/i;
-export const PEM_PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:\r?\n|(?:\\r)?\\n)[A-Za-z0-9+/=]{40,}/;
+// Between the header and the body: blank lines and armor headers (PGP "Version:", PEM "Proc-Type:" / "DEK-Info:").
+export const PEM_PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:\r?\n|(?:\\r)?\\n)(?:(?:[A-Za-z][A-Za-z0-9-]*:(?:(?!\\[rn])[^\r\n])*)?(?:\r?\n|(?:\\r)?\\n)){0,16}[A-Za-z0-9+/=]{40,}/;
 export const SECRET_PATTERNS = [
   PEM_PRIVATE_KEY,
   /\bAKIA[0-9A-Z]{16}\b/,

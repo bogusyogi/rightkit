@@ -406,36 +406,71 @@ fn sanitize(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod focus_tests {
+mod tests {
     use super::*;
+    use std::path::Path;
 
-    /// One turn from start to finish, returning every byte written to the terminal.
-    fn turn(focused: bool) -> String {
-        let mut notifier = TerminalNotifier::new(
-            NotifyMethod::Osc9,
-            false,
-            std::path::Path::new("workspace-fixture"),
-        );
-        notifier.set_focus(focused);
+    fn run(n: &mut TerminalNotifier, working: bool, approval: bool) -> String {
         let mut out = Vec::new();
-        notifier.observe(&mut out, true, false).unwrap();
-        notifier.observe(&mut out, false, false).unwrap();
+        n.observe(&mut out, working, approval).unwrap();
         String::from_utf8(out).unwrap()
     }
 
     #[test]
-    fn a_finished_turn_notifies_via_osc9_when_unfocused() {
-        let written = turn(false);
-        let notification = written
-            .split_once("\u{1b}]9;")
-            .unwrap_or_else(|| panic!("no OSC 9 notification: {written:?}"))
-            .1;
-        assert!(notification.contains("finished"), "{written:?}");
+    fn setting_selects_the_method_and_auto_detects_osc9_terminals() {
+        use NotifyMethod::*;
+        assert_eq!(method_from_setting(Some("off"), None, false, false), Off);
+        assert_eq!(method_from_setting(Some("bel"), None, true, false), Bel);
+        assert_eq!(method_from_setting(Some("osc9"), None, false, false), Osc9);
+        assert_eq!(method_from_setting(None, None, false, false), Bel);
+        assert_eq!(method_from_setting(Some("auto"), None, true, false), Osc9);
+        assert_eq!(
+            method_from_setting(None, Some("WezTerm"), false, false),
+            Osc9
+        );
+        assert_eq!(method_from_setting(None, None, false, true), Osc9);
     }
 
     #[test]
-    fn a_focused_terminal_gets_no_notification() {
-        let written = turn(true);
-        assert!(!written.contains("\u{1b}]9;"), "{written:?}");
+    fn sequences_are_well_formed_and_strip_control_characters() {
+        assert_eq!(notification_sequence(NotifyMethod::Bel, "x"), "\x07");
+        assert_eq!(notification_sequence(NotifyMethod::Off, "x"), "");
+        assert_eq!(
+            notification_sequence(NotifyMethod::Osc9, "done\x1b]0;evil\x07"),
+            "\x1b]9;done]0;evil\x07"
+        );
+        assert_eq!(title_sequence("repo", true), "\x1b]0;● Agent · repo\x07");
+        assert_eq!(title_sequence("repo", false), "\x1b]0;Agent · repo\x07");
+    }
+
+    #[test]
+    fn unfocused_turn_completion_notifies_and_focused_does_not() {
+        let mut n = TerminalNotifier::new(NotifyMethod::Osc9, false, Path::new("/w/repo"));
+        n.program_status = false;
+        n.set_focus(false);
+        assert_eq!(run(&mut n, true, false), "");
+        assert_eq!(run(&mut n, false, false), "\x1b]9;Agent finished\x07");
+
+        let mut focused = TerminalNotifier::new(NotifyMethod::Osc9, false, Path::new("/w/repo"));
+        focused.program_status = false;
+        focused.set_focus(true);
+        run(&mut focused, true, false);
+        assert_eq!(run(&mut focused, false, false), "");
+    }
+
+    #[test]
+    fn approval_prompt_notifies_once_and_off_is_silent() {
+        let mut n = TerminalNotifier::new(NotifyMethod::Bel, false, Path::new("/w/repo"));
+        n.program_status = false;
+        n.set_focus(false);
+        run(&mut n, true, false);
+        assert_eq!(run(&mut n, true, true), "\x07");
+        assert_eq!(run(&mut n, true, true), "");
+
+        let mut off = TerminalNotifier::new(NotifyMethod::Off, false, Path::new("/w/repo"));
+        off.program_status = false;
+        off.set_focus(false);
+        run(&mut off, true, false);
+        assert_eq!(run(&mut off, false, false), "");
     }
 }

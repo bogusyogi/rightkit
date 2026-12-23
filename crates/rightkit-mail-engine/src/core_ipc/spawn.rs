@@ -271,3 +271,6 @@ fn log_core(what: &str) {
         identity.log_prefix, identity.core_exe_stem
     );
 }
+
+#[cfg(test)]
+mod spawn_tests;

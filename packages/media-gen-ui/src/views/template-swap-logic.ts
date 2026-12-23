@@ -33,7 +33,7 @@ export interface SwapPreflight {
   est_usd?: number;
   considered: SwapConsidered[];
   draft?: { draft_id: string; request_hash: string; est_usd?: number | null };
-  upload_confirmation?: { required: boolean; paths: string[]; confirm_field: string };
+  upload_confirmation?: { required: boolean; paths: string[]; approval_kind: string };
 }
 
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp'];
@@ -100,11 +100,6 @@ export function uploadPaths(p: SwapPreflight | null): string[] {
 export function canApprove(p: SwapPreflight | null, consent: boolean): boolean {
   if (!p?.ok || !p.draft) return false;
   return uploadPaths(p).length === 0 || consent;
-}
-
-/** `confirm_fal_upload` is sent only as boolean true, only when uploads exist and the box is ticked. */
-export function runRequest(generate: Record<string, unknown>, p: SwapPreflight | null, consent: boolean): Record<string, unknown> {
-  return uploadPaths(p).length > 0 && consent ? { ...generate, confirm_fal_upload: true } : { ...generate };
 }
 
 export const routeLabel = (p: SwapPreflight | null): string => (p?.route ? `${p.route.provider}/${p.route.model}` : '');

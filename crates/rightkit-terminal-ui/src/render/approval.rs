@@ -755,10 +755,21 @@ impl ApprovalOverlay {
         }
     }
 
-    /// What the highlighted choice installs, shown only while it is
-    /// highlighted. Prints the rule's exact patterns, never a paraphrase.
-    fn selected_note(&self, request: &ApprovalRequest) -> Option<String> {
-        match request.options.get(self.selected)? {
+    /// What a lasting choice grants: the highlighted one, else "always allow", whose key answers
+    /// without highlighting it first.
+    fn grant_note(&self, request: &ApprovalRequest) -> Option<String> {
+        let selected = *request.options.get(self.selected)?;
+        Self::note_of(request, selected).or_else(|| {
+            let always = ApprovalDecision::ApprovedForPrefix;
+            let offered = request.options.contains(&always);
+            let note = offered.then(|| Self::note_of(request, always))??;
+            Some(format!("always: {note}"))
+        })
+    }
+
+    /// What `option` installs. Prints the rule's exact patterns, never a paraphrase.
+    fn note_of(request: &ApprovalRequest, option: ApprovalDecision) -> Option<String> {
+        match option {
             ApprovalDecision::ApprovedForPrefix => match request.allow_rule() {
                 Some(rule) => {
                     let covers = if matches!(request.kind, ApprovalKind::Exec { .. }) {
@@ -787,8 +798,8 @@ impl ApprovalOverlay {
     }
 
     /// The choices row (one row when it fits with the mode and "esc denies"
-    /// at the right; else the choices alone, else one per row), then the
-    /// highlighted choice's rule note.
+    /// at the right; else the choices alone, else one per row), then
+    /// [`Self::grant_note`].
     fn footer_rows(
         &self,
         request: &ApprovalRequest,
@@ -865,7 +876,7 @@ impl ApprovalOverlay {
             }
             rows.push(Line::from(Span::styled(format!("  {hint}"), dim)));
         }
-        if let Some(note) = self.selected_note(request) {
+        if let Some(note) = self.grant_note(request) {
             // The rule is the user's to read before choosing it: wrap, never cut.
             for row in wrap(&note, inner.saturating_sub(4).max(1) as u16)
                 .into_iter()
@@ -1003,7 +1014,7 @@ impl Component for ApprovalOverlay {
             // The spacer between subject and choices goes first.
             body.remove(subject_start + subject_len);
             excess -= 1;
-            if excess > 0 && subject_len > 0 {
+            if excess > 0 {
                 if excess + 1 < subject_len {
                     // Shed the tail of the subject behind an explicit marker.
                     let keep = subject_len - excess - 1;
@@ -1017,13 +1028,17 @@ impl Component for ApprovalOverlay {
                         )),
                     );
                 } else {
-                    // Not even one subject row fits: approving keys are refused.
+                    // Not even one subject row fits: approving keys are refused, so the
+                    // choices that decline stay in view.
                     self.subject_visible = false;
+                    let choices = body.split_off(subject_start + subject_len);
                     body.truncate(1);
                     body.push(Line::from(Span::styled(
                         "enlarge the terminal to approve · esc denies",
                         dim,
                     )));
+                    body.extend(choices);
+                    body.truncate(max_rows.max(1));
                 }
             }
         }
@@ -1253,21 +1268,354 @@ impl Cell for RoleMarkedCell {
 }
 
 #[cfg(test)]
-mod card_interaction_tests {
+mod tests {
     use super::*;
     use crate::terminal::{Background, ColorDepth};
     use crossterm::event::KeyEvent;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
 
-    fn overlay(command: &str) -> ApprovalOverlay {
-        let mut overlay = ApprovalOverlay::new("s1");
-        assert!(overlay.enqueue(ApprovalRequest::new(
+    fn theme() -> Theme {
+        Theme::new(Background::Dark, ColorDepth::TrueColor)
+    }
+
+    fn key(code: KeyCode) -> Event {
+        Event::Key(KeyEvent::new(code, crossterm::event::KeyModifiers::NONE))
+    }
+
+    fn exec_request(id: &str) -> ApprovalRequest {
+        ApprovalRequest::new(
             "s1",
-            "call-1",
+            id,
             ApprovalKind::Exec {
-                command: command.to_string(),
+                command: "rm -rf build".into(),
+                cwd: Some("D:\\repo".into()),
+                reason: Some("clean build outputs".into()),
+                writes: None,
+                network: None,
+            },
+            vec![
+                ApprovalDecision::Approved,
+                ApprovalDecision::ApprovedForSession,
+                ApprovalDecision::Denied,
+            ],
+        )
+    }
+
+    #[test]
+    fn a_request_from_the_wrong_session_cannot_be_queued() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        let foreign = ApprovalRequest::new(
+            "other-session",
+            "r9",
+            ApprovalKind::Generic {
+                description: "do a thing".into(),
+            },
+            vec![ApprovalDecision::Approved],
+        );
+        assert!(!overlay.enqueue(foreign));
+        assert!(overlay.is_complete());
+    }
+
+    #[test]
+    fn a_duplicate_request_id_is_never_presented_twice() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        assert!(overlay.enqueue(exec_request("r1")));
+        assert!(!overlay.enqueue(exec_request("r1")));
+    }
+
+    struct BufFrame {
+        buf: ratatui::buffer::Buffer,
+    }
+
+    impl crate::component::RenderFrame for BufFrame {
+        fn area(&self) -> Rect {
+            self.buf.area
+        }
+        fn buffer_mut(&mut self) -> &mut ratatui::buffer::Buffer {
+            &mut self.buf
+        }
+        fn set_cursor(&mut self, _position: ratatui::layout::Position) {}
+    }
+
+    /// Regression: the card painted over the live region without clearing it,
+    /// so the working row and composer text showed through the option rows.
+    #[test]
+    fn the_card_is_opaque_over_whatever_was_painted_underneath() {
+        let area = Rect::new(0, 0, 60, 20);
+        let mut frame = BufFrame {
+            buf: ratatui::buffer::Buffer::empty(area),
+        };
+        for y in 0..area.height {
+            frame
+                .buf
+                .set_string(0, y, "UNDERNEATH".repeat(6), Style::default());
+        }
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        overlay.render(&mut frame, area, &theme());
+        let dump: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| frame.buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let card_top = dump.find("rm -rf build").expect("card drawn");
+        assert!(
+            !dump[card_top..].contains("UNDERNEATH"),
+            "underlying paint leaked through the card:\n{dump}"
+        );
+    }
+
+    #[test]
+    fn keys_buffered_before_the_first_render_cannot_approve() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        // A buffered Enter arrives before the overlay has ever drawn.
+        let outcome = overlay.handle(&key(KeyCode::Enter));
+        assert!(outcome.is_terminal());
+        assert!(
+            overlay.drain_intents().is_empty(),
+            "a pre-render keypress must not resolve the request"
+        );
+        assert!(overlay.current_request().is_some());
+    }
+
+    #[test]
+    fn an_armed_overlay_resolves_with_the_requests_own_ids() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        // Simulate the host's first-presented frame.
+        overlay.armed = true;
+        overlay.handle(&key(KeyCode::Enter));
+        let intents = overlay.drain_intents();
+        assert_eq!(
+            intents,
+            vec![ApprovalIntent::Resolve {
+                session_id: "s1".into(),
+                request_id: "r1".into(),
+                decision: ApprovalDecision::Approved,
+            }]
+        );
+        assert!(overlay.is_complete());
+    }
+
+    #[test]
+    fn a_queued_request_cannot_be_decided_by_keys_queued_before_it_draws() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        overlay.enqueue(exec_request("r2"));
+        overlay.armed = true;
+        overlay.handle(&key(KeyCode::Enter)); // resolves r1
+        overlay.drain_intents();
+        // r2 promoted but not yet rendered — this key belongs to r1's frame.
+        let outcome = overlay.handle(&key(KeyCode::Enter));
+        assert!(outcome.is_terminal());
+        assert!(
+            overlay.drain_intents().is_empty(),
+            "a key queued before r2 rendered must not decide it"
+        );
+    }
+
+    #[test]
+    fn resolving_externally_dismisses_without_emitting_a_decision() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        overlay.armed = true;
+        assert!(overlay.resolve_external("s1", "r1"));
+        assert!(overlay.current_request().is_none());
+        assert!(overlay.drain_intents().is_empty());
+    }
+
+    #[test]
+    fn resolving_an_unknown_id_changes_nothing() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        assert!(!overlay.resolve_external("s1", "nope"));
+        assert!(!overlay.resolve_external("other-session", "r1"));
+        assert_eq!(overlay.pending_ids(), vec!["r1"]);
+    }
+
+    #[test]
+    fn escape_rejects_the_current_request() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        overlay.armed = true;
+        overlay.handle(&key(KeyCode::Esc));
+        assert_eq!(
+            overlay.drain_intents(),
+            vec![ApprovalIntent::Rejected {
+                session_id: "s1".into(),
+                request_id: "r1".into(),
+            }]
+        );
+        assert!(overlay.current_request().is_none());
+    }
+
+    #[test]
+    fn escape_rejects_every_queued_request_with_the_turn() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        overlay.enqueue(exec_request("r2"));
+        overlay.armed = true;
+        overlay.handle(&key(KeyCode::Esc));
+        let ids: Vec<_> = overlay
+            .drain_intents()
+            .into_iter()
+            .map(|i| match i {
+                ApprovalIntent::Rejected { request_id, .. } => request_id,
+                other => panic!("unexpected intent {other:?}"),
+            })
+            .collect();
+        assert_eq!(ids, vec!["r1", "r2"]);
+        assert!(overlay.is_complete());
+    }
+
+    #[test]
+    fn redirect_option_rejects_like_escape_and_names_the_model() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(ApprovalRequest::new(
+            "s1",
+            "r1",
+            ApprovalKind::Generic {
+                description: "x".into(),
+            },
+            vec![
+                ApprovalDecision::Approved,
+                ApprovalDecision::Denied,
+                ApprovalDecision::Redirect,
+            ],
+        ));
+        overlay.armed = true;
+        overlay.handle(&key(KeyCode::Char('3')));
+        assert_eq!(
+            overlay.drain_intents(),
+            vec![ApprovalIntent::Rejected {
+                session_id: "s1".into(),
+                request_id: "r1".into(),
+            }]
+        );
+        assert!(overlay.is_complete());
+    }
+
+    #[test]
+    fn escape_before_first_render_is_swallowed() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        overlay.handle(&key(KeyCode::Esc));
+        assert!(overlay.drain_intents().is_empty());
+        assert_eq!(overlay.pending_ids(), vec!["r1"]);
+    }
+
+    #[test]
+    fn hostile_request_text_cannot_inject_controls_into_the_overlay() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(ApprovalRequest::new(
+            "s1",
+            "r1",
+            ApprovalKind::Exec {
+                command: "rm \x1b[2J-rf /".into(),
                 cwd: None,
+                reason: Some("\x1b]0;pwned\x07".into()),
+                writes: Some("\x1b[2Jout".into()),
+                network: None,
+            },
+            vec![ApprovalDecision::Approved],
+        ));
+        let body = overlay.body_lines(80, &theme());
+        for line in body {
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            assert!(!text.contains('\u{1b}') && !text.contains('\u{7}'));
+        }
+    }
+
+    #[test]
+    fn decision_cells_record_the_outcome_with_a_state_glyph() {
+        let cell = approval_decision_cell(
+            "rm -rf build",
+            DecisionOutcome::Approved,
+            DecisionActor::User,
+        );
+        let lines = cell.display_lines(80, &theme());
+        let text: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains('✓') || text.contains('✔'));
+        assert_eq!(text.trim_end(), "  ✓ allowed rm -rf build");
+
+        let user_denied = approval_decision_cell(
+            "shell · echo hi",
+            DecisionOutcome::Denied,
+            DecisionActor::User,
+        );
+        let text: String = user_denied.display_lines(80, &theme())[0]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(text.trim_end(), "  ✗ rejected shell · echo hi");
+
+        let session = approval_decision_cell(
+            "shell · echo hi",
+            DecisionOutcome::ApprovedForSession,
+            DecisionActor::User,
+        );
+        let text: String = session.display_lines(80, &theme())[0]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(
+            text.trim_end(),
+            "  ✓ allowed shell · echo hi · this session"
+        );
+
+        let denied =
+            approval_decision_cell("", DecisionOutcome::Denied, DecisionActor::AutoReviewer);
+        let lines = denied.display_lines(80, &theme());
+        let text: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains("denied"));
+    }
+
+    #[test]
+    fn session_allowance_names_exactly_the_command_the_grant_covers() {
+        let lines = session_allowance_scope("rustright cargo test -p router retry");
+        assert_eq!(
+            lines[0],
+            "Allow for this session: rustright cargo test -p router retry"
+        );
+        // The authority's rule is the exact command string: no prefix, no
+        // wildcard, no directory binding — and the card claims none.
+        assert!(lines[1].contains("only this exact command"), "{}", lines[1]);
+        assert!(lines[1].contains("chained forms"), "{}", lines[1]);
+        assert!(!lines[1].contains("only in "), "{}", lines[1]);
+        let chained = session_allowance_scope("make a && make b");
+        assert_eq!(chained[0], "Allow for this session: make a && make b");
+    }
+
+    fn render_dump(overlay: &mut ApprovalOverlay, width: u16, height: u16) -> Vec<String> {
+        let area = Rect::new(0, 0, width, height);
+        let mut frame = BufFrame {
+            buf: ratatui::buffer::Buffer::empty(area),
+        };
+        overlay.render(&mut frame, area, &theme());
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| frame.buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .filter(|row| !row.is_empty())
+            .collect()
+    }
+
+    fn shell_request(policy: Option<&str>) -> ApprovalRequest {
+        ApprovalRequest::new(
+            "s1",
+            "r1",
+            ApprovalKind::Exec {
+                command: "rustright cargo test -p router retry".into(),
+                cwd: Some(r"D:\Claude\myrepo\engine".into()),
                 reason: None,
                 writes: None,
                 network: None,
@@ -1278,60 +1626,365 @@ mod card_interaction_tests {
                 ApprovalDecision::Denied,
                 ApprovalDecision::Redirect,
             ],
+        )
+        .with_policy_reason(policy.map(str::to_string))
+    }
+
+    /// Spec section 05: an amber rail card with no box — title, the command,
+    /// where it runs, why it is asking, four numbered options, a hint.
+    #[test]
+    fn the_card_is_an_amber_rail_with_the_spec_rows_and_no_box() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.set_model_label(Some("gpt-6.1-sol · high".into()));
+        overlay.enqueue(shell_request(Some(
+            "shell commands need approval in Ask mode",
         )));
-        overlay
+        let rows = render_dump(&mut overlay, 100, 24);
+        let joined = rows.join("\n");
+        assert!(
+            rows[0].starts_with("┃ shell rustright cargo test -p router retry"),
+            "{joined}"
+        );
+        assert!(rows[0].ends_with("gpt-6.1-sol wants to"), "{joined}");
+        assert!(
+            rows.iter()
+                .any(|r| r == "┃   rustright cargo test -p router retry"),
+            "{joined}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r == r"┃   runs in D:\Claude\myrepo\engine"),
+            "{joined}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r == "┃   asking because shell commands need approval in Ask mode"),
+            "{joined}"
+        );
+        // The choices row: digits, the four choices, the hint at the right.
+        assert!(joined.contains("1 allow"), "{joined}");
+        assert!(joined.contains("2 for this session"), "{joined}");
+        assert!(joined.contains("3 deny"), "{joined}");
+        assert!(joined.contains("4 tell it what to do"), "{joined}");
+        assert!(rows.last().unwrap().ends_with("esc denies"), "{joined}");
+        // No box drawing: every row is the rail and content.
+        assert!(
+            !joined.contains('┌') && !joined.contains('└') && !joined.contains('│'),
+            "{joined}"
+        );
     }
 
-    fn draw(overlay: &mut ApprovalOverlay) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-        let theme = Theme::new(Background::Dark, ColorDepth::Monochrome);
-        terminal
-            .draw(|frame| {
-                let area = frame.area();
-                overlay.render(frame, area, &theme);
-            })
-            .unwrap();
-        terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect()
+    #[test]
+    fn unknown_effect_fields_and_policy_reasons_are_omitted_not_invented() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(ApprovalRequest::new(
+            "s1",
+            "r1",
+            ApprovalKind::Exec {
+                command: "echo hi".into(),
+                cwd: None,
+                reason: None,
+                writes: None,
+                network: None,
+            },
+            vec![ApprovalDecision::Approved, ApprovalDecision::Denied],
+        ));
+        let rows = render_dump(&mut overlay, 80, 20);
+        let joined = rows.join("\n");
+        assert!(!joined.contains("runs in"), "{joined}");
+        assert!(!joined.contains("network"), "{joined}");
+        assert!(!joined.contains("writes"), "{joined}");
+        assert!(!joined.contains("asking because"), "{joined}");
+        assert!(!joined.contains("for this session"), "{joined}");
+        assert!(joined.contains("1 allow"), "{joined}");
+        assert!(joined.contains("2 deny"), "{joined}");
+        assert!(joined.contains("esc denies"), "{joined}");
     }
 
-    fn press(overlay: &mut ApprovalOverlay, code: KeyCode) {
-        overlay.handle(&Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    #[test]
+    fn declared_writes_and_network_join_the_runs_in_line() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(ApprovalRequest::new(
+            "s1",
+            "r1",
+            ApprovalKind::Exec {
+                command: "make".into(),
+                cwd: Some("D:\\repo".into()),
+                reason: None,
+                writes: Some("target/".into()),
+                network: Some("off".into()),
+            },
+            vec![ApprovalDecision::Approved, ApprovalDecision::Denied],
+        ));
+        let rows = render_dump(&mut overlay, 80, 20);
+        assert!(
+            rows.iter()
+                .any(|r| r == "┃   runs in D:\\repo · writes target/ · network off"),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn the_session_option_selects_by_digit_and_resolves_for_session() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(shell_request(None));
+        overlay.armed = true;
+        overlay.handle(&key(KeyCode::Char('2')));
+        assert_eq!(
+            overlay.drain_intents(),
+            vec![ApprovalIntent::Resolve {
+                session_id: "s1".into(),
+                request_id: "r1".into(),
+                decision: ApprovalDecision::ApprovedForSession,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_card_in_a_short_area_keeps_the_choices_and_the_hint() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(shell_request(Some(
+            "shell commands need approval in Ask mode",
+        )));
+        let rows = render_dump(&mut overlay, 60, 12);
+        let joined = rows.join("\n");
+        assert!(rows.len() <= 12, "{joined}");
+        assert!(rows[0].starts_with("┃ shell rustright"), "{joined}");
+        assert!(joined.contains("4 tell it what to do"), "{joined}");
+        assert!(joined.contains("esc denies"), "{joined}");
+    }
+
+    #[test]
+    fn patch_and_generic_requests_get_their_own_titles_on_the_same_rail() {
+        let mut changes = BTreeMap::new();
+        changes.insert(PathBuf::from("src/new.rs"), FileChange::add("fn f() {}"));
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(ApprovalRequest::new(
+            "s1",
+            "p1",
+            ApprovalKind::Patch {
+                changes,
+                cwd: PathBuf::new(),
+                reason: None,
+            },
+            vec![ApprovalDecision::Approved, ApprovalDecision::Denied],
+        ));
+        let rows = render_dump(&mut overlay, 80, 24);
+        assert!(rows[0].starts_with("┃ create src/new.rs"), "{rows:?}");
+        assert!(rows.iter().any(|r| r.contains("src/new.rs")), "{rows:?}");
+        assert!(rows.iter().all(|r| r.starts_with('┃')), "{rows:?}");
+
+        let mut generic = ApprovalOverlay::new("s1");
+        generic.enqueue(ApprovalRequest::new(
+            "s1",
+            "g1",
+            ApprovalKind::Generic {
+                description: "allow network access".into(),
+            },
+            vec![ApprovalDecision::Approved, ApprovalDecision::Denied],
+        ));
+        let rows = render_dump(&mut generic, 80, 24);
+        assert_eq!(rows[0], "┃ approve allow network access", "{rows:?}");
+    }
+
+    fn rule_request(command: &str, policy: Option<&str>) -> ApprovalRequest {
+        let kind = ApprovalKind::Exec {
+            command: command.into(),
+            cwd: None,
+            reason: None,
+            writes: None,
+            network: None,
+        };
+        let rule = super::super::allow_rule::derive_allow_rule(&kind, policy);
+        ApprovalRequest::new(
+            "s1",
+            "r1",
+            kind,
+            vec![
+                ApprovalDecision::Approved,
+                ApprovalDecision::ApprovedForPrefix,
+                ApprovalDecision::Denied,
+            ],
+        )
+        .with_allow_rule(rule)
+    }
+
+    #[test]
+    fn the_always_allow_option_prints_the_exact_rule_it_installs() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        assert!(overlay.enqueue(rule_request("git status --short", Some("mode:ask"))));
+        // The rule's patterns print while the option is highlighted.
+        overlay.armed = true;
+        overlay.handle(&key(KeyCode::Down));
+        let rows = render_dump(&mut overlay, 160, 30).join("\n");
+        assert!(rows.contains("always for \"git status\""), "{rows}");
+        assert!(rows.contains("shell(git status)"), "{rows}");
+        assert!(rows.contains("shell(git status *)"), "{rows}");
+    }
+
+    /// `a` answers at once, so the rule must be on the card before the option is highlighted.
+    #[test]
+    fn the_exact_rule_is_shown_before_always_allow_is_highlighted() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        assert!(overlay.enqueue(rule_request("git status --short", Some("mode:ask"))));
+        let rows = render_dump(&mut overlay, 160, 30).join("\n");
+        assert!(rows.contains("always: "), "{rows}");
+        assert!(rows.contains("shell(git status *)"), "{rows}");
+    }
+
+    #[test]
+    fn a_card_too_short_to_approve_still_shows_the_choices() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(shell_request(Some(
+            "shell commands need approval in Ask mode",
+        )));
+        let joined = render_dump(&mut overlay, 100, 3).join("\n");
+        assert!(joined.contains("enlarge the terminal"), "{joined}");
+        assert!(joined.contains("3 deny"), "{joined}");
+        overlay.handle(&key(KeyCode::Char('1')));
+        assert!(overlay.drain_intents().is_empty(), "approved unseen");
+        overlay.handle(&key(KeyCode::Char('3')));
+        assert_eq!(overlay.drain_intents().len(), 1);
+    }
+
+    #[test]
+    fn no_always_allow_option_without_an_eligible_rule() {
+        for (command, policy) in [
+            ("ls; id", Some("mode:ask")),
+            ("bash x.sh", Some("mode:ask")),
+            ("ls", Some("rule:session:shell(ls)")),
+        ] {
+            let mut overlay = ApprovalOverlay::new("s1");
+            assert!(overlay.enqueue(rule_request(command, policy)));
+            let request = overlay.current_request().expect("card");
+            assert!(
+                !request
+                    .options
+                    .contains(&ApprovalDecision::ApprovedForPrefix),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_destructive_command_shows_what_it_would_change_above_the_options() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(exec_request("r1"));
+        let joined = render_dump(&mut overlay, 100, 24).join("\n");
+        assert!(joined.contains("! Deletes files: build"), "{joined}");
+        assert!(joined.contains("recursively deletes build"), "{joined}");
+        // Proceed and cancel remain the card's options.
+        assert!(joined.contains("3 deny"), "{joined}");
+    }
+
+    #[test]
+    fn a_harmless_command_gets_no_destructive_preview() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(ApprovalRequest::new(
+            "s1",
+            "r2",
+            ApprovalKind::Exec {
+                command: "cargo check".into(),
+                cwd: None,
+                reason: None,
+                writes: None,
+                network: None,
+            },
+            vec![ApprovalDecision::Approved, ApprovalDecision::Denied],
+        ));
+        let joined = render_dump(&mut overlay, 100, 24).join("\n");
+        assert!(!joined.contains("! "), "{joined}");
+    }
+
+    fn resolve_with(request: ApprovalRequest, keys: &[KeyCode]) -> Vec<ApprovalIntent> {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(request);
+        overlay.armed = true;
+        for code in keys {
+            overlay.handle(&key(*code));
+        }
+        overlay.drain_intents()
     }
 
     fn resolved(decision: ApprovalDecision) -> Vec<ApprovalIntent> {
         vec![ApprovalIntent::Resolve {
             session_id: "s1".into(),
-            request_id: "call-1".into(),
+            request_id: "r1".into(),
             decision,
         }]
     }
 
     #[test]
-    fn arrow_keys_move_the_card_selection_and_enter_decides() {
-        let mut card = overlay("echo arrow-choice");
-        draw(&mut card);
-        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Up, KeyCode::Enter] {
-            press(&mut card, code);
-        }
-        assert_eq!(
-            card.drain_intents(),
-            resolved(ApprovalDecision::ApprovedForSession)
-        );
-        assert!(card.is_complete());
+    fn the_prompt_renders_the_command_its_effects_and_the_destructive_risk() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(ApprovalRequest::new(
+            "s1",
+            "r1",
+            ApprovalKind::Exec {
+                command: "rm -rf build".into(),
+                cwd: Some("D:\\repo".into()),
+                reason: Some("clean outputs".into()),
+                writes: None,
+                network: None,
+            },
+            vec![ApprovalDecision::Approved, ApprovalDecision::Denied],
+        ));
+        let joined = render_dump(&mut overlay, 100, 30).join("\n");
+        assert!(joined.contains("shell rm -rf build"), "{joined}");
+        assert!(joined.contains("runs in D:\\repo"), "{joined}");
+        assert!(joined.contains("model's reason: clean outputs"), "{joined}");
+        assert!(joined.contains("  ! "), "risk headline missing: {joined}");
     }
 
     #[test]
-    fn hostile_command_bytes_never_reach_the_drawn_card() {
-        let mut card = overlay("echo a; # \u{1b}]0;PWNED-TITLE\u{7}");
-        let screen = draw(&mut card);
-        assert!(screen.contains("echo a"), "{screen}");
-        assert!(!screen.contains('\u{1b}'), "{screen:?}");
-        assert!(!screen.contains('\u{7}'), "{screen:?}");
+    fn approve_key_resolves_approved() {
+        assert_eq!(
+            resolve_with(shell_request(None), &[KeyCode::Char('1')]),
+            resolved(ApprovalDecision::Approved)
+        );
+    }
+
+    #[test]
+    fn deny_by_digit_or_by_arrows_and_enter_resolves_denied() {
+        assert_eq!(
+            resolve_with(shell_request(None), &[KeyCode::Char('3')]),
+            resolved(ApprovalDecision::Denied)
+        );
+        assert_eq!(
+            resolve_with(
+                shell_request(None),
+                &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]
+            ),
+            resolved(ApprovalDecision::Denied)
+        );
+        // Up from the first row wraps to the last (redirect), which rejects.
+        assert_eq!(
+            resolve_with(shell_request(None), &[KeyCode::Up, KeyCode::Enter]),
+            vec![ApprovalIntent::Rejected {
+                session_id: "s1".into(),
+                request_id: "r1".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn always_allow_key_resolves_for_prefix() {
+        assert_eq!(
+            resolve_with(
+                rule_request("git status --short", Some("mode:ask")),
+                &[KeyCode::Char('2')]
+            ),
+            resolved(ApprovalDecision::ApprovedForPrefix)
+        );
+    }
+
+    #[test]
+    fn a_digit_beyond_the_options_changes_nothing() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(shell_request(None));
+        overlay.armed = true;
+        overlay.handle(&key(KeyCode::Char('9')));
+        assert!(overlay.drain_intents().is_empty());
+        assert!(overlay.current_request().is_some());
     }
 }

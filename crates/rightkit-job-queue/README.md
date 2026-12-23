@@ -47,7 +47,7 @@ Per-job `Recovery::Never` (destructive jobs are failed as `interrupted` after a 
 
 ## Usage
 
-Handler, taken from `examples/job_engine.rs` (a compiled example target):
+Handler, taken from `tests/support/job_engine.rs` (the child program of the service tests):
 
 ```rust
 use rightkit_job_queue::*;

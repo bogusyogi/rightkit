@@ -7,6 +7,10 @@ use std::sync::Arc;
 use rightkit_mcp::*;
 use serde_json::{json, Value};
 
+#[path = "support/token.rs"]
+mod token;
+use token::{http_token, is_managed_host, TOKEN_ENV};
+
 struct Demo;
 
 impl ToolProvider for Demo {
@@ -99,33 +103,7 @@ impl ToolProvider for Demo {
     }
 }
 
-/// Managed-host marker: the RightKit build broker socket, set for managed runtimes.
-const MANAGED_HOST_MARKER: &str = "RIGHTKIT_BUILD_BROKER_SOCKET";
-/// Bearer-token variable this example would read from the environment.
-const TOKEN_ENV: &str = "EXAMPLE_TOKEN";
-
-fn is_managed_host(env: impl Fn(&str) -> Option<String>) -> bool {
-    env(MANAGED_HOST_MARKER).is_some_and(|v| !v.is_empty())
-}
-
-/// Resolves the HTTP bearer token. On managed hosts the environment is never a
-/// secret source: the error names the variable only, never its value, and the
-/// server does not start unauthenticated. This example has no protected
-/// credential source wired, so managed `http` mode always refuses.
-fn http_token(
-    managed: bool,
-    env_token: Option<String>,
-) -> std::result::Result<Option<String>, String> {
-    if managed {
-        return Err(format!(
-            "MANAGED_HOST_ENV_SECRET_REFUSED: {TOKEN_ENV} is not read on managed hosts; \
-             provision the bearer token in the OS credential store"
-        ));
-    }
-    Ok(env_token)
-}
-
-fn main() {
+pub fn main() {
     let allow = std::env::var("EXAMPLE_ALLOW_MUTATE").is_ok_and(|v| v == "1");
     let host = ServerHost::new("example", "0.1.0", Arc::new(Demo)).with_admission(Arc::new(
         ReadOnlyPolicy {

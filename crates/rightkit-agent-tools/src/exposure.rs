@@ -347,7 +347,7 @@ mod tests {
             "clipboard.read",
             "paste_text",
             "pasteboard",
-            "sample.command:paste",
+            "genright.command:paste",
         ] {
             assert!(forbidden(name).is_some(), "{name}");
             assert!(forbidden_with(name, true).is_some(), "{name}");
@@ -385,8 +385,8 @@ mod tests {
         assert_eq!(t("recentTranscripts"), ["recent", "transcripts"]);
         assert_eq!(t("paste2text"), ["paste", "2", "text"]);
         assert_eq!(
-            t("sample.command:startCapture"),
-            ["sample", "command", "start", "capture"]
+            t("genright.command:startCapture"),
+            ["genright", "command", "start", "capture"]
         );
         assert_eq!(t("snake_case-kebab"), ["snake", "case", "kebab"]);
         assert_eq!(t("HTTPServer"), ["http", "server"]);
@@ -402,7 +402,7 @@ mod tests {
             "getClipboard",
             "clipboardRead",
             "PASTE",
-            "sample.command:pasteText",
+            "genright.command:pasteText",
             "getclipboardtext",
             "READPASTEBOARD",
             "pasting2",
@@ -425,7 +425,7 @@ mod tests {
             "startCapture",
             "stopCapture",
             "PTTStart",
-            "sample.command:startDictation",
+            "heardright.command:startDictation",
         ] {
             assert!(
                 forbidden(name).is_none(),

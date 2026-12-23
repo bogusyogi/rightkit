@@ -1119,3 +1119,77 @@ fn bounded(value: &str) -> String {
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use std::net::TcpListener;
+
+    #[test]
+    fn configure_then_read_credential_round_trips_and_retire_clears_it() {
+        let session_id = "tunnel-test-session-1";
+        configure_tunnel_credential(
+            session_id,
+            "stub",
+            TunnelProviderConfig {
+                token: "shh".to_string(),
+                account_id: None,
+            },
+        );
+        let read_back = tunnel_credential(session_id, "stub");
+        assert!(read_back.is_some());
+        assert_eq!(read_back.unwrap().token, "shh");
+
+        retire_tunnel_session(session_id);
+        assert!(tunnel_credential(session_id, "stub").is_none());
+    }
+
+    #[test]
+    fn only_loopback_targets_are_exposable() {
+        assert!(validate_local_target("127.0.0.1", 4173).is_ok());
+        assert!(validate_local_target("::1", 4173).is_ok());
+        assert!(validate_local_target("192.168.1.5", 4173).is_err());
+        assert!(validate_local_target("0.0.0.0", 4173).is_err());
+    }
+
+    #[test]
+    fn ipv6_loopback_origin_is_url_safe() {
+        assert_eq!(local_http_origin("::1", 4173), "http://[::1]:4173");
+    }
+
+    #[test]
+    fn probe_requires_a_live_loopback_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+        let port = listener.local_addr().expect("listener address").port();
+        assert!(probe_local_target("127.0.0.1", port).is_ok());
+        assert!(probe_local_target("127.0.0.1", port.saturating_add(1)).is_err());
+    }
+
+    #[tokio::test]
+    async fn cloudflare_configure_uses_host_managed_credential_without_echoing_it() {
+        let session_id = "tunnel-managed-cloudflare";
+        let ctx = ToolContext::new(
+            session_id,
+            ".",
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+        .with_cloudflare_config(crate::cloudflare::CloudflareConfig {
+            api_token: "managed-secret".to_string(),
+            account_id: "managed-account".to_string(),
+        });
+        let result = TunnelTool::new()
+            .execute(
+                json!({"action": "configure", "provider": "cloudflare_tunnel"}),
+                &ctx,
+            )
+            .await;
+
+        assert!(!result.is_error, "{}", result.content);
+        assert!(!result.content.contains("managed-secret"));
+        let stored = tunnel_credential(session_id, "cloudflare_tunnel").expect("credential stored");
+        assert_eq!(stored.account_id.as_deref(), Some("managed-account"));
+        retire_tunnel_session(session_id);
+    }
+}

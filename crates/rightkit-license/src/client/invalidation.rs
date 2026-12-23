@@ -95,3 +95,40 @@ impl LicenseInvalidation {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn a_panicking_listener_does_not_stop_the_others_or_the_signal() {
+        let invalidation = LicenseInvalidation::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        invalidation.subscribe(|_| panic!("listener failure"));
+        let counted = calls.clone();
+        invalidation.subscribe(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+        invalidation.signal();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(invalidation.generation(), 1);
+    }
+
+    #[test]
+    fn a_listener_may_signal_again_without_deadlock() {
+        let invalidation = LicenseInvalidation::new();
+        let inner = invalidation.clone();
+        let fired = Arc::new(AtomicUsize::new(0));
+        let counted = fired.clone();
+        invalidation.subscribe(move |generation| {
+            // Re-entrancy: bounded by the guard so the test itself cannot loop forever.
+            if counted.fetch_add(1, Ordering::SeqCst) == 0 && generation == 1 {
+                inner.signal();
+            }
+        });
+        invalidation.signal();
+        assert_eq!(invalidation.generation(), 2);
+        assert_eq!(fired.load(Ordering::SeqCst), 2);
+    }
+}

@@ -2526,8 +2526,8 @@ mod stored_row_permission_mode_tests {
                 .create_session(&stored_row(id, config.clone()))
                 .expect("store row");
         }
-        let state =
-            DaemonState::new("test-token").with_storage(crate::api::SharedStorage::new(storage));
+        let state = crate::scratch_state::scratch_daemon()
+            .with_storage(crate::api::SharedStorage::new(storage));
         let Json(rows) = list_sessions(State(state.clone()), Query(SessionListQuery::default()))
             .await
             .expect("list sessions");
@@ -2557,8 +2557,8 @@ mod stored_row_permission_mode_tests {
                 serde_json::json!({"permissionMode": "plan", "driverKind": "claude"}),
             ))
             .expect("store parent");
-        let state =
-            DaemonState::new("test-token").with_storage(crate::api::SharedStorage::new(storage));
+        let state = crate::scratch_state::scratch_daemon()
+            .with_storage(crate::api::SharedStorage::new(storage));
         let Json(response) = fork_session_once(
             state,
             "fork-parent".to_string(),

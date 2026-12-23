@@ -415,10 +415,6 @@ fn unsupported(method: &str) -> JobError {
     )
 }
 
-fn invalid(message: impl Into<String>) -> JobError {
-    JobError::new("invalid_arguments", message)
-}
-
 fn internal(message: String) -> JobError {
     JobError::new("internal", message)
 }

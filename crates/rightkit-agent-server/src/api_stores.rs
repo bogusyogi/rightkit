@@ -116,6 +116,19 @@ pub(crate) fn workspace_trust_store_file() -> Option<PathBuf> {
         .or_else(rightkit_agent_config::workspace_trust_store_file)
 }
 
+/// Whether `root` names a folder on another computer that nobody opened here as a workspace. Only
+/// the text is judged: looking at such a folder would already contact that computer, so every route
+/// that takes a workspace root asks this before it touches the disk. Only Windows does that; on
+/// other systems such a text is a local path.
+pub(crate) fn is_unknown_network_root(root: &str) -> bool {
+    let root = root.trim();
+    cfg!(windows)
+        && rightkit_agent_policy::names_other_computer(root)
+        && !is_workspace_registered(FsPath::new(&crate::api_permissions::strip_verbatim_prefix(
+            &root.replace('/', "\\"),
+        )))
+}
+
 /// [`rightkit_agent_config::is_workspace_registered`] against the one trust store file: whether
 /// a trust decision (trusted or not) is recorded for the folder or an ancestor of it.
 #[cfg(feature = "state-store-env")]

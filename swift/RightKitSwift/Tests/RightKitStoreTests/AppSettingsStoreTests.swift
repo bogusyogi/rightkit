@@ -6,7 +6,7 @@ import Testing
 private func settingsConfig() -> AppGroupConfiguration {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rk-settings-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let suite = UserDefaults(suiteName: "rk-settings-\(UUID().uuidString)")!
+    let suite = UserDefaults(suiteName: NSTemporaryDirectory() + "rk-settings-\(UUID().uuidString)")!
     return AppGroupConfiguration(groupID: "group.test", lockDirectory: dir, defaultsOverride: suite)
 }
 

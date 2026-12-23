@@ -147,7 +147,10 @@ pub(crate) async fn import_session_handler(
         return Err(StatusCode::BAD_REQUEST);
     }
     let root = std::path::Path::new(body.workspace_root.trim());
-    if !root.is_absolute() || !root.is_dir() {
+    if !root.is_absolute()
+        || crate::api_stores::is_unknown_network_root(&body.workspace_root)
+        || !root.is_dir()
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
     // The trust gate: no chats are read into a workspace the person has not trusted.

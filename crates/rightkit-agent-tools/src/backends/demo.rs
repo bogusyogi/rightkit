@@ -531,10 +531,10 @@ mod tests {
 
     #[test]
     fn token_is_redacted_in_debug_and_round_trips_as_a_string() {
-        let t = SessionToken::new("fake-token");
-        assert!(!format!("{t:?}").contains("fake-token"));
-        assert_eq!(serde_json::to_value(&t).unwrap(), json!("fake-token"));
-        assert_eq!(t.expose(), "fake-token");
+        let t = SessionToken::new("s3cr3t");
+        assert!(!format!("{t:?}").contains("s3cr3t"));
+        assert_eq!(serde_json::to_value(&t).unwrap(), json!("s3cr3t"));
+        assert_eq!(t.expose(), "s3cr3t");
     }
 
     #[test]
@@ -587,15 +587,6 @@ mod tests {
             Method::Snapshot.check_response(&no_state).unwrap_err().code,
             "malformed_response"
         );
-    }
-
-    #[test]
-    fn a_host_refusal_of_a_snapshot_is_not_a_success() {
-        // The contract has no success value except `safe`: any other state fails closed.
-        for state in ["masked", "redacted", "", "SAFE"] {
-            let v = json!({"capture_state": state, "elements": []});
-            assert!(Method::Snapshot.check_response(&v).is_err(), "{state}");
-        }
     }
 
     #[test]

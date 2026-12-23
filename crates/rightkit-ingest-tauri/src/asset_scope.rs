@@ -84,3 +84,58 @@ pub fn ledger() -> &'static ScopeLedger {
     static LEDGER: OnceLock<ScopeLedger> = OnceLock::new();
     LEDGER.get_or_init(ScopeLedger::default)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_directory_is_granted_once() {
+        let ledger = ScopeLedger::default();
+        let calls = Cell::new(0);
+        let dir = Path::new(r"C:\ingest-test\out");
+        for _ in 0..3 {
+            ledger
+                .grant_directory_once(dir, |_| {
+                    calls.set(calls.get() + 1);
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn first_grant_reports_true_then_false() {
+        let ledger = ScopeLedger::default();
+        let dir = Path::new(r"C:\ingest-test\out");
+        assert_eq!(ledger.grant_directory_once(dir, |_| Ok(())), Ok(true));
+        assert_eq!(ledger.grant_directory_once(dir, |_| Ok(())), Ok(false));
+    }
+
+    #[test]
+    fn distinct_paths_and_kinds_are_tracked_separately() {
+        let ledger = ScopeLedger::default();
+        let a = Path::new(r"C:\ingest-test\a");
+        let b = Path::new(r"C:\ingest-test\b");
+        assert_eq!(ledger.grant_directory_once(a, |_| Ok(())), Ok(true));
+        assert_eq!(ledger.grant_directory_once(b, |_| Ok(())), Ok(true));
+        assert_eq!(ledger.grant_file_once(a, |_| Ok(())), Ok(true));
+    }
+
+    #[test]
+    fn a_failed_grant_names_the_path_and_can_be_retried() {
+        let ledger = ScopeLedger::default();
+        let dir = Path::new(r"C:\ingest-test\denied");
+        let error = ledger
+            .grant_directory_once(dir, |_| {
+                Err(tauri::Error::from(std::io::Error::other("boom")))
+            })
+            .unwrap_err();
+        assert!(error.contains("ingest-test"), "{error}");
+        assert!(error.contains("grant failed"), "{error}");
+        // The failure was not recorded, so the next attempt runs and can succeed.
+        assert_eq!(ledger.grant_directory_once(dir, |_| Ok(())), Ok(true));
+    }
+}

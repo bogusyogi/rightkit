@@ -173,17 +173,19 @@ fn load_constitution_sources(workspace_root: &str) -> Vec<ConstitutionSource> {
     if let Some(state) = state_dir() {
         candidates.push(("user".to_string(), state.join("constitution.md")));
     }
-    // Normalize through the host filesystem before joining. Windows test and
-    // API inputs can carry mixed slash styles; canonicalizing the existing
-    // workspace root makes the constitution lookup independent of that syntax.
-    let workspace_path = std::fs::canonicalize(FsPath::new(workspace_root))
-        .unwrap_or_else(|_| PathBuf::from(workspace_root));
-    candidates.push((
-        "workspace".to_string(),
-        workspace_path
-            .join(rightkit_agent_config::state_dir_name())
-            .join("constitution.md"),
-    ));
+    if !crate::api_stores::is_unknown_network_root(workspace_root) {
+        // Normalize through the host filesystem before joining. Windows test and
+        // API inputs can carry mixed slash styles; canonicalizing the existing
+        // workspace root makes the constitution lookup independent of that syntax.
+        let workspace_path = std::fs::canonicalize(FsPath::new(workspace_root))
+            .unwrap_or_else(|_| PathBuf::from(workspace_root));
+        candidates.push((
+            "workspace".to_string(),
+            workspace_path
+                .join(rightkit_agent_config::state_dir_name())
+                .join("constitution.md"),
+        ));
+    }
 
     candidates
         .into_iter()

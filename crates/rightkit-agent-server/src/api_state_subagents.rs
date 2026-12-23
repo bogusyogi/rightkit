@@ -1300,6 +1300,35 @@ pub(crate) fn governed_workspace_worktree_pool(
     ))
 }
 
+/// Why git, confined to the workspace alone, cannot make a worktree in it, or `None` when it can.
+fn confined_worktree_refusal(parent_workspace: &str) -> Option<String> {
+    let workspace = std::path::Path::new(parent_workspace);
+    rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
+        workspace,
+        workspace,
+        &workspace.join(rightkit_agent_config::state_dir_name()),
+    )
+}
+
+/// Why the older way, where git may write to the main repository, cannot make a worktree at `path`,
+/// or `None` when it can.
+pub(crate) fn plain_worktree_refusal(
+    parent_workspace: &str,
+    path: &std::path::Path,
+) -> Option<String> {
+    rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
+        std::path::Path::new(parent_workspace),
+        std::path::Path::new(&crate::api_environments::managed_sandbox_root(
+            parent_workspace,
+        )),
+        path,
+    )
+}
+
+/// Two `git worktree add` in one repository at the same moment can fail: one reads the record the
+/// other has only half written ("failed to read .git/worktrees/<name>/commondir").
+static WORKTREE_ADD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub(crate) async fn prepare_subagent_workspace(
     parent_workspace: &str,
     role: &str,
@@ -1320,13 +1349,28 @@ pub(crate) async fn prepare_subagent_workspace(
     // Only anonymous detached worktrees owned by this cleanup path are
     // interchangeable. Explicit paths, branches, and retained checkouts keep
     // existing caller-selected git semantics below.
-    if worktree.path.is_none()
+    let interchangeable = worktree.path.is_none()
         && worktree
             .branch
             .as_deref()
             .is_none_or(|branch| branch.trim().is_empty())
-        && worktree.cleanup
-    {
+        && worktree.cleanup;
+    // The pool confines git to the workspace; the older path below confines it to the main
+    // repository. Where the repository's data lies outside that, git is not started.
+    let refusal = if interchangeable {
+        confined_worktree_refusal(parent_workspace)
+    } else if worktree.path.is_none() {
+        plain_worktree_refusal(parent_workspace, std::path::Path::new(&path))
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
+        return Err(format!("failed to create sub-agent worktree: {reason}"));
+    }
+    // A git that hangs must not hold up every later sub-agent: after a minute, go on without the turn.
+    let turn = std::time::Duration::from_secs(60);
+    let _one_at_a_time = tokio::time::timeout(turn, WORKTREE_ADD.lock()).await.ok();
+    if interchangeable {
         let process_adapter =
             crate::main_runtime::governed_child_process_launcher().map_err(|error| {
                 format!("sub-agent worktree process authority unavailable: {error}")
@@ -1530,6 +1574,8 @@ pub struct RunBudgetLedger {
     /// so the lock overhead stays minimal.
     cumulative_used: u32,
     concurrent_in_flight: u32,
+    /// Like `cumulative_used`, but a new run does not reset it: a child may outlive the run.
+    started: u32,
 }
 
 impl RunBudgetLedger {
@@ -1538,7 +1584,13 @@ impl RunBudgetLedger {
             budget,
             cumulative_used: 0,
             concurrent_in_flight: 0,
+            started: 0,
         }
+    }
+
+    /// Children started so far, over all runs.
+    pub(crate) fn started(&self) -> u32 {
+        self.started
     }
 
     pub fn cumulative_used(&self) -> u32 {
@@ -1591,6 +1643,7 @@ impl RunBudgetLedger {
         }
         self.cumulative_used = self.cumulative_used.saturating_add(1);
         self.concurrent_in_flight = self.concurrent_in_flight.saturating_add(1);
+        self.started = self.started.saturating_add(1);
         BudgetDecision::Admit
     }
 
@@ -1610,6 +1663,7 @@ impl RunBudgetLedger {
     pub fn rollback_after_admit(&mut self) {
         self.concurrent_in_flight = self.concurrent_in_flight.saturating_sub(1);
         self.cumulative_used = self.cumulative_used.saturating_sub(1);
+        self.started = self.started.saturating_sub(1);
     }
 }
 

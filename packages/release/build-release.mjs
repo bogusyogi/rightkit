@@ -37,6 +37,7 @@ import { commandOutputPortable, releaseEnvironment, resolveReleaseLayout, runBui
 import { acquireCacheLease, acquireSuiteBuildSlot, applyCachePrune, assertWriteVolumeFloors, inspectCache, inspectWriteVolumes, markCacheEntrySuccessful, planCachePrune, readCachePolicy, resolveCacheLayout, resolveSharedCacheIdentity, resolveSharedCacheRoot } from "./cache-policy.mjs";
 import { createTargetBridge } from "./target-bridge.mjs";
 import { signingReceiptPath } from "./signing-receipts.mjs";
+import { assertSealedWindowsBinaries } from "./sign-windows.mjs";
 import { MEDIA_SIDECAR_RECEIPT_NAME, validateMediaSidecarConfig, validateMediaSidecarReceipt, windowsSidecarSigningProblems } from "./media-sidecar.mjs";
 import { validateNotarizationReceipt } from "./macos-notarization.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
@@ -858,6 +859,10 @@ function sealRelease({ gateAdmission = null, lockfiles, builtCommit, repoRoot = 
       : { role: [...roles].sort().join("+"), name, sha256: hashFile(source), sizeBytes: statSync(source).size });
     artifactInputs.push({ source, name });
   }
+  // Every Windows binary that is about to be sealed, read from the sealed copy: preSeal ran after the worker's own check (rightkit#2302).
+  try {
+    assertSealedWindowsBinaries({ platform, files: files.map((file) => path.join(temp, file.name)) });
+  } catch (error) { fail(error.message); }
   const routes = sealedArtifactRoutes({ target, config, sourceNames, resolveArtifactPath });
   const hardeningTargets = hardeningScanTargets(target);
   const hardeningScanned = hardeningTargets.length > 0;

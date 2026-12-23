@@ -2530,3 +2530,364 @@ impl<'a, 'policy> Writer<'a, 'policy> {
         prefix
     }
 }
+
+#[cfg(test)]
+mod file_citations_tests;
+
+#[cfg(test)]
+mod followups_tests;
+#[cfg(test)]
+mod list_spacing_tests;
+#[cfg(test)]
+mod task_list_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::text::Text;
+
+    fn render_markdown_text_with_width(input: &str, width: Option<usize>) -> Text<'static> {
+        Text::from(
+            render_markdown_lines_with_width_and_cwd(input, width, /*cwd*/ None)
+                .into_iter()
+                .map(|line| line.line)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn render_markdown_text(input: &str) -> Text<'static> {
+        render_markdown_text_with_width(input, /*width*/ None)
+    }
+
+    fn lines_to_strings(text: &Text<'_>) -> Vec<String> {
+        text.lines
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.clone())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wraps_plain_text_when_width_provided() {
+        let markdown = "This is a simple sentence that should wrap.";
+        let rendered = render_markdown_text_with_width(markdown, Some(16));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "This is a simple".to_string(),
+                "sentence that".to_string(),
+                "should wrap.".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_list_items_preserving_indent() {
+        let markdown = "- first second third fourth";
+        let rendered = render_markdown_text_with_width(markdown, Some(14));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec!["• first second".to_string(), "  third fourth".to_string(),]
+        );
+    }
+
+    #[test]
+    fn wraps_nested_lists() {
+        let markdown =
+            "- outer item with several words to wrap\n  - inner item that also needs wrapping";
+        let rendered = render_markdown_text_with_width(markdown, Some(20));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "• outer item with".to_string(),
+                "  several words to".to_string(),
+                "  wrap".to_string(),
+                "    • inner item".to_string(),
+                "      that also".to_string(),
+                "      needs wrapping".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_ordered_lists() {
+        let markdown = "1. ordered item contains many words for wrapping";
+        let rendered = render_markdown_text_with_width(markdown, Some(18));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "1. ordered item".to_string(),
+                "   contains many".to_string(),
+                "   words for".to_string(),
+                "   wrapping".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_blockquotes() {
+        let markdown = "> block quote with **content** that should wrap nicely";
+        let rendered =
+            render_markdown_lines_with_width_and_cwd(markdown, Some(22), /*cwd*/ None);
+        let lines: Vec<_> = rendered.iter().map(|line| line.line.to_string()).collect();
+        assert_eq!(
+            lines,
+            vec![
+                "> block quote with".to_string(),
+                "> content that should".to_string(),
+                "> wrap nicely".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_blockquotes_inside_lists() {
+        let markdown = "- list item\n  > block quote inside list that wraps";
+        let rendered = render_markdown_text_with_width(markdown, Some(24));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "• list item".to_string(),
+                "  > block quote inside".to_string(),
+                "  > list that wraps".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_list_items_containing_blockquotes() {
+        let markdown = "1. item with quote\n   > quoted text that should wrap";
+        let rendered = render_markdown_text_with_width(markdown, Some(24));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "1. item with quote".to_string(),
+                "   > quoted text that".to_string(),
+                "   > should wrap".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn does_not_wrap_code_blocks() {
+        let markdown = "````\nfn main() { println!(\"hi from a long line\"); }\n````";
+        let rendered = render_markdown_text_with_width(markdown, Some(10));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec!["fn main() { println!(\"hi from a long line\"); }".to_string(),]
+        );
+    }
+
+    #[test]
+    fn does_not_split_long_url_like_token_without_scheme() {
+        let url_like =
+            "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890";
+        let rendered = render_markdown_text_with_width(url_like, Some(24));
+        let lines = lines_to_strings(&rendered);
+
+        assert_eq!(
+            lines.iter().filter(|line| line.contains(url_like)).count(),
+            1,
+            "expected full URL-like token in one rendered line, got: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn crlf_code_block_no_extra_blank_lines() {
+        // pulldown-cmark can split CRLF code blocks into multiple Text events.
+        // The buffer must concatenate them verbatim — no inserted separators.
+        let markdown = "```rust\r\nfn main() {}\r\n    line2\r\n```\r\n";
+        let rendered = render_markdown_text(markdown);
+        let lines = lines_to_strings(&rendered);
+        // Should be exactly two code lines; no spurious blank line between them.
+        assert_eq!(
+            lines,
+            vec!["fn main() {}".to_string(), "    line2".to_string()],
+            "CRLF code block should not produce extra blank lines: {lines:?}"
+        );
+    }
+
+    // ---------------------------------------------------------------
+    // Type alias for calling private associated functions on Writer.
+    // ---------------------------------------------------------------
+    type W<'a> = Writer<'a, 'a>;
+
+    /// Build a single-line `TableCell` from plain text.
+    fn make_cell(text: &str) -> TableCell {
+        let mut cell = TableCell::default();
+        cell.push_annotated(Line::from(text.to_string()).into(), &[]);
+        cell
+    }
+
+    fn make_body_row(cells: Vec<TableCell>, has_table_pipe_syntax: bool) -> TableBodyRow {
+        TableBodyRow {
+            cells,
+            has_table_pipe_syntax,
+        }
+    }
+
+    // ===== Column-metrics unit tests =====
+
+    #[test]
+    fn column_widths_bulk_shrink_large_token_heavy_column() {
+        let metrics = [
+            TableColumnMetrics {
+                max_width: 1_000_000,
+                header_token_width: 4,
+                body_token_width: 1_000_000,
+                kind: TableColumnKind::TokenHeavy,
+            },
+            TableColumnMetrics {
+                max_width: 8,
+                header_token_width: 5,
+                body_token_width: 8,
+                kind: TableColumnKind::Compact,
+            },
+        ];
+
+        assert_eq!(
+            W::compute_column_widths(&metrics, /*available_width*/ Some(24)),
+            Some(vec![16, 8])
+        );
+    }
+
+    // ===== Spillover-detection unit tests =====
+
+    #[test]
+    fn spillover_detects_single_cell_row() {
+        let row = make_body_row(
+            vec![make_cell("some trailing text")],
+            /*has_table_pipe_syntax*/ false,
+        );
+        assert!(W::is_spillover_row(&row, /*next_row*/ None));
+    }
+
+    #[test]
+    fn spillover_keeps_single_cell_row_with_table_pipe_syntax() {
+        let row = make_body_row(
+            vec![make_cell("some sparse value")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        assert!(!W::is_spillover_row(&row, /*next_row*/ None));
+    }
+
+    #[test]
+    fn spillover_detects_label_followed_by_html() {
+        // cell 0 = "HTML block:" and next_row cell 0 = "<div>x</div>"
+        let row = make_body_row(
+            vec![make_cell("HTML block:"), make_cell(""), make_cell("")],
+            /*has_table_pipe_syntax*/ false,
+        );
+        let next = make_body_row(
+            vec![make_cell("<div>x</div>"), make_cell(""), make_cell("")],
+            /*has_table_pipe_syntax*/ false,
+        );
+        assert!(W::is_spillover_row(&row, Some(&next)));
+    }
+
+    #[test]
+    fn spillover_keeps_label_when_next_is_not_html() {
+        // cell 0 = "Status:" and next_row cell 0 = "ok" → not spillover (not HTML)
+        let row = make_body_row(
+            vec![make_cell("Status:"), make_cell(""), make_cell("")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        let next = make_body_row(
+            vec![make_cell("ok"), make_cell(""), make_cell("")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        assert!(!W::is_spillover_row(&row, Some(&next)));
+    }
+
+    #[test]
+    fn wrapped_table_url_fragments_keep_complete_web_destination() {
+        let destination = "https://example.com/a/very/long/path/to/a/table/artifact";
+        let markdown = format!("| Item | URL |\n| --- | --- |\n| report | {destination} |\n");
+        let lines = render_markdown_lines_with_width_and_cwd(
+            &markdown,
+            /*width*/ Some(32),
+            /*cwd*/ None,
+        );
+        let linked_rows = lines
+            .iter()
+            .filter(|line| !line.hyperlinks.is_empty())
+            .collect::<Vec<_>>();
+
+        assert!(
+            linked_rows.len() > 1,
+            "expected a URL wrapped across table rows"
+        );
+        assert!(linked_rows.iter().all(|line| {
+            line.hyperlinks
+                .iter()
+                .all(|link| link.destination == destination)
+        }));
+    }
+
+    #[test]
+    fn key_value_table_keeps_web_annotations() {
+        let destination = "https://example.com/a/very/long/path";
+        let markdown = format!(
+            "| c1 | c2 | c3 | c4 | c5 | c6 |\n| --- | --- | --- | --- | --- | --- |\n| {destination} | 2 | 3 | 4 | 5 | 6 |\n"
+        );
+        let lines = render_markdown_lines_with_width_and_cwd(
+            &markdown,
+            /*width*/ Some(20),
+            /*cwd*/ None,
+        );
+        let destinations = lines
+            .iter()
+            .flat_map(|line| line.hyperlinks.iter().map(|link| link.destination.as_str()))
+            .collect::<Vec<_>>();
+
+        assert!(!destinations.is_empty());
+        assert!(destinations.iter().all(|link| *link == destination));
+    }
+
+    #[test]
+    fn does_not_annotate_code_or_non_web_markdown_links() {
+        let markdown = "`https://example.com/inline`\n\n```text\nhttps://example.com/block\n```\n\n[mail](mailto:test@example.com)\n\n[https://example.com/label](mailto:test@example.com)\n\n| Target |\n| --- |\n| [https://example.com/table-label](mailto:test@example.com) |";
+        let lines = render_markdown_lines_with_width_and_cwd(
+            markdown,
+            /*width*/ Some(80),
+            /*cwd*/ None,
+        );
+
+        assert!(lines.iter().all(|line| line.hyperlinks.is_empty()));
+    }
+
+    #[test]
+    fn pipe_table_fallback_keeps_web_annotations() {
+        let destination = "https://example.com/a/long/path";
+        let target = "https://target.example/path";
+        let code_url = "https://code.example/not-a-link";
+        let markdown = format!(
+            "| URL | Code | Label |\n| --- | --- | --- |\n| {destination} | `{code_url}` | [https://shown.example]({target}) |\n"
+        );
+        let lines = render_markdown_lines_with_width_and_cwd(
+            &markdown,
+            /*width*/ Some(5),
+            /*cwd*/ None,
+        );
+        let destinations = lines
+            .iter()
+            .flat_map(|line| line.hyperlinks.iter().map(|link| link.destination.as_str()))
+            .collect::<Vec<_>>();
+
+        assert!(destinations.contains(&destination));
+        assert!(destinations.contains(&target));
+        assert!(!destinations.contains(&code_url));
+        assert!(!destinations.contains(&"https://shown.example"));
+    }
+}

@@ -2619,7 +2619,7 @@ mod mount_tests {
 
     #[tokio::test]
     async fn workflow_routes_are_served_once_without_a_v1_copy() {
-        let router = super::router().with_state(crate::api::DaemonState::new("test-token"));
+        let router = super::router().with_state(crate::scratch_state::scratch_daemon());
         let status = |path: &'static str| {
             let router = router.clone();
             async move {

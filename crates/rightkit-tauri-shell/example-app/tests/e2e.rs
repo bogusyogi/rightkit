@@ -253,6 +253,7 @@ fn assert_window_server_background(pid: u32) {
 }
 
 #[test]
+#[ignore = "opens real windows and may write a login item; run it alone, by name, with --ignored"]
 fn shell_hardens_the_webview_and_wires_menu_tray_links_engine_and_exit() {
     let _snap = begin();
     let tracker = Tracker::new();
@@ -698,6 +699,7 @@ fn shell_hardens_the_webview_and_wires_menu_tray_links_engine_and_exit() {
 }
 
 #[test]
+#[ignore = "opens real windows and may write a login item; run it alone, by name, with --ignored"]
 fn window_geometry_is_saved_and_restored_across_launches() {
     let _snap = begin();
     let tracker = Tracker::new();
@@ -863,6 +865,7 @@ fn native_menu_bar_matches_the_spec_through_accessibility() {
 }
 
 #[test]
+#[ignore = "opens real windows and may write a login item; run it alone, by name, with --ignored"]
 fn closing_the_window_keeps_a_tray_app_running_and_a_second_launch_brings_it_back() {
     let _snap = begin();
     let tracker = Tracker::new();
@@ -926,6 +929,7 @@ fn closing_the_window_keeps_a_tray_app_running_and_a_second_launch_brings_it_bac
 /// `@rightkit/tauri-shell` bridge (`shell.bridge()` is type-checked against `AppShellBridge` when the
 /// bundle is built): theme mirrored natively, link routing, and native actions run commands.
 #[test]
+#[ignore = "opens real windows and may write a login item; run it alone, by name, with --ignored"]
 fn app_shell_runs_on_the_real_shell_bridge() {
     let _snap = begin();
     let tracker = Tracker::new();
@@ -1000,6 +1004,7 @@ fn app_shell_runs_on_the_real_shell_bridge() {
 }
 
 #[test]
+#[ignore = "opens real windows and may write a login item; run it alone, by name, with --ignored"]
 fn shell_native_capabilities_cover_paths_ranges_errors_presence_dnd_idle_and_recovery() {
     let _snap = begin();
     let tracker = Tracker::new();
@@ -1124,6 +1129,7 @@ fn shell_native_capabilities_cover_paths_ranges_errors_presence_dnd_idle_and_rec
 }
 
 #[test]
+#[ignore = "opens real windows and may write a login item; run it alone, by name, with --ignored"]
 fn shell_native_notification_delivery_gate() {
     let _snap = begin();
     let tracker = Tracker::new();

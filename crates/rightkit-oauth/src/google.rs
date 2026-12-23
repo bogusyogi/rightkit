@@ -649,3 +649,6 @@ impl GoogleSession {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

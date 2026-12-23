@@ -151,3 +151,77 @@ fn plugin_launch_adapter() -> std::sync::Arc<dyn rightkit_sandbox::execution::Pr
 {
     std::sync::Arc::new(crate::shell::NativeCommandSandboxAdapter)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plugin(metadata: PluginToolMetadata) -> PluginTool {
+        PluginTool::new(
+            "contributed",
+            "plugin.test",
+            ".",
+            "entry",
+            Some(metadata),
+            PluginSandboxPolicy::default(),
+        )
+    }
+
+    #[test]
+    fn plugin_metadata_drives_capability_and_durable_write_policy() {
+        let network = plugin(PluginToolMetadata {
+            description: String::new(),
+            input_schema: serde_json::json!({"type": "object"}),
+            read_only: true,
+            network_access: true,
+            data_access: vec![PluginDataAccess::WorkspaceRead],
+            output_media_type: "application/json".into(),
+        });
+        assert_eq!(
+            network.capability_class(),
+            Some(rightkit_agent_policy::CapabilityClass::Network)
+        );
+        assert_eq!(
+            network.process_resource_kind(),
+            Some(rightkit_agent_engine_runtime_resources::ResourceKind::ChildProcess)
+        );
+        assert_eq!(network.durable_write_kind(&Value::Null), None);
+
+        let writer = plugin(PluginToolMetadata {
+            description: String::new(),
+            input_schema: serde_json::json!({"type": "object"}),
+            read_only: false,
+            network_access: false,
+            data_access: vec![PluginDataAccess::WorkspaceWrite],
+            output_media_type: "text/plain".into(),
+        });
+        assert_eq!(
+            writer.capability_class(),
+            Some(rightkit_agent_policy::CapabilityClass::Shell)
+        );
+        assert_eq!(
+            writer.durable_write_kind(&Value::Null),
+            Some(rightkit_agent_policy::DurableWriteKind::ShellCommand)
+        );
+    }
+
+    #[test]
+    fn secrets_declaration_is_the_highest_risk_capability() {
+        let tool = plugin(PluginToolMetadata {
+            description: String::new(),
+            input_schema: serde_json::json!({"type": "object"}),
+            read_only: true,
+            network_access: true,
+            data_access: vec![PluginDataAccess::Secrets],
+            output_media_type: "application/json".into(),
+        });
+        assert_eq!(
+            tool.capability_class(),
+            Some(rightkit_agent_policy::CapabilityClass::Secrets)
+        );
+        assert_eq!(
+            tool.process_resource_kind(),
+            Some(rightkit_agent_engine_runtime_resources::ResourceKind::ChildProcess)
+        );
+    }
+}

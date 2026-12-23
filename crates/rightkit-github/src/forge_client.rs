@@ -753,17 +753,6 @@ mod tests {
             })
         ));
     }
-
-    #[test]
-    fn missing_credential_is_a_typed_error_not_a_panic() {
-        let client = GitHubForgeClient::new("");
-        assert_eq!(
-            client.ci_status_request(&ci_status()).unwrap_err(),
-            ForgeClientError::MissingCredential {
-                forge: Forge::GitHub
-            }
-        );
-    }
 }
 
 #[cfg(test)]

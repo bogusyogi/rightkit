@@ -729,3 +729,23 @@ mod strict_tests {
         assert!(validate_args_strict(&json!({"type": "object"}), &Value::Null).is_ok());
     }
 }
+
+#[cfg(test)]
+mod object_tests {
+    use super::*;
+
+    #[test]
+    fn an_object_tool_refuses_extra_properties_and_names_the_required_ones() {
+        let tool = ToolSpec::object(
+            "apps_detail",
+            "One app.",
+            Effect::Observe,
+            Ask::Never,
+            serde_json::json!({"app": {"type": "string"}}),
+            &["app"],
+        );
+        assert_eq!(tool.input_schema["additionalProperties"], false);
+        assert_eq!(tool.input_schema["required"], serde_json::json!(["app"]));
+        assert_eq!(tool.consequence, Consequence::Reversible);
+    }
+}

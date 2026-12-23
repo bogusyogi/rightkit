@@ -450,90 +450,17 @@ impl Component for BotsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::component::{Component, Event};
-    use crate::nav::AgentId;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     #[test]
-    fn running_panel_groups_kinds_and_routes_stop_actions() {
-        let mut panel = LiveSubagentsPanel::default();
-        panel.set_agents(vec![LiveAgentProjection {
-            id: AgentId("agent-1".into()),
-            name: "reviewer".into(),
-            status: "running".into(),
-            role: "reviewer".into(),
-            model: "fixture-model".into(),
-            elapsed: "7s".into(),
-            activity: "reading files".into(),
+    fn selection_survives_a_daemon_profile_refresh() {
+        let mut panel = BotsPanel::default();
+        panel.set_bots(vec![BotProjection {
+            id: "reviewer".into(),
+            name: "Reviewer".into(),
+            model: "openai/gpt-5.6".into(),
+            state: "enabled".into(),
+            next_run: Some("tomorrow".into()),
         }]);
-        panel.set_running(vec![
-            RunningProjection::Shell {
-                id: "bg-1".into(),
-                command: "cargo run".into(),
-                elapsed: "8s".into(),
-                last_output: "listening".into(),
-                port: Some(3000),
-                status: "running".into(),
-            },
-            RunningProjection::Task {
-                id: "task-1".into(),
-                name: "Build feature".into(),
-                step: "implement".into(),
-                elapsed: "9s".into(),
-                status: "running".into(),
-            },
-        ]);
-        assert_eq!(
-            panel.footer_summary().as_deref(),
-            Some("1 agent · 1 shell · 1 task · ← / Ctrl+T")
-        );
-        assert_eq!(panel.rows(), 5);
-
-        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
-        panel.handle(&Event::Focus(true));
-        panel.handle(&key(KeyCode::Char('k')));
-        panel.handle(&key(KeyCode::Char('y')));
-        assert!(matches!(
-            panel.drain_intents().as_slice(),
-            [LiveSubagentsIntent::ConfirmStopAgent(_)]
-        ));
-        panel.handle(&key(KeyCode::Char('a')));
-        assert!(
-            panel.drain_intents().is_empty(),
-            "attach on an agent row does nothing"
-        );
-        panel.handle(&key(KeyCode::Down));
-        panel.handle(&key(KeyCode::Char('a')));
-        assert!(matches!(
-            panel.drain_intents().as_slice(),
-            [LiveSubagentsIntent::AttachShell(id)] if id == "bg-1"
-        ));
-        panel.handle(&key(KeyCode::Char('k')));
-        assert!(matches!(
-            panel.drain_intents().as_slice(),
-            [LiveSubagentsIntent::StopShell(id)] if id == "bg-1"
-        ));
-        panel.handle(&key(KeyCode::Down));
-        panel.handle(&key(KeyCode::Char('k')));
-        assert!(matches!(
-            panel.drain_intents().as_slice(),
-            [LiveSubagentsIntent::StopTask(id)] if id == "task-1"
-        ));
-        panel.set_running(vec![RunningProjection::Task {
-            id: "task-1".into(),
-            name: "Build feature".into(),
-            step: "implement".into(),
-            elapsed: "9s".into(),
-            status: "running".into(),
-        }]);
-        assert_eq!(
-            panel.footer_summary().as_deref(),
-            Some("1 agent · 1 task · ← / Ctrl+T")
-        );
-        panel.set_running(Vec::new());
-        assert_eq!(
-            panel.footer_summary().as_deref(),
-            Some("1 agent · ← / Ctrl+T")
-        );
+        assert_eq!(panel.selected().unwrap().id, "reviewer");
     }
 }

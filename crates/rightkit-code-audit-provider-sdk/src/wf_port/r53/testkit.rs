@@ -267,3 +267,49 @@ pub fn normalize_provider_result(
     validate_provider_result(&normalized)?;
     Ok(normalized)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn path_denominator_dedupes_sorts_and_excludes() {
+        let paths = vec![
+            "b/x".to_string(),
+            "a/x".to_string(),
+            "b/x".to_string(),
+            "node_modules/y".to_string(),
+        ];
+        let d = path_denominator(&paths, &["node_modules".to_string()]);
+        assert_eq!(d.paths, vec!["a/x".to_string(), "b/x".to_string()]);
+        assert_eq!(d.path_count, 2);
+    }
+
+    #[test]
+    fn validate_provider_record_requires_all_four_fields() {
+        assert!(validate_provider_record(
+            &json!({"id": "x", "providerVersion": "1", "role": "r", "phase": "p"})
+        ));
+        assert!(!validate_provider_record(
+            &json!({"id": "x", "providerVersion": "1", "role": "r"})
+        ));
+        assert!(!validate_provider_record(
+            &json!({"id": "", "providerVersion": "1", "role": "r", "phase": "p"})
+        ));
+    }
+
+    #[test]
+    fn validate_provider_result_rejects_invalid_status() {
+        let r = json!({"schemaVersion": 1, "provider": "x", "status": "invalid-status", "complete": true});
+        let e = validate_provider_result(&r).unwrap_err();
+        assert_eq!(e.field, "status");
+    }
+
+    #[test]
+    fn validate_provider_result_rejects_null_array_field() {
+        let r = json!({"schemaVersion": 1, "provider": "x", "status": "pass", "complete": true, "findings": null});
+        let e = validate_provider_result(&r).unwrap_err();
+        assert_eq!(e.field, "findings");
+    }
+}

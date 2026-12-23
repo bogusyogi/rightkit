@@ -275,6 +275,19 @@ pub struct PickOptions {
     pub keep_shortcuts: bool,
 }
 
+impl PickOptions {
+    /// Drop a network starting folder that holds nothing opened: the dialog would contact its server.
+    /// Only an absolute path is a folder here: Windows also takes `file://server/share`.
+    fn without_unopened_directory(mut self, broker: &crate::broker::PathBroker) -> Self {
+        self.directory = self.directory.filter(|dir| {
+            std::path::Path::new(dir).is_absolute()
+                && (broker.refuse_unopened_network(dir).is_ok()
+                    || broker.granted_at_or_above_by_text(dir))
+        });
+        self
+    }
+}
+
 /// The picked path, canonicalised and granted to the path broker; `None` when the person closed the
 /// dialog. The grant is the person's own choice, so the app reads the file without a second prompt.
 #[cfg(feature = "dialog")]
@@ -349,6 +362,7 @@ pub async fn rk_shell_pick_file(
 ) -> Result<Option<String>, ShellError> {
     guard_command(&webview, "rk_shell_pick_file")?;
     let app = webview.app_handle().clone();
+    let options = options.without_unopened_directory(&app.state::<ShellState>().broker);
     tauri::async_runtime::spawn_blocking(move || pick_blocking(&app, &options, false))
         .await
         .map_err(|e| ShellError::Other(format!("file dialog: {e}")))?
@@ -362,6 +376,7 @@ pub async fn rk_shell_pick_folder(
 ) -> Result<Option<String>, ShellError> {
     guard_command(&webview, "rk_shell_pick_folder")?;
     let app = webview.app_handle().clone();
+    let options = options.without_unopened_directory(&app.state::<ShellState>().broker);
     tauri::async_runtime::spawn_blocking(move || pick_blocking(&app, &options, true))
         .await
         .map_err(|e| ShellError::Other(format!("folder dialog: {e}")))?
@@ -1154,6 +1169,46 @@ mod secret_guard_tests {
                 .map(|(_, body)| body.trim_start());
             let guard = format!("guard_command(&webview, \"{name}\")");
             assert!(body.is_some_and(|body| body.starts_with(&guard)), "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_picker_starts_in_no_network_folder_that_holds_nothing_opened() {
+        let broker = crate::broker::PathBroker::default();
+        let kept = |dir: &str| {
+            let options = super::PickOptions {
+                directory: Some(dir.into()),
+                ..Default::default()
+            };
+            options.without_unopened_directory(&broker).directory
+        };
+        assert_eq!(kept(r"\\server\share"), None);
+        assert_eq!(kept("//server/share"), None);
+        assert_eq!(kept("file://server/share"), None);
+        let local = std::env::temp_dir().to_string_lossy().into_owned();
+        assert_eq!(kept(&local), Some(local));
+    }
+
+    #[test]
+    fn the_exempt_commands_own_url_policy_binds_every_caller() {
+        use crate::commands::{external_url_shape_allowed, MAX_EXTERNAL_URL_BYTES};
+        assert!(external_url_shape_allowed("https://example.com/a?b=c"));
+        assert!(external_url_shape_allowed("mailto:a@example.com"));
+        assert!(!external_url_shape_allowed("https://example.com/\nHost: x"));
+        assert!(!external_url_shape_allowed("https://example.com/\u{0}"));
+        let long = format!("https://example.com/{}", "a".repeat(MAX_EXTERNAL_URL_BYTES));
+        assert!(!external_url_shape_allowed(&long));
+        // The scheme allowlist (`opener::open_checked`) is the other half.
+        for refused in [
+            "file:///C:/x",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "ms-settings:",
+        ] {
+            assert!(!crate::nav::external_scheme_allowed(refused), "{refused}");
         }
     }
 }

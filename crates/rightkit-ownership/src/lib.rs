@@ -46,6 +46,9 @@ pub mod types;
 pub mod verdict;
 pub mod worker;
 
+#[cfg(test)]
+mod tests;
+
 /// The ownership capability catalog the scanner enforces, embedded at build time. A
 /// byte-identical copy of `packages/release/rightkit-ownership.json` (a test fails on
 /// drift), so the crate works from crates.io without the source tree.

@@ -93,3 +93,21 @@ fn decode_blob(bytes: &[u8]) -> Option<String> {
 fn read_impl(_service: &str) -> Option<String> {
     None
 }
+
+#[cfg(test)]
+mod tests {
+    #[cfg(windows)]
+    use super::decode_blob;
+
+    #[cfg(windows)]
+    #[test]
+    fn decodes_utf16_and_utf8_blobs() {
+        let utf16: Vec<u8> = "nvapi-x"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        assert_eq!(decode_blob(&utf16).as_deref(), Some("nvapi-x"));
+        assert_eq!(decode_blob(b"nvapi-y").as_deref(), Some("nvapi-y"));
+        assert_eq!(decode_blob(b""), None);
+    }
+}

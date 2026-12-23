@@ -161,11 +161,9 @@ pub(super) mod shim {
 
 /// `~/.claude/sessions`, or `$CLAUDE_CONFIG_DIR/sessions` when that is set.
 pub fn sessions_dir() -> PathBuf {
-    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+    match crate::chat::env_folder("CLAUDE_CONFIG_DIR") {
         Some(dir) => PathBuf::from(dir).join("sessions"),
-        None => rightkit_app_host::account_home()
-            .join(".claude")
-            .join("sessions"),
+        None => crate::chat::account_home().join(".claude").join("sessions"),
     }
 }
 
@@ -225,7 +223,7 @@ pub fn sessions_dirs() -> Vec<(PathBuf, Option<String>)> {
     type Key = (PathBuf, PathBuf);
     type Dirs = Vec<(PathBuf, Option<String>)>;
     static CACHE: std::sync::Mutex<Option<(Key, Instant, Dirs)>> = std::sync::Mutex::new(None);
-    let key = (rightkit_app_host::account_home(), sessions_dir());
+    let key = (crate::chat::account_home(), sessions_dir());
     if let Ok(cache) = CACHE.lock()
         && let Some((cached, at, dirs)) = cache.as_ref()
         && *cached == key
@@ -242,11 +240,11 @@ pub fn sessions_dirs() -> Vec<(PathBuf, Option<String>)> {
 
 fn sessions_dirs_now() -> Vec<(PathBuf, Option<String>)> {
     let own = sessions_dir();
-    let account = rightkit_app_host::account_home();
+    let account = crate::chat::account_home();
     // An explicit `$CLAUDE_CONFIG_DIR` outside the account's profiles (a test fixture) names the one
     // Claude config this process works with. One inside `ClaudeProfiles` is a real second profile (the
     // Dell's Claude B), which must still see the account's other chats.
-    if std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+    if crate::chat::env_folder("CLAUDE_CONFIG_DIR").is_some()
         && !own.starts_with(account.join("ClaudeProfiles"))
     {
         return vec![(own, None)];
@@ -404,6 +402,10 @@ fn is_claude_code(exe: Option<&Path>, cmd: &[std::ffi::OsString]) -> bool {
 /// process's environment block) and finds the registry file `<config>/sessions/<pid>.json`
 /// each one wrote. Cached for `SCAN_TTL`.
 pub fn running_claude_scan() -> RunningScan {
+    // A unit test never looks at the Claude processes of this computer.
+    if cfg!(test) {
+        return RunningScan::default();
+    }
     static CACHE: Mutex<Option<(Instant, RunningScan)>> = Mutex::new(None);
     {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -618,7 +620,7 @@ fn desktop_slot_roots(account: &Path) -> Vec<(PathBuf, Option<String>)> {
         // `home::env_var`, not the raw variables: from a Claude B shell they point into
         // ClaudeProfiles, which would list B's folder as Desktop's own.
         (
-            rightkit_app_host::env_var("APPDATA").map(|a| PathBuf::from(a).join("Claude")),
+            crate::chat::app_data_folder().map(|a| a.join("Claude")),
             rightkit_app_host::state_root().map(|root| root.join("claude-desktop")),
         )
     };
@@ -655,7 +657,7 @@ fn desktop_slot_roots(account: &Path) -> Vec<(PathBuf, Option<String>)> {
 /// `<profile>/AppData/Roaming/Claude` on Windows, with the profile's own `home` folder tried
 /// too). Only the default folder's Desktop takes the `claude://` link a wake uses.
 pub fn desktop_chat_roots() -> Vec<(PathBuf, Option<String>, bool)> {
-    let account = rightkit_app_host::account_home();
+    let account = crate::chat::account_home();
     let mut out: Vec<(PathBuf, Option<String>, bool)> = desktop_slot_roots(&account)
         .into_iter()
         .map(|(root, label)| {
