@@ -991,7 +991,7 @@ export function ofAnotherUnit(failure, folders) {
 // such a build hands it the named folders and the files of no unit. A rule in neither list always runs with every file: nothing is left
 // out by silence. Push, CI and publish name nothing and run every rule over every file.
 export const RULE_UNITS = Object.freeze({ "consumer-recipe": ["crates"], "npm-recipe": ["packages"], "npm-surface": ["packages"] });
-export const FILE_SCANNERS = Object.freeze(new Set(["retired-alias", "file-url", "suite-updater-key", "engine-record-store"]));
+export const FILE_SCANNERS = Object.freeze(new Set(["retired-alias", "file-url", "suite-updater-key", "engine-record-store", "suite-key-literal", "qa-platform", "scenario-skip", "ffmpeg-release-escape", "doc-comment-bare-cr"]));
 const within = (folder, root) => folder === root || folder.startsWith(`${root}/`);
 const unitOf = (file) => /^(?:crates|packages)\/[^/]+(?=\/)/.exec(file)?.[0] ?? null;
 
