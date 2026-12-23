@@ -132,7 +132,7 @@ extra_build = [
 features = "desktop-context"
 
 [workspace.rightkit-credentials]
-features = "os-auth,protected-key"
+features = "os-auth,protected-key,db-adapter"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 [workspace.rightkit-password-vault]
@@ -194,11 +194,29 @@ features = "host"
 [workspace.rightkit-vault-engine]
 features = "assembly"
 
+[workspace.rightkit-app-settings]
+features = "sql"
+
+[workspace.rightkit-asr]
+features = "cohere,onnx-tdt"
+
+[workspace.rightkit-browser]
+features = "host-env,cookie-export,install"
+
+[workspace.rightkit-child-process]
+features = "tokio"
+
+[workspace.rightkit-crash]
+features = "diagnostics,window-errors"
+
+[workspace.rightkit-sandbox]
+features = "execution"
+
 [workspace.rightkit-daemon]
 features = "engine-cli,remote-loopback"
 
 [workspace.rightkit-fs]
-features = "fs,app-dirs"
+features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"
 
 [workspace.rightkit-audio]
 features = "playback"
@@ -213,7 +231,7 @@ features = "commands"
 features = "serve"
 
 [workspace.rightkit-llm]
-features = "agent_providers"
+features = "agent_providers,agent_providers-host-env,agent_router-os-keyring,cli"
 
 [workspace.rightkit-models]
 features = "rightapps"
@@ -471,7 +489,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-config.tgz\"", outputs = ["rightkit-config.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-config.tgz\"", outputs = ["rightkit-config.tgz"] },
@@ -483,7 +501,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-doc-render.tgz\"", outputs = ["rightkit-doc-render.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-doc-render.tgz\"", outputs = ["rightkit-doc-render.tgz"] },
@@ -506,7 +524,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
@@ -554,7 +572,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-pdf-ui.tgz\"", outputs = ["rightkit-pdf-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-pdf-ui.tgz\"", outputs = ["rightkit-pdf-ui.tgz"] },
@@ -614,7 +632,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-waitlist-worker.tgz\"", outputs = ["rightkit-waitlist-worker.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-waitlist-worker.tgz\"", outputs = ["rightkit-waitlist-worker.tgz"] },
@@ -630,7 +648,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/docx-editor^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-docx-editor.tgz\"", outputs = ["rightkit-docx-editor.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-docx-editor.tgz\"", outputs = ["rightkit-docx-editor.tgz"] },
@@ -754,7 +772,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/document-workspace^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-document-workspace.tgz\"", outputs = ["rightkit-document-workspace.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-document-workspace.tgz\"", outputs = ["rightkit-document-workspace.tgz"] },
@@ -848,4 +866,68 @@ b = ["node --check bin/rightkit-gate.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
+]
+
+[workspace.document-core]
+dir = "packages/document-core"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/document-core^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-document-core.tgz\"", outputs = ["rightkit-document-core.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-document-core.tgz\"", outputs = ["rightkit-document-core.tgz"] },
+]
+
+[workspace.html-editor]
+dir = "packages/html-editor"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/html-editor^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-html-editor.tgz\"", outputs = ["rightkit-html-editor.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-html-editor.tgz\"", outputs = ["rightkit-html-editor.tgz"] },
+]
+
+[workspace.markdown-editor]
+dir = "packages/markdown-editor"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/markdown-editor^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-markdown-editor.tgz\"", outputs = ["rightkit-markdown-editor.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-markdown-editor.tgz\"", outputs = ["rightkit-markdown-editor.tgz"] },
+]
+
+[workspace.media-ui]
+dir = "packages/media-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/media-ui^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-media-ui.tgz\"", outputs = ["rightkit-media-ui.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-media-ui.tgz\"", outputs = ["rightkit-media-ui.tgz"] },
 ]

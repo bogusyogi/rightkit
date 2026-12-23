@@ -345,6 +345,7 @@ pub fn watch_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grants::testing::MemoryGrants;
     use std::cmp::Ordering;
 
     #[test]
@@ -359,5 +360,113 @@ mod tests {
         assert_eq!(decode_hex_path("612f62").unwrap(), "a/b");
         assert!(decode_hex_path("").is_err());
         assert!(decode_hex_path("zz").is_err());
+    }
+
+    /// A site with an open page, a page beside it, and a file outside the site.
+    struct Site {
+        _dir: tempfile::TempDir,
+        grants: MemoryGrants,
+        root: PathBuf,
+        entry: String,
+        sibling: String,
+        outside: String,
+    }
+
+    fn site() -> Site {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let root = base.join("site");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let file = |path: PathBuf| {
+            std::fs::write(&path, "x").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let entry = file(root.join("index.html"));
+        let sibling = file(root.join("sub").join("page.html"));
+        let outside = file(base.join("secret.html"));
+        file(root.join("tool.exe"));
+        let grants = MemoryGrants::default();
+        grants.grant_existing_file_path(Path::new(&entry)).unwrap();
+        Site {
+            _dir: dir,
+            grants,
+            root,
+            entry,
+            sibling,
+            outside,
+        }
+    }
+
+    impl Site {
+        fn open(
+            &self,
+            origin: Option<&str>,
+            from: Option<&str>,
+            target: &str,
+        ) -> Result<String, WorkspaceError> {
+            let policy = LinkedDocumentPolicy {
+                app_name: "TestApp",
+                is_openable: &|path| path.extension().is_some_and(|e| e == "html"),
+                site_root: &|_| Some(self.root.clone()),
+                grant: &|path| self.grants.grant_existing_file_path(&path),
+            };
+            open_linked_document(&self.grants, &policy, origin, from, target)
+        }
+
+        fn is_granted(&self, path: &str) -> bool {
+            authorize_existing_for_read(path, &self.grants).is_ok()
+        }
+    }
+
+    #[test]
+    fn a_link_opens_a_document_of_the_same_site_and_nothing_outside_it() {
+        let site = site();
+        let from = Some(site.entry.as_str());
+
+        assert!(site.open(None, from, &site.sibling).is_ok());
+        assert!(site.is_granted(&site.sibling));
+
+        assert!(matches!(
+            site.open(None, from, &site.outside),
+            Err(WorkspaceError::BrokerDenied(_))
+        ));
+        let climbing = format!("{}/../secret.html", site.root.display());
+        assert!(matches!(
+            site.open(None, from, &climbing),
+            Err(WorkspaceError::BrokerDenied(_))
+        ));
+        assert!(!site.is_granted(&site.outside));
+
+        let tool = site.root.join("tool.exe").to_string_lossy().into_owned();
+        assert!(matches!(
+            site.open(None, from, &tool),
+            Err(WorkspaceError::UnsupportedFormat(_))
+        ));
+        assert!(!site.is_granted(&tool));
+    }
+
+    #[test]
+    fn a_link_from_a_document_that_is_not_open_grants_nothing() {
+        let site = site();
+        assert!(site.open(None, Some(&site.sibling), &site.entry).is_err());
+        assert!(!site.is_granted(&site.sibling));
+    }
+
+    #[test]
+    fn a_page_in_the_sandboxed_preview_can_open_nothing() {
+        let site = site();
+        for from in [Some(site.entry.as_str()), None] {
+            for origin in ["null", " NULL "] {
+                assert!(matches!(
+                    site.open(Some(origin), from, &site.sibling),
+                    Err(WorkspaceError::BrokerDenied(_))
+                ));
+            }
+        }
+        assert!(!site.is_granted(&site.sibling));
+        // The app's own window may open a path the user typed.
+        assert!(site
+            .open(Some("tauri://localhost"), None, &site.outside)
+            .is_ok());
     }
 }
