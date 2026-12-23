@@ -2,7 +2,7 @@
 //! `Arc<Mutex<Connection>>` handle, WAL, mirroring the interface `MemoryStore` needs. Self-contained
 //! so Cortex is publishable without dragging in CodeRight's governance DB.
 
-use crate::db::{open_store, open_store_read_only};
+use crate::db::{open_store, open_store_read_only, store_options};
 use rightkit_db::rusqlite::{self, Connection, OptionalExtension};
 use rightkit_db::{DbError, MigrateOptions, Migration};
 use std::path::{Path, PathBuf};
@@ -524,13 +524,65 @@ CREATE INDEX IF NOT EXISTS idx_memory_relation_source ON memory_relation(source_
 CREATE INDEX IF NOT EXISTS idx_memory_relation_target ON memory_relation(target_id, relation);
 ";
 
-/// Current durable Cortex schema contract, folded into one CREATE script (`SCHEMA`).
-pub const LATEST_SCHEMA_VERSION: i64 = 1;
+/// Current durable schema contract: the `SCHEMA` script plus the row-scope columns and tables.
+/// An older store is upgraded in place; a newer one is left untouched.
+pub const LATEST_SCHEMA_VERSION: i64 = 2;
 
 /// CTX-004: the explicit marker used when sensitivity or derivation metadata
 /// is not known for a record — any row a writer left unset. Never replaced by a
 /// guess; a real value must be written explicitly to move a row off this marker.
 pub const UNAVAILABLE_LEGACY: &str = "unavailable_legacy";
+
+#[derive(Clone, Copy, Debug)]
+pub struct RecallLog<'a> {
+    pub ts: &'a str,
+    pub scope: Option<&'a str>,
+    pub query_chars: usize,
+    pub hit_count: usize,
+    pub full_chars: usize,
+    pub injected_chars: usize,
+    pub source: &'a str,
+    pub query_preview: Option<&'a str>,
+    pub client: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+    pub cwd_scope: Option<&'a str>,
+    pub hook_event: Option<&'a str>,
+    pub trace_id: Option<&'a str>,
+    pub client_visibility: Option<&'a str>,
+    pub traffic_class: &'a str,
+    pub candidate_hits: &'a str,
+    pub admitted_hits: &'a str,
+    pub installation_id: Option<&'a str>,
+    pub service_instance_id: Option<&'a str>,
+    pub turn_id: Option<&'a str>,
+}
+
+impl Default for RecallLog<'_> {
+    fn default() -> Self {
+        RecallLog {
+            ts: "",
+            scope: None,
+            query_chars: 0,
+            hit_count: 0,
+            full_chars: 0,
+            injected_chars: 0,
+            source: "",
+            query_preview: None,
+            client: None,
+            session_id: None,
+            cwd_scope: None,
+            hook_event: None,
+            trace_id: None,
+            client_visibility: None,
+            traffic_class: "production",
+            candidate_hits: "[]",
+            admitted_hits: "[]",
+            installation_id: None,
+            service_instance_id: None,
+            turn_id: None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecallLogSink {
@@ -549,7 +601,162 @@ fn schema_v1(tx: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-const MIGRATIONS: &[Migration] = &[Migration::code(1, "schema_v1", schema_v1)];
+const SCOPE_SCHEMA_V2: &str = "
+ALTER TABLE memories ADD COLUMN subject_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE memories ADD COLUMN household_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE memories ADD COLUMN agent_namespace TEXT NOT NULL DEFAULT '';
+ALTER TABLE memories ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+ALTER TABLE memories ADD COLUMN sensitive_domain TEXT NOT NULL DEFAULT '';
+ALTER TABLE memories ADD COLUMN workspace_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE memory_quarantine ADD COLUMN subject_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE memory_quarantine ADD COLUMN household_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE memory_quarantine ADD COLUMN agent_namespace TEXT NOT NULL DEFAULT '';
+ALTER TABLE memory_quarantine ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+ALTER TABLE memory_quarantine ADD COLUMN sensitive_domain TEXT NOT NULL DEFAULT '';
+ALTER TABLE memory_quarantine ADD COLUMN workspace_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE membrane_temporal_fact ADD COLUMN subject_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE membrane_temporal_fact ADD COLUMN household_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE membrane_temporal_fact ADD COLUMN agent_namespace TEXT NOT NULL DEFAULT '';
+ALTER TABLE membrane_temporal_fact ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+ALTER TABLE membrane_temporal_fact ADD COLUMN sensitive_domain TEXT NOT NULL DEFAULT '';
+ALTER TABLE membrane_temporal_fact ADD COLUMN workspace_id TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_memories_row_scope
+    ON memories(subject_id, household_id, agent_namespace, purpose);
+CREATE INDEX IF NOT EXISTS idx_temporal_fact_row_scope
+    ON membrane_temporal_fact(subject_id, household_id, agent_namespace, purpose);
+CREATE TABLE IF NOT EXISTS memory_purge_lineage (
+    purge_id       TEXT PRIMARY KEY,
+    memory_id      TEXT NOT NULL,
+    root_memory_id TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    purged_at      TEXT NOT NULL,
+    surfaces       TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_memory_purge_memory ON memory_purge_lineage(memory_id);
+CREATE INDEX IF NOT EXISTS idx_memory_purge_root ON memory_purge_lineage(root_memory_id);
+CREATE INDEX IF NOT EXISTS idx_memory_purge_content ON memory_purge_lineage(content_sha256);
+CREATE TABLE IF NOT EXISTS memory_profile_grant (
+    grant_id      TEXT PRIMARY KEY,
+    subject_id    TEXT NOT NULL,
+    specialist_id TEXT NOT NULL,
+    areas         TEXT NOT NULL,
+    granted_at    TEXT NOT NULL,
+    revoked_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_memory_profile_grant_specialist
+    ON memory_profile_grant(subject_id, specialist_id);
+CREATE TABLE IF NOT EXISTS memory_agent_namespace (
+    namespace_id TEXT PRIMARY KEY,
+    subject_id   TEXT NOT NULL,
+    agent_id     TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    UNIQUE (subject_id, agent_id)
+);
+CREATE TABLE IF NOT EXISTS memory_sensitive_partition (
+    domain     TEXT PRIMARY KEY,
+    file_name  TEXT NOT NULL UNIQUE,
+    key_label  TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+";
+
+fn schema_v2(tx: &Connection) -> rusqlite::Result<()> {
+    tx.execute_batch(SCOPE_SCHEMA_V2)
+}
+
+const MIGRATIONS: &[Migration] = &[
+    Migration::code(1, "schema_v1", schema_v1),
+    Migration::code(2, "scope_schema_v2", schema_v2),
+];
+
+pub const STORE_BACKUPS_KEPT: usize = 3;
+
+fn verify_store_backup(backup: &Path) -> Result<(), String> {
+    let conn = open_store_read_only(backup, std::time::Duration::from_millis(250))
+        .map_err(|error| format!("backup unreadable: {error}"))?;
+    let check: String = conn
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(|error| format!("backup check failed: {error}"))?;
+    if check == "ok" {
+        Ok(())
+    } else {
+        Err(format!("backup check reported {check}"))
+    }
+}
+
+fn check_every_entry(conn: &Connection, backup: &Path) -> Result<(), String> {
+    let old = open_store_read_only(backup, std::time::Duration::from_millis(250))
+        .map_err(|error| format!("backup unreadable: {error}"))?;
+    let mut before = old
+        .prepare("SELECT id, content FROM memories")
+        .map_err(|error| error.to_string())?;
+    let mut after = conn
+        .prepare("SELECT content FROM memories WHERE id = ?1")
+        .map_err(|error| error.to_string())?;
+    let mut rows = before.query([]).map_err(|error| error.to_string())?;
+    let mut checked = 0usize;
+    while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+        let id: String = row.get(0).map_err(|error| error.to_string())?;
+        let content: String = row.get(1).map_err(|error| error.to_string())?;
+        let now: Option<String> = after
+            .query_row([&id], |found| found.get(0))
+            .map(Some)
+            .or_else(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other.to_string()),
+            })?;
+        if now.as_deref() != Some(content.as_str()) {
+            return Err(format!("memory {id} differs after the upgrade"));
+        }
+        checked += 1;
+    }
+    let total: i64 = conn
+        .query_row("SELECT count(*) FROM memories", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if usize::try_from(total).unwrap_or(usize::MAX) < checked {
+        return Err("memories were lost in the upgrade".into());
+    }
+    Ok(())
+}
+
+fn migrate_store(conn: &mut Connection, path: &Path) -> rusqlite::Result<()> {
+    let options = MigrateOptions {
+        backup: true,
+        backup_options: Some(store_options(path)),
+        backup_retention: Some(STORE_BACKUPS_KEPT),
+        verify_backup: Some(Arc::new(verify_store_backup)),
+        optimize_after: false,
+        ..MigrateOptions::default()
+    };
+    let report =
+        rightkit_db::migrate(conn, Some(path), MIGRATIONS, &options).map_err(sqlite_error)?;
+    if let Some(backup) = report.backup {
+        check_every_entry(conn, &backup).map_err(|reason| {
+            rusqlite::Error::ToSqlConversionFailure(
+                format!(
+                    "store upgrade check failed ({reason}); the backup {} is kept",
+                    backup.display()
+                )
+                .into(),
+            )
+        })?;
+        let ts_ms = rightkit_time::unix_millis_now();
+        let record = rightkit_logs::EventRecord::new(
+            ts_ms,
+            rightkit_logs::Level::Info,
+            "cortex.store_upgraded",
+        )
+        .with_field("toSchemaVersion", serde_json::json!(LATEST_SCHEMA_VERSION))
+        .with_field(
+            "backup",
+            serde_json::json!(backup.file_name().map(|n| n.to_string_lossy().into_owned())),
+        );
+        if let Ok(line) = serde_json::to_string(&record) {
+            stderr_line!("{line}");
+        }
+    }
+    Ok(())
+}
 
 fn sqlite_error(error: DbError) -> rusqlite::Error {
     match error {
@@ -569,31 +776,47 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         .map_err(sqlite_error)
 }
 
-/// Store rule (MDP-047, R153; #482): a store whose schema version differs from this build's fails
-/// closed and is replaced, never migrated or rewritten. Before the writer opens `path`, read its
-/// `user_version` read-only; a non-zero version other than `LATEST_SCHEMA_VERSION` means an older
-/// or newer build wrote it, so the file and its sidecars are set aside (`<db>.replaced-<unix-ms>`,
-/// nothing deleted, read by nothing) and the open below creates the final-form store fresh. How the
-/// set-aside file is kept or removed afterwards is open item C-M2 and is not decided here.
-///
-/// The replacement runs under a cross-process lock on the file `<db>.replace-lock` that the caller
-/// keeps held through the open and the migration. The file itself persists after the lock is
-/// released (it is never deleted), so its existence means nothing: an open of an empty store path
-/// takes the lock path only when the store file is missing (`replacement_in_flight`: no store
-/// file, and the lock file or a `-wal`/`-journal` beside it). The version is read again under the
-/// lock: two openers that both saw the old store cannot set aside the fresh store the first one
-/// created. A lock that
-/// stays busy means no replacement (`lock_unavailable`); the normal open then refuses with the typed
-/// schema error. If the set-aside fails after the main file moved and `path` no longer exists, the
-/// open is refused with a typed error (`StoreReplaceError`) instead of creating an empty store next
-/// to the stranded one; if `path` still exists the store is in place and the normal open refuses it.
-/// The outcome is one structured stderr event (`cortex.store_replaced`, `cortex.store_replace_failed`)
-/// with versions only, no path text, and a record next to the store (`<db>.store-replacement.json`)
-/// that status reads from any process (`store_replacement_status`).
 static LAST_STORE_REPLACEMENT: std::sync::Mutex<Option<(i64, &'static str, i64)>> =
     std::sync::Mutex::new(None);
 
 const REPLACE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreNewerError {
+    pub found: i64,
+    pub supported: i64,
+}
+
+pub const STORE_NEWER: &str = "store_newer";
+
+static HOST_NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Name the host application in the store-newer refusal. The first call wins.
+pub fn install_store_host_name(name: &'static str) -> bool {
+    HOST_NAME.set(name).is_ok()
+}
+
+impl std::fmt::Display for StoreNewerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let host = HOST_NAME.get().copied().unwrap_or("application");
+        write!(
+            f,
+            "{STORE_NEWER}: the memory store is schema {}, newer than this {host} (schema {}); it was left untouched, and a current {host} opens it",
+            self.found, self.supported
+        )
+    }
+}
+
+impl std::error::Error for StoreNewerError {}
+
+pub fn store_newer_error(error: &rusqlite::Error) -> Option<StoreNewerError> {
+    match error {
+        rusqlite::Error::ToSqlConversionFailure(inner) => {
+            inner.downcast_ref::<StoreNewerError>().copied()
+        }
+        _ => None,
+    }
+}
 
 /// A schema-mismatch replacement that moved the store away and could not finish: the store path is
 /// empty and the old file is stranded under a set-aside name. The open is refused rather than
@@ -681,8 +904,6 @@ fn is_mismatch(found: i64) -> bool {
     found != 0 && found != LATEST_SCHEMA_VERSION
 }
 
-/// Record and log one replacement outcome. The record is best-effort; `recorded` says whether it
-/// reached disk.
 fn record_replacement(
     path: &Path,
     found: i64,
@@ -690,23 +911,15 @@ fn record_replacement(
     level: rightkit_logs::Level,
     result: &'static str,
 ) {
-    let ts_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or_default();
+    let ts_ms = rightkit_time::unix_millis_now();
     *LAST_STORE_REPLACEMENT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((found, result, ts_ms));
     let record_path = replacement_record_path(path);
     let body = serde_json::json!({"foundSchemaVersion": found, "result": result, "atMs": ts_ms});
-    let mut temp_name = record_path.as_os_str().to_os_string();
-    temp_name.push(".tmp");
-    let temp = PathBuf::from(temp_name);
     let recorded = serde_json::to_vec(&body)
         .ok()
-        .map(|bytes| {
-            std::fs::write(&temp, bytes).is_ok() && std::fs::rename(&temp, &record_path).is_ok()
-        })
+        .map(|bytes| rightkit_fs::atomic_write(&record_path, &bytes).is_ok())
         .unwrap_or(false);
     let record = rightkit_logs::EventRecord::new(ts_ms, level, event)
         .with_field("reason", serde_json::json!("schema_mismatch"))
@@ -753,12 +966,9 @@ fn supersede_replacement_failure(path: &Path) {
         return;
     }
     value["result"] = serde_json::json!("superseded");
-    let mut temp_name = record_path.as_os_str().to_os_string();
-    temp_name.push(".tmp");
-    let temp = PathBuf::from(temp_name);
-    let recorded = serde_json::to_vec(&value).ok().is_some_and(|bytes| {
-        std::fs::write(&temp, bytes).is_ok() && std::fs::rename(&temp, &record_path).is_ok()
-    });
+    let recorded = serde_json::to_vec(&value)
+        .ok()
+        .is_some_and(|bytes| rightkit_fs::atomic_write(&record_path, &bytes).is_ok());
     log_replacement_event(
         "cortex.store_replace_superseded",
         rightkit_logs::Level::Info,
@@ -787,10 +997,7 @@ fn replacement_in_flight(path: &Path) -> bool {
 
 /// One structured stderr event without a replacement record (versions unknown or unchanged).
 fn log_replacement_event(event: &'static str, level: rightkit_logs::Level, result: &'static str) {
-    let ts_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or_default();
+    let ts_ms = rightkit_time::unix_millis_now();
     let record = rightkit_logs::EventRecord::new(ts_ms, level, event)
         .with_field("reason", serde_json::json!("schema_mismatch"))
         .with_field("result", serde_json::json!(result));
@@ -799,130 +1006,131 @@ fn log_replacement_event(event: &'static str, level: rightkit_logs::Level, resul
     }
 }
 
-/// Replace a schema-mismatched store under the cross-process lock. Returns the lock guard when one
-/// was taken; the caller holds it through the open and the migration. A path that is absent while
-/// a replacement may be in flight (`replacement_in_flight`) also takes the lock, and an open whose
-/// lock stays busy there is refused (`StoreReplaceError`), never run unlocked into a half-moved
-/// store.
-fn replace_mismatched_store(path: &Path) -> rusqlite::Result<Option<rightkit_fs::lock::FileLock>> {
+pub const EARLIER_MEMORIES_RETURN: bool = false;
+
+fn return_export_path(path: &Path) -> PathBuf {
+    sidecar_path(path, ".return.neutral.jsonl")
+}
+
+fn import_returned(path: &Path, conn: &mut Connection) {
+    let target = return_export_path(path);
+    if !target.exists() {
+        return;
+    }
+    let outcome = std::fs::File::open(&target)
+        .map_err(|error| error.to_string())
+        .and_then(|file| {
+            crate::neutral::import_neutral(conn, &mut std::io::BufReader::new(file))
+                .map_err(|error| error.to_string())
+        });
+    match outcome {
+        Ok(lines) => {
+            let rejected = lines
+                .iter()
+                .any(|line| matches!(line.outcome, crate::neutral::NeutralOutcome::Rejected(_)));
+            log_replacement_event(
+                "cortex.memories_returned",
+                rightkit_logs::Level::Warn,
+                if rejected {
+                    "imported_with_rejections"
+                } else {
+                    "imported"
+                },
+            );
+            if rightkit_fs::publish_file(&target, &sidecar_path(&target, ".imported")).is_err() {
+                log_replacement_event(
+                    "cortex.memories_import_mark_failed",
+                    rightkit_logs::Level::Warn,
+                    "import_mark_failed",
+                );
+            }
+        }
+        Err(_) => log_replacement_event(
+            "cortex.memories_import_failed",
+            rightkit_logs::Level::Error,
+            "import_failed",
+        ),
+    }
+}
+
+fn store_newer(path: &Path, found: i64) -> rusqlite::Error {
+    record_replacement(
+        path,
+        found,
+        "cortex.store_newer",
+        rightkit_logs::Level::Warn,
+        "left_untouched",
+    );
+    rusqlite::Error::ToSqlConversionFailure(Box::new(StoreNewerError {
+        found,
+        supported: LATEST_SCHEMA_VERSION,
+    }))
+}
+
+fn guard_store_version(path: &Path) -> rusqlite::Result<Option<rightkit_fs::lock::FileLock>> {
     let first = stored_schema_version(path);
-    let in_flight = first.is_none() && replacement_in_flight(path);
-    let first = match first {
-        Some(first) if is_mismatch(first) => first,
-        None if in_flight => 0,
-        _ => return Ok(None),
-    };
+    if let Some(found) = first.filter(|found| is_mismatch(*found)) {
+        return Err(store_newer(path, found));
+    }
+    if first.is_some() || !replacement_in_flight(path) {
+        return Ok(None);
+    }
     let options = rightkit_fs::lock::LockOptions::wait(REPLACE_LOCK_WAIT).labeled("store-replace");
     let guard = match rightkit_fs::lock::FileLock::acquire(&replace_lock_path(path), &options) {
         Ok(guard) => guard,
         Err(_) => {
-            // The replacer that held the lock may have finished: a current store is not a failure,
-            // and its own record must not be overwritten.
-            let current = matches!(stored_schema_version(path), Some(now) if !is_mismatch(now));
-            if current {
-                return Ok(None);
+            if let Some(now) = stored_schema_version(path) {
+                return if is_mismatch(now) {
+                    Err(store_newer(path, now))
+                } else {
+                    Ok(None)
+                };
             }
-            if in_flight && !path.exists() {
-                log_replacement_event(
-                    "cortex.store_replace_failed",
-                    rightkit_logs::Level::Error,
-                    "lock_unavailable_refused",
-                );
-                return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(
-                    StoreReplaceError {
-                        found: 0,
-                        locked: true,
-                    },
-                )));
-            }
-            record_replacement(
-                path,
-                first,
+            log_replacement_event(
                 "cortex.store_replace_failed",
                 rightkit_logs::Level::Error,
-                "lock_unavailable",
-            );
-            return Ok(None);
-        }
-    };
-    if in_flight {
-        // The lock is ours: nothing else is moving the store. A path still empty with the moved
-        // store's journal or log beside it is stranded; never create an empty store next to it.
-        if !path.exists()
-            && (sidecar_path(path, "-wal").exists() || sidecar_path(path, "-journal").exists())
-        {
-            // A record (not only a log line) so `status --json` `store_replacement` shows the
-            // refusal; the stored version is unknown here, so it is recorded as 0.
-            record_replacement(
-                path,
-                0,
-                "cortex.store_replace_failed",
-                rightkit_logs::Level::Error,
-                "stranded_sidecar",
+                "lock_unavailable_refused",
             );
             return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(
                 StoreReplaceError {
                     found: 0,
-                    locked: false,
+                    locked: true,
                 },
             )));
         }
+    };
+    if !path.exists()
+        && (sidecar_path(path, "-wal").exists() || sidecar_path(path, "-journal").exists())
+    {
+        record_replacement(
+            path,
+            0,
+            "cortex.store_replace_failed",
+            rightkit_logs::Level::Error,
+            "stranded_sidecar",
+        );
+        return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(
+            StoreReplaceError {
+                found: 0,
+                locked: false,
+            },
+        )));
     }
-    // Another opener may have replaced the store while this one waited: read it again.
-    let found = match stored_schema_version(path) {
-        Some(found) if is_mismatch(found) => found,
-        _ => return Ok(Some(guard)),
-    };
-    let options = rightkit_db::QuarantineOptions {
-        name: rightkit_db::QuarantineStamp::Custom(|at| {
-            let millis = at
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_millis())
-                .unwrap_or_default();
-            format!(".replaced-{millis}")
-        }),
-        ..rightkit_db::QuarantineOptions::default()
-    };
-    match rightkit_db::quarantine_database_opts(path, &options) {
-        Ok(_) => {
-            record_replacement(
-                path,
-                found,
-                "cortex.store_replaced",
-                rightkit_logs::Level::Warn,
-                "set_aside",
-            );
-            Ok(Some(guard))
+    match stored_schema_version(path) {
+        Some(found) if is_mismatch(found) => Err(store_newer(path, found)),
+        _ => Ok(Some(guard)),
+    }
+}
+
+fn upgrade_older_store(path: &Path) -> rusqlite::Result<()> {
+    match stored_schema_version(path) {
+        Some(found) if is_mismatch(found) => Err(store_newer(path, found)),
+        Some(found) if found > 0 && found < LATEST_SCHEMA_VERSION => {
+            let _guard = guard_store_version(path)?;
+            let mut conn = open_store(path)?;
+            migrate_store(&mut conn, path)
         }
-        Err(_) if !path.exists() => {
-            // The main file moved and the move could not be undone (stranded set-aside): never
-            // create an empty store beside it.
-            record_replacement(
-                path,
-                found,
-                "cortex.store_replace_failed",
-                rightkit_logs::Level::Error,
-                "set_aside_stranded",
-            );
-            Err(rusqlite::Error::ToSqlConversionFailure(Box::new(
-                StoreReplaceError {
-                    found,
-                    locked: false,
-                },
-            )))
-        }
-        Err(_) => {
-            // Nothing moved (or the undo succeeded): the store is in place and the normal open
-            // refuses it with the typed schema error.
-            record_replacement(
-                path,
-                found,
-                "cortex.store_replace_failed",
-                rightkit_logs::Level::Error,
-                "set_aside_failed",
-            );
-            Ok(Some(guard))
-        }
+        _ => Ok(()),
     }
 }
 
@@ -1061,10 +1269,12 @@ impl MemDb {
 
     /// `open` with the event database path already resolved (`RIGHTKIT_CONTEXT_EVENT_DB` or the default).
     fn open_with_event_path(path: &Path, event_path: PathBuf) -> rusqlite::Result<Self> {
-        // Held until this function returns: the replace lock covers read, set-aside, open and migrate.
-        let _replace_guard = replace_mismatched_store(path)?;
+        let _replace_guard = guard_store_version(path)?;
         let mut conn = open_store(path)?;
-        migrate(&mut conn)?;
+        migrate_store(&mut conn, path)?;
+        if EARLIER_MEMORIES_RETURN {
+            import_returned(path, &mut conn);
+        }
         supersede_replacement_failure(path);
         refuse_shared_event_file(path, &event_path)?;
         let event_conn = open_event_ledger(&event_path)?;
@@ -1084,9 +1294,11 @@ impl MemDb {
     }
 
     /// Open an existing store read-only without schema creation, event database
-    /// setup, or outbox flushing. Used by bounded foreground retrieval.
+    /// setup, or outbox flushing, after upgrading an older store. Used by bounded
+    /// foreground retrieval.
     pub fn open_read_only<P: AsRef<Path>>(path: P) -> rusqlite::Result<Self> {
         let path = path.as_ref();
+        upgrade_older_store(path)?;
         // query_only stays explicit: read-only main DBs still permit SQLite TEMP tables.
         let busy = std::time::Duration::from_millis(250);
         let conn = open_store_read_only(path, busy)?;
@@ -1448,6 +1660,56 @@ impl MemDb {
         service_instance_id: Option<&str>,
         turn_id: Option<&str>,
     ) -> Result<(), String> {
+        self.log_recall_to(
+            sink,
+            &RecallLog {
+                ts,
+                scope,
+                query_chars,
+                hit_count,
+                full_chars,
+                injected_chars,
+                source,
+                query_preview,
+                client,
+                session_id,
+                cwd_scope,
+                hook_event,
+                trace_id,
+                client_visibility,
+                traffic_class,
+                candidate_hits,
+                admitted_hits,
+                installation_id,
+                service_instance_id,
+                turn_id,
+            },
+        )
+    }
+
+    pub fn log_recall_to(&self, sink: RecallLogSink, row: &RecallLog<'_>) -> Result<(), String> {
+        let RecallLog {
+            ts,
+            scope,
+            query_chars,
+            hit_count,
+            full_chars,
+            injected_chars,
+            source,
+            query_preview,
+            client,
+            session_id,
+            cwd_scope,
+            hook_event,
+            trace_id,
+            client_visibility,
+            traffic_class,
+            candidate_hits,
+            admitted_hits,
+            installation_id,
+            service_instance_id,
+            turn_id,
+        } = *row;
         let event_uid = format!("event.{}", rightkit_logs::identity::random_uuid());
         let identity_status = if installation_id.is_some()
             && service_instance_id.is_some()
@@ -1718,4 +1980,318 @@ impl RecallMetrics {
     pub fn tokens_saved(&self) -> i64 {
         self.chars_saved() / 4
     }
+}
+
+pub fn purge_lineage_blocks(conn: &Connection, content_sha256: &str) -> rusqlite::Result<bool> {
+    if !table_present(conn, "memory_purge_lineage")? {
+        return Ok(false);
+    }
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM memory_purge_lineage WHERE content_sha256 = ?1)",
+        [content_sha256],
+        |row| row.get(0),
+    )
+}
+
+pub fn record_purge_lineage_on(
+    conn: &Connection,
+    lineage: &crate::scope::PurgeLineageV1,
+) -> rusqlite::Result<()> {
+    let surfaces = serde_json::to_string(&lineage.surfaces).unwrap_or_else(|_| "[]".to_owned());
+    conn.execute(
+        "INSERT OR REPLACE INTO memory_purge_lineage
+            (purge_id, memory_id, root_memory_id, content_sha256, purged_at, surfaces)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![
+            lineage.purge_id,
+            lineage.memory_id,
+            lineage.root_memory_id,
+            lineage.content_sha256,
+            lineage.purged_at,
+            surfaces
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn derived_memory_ids(conn: &Connection, memory_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut ids = Vec::new();
+    if table_present(conn, "memory_relation")? {
+        let mut statement = conn.prepare(
+            "SELECT source_id FROM memory_relation
+             WHERE target_id = ?1 AND relation IN ('derived_from', 'enriches')",
+        )?;
+        let rows = statement.query_map([memory_id], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            ids.push(row?);
+        }
+    }
+    let pattern = format!("\"{memory_id}\"");
+    let mut statement = conn.prepare(
+        "SELECT id FROM memories WHERE id <> ?1 AND instr(source_ids, ?2) > 0
+         UNION SELECT id FROM memory_quarantine WHERE id <> ?1 AND instr(source_ids, ?2) > 0",
+    )?;
+    let rows = statement.query_map(rusqlite::params![memory_id, pattern], |row| {
+        row.get::<_, String>(0)
+    })?;
+    for row in rows {
+        ids.push(row?);
+    }
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+pub fn purge_relations_on(conn: &Connection, memory_id: &str) -> rusqlite::Result<usize> {
+    if !table_present(conn, "memory_relation")? {
+        return Ok(0);
+    }
+    conn.execute(
+        "DELETE FROM memory_relation WHERE source_id = ?1 OR target_id = ?1",
+        [memory_id],
+    )
+}
+
+pub fn record_profile_grant_on(
+    conn: &Connection,
+    grant: &crate::scope::ProfileGrantV1,
+) -> rusqlite::Result<()> {
+    let areas = serde_json::to_string(&grant.areas).unwrap_or_else(|_| "[]".to_owned());
+    conn.execute(
+        "INSERT OR REPLACE INTO memory_profile_grant
+            (grant_id, subject_id, specialist_id, areas, granted_at, revoked_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![
+            grant.grant_id,
+            grant.subject_id,
+            grant.specialist_id,
+            areas,
+            grant.granted_at,
+            grant.revoked_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn revoke_profile_grant_on(
+    conn: &Connection,
+    subject_id: &str,
+    grant_id: &str,
+    revoked_at: &str,
+) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE memory_profile_grant SET revoked_at = ?3
+         WHERE grant_id = ?2 AND subject_id = ?1 AND revoked_at IS NULL",
+        rusqlite::params![subject_id, grant_id, revoked_at],
+    )?;
+    Ok(changed > 0)
+}
+
+pub fn profile_grants_for(
+    conn: &Connection,
+    subject_id: &str,
+) -> rusqlite::Result<Vec<crate::scope::ProfileGrantV1>> {
+    let mut statement = conn.prepare(
+        "SELECT grant_id, subject_id, specialist_id, areas, granted_at, revoked_at
+         FROM memory_profile_grant WHERE subject_id = ?1 ORDER BY granted_at, grant_id",
+    )?;
+    let rows = statement.query_map([subject_id], |row| {
+        let areas: String = row.get(3)?;
+        Ok(crate::scope::ProfileGrantV1 {
+            grant_id: row.get(0)?,
+            subject_id: row.get(1)?,
+            specialist_id: row.get(2)?,
+            areas: serde_json::from_str(&areas).unwrap_or_default(),
+            granted_at: row.get(4)?,
+            revoked_at: row.get(5)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn register_agent_namespace_on(
+    conn: &Connection,
+    caller: &crate::scope::CallerScopeV1,
+    created_at: &str,
+) -> rusqlite::Result<String> {
+    let namespace = caller.agent_namespace();
+    conn.execute(
+        "INSERT OR IGNORE INTO memory_agent_namespace
+            (namespace_id, subject_id, agent_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![namespace, caller.subject_id, caller.agent_id, created_at],
+    )?;
+    Ok(namespace)
+}
+
+pub fn stamp_memory_scope_on(
+    conn: &Connection,
+    memory_id: &str,
+    row: &crate::scope::RowScopeV1,
+    workspace_id: &str,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE memories SET subject_id = ?2, household_id = ?3, agent_namespace = ?4,
+                purpose = ?5, sensitive_domain = ?6, workspace_id = ?7
+         WHERE id = ?1",
+        rusqlite::params![
+            memory_id,
+            row.subject_id,
+            row.household_id,
+            row.agent_namespace,
+            row.purpose,
+            row.sensitive_domain,
+            workspace_id
+        ],
+    )
+}
+
+pub fn stamp_named_scopes_on(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE memories
+            SET subject_id = substr(scope_id, 9, instr(substr(scope_id, 9), ':') - 1)
+          WHERE subject_id = '' AND household_id = ''
+            AND (scope_id LIKE 'virtual:specialist-%:%'
+                 OR scope_id LIKE 'virtual:guest-%:%'
+                 OR scope_id LIKE 'virtual:person-%:%')",
+        [],
+    )
+}
+
+pub fn memory_ids_visible(
+    conn: &Connection,
+    caller: &crate::scope::CallerScopeV1,
+    candidate_ids: &[String],
+) -> rusqlite::Result<Vec<String>> {
+    let filter = caller.visibility_filter(2);
+    let sql = format!("SELECT 1 FROM memories WHERE id = ?1 AND {}", filter.clause);
+    let mut statement = conn.prepare(&sql)?;
+    let mut visible = Vec::with_capacity(candidate_ids.len());
+    for id in candidate_ids {
+        let seen: Option<i64> = rusqlite::OptionalExtension::optional(statement.query_row(
+            rusqlite::params![
+                id,
+                filter.params[0],
+                filter.params[1],
+                filter.params[2],
+                filter.params[3]
+            ],
+            |row| row.get(0),
+        ))?;
+        if seen.is_some() {
+            visible.push(id.clone());
+        }
+    }
+    Ok(visible)
+}
+
+pub fn scope_counts(
+    conn: &Connection,
+    caller: &crate::scope::CallerScopeV1,
+) -> rusqlite::Result<i64> {
+    let filter = caller.visibility_filter(1);
+    let sql = format!("SELECT COUNT(*) FROM memories WHERE {}", filter.clause);
+    conn.query_row(
+        &sql,
+        rusqlite::params![
+            filter.params[0],
+            filter.params[1],
+            filter.params[2],
+            filter.params[3]
+        ],
+        |row| row.get(0),
+    )
+}
+
+pub const PURGE_CONFIRMATION: &str = "purge my memory";
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct PurgeReport {
+    pub files: Vec<String>,
+    pub bytes: u64,
+    pub removed: Vec<String>,
+}
+
+fn partition_file_names(path: &Path) -> Vec<String> {
+    let Ok(conn) = open_store_read_only(path, std::time::Duration::from_millis(250)) else {
+        return Vec::new();
+    };
+    let Ok(mut statement) = conn.prepare("SELECT file_name FROM memory_sensitive_partition") else {
+        return Vec::new();
+    };
+    statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+fn purge_targets(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let Some(dir) = path.parent() else {
+        return Ok(Vec::new());
+    };
+    let name_of = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let mut prefixes: Vec<String> = Vec::new();
+    prefixes.extend(name_of(path));
+    prefixes.extend(name_of(&resolve_event_db_path(path)));
+    prefixes.extend(partition_file_names(path));
+    let lock = name_of(&replace_lock_path(path));
+    let mut targets = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(targets),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if Some(&name) == lock.as_ref() || !entry.file_type()?.is_file() {
+            continue;
+        }
+        if prefixes
+            .iter()
+            .any(|prefix| !prefix.is_empty() && name.starts_with(prefix.as_str()))
+        {
+            targets.push(entry.path());
+        }
+    }
+    targets.sort();
+    Ok(targets)
+}
+
+pub fn purge_store(path: &Path, confirmed: bool) -> Result<PurgeReport, String> {
+    let _guard = if confirmed {
+        let options =
+            rightkit_fs::lock::LockOptions::wait(REPLACE_LOCK_WAIT).labeled("store-purge");
+        Some(
+            rightkit_fs::lock::FileLock::acquire(&replace_lock_path(path), &options)
+                .map_err(|error| format!("purge: the store is busy: {error}"))?,
+        )
+    } else {
+        None
+    };
+    let targets = purge_targets(path).map_err(|error| format!("purge: list the store: {error}"))?;
+    let mut report = PurgeReport::default();
+    for target in &targets {
+        report.bytes += std::fs::metadata(target).map(|m| m.len()).unwrap_or(0);
+        report.files.push(target.display().to_string());
+    }
+    if !confirmed {
+        return Ok(report);
+    }
+    for target in &targets {
+        match std::fs::remove_file(target) {
+            Ok(()) => report.removed.push(target.display().to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "purge: {} could not be removed ({error}); {} file(s) were removed before it",
+                    target.display(),
+                    report.removed.len()
+                ))
+            }
+        }
+    }
+    *LAST_STORE_REPLACEMENT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    Ok(report)
 }

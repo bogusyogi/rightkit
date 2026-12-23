@@ -19,30 +19,223 @@ use rightkit_context_protocol::ObservableEventV1;
 use rightkit_db::rusqlite::{self, params, Connection};
 use rightkit_db::{DbOptions, DurabilityProfile};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
+
+pub const MAIN_KEY_LABEL: &str = "memory-main";
+
+pub trait StoreKeyProvider: Send + Sync {
+    fn key_for(&self, label: &str) -> Option<[u8; 32]>;
+}
+
+static KEY_PROVIDER: OnceLock<Box<dyn StoreKeyProvider>> = OnceLock::new();
+
+pub fn install_key_provider(provider: Box<dyn StoreKeyProvider>) -> bool {
+    KEY_PROVIDER.set(provider).is_ok()
+}
+
+fn provided_key(label: &str) -> Option<[u8; 32]> {
+    KEY_PROVIDER
+        .get()
+        .and_then(|provider| provider.key_for(label))
+}
+
+fn with_optional_key(options: DbOptions, key: Option<[u8; 32]>) -> DbOptions {
+    let path = options.path.clone();
+    match key {
+        Some(key) if store_is_sealed(&path) || !path.exists() => options.with_raw_key(key),
+        _ => options,
+    }
+}
+
+fn discard<T, E>(_result: Result<T, E>) {}
+
+pub fn key_provider_installed() -> bool {
+    KEY_PROVIDER.get().is_some()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealReport {
+    pub tables: usize,
+    pub rows: u64,
+}
+
+fn sealing_path(store: &Path) -> PathBuf {
+    let mut name = store.file_name().unwrap_or_default().to_os_string();
+    name.push(".sealing");
+    store.with_file_name(name)
+}
+
+fn plaintext_backup_path(store: &Path) -> PathBuf {
+    let mut name = store.file_name().unwrap_or_default().to_os_string();
+    name.push(".plaintext-backup");
+    store.with_file_name(name)
+}
+
+fn sidecars(store: &Path) -> [PathBuf; 2] {
+    let wal = {
+        let mut name = store.file_name().unwrap_or_default().to_os_string();
+        name.push("-wal");
+        store.with_file_name(name)
+    };
+    let shm = {
+        let mut name = store.file_name().unwrap_or_default().to_os_string();
+        name.push("-shm");
+        store.with_file_name(name)
+    };
+    [wal, shm]
+}
+
+fn table_digest(conn: &Connection) -> rusqlite::Result<(usize, u64, String)> {
+    let mut names: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    names.retain(|name| !name.contains('"'));
+    let mut rows = 0u64;
+    let mut text = String::new();
+    for name in &names {
+        let count: i64 =
+            conn.query_row(&format!("SELECT count(*) FROM \"{name}\""), [], |row| {
+                row.get(0)
+            })?;
+        rows += u64::try_from(count).unwrap_or(0);
+        text.push_str(&format!("{name}={count};"));
+    }
+    if names.iter().any(|name| name == "memories") {
+        let mut statement = conn.prepare("SELECT id, content FROM memories ORDER BY id")?;
+        let pairs = statement.query_map([], |row| {
+            Ok(format!(
+                "{}\u{1f}{}",
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?
+            ))
+        })?;
+        for pair in pairs {
+            text.push_str(&pair?);
+            text.push('\u{1e}');
+        }
+    }
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    text.push_str(&format!("user_version={version};"));
+    Ok((
+        names.len(),
+        rows,
+        rightkit_fs::digest::sha256_bytes(text.as_bytes()),
+    ))
+}
+
+pub fn settle_interrupted_seal(store: &Path, key: &[u8; 32]) -> Result<(), String> {
+    let sealing = sealing_path(store);
+    if sealing.exists() {
+        std::fs::remove_file(&sealing)
+            .map_err(|error| format!("remove {}: {error}", sealing.display()))?;
+    }
+    let backup = plaintext_backup_path(store);
+    if backup.exists() {
+        if store_is_sealed(store) {
+            let opened = DbOptions::new(store)
+                .with_raw_key(*key)
+                .open_read_only()
+                .map_err(|error| format!("open the sealed store: {error}"))?;
+            table_digest(&opened).map_err(|error| format!("read the sealed store: {error}"))?;
+            std::fs::remove_file(&backup)
+                .map_err(|error| format!("remove {}: {error}", backup.display()))?;
+        } else if !store.exists() {
+            rightkit_fs::publish_file(&backup, store)
+                .map_err(|error| format!("restore {}: {error}", backup.display()))?;
+        } else {
+            std::fs::remove_file(&backup)
+                .map_err(|error| format!("remove {}: {error}", backup.display()))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn seal_plaintext_store(store: &Path, key: &[u8; 32]) -> Result<SealReport, String> {
+    settle_interrupted_seal(store, key)?;
+    if !store.exists() || store_is_sealed(store) {
+        return Ok(SealReport { tables: 0, rows: 0 });
+    }
+    let plain = DbOptions::new(store)
+        .open_writer()
+        .map_err(|error| format!("open the plaintext store: {error}"))?;
+    plain
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+        .map_err(|error| format!("checkpoint the plaintext store: {error}"))?;
+    let before =
+        table_digest(&plain).map_err(|error| format!("read the plaintext store: {error}"))?;
+    drop(plain);
+    let backup = plaintext_backup_path(store);
+    rightkit_fs::copy_tree(store, &backup, rightkit_fs::CopyOptions::new(false, false))
+        .map_err(|error| format!("back up {}: {error}", store.display()))?;
+    let sealing = sealing_path(store);
+    if let Err(error) = export_encrypted_copy(store, &sealing, key) {
+        discard(std::fs::remove_file(&sealing));
+        discard(std::fs::remove_file(&backup));
+        return Err(format!("export the encrypted copy: {error}"));
+    }
+    let checked = DbOptions::new(&sealing)
+        .with_raw_key(*key)
+        .open_read_only()
+        .map_err(|error| error.to_string())
+        .and_then(|conn| table_digest(&conn).map_err(|error| error.to_string()));
+    match checked {
+        Ok(after) if after == before => {}
+        other => {
+            discard(std::fs::remove_file(&sealing));
+            discard(std::fs::remove_file(&backup));
+            return Err(match other {
+                Ok(_) => {
+                    "the encrypted copy does not match the plaintext store; nothing was changed"
+                        .to_owned()
+                }
+                Err(error) => format!("check the encrypted copy: {error}; nothing was changed"),
+            });
+        }
+    }
+    for sidecar in sidecars(store) {
+        if sidecar.exists() {
+            std::fs::remove_file(&sidecar)
+                .map_err(|error| format!("remove {}: {error}", sidecar.display()))?;
+        }
+    }
+    rightkit_fs::publish_file(&sealing, store)
+        .map_err(|error| format!("swap in the encrypted store: {error}"))?;
+    settle_interrupted_seal(store, key)?;
+    Ok(SealReport {
+        tables: before.0,
+        rows: before.1,
+    })
+}
+
+pub(crate) fn store_options(path: &Path) -> DbOptions {
+    with_optional_key(
+        DbOptions {
+            durability: DurabilityProfile::Full,
+            ..DbOptions::new(path)
+        },
+        provided_key(MAIN_KEY_LABEL),
+    )
+}
 
 /// Open a durable store for read-write use through rightkit-db. Bootstrap (WAL with verified
 /// fallback, busy wait, temp storage, owner-only permissions) is owned by rightkit-db. The
 /// profile is `Full` because every store opened here holds non-reconstructable records.
 pub(crate) fn open_store(path: &Path) -> rusqlite::Result<Connection> {
-    DbOptions {
-        durability: DurabilityProfile::Full,
-        ..DbOptions::new(path)
-    }
-    .open_writer()
-    .map_err(sqlite_error)
+    store_options(path).open_writer().map_err(sqlite_error)
 }
 
 /// Open an existing store read-only through rightkit-db with the caller's busy wait. Never
 /// creates the file. Callers that need query-only enforcement set it themselves.
-pub(crate) fn open_store_read_only(
-    path: &Path,
-    busy_timeout: Duration,
-) -> rusqlite::Result<Connection> {
-    DbOptions {
-        busy_timeout,
-        ..DbOptions::new(path)
-    }
+pub fn open_store_read_only(path: &Path, busy_timeout: Duration) -> rusqlite::Result<Connection> {
+    with_optional_key(
+        DbOptions {
+            busy_timeout,
+            ..DbOptions::new(path)
+        },
+        provided_key(MAIN_KEY_LABEL),
+    )
     .open_read_only()
     .map_err(sqlite_error)
 }
@@ -195,4 +388,101 @@ pub fn companion_db_path(memory_path: &Path, fallback_stem: &str, suffix: &str) 
         .filter(|value| !value.is_empty())
         .unwrap_or(fallback_stem);
     memory_path.with_file_name(format!("{stem}{suffix}"))
+}
+
+pub fn sensitive_partition_path(
+    main_store: &Path,
+    partition: &crate::scope::SensitivePartitionV1,
+) -> PathBuf {
+    main_store.with_file_name(&partition.file_name)
+}
+
+pub fn open_sensitive_partition(
+    main_store: &Path,
+    partition: &crate::scope::SensitivePartitionV1,
+    caller: &crate::scope::CallerScopeV1,
+) -> rusqlite::Result<Connection> {
+    if !partition.is_open_to(caller) {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_AUTH),
+            Some("caller is not cleared for this partition".to_owned()),
+        ));
+    }
+    let Some(key) = provided_key(&partition.key_label) else {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_AUTH),
+            Some("no key is held for this partition".to_owned()),
+        ));
+    };
+    DbOptions {
+        durability: DurabilityProfile::Full,
+        ..DbOptions::new(sensitive_partition_path(main_store, partition))
+    }
+    .with_raw_key(key)
+    .open_writer()
+    .map_err(sqlite_error)
+}
+
+fn key_literal(key: &[u8; 32]) -> String {
+    format!("\"x'{}'\"", rightkit_fs::digest::hex(key))
+}
+
+pub fn export_encrypted_copy(
+    plain_store: &Path,
+    destination: &Path,
+    key: &[u8; 32],
+) -> rusqlite::Result<()> {
+    if destination.exists() {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+            Some("destination already exists".to_owned()),
+        ));
+    }
+    let conn = DbOptions::new(plain_store)
+        .open_writer()
+        .map_err(sqlite_error)?;
+    conn.execute(
+        &format!("ATTACH DATABASE ?1 AS sealed KEY {}", key_literal(key)),
+        [destination.to_string_lossy().as_ref()],
+    )?;
+    conn.query_row("SELECT sqlcipher_export('sealed')", [], |_| Ok(()))?;
+    let version: i64 = conn.query_row("PRAGMA main.user_version", [], |row| row.get(0))?;
+    conn.execute_batch(&format!("PRAGMA sealed.user_version = {version}"))?;
+    conn.execute_batch("DETACH DATABASE sealed")
+}
+
+pub fn export_plaintext_copy(
+    sealed_store: &Path,
+    destination: &Path,
+    key: &[u8; 32],
+) -> rusqlite::Result<()> {
+    if destination.exists() {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+            Some("destination already exists".to_owned()),
+        ));
+    }
+    let conn = DbOptions::new(sealed_store)
+        .with_raw_key(*key)
+        .open_writer()
+        .map_err(sqlite_error)?;
+    conn.execute(
+        "ATTACH DATABASE ?1 AS plain KEY ''",
+        [destination.to_string_lossy().as_ref()],
+    )?;
+    conn.query_row("SELECT sqlcipher_export('plain')", [], |_| Ok(()))?;
+    let version: i64 = conn.query_row("PRAGMA main.user_version", [], |row| row.get(0))?;
+    conn.execute_batch(&format!("PRAGMA plain.user_version = {version}"))?;
+    conn.execute_batch("DETACH DATABASE plain")
+}
+
+pub fn store_is_sealed(path: &Path) -> bool {
+    match std::fs::File::open(path) {
+        Ok(mut file) => {
+            use std::io::Read;
+            let mut head = [0u8; 16];
+            file.read_exact(&mut head).is_ok() && head != *b"SQLite format 3\0"
+        }
+        Err(_) => false,
+    }
 }
