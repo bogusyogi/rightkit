@@ -50,9 +50,9 @@ for (const host of Object.keys(NATIVE)) {
 }
 
 test("root-workspace crates are proven by the one gate build the shard records, naming each selected crate", () => {
-  const planned = requiredShardCommands("rust-check:rightkit-web-session rust-check:rightkit-remote-gateway", { nativePublication: NATIVE.macos });
+  const planned = requiredShardCommands("rust:rightkit-web-session rust:rightkit-remote-gateway", { nativePublication: NATIVE.macos });
   assert.deepEqual(planned, [{ unit: "gate:root", command: "gate build . --workspace rightkit-remote-gateway --workspace rightkit-web-session" }]);
-  const job = { artifact: "qa-evidence-xcode-27-closure-1", host: "macos", tokens: "rust-check:rightkit-web-session rust-check:rightkit-remote-gateway", steps: "closure", commands: planned };
+  const job = { artifact: "qa-evidence-xcode-27-test-1", host: "macos", tokens: "rust:rightkit-web-session rust:rightkit-remote-gateway", steps: "test", commands: planned };
   assert.deepEqual(evidenceVerdict([job], { [job.artifact]: reportFor("macos", job, planned) }, SHA), { ok: true, failures: [] });
   // A gate build that left a selected crate out does not prove it.
   const partial = [{ unit: "gate:root", command: "gate build . --workspace rightkit-web-session" }];
@@ -60,6 +60,20 @@ test("root-workspace crates are proven by the one gate build the shard records, 
   // gate.mjs records the gate build under exactly this form (its real path and commit stay in the log).
   const runner = fs.readFileSync(path.join(ROOT, "scripts/ci/gate.mjs"), "utf8");
   assert.match(runner, /recordAs: gateBuildCommand\(workspaces\)/);
+});
+
+// Every closure job of #2637 ended at its 20-minute limit: a dependent, which only has to keep compiling, got a full release build, lint and tests.
+test("a dependent is compiled with its default features and each set its config names, one crate to a command, and is not built or tested", () => {
+  const config = { rust: { "rightkit-web-session": { checkFeatureSets: [["--features", "a"], ["--features", "b"]] } } };
+  const planned = requiredShardCommands("rust-check:rightkit-web-session rust-check:rightkit-mesh-ffi", { config, nativePublication: NATIVE.macos });
+  assert.deepEqual(planned.map(({ unit }) => unit), ["rust:rightkit-web-session", "rust:rightkit-web-session", "rust:rightkit-web-session", "rust:rightkit-mesh-ffi", "rust:rightkit-mesh-ffi"]);
+  for (const { command, unit } of planned) assert.match(command, new RegExp(`^cargo check .*-p ${unit.slice(5)} --all-targets .*--locked`));
+  assert.deepEqual(planned.map(({ command }) => /--all-features|--features \w/.exec(command)?.[0]), [undefined, "--features a", "--features b", undefined, "--all-features"]);
+  const job = { artifact: "qa-evidence-xcode-27-closure-1", host: "macos", tokens: "rust-check:rightkit-web-session rust-check:rightkit-mesh-ffi", steps: "closure", commands: planned };
+  assert.deepEqual(evidenceVerdict([job], { [job.artifact]: reportFor("macos", job, planned) }, SHA), { ok: true, failures: [] });
+  assert.match(evidenceVerdict([job], { [job.artifact]: reportFor("macos", job, planned.slice(1)) }, SHA).failures.join("\n"), /command coverage differs from plan/);
+  // The runner runs the same list the plan freezes.
+  assert.equal(fs.readFileSync(path.join(ROOT, "scripts/ci/gate.mjs"), "utf8").split("of dependentChecks(name, ").length, 3);
 });
 
 test("ci-plan freezes each runner's commands for that runner's own platform; so does the dependent-closure check", () => {

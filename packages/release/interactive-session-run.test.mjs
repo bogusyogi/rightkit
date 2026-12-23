@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { runInInteractiveSession, sessionTaskXml } from "./interactive-session-run.mjs";
+import { runInInteractiveSession, SESSION_WRAPPER, sessionTaskXml } from "./interactive-session-run.mjs";
 
 test("the session task is registered from XML at normal priority and returns the command's exit code", async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-session-"));
@@ -32,4 +33,17 @@ test("the session task is registered from XML at normal priority and returns the
 
 test("a state folder that could break out of the task's command line is refused", () => {
   assert.throws(() => sessionTaskXml('D:\\a" & calc "\\run.ps1', "u"), /must not contain a quote/);
+});
+
+test("a command that writes to stderr runs to its end and gives its own exit code", { skip: process.platform !== "win32" && "Windows PowerShell" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "session-wrapper-"));
+  try {
+    fs.writeFileSync(path.join(dir, "run.ps1"), Array.isArray(SESSION_WRAPPER) ? SESSION_WRAPPER.join("\r\n") : SESSION_WRAPPER);
+    const script = "console.error('one'); console.error('two'); console.log('three'); process.exitCode = 3";
+    fs.writeFileSync(path.join(dir, "say.mjs"), script);
+    fs.writeFileSync(path.join(dir, "job.json"), JSON.stringify({ command: process.execPath, args: [path.join(dir, "say.mjs")] }));
+    spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(dir, "run.ps1")], { windowsHide: true });
+    assert.equal(fs.readFileSync(path.join(dir, "exit.txt"), "utf8").trim(), "3");
+    assert.match(fs.readFileSync(path.join(dir, "output.log"), "utf16le") + fs.readFileSync(path.join(dir, "output.log"), "utf8"), /three/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

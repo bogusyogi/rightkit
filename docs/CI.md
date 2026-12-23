@@ -16,7 +16,7 @@ The public-repository guard rejects private forks.
 
 ## `@rightkit/release` tests: unit class and broker class
 
-`packages/release/test-support/suites.json` classes every test file as `unit` or `broker`. `pnpm --dir packages/release run test` (what the gate and qualify-direct run on a Linux runner with no RustRight broker) runs the unit class and passes with no skip. The broker class (`pnpm --dir packages/release run test:broker`) starts the installed RustRight broker and runs only on a Mac, a Dell or a host with `rustright` on PATH; it fails where there is no broker and is never skipped or simulated. **Before `@rightkit/release` is published, both classes must have passed on both native hosts at the commit: the Mac and the Dell (Windows), through the gate and the RustRight broker** (step ② of docs/PIPELINE-ARCHITECTURE.md). Push CI never runs this suite natively, and a Linux runner never sees Windows file-system or PATHEXT behaviour: on 2026-11-01 four Windows-only and one macOS failure first appeared in publish.yml's verify jobs (rightkit#1413). `test:all` runs both classes.
+`packages/release/test-support/suites.json` classes every test file as `unit` or `broker`. `pnpm --dir packages/release run test` (what the gate runs on a Linux runner with no RustRight broker) runs the unit class and passes with no skip. The broker class (`pnpm --dir packages/release run test:broker`) starts the installed RustRight broker and runs only on a Mac, a Dell or a host with `rustright` on PATH; it fails where there is no broker and is never skipped or simulated. **Before `@rightkit/release` is published, both classes must have passed on both native hosts at the commit: the Mac and the Dell (Windows), through the gate and the RustRight broker** (step ② of docs/PIPELINE-ARCHITECTURE.md). Push CI never runs this suite natively, and a Linux runner never sees Windows file-system or PATHEXT behaviour: on 2026-11-01 four Windows-only and one macOS failure first appeared in publish.yml's verify jobs (rightkit#1413). `test:all` runs both classes.
 
 ## Layout
 
@@ -243,9 +243,9 @@ Rust cache paths follow Cargo workspace roots: root members share `. -> target`;
 
 `rk-setup` saves no Rust cache from a job that failed or was stopped (`cache-on-failure: false`, orthic#36 item 137):
 `rust-cache` never saves again on an exact key hit, so a partial `target` saved once is what every later run with that
-key restores. Item 137 is not closed by that. The seeding steps of `publish.yml` and `qualify-direct.yml` still save a
+key restores. Item 137 is not closed by that. The seeding step of `publish.yml` still saves a
 seeding run's cache when the run fails (`cache-on-failure` follows `seed_rust_cache`, by the seeding route's design),
-so a failed seed can still leave a partial `target` on an exact key; whether that changes is those workflows' own item.
+so a failed seed can still leave a partial `target` on an exact key; whether that changes is that workflow's own item.
 `scripts/ci/rk-setup-cache.test.mjs` holds the list to these three steps.
 
 The scoped decimal fixture admission for `rust:rightkit-decimal` (a signed compile proof and an exact dispatch claim) is
@@ -307,7 +307,16 @@ After a publish, refresh the record of what the registries serve and commit it: 
 (`--check` reports drift without writing). It sets `registry` in `packages/release/rightkit-versions.json` and its byte copy
 from npm and crates.io; the record had been edited by hand and had fallen behind (it said `@rightkit/release` 0.6.104 at 0.6.118).
 
-**Current route: CI (OD-35, 23 December 2026), by the two routes below.** The local route in this paragraph is kept as history.
+**Current route: CI (OD-35, 23 December 2026), by two workflows started by hand on `main`.** Each publishes what it names from one
+commit on `main`, after that package's own checks; neither waits for a green ci run (GC-T23b).
+- npm: `gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/<name> -f commit=<sha>`
+- crates: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>" -f commit=<sha>`,
+  dependencies first. One job per crate, one at a time: clippy with warnings refused, tests, `cargo package`, a check of the packed
+  archive on each Linux feature row, then the upload and the index readback. It compiles on Linux only: publish crates
+  whose macOS and Windows shards were green in a `ci.yml` run. The workflow does not enforce that (GC-T23b).
+
+`publish.yml` needs a qualification receipt that no command writes for a hosted run any more, so the two routes described further
+down publish nothing today. They and the local route in the next paragraph are kept as history.
 
 **Route until 23 December 2026 (Adrian, 2026-11-03, rightkit#1471; either host since 2026-11-10, rightkit#1559): local, from the Mac or the Dell with that host's warm cache, no CI.** `right-release publish-local npm --package
 @rightkit/<name> --commit <sha>` publishes a pushed commit's package after the gate's Class A passes on that commit, with npm
@@ -368,7 +377,7 @@ dependents remain ordinary CI obligations (`scripts/ci/select.mjs`, `selectUnits
 then Windows (`windows-2025`) & macOS (`xcode-27`) verify those sealed archives.
 A crate packs with a verifying `cargo package --locked` (it compiles the crate on the packing host), except a crate whose
 `ci/gate.config.json` `platforms` leave the packing host's OS out (`rightkit-tts-qwen-sys`: darwin and win32 only, so the Linux
-pack of a direct qualification, `qualify-direct.yml`, cannot build it): that crate packs with `cargo package --locked --no-verify`
+pack of a direct qualification cannot build it): that crate packs with `cargo package --locked --no-verify`
 on that host. The archive is the same bytes and is still sealed; its compile and consumer build are proven on the hosts it is
 scoped to, by `publish.yml`'s native `verify` jobs, which build the sealed archive as a consumer would. One definition,
 `cargoPackageArgs` (`packages/release/local-publish.mjs`, using `crateRunsOn`), serves the gate's package stage, the hosted pack

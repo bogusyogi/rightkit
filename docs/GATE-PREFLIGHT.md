@@ -25,6 +25,7 @@ Every committed workflow job appears once below. The repository rule refuses a n
 | ffmpeg-windows.yml | build | Workflow inventory | Windows binary production |
 | publish-app.yml | retired, publish | Workflow inventory | Actual route refusal or authorized publication |
 | publish-direct.yml | upload | Receipt contract tests | Actual baseline and upload |
+| publish-crate-owner.yml | plan, publish | Owner route contract tests | Linux lint, tests and package of each crate, registry and credentials |
 | publish-npm-owner.yml | publish | Owner route and manifest contracts | Registry, credentials and provenance |
 | publish-owner.yml | verify, publish | Publish-route checks | Independent verification, owner authorization and publication |
 | publish-relay.yml | relay | Workflow inventory | Scheduled or completed-run event and relay |
@@ -33,7 +34,6 @@ Every committed workflow job appears once below. The repository rule refuses a n
 | publish.yml | guard, scans, plan | Version pins, recipes, closure and publish-route checks | Actual admission and artifact scans |
 | publish.yml | build-swap, sign-swap, build-credentials-helper, sign-credentials-helper | Workflow inventory | Native helpers and signing |
 | publish.yml | pack, verify, verify-linux, qualified | Source closure, manifest and evidence contracts | Packaged contents, platform verification and qualified artifacts |
-| qualify-direct.yml | plan, qualify | Workflow contract tests | Native qualification of the selected candidate |
 | qualify-existing-swift.yml | qualify | Workflow inventory | Existing Swift release qualification |
 | qualify-fs.yml | candidate, native | Package and version checks | Actual candidate and native filesystem behavior |
 | qualify-runtime.yml | candidate, measure, qualify | Package and version checks | Candidate behavior and runtime budget measurement |

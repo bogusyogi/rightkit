@@ -1,4 +1,10 @@
 # Changelog
+## 0.6.120-rc.36
+
+- Fixed: a RightKit pin is judged as of the commit, for three days, and then as of now. A newer version counts once it is 24 hours old, and that was read off the clock: a version that reached 24 hours while a build stood in line refused the commit that preflight had passed (CodeRight and ViewRight, 23 December 2026).
+- Fixed: a lockfile that Git checked out with Windows line endings is no longer refused as changed (ViewRight and MailRight, 22 December 2026). One whose content differs is refused as before.
+- Fixed: `right-release session-run` ended a command at its first line on stderr, so `gate build` never ran to its end in the desktop session of a Windows machine.
+
 ## 0.6.120-rc.35
 
 - Fixed: on Windows, the signed-policy check of a Mac app's nested code compared `\` paths with the `/` paths a config writes, and refused a correct receipt.

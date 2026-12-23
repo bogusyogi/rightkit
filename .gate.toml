@@ -61,7 +61,7 @@ reads = ["package.json", "packages/release/gate/go-door.mjs", "packages/build-co
 [[check]]
 id = "ci-workflow-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/push-range.test.mjs scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
+cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/push-range.test.mjs scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
 reads = ["scripts", ".github/workflows", "packages/release", "packages/ci", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
 
 [[check]]

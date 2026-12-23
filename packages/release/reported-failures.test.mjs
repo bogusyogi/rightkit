@@ -329,8 +329,12 @@ test("L306: a lockfile whose bytes are not the commit's is refused before the co
   const root = checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { mac: {} } }), "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" });
   const ask = async () => (await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", worker: () => ({ status: 0, output: "" }) })).problems.join("\n");
   assert.doesNotMatch(await ask(), /^lockfile: /m);
-  put(root, { "pnpm-lock.yaml": "lockfileVersion: '9.0'\r\n" });
-  assert.match(await ask(), /^lockfile: release lockfile pnpm-lock\.yaml: source bytes differ/m);
+  for (const end of ["\n", "\r\n"]) {
+    put(root, { "pnpm-lock.yaml": `lockfileVersion: '9.1'${end}` });
+    assert.match(await ask(), /^lockfile: release lockfile pnpm-lock\.yaml: source bytes differ/m);
+  }
+  put(root, { "pnpm-lock.yaml": "lockfileVersion: '9.0'\r\n" }); // the same lock, as Git writes it in a Windows checkout
+  assert.doesNotMatch(await ask(), /^lockfile: /m);
 });
 
 test("L307: a command, argument, event or permission the two sides of a Tauri app disagree on is refused before the compile", async () => {

@@ -1,0 +1,86 @@
+// publish-crate-owner publishes the exact crates and commit the owner names, each after its own Linux qualification. Every mutation is a
+// way that could be undone. The last test keeps out of the folder a workflow that can only fail, as qualify-direct.yml did.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { parseYaml } from "./workflow-yaml.mjs";
+const FOLDER = fileURLToPath(new URL("../../.github/workflows/", import.meta.url));
+const load = () => parseYaml(fs.readFileSync(`${FOLDER}publish-crate-owner.yml`, "utf8"));
+const text = (job) => (job.steps ?? []).map((s) => String(s.run ?? "")).join("\n");
+export function assertCrateOwnerDoc(doc) {
+  const { plan, publish } = doc.jobs;
+  assert.deepEqual(Object.keys(doc.jobs), ["plan", "publish"]);
+  assert.equal(doc.concurrency.group, "publish");
+  assert.deepEqual(doc.permissions, { contents: "read" });
+  assert.equal(publish.needs, "plan");
+  assert.equal(publish.environment, "release");
+  assert.equal(String(publish.strategy["max-parallel"]), "1", "one crate at a time, so a dependency is in the index first");
+  assert.equal(String(publish.strategy["fail-fast"]), "true", "a refused crate stops the ones after it");
+  for (const job of [plan, publish]) {
+    assert.equal(job["continue-on-error"], undefined);
+    for (const step of job.steps) {
+      assert.equal(step["continue-on-error"], undefined);
+      assert.equal(step.if, undefined, "no step is skipped");
+      assert.doesNotMatch(String(step.run ?? ""), /\$\{\{/, "inputs reach a script through env only");
+    }
+    assert.ok(job.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@") && s.with.ref === "${{ inputs.commit }}" && String(s.with["persist-credentials"]) === "false"));
+  }
+  const checks = text(plan);
+  assert.match(checks, /\^\[0-9a-f\]\{40\}\$/);
+  assert.match(checks, /\^rightkit-\[a-z0-9-\]\+/);
+  assert.match(checks, /merge-base --is-ancestor "\$COMMIT" origin\/main \|\| \{ .*exit 1; \}/);
+  assert.match(checks, /is not publishable"; exit 1/);
+  assert.match(checks, /is already on crates\.io"; exit 1/);
+  const run = text(publish);
+  const order = ["cargo clippy --locked", "cargo test --locked", "cargo package --locked", "cargo check --locked", "owner-upload.mjs"].map((s) => run.indexOf(s));
+  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), "lint, test, package, check the archive, upload");
+  assert.match(run, /-- -D warnings/);
+  assert.match(run, /rust-toolchain\.toml/);
+  assert.doesNotMatch(JSON.stringify([doc.env ?? null, plan, publish.env]), /secrets\./, "no secret outside a publish step");
+  const holders = publish.steps.filter((s) => /secrets\./.test(JSON.stringify(s)));
+  assert.equal(holders.length, 1);
+  assert.equal(holders[0], publish.steps.at(-1));
+  assert.equal(holders[0].run, 'node scripts/ci/owner-upload.mjs "$RUNNER_TEMP/owner-publish" "$CRATE"', "only the uploader runs beside the token");
+  return true;
+}
+test("the committed publish-crate-owner workflow holds its contract", () => {
+  assert.equal(assertCrateOwnerDoc(load()), true);
+});
+const step = (job, pattern) => job.steps.find((s) => pattern.test(String(s.run ?? "")));
+const mutations = [
+  ["the token reaches the whole job", (d) => { d.jobs.publish.env.CARGO_REGISTRY_TOKEN = "${{ secrets.CARGO_REGISTRY_TOKEN }}"; }],
+  ["the token reaches the tests", (d) => { step(d.jobs.publish, /cargo test/).env = { T: "${{ secrets.CARGO_REGISTRY_TOKEN }}" }; }],
+  ["crates publish side by side", (d) => { d.jobs.publish.strategy["max-parallel"] = "4"; }],
+  ["the tests go", (d) => { const s = step(d.jobs.publish, /cargo test/); s.run = s.run.replace("cargo test", "cargo build"); }],
+  ["lint findings pass", (d) => { const s = step(d.jobs.publish, /cargo clippy/); s.run = s.run.replace("-- -D warnings", ""); }],
+  ["a failed test is ignored", (d) => { step(d.jobs.publish, /cargo test/)["continue-on-error"] = "true"; }],
+  ["the archive is not checked", (d) => { const s = step(d.jobs.publish, /cargo check/); s.run = s.run.replace("cargo check --locked", "echo"); }],
+  ["any commit publishes", (d) => { d.jobs.plan.steps = d.jobs.plan.steps.filter((s) => !/is-ancestor/.test(String(s.run ?? ""))); }],
+  ["an input lands in a script", (d) => { d.jobs.plan.steps[0].run += "\necho ${{ inputs.crates }}"; }],
+  ["the release environment goes", (d) => { delete d.jobs.publish.environment; }],
+];
+for (const [name, mutate] of mutations) {
+  test(`mutation: ${name} fails the contract`, () => {
+    const doc = load();
+    mutate(doc);
+    assert.throws(() => assertCrateOwnerDoc(doc));
+  });
+}
+// A step that always runs and whose script ends in a bare `exit 1`, with no way to leave earlier with success, fails every run of its job.
+export function onlyFails(doc) {
+  return Object.entries(doc.jobs ?? {}).flatMap(([job, { steps = [] }]) => steps.filter((s) => {
+    const lines = String(s.run ?? "").split("\n").filter((l) => l.trim() !== "" && !l.trim().startsWith("#"));
+    return s.if === undefined && s["continue-on-error"] === undefined && /^(?:echo .*; *)?exit [1-9]\d*$/.test(lines.at(-1) ?? "") && !lines.some((l) => /\bexit 0\b/.test(l));
+  }).map((s) => `${job}: ${s.name ?? s.run}`));
+}
+// publish-app.yml says at its top why it only refuses: the app route waits for its replacement (orthic#36 RK-03).
+const WAITING = ["publish-app.yml retired: Refuse, this route has no producer"];
+test("no workflow in the folder can only fail, except the app route that waits for its replacement", () => {
+  const files = fs.readdirSync(FOLDER).filter((f) => /\.ya?ml$/.test(f));
+  assert.ok(files.length > 5);
+  assert.deepEqual(files.flatMap((f) => onlyFails(parseYaml(fs.readFileSync(FOLDER + f, "utf8"))).map((s) => `${f} ${s}`)), WAITING);
+  const refusal = { name: "Qualify", run: 'set -uo pipefail\necho "::error::the door has no release stage"\nexit 1\n' };
+  assert.deepEqual(onlyFails({ jobs: { qualify: { steps: [refusal] } } }), ["qualify: Qualify"], "the step qualify-direct.yml had");
+  assert.deepEqual(onlyFails({ jobs: { a: { steps: [{ ...refusal, if: "${{ failure() }}" }, { run: "for i in 1 2; do try && exit 0; done\nexit 1" }] } } }), [], "a conditional report and a retry loop may fail");
+});

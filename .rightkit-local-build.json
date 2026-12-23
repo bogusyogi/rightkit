@@ -1,7 +1,8 @@
 {
   "repository": "bogusyogi/rightkit",
   "allow": "build-test-publish",
+  "queue": "never",
   "approvedBy": "Adrian D'souza",
   "approved": "2026-10-14",
-  "reason": "Local build, test & publish are allowed through RightKit & RustRight; green sealed qualification artifacts may use direct upload; the 2026-10-22 pre-push authorization (#911) is withdrawn: disputed by Adrian 2026-10-28, GATE-CONTRACT.md:32."
+  "reason": "OD-35 (Adrian, 23 December 2026): RightKit never builds in the Gate queue of the Mac or the Dell; it goes through CI, or a cloud chat that compiles on Linux and publishes through CI. The grant itself is for that cloud chat."
 }

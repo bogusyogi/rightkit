@@ -44,7 +44,10 @@ export function lockfileDigestsForBuild({ repoRoot, sourceRoot = repoRoot, commi
       lockFailure(name, "missing or unreadable in the release source");
     }
     const expected = sha(gitBytes(repoRoot, ["cat-file", "blob", oid], name));
-    if (sha(bytes) !== expected) lockFailure(name, `source bytes differ from ${commit}`);
+    // Git itself writes a text file with CRLF in a Windows checkout under `text=auto`: the same lock, as Git compares it. It was refused
+    // as changed (ViewRight and MailRight on the Dell, 22 December 2026).
+    const asCommitted = () => sha(Buffer.from(bytes.toString("latin1").replaceAll("\r\n", "\n"), "latin1"));
+    if (sha(bytes) !== expected && asCommitted() !== expected) lockFailure(name, `source bytes differ from ${commit}`);
     digests[name] = expected;
   }
   return digests;

@@ -1,0 +1,147 @@
+# Owner-run crate publication, the crate twin of publish-npm-owner.yml (Adrian, 23 December 2026, OD-35: RightKit is built, tested
+# and published through CI). It publishes exactly the crates named, from one commit on main, each after its own qualification on
+# Linux (GC-T23b: no green ci run is required). One job per crate, one at a time in the order given: a crate that needs one published
+# earlier in the run finds it in the index, and the registry token reaches only a job's upload step, never a build or a test.
+#   gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="rightkit-a rightkit-b" -f commit=<sha>
+name: publish-crate-owner
+run-name: publish-crate-owner ${{ inputs.crates }} @ ${{ inputs.commit }}
+on:
+  workflow_dispatch:
+    inputs:
+      crates:
+        description: Crate names separated by spaces, dependencies first
+        type: string
+        required: true
+      commit:
+        description: Full commit SHA on main to publish from
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: publish
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      crates: ${{ steps.crates.outputs.crates }}
+    steps:
+      - name: Check the inputs
+        env:
+          CRATES: ${{ inputs.crates }}
+          COMMIT: ${{ inputs.commit }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "$REF" = refs/heads/main || { echo "::error::publish from main, not $REF"; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+          [[ "$CRATES" =~ ^rightkit-[a-z0-9-]+(\ rightkit-[a-z0-9-]+)*$ ]] || { echo "::error::crates must be rightkit-<name> names separated by single spaces"; exit 1; }
+          test -z "$(tr ' ' '\n' <<< "$CRATES" | sort | uniq -d)" || { echo "::error::a crate is named twice"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The commit is on main
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$COMMIT" origin/main || { echo "::error::$COMMIT is not on main"; exit 1; }
+      - name: Every crate is publishable and its version is new
+        id: crates
+        env:
+          CRATES: ${{ inputs.crates }}
+        run: |
+          set -euo pipefail
+          read -r -a crates <<< "$CRATES"
+          for crate in "${crates[@]}"; do
+            manifest="crates/$crate/Cargo.toml"
+            test -f "$manifest" || { echo "::error::$manifest does not exist at this commit"; exit 1; }
+            package=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" | jq -c --arg n "$crate" '.packages[] | select(.name == $n)')
+            test -n "$package" || { echo "::error::$manifest does not declare $crate"; exit 1; }
+            jq -e '.publish == null or (.publish | index("crates-io"))' <<< "$package" >/dev/null || { echo "::error::$crate is not publishable"; exit 1; }
+            version=$(jq -r .version <<< "$package")
+            status=$(curl --silent --show-error --retry 3 --output "$RUNNER_TEMP/index" --write-out '%{http_code}' "https://index.crates.io/ri/gh/$crate")
+            case "$status" in
+              200) if jq -e --arg v "$version" 'select(.vers == $v)' "$RUNNER_TEMP/index" >/dev/null; then echo "::error::$crate@$version is already on crates.io"; exit 1; fi ;;
+              404) echo "$crate is new on crates.io" ;;
+              *) echo "::error::the crates.io index answered HTTP $status for $crate"; exit 1 ;;
+            esac
+            echo "$crate@$version"
+          done
+          echo "crates=$(jq -cn '$ARGS.positional' --args "${crates[@]}")" >> "$GITHUB_OUTPUT"
+  publish:
+    needs: plan
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      max-parallel: 1
+      matrix:
+        crate: ${{ fromJSON(needs.plan.outputs.crates) }}
+    env:
+      CRATE: ${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Install the Rust toolchain rust-toolchain.toml pins
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt --no-self-update
+          rustc --version | grep -F "rustc $channel "
+      # The list publish-owner.yml installs for Tauri crates, plus the ALSA headers the audio crates build against.
+      - name: Install the Linux system libraries RightKit crates build against
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
+      - name: Lint and test the crate
+        run: |
+          set -euo pipefail
+          node scripts/ci/linux-feature-rows.mjs "$CRATE" > "$RUNNER_TEMP/rows"
+          while read -r kind set; do
+            args=()
+            [ -z "$set" ] || read -r -a args <<< "$set"
+            echo "::group::clippy $CRATE $set"
+            cargo clippy --locked --all-targets --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" -- -D warnings < /dev/null
+            echo "::endgroup::"
+            [ "$kind" = test ] || continue
+            echo "::group::test $CRATE $set"
+            cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" < /dev/null
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/rows"
+      - name: Package the crate once and check the archive against registry dependencies
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/owner-publish"
+          mkdir -p "$out"
+          version=$(cargo metadata --no-deps --format-version 1 --manifest-path "crates/$CRATE/Cargo.toml" | jq -r --arg n "$CRATE" '.packages[] | select(.name == $n) | .version')
+          (cd "crates/$CRATE" && cargo package --locked)
+          archive="$PWD/crates/$CRATE/target/package/$CRATE-$version.crate"
+          jq -n --arg archive "$archive" --arg sha256 "$(sha256sum "$archive" | cut -d' ' -f1)" --arg version "$version" '{archive: $archive, sha256: $sha256, version: $version}' > "$out/$CRATE.json"
+          extracted="$PWD/crates/$CRATE/target/package/$CRATE-$version"
+          tar -tzf "$archive" "$CRATE-$version/Cargo.lock" >/dev/null || { echo "::error::$CRATE: packaged archive lacks Cargo.lock"; exit 1; }
+          test -f "$extracted/Cargo.lock" || { echo "::error::$CRATE: package verification directory lacks Cargo.lock"; exit 1; }
+          while read -r _ set; do
+            args=()
+            [ -z "$set" ] || read -r -a args <<< "$set"
+            echo "cargo check $CRATE $set"
+            cargo check --locked --manifest-path "$extracted/Cargo.toml" "${args[@]}" < /dev/null
+          done < "$RUNNER_TEMP/rows"
+      - name: Upload the exact checked archive and read the index checksum back
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: node scripts/ci/owner-upload.mjs "$RUNNER_TEMP/owner-publish" "$CRATE"

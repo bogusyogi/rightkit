@@ -49,7 +49,7 @@ import { judgeUnit, mergeCounts, ResultScanner, TEST_COMMAND } from "./test-resu
 import { dependentClosureEvidence } from "./gate-evidence.mjs";
 import { resolveDispatchRequest } from "./shards.mjs";
 import { needsChrome, provisionForTests } from "./provision-chrome.mjs";
-import { gateBuildCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
+import { dependentChecks, gateBuildCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
 import { changedConfigCrates, changedPnpmImporters, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -448,8 +448,10 @@ function validatedConsumerRows(selection) {
  * is no gate workspace, so it gets one `cargo test` from its own directory.
  */
 async function gateBuildPerWorkspace(selection, consumers, applies) {
-  const names = [...new Set([...(STEPS.has("test") ? selection.rust.test : []), ...(STEPS.has("closure") ? selection.rust.check : [])])].filter(applies).sort();
-  if (!names.length) return;
+  const tested = STEPS.has("test") ? selection.rust.test : [];
+  const dependents = (STEPS.has("closure") ? selection.rust.check : []).filter((name) => applies(name) && !tested.includes(name)).sort();
+  for (const name of dependents) for (const args of dependentChecks(name, selection.config.rust?.[name])) await run(`rust:${name}`, "cargo", args, { cwd: crateCwd(name), timeoutMinutes: 30, env: assetEnv(selection, name) });
+  const names = [...new Set(tested)].filter(applies).sort();
   const own = names.filter((name) => ownsWorkspace(name, ROOT));
   if (names.length > own.length) {
     const gate = process.env.RK_GATE;
@@ -459,7 +461,7 @@ async function gateBuildPerWorkspace(selection, consumers, applies) {
     else await run("gate:root", gate, ["build", ROOT, "--commit", commit, ...workspaces.flatMap((name) => ["--workspace", name])], { timeoutMinutes: 60, recordAs: gateBuildCommand(workspaces) });
   }
   for (const name of own) await run(`rust:${name}`, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"], { cwd: crateCwd(name), timeoutMinutes: 30, env: assetEnv(selection, name) });
-  for (const name of names) {
+  for (const name of [...names, ...dependents].sort()) {
     for (const row of consumers.get(name) ?? []) {
       for (const step of consumerRowInvocations(row)) await run(`rust:${name}`, step.command, step.args, { timeoutMinutes: selection.config.rust?.[name]?.timeoutMinutes ?? 30, env: assetEnv(selection, name) });
     }
@@ -574,10 +576,7 @@ async function rustGate(selection, config, consumers = new Map()) {
   }
   for (const name of STEPS.has("closure") ? rust.check : []) {
     if (!applies(name)) continue;
-    const cwd = crateCwd(name);
-    await run(`rust:${name}`, "cargo", checkArgs(name), { cwd, timeoutMinutes: 30 });
-    // R1: a dependent must also compile with the feature rows its own gate config names (all features unless it says otherwise).
-    for (const features of (hostFeatureSets(config.rust?.[name], process.platform, "checkFeatureSets", name) ?? defaultCheckFeatureSets(config.rust?.[name] ?? {}, name)).filter((features) => features.length)) await run(`rust:${name}`, "cargo", checkArgs(name, { features }), { cwd, timeoutMinutes: 30 });
+    for (const args of dependentChecks(name, config.rust?.[name])) await run(`rust:${name}`, "cargo", args, { cwd: crateCwd(name), timeoutMinutes: 30 });
     for (const row of consumers.get(name) ?? []) {
       for (const step of consumerRowInvocations(row)) await run(`rust:${name}`, step.command, step.args, { timeoutMinutes: config.rust?.[name]?.timeoutMinutes ?? 30, env: assetEnv(selection, name) });
     }

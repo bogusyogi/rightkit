@@ -60,7 +60,6 @@ export const APP_CALLERS = Object.freeze({
     "packages/outdated/update.schema.json": "schema text",
     "scripts/ci/ci-scans-contract.mjs": "the contract that no job of ci.yml runs Class A (G17): it names the forbidden rightkit-gate --to check step, never runs it",
     ".github/workflows/publish.yml": "reads the gate's qualification receipt and the admission receipt; publish-admission is the caller",
-    ".github/workflows/qualify-direct.yml": "asks the door for a release stage the door no longer has and fails with a named reason (not a check caller; the publication route is right-release publish)",
     "scripts/ci/crate-scan-workspaces.mjs": "a comment",
     "scripts/ci/gate.mjs": "a coverage note",
     "scripts/ci/merge-batch.mjs": "the merge route (B07) runs `--to check --commit` on RightKit and needs its pass line (merge-batch.test.mjs); not an app check caller, and the ci caller proves the same call",

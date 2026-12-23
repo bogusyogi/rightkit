@@ -37,8 +37,8 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Never build, test or publish RightKit through the local Gate queue: use RightKit CI, or a cloud chat that compiles on Linux & publishes via CI (OD-35).
 - Build, test & publish only the packages named; nothing is built or published unless listed.
 - Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
-- Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code or benchmark outside performance work.
-- Trace failures to root cause without mocks or test weakening; report cache or gate bugs to the gate owner instead of re-architecting the gate mid-task.
+- Test what changed once, then run the full gate once before delivery: once per finished batch, not per change; never re-run a passing check on unchanged code or benchmark outside performance work.
+- Trace failures to root cause without mocks or test weakening; after a failed build fix every error it lists & search the repo for the same cause before building again; report cache or gate bugs to the gate owner the first time, with the log, instead of retrying or re-architecting the gate mid-task.
 
 ## QA
 - Follow `rightkit/docs/design/SUITE-QA-ARCHITECTURE.md` for desktop QA; each app keeps its current QA path until its `<app>-dev` entry point is qualified.

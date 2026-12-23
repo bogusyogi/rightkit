@@ -68,7 +68,7 @@ fi
 
 # 0. System libraries the Tauri crates link against (rightkit-tauri-shell, rightkit-qa, the WebView consumer): without them
 # gdk-sys, pango-sys, atk-sys and gdk-pixbuf-sys fail their build scripts. The list is the one CI installs
-# (.github/workflows/publish-owner.yml, qualify-direct.yml).
+# (.github/workflows/publish-crate-owner.yml, publish-owner.yml).
 SYSTEM_PACKAGES="pkg-config libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev"
 MISSING_PACKAGES=""
 for p in $SYSTEM_PACKAGES; do dpkg -s "$p" >/dev/null 2>&1 || MISSING_PACKAGES="$MISSING_PACKAGES $p"; done
