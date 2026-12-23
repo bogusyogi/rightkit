@@ -5,13 +5,16 @@
 //! Page text is kept out of error messages unless the caller asks for it ([`AppDriver::page_text_in_errors`]), so a wait
 //! that fails while a secret is on screen does not print it.
 
+/// Reads, presses, waits, pointer, window-frame and control-layout helpers on a `RunningApp`.
+pub mod dom;
+
 use std::ops::{Deref, DerefMut};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::a11y::unnamed_controls;
-use crate::owner::{ClickOpts, Locator, WaitSpec, WaitState, WaitTarget};
+use crate::owner::{Locator, WaitSpec, WaitState, WaitTarget};
 use crate::owner_launch::{OwnerLaunch, QuitReport, RunningApp};
 use crate::process::Tracker;
 
@@ -48,6 +51,54 @@ pub fn wait_until<T>(
         }
         crate::util::sleep_ms(120);
     }
+}
+
+/// The suite root the installed app uses.
+pub fn suite() -> Step<rightkit_roots::Suite> {
+    must(
+        "the per-user suite root",
+        rightkit_roots::Suite::per_user_default(),
+    )
+}
+
+/// Connects to the door `service` as the client `client`.
+pub fn connect_door(service: &str, client: &str) -> Step<rightkit_daemon::Client> {
+    rightkit_daemon::Client::connect(&suite()?, service, client)
+        .map_err(|error| format!("connect to {service} as {client}: {error}"))
+}
+
+/// The error of an order that must be refused; an error when it was answered.
+pub fn refused<T: std::fmt::Display, E>(result: Result<T, E>, what: &str) -> Step<E> {
+    match result {
+        Ok(reply) => Err(format!("{what} was not refused: {reply}")),
+        Err(error) => Ok(error),
+    }
+}
+
+/// The control token of this run of the app.
+pub fn run_token(app: &RunningApp) -> Step<String> {
+    must(
+        "the run's token",
+        crate::control::token::read_file(app.token_file()),
+    )
+}
+
+/// Runs one named command on an app's public control door and returns its result.
+pub fn public_command(
+    service: &str,
+    client: &str,
+    name: &str,
+    args: Value,
+    deadline: Duration,
+) -> Step<Value> {
+    let client = connect_door(service, client)?;
+    client.set_deadline(Some(deadline));
+    let reply = must(
+        &format!("the public command {name}"),
+        client.call("command", json!({"name": name, "args": args})),
+    )?;
+    let inner = reply.get("result").cloned();
+    Ok(inner.unwrap_or(reply))
 }
 
 /// The controls of the first-run legal gate, as CSS selectors.
@@ -117,11 +168,7 @@ impl AppDriver {
     }
 
     pub fn count(&self, css: &str) -> Step<u64> {
-        let locator = Locator::css(css);
-        self.running
-            .dom(&locator, false, None)
-            .map(|reply| reply.count)
-            .map_err(|error| format!("read {}: {error}", locator.describe()))
+        dom::count(&self.running, &Locator::css(css))
     }
 
     /// The text of the first element at `css`. The caller decides what it does with the text; it is never printed here.
@@ -138,10 +185,7 @@ impl AppDriver {
     }
 
     pub fn press(&self, css: &str) -> Step<()> {
-        let locator = Locator::css(css);
-        self.running
-            .click(&locator, &ClickOpts::default(), None)
-            .map_err(|error| format!("click {}: {error}", locator.describe()))
+        dom::press(&self.running, css)
     }
 
     /// Types `text` into the control at `css`, after a click gives it focus.
@@ -323,6 +367,15 @@ mod tests {
         assert!(
             error.starts_with("thing: timed out") && error.ends_with("last: not yet"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn an_answered_order_was_not_refused() {
+        assert_eq!(refused::<u8, &str>(Err("no"), "eval"), Ok("no"));
+        assert_eq!(
+            refused::<u8, &str>(Ok(1), "eval"),
+            Err("eval was not refused: 1".to_owned())
         );
     }
 

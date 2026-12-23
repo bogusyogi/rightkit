@@ -13,6 +13,12 @@
 
 use std::time::Duration;
 
+mod journey_windows;
+pub use journey_windows::{
+    focus_desktop, foreground_image, hold_key, play_wav_on_speakers, press_chord, DesktopHold,
+    PasteTarget,
+};
+
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{

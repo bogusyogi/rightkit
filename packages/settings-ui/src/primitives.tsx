@@ -185,6 +185,11 @@ export function ProgressBar({ value, label }: { value: number; label: string }) 
   );
 }
 
+/** `formatBytes` for a size that may not be known yet: empty at zero or below. */
+export function formatDownloadSize(bytes: number): string {
+  return bytes > 0 ? formatBytes(bytes) : "";
+}
+
 export function formatBytes(n: number | undefined): string {
   if (n === undefined) return "";
   const units = ["B", "KB", "MB", "GB", "TB"];

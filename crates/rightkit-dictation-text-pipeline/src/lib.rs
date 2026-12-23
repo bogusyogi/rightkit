@@ -11,6 +11,7 @@
 
 pub mod canonical_polish_harness;
 pub mod guardrail_replay;
+pub mod host;
 pub mod l1c1_serialize;
 pub mod l3_cleanup;
 pub mod provider_keys;

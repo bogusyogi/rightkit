@@ -3,12 +3,17 @@
 //!
 //! The application supplies its settings, its model paths and its wording in [`ModelPolicy`].
 
-use std::time::Duration;
+use std::future::Future;
+use std::time::{Duration, Instant};
 
 use rightkit_dictation_models::install_flow::{
-    self, ActivationHost, EngineGuard, EngineLock, InstallHost, LockedEngine,
+    self, ActivationHost, EngineGuard, EngineLock, InstallHost, InstallText, LockedEngine,
+    ModelInstall,
 };
-use rightkit_dictation_models::local_model_status::canonical_local_asr_backend;
+use rightkit_dictation_models::local_model_status::{
+    canonical_local_asr_backend, install_spec, AsrRelease, LocalAsrModelStatus,
+};
+use rightkit_dictation_models::model_flow::FlowText;
 use serde::Serialize;
 
 use crate::dictation_error::error_log_code;
@@ -143,7 +148,109 @@ pub struct PrewarmText {
     pub ready: &'static str,
 }
 
+/// The values of one application's model downloads.
+#[derive(Clone, Copy, Debug)]
+pub struct DownloadPolicy<'a> {
+    /// Owner id recorded in the shared store's refs.
+    pub app_id: &'a str,
+    pub worker_base: &'a str,
+    pub timeout: Duration,
+    pub progress_step_bytes: u64,
+    pub max_archive_bytes: u64,
+    pub max_installed_bytes: u64,
+    pub operation_gate_wait: Duration,
+    pub idle_wait: Duration,
+    /// `{label}` in `archive.downloading_named` is replaced by the release's label.
+    pub text: InstallText<'a>,
+}
+
+/// Run one model download and log how it ended, as `model_download_result`.
+pub async fn logged_download(
+    backend: &str,
+    attempt: impl Future<Output = Result<LocalAsrModelStatus, String>>,
+) -> Result<LocalAsrModelStatus, String> {
+    let started = Instant::now();
+    let result = attempt.await;
+    log_message(
+        "model_download_result",
+        &download_result_line(backend, &result, started.elapsed().as_millis()),
+    );
+    result
+}
+
+fn download_result_line(
+    backend: &str,
+    result: &Result<LocalAsrModelStatus, String>,
+    elapsed_ms: u128,
+) -> String {
+    match result {
+        Ok(status) => format!(
+            "backend={backend} ok installed={} source={} elapsed_ms={elapsed_ms}",
+            status.installed, status.source
+        ),
+        Err(error) => format!("backend={backend} error={error:?} elapsed_ms={elapsed_ms}"),
+    }
+}
+
 impl ModelHost {
+    /// Install the release of `backend` through [`install_flow::install_model`] and answer with
+    /// the canonical backend that was installed. The release of
+    /// [`ModelPolicy::shared_backend`] goes to the shared store. Blocking.
+    pub fn install(
+        &self,
+        backend: &str,
+        releases: &[AsrRelease<'_>],
+        policy: &DownloadPolicy<'_>,
+        device_id: &str,
+        emit: impl Fn(ModelProgress),
+    ) -> Result<&'static str, String> {
+        let spec = install_spec(backend, releases)
+            .ok_or_else(|| format!("no model release for backend {backend}"))?;
+        let downloading_named = policy
+            .text
+            .archive
+            .downloading_named
+            .replace("{label}", spec.label);
+        install_flow::install_model(
+            self,
+            &ModelInstall {
+                backend: spec.backend,
+                shared_store: spec.backend == self.0.shared_backend,
+                route: spec.route,
+                archive_top_level: spec.archive_top_level,
+                install_subdir: spec.install_subdir,
+                sha_pin: spec.sha_pin,
+                app_id: policy.app_id,
+                worker_base: policy.worker_base,
+                device_id,
+                timeout: policy.timeout,
+                progress_step_bytes: policy.progress_step_bytes,
+                max_archive_bytes: policy.max_archive_bytes,
+                max_installed_bytes: policy.max_installed_bytes,
+                operation_gate_wait: policy.operation_gate_wait,
+                idle_wait: policy.idle_wait,
+            },
+            &InstallText {
+                archive: FlowText {
+                    downloading_named: &downloading_named,
+                    ..policy.text.archive
+                },
+                ..policy.text
+            },
+            &|phase, received, total, message| {
+                emit(ModelProgress {
+                    backend: spec.backend.to_string(),
+                    phase: phase.to_string(),
+                    received,
+                    total,
+                    message: message.to_string(),
+                });
+            },
+            log_message,
+        )?;
+        Ok(spec.backend)
+    }
+
     /// Activate the shared model when this process has not verified it yet. See
     /// [`install_flow::ensure_active`].
     pub fn ensure_active(&self) -> Result<(), ModelUnavailable> {
@@ -267,6 +374,62 @@ mod tests {
     #[test]
     fn a_backend_outside_the_shared_store_needs_no_activation() {
         assert_eq!(policy(|| "cloud".into()).ensure_active(), Ok(()));
+    }
+
+    #[test]
+    fn a_backend_without_a_release_is_refused_by_the_name_it_was_asked_by() {
+        const TEXT: FlowText<'static> = FlowText {
+            downloading_named: "",
+            downloading: "",
+            verifying: "",
+            installing_archive: "",
+            installing_shared: "",
+            preparing: "",
+            ready: "",
+            checksum_missing: "",
+            incomplete_archive: "",
+        };
+        let download = DownloadPolicy {
+            app_id: "app",
+            worker_base: "https://example.invalid",
+            timeout: Duration::ZERO,
+            progress_step_bytes: 1,
+            max_archive_bytes: 1,
+            max_installed_bytes: 1,
+            operation_gate_wait: Duration::ZERO,
+            idle_wait: Duration::ZERO,
+            text: InstallText {
+                shared: TEXT,
+                archive: TEXT,
+                waiting_for_dictation: "",
+                dictation_still_running: "",
+                activation_deferred: "",
+                ready: "",
+            },
+        };
+        assert_eq!(
+            policy(|| "cloud".into()).install(" Other ", &[], &download, "device", |_| {}),
+            Err("no model release for backend  Other ".to_string())
+        );
+    }
+
+    #[test]
+    fn a_download_result_line_keeps_the_backend_as_asked() {
+        let status = LocalAsrModelStatus {
+            backend: "parakeet-tdt".into(),
+            label: "Model".into(),
+            installed: true,
+            source: "shared",
+            replacement_required: false,
+        };
+        assert_eq!(
+            download_result_line("Parakeet-TDT", &Ok(status), 5),
+            "backend=Parakeet-TDT ok installed=true source=shared elapsed_ms=5"
+        );
+        assert_eq!(
+            download_result_line("x", &Err("no \"grant\"".into()), 7),
+            "backend=x error=\"no \\\"grant\\\"\" elapsed_ms=7"
+        );
     }
 
     #[test]

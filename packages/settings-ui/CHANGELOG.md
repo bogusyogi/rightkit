@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.8.3
+- `localModelCard`, `altModelCardStatus`, `replacementOffer` and `useSpeechModels` `cards` / `altCard` / `replacement`: the model cards' view state.
+- `ModelUpdateStore.cancel`, `modelUpdatePercent`, `formatDownloadSize`, `useProviderKeyError`, `useDeveloperTools` `toggleRouteTest`.
+- `DictationSettingsBlob`: the dictation settings blob's wire type. (bogusyogi/heardright#349)
 - `./secure-box`: `SecureBoxGroup`, saved logins and payment cards with their switches and caps; the host passes the client, setting keys, words and `classNames`. Same checks before each save. Moved from an app. Additive.
 - `./launcher-lists`: `LauncherLists`, `parseLauncherConfig`, `aliasProblem`, `hotkeyTakenBy`; the host passes the stored text, platform, example values, words and `classNames`. Same stored format. Moved from an app. Additive.
 - `./nearby-share`: `useNearbyShareState`, `NearbySharingGroup`, `TrustedDevicesGroup`, `FailedSendsGroup`, `LocalNetworkStatusRow`, `ChatSettingsRows`, `NearbyChatList`. The host passes the client, chat kinds, words and `classNames`. Moved from an app. Additive.

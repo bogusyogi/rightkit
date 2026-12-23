@@ -31,6 +31,7 @@ mod schedule;
 #[cfg(any(feature = "drive", feature = "http"))]
 pub mod scope;
 mod storage;
+mod swift_observer;
 mod traits;
 #[cfg(feature = "transcript-host")]
 pub mod transcript_host;

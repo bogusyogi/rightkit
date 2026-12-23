@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.17 (unpublished)
+- `micCheckView`, `showsMicSetupStatus`, `setupDeviceStepReady` and `firstRunReadingFromSettings`; `useTrialActivation` returns `keyEntryVisible`/`showKeyEntry`; `useRecognitionCheck` returns `secondsRemaining`. Moved from a host app; additive.
 - `useHostLicenseStep`, `useHostRoster` and `completeHostSetup`: the licence choice, the model roster and completion of a host-drawn setup. Additive.
 
 - `isSetupComplete`, `readStartupGate` and `useStartupGate`: what a startup shows from the stored progress and licensing; a failed read is its own phase. Additive.

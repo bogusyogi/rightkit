@@ -1,0 +1,54 @@
+// The settings blob a `rightkit-dictation-core` host reads and patches: `SettingsBlob` in
+// `crates/rightkit-dictation-core/src/settings/blob.rs`, field by field. The unions are the values
+// `settings/patch.rs` accepts. Change them together. The blob's flattened extras are only typed where a patch names one.
+
+export type SyncProvider = "icloud" | "google" | "off";
+
+export interface DictationSettingsBlob {
+  close_behavior?: "minimize" | "quit" | "destroy";
+  app_theme?: "auto" | "ember" | "ember-light";
+  app_font?: "system" | "hanken" | "inter" | "source-serif" | "geist" | "jetbrains";
+  hotkey_toggle?: string;
+  hotkey_cancel?: string;
+  hotkey_open_hub?: string;
+  input_device?: string;
+  sound_effects_on?: boolean;
+  sound_effects_volume?: number;
+  media_ducking_on?: boolean;
+  pill_visibility?: "always" | "recording_only";
+  asr_backend?: "parakeet" | "parakeet-unified" | "parakeet-tdt" | "parakeet-rnnt" | "rnnt" | "whisper" | "whisper-cli";
+  dictation_language?: string;
+  transcript_cleanup?: "clean" | "aggressive";
+  ai_polish_enabled?: boolean;
+  ai_polish_mode?: "app";
+  delivery_method?: "paste" | "keystroke";
+  screenshot_destination?: "clipboard" | "disk" | "both";
+  screenshot_prompt_selected?: boolean;
+  cancel_hint_seen?: boolean;
+  /** Recomputed from the licence by the host; never patched. */
+  is_pro?: boolean;
+  audio_conditioning?: boolean;
+  diagnostics_enabled?: boolean;
+  developer_mode?: boolean;
+  sync_provider?: SyncProvider | null;
+  asr_compute_profile?: "automatic" | "neural_engine" | "cpu_gpu" | "cpu_only";
+  asr_detailed_telemetry?: boolean;
+  diagnostic_audio_capture?: boolean;
+  diagnostic_unredacted_logs?: boolean;
+  streaming_insertion?: boolean;
+  history_retention?: "forever" | "7_days" | "30_days" | "90_days" | "1_year";
+  auto_update_install?: boolean;
+  snippets?: Record<string, string>;
+  replacements?: Record<string, string>;
+  push_to_talk?: boolean;
+  push_to_talk_key?: "lalt" | "ralt" | "rctrl";
+  mac_push_to_talk_key?: "ctrl" | "lalt" | "ralt";
+  middle_mouse_recording?: boolean;
+  onboarding_complete?: boolean;
+  onboarding_version?: number;
+  legal_acceptance_version?: string;
+  legal_accepted_at?: string;
+  legal_eligibility_basis?: "individual" | "enterprise";
+  legal_material_sha256?: string;
+  schema_version?: number;
+}

@@ -39,6 +39,8 @@ let package = Package(
         .library(name: "RightKitPillCABI", targets: ["RightKitPillCABI"]),
         .library(name: "RightKitVoiceCommand", targets: ["RightKitVoiceCommand"]),
         .library(name: "RightKitDictationCapture", targets: ["RightKitDictationCapture"]),
+        .library(name: "RightKitDictationLifecycle", targets: ["RightKitDictationLifecycle"]),
+        .library(name: "RightKitUIKitHost", targets: ["RightKitUIKitHost"]),
         .library(name: "RightKitWatch", targets: ["RightKitWatch"]),
         .library(name: "RightKitUI", targets: ["RightKitUI"]),
         .library(name: "RightKitDesign", targets: ["RightKitDesign"]),
@@ -147,6 +149,7 @@ let package = Package(
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"], path: "swift/RightKitSwift/Tests/RightKitAppleCredentialsTests"),
         .target(name: "RightKitOverlay", path: "swift/RightKitSwift/Sources/RightKitOverlay"),
         .target(name: "RightKitActionChannel", path: "swift/RightKitSwift/Sources/RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),
+        .testTarget(name: "RightKitActionChannelTests", dependencies: ["RightKitActionChannel"], path: "swift/RightKitSwift/Tests/RightKitActionChannelTests"),
         .target(name: "RightKitMenuBarHelper", dependencies: ["RightKitActionChannel"], path: "swift/RightKitSwift/Sources/RightKitMenuBarHelper"),
         // C callback table and host-named export macro for a pill hosted from another language.
         .target(name: "RightKitPillCABI", path: "swift/RightKitSwift/Sources/RightKitPillCABI"),
@@ -154,6 +157,9 @@ let package = Package(
         .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill", "RightKitPillCABI"], path: "swift/RightKitSwift/Tests/RightKitDictationPillTests"),
         .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitVoiceCommand"),
         .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"], path: "swift/RightKitSwift/Sources/RightKitDictationCapture"),
+        .target(name: "RightKitDictationLifecycle", path: "swift/RightKitSwift/Sources/RightKitDictationLifecycle"),
+        .testTarget(name: "RightKitDictationLifecycleTests", dependencies: ["RightKitDictationLifecycle"], path: "swift/RightKitSwift/Tests/RightKitDictationLifecycleTests"),
+        .target(name: "RightKitUIKitHost", dependencies: ["RightKitSpeech"], path: "swift/RightKitSwift/Sources/RightKitUIKitHost", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitOverlayTests", dependencies: ["RightKitOverlay"], path: "swift/RightKitSwift/Tests/RightKitOverlayTests"),
         // FSEvents file watcher (macOS only; the target is empty on iOS). CoreServices from the SDK.
         .target(name: "RightKitWatch", path: "swift/RightKitSwift/Sources/RightKitWatch"),

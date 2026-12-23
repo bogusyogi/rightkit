@@ -91,7 +91,51 @@ export interface SpeechModelsOptions<B extends string> {
 const IDLE: ModelDownloadState = { active: false, phase: "", pct: 0, error: "" };
 const ALT_IDLE: AltModelDownloadState = { active: false, phase: "", pct: 0, error: "" };
 
+export interface LocalModelCard {
+  /** This card's lane is the one in use. */
+  active: boolean;
+  selectDisabled: boolean;
+  /** What the card's status slot shows; null while its download runs. */
+  status: "checking" | "active" | "ready" | "download" | null;
+}
+
+export function localModelCard(input: {
+  status: LocalModelStatusLike | undefined;
+  isActiveLane: boolean;
+  usesAlt: boolean;
+  downloading: boolean;
+  loaded: boolean;
+}): LocalModelCard {
+  const { status, downloading } = input;
+  const active = input.isActiveLane && !input.usesAlt;
+  return {
+    active,
+    selectDisabled: !input.loaded || !status?.installed || downloading,
+    status: !status ? "checking" : status.installed ? (active ? "active" : "ready") : downloading ? null : "download",
+  };
+}
+
+/** The alternate lane's status slot: `pro` is the upgrade badge; null while its download runs. */
+export type AltModelCardStatus = "pro" | "active" | "ready" | "prepare" | "download" | null;
+
+export function altModelCardStatus(input: { pro: boolean; status: AltModelStatus; usesAlt: boolean; downloading: boolean }): AltModelCardStatus {
+  if (!input.pro) return "pro";
+  if (input.status.prepared) return input.usesAlt ? "active" : "ready";
+  if (input.downloading) return null;
+  return input.status.installed ? "prepare" : "download";
+}
+
+/** What the replacement banner offers beside its words. */
+export function replacementOffer(downloading: boolean, installed: boolean): "progress" | "download" | null {
+  return downloading ? "progress" : installed ? null : "download";
+}
+
 export interface SpeechModels<B extends string, S extends LocalModelStatusLike> {
+  /** The view state of each backend's card. */
+  cards: Record<B, LocalModelCard>;
+  altCard: AltModelCardStatus;
+  /** Meaningful while `replacementPending`. */
+  replacement: "progress" | "download" | null;
   localStatuses: Partial<Record<B, S>>;
   /** Per-backend download state; the shared backend's entry mirrors the shared store. */
   localDl: Record<B, ModelDownloadState>;
@@ -323,7 +367,24 @@ export function useSpeechModels<B extends string, S extends LocalModelStatusLike
     wasBusy.current = shared.busy;
   }, [shared.busy, refreshLocalStatuses]);
 
+  const usesAlt = asrBackend === values.altBackend;
+  const cards = Object.fromEntries(
+    backends.map((backend) => [
+      backend,
+      localModelCard({
+        status: localStatuses[backend],
+        isActiveLane: activeLocal === backend,
+        usesAlt,
+        downloading: localDl[backend]?.active === true,
+        loaded,
+      }),
+    ]),
+  ) as Record<B, LocalModelCard>;
+
   return {
+    cards,
+    altCard: altModelCardStatus({ pro, status: altStatus, usesAlt, downloading: altDl.active }),
+    replacement: replacementOffer(shared.busy, sharedInstalled),
     localStatuses,
     localDl,
     altDl,

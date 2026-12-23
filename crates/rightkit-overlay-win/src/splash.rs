@@ -54,6 +54,30 @@ pub enum SplashEvent {
     Failed { stage: &'static str, error: String },
 }
 
+impl SplashEvent {
+    /// The event's log name and detail line.
+    pub fn log_line(&self) -> (&'static str, String) {
+        match self {
+            SplashEvent::Shown {
+                x,
+                y,
+                scale,
+                colour_managed,
+            } => (
+                "splash_native_shown",
+                format!("x={x} y={y} scale={scale} colour_managed={colour_managed}"),
+            ),
+            SplashEvent::Retired { waiting } => {
+                ("splash_native_retired", format!("waiting={waiting}"))
+            }
+            SplashEvent::Failed { stage, error } => (
+                "splash_native_error",
+                format!("stage={stage} error={error}"),
+            ),
+        }
+    }
+}
+
 /// The card's state. Every call runs under the host's lock, so none may block.
 pub trait SplashModel: Send + 'static {
     /// A snapshot for drawing.
@@ -601,6 +625,34 @@ fn offset_regions(regions: Vec<HitRegion>, margin: f64) -> Vec<HitRegion> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn events_keep_their_log_names_and_details() {
+        let line = |event: super::SplashEvent| event.log_line();
+        assert_eq!(
+            line(super::SplashEvent::Shown {
+                x: 1.0,
+                y: 2.0,
+                scale: 1.5,
+                colour_managed: true,
+            }),
+            (
+                "splash_native_shown",
+                "x=1 y=2 scale=1.5 colour_managed=true".to_string()
+            )
+        );
+        assert_eq!(
+            line(super::SplashEvent::Retired { waiting: 3 }),
+            ("splash_native_retired", "waiting=3".to_string())
+        );
+        assert_eq!(
+            line(super::SplashEvent::Failed {
+                stage: "open",
+                error: "gone".to_string(),
+            }),
+            ("splash_native_error", "stage=open error=gone".to_string())
+        );
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

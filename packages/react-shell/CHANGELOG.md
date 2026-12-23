@@ -2,6 +2,7 @@
 
 ## 0.9.4
 
+- `dictationCueFor`, `dictationErrorRules` (`./headless`) and `useFeatureReelPlayback` `regionProps`. Moved from a host app; additive. (bogusyogi/heardright#349)
 - `runWhenIdle`. Additive.
 - `readKept` and `writeKept`: a string kept in the webview across reloads, stored as written. Moved from an app. Additive.
 - `data-theme="light"` and `data-theme="dark"` now set the mode tokens on any element, not only on the root, so a subtree (for example an onboarding root with `theme="light"`) draws in its own mode, scrollbars and native controls included. The app's brand stays. (bogusyogi/rightkit#2013)

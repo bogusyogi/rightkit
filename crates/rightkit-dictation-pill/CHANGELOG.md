@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.4
+- `session_policy::reveal_after_splash_overlay`: hide, wait for the splash to close, then the intro or preserving reveal, single flight. Moved from a host app. Additive. (bogusyogi/heardright#349)
+- `swift_pill_entry!`: the `native_view::Entry` over a Swift library that exports the RightKit pill C ABI under the host's prefixes. Moved from a host app. Additive.
 
 - `compose::compose_capsule` (the capsule's chrome, content cross-fade and whole-pill opacity from a `PillScene`), `widgets` (hover disc and glyph colours, copy-flash icon, two-icon cross-fade), `ClipView::{shows_single, copy_feedback}`, `look::{chip_amounts, row_entrance}`. Moved from HeardRight. (bogusyogi/heardright#349)
 - Uses `rightkit-overlay-win` 0.1.9.

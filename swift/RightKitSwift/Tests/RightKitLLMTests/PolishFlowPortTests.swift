@@ -14,8 +14,9 @@ private func labels() -> TranscriptPolishRun.Labels {
 #if !os(watchOS)
 @Test func onDeviceFailuresCarryTheHostsWording() {
     let profile = OnDevicePolishProfile(
-        tokenLimit: 1, newlines: NewlineSentinel(token: "<<N>>"), schema: { $0 },
-        instructions: { $0 }, message: { "\($0)" })
+        tokenLimit: 1, newlines: NewlineSentinel(token: "<<N>>"),
+        schemas: .init(polish: "a", other: "b"), prompts: .init(polish: "p", prompt: "q", summarize: "s"),
+        message: { "\($0)" })
     let mapped = profile.failure(for: OnDeviceModelError.emptyOutput) as? OnDevicePolishFailure
     #expect(mapped == OnDevicePolishFailure(kind: .emptyOutput, message: "emptyOutput"))
     let other = profile.failure(for: CancellationError())
@@ -107,4 +108,48 @@ private func labels() -> TranscriptPolishRun.Labels {
     #expect(saved.prefix(3) == ["no permission Name", "cloud Name", "device"])
     #expect(saved.last?.hasPrefix("failed ") == true)
     #expect(traced == ["polish_cloud_consent_missing", "polish_ai_failed"])
+}
+
+@Test func rewriteModesPickTheirSchemaAndPrompt() {
+    let schemas = TranscriptRewriteSchemas(polish: "a", other: "b")
+    let prompts = TranscriptRewritePrompts(polish: "p", prompt: "q", summarize: "s")
+    let modes: [TranscriptRewriteMode] = [.init(.polish), .init(.prompt), .init(.summarize)]
+    #expect(modes.map(\.rawValue) == ["L1", "L2", "L3"])
+    #expect(modes.map { schemas[$0] } == ["a", "b", "b"])
+    #expect(modes.map { prompts[$0] } == ["p", "q", "s"])
+}
+
+@MainActor
+@Test func cleanupPipelineSkipsAIForRawTextAndChoosesTheRoute() async {
+    let core = CoreTextPolisher(
+        route: { _, mode in
+            mode.pointee = AITransformMode.prompt.rawValue
+            return strdup("routed")
+        },
+        polish: { _, aggressive in aggressive ? strdup("aggressive") : strdup("plain") },
+        free: { Foundation.free($0) })
+    let pipeline = TranscriptCleanupPipeline(core: core, labels: labels())
+    var prepared = 0
+    var asked: [String] = []
+    func run(_ mode: TranscriptPolishMode, onDeviceID: String?, hasCloud: Bool) async -> String {
+        let out = await pipeline.polish("text", mode: mode, prepare: {
+            prepared += 1
+            return .init(
+                advancedCleanup: false, aiEnabled: true, isEntitled: { true },
+                select: { source, rewrite in
+                    asked.append("\(source) \(rewrite.rawValue)")
+                    return .choose(onDeviceID: onDeviceID, onDevice: { "D" }, cloud: {
+                        hasCloud ? .init(providerID: "c", providerName: "C", hasConsent: { true }, send: { "sent" }) : nil
+                    })
+                },
+                saveOutcome: { _ in })
+        }, trace: { _, _ in })
+        return out.text + out.suffix
+    }
+    #expect(await run(.raw, onDeviceID: "d", hasCloud: true) == TranscriptPolisher.apply("text", mode: .raw))
+    #expect(prepared == 0)
+    #expect(await run(.clean, onDeviceID: "d", hasCloud: true) == "D +device")
+    #expect(await run(.clean, onDeviceID: nil, hasCloud: true) == "sent +cloud")
+    #expect(await run(.polish, onDeviceID: nil, hasCloud: false) == "plain +local")
+    #expect(asked == ["routed L2", "routed L2", "routed L2"])
 }

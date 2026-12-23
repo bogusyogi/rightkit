@@ -355,6 +355,54 @@ fn require_pass_files() -> Result<()> {
     Ok(())
 }
 
+/// The folder that holds this machine's owner pass, for a journey that takes the pass away.
+pub use rightkit_control::pass::pass_path;
+
+/// The owner pass taken off this machine, for a journey that proves a launch without one is
+/// refused. Dropping it writes the pass back.
+pub struct PassHold {
+    files: Vec<(PathBuf, Vec<u8>)>,
+}
+
+impl PassHold {
+    /// Copies the pass into `backup`, then removes it.
+    pub fn take(backup: &Path) -> std::result::Result<PassHold, String> {
+        let dir = pass_path().ok_or("this platform has no owner pass location")?;
+        PassHold::take_from(&dir, backup)
+    }
+
+    fn take_from(dir: &Path, backup: &Path) -> std::result::Result<PassHold, String> {
+        let mut files = Vec::new();
+        for name in ["pass.json", "pass.sig"] {
+            let path = dir.join(name);
+            let bytes = std::fs::read(&path).map_err(|e| {
+                format!(
+                    "this machine holds no owner pass at {}: {e}",
+                    path.display()
+                )
+            })?;
+            std::fs::write(backup.join(name), &bytes)
+                .map_err(|e| format!("back up the owner pass: {e}"))?;
+            files.push((path, bytes));
+        }
+        let hold = PassHold { files };
+        for (path, _) in &hold.files {
+            std::fs::remove_file(path).map_err(|e| format!("take the owner pass away: {e}"))?;
+        }
+        Ok(hold)
+    }
+}
+
+impl Drop for PassHold {
+    fn drop(&mut self) {
+        for (path, bytes) in &self.files {
+            if let Err(error) = std::fs::write(path, bytes) {
+                eprintln!("owner pass restore {}: {error}", path.display());
+            }
+        }
+    }
+}
+
 fn check_env(spec: &OwnerLaunch) -> Result<()> {
     for (key, value) in &spec.env {
         if RESERVED_ENV.contains(&key.as_str()) {
@@ -1227,5 +1275,28 @@ mod tests {
         assert!(refuse_installed(&dir.join("absent"), &installed).is_err());
         assert!(refuse_installed(&tester, &dir.join("absent")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod pass_hold_tests {
+    use super::*;
+
+    #[test]
+    fn the_pass_is_away_while_held_and_back_after() {
+        let root = std::env::temp_dir().join(format!("rightkit-qa-pass-{}", crate::util::new_id()));
+        let (dir, backup) = (root.join("pass"), root.join("backup"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(dir.join("pass.json"), "j").unwrap();
+        assert!(PassHold::take_from(&dir, &backup).is_err());
+        assert!(dir.join("pass.json").is_file());
+        std::fs::write(dir.join("pass.sig"), "s").unwrap();
+        let hold = PassHold::take_from(&dir, &backup).unwrap();
+        assert!(!dir.join("pass.json").exists() && !dir.join("pass.sig").exists());
+        drop(hold);
+        assert_eq!(std::fs::read(dir.join("pass.sig")).unwrap(), b"s");
+        assert_eq!(std::fs::read(backup.join("pass.json")).unwrap(), b"j");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

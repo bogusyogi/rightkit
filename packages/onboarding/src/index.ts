@@ -50,14 +50,17 @@ export type {
 export {
   PREVIEW_CHORD_NAMES,
   setupStatusKind,
+  micCheckView,
+  showsMicSetupStatus,
+  setupDeviceStepReady,
   previewChordKey,
   setupControlsReady,
   setupHardwareReady,
   setupModelAdvancePatch,
   setupStepProgressLabel,
 } from "./setup-flow.js";
-export type { SetupStatusKind } from "./setup-flow.js";
-export { firstRunGate, useFirstRunGate } from "./first-run-gate.js";
+export type { MicCheckLine, SetupStatusKind } from "./setup-flow.js";
+export { firstRunGate, firstRunReadingFromSettings, useFirstRunGate } from "./first-run-gate.js";
 export type { FirstRunGate, FirstRunLegalVariant, FirstRunReading } from "./first-run-gate.js";
 export { finishSetup } from "./setup-finish.js";
 export type { SetupFinishPort } from "./setup-finish.js";

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountDeviceState, formatLastSeen, formatSessionExpiry, proState } from "../dist/react.js";
-import { createAppLicense } from "../dist/appLicense.js";
+import { accountDeviceState, isDeviceRemoved, formatLastSeen, formatSessionExpiry, proState } from "../dist/react.js";
+import { createAppLicense, formatLinkCodeInput } from "../dist/appLicense.js";
 
 const labels = { active: "a", renewing: "r", offlineGrace: "g", removed: "x", revoked: "v", unknown: "u" };
 
@@ -30,4 +30,9 @@ test("trial length is the host's configuration", () => {
   const options = { invoke: async () => undefined, client: {}, updatedEvent: "x", windowsLinkWording: {} };
   assert.equal(createAppLicense({ ...options, trialDays: 30 }).trialDays, 30);
   assert.equal(createAppLicense(options).trialDays, undefined);
+});
+
+test("removed devices and link code input", () => {
+  assert.deepEqual(["active", "removed", "revoked"].map(isDeviceRemoved), [false, true, true]);
+  assert.equal(formatLinkCodeInput("ab-1 "), "AB-1 ");
 });

@@ -497,3 +497,71 @@ impl Reporter {
         }
     }
 }
+
+fn unit(run: fn() -> Outcome) -> UnitOutcome {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(outcome) => UnitOutcome::from(&outcome),
+        Err(payload) => UnitOutcome::Failed(crate::worker_main::panic_text(payload.as_ref())),
+    }
+}
+
+/// The whole of an adapter that serves one journey: refuses any other selection, runs each unit
+/// (a panic fails that unit) and reports the journey. `app` names the executable under test.
+pub fn run_single(
+    journey: &str,
+    adapter: &str,
+    adapter_version: &str,
+    app: impl FnOnce() -> Result<PathBuf>,
+    units: &[fn() -> Outcome],
+) -> Result<()> {
+    if units.is_empty() {
+        return err("no journey units for this host");
+    }
+    let selection = Selection::read()?;
+    if selection.journeys.len() != 1 {
+        return err("expected exactly one selected journey");
+    }
+    for selected in &selection.journeys {
+        if selected.id != journey {
+            return err(format!(
+                "this adapter runs {journey} only, but {} was selected",
+                selected.id
+            ));
+        }
+    }
+    let mut reporter = Reporter::from_env(&selection)?;
+    reporter.start(StartInfo {
+        adapter: adapter.into(),
+        adapter_version: adapter_version.into(),
+        artifacts: vec![
+            ArtifactDigest::of("adapter", &std::env::current_exe()?)?,
+            ArtifactDigest::of("app", &app()?)?,
+        ],
+        snapshot_id: snapshot_id_from_env()?,
+    })?;
+    for selected in &selection.journeys {
+        let started_at = now_iso();
+        let clock = std::time::Instant::now();
+        let units: Vec<UnitOutcome> = units.iter().map(|run| unit(*run)).collect();
+        let result = journey_from_units(&selected.id, &units).with_timing(
+            started_at,
+            u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX),
+        );
+        reporter.journey(&result)?;
+    }
+    reporter.end()
+}
+
+#[cfg(test)]
+mod run_single_tests {
+    use super::*;
+
+    #[test]
+    fn a_panicking_unit_is_a_failed_unit_and_no_units_is_refused() {
+        fn boom() -> Outcome {
+            panic!("boom")
+        }
+        assert!(matches!(unit(boom), UnitOutcome::Failed(why) if why == "boom"));
+        assert!(run_single("J-1", "a", "1", || err("unused"), &[]).is_err());
+    }
+}

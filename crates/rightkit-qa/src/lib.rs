@@ -84,6 +84,8 @@ pub mod disposable;
 #[cfg(feature = "control")]
 pub mod embedded;
 pub mod engine;
+/// Offset reads and line waits over a running app's event log.
+pub mod event_log;
 pub mod evidence;
 /// Synthetic logins and their browser-export CSV.
 pub mod fixtures;

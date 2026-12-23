@@ -74,3 +74,23 @@ export function playStateCue<K>(state: string | undefined, { enabled, volume, cu
   const cue = cueFor(state);
   if (cue) play(cue, volume ?? 50);
 }
+
+/** The cues a dictation host plays for its lifecycle states. */
+export type DictationCue = "recording_start" | "recording_stop" | "pasted" | "error";
+
+/** The cue of a dictation state, or null. A confirmed and an unconfirmed paste sound the same. */
+export function dictationCueFor(state: string | undefined): DictationCue | null {
+  switch (state) {
+    case "recording":
+      return "recording_start";
+    case "transcribing":
+      return "recording_stop";
+    case "pasted":
+    case "paste_sent_unconfirmed":
+      return "pasted";
+    case "error":
+      return "error";
+    default:
+      return null;
+  }
+}

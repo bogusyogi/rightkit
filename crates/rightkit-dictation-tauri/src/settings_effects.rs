@@ -1,6 +1,7 @@
 //! What a settings change starts in the running application: the native surfaces that read a
 //! setting, and the engine restarts.
 
+use rightkit_dictation_core::settings::SettingsBlob;
 use serde_json::Value;
 
 use crate::sidecar::{
@@ -68,26 +69,140 @@ impl SettingsEffects {
         patch: Value,
         commit: impl FnOnce(Value) -> Result<T, String>,
     ) -> Result<T, String> {
-        let needs_restart = (self.requires_engine_restart)(&patch);
-        let backend_before =
-            (needs_restart && touches(&patch, &["asr_backend"])).then(self.asr_backend);
-        let saved = commit(patch.clone())?;
-        self.run_surfaces(&patch)?;
-        if touches(&patch, &["ai_polish_enabled", "ai_polish_mode"]) {
-            restart_sidecar_for_l3_env("ai_polish_enabled");
+        apply_patch(
+            patch,
+            self.requires_engine_restart,
+            self.asr_backend,
+            commit,
+            |patch| self.run_surfaces(patch),
+        )
+    }
+}
+
+fn apply_patch<T>(
+    patch: Value,
+    requires_engine_restart: fn(&Value) -> bool,
+    asr_backend: fn() -> String,
+    commit: impl FnOnce(Value) -> Result<T, String>,
+    run_surfaces: impl FnOnce(&Value) -> Result<(), String>,
+) -> Result<T, String> {
+    let needs_restart = requires_engine_restart(&patch);
+    let backend_before = (needs_restart && touches(&patch, &["asr_backend"])).then(asr_backend);
+    let saved = commit(patch.clone())?;
+    run_surfaces(&patch)?;
+    if touches(&patch, &["ai_polish_enabled", "ai_polish_mode"]) {
+        restart_sidecar_for_l3_env("ai_polish_enabled");
+    }
+    let backend_changed = backend_before.is_some_and(|before| before != asr_backend());
+    match engine_restart(
+        needs_restart,
+        touches(&patch, &["asr_compute_profile"]),
+        backend_changed,
+    ) {
+        Some(EngineRestart::Backend) => restart_sidecar_for_asr_compute("asr_backend"),
+        Some(EngineRestart::Compute) => restart_sidecar_for_asr_compute("asr_compute_profile"),
+        None => {}
+    }
+    sync_sidecar_runtime_snapshot_best_effort("settings_patch");
+    Ok(saved)
+}
+
+#[cfg(target_os = "macos")]
+const PUSH_TO_TALK_KEY_SETTING: &str = "mac_push_to_talk_key";
+#[cfg(not(target_os = "macos"))]
+const PUSH_TO_TALK_KEY_SETTING: &str = "push_to_talk_key";
+
+fn push_to_talk_key(settings: &SettingsBlob) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        settings.mac_push_to_talk_key_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        settings.push_to_talk_key_or_default()
+    }
+}
+
+/// The settings effects of a dictation application: which setting each desktop surface reads.
+/// A surface that is `None` does not exist on this platform.
+#[derive(Clone, Copy)]
+pub struct DictationSurfaces {
+    /// The settings as they are stored now.
+    pub settings: fn() -> SettingsBlob,
+    /// Redraw the pill after `pill_visibility`.
+    pub pill_visibility: fn() -> Result<(), String>,
+    /// Reload after `sound_effects_on` or `sound_effects_volume`.
+    pub action_sounds: Option<fn()>,
+    pub push_to_talk: Option<fn(bool)>,
+    /// Reads `mac_push_to_talk_key` on macOS and `push_to_talk_key` elsewhere.
+    pub push_to_talk_key: Option<fn(&str)>,
+    pub middle_mouse_recording: Option<fn(bool)>,
+    /// Whether the patch changes something the engine reads only at its start.
+    pub requires_engine_restart: fn(&Value) -> bool,
+    /// The backend that is stored now.
+    pub asr_backend: fn() -> String,
+}
+
+impl DictationSurfaces {
+    /// Every optional surface absent; name the present ones over this.
+    pub const fn new(
+        settings: fn() -> SettingsBlob,
+        pill_visibility: fn() -> Result<(), String>,
+        requires_engine_restart: fn(&Value) -> bool,
+        asr_backend: fn() -> String,
+    ) -> Self {
+        Self {
+            settings,
+            pill_visibility,
+            action_sounds: None,
+            push_to_talk: None,
+            push_to_talk_key: None,
+            middle_mouse_recording: None,
+            requires_engine_restart,
+            asr_backend,
         }
-        let backend_changed = backend_before.is_some_and(|before| before != (self.asr_backend)());
-        match engine_restart(
-            needs_restart,
-            touches(&patch, &["asr_compute_profile"]),
-            backend_changed,
-        ) {
-            Some(EngineRestart::Backend) => restart_sidecar_for_asr_compute("asr_backend"),
-            Some(EngineRestart::Compute) => restart_sidecar_for_asr_compute("asr_compute_profile"),
-            None => {}
+    }
+
+    fn run_surfaces(&self, patch: &Value) -> Result<(), String> {
+        if touches(patch, &["pill_visibility"]) {
+            (self.pill_visibility)()?;
         }
-        sync_sidecar_runtime_snapshot_best_effort("settings_patch");
-        Ok(saved)
+        if touches(patch, &["sound_effects_on", "sound_effects_volume"]) {
+            if let Some(reload) = self.action_sounds {
+                reload();
+            }
+        }
+        if touches(patch, &["push_to_talk"]) {
+            if let Some(set) = self.push_to_talk {
+                set((self.settings)().push_to_talk_or_default());
+            }
+        }
+        if touches(patch, &[PUSH_TO_TALK_KEY_SETTING]) {
+            if let Some(set) = self.push_to_talk_key {
+                set(&push_to_talk_key(&(self.settings)()));
+            }
+        }
+        if touches(patch, &["middle_mouse_recording"]) {
+            if let Some(set) = self.middle_mouse_recording {
+                set((self.settings)().middle_mouse_recording_or_default());
+            }
+        }
+        Ok(())
+    }
+
+    /// [`SettingsEffects::apply`] over these surfaces.
+    pub fn apply<T>(
+        &self,
+        patch: Value,
+        commit: impl FnOnce(Value) -> Result<T, String>,
+    ) -> Result<T, String> {
+        apply_patch(
+            patch,
+            self.requires_engine_restart,
+            self.asr_backend,
+            commit,
+            |patch| self.run_surfaces(patch),
+        )
     }
 }
 
@@ -171,6 +286,75 @@ mod tests {
         );
         assert_eq!(PILL_RUNS.load(Ordering::SeqCst), 0);
         assert_eq!(SOUND_RUNS.load(Ordering::SeqCst), 1);
+    }
+
+    static SURFACE_CALLS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    fn record(call: String) {
+        SURFACE_CALLS.lock().unwrap().push(call);
+    }
+
+    #[test]
+    fn each_setting_reaches_its_own_surface_with_the_stored_value() {
+        let surfaces = DictationSurfaces {
+            action_sounds: Some(|| record("sounds".into())),
+            push_to_talk: Some(|on| record(format!("ptt={on}"))),
+            push_to_talk_key: Some(|key| record(format!("key={key}"))),
+            middle_mouse_recording: Some(|on| record(format!("mouse={on}"))),
+            ..DictationSurfaces::new(
+                || SettingsBlob {
+                    push_to_talk: Some(false),
+                    push_to_talk_key: Some("desktop-key".into()),
+                    mac_push_to_talk_key: Some("mac-key".into()),
+                    middle_mouse_recording: Some(false),
+                    ..SettingsBlob::default()
+                },
+                || {
+                    record("pill".into());
+                    Ok(())
+                },
+                |_| false,
+                String::new,
+            )
+        };
+        let (key_setting, other_setting, key) = if cfg!(target_os = "macos") {
+            ("mac_push_to_talk_key", "push_to_talk_key", "key=mac-key")
+        } else {
+            (
+                "push_to_talk_key",
+                "mac_push_to_talk_key",
+                "key=desktop-key",
+            )
+        };
+        for (setting, expected) in [
+            ("pill_visibility", "pill"),
+            ("sound_effects_on", "sounds"),
+            ("sound_effects_volume", "sounds"),
+            ("push_to_talk", "ptt=false"),
+            (key_setting, key),
+            ("middle_mouse_recording", "mouse=false"),
+        ] {
+            assert_eq!(surfaces.run_surfaces(&json!({ setting: 1 })), Ok(()));
+            assert_eq!(
+                std::mem::take(&mut *SURFACE_CALLS.lock().unwrap()),
+                [expected],
+                "{setting}"
+            );
+        }
+        assert_eq!(surfaces.run_surfaces(&json!({ other_setting: 1 })), Ok(()));
+        assert!(SURFACE_CALLS.lock().unwrap().is_empty());
+        let all = json!({
+            "middle_mouse_recording": 1,
+            "push_to_talk": 1,
+            "pill_visibility": 1,
+            "sound_effects_on": 1,
+            (key_setting): 1,
+        });
+        assert_eq!(surfaces.run_surfaces(&all), Ok(()));
+        assert_eq!(
+            std::mem::take(&mut *SURFACE_CALLS.lock().unwrap()),
+            ["pill", "sounds", "ptt=false", key, "mouse=false"]
+        );
     }
 
     #[test]

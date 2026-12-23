@@ -2,6 +2,7 @@
 
 ## 0.2.7
 
+- `diagnostics::Diagnostics` adds the dictation runtime's and its framework's thread names and crates to the report allow list, so an application lists only its own. Moved from a host app. (bogusyogi/heardright#349)
 - `diagnostics::settings_projection`: the non-secret dictation settings a report carries. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
 - Content already written to the diagnostics log is stripped once.
 
