@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/workbench/useApprovalCardFocus`.
+- Add `components/workbench/useQuestionSelections`.
+- Add `components/workbench/usePlanDraft`.
 - Add `components/workbench/transcriptParsing`.
 
 - `RuntimePaneProps` takes the host's own tab union as an optional type parameter.

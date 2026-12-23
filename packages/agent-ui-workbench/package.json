@@ -212,6 +212,18 @@
       "types": "./dist/components/workbench/planEditing.d.ts",
       "import": "./dist/components/workbench/planEditing.js"
     },
+    "./components/workbench/usePlanDraft": {
+      "types": "./dist/components/workbench/usePlanDraft.d.ts",
+      "import": "./dist/components/workbench/usePlanDraft.js"
+    },
+    "./components/workbench/useQuestionSelections": {
+      "types": "./dist/components/workbench/useQuestionSelections.d.ts",
+      "import": "./dist/components/workbench/useQuestionSelections.js"
+    },
+    "./components/workbench/useApprovalCardFocus": {
+      "types": "./dist/components/workbench/useApprovalCardFocus.d.ts",
+      "import": "./dist/components/workbench/useApprovalCardFocus.js"
+    },
     "./components/workbench/transcriptParsing": {
       "types": "./dist/components/workbench/transcriptParsing.d.ts",
       "import": "./dist/components/workbench/transcriptParsing.js"
