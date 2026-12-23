@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
+
 ## 0.1.1
 
 Taken from GenRight's shipped `model_management` so it can delete its copies. Every default keeps RightKit's behaviour; each option is additive and set once at startup. Requires `rightkit-media-gen` 0.2.2.

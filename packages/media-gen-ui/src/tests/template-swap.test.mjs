@@ -8,7 +8,6 @@ import {
   importInput,
   mediaTypeOf,
   preflightInput,
-  runRequest,
   slotProblems,
   uploadPaths,
   usableRoutes
@@ -28,7 +27,7 @@ const pre = (paths = []) => ({
     { route: 'nanobanana/nano-banana-2', usable: true, est_usd: 0.04 }
   ],
   draft: { draft_id: 'd1', request_hash: 'h' },
-  upload_confirmation: { required: paths.length > 0, paths, confirm_field: 'confirm_fal_upload' }
+  upload_confirmation: { required: paths.length > 0, paths, approval_kind: 'fal_upload' }
 });
 
 test('media type by extension', () => {
@@ -57,15 +56,12 @@ test('alternatives exclude the chosen route, usable cheapest first', () => {
   assert.deepEqual(usableRoutes(pre()), ['evolink/gpt-image-2', 'nanobanana/nano-banana-2']);
 });
 
-test('consent gates approval and confirm_fal_upload only when ticked', () => {
+test('consent gates approval when the run uploads a file', () => {
   const p = pre(['/a.png']);
   assert.deepEqual(uploadPaths(p), ['/a.png']);
   assert.equal(canApprove(p, false), false);
   assert.equal(canApprove(p, true), true);
   assert.equal(canApprove(pre(), false), true);
-  assert.equal(runRequest({ kind: 'image' }, p, true).confirm_fal_upload, true);
-  assert.equal('confirm_fal_upload' in runRequest({ kind: 'image' }, p, false), false);
-  assert.equal('confirm_fal_upload' in runRequest({ kind: 'image' }, pre(), true), false);
 });
 
 test('import input chooses path or url', () => {

@@ -4,6 +4,7 @@
 
 - Additive: `PathBroker::granted_at_or_above_by_text`, whether a path is an opened file or a folder at or above one, by its text alone.
 - Security: `require_file`, `require_write_target`, `regrant_saved_target` and `grant_stream`, and `site::authorize_relative_document` for its document and its root, refuse a network or device path that matches no granted or just written file, before the disk is asked. On Windows, looking at such a path contacts that server.
+- Security: `\\?\::{GUID}` is judged as a device path, not as a drive.
 - Security: `RecoveryStore::save` judges a network path in the page's snapshot by its text, before the disk is asked, and the file and folder pickers ignore a network starting folder that holds nothing opened.
 - Fix (feature `pro-bridge`): a state file that holds both flags but no `migrated` keeps its own `pro_resolution_enabled`. Before, the first read replaced it with `keychain_sync_enabled`.
 - Compatible number kept on purpose: `PickOptions` gains the field `keep_shortcuts`. It arrives as JSON from the page, so no caller builds it as a literal; 0.9.0 would move every app for one optional field.

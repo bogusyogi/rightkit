@@ -1,7 +1,9 @@
 # Changelog
 
-## 0.1.3
+## 0.2.0
 
+- **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
+- `install_consent_check()`: the one-time token check for uploads and unpriced avatars. `studio.approvals.challenge` answers for `fal_upload`, `avatar_twin`, `avatar_photo` and `avatar_prompt`.
 - Security: `studio.eyes.*` and `studio.blender.spec.*` refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.
 - Added `set_app_program(name)` (default: unset). With a name set, only that program beside the engine is the app that may arm it. (bogusyogi/mailright#81)
 - Fix: without a name, `ash`, `ksh`, `csh`, `tcsh`, `busybox`, `env`, `osascript` and `python2` beside the engine no longer count as the app. (bogusyogi/mailright#81)
