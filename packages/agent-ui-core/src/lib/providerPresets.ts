@@ -18,9 +18,7 @@ export type ProviderPreset = {
   requiresApiKey: boolean;
   supportsLocalSmoke: boolean;
   required: boolean;
-  /** Prefix new hosted keys are expected to carry. Used for instant format feedback only — never a live network check. */
   keyPrefix?: string;
-  /** Curated starting models surfaced on the onboarding model-selection step. */
   models?: ProviderPresetModel[];
 };
 
@@ -117,12 +115,6 @@ export type KeyFormatCheck = {
   message: string;
 };
 
-/**
- * Instant, offline shape check for a hosted provider key. This is NOT a live network
- * validation (no daemon route exists for that) — it catches empty/whitespace/obviously
- * wrong-prefix/too-short input before the user submits, and is re-run after save so the
- * onboarding UI can show a concrete pass/fail state per provider.
- */
 export function checkKeyFormat(preset: ProviderPreset, rawValue: string): KeyFormatCheck {
   const value = rawValue.trim();
   if (!value) {

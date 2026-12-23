@@ -1,5 +1,6 @@
 import type { RecoveryVariant } from "./recovery/recoveryPolicy.js";
 import { hostAppName } from "../../appName.js";
+import { STREAM_REVISION_2_ENABLED } from "./streamRevision2.js";
 
 export type ConnectionTarget = "local" | "remote";
 export type ConnectionErrorKind =
@@ -92,13 +93,23 @@ export function isIncompatibleDaemonError(error: unknown): boolean {
   return error instanceof IncompatibleDaemonError;
 }
 
-export function isAuthRejectionError(error: unknown): boolean {
-  return /^40[13]:/.test(rawMessage(error));
+export function httpStatusOf(error: unknown): number | null {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" && Number.isInteger(status) ? status : null;
 }
 
+export function isAuthRejectionError(error: unknown): boolean {
+  const status = httpStatusOf(error);
+  return status === 401 || status === 403;
+}
+
+export const SUPPORTED_DAEMON_CONTRACT = {
+  contractVersion: STREAM_REVISION_2_ENABLED ? { min: 2, max: 2 } : { min: 1, max: 1 },
+  protocolVersion: { min: 1, max: 1 },
+} as const;
+
 export function isMissingHealthEndpointError(error: unknown): boolean {
-  const message = rawMessage(error);
-  return /^404:/.test(message) || message.includes("endpoint is likely missing");
+  return httpStatusOf(error) === 404;
 }
 
 export function isGatedMissingHealthError(error: unknown): boolean {
@@ -124,11 +135,6 @@ export function isStaleConnectionError(error: unknown): boolean {
   return candidate?.kind === "superseded" || /superseded|stale connection attempt/i.test(rawMessage(error));
 }
 
-function statusOf(message: string): number | null {
-  const match = message.match(/^(\d{3})(?::|\s)/);
-  return match ? Number(match[1]) : null;
-}
-
 export function projectConnectionError(
   error: unknown,
   target: ConnectionTarget = "local",
@@ -136,7 +142,7 @@ export function projectConnectionError(
   const detail = safeMessage(error);
   const lower = detail.toLowerCase();
   const stale = isStaleConnectionError(error);
-  const status = statusOf(detail);
+  const status = httpStatusOf(error);
   const local = target === "local";
 
   if (stale) {
@@ -151,13 +157,13 @@ export function projectConnectionError(
   }
 
   const kind: ConnectionErrorKind =
-    status === 401 || status === 403 || lower.includes("unauthorized") || lower.includes("forbidden")
+    status === 401 || status === 403
       ? "unauthorized"
       : lower.includes("wrong service") || lower.includes("not running a compatible")
         ? "wrong-service"
         : isMissingHealthEndpointError(error)
           ? "missing"
-          : status === 426 || status === 409 || isIncompatibleDaemonError(error) || lower.includes("incompatible") || lower.includes("version")
+          : status === 426 || isIncompatibleDaemonError(error)
             ? "incompatible"
             : lower.includes("econnrefused") || lower.includes("timed out") || lower.includes("timeout") || lower.includes("fetch failed") || lower.includes("network")
               ? "unreachable"
@@ -191,6 +197,3 @@ export function projectConnectionError(
     recoveryVariant,
   };
 }
-
-/** Short alias for connector call sites that treat the result as a UI projection. */
-export const classifyConnectionError = projectConnectionError;

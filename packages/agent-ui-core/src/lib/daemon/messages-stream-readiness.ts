@@ -3,13 +3,18 @@ import { requestDaemonApi } from "../generated/daemon-openapi.js";
 import type { Attachment } from "./config-host.js";
 import type { ReferenceMeta } from "../types/references.js";
 import { daemonFetch } from "./transport.js";
+import { reportFailure } from "../failures.js";
+import {
+  STREAM_DEAD_BOUND_MS,
+  STREAM_REVISION_2_ENABLED,
+  parseNonLiveStreamBody,
+} from "../connection/streamRevision2.js";
 
 export async function orchestrate(
   config: DaemonConfig,
   sessionId: string,
   goal: string,
   dryRun = false,
-  /** What the user typed, when `goal` is an expansion of it (e.g. "/audit"). */
   requestLabel?: string,
 ): Promise<void> {
   await requestDaemonApi(config, "postSessionsByIdOrchestrate", {
@@ -34,7 +39,6 @@ export async function sendMessage(
       nonce,
       attachments: attachments?.length ? attachments : undefined,
       references: references?.length ? references : undefined,
-      // Bind an auto-created session to the active workspace on first message.
       workspaceRoot: workspaceRoot?.trim() || undefined,
     },
   });
@@ -148,10 +152,6 @@ interface ReplayPage {
   highWaterMark?: number;
 }
 
-/**
- * Page `/events/replay?after=N` with `after=next` until `complete`, applying
- * each event in order. Returns the final cursor to reconnect `/events` from.
- */
 export async function replayEventPages(
   config: DaemonConfig,
   sessionId: string,
@@ -183,6 +183,22 @@ export async function replayEventPages(
   }
 }
 
+export class SessionNotLiveError extends Error {
+  readonly sessionId: string;
+  constructor(sessionId: string) {
+    super("Session is not running. Send a message to resume it.");
+    this.name = "SessionNotLiveError";
+    this.sessionId = sessionId;
+  }
+}
+
+export class StreamStalledError extends Error {
+  constructor() {
+    super("Event stream reconnecting...");
+    this.name = "StreamStalledError";
+  }
+}
+
 export function openEventStream(
   config: DaemonConfig,
   sessionId: string,
@@ -196,61 +212,83 @@ export function openEventStream(
   let resumed = false;
 
   async function connectOnce() {
-    const url = new URL(`${trimUrl(config.url)}/sessions/${encodeURIComponent(sessionId)}/events`);
-    url.searchParams.set("after", String(lastSeq));
-    const res = await fetch(url.toString(), {
-      headers: tokenHeaders(config),
-      signal: controller.signal,
-    });
-    // A session left dormant by a daemon restart has no live stream (404).
-    // Load it once, then reconnect; without this the stream retried a 404
-    // forever and the conversation never went live again.
-    if (res.status === 404 && !resumed) {
-      resumed = true;
-      await requestDaemonApi(config, "postSessionsByIdResume", {
-        pathParams: { id: sessionId },
+    const attempt = new AbortController();
+    const abortAttempt = () => attempt.abort();
+    controller.signal.addEventListener("abort", abortAttempt);
+    let stalled = false;
+    let deadTimer: ReturnType<typeof setTimeout> | undefined;
+    const armDeadBound = () => {
+      if (!STREAM_REVISION_2_ENABLED) return;
+      if (deadTimer !== undefined) clearTimeout(deadTimer);
+      deadTimer = setTimeout(() => {
+        stalled = true;
+        attempt.abort();
+      }, STREAM_DEAD_BOUND_MS);
+    };
+    try {
+      const url = new URL(`${trimUrl(config.url)}/sessions/${encodeURIComponent(sessionId)}/events`);
+      url.searchParams.set("after", String(lastSeq));
+      armDeadBound();
+      const res = await fetch(url.toString(), {
+        headers: tokenHeaders(config),
+        signal: attempt.signal,
       });
-      return;
-    }
-    if (!res.ok || !res.body) throw new Error(`SSE stream failed: ${res.status}`);
+      if (res.status === 404 && STREAM_REVISION_2_ENABLED) {
+        const nonLive = parseNonLiveStreamBody(await res.text().catch(() => ""));
+        if (nonLive) throw new SessionNotLiveError(nonLive.sessionId);
+      }
+      if (res.status === 404 && !resumed) {
+        resumed = true;
+        await requestDaemonApi(config, "postSessionsByIdResume", {
+          pathParams: { id: sessionId },
+        });
+        return;
+      }
+      if (!res.ok || !res.body) throw new Error(`SSE stream failed: ${res.status}`);
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let resync = false;
-    while (!cancelled && !resync) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      buffer = readSseMessages(buffer, (data) => {
-        if (resync) return;
-        try {
-          const event = JSON.parse(data) as ProtocolEvent;
-          if ((event.$kind as string) === "streamResyncRequired") {
-            // The synthetic resync seq must not advance the cursor.
-            resync = true;
-            return;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let resync = false;
+      while (!cancelled && !resync) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        armDeadBound();
+        buffer += decoder.decode(value, { stream: true });
+        buffer = readSseMessages(buffer, (data) => {
+          if (resync) return;
+          try {
+            const event = JSON.parse(data) as ProtocolEvent;
+            if ((event.$kind as string) === "streamResyncRequired") {
+              resync = true;
+              return;
+            }
+            lastSeq = Math.max(lastSeq, event.seq);
+            onEvent(event);
+          } catch {
+            reportFailure("stream_frame_dropped", "malformed");
           }
-          lastSeq = Math.max(lastSeq, event.seq);
-          onEvent(event);
-        } catch {
-          /* ignore malformed frames */
-        }
-      });
-    }
-    if (resync) {
-      await reader.cancel().catch(() => undefined);
-      lastSeq = await replayEventPages(
-        config,
-        sessionId,
-        lastSeq,
-        (event) => {
-          lastSeq = Math.max(lastSeq, event.seq);
-          onEvent(event);
-        },
-        controller.signal,
-      );
-      // connectOnce returns; connect() reopens /events?after=lastSeq.
+        });
+      }
+      if (resync) {
+        await reader.cancel().catch(() => undefined);
+        lastSeq = await replayEventPages(
+          config,
+          sessionId,
+          lastSeq,
+          (event) => {
+            lastSeq = Math.max(lastSeq, event.seq);
+            onEvent(event);
+          },
+          attempt.signal,
+        );
+      }
+    } catch (err) {
+      if (stalled) throw new StreamStalledError();
+      throw err;
+    } finally {
+      if (deadTimer !== undefined) clearTimeout(deadTimer);
+      controller.signal.removeEventListener("abort", abortAttempt);
     }
   }
 
@@ -261,7 +299,12 @@ export function openEventStream(
         await connectOnce();
         delayMs = 1000;
       } catch (err) {
-        if (cancelled || (err instanceof DOMException && err.name === "AbortError")) return;
+        if (cancelled) return;
+        if (err instanceof SessionNotLiveError) {
+          onError(err);
+          return;
+        }
+        if (!(err instanceof StreamStalledError) && err instanceof DOMException && err.name === "AbortError") return;
         onError(err);
       }
 

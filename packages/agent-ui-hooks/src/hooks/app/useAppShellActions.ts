@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { pickFile, pickFolder } from "@rightkit/tauri/dialog";
 import type React from "react";
 import {
   setPermissionMode,
@@ -114,14 +114,9 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
     }
   }
 
-  async function pickDirectory() {
-    const picked = await open({ directory: true, multiple: false });
-    return typeof picked === "string" ? picked : null;
-  }
-
   async function pickWorkspace() {
     try {
-      const picked = await pickDirectory();
+      const picked = await pickFolder();
       if (picked) setWorkspace(picked);
       return picked;
     } catch (err) {
@@ -131,18 +126,18 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
   }
 
   async function pickRecipeFile(installRecipeFromFile: (path: string) => Promise<void>) {
-    const picked = await open({
-      directory: false,
-      multiple: false,
+    const picked = await pickFile({
       filters: [{ name: "Recipe document", extensions: ["json", "yaml", "yml"] }],
     });
-    if (typeof picked === "string") {
-      await installRecipeFromFile(picked);
-    }
+    if (picked) await installRecipeFromFile(picked);
   }
 
   async function selectPermissionMode(next: PermissionMode) {
-    if (!config || !selected || next === permissionMode) return;
+    if (!config || next === permissionMode) return;
+    if (!selected) {
+      setStatus("Send a first message, then change the permission mode");
+      return;
+    }
     setPermissionModeState(next);
     try {
       await setPermissionMode(config, selected.id, next);
@@ -173,7 +168,7 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
       composerState.addAttachments(valid);
       const createdAt = new Date().toISOString();
       const references: ReferenceObject[] = valid.map((attachment) => ({
-        id: attachment.id ?? crypto.randomUUID(),
+        id: attachment.id,
         kind: "image",
         destination: attachment.filename ?? "pasted image",
         mime: attachment.mimeType,
@@ -206,7 +201,6 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
 
   return {
     switchBranch,
-    pickDirectory,
     pickWorkspace,
     pickRecipeFile,
     cyclePermissionMode,

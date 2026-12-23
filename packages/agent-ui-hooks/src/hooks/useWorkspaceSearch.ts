@@ -1,13 +1,3 @@
-// D1 — useWorkspaceSearch hook.
-//
-// Cooperative search hook: every distinct query gets a unique request id
-// so the daemon's request-id cancellation registry flips the prior
-// in-flight scan before the new one starts. Reusing a request id across
-// distinct queries is a cancellation-confusion bug — the new walker
-// would inherit a flagged flag and exit immediately. Unique ids are
-// also how the backend's registry distinguishes "cancel this run" from
-// "a fresh run I want to coexist with".
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { postWorkspaceSearch } from "@rightkit/agent-ui-core/lib/daemon/workspace-files";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
@@ -22,12 +12,6 @@ export interface UseWorkspaceSearchOptions {
   kind?: WorkspaceSearchKind;
   limit?: number;
   includeBinary?: boolean;
-  /**
-   * Optional explicit request id — used when a higher-level controller
-   * already generated one (e.g. quick-pick reuses). When omitted, a
-   * unique id is generated per distinct (workspaceRoot + query + kind)
-   * triple.
-   */
   requestId?: string;
 }
 

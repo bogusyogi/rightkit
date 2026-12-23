@@ -1,39 +1,21 @@
 import type { ProtocolEvent, TranscriptMessage } from "../types.js";
 import { isInternalTranscriptMessage, normalizeTranscriptMessage } from "../transcriptMessages.js";
 
-/**
- * Append a transcript row without allowing replay to duplicate it.
- *
- * This is the direct port of Hermes Agent's id-based `appendMessage`: event
- * sequence numbers are transport cursors, not message identity. Internal
- * daemon rows remain filtered at the renderer boundary.
- */
 export function appendTranscriptMessage(
   rows: TranscriptMessage[],
   message: TranscriptMessage,
 ): TranscriptMessage[] {
   if (isInternalTranscriptMessage(message)) return rows;
-  // The engine omits `toolCalls` on an assistant message without tool calls;
-  // every reader of a transcript row expects the array.
   const row = normalizeTranscriptMessage(message);
   return rows.some((existing) => existing.id === row.id)
     ? rows
     : [...rows.filter((existing) => existing.id !== row.id), row];
 }
 
-/** Event identity is its durable sequence number, so replayed frames are ignored. */
-export function appendProtocolEvent(
-  rows: ProtocolEvent[],
-  event: ProtocolEvent,
-): ProtocolEvent[] {
+export function appendProtocolEvent(rows: ProtocolEvent[], event: ProtocolEvent): ProtocolEvent[] {
   return rows.some((row) => row.seq === event.seq) ? rows : [...rows, event];
 }
 
-/**
- * Recover the durable event cursor from the visible transcript before opening
- * SSE. This preserves Hermes Agent's conservative parsing: an unrecognised id
- * never advances the cursor past real durable state.
- */
 export function computeHighWaterSeqFromTranscript(rows: TranscriptMessage[]): number {
   let high = 0;
   for (const row of rows) {
@@ -48,14 +30,8 @@ export function computeHighWaterSeqFromTranscript(rows: TranscriptMessage[]): nu
   return high;
 }
 
-/**
- * Frames that must flush the renderer queue before their own projection is
- * applied. A terminal frame cannot be allowed to overtake text already
- * received from the daemon.
- */
 export function isTerminalStreamEvent(event: ProtocolEvent): boolean {
   switch (event.$kind) {
-    case "assistantMessageCompleted":
     case "sessionTurnFinished":
     case "runInterrupted":
     case "runFailed":
@@ -66,9 +42,13 @@ export function isTerminalStreamEvent(event: ProtocolEvent): boolean {
   }
 }
 
-/** Tool rows are synchronous projections and must not overtake earlier text. */
 export function shouldFlushBeforeEvent(event: ProtocolEvent): boolean {
-  return isTerminalStreamEvent(event) || event.$kind === "toolCallStarted" || event.$kind === "toolResultAdded";
+  return (
+    isTerminalStreamEvent(event) ||
+    event.$kind === "assistantMessageCompleted" ||
+    event.$kind === "toolCallStarted" ||
+    event.$kind === "toolResultAdded"
+  );
 }
 
 export interface StreamScope {
@@ -80,11 +60,6 @@ export interface StreamReconcilerSnapshot extends StreamScope {
   lastSeq: number;
 }
 
-/**
- * Owns only renderer-side stream admission. It does not own the SSE transport
- * or daemon state. A generation token rejects frames from a disposed stream,
- * while the per-session sequence cursor rejects replay and late frames.
- */
 export class StreamReconciler {
   private activeSessionId: string | null = null;
   private generation = 0;
@@ -118,7 +93,6 @@ export class StreamReconciler {
     return { ...this.scope(), lastSeq: this.lastSeq };
   }
 
-  /** Returns true only for a current-session, current-generation, new frame. */
   accept(event: ProtocolEvent, scope: StreamScope = this.scope()): boolean {
     if (
       this.activeSessionId === null ||
@@ -133,7 +107,6 @@ export class StreamReconciler {
     return true;
   }
 
-  /** Sort a catch-up page before admission; daemon order remains authoritative. */
   acceptHistory(
     events: ProtocolEvent[],
     onEvent?: (event: ProtocolEvent) => void,
@@ -149,7 +122,6 @@ export class StreamReconciler {
   }
 }
 
-/** Stable factory for hook refs and tests. */
 export function createStreamReconciler(): StreamReconciler {
   return new StreamReconciler();
 }

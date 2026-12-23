@@ -1,11 +1,3 @@
-// D4 — Delivery, Environments, Attention: typed FE mirrors of the daemon
-// contract fragments in `engine/bins/coderight/src/api_delivery.rs`,
-// `api_environments.rs`, and `api_attention.rs`. This file is the single
-// source of truth for these shapes on the frontend; consumers import from
-// `lib/types` (re-exported by `lib/types.ts`).
-
-// ─── Delivery ────────────────────────────────────────────────────────────────
-
 export type DeliveryCapabilityKind =
   | "git"
   | "pullRequest"
@@ -28,6 +20,29 @@ export interface DeliveryAuthorityStatus {
   trustLabel: string;
 }
 
+export interface DeliveryPushState {
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  state:
+    | "pushed"
+    | "ahead"
+    | "behind"
+    | "diverged"
+    | "no_upstream"
+    | "detached"
+    | "not_a_repository";
+  words: string;
+}
+
+export interface DeliveryChangeCounts {
+  files: number;
+  additions: number;
+  deletions: number;
+  approximate: boolean;
+}
+
 export interface DeliverySnapshot {
   workspaceRoot: string;
   hostKind: DeliveryHostKind;
@@ -40,6 +55,8 @@ export interface DeliverySnapshot {
   gitVersion?: string | null;
   ghVersion?: string | null;
   checkedAt: string;
+  push?: DeliveryPushState | null;
+  changes?: DeliveryChangeCounts | null;
 }
 
 export type CommandStatus =
@@ -69,8 +86,6 @@ export interface CommandFailure {
   code: string;
   message: string;
 }
-
-// ─── Environments ────────────────────────────────────────────────────────────
 
 export type EnvironmentKind = "local" | "worktree" | "ssh" | "wsl" | "configuredRemote";
 
@@ -181,8 +196,6 @@ export interface SetupScriptRun {
 export interface SetupScriptLogsResponse {
   run: SetupScriptRun;
 }
-
-// ─── Attention ───────────────────────────────────────────────────────────────
 
 export type AttentionState =
   | "unread"

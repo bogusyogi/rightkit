@@ -10,11 +10,8 @@ export interface AppShellHeaderProps {
   messagesLength: number;
   isWorking: boolean;
   onCompact: () => void;
-  hasAgents?: boolean;
-  agentCount?: number;
-  runningAgentCount?: number;
-  agentsOpen?: boolean;
-  onToggleAgents?: () => void;
   onRetryEngine?: () => void;
   headerActions?: ReactNode;
+  needsYou?: ReactNode;
+  tools?: ReactNode;
 }

@@ -1,6 +1,3 @@
-/** "direct": an in-app connection (Settings > Providers). "config": a
- * `[provider-routes.<id>]` route in config.toml, run through the session's
- * `providerId` + `model` rather than an inference selection. */
 export type InferenceAuthority = "direct" | "config";
 export type InferenceProtocol = "openai_compatible" | "anthropic_compatible";
 export type CatalogState = "ready" | "needs_secret" | "unreachable" | "unqualified" | "invalid";
@@ -36,6 +33,14 @@ export interface CatalogGroup {
   name: string;
   protocol: InferenceProtocol;
   state: CatalogState;
+  models: CatalogModel[];
+}
+
+export interface InferenceProbeResult {
+  authority: InferenceAuthority;
+  connectionId: string;
+  state: CatalogState;
+  qualified: boolean;
   models: CatalogModel[];
 }
 

@@ -6,6 +6,7 @@
 - New `@rightkit/tauri-shell/test-support` export: `answer(command, handler)` and `calls`, a stand-in for the Tauri shell's `invoke` for a window's own checks. Importing it installs it. Additive. (bogusyogi/rightkit#2521)
 - `shell.window.setFullscreen(on)` (`rk_shell_set_fullscreen`). Additive. (bogusyogi/rightkit#746)
 - New `dialogs.pickFile` and `dialogs.pickFolder` over the shell's own picker commands.
+- `shell.onSnapshot(handler)` and `EVENTS.snapshot` receive the host's `emit_snapshot`; an event that is not newer than the last one is dropped. New type `SnapshotEvent`. Additive. (bogusyogi/rightkit#746)
 
 ## 0.1.4 — unpublished staging
 

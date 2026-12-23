@@ -85,7 +85,7 @@ export function getRecoveryConfig(
     case "remote-unreachable":
       return {
         title: "Remote Server Unreachable",
-        description: `Could not connect to \"${remoteName}\". Check your network connection and verify the server address.`,
+        description: `Could not connect to "${remoteName}". Check your network connection and verify the server address.`,
         iconKey: "remote",
         showRetry: true,
         retryLabel: "Retry Connection",
@@ -146,6 +146,3 @@ export function resolveRecoveryNextStep(
     }
   }
 }
-
-/** Donor-compatible name used by OpenChamber's recovery screen. */
-export const getDesktopRecoveryConfig = getRecoveryConfig;

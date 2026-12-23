@@ -1,9 +1,8 @@
 import type { ToastKind } from "@rightkit/react-shell";
 
-/** The subset of RightKit's toast kinds a status line can classify into. */
 export type StatusToastKind = Extract<ToastKind, "info" | "success" | "error">;
 
-const STEADY_LABELS = new Set(["ready", "preview mode"]);
+const STEADY_LABELS = new Set(["ready"]);
 
 const FAILURE_KEYWORDS = ["failed", "unavailable", "error", "could not", "denied", "rejected"];
 
@@ -14,11 +13,6 @@ const SUCCESS_ALLOWLIST = [
   "configuring coderight",
 ];
 
-/** Classifies a transient status-line message into a toast kind, or
- * `null` when the message shouldn't also surface as a toast (steady labels,
- * routine in-progress text, and anything not on the success allowlist). Kept
- * as a pure function so the classification rule is unit-testable without the
- * full useDaemonConnection hook. */
 export function classifyStatusForToast(message: string): StatusToastKind | null {
   const trimmed = message.trim();
   if (!trimmed) return null;

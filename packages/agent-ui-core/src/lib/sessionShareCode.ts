@@ -1,10 +1,3 @@
-// APP-SES-011 — portable, renderer-only session share code.
-//
-// This is the Hermes Agent share-code port adapted to the host app seam. The
-// payload is a view graph only: callers provide session labels/status metadata
-// and edges, never transcript messages, tool results, prompts, or credentials.
-// It is versioned, checksummed, URL-safe, and has no daemon or server storage.
-
 export interface SessionShareNode {
   id: string;
   label: string;
@@ -123,79 +116,48 @@ class BitReader {
   }
 }
 
-// The Hermes donor uses DEFLATE from fflate. the host app desktop package does
-// not carry that dependency, so this seam keeps the same bit-packed schema and
-// frame while using a tiny bounded LZ stream. It is synchronous and browser
-// native, retains the donor's compact/repetitive-payload behavior, and is not
-// intended to provide confidentiality.
-function pack(bytes: Uint8Array): Uint8Array {
-  const output: number[] = [];
-  const candidates = new Map<string, number[]>();
-  let index = 0;
+const MAX_INFLATED_BYTES = 4_000_000;
 
-  const keyAt = (position: number): string =>
-    `${bytes[position] ?? 0},${bytes[position + 1] ?? 0},${bytes[position + 2] ?? 0}`;
-  const remember = (position: number): void => {
-    if (position >= bytes.length) return;
-    const key = keyAt(position);
-    const list = candidates.get(key) ?? [];
-    while (list.length && position - list[0] > 4095) list.shift();
-    if (list.length >= 24) list.shift();
-    list.push(position);
-    candidates.set(key, list);
-  };
-  const matchAt = (position: number): { offset: number; length: number } => {
-    let bestOffset = 0;
-    let bestLength = 0;
-    for (const source of candidates.get(keyAt(position)) ?? []) {
-      let length = 0;
-      while (length < 130 && position + length < bytes.length && bytes[source + length] === bytes[position + length]) length += 1;
-      if (length > bestLength && length >= 4) {
-        bestLength = length;
-        bestOffset = position - source;
-      }
+async function collect(stream: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > limit) {
+      await reader.cancel();
+      throw new RangeError("share code is too large");
     }
-    return { offset: bestOffset, length: bestLength };
-  };
-
-  while (index < bytes.length) {
-    const match = matchAt(index);
-    if (match.length >= 4) {
-      output.push(0x80 | (match.length - 3), match.offset & 0xff, match.offset >>> 8);
-      for (let position = index; position < index + match.length; position += 1) remember(position);
-      index += match.length;
-      continue;
-    }
-    const literalStart = index;
-    remember(index++);
-    while (index < bytes.length && index - literalStart < 128) {
-      if (matchAt(index).length >= 4) break;
-      remember(index++);
-    }
-    output.push(index - literalStart - 1, ...bytes.slice(literalStart, index));
+    chunks.push(value);
   }
-  return Uint8Array.from(output);
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return output;
 }
 
-function unpack(bytes: Uint8Array): Uint8Array {
-  const output: number[] = [];
-  let index = 0;
-  while (index < bytes.length) {
-    const control = bytes[index++];
-    if (control & 0x80) {
-      const length = (control & 0x7f) + 3;
-      if (index + 2 > bytes.length) throw new RangeError("share code match is truncated");
-      const offset = bytes[index++] | (bytes[index++] << 8);
-      if (offset === 0 || offset > output.length) throw new RangeError("share code match is invalid");
-      for (let count = 0; count < length; count += 1) output.push(output[output.length - offset]);
-    } else {
-      const length = control + 1;
-      if (index + length > bytes.length) throw new RangeError("share code literal is truncated");
-      for (let count = 0; count < length; count += 1) output.push(bytes[index++]);
-    }
-    if (output.length > 4_000_000) throw new RangeError("share code is too large");
-  }
-  return Uint8Array.from(output);
+async function through(
+  bytes: Uint8Array,
+  transform: CompressionStream | DecompressionStream,
+  limit: number,
+): Promise<Uint8Array> {
+  const writer = transform.writable.getWriter();
+  const written = writer.write(bytes as Uint8Array<ArrayBuffer>).then(() => writer.close());
+  const [output] = await Promise.all([collect(transform.readable, limit), written]);
+  return output;
+}
+
+function pack(bytes: Uint8Array): Promise<Uint8Array> {
+  return through(bytes, new CompressionStream("deflate-raw"), Number.MAX_SAFE_INTEGER);
+}
+
+function unpack(bytes: Uint8Array): Promise<Uint8Array> {
+  return through(bytes, new DecompressionStream("deflate-raw"), MAX_INFLATED_BYTES);
 }
 
 function checksum16(bytes: Uint8Array): number {
@@ -300,8 +262,8 @@ function readGraph(reader: BitReader): SessionShareGraph {
   return { clusters, edges, nodes, stats: { imported: 1 } };
 }
 
-export function encodeSessionShareCode(graph: SessionShareGraph): string {
-  const body = pack(new BitWriterWithBody(graph).bytes());
+export async function encodeSessionShareCode(graph: SessionShareGraph): Promise<string> {
+  const body = await pack(new BitWriterWithBody(graph).bytes());
   const frame = new BitWriter();
   frame.uint(VERSION, 8);
   frame.uint(checksum16(body), 16);
@@ -312,8 +274,6 @@ export function encodeSessionShareCode(graph: SessionShareGraph): string {
   return PREFIX + toBase64Url(output);
 }
 
-// Kept as a small adapter so the body writer remains testable without exposing
-// the codec's framing details.
 class BitWriterWithBody extends BitWriter {
   constructor(graph: SessionShareGraph) {
     super();
@@ -321,7 +281,7 @@ class BitWriterWithBody extends BitWriter {
   }
 }
 
-export function decodeSessionShareCode(code: string): SessionShareGraph {
+export async function decodeSessionShareCode(code: string): Promise<SessionShareGraph> {
   const cleaned = code.replace(/\s+/g, "");
   const raw = cleaned.startsWith(PREFIX) ? cleaned.slice(PREFIX.length) : cleaned;
   try {
@@ -333,14 +293,12 @@ export function decodeSessionShareCode(code: string): SessionShareGraph {
     const body = frame.subarray(3);
     if (version !== VERSION) throw new Error(`code is version ${version}; this build reads version ${VERSION}`);
     if (checksum16(body) !== stored) throw new Error("checksum mismatch");
-    return readGraph(new BitReader(unpack(body)));
+    return readGraph(new BitReader(await unpack(body)));
   } catch (error) {
     throw new SessionShareCodeError(error instanceof Error ? `Session share code is malformed: ${error.message}` : "Session share code is malformed.");
   }
 }
 
-// Aliases make the direct Hermes share-code port convenient for future graph
-// surfaces while the session-specific names remain the public the host app API.
 export const encodeShareCode = encodeSessionShareCode;
 export const decodeShareCode = decodeSessionShareCode;
 export const ShareCodeError = SessionShareCodeError;

@@ -3,12 +3,6 @@ import React, { useCallback, useState } from "react";
 import Icon from "./Icon.js";
 import { hostAppName } from "../appName.js";
 
-/**
- * Per-pane error boundary. A crash inside one workbench surface shows a compact fallback scoped to
- * that pane instead of unmounting the whole app — the root ErrorBoundary in main.tsx stays as the
- * last resort. Catching and reset are RightKit's `ErrorBoundary` (@rightkit/react-shell); this
- * adapter supplies the pane fallback and remounts children on reload.
- */
 export default function PaneErrorBoundary({
   name,
   children,
@@ -33,11 +27,11 @@ export default function PaneErrorBoundary({
           aria-live="assertive"
           className="flex flex-1 min-h-0 flex-col items-center justify-center gap-3 p-8 text-center"
         >
-          <div className="flex items-center gap-2 text-danger">
+          <div className="grid h-[35px] w-[35px] place-items-center rounded-[11px] bg-tint text-accent">
             <Icon name="flag" size={16} />
-            <strong className="text-[13px] font-semibold">{name} hit an error</strong>
           </div>
-          <p className="max-w-sm text-[12px] leading-[1.5] text-text-2">{error.message}</p>
+          <strong className="text-[15px] font-semibold text-text">{name} hit an error</strong>
+          <p className="max-w-sm text-[13px] leading-[1.5] text-text-3">{error.message}</p>
           <div className="flex gap-2">
             <Button
               variant="primary"

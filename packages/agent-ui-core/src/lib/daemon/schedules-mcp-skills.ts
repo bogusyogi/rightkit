@@ -1,12 +1,14 @@
 import type {
+  McpServerModeStatus,
   DaemonConfig,
   LspStatusView,
   LspWorkspaceServer,
+  McpApprovalsResponse,
   McpChannelPermissions,
   McpListResponse,
+  McpLoginResult,
   McpProbeResult,
   McpServerConfig,
-  McpServerModeStatus,
   McpServerScope,
   ScheduleAdminAuditResponse,
   ScheduleListResponse,
@@ -118,9 +120,27 @@ export function runBot(
   );
 }
 
+type AuthorityFreeBotPackage = {
+  schemaVersion: number;
+  id: string;
+  displayName: string;
+  instructions?: string;
+  taskTemplates?: string[];
+  capabilityLabels?: string[];
+  schedules?: {
+    id: string;
+    kind: string;
+    expression?: string | null;
+    atUnixMs?: number | null;
+    paused?: boolean;
+  }[];
+  provenance: string;
+  contentHash: string;
+};
+
 export function importBot(config: DaemonConfig, packageJson: string): Promise<BotProfileView> {
-  return requestDaemonApi<BotProfileView, unknown>(config, "postBotsImport", {
-    body: JSON.parse(packageJson) as unknown,
+  return requestDaemonApi<BotProfileView, AuthorityFreeBotPackage>(config, "postBotsImport", {
+    body: JSON.parse(packageJson) as AuthorityFreeBotPackage,
   });
 }
 
@@ -154,9 +174,6 @@ export async function listScheduleAdminAudit(
   });
 }
 
-// POST /schedules requires cronExpr + prompt (the Rust CreateScheduleRequest has
-// neither as Option). Tighten the create signature so callers can't omit them
-// and trip a 422; PATCH keeps the all-optional ScheduleWriteRequest.
 export type CreateScheduleRequest = ScheduleWriteRequest & {
   cronExpr: string;
   prompt: string;
@@ -295,6 +312,41 @@ export async function deleteMcpServer(
   await requestDaemonApi(config, "deleteMcpServersByName", {
     pathParams: { name },
     query: { scope, workspaceRoot: workspaceRoot.trim() || undefined },
+  });
+}
+
+export async function listMcpApprovals(
+  config: DaemonConfig,
+  workspaceRoot: string,
+): Promise<McpApprovalsResponse> {
+  return requestDaemonApi<McpApprovalsResponse>(config, "getMcpApprovals", {
+    query: { workspaceRoot: workspaceRoot.trim() || undefined },
+  });
+}
+
+export async function approveMcpServer(
+  config: DaemonConfig,
+  name: string,
+  workspaceRoot: string,
+): Promise<void> {
+  await requestDaemonApi(config, "postMcpServersByNameApprove", {
+    pathParams: { name },
+    query: { workspaceRoot: workspaceRoot.trim() || undefined },
+  });
+}
+
+const MCP_LOGIN_TIMEOUT_MS = 16 * 60 * 1000;
+
+export async function loginMcpServer(
+  config: DaemonConfig,
+  name: string,
+  scope: McpServerScope,
+  workspaceRoot: string,
+): Promise<McpLoginResult> {
+  return requestDaemonApi<McpLoginResult>(config, "postMcpServersByNameLogin", {
+    pathParams: { name },
+    query: { scope, workspaceRoot: workspaceRoot.trim() || undefined, openBrowser: true },
+    timeoutMs: MCP_LOGIN_TIMEOUT_MS,
   });
 }
 

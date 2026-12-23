@@ -17,9 +17,7 @@ export type WorktreeProjectionStatus = "idle" | "loading" | "ready" | "unavailab
 export interface UseWorktreeProjectionOptions {
   config: DaemonConfig | null;
   project: ProjectRef | null;
-  /** Bumped by the caller after a daemon event or an external Git operation. */
   reloadToken?: number;
-  /** Keep the last successful listing visible while a refresh is failing. */
   force?: boolean;
 }
 
@@ -48,7 +46,7 @@ export function useWorktreeProjection({
   worktreesRef.current = worktrees;
 
   const refresh = useCallback(async () => {
-    if (!config || !project || !project.path.trim()) {
+    if (!config || !project?.path.trim()) {
       requestRef.current?.abort();
       setStatus("idle");
       setWorktrees([]);
@@ -82,8 +80,9 @@ export function useWorktreeProjection({
     }
   }, [config, project]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadToken & force are external refresh signals.
   useEffect(() => {
+    void reloadToken;
+    void force;
     void refresh();
   }, [refresh, reloadToken, force]);
 

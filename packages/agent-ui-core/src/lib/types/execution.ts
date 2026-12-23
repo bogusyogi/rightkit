@@ -117,6 +117,34 @@ export interface ExecutionProcessRow {
   controlUnavailableReason?: string;
   lastSeenAt?: string;
   output?: string;
+  startedBy?: ExecutionProcessStartedBy;
+  startedAt?: string;
+  runningSeconds?: number;
+  lastOutputAt?: string | null;
+  quietSeconds?: number;
+  lastLine?: string;
+  lastOutputLine?: string;
+  startedAtNs?: number;
+  leaseEpoch?: number | null;
+  nextInputSequence?: number | null;
+}
+
+export interface ExecutionProcessStartedBy {
+  sessionId: string;
+  role?: string | null;
+  parentSessionId?: string | null;
+  label: string;
+}
+
+export interface ExecutionProcessFilter {
+  sessionId?: string;
+  includeChildren?: boolean;
+  runningOnly?: boolean;
+}
+
+export interface ExecutionProcessKillResponse extends ExecutionProcessResponse {
+  stopped?: boolean;
+  detail?: string;
 }
 
 export interface ExecutionProcessListResponse {
@@ -141,7 +169,12 @@ export interface ExecutionProcessLogsResponse {
   logs: ExecutionProcessLogs;
 }
 
-export interface WriteExecutionProcessStdinRequest {
+export interface WriteExecutionProcessStdinInput {
   input: string;
   appendNewline?: boolean;
+}
+
+export interface WriteExecutionProcessStdinRequest extends WriteExecutionProcessStdinInput {
+  leaseEpoch: number;
+  inputSequence: number;
 }
