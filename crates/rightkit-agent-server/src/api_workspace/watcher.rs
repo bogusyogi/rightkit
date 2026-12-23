@@ -557,7 +557,10 @@ mod tests {
         // Listing a plain file fails with an error other than "not found".
         let file = temp.path().join("not-a-folder");
         std::fs::write(&file, "x").unwrap();
-        assert_eq!(bounded_walk_collect(&file).unreadable, [file.clone()]);
+        assert_eq!(
+            bounded_walk_collect(&file).unreadable,
+            std::slice::from_ref(&file)
+        );
         assert!(bounded_walk_collect(&temp.path().join("gone"))
             .unreadable
             .is_empty());
