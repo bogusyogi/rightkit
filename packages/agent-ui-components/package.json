@@ -116,6 +116,10 @@
       "types": "./dist/hooks/useProjectPicker.d.ts",
       "import": "./dist/hooks/useProjectPicker.js"
     },
+    "./hooks/useRecoveryScreen": {
+      "types": "./dist/hooks/useRecoveryScreen.d.ts",
+      "import": "./dist/hooks/useRecoveryScreen.js"
+    },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"
