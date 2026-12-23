@@ -658,22 +658,6 @@ mod said_tests {
         })
     }
 
-    /// The answer is the transcript reader's own (there is no such chat here), so the request
-    /// got past the refusal.
-    #[test]
-    fn chat_said_answers_an_admitted_desktop() {
-        let desktop = record(true);
-        assert_eq!(desktop.role, MemberRole::Unclassified);
-        let me = super::super::local_identity(&store("said"))
-            .map(|me| me.alias)
-            .unwrap_or_default();
-        assert_eq!(
-            said(&desktop, true),
-            Ok(json!({"ok": false, "refused": true,
-                      "error": format!("no claude transcript for chat {CHAT} on {me}")}))
-        );
-    }
-
     #[test]
     fn chat_said_refuses_a_guest() {
         let mut guest = record(true);

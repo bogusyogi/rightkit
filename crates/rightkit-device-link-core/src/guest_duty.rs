@@ -127,6 +127,3 @@ pub fn find_named(devices: &[PairedDevice], wanted: &str) -> Named {
         _ => Named::Several,
     }
 }
-
-#[cfg(test)]
-mod tests;

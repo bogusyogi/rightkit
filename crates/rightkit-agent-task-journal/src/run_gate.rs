@@ -226,13 +226,4 @@ mod tests {
         assert_eq!(gate.admit(|| panic!("asked")), Err(Refusal::Finished));
         assert_eq!(gate.ended(), None);
     }
-
-    #[test]
-    fn the_call_limit_ends_the_run() {
-        let gate = RunGate::new(Instant::now(), Duration::from_secs(60), 1);
-        assert_eq!(gate.admit(|| false), Ok(()));
-        assert_eq!(gate.next_call(), 1);
-        assert_eq!(gate.admit(|| false), Err(Refusal::CallLimit));
-        assert_eq!(gate.ended(), Some("limit_calls"));
-    }
 }

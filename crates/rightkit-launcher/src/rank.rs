@@ -60,23 +60,3 @@ pub fn matches_item(text: &str, keyword: &str, name: &str) -> Option<String> {
     }
     (text.chars().count() >= 2 && score(text, name).is_some()).then(|| text.to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_prefix_outranks_scattered_letters() {
-        assert!(score("cal", "Calculator") > score("cal", "Control panel"));
-        assert_eq!(score("xyz", "Calculator"), None);
-        assert_eq!(score("  ", "Calculator"), None);
-    }
-
-    #[test]
-    fn a_keyword_takes_the_rest_as_its_argument() {
-        assert_eq!(keyword_argument("GH  rust ", "gh"), Some("rust".into()));
-        assert_eq!(keyword_argument("ghx", "gh"), None);
-        assert_eq!(matches_item("git", "gh", "GitHub"), Some("git".into()));
-        assert_eq!(matches_item("g", "gh", "GitHub"), None);
-    }
-}

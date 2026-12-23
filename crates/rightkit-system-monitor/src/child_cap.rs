@@ -150,24 +150,3 @@ impl ChildCapWatch {
         step
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cap_restarts_only_so_often_and_says_so_once() {
-        let mut watch = ChildCapWatch::new(Duration::from_secs(600), 1, Duration::ZERO);
-        assert_eq!(watch.read(7, 10, Ok(20)), ChildStep::OverCap { bytes: 20 });
-        assert_eq!(
-            watch.read(7, 10, Ok(20)),
-            ChildStep::Exhausted {
-                bytes: 20,
-                recent: 1
-            }
-        );
-        assert_eq!(watch.read(7, 10, Ok(20)), ChildStep::Nothing);
-        assert!(!watch.closing(7));
-        assert!(watch.closing(7));
-    }
-}

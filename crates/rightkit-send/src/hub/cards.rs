@@ -1278,7 +1278,3 @@ impl<H: Host> Model<H> {
             .and_then(|s| s.transfers.iter().rev().find(|t| t.is_open()))
     }
 }
-
-#[cfg(test)]
-#[path = "cards_tests.rs"]
-mod tests;

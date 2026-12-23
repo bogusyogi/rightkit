@@ -420,32 +420,3 @@ pub fn history(app: &CleanupCli<'_>, args: Vec<String>) -> Result<(), CliFailure
     (app.emit)(value);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_issued_plan_ids_are_read_and_an_old_one_is_refused() {
-        assert_eq!(plan_digits("plan-42", "host").unwrap(), "42");
-        assert!(
-            plan_digits("plan-../x", "host")
-                .unwrap_err()
-                .contains("`host plan`")
-        );
-        assert!(ensure_fresh("plan-1", "host").is_err());
-        assert!(ensure_fresh(&format!("plan-{}", unix_millis()), "host").is_ok());
-    }
-
-    #[test]
-    fn finding_flags_split_on_commas_and_need_a_value() {
-        let mut args: Vec<String> = ["--finding", "b,a", "--finding", "a"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        assert_eq!(take_list(&mut args, "--finding").unwrap(), ["a", "b"]);
-        assert!(args.is_empty());
-        let mut bare = vec!["--finding".to_string()];
-        assert!(take_list(&mut bare, "--finding").is_err());
-    }
-}

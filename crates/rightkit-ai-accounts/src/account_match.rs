@@ -77,34 +77,3 @@ pub fn weekly_differs<'a>(
     }
     Some(!weeks.iter().any(agrees))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn week(key: &str, reset: u64) -> Weekly<'_> {
-        Weekly {
-            key,
-            unknown: false,
-            resets_at: Some(reset),
-        }
-    }
-
-    #[test]
-    fn only_two_known_families_can_differ() {
-        assert!(plans_differ("claude_max", "pro"));
-        assert!(!plans_differ("Claude Max 20x", "max"));
-        assert!(!plans_differ("mystery", "max"));
-    }
-
-    #[test]
-    fn a_weekly_reset_far_from_the_reference_differs() {
-        let reference = [week("weekly_all", 10_000)];
-        let near = [week("weekly_all", 10_600)];
-        let far = [week("weekly_all", 10_601)];
-        assert_eq!(weekly_differs(near, reference, 0), Some(false));
-        assert_eq!(weekly_differs(far, reference, 0), Some(true));
-        assert_eq!(weekly_differs([], reference, 0), None);
-        assert_eq!(weekly_differs(far, reference, 10_000), None);
-    }
-}

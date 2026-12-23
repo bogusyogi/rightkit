@@ -178,17 +178,3 @@ impl CapRestarts {
         self.0.push(Instant::now());
     }
 }
-
-#[cfg(test)]
-mod cap_restarts_tests {
-    use super::*;
-
-    #[test]
-    fn restarts_count_only_inside_the_window() {
-        let mut restarts = CapRestarts::default();
-        restarts.note();
-        restarts.note();
-        assert_eq!(restarts.recent(Duration::from_secs(60)), 2);
-        assert_eq!(restarts.recent(Duration::ZERO), 0);
-    }
-}

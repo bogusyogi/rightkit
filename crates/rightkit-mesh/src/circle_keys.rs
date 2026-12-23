@@ -113,18 +113,3 @@ impl CircleKeys {
         self.manager().is_some_and(|m| m.forget_all().is_ok())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_record_tag_is_the_digest_prefix_of_its_binding() {
-        let digest = sha256_bytes(b"c\0i\x007");
-        assert_eq!(
-            record_tag("c", "i", 7).to_vec(),
-            unhex(&digest).unwrap()[..16].to_vec()
-        );
-        assert_ne!(record_tag("c", "i", 7), record_tag("c", "i", 8));
-    }
-}

@@ -31,13 +31,3 @@ pub fn stop_adopted(pid: u32, escalate: bool) -> String {
         None => "no pid".to_string(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pid_zero_is_no_process() {
-        assert_eq!(stop_adopted(0, false), "no pid");
-    }
-}

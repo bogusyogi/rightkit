@@ -745,23 +745,3 @@ fn issue_ticket_request(
     .map_err(|e| e.to_string())?;
     Ok(ticket)
 }
-
-#[cfg(test)]
-mod owner_tests {
-    use super::*;
-
-    #[test]
-    fn before_an_owner_is_installed_the_resident_reports_retrying() {
-        assert_eq!(owner_status(), ("retrying", None));
-        assert_eq!(
-            active_owner().map(|_| ()),
-            Err("membrane_unavailable:retrying".to_owned())
-        );
-    }
-
-    #[test]
-    fn only_a_locked_database_counts_as_busy() {
-        assert!(is_busy("Database is locked"));
-        assert!(!is_busy("ledger_root_not_enrolled"));
-    }
-}

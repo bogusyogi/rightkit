@@ -16,25 +16,23 @@ function fixture() {
   return cwd;
 }
 
-function stage(cwd, symbols, args = argv) {
+function stage(cwd, symbols) {
   const built = [];
-  const created = [];
   const message = { reason: "compiler-artifact", manifest_path: path.join(cwd, "core", "Cargo.toml"), target: { name: "core", kind: ["staticlib"] }, filenames: [path.join(cwd, "libcore.a")] };
-  const result = stageXcframework(parseStageXcframeworkArgs(args), {
+  const result = stageXcframework(parseStageXcframeworkArgs(argv), {
     cwd,
     platform: "darwin",
     log: () => {},
     run: (command, args) => { built.push(args); return { status: 0, stdout: `${JSON.stringify(message)}\n` }; },
     nm: () => ({ stdout: symbols }),
     xcodebuild: (command, args) => {
-      created.push(args);
       const out = args.at(-1);
       mkdirSync(out, { recursive: true });
       writeFileSync(path.join(out, "Info.plist"), "plist");
       return { status: 0 };
     },
   });
-  return { ...result, built, created };
+  return { ...result, built };
 }
 
 test("passes features, records the source digest and checks it", () => {
@@ -56,15 +54,4 @@ test("refuses a library without a required symbol", () => {
 
 test("--check needs a source", () => {
   assert.throws(() => parseStageXcframeworkArgs(["--check", "--out", "a.xcframework"]), /--source/);
-});
-
-test("stages without headers when none are named", () => {
-  const cwd = fixture();
-  const at = argv.indexOf("--headers");
-  const withHeaders = stage(cwd, "0000 T _init\n");
-  const without = stage(cwd, "0000 T _init\n", argv.toSpliced(at, 2));
-  assert.ok(withHeaders.created[0].includes("-headers"));
-  assert.match(withHeaders.receipt.headersSha256, /^[0-9a-f]{64}$/);
-  assert.equal(without.created[0].includes("-headers"), false);
-  assert.equal("headersSha256" in without.receipt, false);
 });

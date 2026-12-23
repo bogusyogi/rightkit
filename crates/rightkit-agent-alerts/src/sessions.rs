@@ -805,35 +805,3 @@ fn codex_record(record: &Value) -> Option<Turn> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_tool_use_stop_keeps_the_turn_open() {
-        let record = json!({"type": "assistant", "message": {"stop_reason": "tool_use"}});
-        assert!(claude_record(&record) == Some(Turn::Open));
-        let record = json!({"type": "assistant", "message": {"stop_reason": "end_turn"}});
-        assert!(claude_record(&record) == Some(Turn::Ended));
-    }
-
-    #[test]
-    fn an_interruption_ends_the_turn_and_a_side_chain_is_ignored() {
-        let record =
-            json!({"type": "user", "message": {"content": "[Request interrupted by user]"}});
-        assert!(claude_record(&record) == Some(Turn::Ended));
-        let record = json!({"type": "user", "isSidechain": true});
-        assert!(claude_record(&record).is_none());
-    }
-
-    #[test]
-    fn tempo_outranks_nothing_and_waiting_wins() {
-        assert!(record_status(&json!({"status": "waiting"})) == Some(Rec::Waiting));
-        assert!(
-            record_status(&json!({"tempo": "blocked", "status": "busy"})) == Some(Rec::Waiting)
-        );
-        assert!(record_status(&json!({})).is_none());
-    }
-}

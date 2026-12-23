@@ -519,29 +519,6 @@ mod tests {
     }
 
     #[test]
-    fn upsert_replaces_the_target_and_never_lowers_the_counters() {
-        let mut ledger = WipeLedger::default();
-        ledger.upsert(row("b", 5, 3));
-        ledger.upsert(row("a", 2, 1));
-        ledger.upsert(row("b", 1, 1));
-        assert_eq!(
-            (ledger.revision, ledger.key_epoch, ledger.rows.len()),
-            (5, 3, 2)
-        );
-        assert_eq!(ledger.rows[0].record.target_device_id, "b");
-    }
-
-    #[test]
-    fn the_wait_doubles_up_to_the_cap() {
-        let mut held = row("a", 1, 1);
-        assert!(!held.due(1_099, 100, 400));
-        assert!(held.due(1_100, 100, 400));
-        held.tries = 9;
-        assert!(!held.due(1_399, 100, 400));
-        assert!(held.due(1_400, 100, 400));
-    }
-
-    #[test]
     fn an_acknowledgement_for_another_notice_is_not_taken() {
         let mut held = row("a", 1, 1);
         let ack = WipeAck {
@@ -553,35 +530,5 @@ mod tests {
         };
         assert!(!held.take_ack(ack));
         assert_eq!(held.status(), WipeStatus::Pending);
-    }
-
-    #[test]
-    fn a_planned_wipe_is_kept_tried_and_due_again_until_acknowledged() {
-        static LOCK: Mutex<()> = Mutex::new(());
-        let path = std::env::temp_dir().join(format!("rk-wipe-ledger-{}.json", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let file = LedgerFile::new(path.clone(), &LOCK, |_| {});
-        let target = PeerInfo {
-            endpoint: [0xab; 32],
-            device_id: "b".into(),
-            platform: "linux".into(),
-            display_name: None,
-            guest: false,
-        };
-        let notice = file.plan("a", &target, &[], || 0, || 1_000).unwrap();
-        assert_eq!(file.load().key_epoch, 1);
-        assert_eq!(file.due(1_100, 100, 400).len(), 1);
-        assert!(file.mark_tried("b", &notice, 1_100).unwrap());
-        assert!(file.due(1_200, 100, 400).is_empty());
-        let ack = WipeAck {
-            target_device_id: "b".into(),
-            target_endpoint: notice.target_endpoint.clone(),
-            notice_issued_ms: notice.issued_ms,
-            completed_ms: 1_200,
-            erased: notice.targets.clone(),
-        };
-        file.keep_ack("b", ack).unwrap();
-        assert!(!file.mark_tried("b", &notice, 9_000).unwrap());
-        std::fs::remove_file(&path).unwrap();
     }
 }

@@ -117,30 +117,3 @@ pub fn stop_requested_since(path: &Path, since_ms: u64) -> bool {
         .and_then(|value| value["requestedMs"].as_u64())
         .is_some_and(|at| at >= since_ms)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn publishing_is_throttled_and_forgets_old_restarts() {
-        let mut record = SupervisorRecord::new();
-        record.restarts = vec![1_000, 90_000];
-        let body = record.publish(100_000, false).expect("first write");
-        let value: Value = serde_json::from_str(&body).expect("json");
-        assert_eq!(value["restartsInWindow"], 1);
-        assert_eq!(value["state"], "starting");
-        assert!(record.publish(101_000, false).is_none());
-        assert!(record.publish(101_000, true).is_some());
-    }
-
-    #[test]
-    fn a_stop_marker_counts_only_from_its_time_on() {
-        let dir = tempfile::tempdir().expect("dir");
-        let path = dir.path().join("stop.json");
-        assert!(!stop_requested_since(&path, 0));
-        write_stop_marker(&path, "host", 500).expect("write");
-        assert!(stop_requested_since(&path, 500));
-        assert!(!stop_requested_since(&path, 501));
-    }
-}

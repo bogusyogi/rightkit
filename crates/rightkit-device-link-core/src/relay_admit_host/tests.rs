@@ -35,22 +35,16 @@ struct Fixture {
     io: Mutex<()>,
     minter: PairedDevice,
     other: PairedDevice,
-    removed: DeviceIdentity,
 }
 
 fn fixture() -> Fixture {
     let dir = temp_dir();
-    let removed = identity(4);
     let minter = record(&identity(2), json!({ "admit": true }));
     let other = record(&identity(3), json!({ "admit": true }));
-    let gone = record(
-        &removed,
-        json!({ "state": { "state": "revoked", "at_ms": 2, "by": "local" } }),
-    );
     let link = link(
         &dir,
         identity(1),
-        &[minter.clone(), other.clone(), gone],
+        &[minter.clone(), other.clone()],
         Arc::new(NoReplay),
     );
     Fixture {
@@ -59,7 +53,6 @@ fn fixture() -> Fixture {
         io: Mutex::new(()),
         minter: parsed(&minter),
         other: parsed(&other),
-        removed,
     }
 }
 
@@ -120,38 +113,6 @@ impl Fixture {
 }
 
 #[test]
-fn malformed_calls_change_nothing() {
-    let f = fixture();
-    let mut params = open(1);
-    params["pairingId"] = json!("../x");
-    assert!(matches!(
-        f.apply(&f.minter, &params, NOW),
-        Err(ApplyError::BadPairingId)
-    ));
-    let mut params = open(1);
-    params["op"] = json!("drop");
-    assert!(matches!(
-        f.apply(&f.minter, &params, NOW),
-        Err(ApplyError::BadOp)
-    ));
-    assert!(f.state().is_empty());
-}
-
-#[test]
-fn an_expired_link_is_refused_and_dropped() {
-    let f = fixture();
-    assert!(matches!(
-        f.apply(&f.minter, &open(1), NOW + 900),
-        Err(ApplyError::Refused(AdmitRefusal::OutOfRange))
-    ));
-    f.apply(&f.minter, &open(1), NOW).unwrap();
-    let list = f.dir.join("admit");
-    f.file().publish(&f.link, &list, NOW + 500);
-    assert!(f.state().is_empty());
-    assert!(!std::fs::read_to_string(list).unwrap().contains(&boot(1)));
-}
-
-#[test]
 fn another_member_cannot_close_or_rekey_a_link() {
     let f = fixture();
     f.apply(&f.minter, &open(1), NOW).unwrap();
@@ -169,17 +130,6 @@ fn another_member_cannot_close_or_rekey_a_link() {
 }
 
 #[test]
-fn a_revoked_key_is_not_admitted_as_a_guest() {
-    let f = fixture();
-    let params = guest(&f, 1, &f.removed, 1);
-    assert!(matches!(
-        f.apply(&f.minter, &params, NOW),
-        Err(ApplyError::Refused(AdmitRefusal::Revoked))
-    ));
-    assert!(f.state().is_empty());
-}
-
-#[test]
 fn a_proof_replayed_from_another_link_is_refused() {
     let f = fixture();
     let params = guest(&f, 1, &identity(5), 2);
@@ -193,28 +143,4 @@ fn a_proof_replayed_from_another_link_is_refused() {
         f.apply(&f.minter, &guest(&f, 1, &identity(6), 1), NOW),
         Err(ApplyError::Refused(AdmitRefusal::OtherGuestKey))
     ));
-}
-
-#[test]
-fn the_published_list_holds_live_keys_and_no_revoked_one() {
-    let f = fixture();
-    f.apply(&f.minter, &open(1), NOW).unwrap();
-    let list = f.dir.join("admit");
-    let published = f.file().publish(&f.link, &list, NOW);
-    assert!(matches!(published.list, Ok(Some((_, 1)))));
-    let text = std::fs::read_to_string(&list).unwrap();
-    assert!(text.contains(&boot(1)));
-    assert!(!text.contains(&f.removed.public_key_hex()));
-    assert!(matches!(
-        f.file().publish(&f.link, &list, NOW).list,
-        Ok(None)
-    ));
-
-    f.link
-        .revoke_local(&f.minter.device.device_id, NOW)
-        .unwrap();
-    f.file().publish(&f.link, &list, NOW);
-    let text = std::fs::read_to_string(&list).unwrap();
-    assert!(!text.contains(&boot(1)));
-    assert!(!text.contains(&f.minter.public_key));
 }

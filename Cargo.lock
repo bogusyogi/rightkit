@@ -13823,7 +13823,6 @@ dependencies = [
  "rightkit-db",
  "rightkit-fs",
  "serde_json",
- "tempfile",
  "thiserror 2.0.21",
  "zeroize",
 ]

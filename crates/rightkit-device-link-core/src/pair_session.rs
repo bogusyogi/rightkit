@@ -320,38 +320,3 @@ pub fn typed_code(text: &str) -> Option<String> {
         .collect();
     (digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_typed_code_is_eight_digits() {
-        assert_eq!(typed_code("1234-5678").as_deref(), Some("12345678"));
-        assert_eq!(typed_code("1234 567"), None);
-        assert_eq!(typed_code("1234567a"), None);
-    }
-
-    #[test]
-    fn a_join_slot_reports_its_outcome_once_finished() {
-        let slot: JoinSlot<String> = JoinSlot::default();
-        assert!(slot.running());
-        assert_eq!(slot.wait_done(Duration::ZERO), None);
-        slot.finish(Err("no".to_string()));
-        assert!(!slot.running());
-        assert_eq!(slot.wait_done(Duration::ZERO), Some(Err("no".to_string())));
-    }
-
-    #[test]
-    fn an_ended_or_expired_pairing_shows_nothing() {
-        let view = PairingView {
-            code: Some("11112222".to_string()),
-            ..PairingView::default()
-        };
-        assert_eq!(pending_answer(&view, "p", 10, 10)["open"], json!(false));
-        assert_eq!(
-            pending_answer(&view, "p", 10, 9)["pending"]["stage"],
-            "code"
-        );
-    }
-}

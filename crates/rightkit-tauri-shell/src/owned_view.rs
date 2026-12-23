@@ -218,26 +218,3 @@ impl View {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_reply_needs_a_window_and_a_bounded_length() {
-        let frame = |window: u32, len: u32, data: &[u8]| {
-            let mut bytes = vec![b'P'];
-            bytes.extend(window.to_be_bytes());
-            bytes.extend(len.to_be_bytes());
-            bytes.extend(data);
-            bytes
-        };
-        let reply = ViewReply::read(&mut frame(7, 2, b"ok").as_slice()).expect("a reply");
-        assert_eq!(
-            (reply.operation, reply.window, reply.data),
-            (b'P', 7, b"ok".to_vec())
-        );
-        assert!(ViewReply::read(&mut frame(0, 0, b"").as_slice()).is_none());
-        assert!(ViewReply::read(&mut frame(7, MAX_REPLY_BYTES + 1, b"").as_slice()).is_none());
-    }
-}

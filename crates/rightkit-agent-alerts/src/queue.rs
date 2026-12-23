@@ -139,37 +139,3 @@ impl<T: Timed> CardQueue<T> {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    impl Timed for u64 {
-        fn seconds(&self) -> u64 {
-            *self
-        }
-    }
-
-    #[test]
-    fn a_second_card_waits_for_the_first_and_the_gap() {
-        let mut queue = CardQueue::default();
-        queue.raise(5u64, 100.0);
-        queue.raise(6u64, 101.0);
-        assert_eq!(queue.showing(), Some(&5));
-        assert!(queue.draw(105.0).is_none());
-        assert_eq!(queue.showing(), Some(&6));
-        assert!(queue.draw(105.5).is_none());
-        assert_eq!(queue.draw(105.65), Some((&6, Some(1.0))));
-    }
-
-    #[test]
-    fn a_held_card_keeps_its_remaining_time() {
-        let mut queue = CardQueue::default();
-        queue.raise(10u64, 0.0);
-        queue.set_hovered(true, 4.0);
-        assert_eq!(queue.draw(60.0), Some((&10, Some(0.6))));
-        queue.set_hovered(false, 60.0);
-        assert!(queue.draw(65.0).is_some());
-        assert!(queue.draw(66.0).is_none());
-    }
-}

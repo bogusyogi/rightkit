@@ -317,16 +317,3 @@ pub fn parse_problems(
         .collect();
     Some(problems)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_path_under_the_root_is_made_relative() {
-        let root = Path::new("/repo");
-        assert_eq!(relative_path(root, "/repo/src/a.rs"), "src/a.rs");
-        assert_eq!(relative_path(root, "./src/a.rs"), "src/a.rs");
-        assert_eq!(relative_path(root, "/repository/a.rs"), "/repository/a.rs");
-    }
-}

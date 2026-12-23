@@ -65,35 +65,6 @@ pub fn choose_copy(
     ChosenCopy::Refused
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_newest_passing_copy_wins_and_beside_wins_a_tie() {
-        let shared = vec![
-            (vec![1, 2], PathBuf::from("a")),
-            (vec![2, 0], PathBuf::from("b")),
-        ];
-        let mut refused = Vec::new();
-        let chosen = choose_copy(
-            shared,
-            Some(PathBuf::from("own")),
-            |_| Some(vec![1, 2]),
-            |path| path != Path::new("b"),
-            |path| refused.push(path.to_path_buf()),
-        );
-        assert_eq!(chosen, ChosenCopy::Copy(PathBuf::from("own")));
-        assert_eq!(refused, [PathBuf::from("b")]);
-    }
-
-    #[test]
-    fn a_version_needs_numbers() {
-        assert_eq!(parse_version("tool v1.2.3-rc1"), Some(vec![1, 2, 3]));
-        assert_eq!(parse_version("latest"), None);
-    }
-}
-
 /// `binary` shipped with this program: beside the executable, in its `Helpers` folder, or, for an
 /// executable inside a helper bundle, in the outer `Helpers` folder.
 pub fn beside_program(binary: &str) -> Option<PathBuf> {

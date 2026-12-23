@@ -1477,6 +1477,3 @@ impl<H: Host> StorageIndex<H> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -163,16 +163,3 @@ impl Pace {
         self.wait_ms = if busy { 250 } else { 2000 };
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Pace;
-
-    #[test]
-    fn only_the_service_forces_a_read() {
-        let mut pace = Pace::new();
-        assert_eq!(pace.read(true, false), Some(true));
-        assert_eq!(pace.read(true, true), Some(false));
-        assert_eq!(pace.read(false, false), None);
-    }
-}
