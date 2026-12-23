@@ -1,6 +1,7 @@
 import { EmptyState } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { PluginManifest } from "@rightkit/agent-ui-core/lib/types";
+import { pluginFacts } from "./pluginFacts.js";
 
 export default function InstalledPluginsList({
   plugins,
@@ -20,38 +21,30 @@ export default function InstalledPluginsList({
   return (
     <div className="flex flex-col divide-y divide-line border border-line rounded-xl overflow-hidden">
       {plugins.map((plugin) => {
-        const contributionCount = plugin.providesTools.length + plugin.providesCommands.length;
-        const describedTools = plugin.providesTools.filter(
-          (name) => plugin.tools?.[name]?.description,
-        ).length;
-        const readOnlyTools = plugin.providesTools.filter(
-          (name) => plugin.tools?.[name]?.readOnly,
-        ).length;
-        const describedCommands = plugin.providesCommands.filter(
-          (name) => plugin.commands?.[name]?.description || plugin.commands?.[name]?.usage,
-        ).length;
-        const promptCount = plugin.prompts?.filter((p) => p.body?.trim()).length ?? 0;
-        const isolation = plugin.sandbox?.isolation ?? "restrictedSubprocess";
-        const restricted = isolation === "restrictedSubprocess";
-        const metadataOnly = isolation === "metadataOnly";
+        const {
+          contributionCount,
+          describedTools,
+          readOnlyTools,
+          describedCommands,
+          promptCount,
+          restricted,
+          metadataOnly,
+          allowAbsoluteEntry,
+          timeoutMs,
+          inheritsEnv,
+          allowedEnvCount,
+          deniedEnvCount,
+          stripsNetworkEnv,
+        } = pluginFacts(plugin);
         const sandboxLabel = metadataOnly
           ? "metadata only"
           : restricted
             ? "restricted subprocess"
-            : plugin.sandbox?.allowAbsoluteEntry
+            : allowAbsoluteEntry
               ? "loose entry"
               : "contained entry";
-        const timeoutMs = restricted
-          ? Math.min(plugin.sandbox?.timeoutMs ?? 30000, 15000)
-          : (plugin.sandbox?.timeoutMs ?? 30000);
-        const inheritsEnv = restricted ? false : (plugin.sandbox?.inheritEnv ?? true);
-        const allowedEnvCount = plugin.sandbox?.allowedEnv?.length ?? 0;
-        const deniedEnvCount = plugin.sandbox?.deniedEnv?.length ?? 0;
         const envPolicy = inheritsEnv ? "inherits env" : "scrubbed env";
-        const networkPolicy =
-          restricted || plugin.sandbox?.stripNetworkEnv
-            ? "network env stripped"
-            : "network env inherited";
+        const networkPolicy = stripsNetworkEnv ? "network env stripped" : "network env inherited";
         return (
           <article
             className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 px-4 py-3"

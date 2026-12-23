@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemoryEditor } from "../../../hooks/useMemoryEditor.js";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
-import type { WorkspaceFileSaveOutcome } from "@rightkit/agent-ui-core/lib/types/workspace-files";
 import { useMemoryFiles } from "@rightkit/agent-ui-hooks/hooks/useMemoryFiles";
 
 interface MemoryTabProps {
@@ -8,53 +7,13 @@ interface MemoryTabProps {
   workspaceRoot: string;
 }
 
-function saveOutcomeMessage(outcome: WorkspaceFileSaveOutcome): string {
-  switch (outcome.kind) {
-    case "saved":
-      return "Saved";
-    case "stale":
-      return "File changed remotely. Re-read or keep your draft.";
-    case "forbidden":
-    case "unsupported":
-      return outcome.reason;
-    case "missing":
-      return "CLAUDE.md no longer exists.";
-  }
-}
-
 export default function MemoryTab({ config, workspaceRoot }: MemoryTabProps) {
   const memory = useMemoryFiles(config, workspaceRoot);
-  const [confirmLeave, setConfirmLeave] = useState(false);
-  const [saveState, setSaveState] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const previousWorkspace = useRef(workspaceRoot);
-
-  useEffect(() => {
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!memory.dirty) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [memory.dirty]);
-
-  useEffect(() => {
-    if (previousWorkspace.current !== workspaceRoot && memory.dirty) {
-      setConfirmLeave(true);
-      setSaveState("Workspace changed; local draft is preserved until you choose.");
-    }
-    previousWorkspace.current = workspaceRoot;
-  }, [workspaceRoot, memory.dirty]);
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      setSaveState(saveOutcomeMessage(await memory.save()));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const { confirmLeave, setConfirmLeave, saveState, saving, save } = useMemoryEditor(
+    memory,
+    workspaceRoot,
+    { missing: "CLAUDE.md no longer exists." },
+  );
 
   if (!config || !workspaceRoot.trim()) {
     return (

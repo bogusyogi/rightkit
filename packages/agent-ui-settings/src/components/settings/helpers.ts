@@ -43,3 +43,9 @@ export function mcpTrustLabel(preset: string | undefined): string {
 export function defaultMcpTrustPreset(type: McpServerType): string {
   return type === "stdio" ? "local_process" : "local_dev";
 }
+
+/** The command and arguments a pending approval would run, one per line. */
+export function mcpApprovalTarget(server: McpServerRow): string {
+  const pending = server.approval?.pending;
+  return pending ? [pending.command, ...pending.args].join("\n") : "";
+}

@@ -1,11 +1,5 @@
 import { Select } from "@rightkit/react-shell/react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import {
-  addApiKeyAccount,
-  fetchAccounts,
-  removeApiKeyAccount,
-  type Account,
-} from "@rightkit/agent-ui-core/lib/accounts/accounts";
+import { useApiKeyAccounts } from "../../../hooks/useApiKeyAccounts.js";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 
 const PROVIDERS = [
@@ -19,54 +13,8 @@ const PROVIDERS = [
  * and clears as soon as the request is sent.
  */
 export default function ApiKeyAccounts({ config }: { config?: DaemonConfig | null }) {
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [label, setLabel] = useState("");
-  const [provider, setProvider] = useState(PROVIDERS[0].id);
-  const [apiKey, setApiKey] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    if (!config) return;
-    try {
-      setAccounts((await fetchAccounts(config)).filter((a) => a.kind === "api_key"));
-    } catch {
-      setAccounts([]);
-    }
-  }, [config]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!config || pending || !label.trim() || !apiKey.trim()) return;
-    const key = apiKey;
-    setApiKey("");
-    setPending(true);
-    setError(null);
-    try {
-      await addApiKeyAccount(config, { label: label.trim(), provider, apiKey: key });
-      setLabel("");
-      await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add the API key");
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const remove = async (account: Account) => {
-    if (!config) return;
-    setError(null);
-    try {
-      await removeApiKeyAccount(config, account.id);
-      await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove the API key");
-    }
-  };
+  const { accounts, label, setLabel, provider, setProvider, apiKey, setApiKey, error, canSubmit, submit, remove } =
+    useApiKeyAccounts(config, PROVIDERS[0].id);
 
   return (
     <section className="rounded-xl border border-line bg-panel p-4" aria-label="API key accounts">
@@ -125,7 +73,7 @@ export default function ApiKeyAccounts({ config }: { config?: DaemonConfig | nul
         </label>
         <button
           type="submit"
-          disabled={pending || !config || !label.trim() || !apiKey.trim()}
+          disabled={!canSubmit}
           className="rounded-lg border border-line px-3 py-1.5 text-[12px] text-text hover:bg-panel-2 disabled:opacity-50"
         >
           Add API key

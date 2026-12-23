@@ -151,6 +151,42 @@
       "types": "./dist/hooks/useBrowserConsent.d.ts",
       "import": "./dist/hooks/useBrowserConsent.js"
     },
+    "./hooks/useApiKeyAccounts": {
+      "types": "./dist/hooks/useApiKeyAccounts.d.ts",
+      "import": "./dist/hooks/useApiKeyAccounts.js"
+    },
+    "./hooks/useAppleSync": {
+      "types": "./dist/hooks/useAppleSync.d.ts",
+      "import": "./dist/hooks/useAppleSync.js"
+    },
+    "./hooks/useLinkComputer": {
+      "types": "./dist/hooks/useLinkComputer.d.ts",
+      "import": "./dist/hooks/useLinkComputer.js"
+    },
+    "./hooks/useMemoryEditor": {
+      "types": "./dist/hooks/useMemoryEditor.d.ts",
+      "import": "./dist/hooks/useMemoryEditor.js"
+    },
+    "./components/settings/tabs/childProviderPolicy": {
+      "types": "./dist/components/settings/tabs/childProviderPolicy.d.ts",
+      "import": "./dist/components/settings/tabs/childProviderPolicy.js"
+    },
+    "./components/settings/tabs/remote/telegramRules": {
+      "types": "./dist/components/settings/tabs/remote/telegramRules.d.ts",
+      "import": "./dist/components/settings/tabs/remote/telegramRules.js"
+    },
+    "./components/settings/tabs/models/orderModels": {
+      "types": "./dist/components/settings/tabs/models/orderModels.d.ts",
+      "import": "./dist/components/settings/tabs/models/orderModels.js"
+    },
+    "./components/settings/tabs/plugins/pluginFacts": {
+      "types": "./dist/components/settings/tabs/plugins/pluginFacts.d.ts",
+      "import": "./dist/components/settings/tabs/plugins/pluginFacts.js"
+    },
+    "./hooks/useAnalyticsConsent": {
+      "types": "./dist/hooks/useAnalyticsConsent.d.ts",
+      "import": "./dist/hooks/useAnalyticsConsent.js"
+    },
     "./hooks/useLaunchAtLogin": {
       "types": "./dist/hooks/useLaunchAtLogin.d.ts",
       "import": "./dist/hooks/useLaunchAtLogin.js"
