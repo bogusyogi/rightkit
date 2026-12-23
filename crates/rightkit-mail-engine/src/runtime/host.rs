@@ -134,3 +134,54 @@ impl RuntimeHost {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Named(&'static str);
+
+    impl RuntimeService for Named {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+        fn health_snapshot(&self) -> ServiceHealth {
+            ServiceHealth::stub(self.0)
+        }
+    }
+
+    #[test]
+    fn register_service_rejects_duplicate_and_unknown_names() {
+        let mut host = RuntimeHost::new();
+        host.register_service(Arc::new(Named("sync"))).unwrap();
+        assert!(host.register_service(Arc::new(Named("sync"))).is_err());
+        assert!(host.register_service(Arc::new(Named("made_up"))).is_err());
+    }
+
+    #[test]
+    fn health_snapshot_lists_every_service_slot_as_unwired() {
+        let snap = RuntimeHost::new().health_snapshot(
+            RuntimeHost::db_health_unwired("n/a".into()),
+            RuntimeHost::sync_health_unwired(),
+            OutboxHealth {
+                status: SubsystemStatus::Idle,
+                reason: None,
+                pending: 0,
+                queued: 0,
+                retryable_failed: 0,
+                stuck: 0,
+            },
+            WebviewHealth {
+                status: SubsystemStatus::Idle,
+                reason: None,
+                hidden: false,
+                suspended: false,
+                hide_show_cycles: 0,
+            },
+            RuntimeHost::oauth_health_unwired(),
+        );
+        let names: Vec<&str> = snap.services.iter().map(|s| s.name).collect();
+        assert_eq!(names, ["sync", "outbox", "app_lock"]);
+        assert!(snap.services.iter().all(|s| s.phase == "unwired"));
+    }
+}

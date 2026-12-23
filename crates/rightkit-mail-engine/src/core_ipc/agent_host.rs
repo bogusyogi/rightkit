@@ -61,3 +61,6 @@ impl AccessProvider for CoreAgentAccess {
 pub(crate) fn start(state: StateRef, sink: Arc<dyn EventSink>) -> Result<Hosted, String> {
     host_with(CoreAgentAccess::new(state, sink))
 }
+
+#[cfg(test)]
+mod agent_host_tests;

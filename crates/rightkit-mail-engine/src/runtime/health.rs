@@ -157,3 +157,30 @@ pub struct RuntimeHealthSnapshot {
     /// timings go to the perf diag log only.
     pub timings: BTreeMap<&'static str, TimingStat>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timing_stat_records_count_and_max() {
+        let mut t = TimingStat::default();
+        t.record(10);
+        t.record(40);
+        t.record(20);
+        assert_eq!(t.count, 3);
+        assert_eq!(t.max_ms, 40);
+        assert_eq!(t.last_ms, 20);
+    }
+
+    #[test]
+    fn subsystem_status_strings_are_stable_for_frontend() {
+        for (status, text) in [
+            (SubsystemStatus::Running, "running"),
+            (SubsystemStatus::Idle, "idle"),
+            (SubsystemStatus::Unwired, "unwired"),
+        ] {
+            assert_eq!(serde_json::to_value(status).unwrap(), text);
+        }
+    }
+}

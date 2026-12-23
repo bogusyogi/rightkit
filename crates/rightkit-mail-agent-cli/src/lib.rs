@@ -127,3 +127,6 @@ fn install_crash_hook(config: &AgentCliConfig) {
     let crash = rightkit_crash::CrashConfig::new(config.product_name, config.version, dir);
     rightkit_crash::install_process_hook(rightkit_crash::ProcessKind::Helper, crash);
 }
+
+#[cfg(test)]
+mod tests;

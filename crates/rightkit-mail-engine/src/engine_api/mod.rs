@@ -448,3 +448,32 @@ pub(crate) fn finish<T: serde::Serialize>(result: Result<T, String>) -> Result<V
     let value = result.map_err(EngineError::Failed)?;
     serde_json::to_value(value).map_err(|e| EngineError::Failed(format!("serialize result: {e}")))
 }
+
+#[cfg(test)]
+mod accounts_tests;
+#[cfg(test)]
+mod agents_tests;
+#[cfg(test)]
+mod approvals_tests;
+#[cfg(test)]
+mod drafts_tests;
+#[cfg(test)]
+mod lock_tests;
+#[cfg(test)]
+mod maintenance_tests;
+#[cfg(test)]
+mod move8_tests;
+#[cfg(test)]
+mod mutation_tests;
+#[cfg(test)]
+mod settings_tests;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod workspace_tests;
+
+#[cfg(test)]
+mod creds_tests;
+
+#[cfg(test)]
+mod rekey_drain_tests;

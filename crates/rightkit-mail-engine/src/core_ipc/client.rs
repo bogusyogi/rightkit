@@ -275,3 +275,6 @@ impl EngineTransport for IpcTransport {
         result
     }
 }
+
+#[cfg(test)]
+mod client_tests;

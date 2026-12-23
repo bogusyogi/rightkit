@@ -254,3 +254,18 @@ fn expand_contact_group(ctx: &EngineCtx, params: Value) -> Result<Value, EngineE
         }),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_contact_is_refused_before_anything_else() {
+        assert_eq!(
+            check_contact("   ", &[]).unwrap_err(),
+            "a contact needs at least a name or an email"
+        );
+        assert!(check_contact("Ada", &[]).is_ok());
+        assert!(check_contact("", &["ada@example.com".to_string()]).is_ok());
+    }
+}

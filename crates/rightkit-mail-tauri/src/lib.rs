@@ -285,3 +285,6 @@ pub fn setup(
     focus::watch(app.handle(), config.main_label);
     Ok(())
 }
+
+#[cfg(test)]
+mod command_guard_tests;

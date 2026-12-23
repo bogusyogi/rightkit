@@ -486,3 +486,41 @@ fn eml_name(safe: String) -> String {
         format!("{safe}.eml")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::attachments::InlineImage;
+
+    fn image(cid: &str, len: usize) -> InlineImage {
+        InlineImage {
+            cid: cid.into(),
+            mime_type: "image/png".into(),
+            data_b64: "A".repeat(len),
+        }
+    }
+
+    #[test]
+    fn eml_downloads_end_in_eml_once() {
+        assert_eq!(eml_name("report".into()), "report.eml");
+        assert_eq!(eml_name("report.EML".into()), "report.EML");
+    }
+
+    #[test]
+    fn images_past_the_message_budget_are_left_out_in_order() {
+        let keep = RAW_MAX_BYTES / 2;
+        let kept = within_budget(vec![image("a", keep), image("b", keep), image("c", 10)]);
+        let cids: Vec<&str> = kept.iter().map(|i| i.cid.as_str()).collect();
+        // `a` fits; `b` would cross the budget and is left out; the small `c` still fits.
+        assert_eq!(cids, ["a", "c"]);
+    }
+
+    #[test]
+    fn the_caps_leave_room_in_one_chunked_message() {
+        // Base64 of a capped preview, and the escaped raw source, fit the message bound.
+        const {
+            assert!(PREVIEW_MAX_BYTES / 3 * 4 + 64 * 1024 < MAX_PAYLOAD_BYTES);
+            assert!(RAW_MAX_BYTES * 2 <= MAX_PAYLOAD_BYTES);
+        }
+    }
+}

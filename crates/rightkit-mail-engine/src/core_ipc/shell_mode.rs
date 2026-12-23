@@ -289,3 +289,6 @@ pub fn shutdown() {
         }
     }
 }
+
+#[cfg(test)]
+mod shell_mode_tests;

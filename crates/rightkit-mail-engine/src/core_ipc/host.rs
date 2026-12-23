@@ -166,3 +166,6 @@ pub(crate) fn start(
     let options = HostOptions::default().max_message(MAX_PAYLOAD_BYTES);
     host_with_options(suite, cfg, Arc::new(handler), options).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod host_tests;

@@ -207,3 +207,6 @@ impl rightkit_tauri_shell::ExternalOpener for MailOpener {
         rightkit_tauri_shell::SystemOpener.open(target)
     }
 }
+
+#[cfg(test)]
+mod services_tests;

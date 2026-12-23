@@ -202,3 +202,6 @@ pub enum AiAction {
     SummarizeThread,
     DraftReply,
 }
+
+#[cfg(test)]
+mod tests;

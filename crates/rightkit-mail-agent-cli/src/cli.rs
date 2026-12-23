@@ -180,3 +180,149 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::config;
+
+    fn argv<'a>(args: &[&'a str]) -> Vec<&'a str> {
+        let mut v = vec!["examplemail-agent"];
+        v.extend_from_slice(args);
+        v
+    }
+
+    fn run(args: &[&str]) -> Cli {
+        match parse(&config(), argv(args)) {
+            Parsed::Run(c) => c,
+            other => panic!("expected Run, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn commands_parse() {
+        assert_eq!(run(&["doctor"]).command, Command::Doctor);
+        assert_eq!(run(&["accounts"]).command, Command::Accounts);
+        let search = [
+            "search",
+            "invoice",
+            "--account",
+            "agent@example.com",
+            "--cursor",
+            "c1",
+        ];
+        assert_eq!(
+            run(&search).command,
+            Command::Search {
+                query: "invoice".into(),
+                account: Some("agent@example.com".into()),
+                cursor: Some("c1".into())
+            }
+        );
+        assert_eq!(
+            run(&["thread", "t1", "--account", "agent@example.com"]).command,
+            Command::Thread {
+                thread_id: "t1".into(),
+                account: "agent@example.com".into()
+            }
+        );
+        assert_eq!(
+            run(&["labels", "--account", "agent@example.com"]).command,
+            Command::Labels {
+                account: "agent@example.com".into()
+            }
+        );
+        type Make = fn(Option<String>) -> Command;
+        let with_json: [(&str, Make); 9] = [
+            ("draft", |json| Command::Draft { json }),
+            ("send", |json| Command::Send { json }),
+            ("forward", |json| Command::Forward { json }),
+            ("delete", |json| Command::Delete { json }),
+            ("approval", |json| Command::Approval { json }),
+            ("label", |json| Command::Label { json }),
+            ("archive", |json| Command::Archive { json }),
+            ("move", |json| Command::Move { json }),
+            ("attachment", |json| Command::Attachment { json }),
+        ];
+        let obj = r#"{"account":"a"}"#;
+        for (name, make) in with_json {
+            assert_eq!(
+                run(&[name, "--json", obj]).command,
+                make(Some(obj.into())),
+                "{name}"
+            );
+            assert_eq!(run(&[name]).command, make(None), "{name}");
+            assert!(run(&[name, "--dry-run", "--json", "{}"]).dry_run);
+        }
+        assert!(run(&["--dry-run", "accounts"]).dry_run);
+        assert!(run(&["accounts", "--dry-run"]).dry_run);
+    }
+
+    /// No verb or flag approves, skips the user, deletes permanently or names a path.
+    #[test]
+    fn bad_usage_is_code_bad_usage_exit_2() {
+        let cases: &[&[&str]] = &[
+            &[],
+            &["bogus"],
+            &["thread", "t1"],
+            &["labels"],
+            &["search"],
+            &["draft", "--json"],
+            &["draft", "stray"],
+            &["draft", "--attach", "x"],
+            &["send", "--json"],
+            &["send", "d1"],
+            &["approval", "a1"],
+            &["approval", "--approve"],
+            &["approve"],
+            &["label", "--json"],
+            &["label", "t1"],
+            &["archive", "t1"],
+            &["archive", "--thread", "t1"],
+            &["move", "--target", "Label_1"],
+            &["attachment", "--path", "C:/x"],
+            &["attachment", "--out", "x"],
+            &["trash"],
+            &["delete", "t1"],
+            &["delete", "--json"],
+            &["delete", "--thread", "t1"],
+            &["delete", "--permanent"],
+            &["delete", "--force"],
+            &["delete", "--yes"],
+            &["purge"],
+            &["empty-trash"],
+            &["forward", "m1"],
+            &["forward", "--json"],
+            &["forward", "--to", "agent@example.com"],
+            &["forward", "--yes"],
+            &["send", "--yes"],
+            &["send", "--auto-approve"],
+        ];
+        for args in cases {
+            match parse(&config(), argv(args)) {
+                Parsed::Usage(e) => {
+                    assert_eq!(e.code, "bad_usage", "{args:?}");
+                    assert_eq!(e.exit_code(), 2);
+                }
+                other => panic!("expected Usage for {args:?}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn no_flag_can_supply_a_key_or_profile() {
+        for flag in ["--key", "--profile", "--token", "--pairing-key", "--url"] {
+            assert!(matches!(
+                parse(&config(), argv(&["accounts", flag, "x"])),
+                Parsed::Usage(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn help_and_version_are_info() {
+        for args in [&["--help"][..], &["--version"], &["search", "--help"]] {
+            assert!(matches!(parse(&config(), argv(args)), Parsed::Info(_)));
+        }
+    }
+}
