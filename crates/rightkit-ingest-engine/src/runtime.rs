@@ -172,9 +172,9 @@ pub fn build_doctor_report(settings: &Settings, paths: &EnginePaths) -> DoctorRe
         // HeardRight returns word timings, which become the timed exports.
         true,
         Some(if model_ok {
-            "speech runs only in HeardRight; the service is running".to_string()
+            crate::text().engine.speech_service_running.to_string()
         } else {
-            "speech runs only in HeardRight; no speech service is running".to_string()
+            crate::text().engine.speech_service_missing.to_string()
         }),
     );
 

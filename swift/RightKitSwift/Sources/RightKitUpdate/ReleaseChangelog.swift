@@ -76,6 +76,11 @@ public struct ReleaseChangelog: Sendable {
         return []
     }
 
+    /// The newest cached version, or the installed one before any fetch.
+    public func latestVersion(or installed: @autoclosure () -> String) -> String {
+        cached.first?.version ?? installed()
+    }
+
     /// Orders dotted numeric versions of any length; a missing part counts as zero.
     public static func compareVersions(_ lhs: String, _ rhs: String) -> ComparisonResult {
         let lhsParts = lhs.split(separator: ".").compactMap { Int($0) }

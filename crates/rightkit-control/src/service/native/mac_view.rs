@@ -1,4 +1,6 @@
-use crate::service::input::{Button, KeyEv, Mouse, MouseEv};
+use crate::service::input::{
+    dispatch_before, partly, run_before, Button, KeyEv, Mouse, MouseEv, ORDER_BUDGET,
+};
 use std::cell::Cell;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -239,10 +241,6 @@ struct NSRect {
     size: NSSize,
 }
 
-fn css_viewport<R: Runtime>(win: &WebviewWindow<R>) -> Option<(f64, f64)> {
-    parse_css_viewport(&eval(win, CSS_VIEWPORT).ok()?).ok()
-}
-
 const CSS_VIEWPORT: &str = "innerWidth + ',' + innerHeight";
 const VIEWPORT_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -475,6 +473,27 @@ fn on_view<R: Runtime, T: Send + 'static>(
         .map_err(|_| "webview call timed out".to_string())?
 }
 
+/// As `on_view`, but `f` runs only if the main thread reaches it within `wait`.
+fn on_view_before<R: Runtime, T: Send + 'static>(
+    win: &WebviewWindow<R>,
+    wait: Duration,
+    f: impl FnOnce(Id) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    run_before(
+        wait,
+        |job| {
+            win.with_webview(move |pv| job(pv.inner()))
+                .map_err(|e| e.to_string())
+        },
+        move |wk| {
+            if !unsafe { msg!(bool; class("NSThread"), "isMainThread") } {
+                return Err("AppKit control requires the main thread".to_string());
+            }
+            f(wk)
+        },
+    )?
+}
+
 pub fn focus_window<R: Runtime>(win: &WebviewWindow<R>) -> Result<String, String> {
     on_view(win, |wk| unsafe {
         let window = msg!(Id; wk, "window");
@@ -509,37 +528,23 @@ unsafe fn dispatch_mouse(wk: Id, viewport: Option<(f64, f64)>, e: &MouseEv) -> R
     Ok(())
 }
 
-pub fn mouse<R: Runtime>(
+/// Send pointer events, for a caller that has read the viewport and has a deadline.
+pub fn dispatch_batch<R: Runtime>(
     win: &WebviewWindow<R>,
-    kind: Mouse,
-    button: Button,
-    x: f64,
-    y: f64,
-    clicks: i64,
-    flags: u64,
+    viewport: Option<(f64, f64)>,
+    evs: &[MouseEv],
+    wait: Duration,
 ) -> Result<(), String> {
-    mouse_batch(
-        win,
-        &[MouseEv {
-            kind,
-            button,
-            x,
-            y,
-            clicks,
-            flags,
-        }],
-    )
-}
-
-pub fn mouse_batch<R: Runtime>(win: &WebviewWindow<R>, evs: &[MouseEv]) -> Result<(), String> {
-    let viewport = css_viewport(win);
     let evs = evs.to_vec();
-    on_view(win, move |wk| unsafe {
-        for e in &evs {
-            dispatch_mouse(wk, viewport, e)?;
+    on_view_before(win, wait, move |wk| unsafe {
+        for (i, e) in evs.iter().enumerate() {
+            dispatch_mouse(wk, viewport, e).map_err(|error| match i {
+                0 => error,
+                _ => partly(error),
+            })?;
         }
         Ok(())
-    })?
+    })
 }
 
 unsafe fn dispatch_key(
@@ -588,42 +593,48 @@ pub fn wheel<R: Runtime>(
     dx: f64,
     dy: f64,
 ) -> Result<(), String> {
-    let viewport = css_viewport(win);
-    on_view(win, move |wk| unsafe {
-        let window = msg!(Id; wk, "window");
-        if window.is_null() {
-            return Err("webview has no window".to_string());
-        }
-        let wp = window_point(wk, viewport, x, y);
-        let top = cg_display_pixels_high(cg_main_display_id()) as f64;
+    let deadline = Instant::now() + ORDER_BUDGET;
+    dispatch_before(
+        &move || deadline.saturating_duration_since(Instant::now()),
+        |wait| read_viewport(win, wait).ok(),
+        |viewport, wait| {
+            on_view_before(win, wait, move |wk| unsafe {
+                let window = msg!(Id; wk, "window");
+                if window.is_null() {
+                    return Err("webview has no window".to_string());
+                }
+                let wp = window_point(wk, viewport, x, y);
+                let top = cg_display_pixels_high(cg_main_display_id()) as f64;
 
-        let cg = cg_event_create_scroll_wheel_event2(
-            std::ptr::null(),
-            0,
-            2,
-            (-dy) as i32,
-            (-dx) as i32,
-            0,
-        );
-        if cg.is_null() {
-            return Err("CGEvent creation failed".to_string());
-        }
+                let cg = cg_event_create_scroll_wheel_event2(
+                    std::ptr::null(),
+                    0,
+                    2,
+                    (-dy) as i32,
+                    (-dx) as i32,
+                    0,
+                );
+                if cg.is_null() {
+                    return Err("CGEvent creation failed".to_string());
+                }
 
-        cg_event_set_location(
-            cg,
-            NSPoint {
-                x: wp.x,
-                y: top - wp.y,
-            },
-        );
-        let ev = msg!(Id; class("NSEvent"), "eventWithCGEvent:", *const c_void = cg);
-        cf_release(cg);
-        if ev.is_null() {
-            return Err("NSEvent from CGEvent failed".to_string());
-        }
-        msg!((); wk, "scrollWheel:", Id = ev);
-        Ok(())
-    })?
+                cg_event_set_location(
+                    cg,
+                    NSPoint {
+                        x: wp.x,
+                        y: top - wp.y,
+                    },
+                );
+                let ev = msg!(Id; class("NSEvent"), "eventWithCGEvent:", *const c_void = cg);
+                cf_release(cg);
+                if ev.is_null() {
+                    return Err("NSEvent from CGEvent failed".to_string());
+                }
+                msg!((); wk, "scrollWheel:", Id = ev);
+                Ok(())
+            })
+        },
+    )
 }
 
 #[repr(C)]
@@ -676,7 +687,7 @@ pub fn eval<R: Runtime>(win: &WebviewWindow<R>, js: &str) -> Result<String, Stri
     eval_with_timeout(win, js, Duration::from_secs(15))
 }
 
-fn eval_with_timeout<R: Runtime>(
+pub fn eval_with_timeout<R: Runtime>(
     win: &WebviewWindow<R>,
     js: &str,
     timeout: Duration,

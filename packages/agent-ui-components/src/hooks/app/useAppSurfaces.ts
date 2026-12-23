@@ -15,7 +15,7 @@ import type { AppSurfaceInputs } from "./surfaces/types.js";
 import type { ShellSurfaces } from "./surfaces/shellSurfaces.js";
 import type { SessionSurfaces } from "./surfaces/sessionSurfaces.js";
 import type { buildComposerProps, buildSettingsPaneProps } from "../../lib/appSurfaceProps/index.js";
-import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
 import type { SettingsTab } from "../../components/settings/types.js";
 
 export type { AppSurfaceInputs } from "./surfaces/types.js";

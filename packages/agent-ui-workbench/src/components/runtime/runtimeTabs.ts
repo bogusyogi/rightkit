@@ -1,4 +1,4 @@
-import type { RuntimeTab } from "../RuntimePane.js";
+import type { RuntimeTab } from "./runtimePaneTypes.js";
 
 export function runtimeLabel(tab: RuntimeTab) {
   switch (tab) {

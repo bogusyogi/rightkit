@@ -46,3 +46,8 @@ export function useDocumentPreview(
 
   return { mode, resolved, error, loading, selectMode };
 }
+
+/** Remove HTML-like tags from a document before rendering it as Markdown. A plain strip, not a sanitizer. */
+export function stripHtmlTags(markdown: string): string {
+  return markdown.replace(/<\/?[a-zA-Z][^>]*>/g, "");
+}

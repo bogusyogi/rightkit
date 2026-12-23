@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createPairValidator } from "../dist/pair-validator.js";
-import { micPickerState, unavailableMicName } from "../dist/mic-device-select.js";
-import { resolveMicSelection } from "../dist/mic-device-options.js";
+import { headsetReplacement, micPickerState, resolveMicSelection, unavailableMicName } from "../dist/mic-device-options.js";
 
 test("pair validator checks the key before the value", () => {
   const validate = createPairValidator({
@@ -30,4 +29,14 @@ test("a saved microphone that is gone is named", () => {
   assert.equal(unavailableMicName(resolveMicSelection(devices, gone), gone, "Saved"), "USB");
   assert.equal(unavailableMicName(resolveMicSelection(devices, "id:bad"), "id:bad", "Saved"), "Saved");
   assert.equal(unavailableMicName(resolveMicSelection(devices, undefined), undefined, "Saved"), null);
+});
+
+test("a replaced Bluetooth headset is named only for the system default", () => {
+  const devices = [
+    { id: 1, name: "Headset", default: true },
+    { id: 2, name: "Built-in", default: false, used_for_default: "default_headset_replaced" },
+  ];
+  assert.equal(headsetReplacement(devices, undefined), "Built-in");
+  assert.equal(headsetReplacement(devices, 'device:{"platform_id":"p","name":"Headset"}'), undefined);
+  assert.equal(headsetReplacement([devices[0]], undefined), undefined);
 });

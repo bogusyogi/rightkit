@@ -51,9 +51,11 @@ fn verify_fallback_model_dir(model_dir: &Path) -> Result<(), String> {
             .map(|file| file.path.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        Err(format!(
-            "PP-OCRv6 model failed trusted verification: {files}"
-        ))
+        Err(rightkit_ingest_protocol::host::host()
+            .text
+            .documents
+            .ocr_model_unverified
+            .replace("{files}", &files))
     }
 }
 
@@ -63,13 +65,11 @@ fn require_fallback_model_files(model_dir: &Path) -> Result<(), String> {
     for name in ["det.onnx", "rec.onnx", "en_dict.txt"] {
         let p = model_dir.join(name);
         if !p.exists() {
-            return Err(format!(
-                "Model file not found: {p}\n\
-                 Put OCR models under the configured {} data directory.\n\
-                 Provision them: run scripts/fetch-ocr-assets.mjs (digest-pinned)",
-                rightkit_ingest_protocol::host::host().product,
-                p = p.display()
-            ));
+            return Err(rightkit_ingest_protocol::host::host()
+                .text
+                .documents
+                .ocr_model_missing
+                .replace("{path}", &p.display().to_string()));
         }
     }
     Ok(())
@@ -109,11 +109,11 @@ impl ModelLeaseHook for FallbackModelLease {
         _paths: &[PathBuf],
     ) -> Result<Box<dyn std::any::Any + Send>, String> {
         crate::ort::bind_runtime(None).map_err(|e| {
-            format!(
-                    "PP-OCRv6 fallback unavailable: no usable onnxruntime.dll found. \
-                     Reinstall so the bundled runtime copy is present. \
-                     (Refusing to load the Windows ML system DLL, which hangs at session init.) {e}"
-                )
+            rightkit_ingest_protocol::host::host()
+                .text
+                .documents
+                .ocr_runtime_missing
+                .replace("{error}", &e.to_string())
         })?;
         let models_root = match &self.suite_root {
             Some(root) => rightkit_models::suite::paths::models_root_at(root),
@@ -137,7 +137,13 @@ impl ModelLeaseHook for FallbackModelLease {
                 rightkit_ingest_protocol::host::host().licence.app_key,
             )?,
         }
-        .ok_or_else(|| "PP-OCRv6 model is currently in use by another app".to_string())?;
+        .ok_or_else(|| {
+            rightkit_ingest_protocol::host::host()
+                .text
+                .documents
+                .ocr_model_in_use
+                .to_string()
+        })?;
         verify_fallback_model_dir(&self.model_dir)?;
         require_fallback_model_files(&self.model_dir)?;
         Ok(Box::new(lease))

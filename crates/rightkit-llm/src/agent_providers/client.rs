@@ -2494,7 +2494,7 @@ mod tests {
             .expect("a fixture with both properties exists");
         // Padded.
         let mut padded = url.clone();
-        while padded.len() % 4 != 0 {
+        while !padded.len().is_multiple_of(4) {
             padded.push('=');
         }
         assert_eq!(
@@ -2549,7 +2549,7 @@ mod tests {
                 "canonical, {n} bytes"
             );
             let mut padded = canonical.clone();
-            while padded.len() % 4 != 0 {
+            while !padded.len().is_multiple_of(4) {
                 padded.push('=');
             }
             assert_eq!(

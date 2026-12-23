@@ -211,6 +211,42 @@ pub fn suppression(req: &NotificationRequest, dnd: bool) -> Option<&'static str>
     }
 }
 
+/// [`post`] on behalf of the page in the window labelled `main_label`, and of no other window.
+/// Do-Not-Disturb comes from a managed [`crate::presence::PresenceDnd`] when there is one. Runs off
+/// the UI thread: the first call may wait on the OS permission prompt.
+pub async fn post_from_main_window(
+    app: tauri::AppHandle<tauri::Wry>,
+    window: tauri::WebviewWindow<tauri::Wry>,
+    request: NotificationRequest,
+    main_label: &str,
+) -> Result<NotifyOutcome, ShellError> {
+    use tauri::Manager;
+    if window.label() != main_label {
+        return Err(ShellError::PermissionDenied(
+            "notifications require the main window".into(),
+        ));
+    }
+    let handle = app.clone();
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<NotificationState>();
+        let dnd = handle
+            .try_state::<std::sync::Arc<crate::presence::PresenceDnd>>()
+            .map(|presence| presence.effective_dnd())
+            .unwrap_or(false);
+        post(&request, &state, dnd)
+    })
+    .await
+    .map_err(|error| ShellError::Other(error.to_string()))??;
+    if outcome.delivered && window.is_focused().unwrap_or(false) {
+        if let Err(error) =
+            window.request_user_attention(Some(tauri::UserAttentionType::Informational))
+        {
+            eprintln!("[window] request_user_attention failed and was ignored: {error:?}");
+        }
+    }
+    Ok(outcome)
+}
+
 /// Post a notification unless the request is empty or Do-Not-Disturb is in effect.
 pub fn post(
     req: &NotificationRequest,

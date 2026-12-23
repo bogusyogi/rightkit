@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { movedId } from "../dist/order-rows.js";
-import { claudeWindows } from "../dist/account-logins.js";
-import { aliasProblem, hotkeyTakenBy, parseLauncherConfig } from "../dist/launcher-lists.js";
-import { asSettingList, listInShapeOf } from "../dist/rows.js";
+import { movedId } from "../dist/order-rows-logic.js";
+import { claudeWindows } from "../dist/account-logins-logic.js";
+import { aliasProblem, hotkeyTakenBy, parseLauncherConfig } from "../dist/launcher-lists-logic.js";
+import { asSettingList, listInShapeOf } from "../dist/rows-logic.js";
 
 test("a move swaps neighbours and refuses to leave the list", () => {
   assert.deepEqual(movedId(["a", "b", "c"], "b", -1), ["b", "a", "c"]);

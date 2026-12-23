@@ -27,5 +27,8 @@ final class BackgroundTaskKeeperTests: XCTestCase {
         XCTAssertTrue(ModelSetupActions.canPrepare(.missing, requiresEntitlement: false, isEntitled: false))
         XCTAssertFalse(ModelSetupActions.canPrepare(.ready, requiresEntitlement: false, isEntitled: true))
         XCTAssertFalse(ModelSetupActions.canRemove(.downloading))
+        XCTAssertTrue(ModelSetupActions.isLocked(requiresEntitlement: true, isEntitled: false))
+        XCTAssertFalse(ModelSetupActions.isLocked(requiresEntitlement: true, isEntitled: true))
+        XCTAssertFalse(ModelSetupActions.isLocked(requiresEntitlement: false, isEntitled: false))
     }
 }

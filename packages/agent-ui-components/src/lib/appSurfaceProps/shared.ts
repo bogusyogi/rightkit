@@ -1,8 +1,8 @@
-import type { Pane } from "../../components/WorkbenchContent.js";
+import type { Pane } from "@rightkit/agent-ui-workbench/components/workbench/WorkbenchContentProps";
 import type { AppShellHeaderProps as HeaderPropsBase } from "@rightkit/agent-ui-core/components/app/types";
 import type { HealthResponse } from "@rightkit/agent-ui-core/lib/types";
 import type { WorkbenchContentProps as PackageWorkbenchContentProps } from "@rightkit/agent-ui-workbench/components/workbench/WorkbenchContentProps";
-import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
 
 export type AppShellHeaderProps = HeaderPropsBase;
 export type WorkbenchContentProps = PackageWorkbenchContentProps<RuntimeTab>;

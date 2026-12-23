@@ -3,7 +3,13 @@ import type { DisplayJob } from "../contract.js";
 /** Stage tag per job id, remembered between renders. */
 export type SeenStages = Map<string, string>;
 
-function label(job: DisplayJob): string {
+/** The app's sentences for a finished and a failed job. */
+export interface JobAnnouncementLabels {
+  jobFinished: (name: string) => string;
+  jobFailed: (name: string, error: string | null | undefined) => string;
+}
+
+function nameOf(job: DisplayJob): string {
   return (job.title ?? "").trim() || job.input;
 }
 
@@ -15,6 +21,7 @@ function label(job: DisplayJob): string {
 export function announceJobChanges(
   seen: SeenStages,
   jobs: readonly DisplayJob[],
+  labels: JobAnnouncementLabels,
 ): { message: string; next: SeenStages } {
   const next: SeenStages = new Map();
   const lines: string[] = [];
@@ -22,10 +29,8 @@ export function announceJobChanges(
     next.set(job.id, job.stage);
     const before = seen.get(job.id);
     if (before === job.stage) continue;
-    if (job.stage === "done") lines.push(`Finished: ${label(job)}`);
-    else if (job.stage === "error") {
-      lines.push(`Failed: ${label(job)}${job.error ? `. ${job.error}` : ""}`);
-    }
+    if (job.stage === "done") lines.push(labels.jobFinished(nameOf(job)));
+    else if (job.stage === "error") lines.push(labels.jobFailed(nameOf(job), job.error));
   }
   return { message: lines.join(". "), next };
 }

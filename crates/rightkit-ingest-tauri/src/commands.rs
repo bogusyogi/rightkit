@@ -294,9 +294,12 @@ pub async fn set_settings(
 fn restore_engine_settings(queue: &Queue, previous: Settings, error: String) -> String {
     match queue.set_settings(previous) {
         Ok(()) => error,
-        Err(rollback) => {
-            format!("{error}; the engine could not be restored to the saved settings: {rollback}")
-        }
+        Err(rollback) => rightkit_ingest_protocol::host::host()
+            .text
+            .engine
+            .settings_not_restored
+            .replace("{error}", &error)
+            .replace("{rollback}", &rollback.to_string()),
     }
 }
 
@@ -371,11 +374,11 @@ fn set_settings_blocking(
 
 fn validate_output_dir_for_asset_scope(path: &Path) -> Result<(), String> {
     if crate::contract::output_dir_exposes_sensitive_data(path) {
-        return Err(format!(
-            "output directory would expose sensitive {} data: {}",
-            rightkit_ingest_protocol::host::host().product,
-            path.display()
-        ));
+        return Err(rightkit_ingest_protocol::host::host()
+            .text
+            .files
+            .output_in_app_data
+            .replace("{folder}", &path.display().to_string()));
     }
     Ok(())
 }
@@ -386,6 +389,7 @@ pub async fn doctor(queue: tauri::State<'_, Queue>) -> Result<DoctorReport, Stri
 }
 
 fn doctor_report(queue: &Queue) -> DoctorReport {
+    let text = &rightkit_ingest_protocol::host::host().text.engine;
     queue.doctor().unwrap_or_else(|e| DoctorReport {
         app_version: rightkit_ingest_protocol::host::host()
             .app_version
@@ -399,7 +403,7 @@ fn doctor_report(queue: &Queue) -> DoctorReport {
         ytdlp: false,
         ffmpeg: false,
         cookies_present: false,
-        notes: vec![format!("doctor task failed: {e}")],
+        notes: vec![text.doctor_failed.replace("{error}", &e.to_string())],
         asr_engine: "heardright".to_string(),
         active_asr_backend: None,
         asr_timings_supported: false,
@@ -407,7 +411,7 @@ fn doctor_report(queue: &Queue) -> DoctorReport {
         article_backends: vec![],
         ocr_available: false,
         supported_modalities: vec![],
-        routing_note: Some(format!("doctor unavailable: {e}")),
+        routing_note: Some(text.doctor_unavailable.replace("{error}", &e.to_string())),
     })
 }
 

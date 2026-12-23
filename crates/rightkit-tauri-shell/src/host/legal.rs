@@ -551,6 +551,27 @@ pub enum LegalRead {
 }
 
 impl LegalReceiptService {
+    /// The service over the receipt document `file` in `dir` (created when missing) and the
+    /// bundled browser manifest.
+    ///
+    /// # Errors
+    ///
+    /// The directory, the document or the manifest is unusable.
+    pub fn open_document(
+        dir: &std::path::Path,
+        file: &str,
+        namespace: &str,
+        manifest_json: &str,
+    ) -> Result<Self, String> {
+        std::fs::create_dir_all(dir)
+            .map_err(|error| format!("could not create the config directory: {error}"))?;
+        let document = Document::open_path(dir.join(file), namespace)
+            .map_err(|error| format!("could not open the legal receipt: {error}"))?;
+        let manifest = LegalManifest::from_browser_manifest_json(manifest_json)
+            .map_err(|error| format!("the bundled legal manifest is invalid: {error:?}"))?;
+        Ok(Self::new(manifest, DocumentReceiptStore::new(document)))
+    }
+
     /// A service over `store` that stamps system time.
     pub fn new(manifest: LegalManifest, store: impl LegalReceiptStore + 'static) -> Self {
         Self {

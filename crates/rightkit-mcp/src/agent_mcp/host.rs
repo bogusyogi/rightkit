@@ -77,6 +77,16 @@ pub fn set_never_expanded_env_names(rule: fn(&str) -> bool) -> bool {
     NEVER_EXPAND.set(rule).is_ok()
 }
 
+/// A never-expanded rule for a host whose daemon secrets carry its own environment prefix: the
+/// licence names plus `rightkit_llm`'s `daemon_secret_names`. Pass it to
+/// [`set_never_expanded_env_names`].
+pub fn licence_or_host_daemon_secret_env_name(name: &str) -> bool {
+    rightkit_agent_config::licence_env::is_licence_env_name(name)
+        || rightkit_llm::agent_providers::host_credentials::daemon_secret_names()
+            .iter()
+            .any(|secret| secret == name)
+}
+
 /// Sets the rule for credential environment names (vendor API keys, route keys, the host's own
 /// secrets) that a repository-supplied MCP config may not read; the operator's own config may.
 /// Without a call the rule is `rightkit_llm::agent_providers::host_credentials::is_credential_env_name`.

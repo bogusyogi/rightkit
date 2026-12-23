@@ -1831,7 +1831,8 @@ mod parser_effect_tests {
         let body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n"
             .to_string();
         let (endpoint, served) = serve_sse_counting(body).await;
-        let client = OpenAiCompatClient::new("test-key", "test-model", endpoint);
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
         let error = client
             .complete_with_tools_metadata(vec![], vec![], &Default::default())
             .await
@@ -1857,7 +1858,7 @@ mod parser_effect_tests {
     async fn a_stream_that_ends_with_no_output_is_uncertain_and_never_resent() {
         crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let (endpoint, served) = serve_sse_counting(String::new()).await;
-        let client = OpenAiCompatClient::new("test-key", "test-model", endpoint);
+        let client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
         let error = client
             .complete_with_tools_metadata(vec![], vec![], &Default::default())
             .await

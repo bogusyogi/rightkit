@@ -16,6 +16,14 @@ public enum ImageDownsampler {
         public let filename: String
     }
 
+    /// A thumbnail of the picture at a file, made off the caller's actor; the whole picture when it cannot be shrunk.
+    public static func thumbnail(file: URL, size: CGSize) async -> UIImage? {
+        await Task.detached(priority: .utility) { () -> UIImage? in
+            guard let full = UIImage(contentsOfFile: file.path) else { return nil }
+            return full.preparingThumbnail(of: size) ?? full
+        }.value
+    }
+
     public static func ensureFits(
         data: Data,
         contentType: String,

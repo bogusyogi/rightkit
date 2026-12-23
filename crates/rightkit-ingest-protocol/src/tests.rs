@@ -4,7 +4,7 @@
 
 use std::sync::Once;
 
-use crate::host::{install, CloudNames, IngestHostConfig, LicenceNames};
+use crate::host::{install, CloudNames, IngestHostConfig, IngestText, LicenceNames};
 
 /// Made-up names for a test process: nothing here is a real app's name or host.
 pub(crate) fn test_host() -> IngestHostConfig {
@@ -33,6 +33,7 @@ pub(crate) fn test_host() -> IngestHostConfig {
             requests_extras_key: "ingestTestExtras",
             default_device_name: "Test Mac",
         },
+        text: IngestText::FIELD_NAMES,
     }
 }
 

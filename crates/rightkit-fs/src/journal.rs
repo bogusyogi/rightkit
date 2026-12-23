@@ -204,10 +204,14 @@ impl JsonlJournal {
             }
             let terminated = line.last() == Some(&b'\n');
             if !terminated && read >= MAX_RECORD_BYTES + 2 {
-                // A line that never ended within the cap: one over-long fragment, bad, and the
-                // rest of the file is not scanned as records.
+                // A line that did not end within the cap is bad. Skip the rest of it and scan on:
+                // a valid record after it makes this damage in the middle, not a torn tail.
                 first_bad.get_or_insert(offset);
-                break;
+                let rest = reader
+                    .skip_until(b'\n')
+                    .map_err(|e| FsError::io(&self.path, e))?;
+                offset += (read + rest) as u64;
+                continue;
             }
             let body = &line[..line.len() - usize::from(terminated)];
             if body.is_empty() {
@@ -268,5 +272,40 @@ impl JsonlJournal {
         }
         durable_sync_with(&file, SyncPolicy::Fallback).map_err(|e| FsError::io(&self.path, e))?;
         Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_valid_record_after_an_over_long_line_is_not_cut_as_a_torn_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap().join("journal.jsonl");
+        let mut bytes = b"ok\n".to_vec();
+        bytes.resize(bytes.len() + MAX_RECORD_BYTES + 10, b'x');
+        bytes.extend_from_slice(b"\nok\n");
+        std::fs::write(&path, &bytes).unwrap();
+
+        let opened = JsonlJournal::open(&path, |record| record == b"ok");
+
+        assert!(matches!(opened, Err(FsError::Corrupt { .. })), "{opened:?}");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), bytes.len() as u64);
+    }
+
+    #[test]
+    fn a_damaged_tail_with_no_valid_record_after_it_is_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap().join("journal.jsonl");
+        let mut over_long = vec![b'x'; MAX_RECORD_BYTES + 10];
+        over_long.extend_from_slice(b"\ntorn");
+        for tail in [&b"torn"[..], &b"bad\ntorn"[..], &over_long[..]] {
+            std::fs::write(&path, [&b"ok\nok\n"[..], tail].concat()).unwrap();
+
+            JsonlJournal::open(&path, |record| record == b"ok").unwrap();
+
+            assert_eq!(std::fs::read(&path).unwrap(), b"ok\nok\n");
+        }
     }
 }

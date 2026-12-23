@@ -1,0 +1,55 @@
+// Settings values as a host publishes them, and the field drafts that are written back through `set`.
+import { useDraftCommit } from "./draft-commit.js";
+
+export type SettingValues = Record<string, unknown>;
+export type SetSetting = (key: string, value: unknown) => void;
+
+export const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** A list the host publishes as an array, or as the JSON text of one. */
+export const asSettingList = (v: unknown): string[] => {
+  if (Array.isArray(v)) return v.map(String);
+  if (typeof v === "string" && v.trim() !== "") {
+    try {
+      const parsed: unknown = JSON.parse(v);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+
+/** A list in the shape the host published it in: JSON text stays JSON text. */
+export const listInShapeOf = (published: unknown, next: string[]): unknown => (typeof published === "string" ? JSON.stringify(next) : next);
+
+/** A whole number held to `min`..`max`; an empty or unreadable draft writes nothing. */
+export function useNumberDraft(s: SettingValues, set: SetSetting, k: string, min: number, max: number) {
+  const published = s[k];
+  return useDraftCommit(String(published), (draft) => {
+    const n = Math.round(Number(draft));
+    if (!isFiniteNumber(published) || draft.trim() === "" || !Number.isFinite(n)) return;
+    const next = Math.min(max, Math.max(min, n));
+    if (next !== published) set(k, next);
+  });
+}
+
+export function useTextDraft(s: SettingValues, set: SetSetting, k: string) {
+  const published = s[k];
+  return useDraftCommit(typeof published === "string" ? published : "", (draft) => {
+    const next = draft.trim();
+    if (next !== published) set(k, next);
+  });
+}
+
+/** One entry per line, written in the shape it was published in. */
+export function useListDraft(s: SettingValues, set: SetSetting, k: string) {
+  const published = s[k];
+  const list = k in s ? asSettingList(published) : [];
+  const field = useDraftCommit(list.join("\n"), (draft) => {
+    const next = draft.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+    if (next.join("\n") === list.join("\n")) return;
+    set(k, listInShapeOf(published, next));
+  });
+  return { ...field, list };
+}

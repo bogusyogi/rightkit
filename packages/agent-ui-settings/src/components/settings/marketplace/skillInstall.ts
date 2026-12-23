@@ -1,6 +1,31 @@
-import { toMarketplaceSkillSlug } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
+import {
+  toMarketplaceSkillSlug,
+  type CommunitySkillDetail,
+  type CommunitySkillResult,
+  type RegistryHealthProjection,
+} from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
 
 export type SkillMarketplaceScope = "user" | "project";
+
+export interface SkillMarketplaceProps {
+  projectCwd?: string;
+  results: CommunitySkillResult[];
+  popularResults?: CommunitySkillResult[];
+  selectedSkill?: CommunitySkillDetail | null;
+  installedSlugs?: string[] | Set<string>;
+  health?: RegistryHealthProjection | null;
+  searching?: boolean;
+  refreshing?: boolean;
+  detailLoading?: boolean;
+  detailError?: string | null;
+  operationLoading?: string | null;
+  onSearch: (query: string) => void;
+  onRefresh?: () => void;
+  onSelect: (skill: CommunitySkillResult) => void;
+  onClearSelection?: () => void;
+  onInstall: (skill: CommunitySkillResult, scope: SkillMarketplaceScope, cwd?: string) => void | Promise<void>;
+  onScopeChange?: (scope: SkillMarketplaceScope) => void;
+}
 
 export function installCount(value: number): string {
   if (value < 1_000) return String(value);

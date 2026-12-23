@@ -98,3 +98,16 @@ extension LocalWorkspaceStore {
         return workspaces.first { $0.id == created.id }
     }
 }
+
+/// The per-turn spend ceiling the person types, kept in user defaults; zero means none.
+public enum AgentRunBudget {
+    public static func ceilingText(forKey key: String, defaults: UserDefaults = .standard) -> String {
+        let stored = defaults.double(forKey: key)
+        return stored > 0 ? String(stored) : ""
+    }
+
+    public static func setCeiling(_ text: String, forKey key: String, defaults: UserDefaults = .standard) {
+        let value = Double(text.trimmingCharacters(in: .whitespaces)) ?? 0
+        defaults.set(max(0, value), forKey: key)
+    }
+}

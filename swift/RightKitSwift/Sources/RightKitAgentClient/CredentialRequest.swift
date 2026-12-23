@@ -37,6 +37,20 @@ public struct CredentialRequestState: Identifiable, Sendable {
         return true
     }
 
+    /// The typed secret is cleared as it is taken; nil, and the input untouched, when nothing can be submitted.
+    public mutating func supply(_ input: inout String) -> CredentialRequestAction? {
+        guard beginSubmit() else { return nil }
+        let secret = SecretString(input)
+        input = ""
+        return .supply(secret)
+    }
+
+    public mutating func decline(_ input: inout String) -> CredentialRequestAction? {
+        guard beginSubmit() else { return nil }
+        input = ""
+        return .decline
+    }
+
     @discardableResult
     public mutating func resolve(supplied: Bool) -> Bool {
         guard case .submitting = status else {

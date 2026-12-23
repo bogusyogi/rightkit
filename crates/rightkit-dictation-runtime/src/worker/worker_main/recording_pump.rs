@@ -124,6 +124,10 @@ impl Worker {
     /// The live stream failed mid-recording: drop it (the next start reopens)
     /// and discard the recording.
     fn fail_live_capture(&mut self, message: String) {
+        abandon_replaced_input(
+            self.capture.saved_device.as_deref(),
+            self.capture.route.as_ref(),
+        );
         self.capture.pause();
         self.capture.stream = None;
         if let Some((session, _)) = self.retire_session(Decoding::Cancel) {

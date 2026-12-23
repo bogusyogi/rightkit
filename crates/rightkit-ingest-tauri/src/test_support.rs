@@ -2,7 +2,7 @@
 
 use std::sync::Once;
 
-use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, LicenceNames};
+use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, IngestText, LicenceNames};
 use rightkit_roots::mode::AppId;
 
 use crate::shell_config::{install, ShellConfig, WindowSurface};
@@ -35,6 +35,7 @@ pub(crate) fn test_config() -> ShellConfig {
                 requests_extras_key: "ingestTestExtras",
                 default_device_name: "Test Mac",
             },
+            text: IngestText::FIELD_NAMES,
         },
         app_id: AppId::new("ingest-test"),
         instance_id: "ingest-test-instance",

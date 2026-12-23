@@ -36,6 +36,11 @@ public extension SyncedCredentialReconciler {
     }
 }
 
+public extension Dictionary where Value == CredentialSyncOutcome {
+    /// How many accounts hold different values on this device and in the synced store.
+    var conflictCount: Int { values.filter { $0 == .conflict }.count }
+}
+
 /// Whether a host's one-time legacy migration has run on this device.
 public struct CredentialMigrationMarker {
     private let defaults: UserDefaults

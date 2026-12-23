@@ -150,7 +150,6 @@ pub mod snapshot;
 pub(crate) mod snapshot_android;
 /// Memory soak of running processes: idle and active phases, footprint budget, growth check (rightkit#894).
 pub mod soak;
-pub mod step_plugin;
 pub mod steps;
 pub mod storage;
 pub mod suite;

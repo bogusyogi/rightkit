@@ -6,7 +6,7 @@
 - `runWhenIdle`. Additive.
 - `readKept` and `writeKept`: a string kept in the webview across reloads, stored as written. Moved from an app. Additive.
 - `data-theme="light"` and `data-theme="dark"` now set the mode tokens on any element, not only on the root, so a subtree (for example an onboarding root with `theme="light"`) draws in its own mode, scrollbars and native controls included. The app's brand stays. (bogusyogi/rightkit#2013)
-- `ChipRow` and `collapseList` (`./react`): a chip row that collapses past a limit. `useLoadedListState` (a `useLoadedList` that reports a failed load) and `filterNames` (`./headless`). Moved from HeardRight; additive. (bogusyogi/heardright#349)
+- `collapseList` (`./react`): the part of a list shown while collapsed past a limit; the row itself is the host's. `useLoadedListState` (a `useLoadedList` that reports a failed load) and `filterNames` (`./headless`). Moved from HeardRight; additive. (bogusyogi/heardright#349)
 
 Additive.
 - `shell.css`: `data-theme="light"` or `data-theme="dark"` on any element now applies that theme's colour tokens to its subtree, not only on `:root`. An app can keep one screen light without forcing the document theme. Brand, radius, font and motion tokens are not reset on the subtree.

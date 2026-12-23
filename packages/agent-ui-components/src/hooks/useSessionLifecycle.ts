@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { hostAppSlug } from "../appSlug.js";
-import type { NewSessionControls } from "../components/Sidebar.js";
+import type { NewSessionControls } from "../components/sidebarTypes.js";
 import {
   createSession,
   deleteSession,

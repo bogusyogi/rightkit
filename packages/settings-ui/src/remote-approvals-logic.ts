@@ -1,0 +1,111 @@
+// The requests remote tools are waiting on: approve with the owner PIN, or deny. An "unlock" scope goes to its own
+// decision command and needs a PIN to have been set. The host owns the commands, the polling clock and every word.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { errText } from "./errors.js";
+
+export interface RemoteApproval {
+  id: string;
+  kind: string;
+  scope: string;
+  origin: string;
+  bind: string;
+  summary: string;
+  client?: string;
+  state: string;
+  created: number;
+  decided: number;
+  lastUsed: number;
+}
+
+export interface RemoteApprovalsClient {
+  /** The host's answer: `{ items: RemoteApproval[] }`. */
+  pending(): Promise<unknown>;
+  decide(approval: RemoteApproval, approve: boolean, pin?: string): Promise<unknown>;
+  decideUnlock(approval: RemoteApproval, approve: boolean, pin?: string): Promise<unknown>;
+  /** The host's answer: `{ set: boolean }`. */
+  pinStatus(): Promise<unknown>;
+  /** Run `load` again and again until the returned stop is called. */
+  poll(load: () => void): () => void;
+}
+
+export function pendingApprovals(answer: unknown, shapeError: string): RemoteApproval[] {
+  const list = (answer as { items?: unknown } | null)?.items;
+  if (!Array.isArray(list)) throw new Error(shapeError);
+  return (list as RemoteApproval[]).filter((a) => a && typeof a.id === "string");
+}
+
+export function unlockErrorText(error: unknown, noPinSetError: string): string {
+  const text = errText(error);
+  const m = /^(pin_not_set|pin_wrong|pin_locked|pin_invalid|approval_changed|unlock_needs_auth): (.*)$/s.exec(text);
+  if (!m) return text;
+  return m[1] === "pin_not_set" ? noPinSetError : m[2]!;
+}
+
+export const isUnlock = (a: RemoteApproval): boolean => a.scope === "unlock";
+
+export type ApprovalKind = "unlockChat" | "terminalSession" | "peerRunStanding" | "openAppStanding" | "formFillStanding";
+
+/** Which request the host has words for; `null` shows the scope as it is. */
+export function approvalKind(a: RemoteApproval): ApprovalKind | null {
+  if (a.kind !== "session") return null;
+  if (a.scope === "unlock") return "unlockChat";
+  if (a.scope === "terminal") return "terminalSession";
+  if (a.scope.startsWith("launch:peer-run:")) return "peerRunStanding";
+  if (a.scope.startsWith("launch:")) return "openAppStanding";
+  if (a.scope.startsWith("fill:")) return "formFillStanding";
+  return null;
+}
+
+/** Keep `client` the same object between renders. A PIN is cleared as soon as it is sent. */
+export function useRemoteApprovals(client: RemoteApprovalsClient, words: { shapeError: string; noPinSetError: string }) {
+  const wordsRef = useRef(words);
+  wordsRef.current = words;
+
+  const [items, setItems] = useState<RemoteApproval[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    client
+      .pending()
+      .then((answer) => {
+        setItems(pendingApprovals(answer, wordsRef.current.shapeError));
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        setItems([]);
+        setError(errText(e));
+      });
+  }, [client]);
+
+  useEffect(() => {
+    load();
+    return client.poll(load);
+  }, [client, load]);
+
+  const [pins, setPins] = useState<Record<string, string>>({});
+  const [pinSet, setPinSet] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!items.some(isUnlock)) return;
+    client.pinStatus()
+      .then((r) => setPinSet(Boolean((r as { set?: unknown } | null)?.set)))
+      .catch(() => setPinSet(null));
+  }, [client, items]);
+
+  const setPin = (id: string, pin: string) => setPins((p) => ({ ...p, [id]: pin }));
+
+  const decide = (a: RemoteApproval, approve: boolean, pin?: string) => {
+    setBusy(a.id);
+    setPin(a.id, "");
+    (isUnlock(a) ? client.decideUnlock(a, approve, pin) : client.decide(a, approve, pin))
+      .then(() => { setError(null); })
+      .catch((e: unknown) => { setError(unlockErrorText(e, wordsRef.current.noPinSetError)); })
+      .finally(() => {
+        setBusy(null);
+        load();
+      });
+  };
+
+  return { items, error, busy, pins, setPin, pinSet, load, decide };
+}

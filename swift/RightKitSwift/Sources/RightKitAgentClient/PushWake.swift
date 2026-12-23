@@ -27,6 +27,12 @@ public struct PushWakePayload: Sendable {
         self.urlScheme = urlScheme
     }
 
+    /// What a wake notification names; nil for any other notification.
+    public func target(in userInfo: [AnyHashable: Any]) -> (eventID: String?, session: String?, computer: String?)? {
+        guard userInfo[eventKey] != nil else { return nil }
+        return (eventID(in: userInfo), session(in: userInfo), computer(in: userInfo))
+    }
+
     public func eventID(in userInfo: [AnyHashable: Any]) -> String? {
         guard let raw = userInfo[eventKey] as? String,
               !raw.isEmpty,
@@ -146,6 +152,11 @@ public final class PushWakeCoordinator {
         guard host.isOn() else { return }
         token = PushWakePayload.hex(deviceToken)
         Task { await registerWithComputers() }
+    }
+
+    /// True when wake is on and the pushed payload is a wake, so no other push handler should take it.
+    public func ownsWake(_ userInfo: [AnyHashable: Any]) -> Bool {
+        host.isOn() && userInfo[payload.eventKey] != nil
     }
 
     public func open(eventID: String?, session: String? = nil, computer: String? = nil) async {

@@ -29,6 +29,18 @@ public struct CloudflareAccount: Decodable, Sendable, Equatable, Identifiable {
 @MainActor
 @Observable
 public final class CloudflareAccountStore {
+    /// Signs in, runs `signedIn`, then lists the account's resources.
+    public func signIn(gate: AppLockGate, signedIn: @MainActor () -> Void) async throws {
+        try await signIn()
+        signedIn()
+        await loadResources(gate: gate)
+    }
+
+    public func reloadIfConnected(gate: AppLockGate) async {
+        guard isConnected else { return }
+        await loadResources(gate: gate)
+    }
+
     private var connectedKey: String { defaultsPrefix + "connected" }
     private var accountIdKey: String { defaultsPrefix + "account-id" }
     private var accountNameKey: String { defaultsPrefix + "account-name" }

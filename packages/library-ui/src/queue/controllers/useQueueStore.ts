@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DisplayJob, JobEvent } from "../contract.js";
-import { announceJobChanges, type SeenStages } from "../lib/jobAnnouncement.js";
+import {
+  announceJobChanges,
+  type JobAnnouncementLabels,
+  type SeenStages,
+} from "../lib/jobAnnouncement.js";
 import { insertAccepted, reconcileSnapshot } from "../lib/jobState.js";
 
 /** The queue rows, the snapshot-merge barrier and the finished-job announcement. */
-export function useQueueStore() {
+export function useQueueStore(labels: JobAnnouncementLabels) {
+  const labelsRef = useRef(labels);
+  labelsRef.current = labels;
   const [jobs, setJobs] = useState<DisplayJob[]>([]);
   const jobsRef = useRef<DisplayJob[]>([]);
   // Polite screen-reader announcement of finished or failed jobs (#100).
@@ -35,7 +41,11 @@ export function useQueueStore() {
   }, [jobs]);
 
   useEffect(() => {
-    const { message, next } = announceJobChanges(announcedStages.current, jobs);
+    const { message, next } = announceJobChanges(
+      announcedStages.current,
+      jobs,
+      labelsRef.current,
+    );
     announcedStages.current = next;
     if (message) setAnnouncement(message);
   }, [jobs]);

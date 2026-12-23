@@ -3,12 +3,12 @@ import type {
   RuntimeTab,
 } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
 import type TerminalPane from "@rightkit/terminal-ui/components/TerminalPane";
-import type TasksPane from "@rightkit/agent-ui-workbench/components/workbench/TasksPane";
+import type { TasksPaneProps } from "@rightkit/agent-ui-workbench/components/workbench/taskState";
 import type { PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 import type { CliAccountProfileView } from "@rightkit/agent-ui-core/lib/daemon/config-host";
 import type { LicenseView } from "@rightkit/agent-ui-core/state/license";
 import type { UpdateState } from "@rightkit/agent-ui-core/state/updates";
-import type { NewSessionControls } from "../Sidebar.js";
+import type { NewSessionControls } from "../sidebarTypes.js";
 import type { ConductorRuntimeModel } from "@rightkit/agent-ui-core/lib/conductorModels";
 import type { CliProviderId } from "@rightkit/agent-ui-core/lib/cliProviders";
 import type {
@@ -65,8 +65,8 @@ import type {
   SkillTrainingRunDraft,
   ToolsetDraft,
 } from "./types.js";
-import type { McpDiscoverPanelProps } from "@rightkit/agent-ui-settings/components/settings/marketplace/McpDiscoverPanel";
-import type { SkillMarketplaceProps } from "@rightkit/agent-ui-settings/components/settings/marketplace/SkillMarketplace";
+import type { McpDiscoverPanelProps } from "@rightkit/agent-ui-settings/components/settings/marketplace/mcpDiscover";
+import type { SkillMarketplaceProps } from "@rightkit/agent-ui-settings/components/settings/marketplace/skillInstall";
 
 export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   open?: boolean;
@@ -177,7 +177,7 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   onCreateExecutionWorkspace: () => void;
   runtimePaneProps?: RuntimePaneProps<PaneTab>;
   terminalPaneProps?: Parameters<typeof TerminalPane>[0];
-  tasksPaneProps?: Parameters<typeof TasksPane>[0];
+  tasksPaneProps?: TasksPaneProps;
   config: DaemonConfig | null;
   cliAccountProfiles?: CliAccountProfileView[];
   currentCliProviderId?: CliProviderId | null;

@@ -74,13 +74,13 @@ pub fn is_stalled(stall_secs: u64, waited_secs: u64) -> bool {
 
 /// Retry: relaunch the whole application, which re-runs preparation from scratch. Goes through the
 /// shell's helper relaunch, so the new process starts while this one still holds the single-instance
-/// guard. When the helper cannot start, the application restarts directly.
-pub fn retry(shell: &Shell) {
+/// guard. When the helper cannot start, this is an error and the application stays open: the caller
+/// tells the user. A direct restart would quit first and could end with nothing open.
+pub fn retry(shell: &Shell) -> Result<(), String> {
     telemetry::log_message("splash_stall_action", "action=retry");
-    if let Err(err) = shell.relaunch_helper("splash_retry") {
-        telemetry::log_message("splash_retry_helper_failed", &err);
-        shell.restart_app();
-    }
+    shell
+        .relaunch_helper("splash_retry")
+        .inspect_err(|err| telemetry::log_message("splash_retry_helper_failed", err))
 }
 
 /// Quit the application from the splash.

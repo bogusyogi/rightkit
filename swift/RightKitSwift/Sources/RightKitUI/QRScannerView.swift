@@ -3,21 +3,42 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// A full-bleed camera view that reports the first QR code holding a URL.
+/// A full-bleed camera view that reports the first QR code it accepts: a URL, or any text.
 public struct QRScannerView: UIViewControllerRepresentable {
     private let queueLabel: String
     private let backgroundColor: UIColor
-    private let onScan: (URL) -> Void
+    private let accept: (String) -> Bool
 
     public init(queueLabel: String, backgroundColor: UIColor, onScan: @escaping (URL) -> Void) {
         self.queueLabel = queueLabel
         self.backgroundColor = backgroundColor
-        self.onScan = onScan
+        accept = { text in
+            guard let url = URL(string: text) else { return false }
+            onScan(url)
+            return true
+        }
+    }
+
+    private init(queueLabel: String, backgroundColor: UIColor, accept: @escaping (String) -> Bool) {
+        self.queueLabel = queueLabel
+        self.backgroundColor = backgroundColor
+        self.accept = accept
+    }
+
+    /// A view that reports the first QR code whatever its text. A factory, so that a trailing closure on
+    /// the initialiser stays the URL one.
+    public static func anyText(
+        queueLabel: String, backgroundColor: UIColor, onText: @escaping (String) -> Void
+    ) -> QRScannerView {
+        QRScannerView(queueLabel: queueLabel, backgroundColor: backgroundColor, accept: { text in
+            onText(text)
+            return true
+        })
     }
 
     public func makeUIViewController(context: Context) -> QRScannerViewController {
         let controller = QRScannerViewController(queueLabel: queueLabel, backgroundColor: backgroundColor)
-        controller.onScan = onScan
+        controller.accept = accept
         return controller
     }
 
@@ -65,7 +86,7 @@ actor QRCaptureSession {
 }
 
 public final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
-    var onScan: ((URL) -> Void)?
+    var accept: ((String) -> Bool)?
 
     private let captureSession: QRCaptureSession
     private let background: UIColor
@@ -127,18 +148,17 @@ public final class QRScannerViewController: UIViewController, AVCaptureMetadataO
     ) {
         guard let object = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
               object.type == .qr,
-              let text = object.stringValue,
-              let url = URL(string: text) else { return }
+              let text = object.stringValue else { return }
         Task { @MainActor [weak self] in
-            self?.handleScan(url)
+            self?.handleScan(text)
         }
     }
 
     @MainActor
-    private func handleScan(_ url: URL) {
+    private func handleScan(_ text: String) {
         guard !hasScanned else { return }
         hasScanned = true
-        onScan?(url)
+        if accept?(text) != true { hasScanned = false }
     }
 }
 #endif

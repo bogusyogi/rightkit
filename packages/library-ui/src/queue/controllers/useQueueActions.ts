@@ -1,19 +1,22 @@
 import { useCallback, useRef } from "react";
 import type { DisplayJob, MediaSpec } from "../contract.js";
-import { alreadyQueuedNotice, duplicatesOf } from "../lib/alreadyQueued.js";
+import { alreadyQueuedNotice, duplicatesOf, type AlreadyQueuedText } from "../lib/alreadyQueued.js";
 import { addJobsFailure, formatInvokeError } from "../lib/errorMessage.js";
+import type { JobAnnouncementLabels } from "../lib/jobAnnouncement.js";
 import { insertAccepted, isTerminalStage } from "../lib/jobState.js";
 import { isMac } from "../lib/platform.js";
 import type { QueueClient } from "./queueClient.js";
 import type { QueueStore } from "./useQueueStore.js";
 
-export interface QueueActionLabels {
+/** The app's words. */
+export interface QueueActionLabels extends JobAnnouncementLabels {
   /** Summary after a bulk clear that could not remove every job. */
-  notRemoved?: (count: number) => string;
+  notRemoved: (count: number) => string;
+  /** Notice for links that are already queued or running. */
+  alreadyQueued: AlreadyQueuedText;
+  /** Body of the system notification for a finished job; `null` when the job is no longer listed. */
+  jobReady: (name: string | null) => string;
 }
-
-const defaultNotRemoved = (count: number) =>
-  `${count} job(s) could not be removed; they were kept in the queue.`;
 
 export interface RetryGroup {
   media: MediaSpec | null;
@@ -58,7 +61,7 @@ export function useQueueActions(args: {
   store: QueueStore;
   notify: (message: string | null) => void;
   reportError: (message: string) => void;
-  labels?: QueueActionLabels;
+  labels: QueueActionLabels;
   /** A re-run from the detail view queued a job: the host leaves the detail view. */
   onDetailRerun?: () => void;
 }) {
@@ -66,8 +69,8 @@ export function useQueueActions(args: {
   const { jobs, setJobs, jobsRef, earlyEventsRef, touchedRef, removedRef, insertJobs } = store;
   const clientRef = useRef(args.client);
   clientRef.current = args.client;
-  const notRemovedRef = useRef(defaultNotRemoved);
-  notRemovedRef.current = args.labels?.notRemoved ?? defaultNotRemoved;
+  const labelsRef = useRef(args.labels);
+  labelsRef.current = args.labels;
 
   // Remove a job from the capture queue. Saved files are untouched.
   const removeJob = useCallback(
@@ -122,7 +125,7 @@ export function useQueueActions(args: {
       } catch (e) {
         const failed = addJobsFailure(e);
         insertJobs(failed.accepted);
-        notify(alreadyQueuedNotice(duplicatesOf(e)));
+        notify(alreadyQueuedNotice(duplicatesOf(e), labelsRef.current.alreadyQueued));
         reportError(failed.message);
         return [];
       }
@@ -199,7 +202,7 @@ export function useQueueActions(args: {
         for (const id of failedIds) removedRef.current.delete(id);
         setJobs((js) => insertAccepted(js, restore, earlyEventsRef.current));
         for (const j of restore) touchedRef.current.add(j.id);
-        reportError(notRemovedRef.current(failedIds.length));
+        reportError(labelsRef.current.notRemoved(failedIds.length));
       }
     },
     [reportError],
@@ -264,7 +267,7 @@ export function useQueueActions(args: {
         // Partial accepts from a failed replacement stay out of the group
         // swap; the message names the cause.
         const failed = addJobsFailure(e);
-        notify(alreadyQueuedNotice(duplicatesOf(e)));
+        notify(alreadyQueuedNotice(duplicatesOf(e), labelsRef.current.alreadyQueued));
         // A duplicates-only batch failed nothing; only a real message is an error.
         if (failed.message) failures.push(failed.message);
       }

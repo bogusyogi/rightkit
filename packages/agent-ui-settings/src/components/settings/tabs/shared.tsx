@@ -1,3 +1,4 @@
+import { finiteOrZero } from "@rightkit/agent-ui-core/lib/utils";
 import type { DiagnosticsReport } from "@rightkit/agent-ui-core/lib/types";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 
@@ -51,7 +52,7 @@ export function NumberField({
         className="h-9 px-3 rounded-lg border border-line bg-panel text-text text-[13px] outline-none"
         type="number"
         step="0.01"
-        value={Number.isFinite(value) ? value : 0}
+        value={finiteOrZero(value)}
         onChange={(e) => onChange(Number(e.target.value))}
       />
     </label>

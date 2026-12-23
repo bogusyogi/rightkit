@@ -11,7 +11,7 @@ import {
   buildWorkbenchProps,
 } from "../../../lib/appSurfaceProps/index.js";
 import type { buildComposerProps } from "../../../lib/appSurfaceProps/index.js";
-import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
 import type { InferenceSelection } from "@rightkit/agent-ui-core/lib/types/inference";
 import type { RunTarget } from "../../useShellUiState.js";
 import type { BackgroundTasksSurfaceProps as AgentRailProps } from "@rightkit/agent-ui-core/lib/appSurfaceProps/backgroundTasksTypes";

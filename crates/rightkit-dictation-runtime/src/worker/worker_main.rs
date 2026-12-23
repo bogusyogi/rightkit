@@ -269,8 +269,16 @@ impl Worker {
             self.poll_windows_lifecycle();
             self.wake
                 .drain_results(&self.asr_executor, &self.capture.stream, &self.event_tx);
+            let had_stream = self.capture.stream.is_some();
             self.wake
                 .pump_audio(&self.asr_executor, &mut self.capture.stream, &self.event_tx);
+            // Listening drops the stream only on a read error.
+            if had_stream && self.capture.stream.is_none() {
+                abandon_replaced_input(
+                    self.capture.saved_device.as_deref(),
+                    self.capture.route.as_ref(),
+                );
+            }
             // A sealed recording takes no more audio and produces no more partials; it waits for
             // its stop (which finalizes the sealed buffer).
             if self.session.is_some() && !self.session_sealed && !self.session_seal_failed {
@@ -646,6 +654,13 @@ impl Worker {
     /// finalize passes to the final decode.
     fn retire_session(&mut self, decoding: Decoding) -> Option<(RecordingSession, u64)> {
         let session = self.session.take()?;
+        // Judged once the recording is over, for the next open only.
+        if is_silent_recording(&session.buffer, SAMPLE_RATE) {
+            abandon_replaced_input(
+                self.capture.saved_device.as_deref(),
+                self.capture.route.as_ref(),
+            );
+        }
         self.stream = None;
         let generation = self.retire_generation();
         self.asr_executor.clear_pending();
@@ -932,10 +947,39 @@ impl Worker {
                 return Flow::SkipPass;
             }
         }
+        self.check_listening_input();
         self.capture.cancel_warmup();
         self.wake.open_follow_up(window);
         let _ = reply.send(Ok(()));
         Flow::Proceed
+    }
+
+    /// Wake & follow-up have no first-buffer check of their own: a replacement that delivers no
+    /// frames within the settle time gives way to the default headset here.
+    fn check_listening_input(&mut self) {
+        let saved = self.capture.saved_device.clone();
+        if !is_replaced_input(saved.as_deref(), self.capture.route.as_ref()) {
+            return;
+        }
+        let settle_ms = capture_settle_budget_ms(self.capture.route.as_ref(), false);
+        let Some(cap) = self.capture.stream.as_mut() else {
+            return;
+        };
+        let first = wait_for_first_capture_buffer(cap, settle_ms, self.decision_clock.as_ref());
+        if matches!(first, Ok(ref first) if !capture_first_buffer_requires_reopen(first))
+            || !abandon_replaced_input(saved.as_deref(), self.capture.route.as_ref())
+        {
+            return;
+        }
+        self.capture.stream = None;
+        match open_capture(saved.as_deref()) {
+            Ok((c, route)) => {
+                self.capture.stream = Some(c);
+                self.capture.route = route;
+            }
+            // Left without a stream; the next start opens one.
+            Err(error) => tracing::error!("capture_input_fallback_failed {error}"),
+        }
     }
 
     fn start_wake_listen(&mut self, threshold: f32, reply: Sender<Result<(), String>>) -> Flow {
@@ -985,6 +1029,7 @@ impl Worker {
                 return Flow::SkipPass;
             }
         }
+        self.check_listening_input();
         self.capture.cancel_warmup();
         self.wake.begin(threshold);
         let _ = reply.send(Ok(()));

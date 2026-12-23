@@ -15,7 +15,7 @@ use std::{
     ptr::{null, null_mut},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex, PoisonError,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -24,7 +24,11 @@ use tokio::io::AsyncReadExt;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT},
     System::{
-        Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT},
+        Console::{
+            AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, GetConsoleProcessList,
+            GetStdHandle, SetStdHandle, CTRL_BREAK_EVENT, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+            STD_OUTPUT_HANDLE,
+        },
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
             JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
@@ -202,12 +206,22 @@ fn environment_block(environment: &BTreeMap<String, String>) -> Vec<u16> {
     block
 }
 
+/// Held while this process looks at its console or changes it: a process has one, for all its threads.
+static CONSOLE: Mutex<()> = Mutex::new(());
+
+/// Whether this process has a console, visible or not. Call it with [`CONSOLE`] held.
+fn has_console() -> bool {
+    let mut one = [0u32; 1];
+    unsafe { GetConsoleProcessList(one.as_mut_ptr(), 1) != 0 }
+}
+
 struct ChildHandles {
     process: Handle,
     job: Option<Handle>,
     stdout: Handle,
     stderr: Handle,
     pid: u32,
+    shares_console: bool,
 }
 
 fn configure_job() -> Result<Handle, EffectError> {
@@ -270,6 +284,12 @@ fn spawn_child(launch: &ProcessLaunch) -> Result<ChildHandles, EffectError> {
     startup.hStdError = stderr_write.raw();
     startup.hStdInput = null_mut();
     let mut info: PROCESS_INFORMATION = unsafe { zeroed() };
+    // A stop request reaches only processes on the sender's console. So the child shares the one this
+    // process has; without one it gets its own, which has no window. Neither shows a new window.
+    // A child that shares it can also read its input and write to it past the captured output.
+    let console = CONSOLE.lock().unwrap_or_else(PoisonError::into_inner);
+    let shares_console = has_console();
+    let window = if shares_console { 0 } else { CREATE_NO_WINDOW };
     let created = unsafe {
         CreateProcessW(
             executable.as_ptr(),
@@ -277,21 +297,19 @@ fn spawn_child(launch: &ProcessLaunch) -> Result<ChildHandles, EffectError> {
             null(),
             null(),
             1,
-            CREATE_SUSPENDED
-                | CREATE_NEW_PROCESS_GROUP
-                | CREATE_NO_WINDOW
-                | CREATE_UNICODE_ENVIRONMENT,
+            CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | window | CREATE_UNICODE_ENVIRONMENT,
             environment.as_mut_ptr() as *mut c_void,
             cwd.as_ptr(),
             &startup,
             &mut info,
         )
     };
-    drop(stdout_write);
-    drop(stderr_write);
     if created == 0 {
         return Err(last_error("create suspended process"));
     }
+    drop(console);
+    drop(stdout_write);
+    drop(stderr_write);
     let process = Handle::new(info.hProcess)?;
     let thread = Handle::new(info.hThread)?;
     if unsafe { AssignProcessToJobObject(job.raw(), process.raw()) } == 0 {
@@ -313,6 +331,7 @@ fn spawn_child(launch: &ProcessLaunch) -> Result<ChildHandles, EffectError> {
         stdout: stdout_read,
         stderr: stderr_read,
         pid: info.dwProcessId,
+        shares_console,
     })
 }
 
@@ -367,11 +386,32 @@ async fn wait_process(process_value: usize) -> Result<Option<i32>, EffectError> 
     .map_err(|error| EffectError::Internal(error.to_string()))?
 }
 
-fn request_cooperative_stop(pid: u32) {
-    // CTRL_BREAK is cooperative for the new process group.  Job termination
-    // remains the bounded fallback when a target ignores the request.
+/// Ask the child's process group to stop. Job termination remains the bounded fallback when the request
+/// cannot be sent or a target ignores it.
+///
+/// It cannot be sent, and the child is killed, when the child is a window program, when this process
+/// changed its console since the start, or, without a console here, when the leader has already gone.
+fn request_cooperative_stop(pid: u32, shares_console: bool) {
+    let _console = CONSOLE.lock().unwrap_or_else(PoisonError::into_inner);
+    if shares_console {
+        unsafe {
+            GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid);
+        }
+        return;
+    }
+    // This process had no console when it started the child: join the child's for the one call. Joining
+    // may point the standard handles at that console, so they are put back.
     unsafe {
+        let kept = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+            .map(|stream| (stream, GetStdHandle(stream)));
+        if AttachConsole(pid) == 0 {
+            return;
+        }
         GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid);
+        FreeConsole();
+        for (stream, handle) in kept {
+            SetStdHandle(stream, handle);
+        }
     }
 }
 
@@ -493,6 +533,7 @@ impl PlatformProcess for WindowsProcess {
                 stdout,
                 stderr,
                 pid,
+                shares_console,
             } = spawn_child(&launch)?;
             let limited = Arc::new(AtomicBool::new(false));
             let limit_notify = Arc::new(tokio::sync::Notify::new());
@@ -523,7 +564,7 @@ impl PlatformProcess for WindowsProcess {
                 }
                 _ = &mut termination => {
                     timed_out = true;
-                    request_cooperative_stop(pid);
+                    request_cooperative_stop(pid, shares_console);
                     if launch.termination_grace_ms > 0 { tokio::time::sleep(Duration::from_millis(launch.termination_grace_ms)).await; }
                     cleanup =
                         terminate_job(&mut job, launch.termination_grace_ms, false).await?;
@@ -531,14 +572,14 @@ impl PlatformProcess for WindowsProcess {
                 }
                 _ = launch.cancellation.cancelled() => {
                     cancelled = true;
-                    request_cooperative_stop(pid);
+                    request_cooperative_stop(pid, shares_console);
                     if launch.termination_grace_ms > 0 { tokio::time::sleep(Duration::from_millis(launch.termination_grace_ms)).await; }
                     cleanup =
                         terminate_job(&mut job, launch.termination_grace_ms, false).await?;
                     exit_code = wait.await?;
                 }
                 _ = limit_notify.notified() => {
-                    request_cooperative_stop(pid);
+                    request_cooperative_stop(pid, shares_console);
                     if launch.termination_grace_ms > 0 { tokio::time::sleep(Duration::from_millis(launch.termination_grace_ms)).await; }
                     cleanup =
                         terminate_job(&mut job, launch.termination_grace_ms, false).await?;

@@ -13,6 +13,9 @@ Fixed answers a tester needs that a picture cannot give. No order takes a script
 - `storage_clear`: empties the page's local storage, only in a dev entry session.
 - Owner order `set_position {x, y, window?}` (coderight#810): moves a window in logical pixels, keeps its title bar on a monitor, replies with the settled position and refuses a maximised, fullscreen or minimised window.
 - Owner order `drop_file {path, x, y | selector, role, text}` (coderight#807), Windows only: drops a regular file of at most 16 MiB on a window declared with `dragDropEnabled: false`; folders, links and larger files are refused.
+- macOS: `key` with arrows, Home, End, PageUp, PageDown, forward delete and F1-F12 sends AppKit function characters; before, the page read `Unidentified`.
+- macOS: `move`, `pointer`, `click` and `drag` without `paceMs` reply only once the page has counted the events (bounded). Their reply adds `effect`: `confirmed` (a read right after sees the new page) or `unconfirmed` (sent, but not counted in time; do not repeat it).
+- macOS: `move`, `pointer`, `click`, `drag` and `wheel` have a 10 s deadline and are not sent after it; they fail with `click or pointer input was not dispatched`. A locator's page read counts against it. With `paceMs` the pauses are added to it; an error after something was sent says `partly dispatched, do not retry`, and a release of a pressed button is tried once, waiting at most 2 s.
 
 ## 0.6.12
 

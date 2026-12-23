@@ -25,6 +25,19 @@ pub fn native_platform_name() -> Option<&'static str> {
     }
 }
 
+/// The script that sets `window.__RIGHTKIT_PLATFORM__` to the release platform name: `darwin`,
+/// `windows`, or `unknown` elsewhere.
+pub fn release_platform_script() -> String {
+    let name = if cfg!(target_os = "macos") {
+        "darwin"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "unknown"
+    };
+    format!("window.__RIGHTKIT_PLATFORM__ = \"{name}\";")
+}
+
 /// `window.__RIGHTKIT_PLATFORM__ = "<name>";` for the compile target, or `None` where
 /// [`native_platform_name`] is `None`.
 pub fn script() -> Option<String> {

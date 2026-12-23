@@ -391,7 +391,7 @@ pub(super) fn spawn_model_request(eng: &Arc<Engine>, id: u64, method: EngineRequ
                 Ok(Err(error)) => err_response(id, error),
                 Err(_) => err_response(
                     id,
-                    EngineError::new("model_store", "model operation failed unexpectedly"),
+                    EngineError::new("model_store", crate::text().engine.model_request_crashed),
                 ),
             };
             if let Err(e) = super::main_stdio::write_frame_stdout(&response) {
@@ -444,7 +444,7 @@ fn run_profile_images_request(
     let Some(_guard) = pb::ListingGuard::try_begin() else {
         return Err(rightkit_ingest_protocol::EngineError::new(
             "profile_busy",
-            "another profile is still being listed",
+            crate::text().engine.profile_listing_busy,
         ));
     };
     let entitlements = eng.queue.lock().entitlements_snapshot();
@@ -469,7 +469,7 @@ fn run_playlist_request(
     let Some(_guard) = pl::ListingGuard::try_begin() else {
         return Err(rightkit_ingest_protocol::EngineError::new(
             "playlist_busy",
-            "another playlist is still being listed",
+            crate::text().engine.playlist_listing_busy,
         ));
     };
     let entitlements = eng.queue.lock().entitlements_snapshot();
@@ -569,7 +569,10 @@ pub(super) fn spawn_profile_request(eng: &Arc<Engine>, id: u64, method: EngineRe
             let response = match outcome {
                 Ok(Ok(value)) => ok_response(id, value),
                 Ok(Err(error)) => err_response(id, error),
-                Err(_) => err_response(id, EngineError::new(tag, "request failed unexpectedly")),
+                Err(_) => err_response(
+                    id,
+                    EngineError::new(tag, crate::text().engine.request_crashed),
+                ),
             };
             if let Err(e) = super::main_stdio::write_frame_stdout(&response) {
                 super::main_stdio::leave_unheard(&worker, &e);
@@ -604,7 +607,10 @@ pub(super) fn spawn_probe_request(eng: &Arc<Engine>, id: u64, method: EngineRequ
             }));
             let response = match outcome {
                 Ok(frame) => super::main_stdio::bounded_reply(frame),
-                Err(_) => err_response(id, EngineError::new(tag, "request failed unexpectedly")),
+                Err(_) => err_response(
+                    id,
+                    EngineError::new(tag, crate::text().engine.request_crashed),
+                ),
             };
             if let Err(e) = super::main_stdio::write_frame_stdout(&response) {
                 super::main_stdio::leave_unheard(&worker, &e);
