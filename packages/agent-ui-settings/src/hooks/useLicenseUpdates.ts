@@ -50,7 +50,9 @@ export function useLicenseUpdates({
   };
   const features = license?.features ?? [];
   const busy = actionPending !== null;
-  const canInstall = !busy && (updateState === "patch-available" || updateState === "update-available");
+  const canInstall =
+    !busy &&
+    (updateState === "patch-available" || updateState === "update-available" || updateState === "restart-required");
   return {
     active,
     updateTitle,
