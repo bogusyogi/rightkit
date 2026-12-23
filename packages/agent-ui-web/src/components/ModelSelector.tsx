@@ -37,6 +37,7 @@ export function ModelSelector({
       disabled={pending}
       onChange={(event) => void change(event.target.value)}
       title="Session model"
+      aria-label="Session model"
       style={{
         height: '30px',
         minWidth: '180px',

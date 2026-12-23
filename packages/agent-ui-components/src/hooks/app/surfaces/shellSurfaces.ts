@@ -11,6 +11,7 @@ import { buildSessionActions, type SessionActions } from "./sessionActions.js";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 import type WorkspaceTrustGate from "@rightkit/agent-ui-core/components/app/WorkspaceTrustGate";
 import type { AppSurfaceInputs } from "./types.js";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
 
 export interface ShellSurfaces {
   headerProps: ReturnType<typeof buildHeaderProps>;
@@ -19,7 +20,9 @@ export interface ShellSurfaces {
   sessionActions: SessionActions;
 }
 
-export function buildShellSurfaces(a: AppSurfaceInputs): ShellSurfaces {
+export function buildShellSurfaces<Runtime extends RuntimeTab, Settings extends string>(
+  a: AppSurfaceInputs<Runtime, Settings>,
+): ShellSurfaces {
   const {
     pane,
     selected,
@@ -92,6 +95,10 @@ export function buildShellSurfaces(a: AppSurfaceInputs): ShellSurfaces {
       setPane("session");
     },
     onDelete: (id: string) => void deleteSessionById(id),
+    onArchive: (id: string) => {
+      const row = sidebarSessions.find((session) => session.id === id);
+      sessionActions.archiveSession(id, row ? sessionDisplayTitle(row) : id);
+    },
     onNewSession: (driverKind) => void newSession(undefined, [], driverKind),
     onForkCurrentSession: sessionActions.forkSelectedSession,
     onNewSessionControls: setNewSessionControls,

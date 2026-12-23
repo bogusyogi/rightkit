@@ -200,6 +200,20 @@ private func coordinator(
     }
 }
 
+@MainActor
+@Test func approvePassesOnlyForAnOwnerVerifiedNow() async {
+    for (result, expected) in [
+        (OwnerAuthenticationResult.verified, true), (.noPasscodeSet, false), (.cancelled, false), (.failed, false), (.unavailable("x"), false),
+    ] {
+        let auth = ScriptedAuthenticator([result])
+        let lock = coordinator(auth: auth)
+        #expect(await lock.approve(reason: "Run it") == expected)
+        #expect(auth.calls == ["fresh: Run it"])
+        #expect(!lock.isAsking)
+        #expect(lock.isLocked, "approving never changes the lock state")
+    }
+}
+
 private struct ReusingAuthenticator: OwnerAuthenticating {
     func authenticate(reason: String) async -> OwnerAuthenticationResult { .verified }
 }

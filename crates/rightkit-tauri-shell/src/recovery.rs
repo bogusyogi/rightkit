@@ -128,6 +128,7 @@ impl RecoveryStore {
     pub fn save(&self, snapshot: &str, broker: &PathBroker) -> Result<(), ShellError> {
         let parsed = self.validate(snapshot)?;
         for p in self.file_paths(&parsed) {
+            broker.refuse_unopened_network(&p)?;
             let normalized = crate::broker::normalize_existing_file(&p)?;
             if !broker.is_granted_normalized(&normalized)? {
                 return Err(ShellError::BrokerDenied(
@@ -223,4 +224,152 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), ShellError> {
     }
     let _ = fs::remove_file(old);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    use crate::broker::PathBroker;
+    use crate::ShellError;
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream observer
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Setup recovery
+    // ---------------------------------------------------------------------------------------------
+
+    fn snapshot_for(path: &Path) -> String {
+        serde_json::json!({
+            "version": 1,
+            "documents": [{"document": {"path": path.to_string_lossy()}}]
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn an_exact_snapshot_path_is_used_verbatim_and_round_trips_through_the_broker() {
+        let dir = tempfile::tempdir().unwrap();
+        let exact = dir.path().join("custom").join("session.snapshot.json");
+        let store = RecoveryStore::new(
+            RecoverySpec::documents().at_path(&exact),
+            &dir.path().join("state"),
+        );
+        assert_eq!(store.path(), exact.as_path());
+
+        let doc = dir.path().join("doc.txt");
+        std::fs::write(&doc, "x").unwrap();
+        let broker = PathBroker::default();
+        let raw = snapshot_for(&doc);
+
+        // Authority: an ungranted document is refused before anything is written.
+        assert!(matches!(
+            store.save(&raw, &broker),
+            Err(ShellError::BrokerDenied(_))
+        ));
+        assert!(!exact.exists());
+
+        broker.grant_file(&doc).unwrap();
+        store.save(&raw, &broker).unwrap();
+        assert!(exact.exists());
+        // Atomic write leaves no sidecar files behind.
+        let names: Vec<String> = std::fs::read_dir(exact.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["session.snapshot.json".to_string()]);
+
+        let reader = PathBroker::default();
+        assert_eq!(store.load(&reader).unwrap().as_deref(), Some(raw.as_str()));
+        assert!(
+            reader.require_file(doc.to_str().unwrap()).is_ok(),
+            "load re-grants"
+        );
+
+        store.clear().unwrap();
+        assert_eq!(store.load(&reader).unwrap(), None);
+    }
+
+    #[test]
+    fn a_snapshot_naming_an_unopened_network_document_is_refused_by_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RecoveryStore::new(RecoverySpec::documents(), dir.path());
+        // The file does not exist, so asking the disk first would answer something else.
+        for path in [r"\\server\share\a.md", "//server/share/a.md"] {
+            assert!(matches!(
+                store.save(&snapshot_for(Path::new(path)), &PathBroker::default()),
+                Err(ShellError::BrokerDenied(_))
+            ));
+        }
+        assert!(!store.path().exists());
+    }
+
+    #[test]
+    fn legacy_snapshot_migrates_once_and_never_clobbers_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("old").join("setup-recovery-v1.json");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let raw = r#"{"version":1,"documents":[]}"#;
+        std::fs::write(&legacy, raw).unwrap();
+
+        let store = RecoveryStore::new(
+            RecoverySpec::documents().at_path(dir.path().join("current.json")),
+            dir.path(),
+        );
+        assert_eq!(
+            store.migrate_legacy(&legacy).unwrap(),
+            MigrationOutcome::Migrated
+        );
+        assert_eq!(std::fs::read_to_string(store.path()).unwrap(), raw);
+        assert!(!legacy.exists(), "a migrated legacy file is removed");
+        assert_eq!(
+            store.migrate_legacy(&legacy).unwrap(),
+            MigrationOutcome::NoLegacy
+        );
+
+        // A current snapshot wins: the legacy file is kept, nothing is overwritten.
+        std::fs::write(
+            &legacy,
+            r#"{"version":1,"documents":[{"document":{"path":"untitled:1"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store.migrate_legacy(&legacy).unwrap(),
+            MigrationOutcome::AlreadyCurrent
+        );
+        assert!(legacy.exists());
+        assert_eq!(std::fs::read_to_string(store.path()).unwrap(), raw);
+    }
+
+    #[test]
+    fn an_invalid_legacy_snapshot_is_an_error_and_is_left_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("legacy.json");
+        std::fs::write(&legacy, r#"{"version":2,"documents":[]}"#).unwrap();
+        let store = RecoveryStore::new(
+            RecoverySpec::documents().at_path(dir.path().join("current.json")),
+            dir.path(),
+        );
+        assert!(matches!(
+            store.migrate_legacy(&legacy),
+            Err(ShellError::Invalid(_))
+        ));
+        assert!(legacy.exists());
+        assert!(!store.path().exists());
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Modular install
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // The broker as a plain library type
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Traffic lights without the shell plugin
+    // ---------------------------------------------------------------------------------------------
 }

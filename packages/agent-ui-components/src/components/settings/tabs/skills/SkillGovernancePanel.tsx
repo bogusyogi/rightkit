@@ -8,6 +8,7 @@ import type {
 import { OfflinePanel } from "@rightkit/agent-ui-settings/components/settings/tabs/shared";
 import { SkillProposalMeta, SkillProposalStat } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/SkillShared";
 import type { SkillGovernancePanelProps } from "./types.js";
+import { skillsTabClasses, type SkillsTabLook } from "./skillsTabLook.js";
 
 export function SkillGovernancePanel({
   proposals,
@@ -20,8 +21,10 @@ export function SkillGovernancePanel({
   onSelectProposal,
   onSelectInstalledSkill,
   onQuarantineProposal,
-  onMarkBenchmark,
+  onRunBenchmark,
+  look,
 }: SkillGovernancePanelProps) {
+  const classes = skillsTabClasses(look);
   const { proposalVerdicts, latestVerdict, proposalVersions, pendingProposal } = proposalFacts(
     selectedProposal,
     verdicts,
@@ -30,13 +33,13 @@ export function SkillGovernancePanel({
   );
   return (
     <div className="grid min-h-[520px] grid-cols-[minmax(280px,0.85fr)_minmax(0,1.15fr)] gap-4">
-      <SkillGovernanceList
+      <SkillGovernanceList look={look}
         proposals={proposals}
         verdicts={verdicts}
         selectedProposal={selectedProposal}
         onSelectProposal={onSelectProposal}
       />
-      <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line">
+      <div className={classes.governanceCard}>
         {selectedProposal ? (
           <>
             <div className="border-b border-line bg-panel px-4 py-3">
@@ -57,7 +60,7 @@ export function SkillGovernancePanel({
                   {installedSkill ? (
                     <button
                       type="button"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-transparent px-3 text-[12px] text-text-2 cursor-pointer hover:bg-panel-2 hover:text-text"
+                      className={classes.openButton}
                       onClick={() => onSelectInstalledSkill(installedSkill.slug)}
                     >
                       <Icon name="edit" size={13} /> Open
@@ -65,7 +68,7 @@ export function SkillGovernancePanel({
                   ) : null}
                   <button
                     type="button"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-transparent px-3 text-[12px] text-text-2 cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
+                    className={classes.actionButton}
                     disabled={pendingProposal || selectedProposal.status !== "proposed"}
                     onClick={onQuarantineProposal}
                   >
@@ -73,25 +76,17 @@ export function SkillGovernancePanel({
                   </button>
                   <button
                     type="button"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-transparent px-3 text-[12px] text-text-2 cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
+                    className={classes.actionButton}
                     disabled={pendingProposal}
-                    onClick={() => onMarkBenchmark(true)}
+                    onClick={onRunBenchmark}
                   >
-                    <Icon name="check" size={13} /> Pass
-                  </button>
-                  <button
-                    type="button"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-danger/50 bg-transparent px-3 text-[12px] text-danger cursor-pointer hover:bg-danger/10 disabled:opacity-40"
-                    disabled={pendingProposal}
-                    onClick={() => onMarkBenchmark(false)}
-                  >
-                    <Icon name="close" size={13} /> Fail
+                    <Icon name="check" size={13} /> Run benchmark
                   </button>
                 </div>
               </div>
             </div>
             <div className="grid grid-cols-3 gap-3 border-b border-line p-4">
-              <SkillProposalMeta
+              <SkillProposalMeta className={classes.proposalMeta}
                 label="Latest verdict"
                 value={
                   latestVerdict
@@ -99,7 +94,7 @@ export function SkillGovernancePanel({
                     : "none"
                 }
               />
-              <SkillProposalMeta
+              <SkillProposalMeta className={classes.proposalMeta}
                 label="Gate"
                 value={
                   latestVerdict
@@ -107,7 +102,7 @@ export function SkillGovernancePanel({
                     : "none"
                 }
               />
-              <SkillProposalMeta label="Versions" value={proposalVersions.length.toString()} />
+              <SkillProposalMeta className={classes.proposalMeta} label="Versions" value={proposalVersions.length.toString()} />
             </div>
             <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line overflow-hidden">
               <SkillProposalBodyCell
@@ -116,13 +111,13 @@ export function SkillGovernancePanel({
               />
               <SkillProposalBodyCell title="Proposed" body={selectedProposal.proposedContent} />
             </div>
-            <SkillGovernanceFooter
+            <SkillGovernanceFooter look={look}
               proposalVersions={proposalVersions}
               proposalVerdicts={proposalVerdicts}
             />
           </>
         ) : (
-          <OfflinePanel
+          <classes.Offline
             title="No proposal selected."
             action="Select a proposal to inspect governance evidence."
           />
@@ -137,14 +132,17 @@ function SkillGovernanceList({
   verdicts,
   selectedProposal,
   onSelectProposal,
+  look,
 }: {
   proposals: SkillProposalRecord[];
   verdicts: SkillBenchmarkVerdict[];
   selectedProposal: SkillProposalRecord | null;
   onSelectProposal: (id: string) => void;
+  look?: SkillsTabLook;
 }) {
+  const classes = skillsTabClasses(look);
   return (
-    <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-line">
+    <div className={classes.proposalListCard}>
       <div className="grid grid-cols-3 gap-2 border-b border-line bg-panel p-3">
         <SkillProposalStat label="Proposals" value={proposals.length} />
         <SkillProposalStat
@@ -159,7 +157,7 @@ function SkillGovernanceList({
       <div className="flex min-h-0 flex-col divide-y divide-line overflow-auto">
         {proposals.length ? (
           proposals.map((proposal) => (
-            <SkillGovernanceRow
+            <SkillGovernanceRow look={look}
               key={proposal.id}
               proposal={proposal}
               latestVerdict={latestVerdictFor(verdicts, proposal.id)}
@@ -168,7 +166,7 @@ function SkillGovernanceList({
             />
           ))
         ) : (
-          <OfflinePanel
+          <classes.Offline
             title="No skill proposals."
             action="Learning proposals will appear here after promotion."
           />
@@ -183,19 +181,22 @@ function SkillGovernanceRow({
   latestVerdict,
   selected,
   onSelect,
+  look,
 }: {
   proposal: SkillProposalRecord;
   latestVerdict: SkillBenchmarkVerdict | null;
   selected: boolean;
   onSelect: (id: string) => void;
+  look?: SkillsTabLook;
 }) {
+  const classes = skillsTabClasses(look);
   return (
     <button
       type="button"
       className={`grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-0 px-4 py-3 text-left cursor-pointer ${
         selected
           ? "bg-panel-2 text-text"
-          : "bg-transparent text-text-2 hover:bg-panel hover:text-text"
+          : classes.proposalIdle
       }`}
       onClick={() => onSelect(proposal.id)}
     >
@@ -209,7 +210,7 @@ function SkillGovernanceRow({
         </span>
       </span>
       <span className="flex flex-col items-end gap-1">
-        <code className="rounded border border-line bg-bg px-1.5 py-0.5 text-[10px] text-accent-2">
+        <code className={classes.proposalTag}>
           {proposal.status}
         </code>
         <code
@@ -242,20 +243,23 @@ function SkillProposalBodyCell({ title, body }: { title: string; body: string })
 function SkillGovernanceFooter({
   proposalVersions,
   proposalVerdicts,
+  look,
 }: {
   proposalVersions: SkillVersionRecord[];
   proposalVerdicts: SkillBenchmarkVerdict[];
+  look?: SkillsTabLook;
 }) {
+  const classes = skillsTabClasses(look);
   return (
     <div className="border-t border-line bg-panel px-4 py-3">
       <div className="flex flex-wrap gap-2 text-[11px] text-text-3">
         {proposalVersions.map((version) => (
-          <code key={version.id} className="rounded border border-line bg-bg px-2 py-1">
+          <code key={version.id} className={classes.recordChip}>
             v{version.version} {version.contentHash}
           </code>
         ))}
         {proposalVerdicts.map((verdict) => (
-          <code key={verdict.id} className="rounded border border-line bg-bg px-2 py-1">
+          <code key={verdict.id} className={classes.recordChip}>
             {verdict.benchmarkId} {verdict.passed ? "pass" : "fail"} {verdict.verdictHash}
           </code>
         ))}

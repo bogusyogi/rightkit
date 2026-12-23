@@ -1327,3 +1327,324 @@ mod sys {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_attributes_map_to_kinds() {
+        assert_eq!(kind_from_attributes(0x20), EntryKind::File); // ARCHIVE
+        assert_eq!(kind_from_attributes(0x10), EntryKind::Dir);
+        assert_eq!(kind_from_attributes(0x400), EntryKind::Symlink);
+        // A directory symlink/junction is both: the reparse point wins.
+        assert_eq!(kind_from_attributes(0x10 | 0x400), EntryKind::Symlink);
+        assert_eq!(kind_from_attributes(0x80 | 0x2), EntryKind::File); // NORMAL | HIDDEN
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dtype_maps_to_kinds_and_unknown_needs_a_stat() {
+        use super::sys::kind_from_dtype;
+        assert_eq!(kind_from_dtype(libc::DT_REG), Some(EntryKind::File));
+        assert_eq!(kind_from_dtype(libc::DT_DIR), Some(EntryKind::Dir));
+        assert_eq!(kind_from_dtype(libc::DT_LNK), Some(EntryKind::Symlink));
+        for other in [libc::DT_FIFO, libc::DT_SOCK, libc::DT_CHR, libc::DT_BLK] {
+            assert_eq!(kind_from_dtype(other), Some(EntryKind::Other));
+        }
+        assert_eq!(kind_from_dtype(libc::DT_UNKNOWN), None);
+    }
+
+    #[test]
+    fn temp_prefix_is_bounded_and_cut_on_a_char_boundary() {
+        assert_eq!(temp_prefix("abc"), "abc");
+        assert_eq!(temp_prefix(&"a".repeat(255)).len(), 64);
+        // 63 ASCII bytes then a 2-byte char straddling the 64-byte limit.
+        let name = format!("{}\u{e9}tail", "a".repeat(63));
+        assert_eq!(temp_prefix(&name).len(), 63);
+        // The longest temp name still fits the platform component limit.
+        let temp = format!(
+            ".{}{TEMP_MARKER}{}-{}-{}",
+            "a".repeat(64),
+            u32::MAX,
+            u64::MAX,
+            31
+        );
+        assert!(temp.len() <= PLATFORM_NAME_LIMIT, "{}", temp.len());
+    }
+
+    #[test]
+    fn name_checks_use_the_limit_they_are_given() {
+        let long = "n".repeat(230);
+        assert!(check_name(&long, PLATFORM_NAME_LIMIT).is_ok());
+        #[cfg(not(windows))]
+        assert!(check_name(&long, DEFAULT_WRITE_NAME_LEN).is_err());
+        assert!(check_name(&"n".repeat(256), PLATFORM_NAME_LIMIT).is_err());
+        assert!(check_name("a/b", PLATFORM_NAME_LIMIT).is_err());
+    }
+}
+
+/// `open_shared`, `open_read`, `remove_dir` and `remove_link` (rightkit#613).
+#[cfg(test)]
+mod handle_policy_tests {
+    use super::*;
+    use crate::handle::ReadOptions;
+
+    fn tmp() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn open_read_returns_a_regular_file_handle() {
+        let (_g, root) = tmp();
+        let state = StateDir::create(&root.join("s")).unwrap();
+        state.write("f", b"bytes").unwrap();
+        let mut file = state.open_read("f", &ReadOptions::new()).unwrap();
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut file, &mut text).unwrap();
+        assert_eq!(text, "bytes");
+        assert!(state
+            .open_read("absent", &ReadOptions::new())
+            .unwrap_err()
+            .is_not_found());
+        for bad in ["", "..", "a/b", "a\0b"] {
+            assert!(matches!(
+                state.open_read(bad, &ReadOptions::new()),
+                Err(FsError::BadName(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn open_read_refuses_a_directory_and_can_require_a_single_link() {
+        let (_g, root) = tmp();
+        let state = StateDir::create(&root.join("s")).unwrap();
+        state.child("sub").unwrap();
+        assert!(matches!(
+            state.open_read("sub", &ReadOptions::new()),
+            Err(FsError::NotAFile(_) | FsError::Io { .. })
+        ));
+        state.write("f", b"x").unwrap();
+        let strict = ReadOptions::new().require_single_link(true);
+        assert!(state.open_read("f", &strict).is_ok());
+        std::fs::hard_link(root.join("s/f"), root.join("s/alias")).unwrap();
+        assert!(matches!(
+            state.open_read("f", &strict),
+            Err(FsError::HardLinked(_))
+        ));
+        assert!(state.open_read("f", &ReadOptions::new()).is_ok());
+    }
+
+    #[test]
+    fn stat_reports_an_identity_that_tells_two_files_apart_and_a_hard_link_together() {
+        let (_g, root) = tmp();
+        let state = StateDir::create(&root.join("s")).unwrap();
+        state.write("a", b"1").unwrap();
+        state.write("b", b"2").unwrap();
+        std::fs::hard_link(root.join("s/a"), root.join("s/a2")).unwrap();
+        let (a, b, a2) = (
+            state.stat("a").unwrap().unwrap(),
+            state.stat("b").unwrap().unwrap(),
+            state.stat("a2").unwrap().unwrap(),
+        );
+        assert!(a.ino != 0 && b.ino != 0, "an identity was reported");
+        assert_ne!((a.dev, a.ino), (b.dev, b.ino));
+        assert_eq!((a.dev, a.ino), (a2.dev, a2.ino));
+    }
+
+    #[test]
+    fn remove_dir_removes_only_an_empty_real_directory() {
+        let (_g, root) = tmp();
+        let state = StateDir::create(&root.join("s")).unwrap();
+        state.child("empty").unwrap();
+        assert!(state.remove_dir("empty").unwrap());
+        assert!(!state.exists("empty").unwrap());
+        assert!(!state.remove_dir("empty").unwrap(), "missing is Ok(false)");
+        // A directory with content stays, with its content.
+        let full = state.child("full").unwrap();
+        full.write("keep", b"x").unwrap();
+        assert!(state.remove_dir("full").is_err());
+        assert_eq!(full.read("keep", 10).unwrap(), b"x");
+        // A file is not a directory.
+        state.write("file", b"x").unwrap();
+        assert!(state.remove_dir("file").is_err());
+        assert!(state.exists("file").unwrap());
+        assert!(matches!(state.remove_dir("../x"), Err(FsError::BadName(_))));
+    }
+
+    #[test]
+    fn remove_link_refuses_content_that_is_not_a_link() {
+        let (_g, root) = tmp();
+        let state = StateDir::create(&root.join("s")).unwrap();
+        state.write("file", b"x").unwrap();
+        state.child("dir").unwrap();
+        assert_eq!(
+            state.remove_link("file").unwrap_err().kind(),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
+        assert_eq!(
+            state.remove_link("dir").unwrap_err().kind(),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
+        assert!(state.exists("file").unwrap() && state.exists("dir").unwrap());
+        assert!(!state.remove_link("absent").unwrap());
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use super::*;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        #[test]
+        fn open_shared_accepts_a_group_writable_directory_that_open_refuses() {
+            let (_g, root) = tmp();
+            let dir = root.join("shared");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o775)).unwrap();
+            assert!(matches!(
+                StateDir::open(&dir),
+                Err(FsError::TooPermissive(_))
+            ));
+            let state = StateDir::open_shared(&dir).unwrap();
+            state.write("f", b"x").unwrap();
+            assert_eq!(state.read("f", 10).unwrap(), b"x");
+        }
+
+        #[test]
+        fn open_shared_still_refuses_a_symlink_and_a_file() {
+            let (_g, root) = tmp();
+            let dir = root.join("real");
+            std::fs::create_dir(&dir).unwrap();
+            symlink(&dir, root.join("link")).unwrap();
+            assert!(matches!(
+                StateDir::open_shared(&root.join("link")),
+                Err(FsError::Symlink(_))
+            ));
+            std::fs::write(root.join("file"), b"x").unwrap();
+            assert!(matches!(
+                StateDir::open_shared(&root.join("file")),
+                Err(FsError::NotADirectory(_))
+            ));
+        }
+
+        #[test]
+        fn a_child_of_a_shared_directory_is_shared_and_of_a_private_one_is_not() {
+            let (_g, root) = tmp();
+            let dir = root.join("shared");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o775)).unwrap();
+            let kid = dir.join("kid");
+            std::fs::create_dir(&kid).unwrap();
+            std::fs::set_permissions(&kid, std::fs::Permissions::from_mode(0o777)).unwrap();
+            assert!(StateDir::open_shared(&dir).unwrap().child("kid").is_ok());
+            let private = root.join("private");
+            std::fs::create_dir(&private).unwrap();
+            std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let pk = private.join("kid");
+            std::fs::create_dir(&pk).unwrap();
+            std::fs::set_permissions(&pk, std::fs::Permissions::from_mode(0o777)).unwrap();
+            assert!(matches!(
+                StateDir::open(&private).unwrap().child("kid"),
+                Err(FsError::TooPermissive(_))
+            ));
+        }
+
+        #[test]
+        fn open_read_refuses_a_symlink_and_never_waits_on_a_fifo() {
+            use std::ffi::CString;
+            use std::os::unix::ffi::OsStrExt;
+            let (_g, root) = tmp();
+            let state = StateDir::create(&root.join("s")).unwrap();
+            state.write("real", b"x").unwrap();
+            symlink(root.join("s/real"), root.join("s/link")).unwrap();
+            assert!(matches!(
+                state.open_read("link", &ReadOptions::new()),
+                Err(FsError::Symlink(_))
+            ));
+            let fifo = root.join("s/pipe");
+            let c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+            // SAFETY: valid NUL-terminated path.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+            assert!(matches!(
+                state.open_read("pipe", &ReadOptions::new()),
+                Err(FsError::NotAFile(_))
+            ));
+            assert!(matches!(state.read("pipe", 10), Err(FsError::NotAFile(_))));
+        }
+
+        #[test]
+        fn remove_link_removes_the_link_and_never_the_target() {
+            let (_g, root) = tmp();
+            let state = StateDir::create(&root.join("s")).unwrap();
+            let outside = root.join("outside");
+            std::fs::create_dir(&outside).unwrap();
+            std::fs::write(outside.join("keep"), b"keep").unwrap();
+            symlink(&outside, root.join("s/dirlink")).unwrap();
+            symlink(root.join("nowhere"), root.join("s/dangling")).unwrap();
+            assert!(state.remove_link("dirlink").unwrap());
+            assert!(state.remove_link("dangling").unwrap());
+            assert!(!state.exists("dirlink").unwrap());
+            assert_eq!(std::fs::read(outside.join("keep")).unwrap(), b"keep");
+            // remove_dir refuses a symlink to a directory and leaves it.
+            symlink(&outside, root.join("s/again")).unwrap();
+            assert!(state.remove_dir("again").is_err());
+            assert!(state.exists("again").unwrap());
+        }
+    }
+
+    #[cfg(windows)]
+    mod windows {
+        use super::*;
+
+        /// A junction needs no privilege: `mklink /J`.
+        fn junction(link: &Path, target: &Path) -> bool {
+            // cmd.exe does not take a verbatim `\\?\` path.
+            let plain = |p: &Path| crate::plain::plain_path(p.to_path_buf());
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(plain(link))
+                .arg(plain(target))
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        }
+
+        #[test]
+        fn a_junction_is_removed_by_remove_link_and_its_target_survives() {
+            let (_g, root) = tmp();
+            let state = StateDir::create(&root.join("s")).unwrap();
+            let outside = root.join("outside");
+            std::fs::create_dir(&outside).unwrap();
+            std::fs::write(outside.join("keep"), b"keep").unwrap();
+            if !junction(&root.join("s").join("j"), &outside) {
+                return; // cmd.exe unavailable in this environment
+            }
+            // The junction is refused everywhere a directory or file is expected.
+            assert!(matches!(state.remove_dir("j"), Err(FsError::Symlink(_))));
+            assert!(matches!(state.child("j"), Err(FsError::Symlink(_))));
+            assert!(state.remove_link("j").unwrap());
+            assert!(std::fs::symlink_metadata(root.join("s").join("j")).is_err());
+            assert_eq!(std::fs::read(outside.join("keep")).unwrap(), b"keep");
+        }
+
+        #[test]
+        fn read_only_sharing_blocks_a_writer_while_the_handle_is_open() {
+            let (_g, root) = tmp();
+            let state = StateDir::create(&root.join("s")).unwrap();
+            state.write("f", b"x").unwrap();
+            let shared = ReadOptions::new().share_read_only(true);
+            let reader = state.open_read("f", &shared).unwrap();
+            let writer = std::fs::OpenOptions::new()
+                .write(true)
+                .open(root.join("s").join("f"));
+            assert_eq!(writer.unwrap_err().raw_os_error(), Some(32));
+            drop(reader);
+            assert!(std::fs::OpenOptions::new()
+                .write(true)
+                .open(root.join("s").join("f"))
+                .is_ok());
+        }
+    }
+}

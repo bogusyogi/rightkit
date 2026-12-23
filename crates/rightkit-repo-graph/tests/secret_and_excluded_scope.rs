@@ -5,7 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rightkit_repo_graph::api::{BlueprintApi, BlueprintRequest, BlueprintResponse};
-use rightkit_repo_graph::{model::Operation, native_blueprint_operation, CancellationToken};
+use rightkit_repo_graph::model::{Operation, MAX_BUILD_DEADLINE_MS, MAX_DEADLINE_MS};
+use rightkit_repo_graph::{native_blueprint_operation, CancellationToken};
 use serde_json::{json, Value};
 
 /// Files that must be left out, each holding a marker found nowhere else.
@@ -41,13 +42,12 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn dispatch(root: &Path, method: Operation, input: Value) -> BlueprintResponse {
-    let deadline_ms = if matches!(method, Operation::Build) {
-        120_000
-    } else {
-        30_000
-    };
     let mut request = BlueprintRequest::new("scope", method, root.to_string_lossy().into_owned());
-    request.deadline_ms = deadline_ms;
+    request.deadline_ms = if method.is_build() {
+        MAX_BUILD_DEADLINE_MS
+    } else {
+        MAX_DEADLINE_MS
+    };
     for (key, value) in input.as_object().expect("input object") {
         request.input[key] = value.clone();
     }

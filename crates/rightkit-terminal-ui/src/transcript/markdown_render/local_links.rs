@@ -344,3 +344,6 @@ fn normalize_markdown_hash_location_suffix(suffix: &str) -> Option<String> {
     }
     Some(normalized)
 }
+
+#[cfg(test)]
+mod local_links_tests;

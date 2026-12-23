@@ -70,7 +70,7 @@ export default function AppFrame(props: {
   setProviderKeyDrafts: AppBodyProps["setProviderKeyDrafts"];
   onSaveProviderKeyDraft: (provider: string) => void;
   onRemoveProviderKey: (provider: string) => void;
-  surfaces: ReturnType<typeof import("../../hooks/app/useAppSurfaces.js").useAppSurfaces>;
+  surfaces: import("../../hooks/app/useAppSurfaces.js").UseAppSurfaces;
   health: AppBodyProps["health"];
   commands: CommandPaletteProps["commands"];
   runSlashCommand: (input: string) => void;

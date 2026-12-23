@@ -45,3 +45,44 @@ impl BlendMode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    const ALL: [BlendMode; 17] = [
+        BlendMode::Normal,
+        BlendMode::Darken,
+        BlendMode::Multiply,
+        BlendMode::ColorBurn,
+        BlendMode::Lighten,
+        BlendMode::Screen,
+        BlendMode::PlusLighter,
+        BlendMode::ColorDodge,
+        BlendMode::Overlay,
+        BlendMode::SoftLight,
+        BlendMode::HardLight,
+        BlendMode::Difference,
+        BlendMode::Exclusion,
+        BlendMode::Hue,
+        BlendMode::Saturation,
+        BlendMode::Color,
+        BlendMode::Luminosity,
+    ];
+
+    #[test]
+    fn blend_modes_have_distinct_shader_codes_and_kebab_names() {
+        let codes: HashSet<u32> = ALL.iter().map(|m| m.shader_code()).collect();
+        assert_eq!(codes.len(), ALL.len());
+        assert_eq!(BlendMode::Normal.shader_code(), 0);
+        assert_eq!(
+            serde_json::to_string(&BlendMode::PlusLighter).unwrap(),
+            "\"plus-lighter\""
+        );
+        assert_eq!(
+            serde_json::from_str::<BlendMode>("\"color-burn\"").unwrap(),
+            BlendMode::ColorBurn
+        );
+    }
+}

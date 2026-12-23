@@ -620,3 +620,29 @@ pub fn route<R: Runtime>(
         _ => Err(failed(format!("unknown method {method}"))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::viewport_size;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn viewport_dimensions_are_bounded_integers() {
+        assert_eq!(
+            viewport_size(&json!({"width":1440,"height":1000})).unwrap(),
+            (1440, 1000)
+        );
+        for value in [
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(16385),
+            json!("1440"),
+            Value::Null,
+        ] {
+            assert!(viewport_size(&json!({"width":value,"height":1000})).is_err());
+            assert!(viewport_size(&json!({"width":1440,"height":value})).is_err());
+        }
+        assert!(viewport_size(&json!({"width":1440})).is_err());
+    }
+}

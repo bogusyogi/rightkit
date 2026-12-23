@@ -29,3 +29,22 @@ pub async fn submit_playlist(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::normalise_playlist_url;
+
+    #[test]
+    fn playlist_url_is_trimmed() {
+        assert_eq!(
+            normalise_playlist_url("  https://www.youtube.com/@someone \n").unwrap(),
+            "https://www.youtube.com/@someone"
+        );
+    }
+
+    #[test]
+    fn empty_playlist_url_is_refused_with_code() {
+        let err = normalise_playlist_url("   ").unwrap_err();
+        assert!(err.starts_with("[playlist_unsupported]"), "{err}");
+    }
+}

@@ -32,7 +32,7 @@ public struct DictationCommand: Codable, Equatable, Sendable, AppGroupCommand {
 }
 
 /// The dictation command queue in one App Group, with a trace of every submission.
-public struct DictationCommandQueue: @unchecked Sendable {
+public struct DictationCommandQueue: Sendable {
     public typealias Trace = @Sendable (_ event: String, _ fields: [String: Any]) -> Void
 
     private let queue: AppGroupCommandQueue<DictationCommand>

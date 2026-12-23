@@ -132,3 +132,74 @@ impl<P> FrameCache<P> {
         self.used_bytes = 0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::identity::FrameKey;
+    use crate::native::snapshot::SnapshotIdentity;
+
+    fn identity(rev: u64) -> SnapshotIdentity {
+        SnapshotIdentity {
+            project: "proj".into(),
+            revision: rev,
+            timeline_blake3: format!("hash{rev}"),
+        }
+    }
+
+    fn key(rev: u64, frame: i64) -> FrameKey {
+        FrameKey {
+            identity: identity(rev),
+            frame,
+            width: 1920,
+            height: 1080,
+            quality_scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn cache_is_byte_bounded_and_lru() {
+        let mut cache: FrameCache<Vec<u8>> = FrameCache::new(300);
+        for frame in 0..4 {
+            let inserted = cache.insert(FrameResource {
+                key: key(1, frame),
+                byte_len: 100,
+                payload: vec![frame as u8],
+            });
+            assert!(inserted);
+        }
+        // 300-byte budget holds 3 frames; frame 0 was evicted.
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.used_bytes(), 300);
+        assert!(cache.get(&key(1, 0)).is_none());
+        assert!(cache.get(&key(1, 3)).is_some());
+        // An oversized frame is refused, not stored.
+        assert!(!cache.insert(FrameResource {
+            key: key(1, 99),
+            byte_len: 400,
+            payload: vec![],
+        }));
+    }
+
+    #[test]
+    fn invalidate_identity_drops_every_stale_frame() {
+        let mut cache: FrameCache<Vec<u8>> = FrameCache::new(10_000);
+        for rev in [1, 2] {
+            for frame in 0..3 {
+                cache.insert(FrameResource {
+                    key: key(rev, frame),
+                    byte_len: 10,
+                    payload: vec![],
+                });
+            }
+        }
+        assert_eq!(cache.len(), 6);
+        // New revision supersedes rev 1.
+        cache.invalidate_identity(&identity(1));
+        assert_eq!(cache.len(), 3);
+        for frame in 0..3 {
+            assert!(cache.get(&key(1, frame)).is_none());
+            assert!(cache.get(&key(2, frame)).is_some());
+        }
+    }
+}

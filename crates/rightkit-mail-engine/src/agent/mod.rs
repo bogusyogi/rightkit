@@ -44,8 +44,14 @@ pub(crate) fn drop_account_from_grants(conn: &Connection, account_id: &str) -> R
 pub(crate) mod attachment_gmail;
 pub(crate) mod draft_gmail;
 pub(crate) mod forward_gmail;
+mod gmail_accounts;
 pub(crate) mod host_impl;
 pub(crate) mod mutate_gmail;
 pub(crate) mod send_gmail;
 pub(crate) mod service;
 pub(crate) mod trash_gmail;
+
+#[cfg(test)]
+mod agent_path_tests;
+#[cfg(test)]
+mod gmail_adapter_tests;

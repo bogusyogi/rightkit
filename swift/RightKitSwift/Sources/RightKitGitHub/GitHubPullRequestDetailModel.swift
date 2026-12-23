@@ -1,6 +1,11 @@
 import Foundation
 import Observation
 
+extension GitHubPullRequestDetail {
+    /// False for a draft, or when GitHub has said it cannot merge. Unknown mergeability is allowed.
+    public var allowsMerge: Bool { !draft && mergeable != false }
+}
+
 extension GitHubCheckRun {
     public enum Verdict: Sendable {
         case passed, failed, running, unknown
@@ -167,7 +172,7 @@ public final class GitHubPullRequestDetailModel {
         }
     }
 
-    private func perform(result: String, token tokenProvider: TokenProvider, _ action: () async throws -> Void) async {
+    private func perform(result: String, token tokenProvider: TokenProvider, _ action: @MainActor () async throws -> Void) async {
         isActing = true
         error = nil
         actionResult = nil

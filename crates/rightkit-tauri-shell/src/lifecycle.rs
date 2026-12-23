@@ -763,3 +763,387 @@ fn shutdown(app: &AppHandle<Wry>) {
     // Releasing the claims frees the single-instance record.
     crate::single_instance::release_all();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::sync::{Arc, Mutex};
+
+    type Calls = Arc<Mutex<Vec<(Vec<String>, String)>>>;
+
+    #[test]
+    fn default_runs_without_a_callback() {
+        let ran = Cell::new(0);
+        let argv = vec!["app".to_owned()];
+        route_second_instance(&(), None, &argv, "/w", |_, a, c| {
+            assert_eq!((a, c), (&argv[..], "/w"));
+            ran.set(ran.get() + 1);
+        });
+        assert_eq!(ran.get(), 1);
+    }
+
+    #[test]
+    fn custom_callback_gets_argv_and_cwd_and_suppresses_default() {
+        let calls: Calls = Arc::default();
+        let c = calls.clone();
+        let cb: SecondInstanceFn<()> =
+            Arc::new(move |_, a, cwd| c.lock().unwrap().push((a.to_vec(), cwd.to_owned())));
+        let argv = vec!["app".to_owned(), "--x".to_owned()];
+        route_second_instance(&(), Some(&cb), &argv, "/work", |_, _, _| {
+            panic!("default focus behaviour must not run")
+        });
+        assert_eq!(*calls.lock().unwrap(), vec![(argv, "/work".to_owned())]);
+    }
+
+    #[test]
+    fn the_default_second_launch_reveals_unless_the_host_declines() {
+        let argv = vec!["app".to_owned()];
+        assert!(second_instance_reveals::<()>(None, &(), &argv, "/w"));
+        let yes: RevealDecider<()> = Arc::new(|_, _, _| true);
+        let no: RevealDecider<()> = Arc::new(|_, a, cwd| a.len() > 5 && cwd == "/w");
+        assert!(second_instance_reveals(Some(&yes), &(), &argv, "/w"));
+        assert!(!second_instance_reveals(Some(&no), &(), &argv, "/w"));
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_host_tests {
+    use super::{
+        activation_for, instance_mode, repair_cache_enabled, show_on_ready_decision,
+        show_on_ready_installed, Activation, ActivationTracker, InstanceMode, Visibility,
+    };
+    use crate::modules::{Module, ModuleSet};
+    use crate::Shell;
+    use tauri::plugin::Plugin;
+
+    #[test]
+    fn lifecycle_only_defaults_show_on_ready_and_cache_repair_off_unless_the_host_turns_them_on() {
+        // show on ready: (module in set, lifecycle_only, explicit)
+        assert!(!show_on_ready_installed(false, true, None));
+        assert!(!show_on_ready_installed(false, true, Some(false)));
+        assert!(show_on_ready_installed(false, true, Some(true)));
+        // Not lifecycle_only: the module alone decides, an explicit call does not resurrect it.
+        assert!(show_on_ready_installed(true, false, None));
+        assert!(!show_on_ready_installed(false, false, Some(true)));
+        // cache repair: (explicit, lifecycle_only)
+        assert!(!repair_cache_enabled(None, true));
+        assert!(repair_cache_enabled(Some(true), true));
+        assert!(!repair_cache_enabled(Some(false), true));
+        assert!(repair_cache_enabled(None, false));
+        assert!(!repair_cache_enabled(Some(false), false));
+    }
+
+    #[test]
+    fn hide_to_background_goes_accessory_on_hide_and_regular_on_reveal() {
+        assert_eq!(
+            activation_for(true, Visibility::Hidden, false),
+            Some(Activation::Accessory)
+        );
+        assert_eq!(
+            activation_for(true, Visibility::Revealed, false),
+            Some(Activation::Regular)
+        );
+    }
+
+    #[test]
+    fn another_visible_window_keeps_the_app_regular_and_the_default_changes_nothing() {
+        assert_eq!(activation_for(true, Visibility::Hidden, true), None);
+        for v in [Visibility::Hidden, Visibility::Revealed] {
+            for other in [false, true] {
+                assert_eq!(
+                    activation_for(false, v, other),
+                    None,
+                    "default must not change policy"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_tracker_applies_only_real_changes() {
+        let t = ActivationTracker::default();
+        assert_eq!(
+            t.transition(Some(Activation::Regular)),
+            None,
+            "already regular"
+        );
+        assert_eq!(
+            t.transition(Some(Activation::Accessory)),
+            Some(Activation::Accessory)
+        );
+        assert_eq!(t.transition(Some(Activation::Accessory)), None);
+        assert_eq!(t.transition(None), None);
+        assert_eq!(
+            t.transition(Some(Activation::Regular)),
+            Some(Activation::Regular)
+        );
+    }
+
+    #[test]
+    fn qa_exemption_skips_arbitration_only_for_a_hidden_qa_launch_that_opted_in() {
+        // single instance off stays off.
+        assert_eq!(instance_mode(false, true, true), InstanceMode::Disabled);
+        // Default: a hidden QA launch still arbitrates, as before.
+        assert_eq!(instance_mode(true, false, true), InstanceMode::Arbitrate);
+        assert_eq!(instance_mode(true, false, false), InstanceMode::Arbitrate);
+        // Opted in: neither forwarded to nor claiming the running instance.
+        assert_eq!(instance_mode(true, true, true), InstanceMode::QaExempt);
+        assert_eq!(instance_mode(true, true, false), InstanceMode::Arbitrate);
+    }
+
+    #[test]
+    fn qa_hidden_does_not_override_a_host_that_sets_visibility_explicitly() {
+        // (explicit, module on, --background, RIGHTKIT_QA_HIDDEN)
+        assert!(
+            !show_on_ready_decision(None, true, false, true),
+            "default still obeys the QA env"
+        );
+        assert!(show_on_ready_decision(None, true, false, false));
+        assert!(
+            show_on_ready_decision(Some(true), true, false, true),
+            "explicit show wins over QA env"
+        );
+        assert!(!show_on_ready_decision(Some(false), true, false, false));
+        // The login launch and the module switch still apply.
+        assert!(!show_on_ready_decision(Some(true), true, true, false));
+        assert!(!show_on_ready_decision(Some(true), false, false, false));
+    }
+
+    #[test]
+    fn lifecycle_only_drops_the_named_modules_and_leaves_show_on_ready_to_the_host() {
+        let set = ModuleSet::lifecycle_only();
+        for dropped in [
+            Module::JsHardening,
+            Module::NavigationPolicy,
+            Module::Presence,
+            Module::Watchdog,
+            Module::WindowState,
+        ] {
+            assert!(!set.contains(dropped), "{} must be off", dropped.name());
+        }
+        // The host owns its windows, so ShowOnReady is off unless it calls show_on_ready(true).
+        // RevealOnReopen stays on; the host opts out of it.
+        assert!(!set.contains(Module::ShowOnReady));
+        assert!(set.contains(Module::RevealOnReopen));
+        assert!(set.contains(Module::Broker));
+        // Other sets are unchanged: the full set shows on ready, and state-only keeps reopen.
+        assert!(ModuleSet::all().contains(Module::ShowOnReady));
+        assert!(ModuleSet::all()
+            .without(Module::Watchdog)
+            .contains(Module::ShowOnReady));
+        assert!(ModuleSet::state_only().contains(Module::RevealOnReopen));
+        assert!(!ModuleSet::state_only().contains(Module::ShowOnReady));
+        // The full set is untouched.
+        assert_eq!(ModuleSet::all().names().len(), Module::ALL.len());
+    }
+
+    #[test]
+    fn lifecycle_plugin_injects_no_script_and_the_full_plugin_keeps_its_script() {
+        let lifecycle = Shell::builder("test-lifecycle").build().lifecycle_plugin();
+        assert_eq!(lifecycle.name(), "rightkit-shell");
+        assert!(lifecycle.initialization_script_2().is_none());
+        assert!(lifecycle.initialization_script().is_none());
+
+        let full = Shell::builder("test-lifecycle").build().plugin();
+        assert!(full
+            .initialization_script_2()
+            .unwrap()
+            .script
+            .contains("root.__rkShell"));
+    }
+
+    #[test]
+    #[should_panic(expected = "never_show_env")]
+    fn an_empty_never_show_environment_name_is_a_startup_error() {
+        let _ = Shell::builder("test-vis").never_show_env("");
+    }
+}
+
+#[cfg(test)]
+mod restored_tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    use crate::windows::{apply_reveal, RevealStyle, RevealTarget};
+
+    const ALL_SOURCES: [RevealSource; 9] = [
+        RevealSource::Reopen,
+        RevealSource::Opened,
+        RevealSource::SecondInstance,
+        RevealSource::ShowOnReady,
+        RevealSource::Tray,
+        RevealSource::WindowCommand,
+        RevealSource::OpenWindow,
+        RevealSource::Restore,
+        RevealSource::Api,
+    ];
+
+    const ALL_STYLES: [RevealStyle; 3] = [
+        RevealStyle::Full,
+        RevealStyle::ShowFocus,
+        RevealStyle::ShowOnly,
+    ];
+
+    #[derive(Default)]
+    struct Recorder {
+        calls: Vec<&'static str>,
+        order_back_fails: bool,
+    }
+
+    impl RevealTarget for Recorder {
+        fn prepare(&mut self) {
+            self.calls.push("prepare");
+        }
+        fn app_show(&mut self) {
+            self.calls.push("app_show");
+        }
+        fn unminimize(&mut self) -> Result<(), String> {
+            self.calls.push("unminimize");
+            Ok(())
+        }
+        fn show(&mut self) -> Result<(), String> {
+            self.calls.push("show");
+            Ok(())
+        }
+        fn focus(&mut self) -> Result<(), String> {
+            self.calls.push("focus");
+            Ok(())
+        }
+        fn order_back(&mut self) -> Result<(), String> {
+            self.calls.push("order_back");
+            if self.order_back_fails {
+                Err("no native ordering".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn no_env(_: &str) -> Option<OsString> {
+        None
+    }
+
+    fn env_with(name: &'static str, value: &'static str) -> impl Fn(&str) -> Option<OsString> {
+        move |n: &str| (n == name).then(|| OsString::from(value))
+    }
+
+    /// The style each production caller uses for a source.
+    fn style_for(source: RevealSource) -> RevealStyle {
+        match source {
+            RevealSource::ShowOnReady => RevealStyle::ShowOnly,
+            RevealSource::WindowCommand => RevealStyle::ShowFocus,
+            _ => RevealStyle::Full,
+        }
+    }
+
+    fn run(
+        policy: &ShowPolicy,
+        source: RevealSource,
+        qa_background: bool,
+    ) -> (RevealMode, Recorder) {
+        let mode = policy.mode(source, qa_background, &no_env);
+        let mut recorder = Recorder::default();
+        let _ = apply_reveal(mode, style_for(source), &mut recorder);
+        (mode, recorder)
+    }
+
+    #[test]
+    fn never_show_makes_zero_window_calls_for_every_source_style_and_qa_mode() {
+        let policy = ShowPolicy {
+            never_show: true,
+            ..ShowPolicy::default()
+        };
+        for source in ALL_SOURCES {
+            for qa_background in [false, true] {
+                assert_eq!(
+                    policy.mode(source, qa_background, &no_env),
+                    RevealMode::Forbidden
+                );
+                for style in ALL_STYLES {
+                    let mut recorder = Recorder::default();
+                    let shown = apply_reveal(RevealMode::Forbidden, style, &mut recorder);
+                    assert_eq!(shown, Ok(false));
+                    assert!(recorder.calls.is_empty(), "{source:?} {style:?}");
+                }
+                let (_, recorder) = run(&policy, source, qa_background);
+                assert!(recorder.calls.is_empty(), "{source:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_registered_environment_variable_means_never_show() {
+        let policy = ShowPolicy {
+            never_show_env: vec!["RIGHTKIT_QA_NATIVE_REAL".into()],
+            ..ShowPolicy::default()
+        };
+        let set = env_with("RIGHTKIT_QA_NATIVE_REAL", "1");
+        for source in ALL_SOURCES {
+            assert_eq!(policy.mode(source, false, &set), RevealMode::Forbidden);
+            assert_eq!(policy.mode(source, true, &set), RevealMode::Forbidden);
+        }
+        // Unset, or set to a false-ish value, or a different variable: not never-show.
+        assert_eq!(
+            policy.mode(RevealSource::Tray, false, &no_env),
+            RevealMode::Foreground
+        );
+        for off in ["", "0", "false", "OFF", " no ", "native", " 1"] {
+            let env = env_with("RIGHTKIT_QA_NATIVE_REAL", off);
+            assert_eq!(
+                policy.mode(RevealSource::Tray, false, &env),
+                RevealMode::Foreground,
+                "{off:?}"
+            );
+        }
+        let other = env_with("SOMETHING_ELSE", "1");
+        assert_eq!(
+            policy.mode(RevealSource::Tray, false, &other),
+            RevealMode::Foreground
+        );
+        // Several names: any one is enough.
+        let two = ShowPolicy {
+            never_show_env: vec!["A_ONE".into(), "A_TWO".into()],
+            ..ShowPolicy::default()
+        };
+        assert!(two.is_never_show(&env_with("A_TWO", "yes")));
+        assert!(!two.is_never_show(&no_env));
+    }
+
+    #[test]
+    fn env_values_that_mean_never_show() {
+        use std::ffi::OsStr;
+        assert!(!env_means_never_show(None));
+        // Exact match against the documented truthy values only; everything else is off.
+        for no in [
+            "", "  ", "0", "false", "False", "no", "off", "native", "2", " 1", "1 ", " no ", "y",
+            "t", "enabled", "truee",
+        ] {
+            assert!(!env_means_never_show(Some(OsStr::new(no))), "{no:?}");
+        }
+        for yes in ["1", "true", "TRUE", "True", "yes", "Yes", "on", "ON"] {
+            assert!(env_means_never_show(Some(OsStr::new(yes))), "{yes:?}");
+        }
+    }
+
+    #[test]
+    fn a_registered_name_with_an_explicit_expected_value_matches_only_that_value() {
+        use crate::lifecycle::env_equals;
+        use std::ffi::OsStr;
+        assert!(env_equals(Some(OsStr::new("native")), "native"));
+        assert!(!env_equals(Some(OsStr::new("Native")), "native"));
+        assert!(!env_equals(Some(OsStr::new("native ")), "native"));
+        assert!(!env_equals(Some(OsStr::new("1")), "native"));
+        assert!(!env_equals(None, "native"));
+        let policy = ShowPolicy {
+            never_show_env_values: vec![("QA_MODE".into(), "native".into())],
+            ..ShowPolicy::default()
+        };
+        assert!(policy.is_never_show(&env_with("QA_MODE", "native")));
+        // A truthy token is not the expected value, so it is off for this name.
+        assert!(!policy.is_never_show(&env_with("QA_MODE", "1")));
+        assert!(!policy.is_never_show(&env_with("QA_MODE", "")));
+        assert!(!policy.is_never_show(&no_env));
+        assert!(!policy.is_never_show(&env_with("OTHER", "native")));
+    }
+}

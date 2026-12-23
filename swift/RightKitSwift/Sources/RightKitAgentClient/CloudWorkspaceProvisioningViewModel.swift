@@ -57,6 +57,21 @@ public final class CloudWorkspaceProvisioningViewModel {
         return workspace.state == .failed || workspace.state == .deleted
     }
 
+    /// The device-code page, only when it is GitHub's own over HTTPS.
+    public static func gitHubVerificationURL(_ string: String) -> URL? {
+        guard let url = URL(string: string),
+              url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "github.com"
+        else { return nil }
+        return url
+    }
+
+    public func repositories(matching search: String) -> [DaemonForgeRepository] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return repositories }
+        return repositories.filter { $0.fullName.localizedCaseInsensitiveContains(query) }
+    }
+
     public var canStartSession: Bool {
         workspace?.state == .ready || workspace?.state == .active
     }

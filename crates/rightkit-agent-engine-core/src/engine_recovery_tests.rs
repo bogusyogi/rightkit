@@ -48,7 +48,7 @@ impl LlmClient for Script {
 fn engine(name: &str, replies: Vec<Reply>) -> SessionEngine {
     let root = std::env::temp_dir().join(format!("rk-recovery-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&root).expect("workspace");
-    SessionEngine::new(
+    let mut engine = SessionEngine::new(
         Arc::new(Script(Mutex::new(replies.into()))),
         Arc::new(ToolRegistry::new()),
         Arc::new(Conduit::new(256)),
@@ -57,7 +57,9 @@ fn engine(name: &str, replies: Vec<Reply>) -> SessionEngine {
             workspace_root: root,
             ..Default::default()
         },
-    )
+    );
+    engine.set_run_changes_sink(Arc::new(crate::InMemoryRunChangesSink::default()));
+    engine
 }
 
 fn call(id: &str, arguments: &str) -> ToolCall {
@@ -404,6 +406,7 @@ async fn steer_into_a_turn_that_does_not_finish(name: &str, interrupted: bool) {
             ..Default::default()
         },
     );
+    engine.set_run_changes_sink(Arc::new(crate::InMemoryRunChangesSink::default()));
     engine.set_steer_receiver(rx);
     engine.set_interrupt_receiver(interrupt_rx);
     assert!(engine.submit_user_message("go").await.is_err());

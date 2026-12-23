@@ -3,6 +3,8 @@ package owner
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -673,8 +675,7 @@ func launch(spec OwnerLaunch, tracker *Tracker, g Guards, fx *IsolatedFixture) (
 	}
 	st, err := startApp(spec, tracker, token, tokenFile, logPath, focus)
 	if err != nil {
-		_ = os.Remove(tokenFile)
-		return nil, err
+		return nil, errors.Join(err, removeTokenFile(tokenFile))
 	}
 	app := &App{
 		OwnerApp:  st.owner,
@@ -691,8 +692,8 @@ func launch(spec OwnerLaunch, tracker *Tracker, g Guards, fx *IsolatedFixture) (
 		fixture:   fx,
 	}
 	if err := app.finishLaunch(); err != nil {
-		_, _ = app.Quit()
-		return nil, err
+		_, quitErr := app.Quit()
+		return nil, errors.Join(err, quitErr)
 	}
 	return app, nil
 }
@@ -861,22 +862,47 @@ func (a *App) Quit() (QuitReport, error) {
 		a.tracker.Forget(a.pid)
 	}
 	endpointClosed := endpoint == "" || !probeEndpoint(endpoint)
+	var tokenErr error
 	if a.ownsToken {
-		_ = os.Remove(a.tokenFile)
+		tokenErr = removeTokenFile(a.tokenFile)
 	}
 	var helpers []string
 	if len(a.spec.HelperProcesses) > 0 {
 		h, err := a.guards.running(a.spec.HelperProcesses)
 		if err != nil {
-			return QuitReport{}, err
+			return QuitReport{}, errors.Join(err, tokenErr)
 		}
 		helpers = h
 	}
-	return QuitReport{PID: a.pid, ProcessGone: gone, EndpointClosed: endpointClosed, HelpersRunning: helpers, Focus: focus}, nil
+	return QuitReport{PID: a.pid, ProcessGone: gone, EndpointClosed: endpointClosed, HelpersRunning: helpers, Focus: focus}, tokenErr
+}
+
+// removeTokenFile ends the run token's life on disk. A file that stays is an error that names it.
+func removeTokenFile(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errf("the control token file %s is still on disk: %v", path, err)
+	}
+	return nil
+}
+
+// QuitAtEnd quits when not yet quit and fails the test when that did not go clean. Use it in
+// t.Cleanup or a deferred call of a journey.
+func (a *App) QuitAtEnd(t TB) {
+	t.Helper()
+	if a.stopped {
+		return
+	}
+	report, err := a.Quit()
+	if err != nil {
+		t.Errorf("owner app stop failed: %v", err)
+	}
+	if !report.ProcessGone && err == nil {
+		t.Errorf("owner app stop failed: process %d still runs", report.PID)
+	}
 }
 
 // QuitIfRunning is the Rust Drop of RunningApp: quit when not yet quit, reporting a failure on
-// stderr. Use it in a deferred call.
+// stderr. Use it where no test is at hand; a journey uses QuitAtEnd.
 func (a *App) QuitIfRunning() {
 	if a.stopped {
 		return

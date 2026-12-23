@@ -136,3 +136,28 @@ pub fn app_data_root_for(pinned: Option<PathBuf>) -> PathBuf {
             .join(host().data_folder)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Adapted: the guard now isolates the user folders, so every resolver stays under the
+    /// temporary root that the test process chose (no real folder, no environment variable).
+    #[test]
+    fn resolvers_never_leave_the_temp_root_under_test() {
+        crate::tests::install_for_tests();
+        let temp = std::env::temp_dir();
+        for path in [
+            app_data_root_for(None),
+            download_dir().unwrap(),
+            suite_root_override().unwrap(),
+            models_root_override().unwrap(),
+        ] {
+            assert!(
+                path.starts_with(&temp),
+                "{} left the temp dir",
+                path.display()
+            );
+        }
+    }
+}

@@ -48,6 +48,11 @@ public final class PromptTemplateSyncHost {
         self.log = log
     }
 
+    /// The toggle reads on only while iCloud is usable.
+    public nonisolated static func isOn(persisted: Bool) -> Bool {
+        persisted && isICloudAvailable
+    }
+
     public nonisolated static var isICloudAvailable: Bool {
         FileManager.default.ubiquityIdentityToken != nil
     }
@@ -117,8 +122,9 @@ public final class PromptTemplateSyncHost {
 
     public func handlePush(userInfo: [AnyHashable: Any]) async -> BackgroundFetchOutcome {
         guard let coordinator else { return .noData }
-        nonisolated(unsafe) let payload = userInfo
-        return await configuration.push.handle(userInfo: payload, coordinator: coordinator)
+        let push = configuration.push
+        guard push.matches(userInfo: userInfo) else { return .noData }
+        return await push.run(coordinator: coordinator)
     }
 
     private func apply(_ result: SyncResult?, _ trigger: SyncTrigger) {

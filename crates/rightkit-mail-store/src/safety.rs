@@ -29,7 +29,8 @@ impl MutationClass {
     }
 }
 
-/// Permit `action` of the given class. Records an `audit_log` row (`mutation`).
+/// Permit `action` of the given class. Records an `audit_log` row (`mutation`); an action that
+/// cannot be recorded is refused.
 pub fn guard(
     conn: &Connection,
     class: MutationClass,
@@ -41,6 +42,39 @@ pub fn guard(
         "mutation",
         account_id,
         &format!("{} action: {action}", class.label()),
-    );
-    Ok(())
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn audit_log_count(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM audit_log", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// `guard`'s only write is the `audit_log` INSERT, which `crate::db::audit` performs
+    /// with its result discarded. On a writable connection (the shape every guard call
+    /// site must use) the row must land; a read-only connection would drop it silently.
+    #[test]
+    fn guard_on_writable_conn_writes_audit_row() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::db_schema::SCHEMA_V1).unwrap();
+        assert_eq!(audit_log_count(&conn), 0);
+
+        guard(
+            &conn,
+            MutationClass::SafeMutation,
+            "mark_read",
+            Some("a@b.com"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            audit_log_count(&conn),
+            1,
+            "guard on a writable connection must persist an audit_log row"
+        );
+    }
 }

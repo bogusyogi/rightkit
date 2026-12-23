@@ -35,14 +35,15 @@ function SearchBar({ query, onChange, matchCount, matchIndex, onPrev, onNext }: 
       <input
         ref={ref}
         type="text"
+        aria-label="Search this session"
         placeholder="Search (⌘F)"
         value={query}
         onChange={e => { onChange(e.target.value) }}
       />
       {query && matchCount > 0 && (
         <>
-          <button onClick={onPrev}>↑</button>
-          <button onClick={onNext}>↓</button>
+          <button aria-label="Previous match" onClick={onPrev}>↑</button>
+          <button aria-label="Next match" onClick={onNext}>↓</button>
           <span className="count">{matchIndex + 1} / {matchCount}</span>
         </>
       )}
@@ -82,17 +83,20 @@ function NewSessionPanel({
     >
       <input
         type="text"
+        aria-label="Workspace path"
         placeholder="workspace path"
         value={draft.workspaceRoot}
         onChange={(event) => onDraft({ ...draft, workspaceRoot: event.target.value })}
       />
       <input
         type="text"
+        aria-label="Session title"
         placeholder="title"
         value={draft.title}
         onChange={(event) => onDraft({ ...draft, title: event.target.value })}
       />
       <select
+        aria-label="Model"
         value={draft.model}
         onChange={(event) => onDraft({ ...draft, model: event.target.value })}
       >
@@ -102,6 +106,7 @@ function NewSessionPanel({
         ))}
       </select>
       <select
+        aria-label="Effort"
         value={draft.effort}
         onChange={(event) => onDraft({ ...draft, effort: event.target.value as NewSessionDraft['effort'] })}
       >
@@ -112,12 +117,14 @@ function NewSessionPanel({
       </select>
       <input
         type="text"
+        aria-label="Allowed tools"
         placeholder="allow tools"
         value={draft.allowedTools}
         onChange={(event) => onDraft({ ...draft, allowedTools: event.target.value })}
       />
       <input
         type="text"
+        aria-label="Denied tools"
         placeholder="deny tools"
         value={draft.disallowedTools}
         onChange={(event) => onDraft({ ...draft, disallowedTools: event.target.value })}

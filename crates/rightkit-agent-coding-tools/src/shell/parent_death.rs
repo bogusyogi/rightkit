@@ -20,8 +20,8 @@
 //! child's session, so jobs in their own process groups die with the host too.
 //!
 //! No operating system call used here guarantees the whole tree. Not covered: a process that
-//! left the session with `setsid`; a job outside the leader's group whose recorded relatives all
-//! exited within one watchdog scan; a host that dies between the spawn and the tie (Linux still
+//! left the session with `setsid`; on Linux, a job outside the leader's group whose recorded
+//! relatives all exited within one watchdog scan; a host that dies between the spawn and the tie (Linux still
 //! kills the direct child); and a watchdog that is itself killed together with the host.
 
 #[cfg(target_os = "linux")]

@@ -10,7 +10,46 @@ import { type McpInstallAgent, type McpInstallScope, type McpInstallSelection, t
 import { useMcpDiscover } from "./useMcpDiscover.js";
 export { type McpInstallAgent, type McpInstallScope, type McpInstallSelection } from "./mcpDiscover.js";
 
+export interface McpDiscoverLook {
+  iconButton?: string;
+  segmented?: string;
+  segment?: string;
+  segmentActive?: string;
+  segmentCap?: string;
+  chip?: string;
+  chipActive?: string;
+  chipIdle?: string;
+  importButton?: string;
+  importLabel?: string;
+  retryButton?: string;
+  serverIdle?: string;
+  installedTone?: string;
+  installButton?: string;
+  detailCard?: string;
+  detailInstall?: string;
+}
+
+const defaultLook = {
+  iconButton: "rounded p-1 text-text-3 hover:bg-panel hover:text-text disabled:opacity-40",
+  segmented: "inline-flex rounded-lg border border-line bg-panel p-1",
+  segment: "rounded-md px-3 py-1.5 text-[12px]",
+  segmentActive: "bg-panel-2 text-text",
+  segmentCap: "rounded-md px-3 py-1.5 text-[12px] capitalize",
+  chip: "rounded-full border px-3 py-1 text-[11px]",
+  chipActive: "border-accent/50 bg-accent/10 text-text",
+  chipIdle: "border-line text-text-3 hover:border-line-2 hover:text-text",
+  importButton: "inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 text-[12px] text-text-2 hover:bg-panel-2",
+  importLabel: "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-line px-3 text-[12px] text-text-2 hover:bg-panel-2",
+  retryButton: "rounded-lg border border-line px-3 py-1.5 text-[12px] text-text-2 hover:bg-panel",
+  serverIdle: "border-line bg-panel hover:bg-panel-2",
+  installedTone: "bg-accent-2/10 text-accent-2",
+  installButton: "bg-accent text-on-accent",
+  detailCard: "space-y-4 rounded-lg border border-line bg-panel p-4",
+  detailInstall: "bg-accent text-on-accent hover:opacity-90",
+};
+
 export interface McpDiscoverPanelProps {
+  look?: McpDiscoverLook;
   projectCwd?: string;
   query: string;
   results: McpRegistryServer[];
@@ -34,7 +73,8 @@ export interface McpDiscoverPanelProps {
   onImportJson?: (file: File) => void | Promise<void>;
 }
 
-function RegistryStatus({ health, onRefresh, refreshing }: Pick<McpDiscoverPanelProps, "health" | "onRefresh" | "refreshing">) {
+function RegistryStatus({ health, onRefresh, refreshing, look }: Pick<McpDiscoverPanelProps, "health" | "onRefresh" | "refreshing" | "look">) {
+  const classes = { ...defaultLook, ...look };
   const tone = health === null || health === undefined ? "bg-text-3/40" : health.available ? "bg-accent-2" : "bg-danger";
   return (
     <div className="flex shrink-0 items-center gap-1">
@@ -45,7 +85,7 @@ function RegistryStatus({ health, onRefresh, refreshing }: Pick<McpDiscoverPanel
       {onRefresh ? (
         <button
           type="button"
-          className="rounded p-1 text-text-3 hover:bg-panel hover:text-text disabled:opacity-40"
+          className={classes.iconButton}
           title="Refresh registry"
           aria-label="Refresh registry"
           disabled={refreshing}
@@ -80,7 +120,9 @@ export default function McpDiscoverPanel({
   onInstall,
   onImportClaudeDesktop,
   onImportJson,
+  look,
 }: McpDiscoverPanelProps) {
+  const classes = { ...defaultLook, ...look };
   const {
     environment,
     setEnvironmentValue,
@@ -113,7 +155,7 @@ export default function McpDiscoverPanel({
   return (
     <section className="flex min-h-0 flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <RegistryStatus health={health} onRefresh={onRefresh} refreshing={refreshing} />
+        <RegistryStatus look={look} health={health} onRefresh={onRefresh} refreshing={refreshing} />
         <label className="flex min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-line bg-panel px-3 text-text-3">
           <Icon name="search" size={13} />
           <input
@@ -125,12 +167,12 @@ export default function McpDiscoverPanel({
             onChange={(event) => onQueryChange(event.target.value)}
           />
         </label>
-        <div className="inline-flex rounded-lg border border-line bg-panel p-1">
+        <div className={classes.segmented}>
           {(["claude", "codex"] as const).map((agent) => (
             <button
               type="button"
               key={agent}
-              className={`rounded-md px-3 py-1.5 text-[12px] ${installAgent === agent ? "bg-panel-2 text-text" : "text-text-3 hover:text-text"}`}
+              className={`${classes.segment} ${installAgent === agent ? classes.segmentActive : "text-text-3 hover:text-text"}`}
               aria-pressed={installAgent === agent}
               onClick={() => onAgentChange?.(agent)}
             >
@@ -138,12 +180,12 @@ export default function McpDiscoverPanel({
             </button>
           ))}
         </div>
-        <div className="inline-flex rounded-lg border border-line bg-panel p-1">
+        <div className={classes.segmented}>
           {(["user", "project", "local"] as const).map((scope) => (
             <button
               type="button"
               key={scope}
-              className={`rounded-md px-3 py-1.5 text-[12px] capitalize ${installScope === scope ? "bg-panel-2 text-text" : "text-text-3 hover:text-text"}`}
+              className={`${classes.segmentCap} ${installScope === scope ? classes.segmentActive : "text-text-3 hover:text-text"}`}
               disabled={isScopeDisabled(scope)}
               aria-pressed={installScope === scope}
               onClick={() => onScopeChange?.(scope)}
@@ -159,7 +201,7 @@ export default function McpDiscoverPanel({
           <button
             type="button"
             key={filter}
-            className={`rounded-full border px-3 py-1 text-[11px] ${query === filter ? "border-accent/50 bg-accent/10 text-text" : "border-line text-text-3 hover:border-line-2 hover:text-text"}`}
+            className={`${classes.chip} ${query === filter ? classes.chipActive : classes.chipIdle}`}
             onClick={() => onQueryChange(filter)}
           >
             {filter}
@@ -171,12 +213,12 @@ export default function McpDiscoverPanel({
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel px-3 py-2">
           <span className="mr-auto text-[12px] text-text-2">Import existing MCP configuration</span>
           {onImportClaudeDesktop ? (
-            <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 text-[12px] text-text-2 hover:bg-panel-2" onClick={onImportClaudeDesktop}>
+            <button type="button" className={classes.importButton} onClick={onImportClaudeDesktop}>
               <Icon name="download" size={13} /> Claude Desktop
             </button>
           ) : null}
           {onImportJson ? (
-            <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-line px-3 text-[12px] text-text-2 hover:bg-panel-2">
+            <label className={classes.importLabel}>
               <Icon name="document" size={13} /> JSON
               <input type="file" accept=".json,application/json" className="sr-only" onChange={(event: ChangeEvent<HTMLInputElement>) => {
                 const file = event.currentTarget.files?.[0];
@@ -193,7 +235,7 @@ export default function McpDiscoverPanel({
           <Icon name="refresh" size={14} /> Searching registry…
         </div>
       ) : displayResults.length === 0 ? (
-        <EmptyState icon={<Icon name="server" size={18} />} title={searchActive ? "No MCP servers found." : "No popular MCP servers available."} action={onRefresh && !searchActive ? <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-[12px] text-text-2 hover:bg-panel" onClick={onRefresh}>Retry</button> : undefined}>{searchActive ? "Try a broader search term." : "Refresh the registry or search by capability."}</EmptyState>
+        <EmptyState icon={<Icon name="server" size={18} />} title={searchActive ? "No MCP servers found." : "No popular MCP servers available."} action={onRefresh && !searchActive ? <button type="button" className={classes.retryButton} onClick={onRefresh}>Retry</button> : undefined}>{searchActive ? "Try a broader search term." : "Refresh the registry or search by capability."}</EmptyState>
       ) : (
         <div className="flex min-h-[300px] min-w-0 gap-3">
           <div className="w-[280px] shrink-0 space-y-2 overflow-y-auto pr-1">
@@ -202,13 +244,13 @@ export default function McpDiscoverPanel({
               const installed = isServerInstalled(server);
               const pending = operationLoading === server.name;
               return (
-                <article key={`${server.name}:${server.version ?? ""}`} className={`rounded-lg border px-3 py-2 ${selectedServer?.name === server.name ? "border-accent/50 bg-accent/5" : "border-line bg-panel hover:bg-panel-2"}`}>
+                <article key={`${server.name}:${server.version ?? ""}`} className={`rounded-lg border px-3 py-2 ${selectedServer?.name === server.name ? "border-accent/50 bg-accent/5" : classes.serverIdle}`}>
                   <div className="flex items-start gap-2">
                     <button type="button" className="min-w-0 flex-1 text-left" onClick={() => selectServer(server)}>
                       <strong className="block truncate text-[13px] font-semibold text-text">{server.title || server.name}</strong>
                       <span className="mt-1 block text-[11px] text-text-3">{server.version ? `v${server.version} · ` : ""}{transportLabel(server)}</span>
                     </button>
-                    <button type="button" className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold ${installed ? "bg-accent-2/10 text-accent-2" : "bg-accent text-on-accent"}`} disabled={installed || pending} onClick={() => install(server)}>
+                    <button type="button" className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold ${installed ? classes.installedTone : classes.installButton}`} disabled={installed || pending} onClick={() => install(server)}>
                       {pending ? "…" : installed ? "Installed" : "Install"}
                     </button>
                   </div>
@@ -219,7 +261,7 @@ export default function McpDiscoverPanel({
 
           <div className="min-w-0 flex-1 overflow-y-auto">
             {selectedServer ? (
-              <div className="space-y-4 rounded-lg border border-line bg-panel p-4">
+              <div className={classes.detailCard}>
                 <div className="flex items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <h3 className="truncate text-[14px] font-semibold text-text">{selectedServer.title || selectedServer.name}</h3>
@@ -241,7 +283,7 @@ export default function McpDiscoverPanel({
 
                 <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
                   <span className="text-[11px] text-text-3">{transport(selectedServer) === "http" ? "HTTP" : `${installAgent === "codex" ? codexKey(selectedServer.name) : selectedServer.name} · ${installScope}`} </span>
-                  <button type="button" className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[12px] font-semibold ${selectedInstalled ? "border border-line bg-transparent text-text-3" : "bg-accent text-on-accent hover:opacity-90"}`} disabled={selectedInstalled || operationLoading === selectedServer.name} onClick={() => install(selectedServer)}>
+                  <button type="button" className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[12px] font-semibold ${selectedInstalled ? "border border-line bg-transparent text-text-3" : classes.detailInstall}`} disabled={selectedInstalled || operationLoading === selectedServer.name} onClick={() => install(selectedServer)}>
                     <Icon name="download" size={13} /> {operationLoading === selectedServer.name ? "Installing…" : selectedInstalled ? "Installed" : "Install server"}
                   </button>
                 </div>

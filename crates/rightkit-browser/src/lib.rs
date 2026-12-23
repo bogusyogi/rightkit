@@ -124,9 +124,9 @@ pub use policy::{
 };
 pub use proxy::PinnedConnection;
 pub use real_session::{
-    browser_executable, default_browser, list_profiles, purge_imported_profile, user_data_dir,
-    BrowserKind, BrowserSource, ConsentRevocation, ImportReport, ImportSpec, SourceProfile,
-    UserConsentReceipt, CONSENT_SCHEMA,
+    browser_executable, default_browser, imported_profile_name, list_profiles,
+    purge_imported_profile, user_data_dir, BrowserKind, BrowserSource, ConsentRevocation,
+    ImportReport, ImportSpec, SourceProfile, UserConsentReceipt, CONSENT_SCHEMA,
 };
 pub use session::{BrowserSession, PageSetup, StopReport};
 #[cfg(feature = "profile-vault")]

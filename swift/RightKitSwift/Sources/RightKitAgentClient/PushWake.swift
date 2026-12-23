@@ -2,6 +2,14 @@
 // computers get the device token. The host names the keys and URL scheme and owns UIKit.
 import Foundation
 
+extension PushWakePayload {
+    /// The paired computer a deep link names, if it names one.
+    public func computerID(in url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == computerQueryName })?.value
+    }
+}
+
 public struct PushWakePayload: Sendable {
     public static let maxIdentifierLength = 128
 

@@ -132,3 +132,27 @@ impl From<std::io::Error> for LoggingError {
         LoggingError::Io(e)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_host::install_test_host;
+
+    #[test]
+    fn clear_goes_through_the_retained_writer_and_needs_one() {
+        install_test_host();
+        let root = tempfile::tempdir().expect("temp root");
+        assert!(clear_file_log().is_err(), "no writer before retain");
+        let logs = logs_dir(root.path()).expect("logs dir");
+        let old = logs.join(format!(
+            "{}.2000-01-01.jsonl",
+            rightkit_ingest_protocol::host::host().engine_name
+        ));
+        std::fs::write(&old, b"old\n").expect("fixture");
+        retain(init(root.path()).expect("file layer"));
+        clear_file_log().expect("clear succeeds");
+        assert!(!old.exists(), "inactive daily file removed");
+        release();
+        assert!(clear_file_log().is_err(), "no writer after release");
+    }
+}

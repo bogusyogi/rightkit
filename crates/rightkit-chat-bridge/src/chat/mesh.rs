@@ -612,7 +612,7 @@ mod peers_tests {
 mod said_tests {
     use super::super::hub::test_lane::store;
     use super::{Caller, Refusal, SAID, serve};
-    use rightkit_device_link_types::PairedDevice;
+    use rightkit_device_link_types::{EffectClass, MemberRole, PairedDevice};
     use serde_json::{Value, json};
 
     const CHAT: &str = "0b9d6f2e-1977-4c1a-9a57-5a1d00001977";
@@ -658,6 +658,48 @@ mod said_tests {
         })
     }
 
+    /// The positive control: an admitted desktop gets past the refusal and reaches the transcript
+    /// reader, which answers that there is no such chat here.
+    #[test]
+    fn chat_said_answers_an_admitted_desktop() {
+        use rightkit_device_link_types::registry::MemberRole;
+        // The transcript reader searches the account's Claude folders unless `CLAUDE_CONFIG_DIR`
+        // names one, so the body runs in a child of this test binary with a scratch folder.
+        const CHILD: &str = "RIGHTKIT_SAID_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let scratch =
+                std::env::temp_dir().join(format!("chat-said-config-{}", std::process::id()));
+            std::fs::create_dir_all(&scratch).expect("a scratch folder");
+            let (_, module) = module_path!().split_once("::").expect("a module path");
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .arg(format!("{module}::chat_said_answers_an_admitted_desktop"))
+                .args(["--exact", "--nocapture"])
+                .env(CHILD, "1")
+                .env("CLAUDE_CONFIG_DIR", &scratch)
+                .output()
+                .expect("run the child test");
+            let _ = std::fs::remove_dir_all(&scratch);
+            let report = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{report}");
+            assert!(
+                report.contains("1 passed"),
+                "the child ran no test: {report}"
+            );
+            return;
+        }
+        let desktop = record(true);
+        // A record that holds `admit` and no stored role reads as a computer (ac9aae784).
+        assert_eq!(desktop.member_role(), MemberRole::Computer);
+        let me = super::super::local_identity(&store("said"))
+            .map(|me| me.alias)
+            .unwrap_or_default();
+        assert_eq!(
+            said(&desktop, true),
+            Ok(json!({"ok": false, "refused": true,
+                      "error": format!("no claude transcript for chat {CHAT} on {me}")}))
+        );
+    }
+
     #[test]
     fn chat_said_refuses_a_guest() {
         let mut guest = record(true);
@@ -676,8 +718,23 @@ mod said_tests {
     }
 
     #[test]
+    fn chat_said_refuses_a_server() {
+        let mut server = record(true);
+        server.role = MemberRole::Server;
+        assert_eq!(said(&server, true), not_granted());
+    }
+
+    #[test]
     fn chat_said_refuses_a_record_with_admit_false() {
         // `owner` as for a record the policy admits another way (a bound owner-check key).
         assert_eq!(said(&record(false), true), not_granted());
+    }
+
+    #[test]
+    fn chat_said_refuses_a_computer_holding_only_a_grant() {
+        let mut holder = record(false);
+        holder.role = MemberRole::Computer;
+        holder.grants = vec![EffectClass::Reversible];
+        assert_eq!(said(&holder, false), not_granted());
     }
 }

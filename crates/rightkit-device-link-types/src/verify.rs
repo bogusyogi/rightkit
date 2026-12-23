@@ -204,11 +204,15 @@ fn binding_signature_ok(check_device: &str, check_public: &str, b: &KeyBinding) 
 
 /// Whether `check` carries a binding that names this device id and key and verifies.
 pub fn check_bound(check: &CheckKey, device_id: &str, device_key: &str) -> bool {
-    check.binding.as_ref().is_some_and(|b| {
+    let bound = check.binding.as_ref().is_some_and(|b| {
         b.device_id == device_id
             && b.device_key == device_key
             && binding_signature_ok(&check.device, &check.public_key, b)
-    })
+    });
+    if !bound {
+        eprintln!("circle: owner-check key is not bound to {device_id}; ignored");
+    }
+    bound
 }
 
 fn grant_shape_ok(grant: &TokenGrant, now: u64) -> bool {

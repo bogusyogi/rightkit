@@ -508,3 +508,56 @@ pub fn has_duplicate_keys(bytes: &[u8]) -> bool {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     serde_json::from_slice::<Scan>(bytes).is_ok_and(|scan| scan.0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_owner_takes_commands_in_order_and_answers_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let folder = CommandFolder::new(dir);
+        for name in ["2.json", "1.json", "ignored.tmp"] {
+            std::fs::write(dir.join(name), b"{}").expect("write");
+        }
+        let pending = folder.pending(8);
+        let stems: Vec<&str> = pending.iter().map(|c| c.stem.as_str()).collect();
+        assert_eq!(stems, ["1", "2"]);
+        assert_eq!(folder.pending(1).len(), 1);
+        let answer = serde_json::json!({ "status": "applied" });
+        assert!(folder.answer("1", &answer, Duration::from_secs(60), |_| {}));
+        assert!(dir.join("results").join("1.json").is_file());
+    }
+
+    #[test]
+    fn only_a_recent_digit_stamp_is_fresh() {
+        let minute = Duration::from_secs(60);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        assert!(is_command_stamp(&now.to_string()));
+        assert!(!is_command_stamp("12a"));
+        assert!(!is_command_stamp(&"1".repeat(33)));
+        assert!(command_stamp_is_fresh(&now.to_string(), minute));
+        assert!(!command_stamp_is_fresh("1", minute));
+    }
+
+    #[test]
+    fn a_command_that_repeats_a_field_is_refused() {
+        let limits = CommandLimits {
+            max_bytes: 1024,
+            max_elements: 8,
+            max_depth: 4,
+            max_list_items: 4,
+            max_item_bytes: 64,
+        };
+        let parse = |text: &str| parse_hub_command(text.as_bytes(), &limits);
+        assert!(parse(r#"{"command":"set","key":"a","value":1}"#).is_some());
+        assert!(parse(r#"{"command":"set","command":"quit"}"#).is_none());
+        assert!(parse(r#"{"command":"set","key":"a","key":"b"}"#).is_none());
+        assert!(parse(r#"{"command":"set","value":{"x":1,"x":2}}"#).is_none());
+        assert!(parse(r#"{"command":"set","comm\u0061nd":"quit"}"#).is_none());
+    }
+}

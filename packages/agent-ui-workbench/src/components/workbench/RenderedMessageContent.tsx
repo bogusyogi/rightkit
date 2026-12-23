@@ -1,37 +1,18 @@
 import VirtualizedCodeBlock, { type CodeLine } from "../VirtualizedCodeBlock.js";
-import MarkdownText from "./MarkdownText.js";
+import MarkdownText from "./LazyMarkdownText.js";
+import type { MarkdownTextLook } from "./MarkdownText.js";
+import { splitFencedCodeBlocks } from "./transcriptParsing.js";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { parseBracketedNotice } from "@rightkit/agent-ui-core/lib/messageNotices";
 
-type ContentSegment =
-  | { kind: "text"; text: string }
-  | { kind: "code"; code: string; language: string };
-
-function splitFencedCodeBlocks(content: string): ContentSegment[] {
-  const segments: ContentSegment[] = [];
-  const fence = /```([^\n`]*)\n?([\s\S]*?)```/g;
-  let lastIndex = 0;
-  for (const match of content.matchAll(fence)) {
-    if (match.index > lastIndex) {
-      segments.push({
-        kind: "text",
-        text: content.slice(lastIndex, match.index),
-      });
-    }
-    segments.push({
-      kind: "code",
-      language: match[1]?.trim() ?? "",
-      code: match[2] ?? "",
-    });
-    lastIndex = fence.lastIndex;
-  }
-  if (lastIndex < content.length) {
-    segments.push({ kind: "text", text: content.slice(lastIndex) });
-  }
-  return segments.length > 0 ? segments : [{ kind: "text", text: content }];
+export interface RenderedMessageLook {
+  root?: string;
+  /** When set, every code block is framed by a div with these classes. */
+  codeFrame?: string;
+  markdown?: MarkdownTextLook;
 }
 
-export default function RenderedMessageContent({ content }: { content: string }) {
+export default function RenderedMessageContent({ content, look }: { content: string; look?: RenderedMessageLook }) {
   // A message whose whole body is a single bracketed machine notice (the
   // bounded-run loop-safety gate and friends) is status, not an answer — render
   // it as a dim, quiet line instead of styling it like prose (UI-ISSUES §13).
@@ -49,11 +30,11 @@ export default function RenderedMessageContent({ content }: { content: string })
 
   const segments = splitFencedCodeBlocks(content || "(empty message)");
   return (
-    <div className="flex flex-col gap-3 text-[14px] text-text-2 leading-[1.55]">
+    <div className={look?.root ?? "flex flex-col gap-3 text-[14px] text-text-2 leading-[1.55]"}>
       {segments.map((segment) => {
         const key = `${segment.kind}-${segment.kind === "code" ? segment.code : segment.text}`;
         if (segment.kind === "code") {
-          return (
+          const block = (
             <VirtualizedCodeBlock
               key={key}
               lines={segment.code.split("\n").map((text): CodeLine => ({ text }))}
@@ -61,10 +42,17 @@ export default function RenderedMessageContent({ content }: { content: string })
               showLineNumbers={false}
             />
           );
+          return look?.codeFrame ? (
+            <div key={key} className={look.codeFrame}>
+              {block}
+            </div>
+          ) : (
+            block
+          );
         }
         const text = segment.text;
         if (!text.trim()) return null;
-        return <MarkdownText key={key} text={text} />;
+        return <MarkdownText key={key} text={text} look={look?.markdown} />;
       })}
     </div>
   );

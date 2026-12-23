@@ -26,6 +26,7 @@ let package = Package(
         .library(name: "RightKitVaultProvider", targets: ["RightKitVaultProvider"]),
         .library(name: "RightKitVaultProviderFFI", targets: ["RightKitVaultProviderFFI"]),
         .library(name: "RightKitMeshLink", targets: ["RightKitMeshLink"]),
+        .library(name: "RightKitAgentMeshLink", targets: ["RightKitAgentMeshLink"]),
         .library(name: "RightKitOverlay", targets: ["RightKitOverlay"]),
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
@@ -145,6 +146,8 @@ let package = Package(
         // library, so this is a product of its own and no test target depends on it.
         .target(name: "CRightKitMeshFFI"),
         .target(name: "RightKitMeshLink", dependencies: ["CRightKitMeshFFI", "RightKitCredentials"], linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("Security")]),
+        // RightKitAgentClient's link transport over the mesh. Links the mesh static library too, so its own product.
+        .target(name: "RightKitAgentMeshLink", dependencies: ["RightKitAgentClient", "RightKitMeshLink"]),
         .testTarget(name: "RightKitVaultProviderTests", dependencies: ["RightKitVaultProvider"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"]),
         .target(name: "RightKitOverlay"),
@@ -244,7 +247,7 @@ let package = Package(
         // GitHub account, device-code sign-in and pull request client.
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         // On-device agent services over a host-supplied engine; the runtime client, session journal, deferred inbox, team fleet and git service.
-        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitStore", "RightKitTranscriptContent"]),
+        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"]),
         // Client halves of rightkit-daemon: cross-process wake and Darwin notify observer (rightkit#404), SSE parser
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),

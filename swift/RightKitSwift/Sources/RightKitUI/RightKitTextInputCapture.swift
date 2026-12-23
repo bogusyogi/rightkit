@@ -2,7 +2,7 @@
 import AppKit
 
 @MainActor
-public final class RightKitTextInputCapture: NSView, NSTextInputClient {
+public final class RightKitTextInputCapture: NSView, @preconcurrency NSTextInputClient {
     public var onCommit: ((String) -> Void)?
     public var onComposition: ((String) -> Void)?
     public var anchor: () -> NSRect = { .zero }

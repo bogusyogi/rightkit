@@ -4,6 +4,7 @@
 
 Fixed answers a tester needs that a picture cannot give. No order takes a script.
 
+- `ax`: a masked field has the name of its label, as other fields do; before, only `aria-label` and `placeholder` counted. Its value, its `title` and secret text inside a label stay out.
 - `caret {selector | role | text}`: whether the caret is inside the element, its offset in characters, whether the selection is empty and whether the element has the focus.
 - `errors`: uncaught page errors and rejected promises since the first `errors` order.
 - `script_policy`: whether the page's policy refuses `eval`, `new Function` and a script from another address. Only in a dev entry session.

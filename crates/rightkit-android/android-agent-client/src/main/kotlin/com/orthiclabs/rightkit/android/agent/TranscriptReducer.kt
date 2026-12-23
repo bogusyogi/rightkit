@@ -10,6 +10,9 @@ data class TranscriptRow(
     val toolCallId: String? = null,
 ) {
     enum class Kind { USER, ASSISTANT, TOOL, APPROVAL, QUESTION, NOTE, ERROR }
+
+    /** An approval request nobody has answered yet. */
+    val awaitsDecision: Boolean get() = kind == Kind.APPROVAL && pending
 }
 
 class TranscriptReducer(

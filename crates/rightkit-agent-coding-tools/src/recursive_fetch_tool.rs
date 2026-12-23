@@ -310,3 +310,105 @@ fn extract_links(html: &str, origin: &str) -> Vec<String> {
         .filter(|link| seen.insert(link.clone()))
         .collect()
 }
+
+#[cfg(test)]
+mod restored_tests {
+    use super::*;
+    use rightkit_agent_policy::PermissionMode;
+    use rightkit_agent_policy::WorkspaceTrust;
+    use std::path::PathBuf;
+
+    fn plan_context() -> ToolContext {
+        ToolContext::new(
+            "test",
+            PathBuf::from("/tmp"),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    #[test]
+    fn test_extract_readable_text() {
+        let html = "<p>Hello <b>world</b></p><script>alert('test');</script>";
+        let text = extract_readable_text(html);
+        assert!(text.contains("Hello"));
+        assert!(text.contains("world"));
+        assert!(!text.contains("alert"));
+    }
+
+    #[test]
+    fn test_extract_links() {
+        let html = r#"<a href="/page1">Link 1</a><a href="https://example.com/page2">Link 2</a>"#;
+        let links = extract_links(html, "https://example.com");
+        assert!(links.iter().any(|l| l.contains("/page1")));
+        assert!(links.iter().any(|l| l.contains("/page2")));
+    }
+
+    #[tokio::test]
+    async fn recursive_fetch_blocks_private_lan_start_url() {
+        // 192.168.x is LAN (not loopback) — blocked by the DNS-resolving guard,
+        // matching browser_fetch's private-target parity.
+        let tool = RecursiveFetchTool;
+        let ctx = plan_context();
+
+        let result = tool
+            .execute(json!({"url": "http://192.168.1.10/admin"}), &ctx)
+            .await;
+
+        assert!(result.is_error, "private LAN start URL should be blocked");
+        assert!(
+            result.content.contains("SSRF") || result.content.contains("private"),
+            "error should mention the protection reason: {}",
+            result.content
+        );
+    }
+
+    #[tokio::test]
+    async fn recursive_fetch_blocks_cgnat_start_url() {
+        let tool = RecursiveFetchTool;
+        let ctx = plan_context();
+
+        let result = tool
+            .execute(json!({"url": "https://100.64.0.1/hook"}), &ctx)
+            .await;
+
+        assert!(result.is_error, "CGNAT start URL should be blocked");
+    }
+
+    #[tokio::test]
+    async fn crawl_pages_bfs_skips_a_link_that_resolves_private() {
+        // A link discovered mid-crawl (not the start URL) must be re-checked —
+        // this is the gap the audit flagged: guarding only the start URL let a
+        // same-origin-labeled private link slip through the BFS loop.
+        let visited = Arc::new(Mutex::new(HashSet::new()));
+        let results = Arc::new(Mutex::new(Vec::new()));
+
+        // Start URL is a private target directly injected into the BFS queue
+        // (bypassing the tool-level start-URL guard) to isolate the per-page
+        // guard inside crawl_pages_bfs itself.
+        crawl_pages_bfs(
+            "http://169.254.169.254/latest/meta-data/",
+            "http://169.254.169.254",
+            1,
+            5,
+            visited,
+            results.clone(),
+        )
+        .await;
+
+        assert!(
+            results.lock().await.is_empty(),
+            "private-target page must never be fetched or recorded"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_recursive_fetch_invalid_url() {
+        let tool = RecursiveFetchTool;
+        let ctx = plan_context();
+
+        let result = tool.execute(json!({"url": "not a url"}), &ctx).await;
+
+        assert!(result.is_error);
+    }
+}

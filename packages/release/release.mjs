@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { expandPackageRecipeTarget, macPackageTriple } from "./package-recipe-targets.mjs";
 import { packageHookBinaries, writePackageHookSignedReceipt } from "./package-hook-signed.mjs";
+import { assertWindowsRunSigned } from "./sign-windows.mjs";
 import { WIN_PACKAGE_DEFAULT_TRIPLE, winPackageUpdaterDisabled } from "./win-package-recipe.mjs";
 import { access, readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -664,6 +665,8 @@ let nativeFinalization = null;
 let bundleMarkerReceipts = [];
 let windowsExternalBins = null;
 let windowsIdentityFile = null;
+// Every file this run signs, or an app hook rewrites, where it stands; each is verified again before the seal (rightkit#2302).
+const signedInPlace = new Set();
 if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT) {
   await buildOrRestore();
   assertNoQaControlBinaries("msix staged payload", [resolveDeclaredPath(root, target.msix.stageDir)], { requireBinary: true, prePack: true });
@@ -673,6 +676,7 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
     dir: path.dirname(windowsReceiptPath(root, "raw-exe")) } });
   const built = buildMsix(options, { log: (event) => console.log(`right-release: ${JSON.stringify(event)}`) });
   console.log(`right-release: msix ${built.dryRun ? "dry-run" : "built"} ${options.out}`);
+  if (!built.dryRun) signedInPlace.add(built.out);
   if (!built.dryRun) assertNoQaControlBinaries("msix package", [options.out], { requireBinary: true });
 } else if (opts.platform === "win") {
   const rawFiles = target.sign.prePackageFiles.map((p) => resolveDeclaredPath(root, p));
@@ -724,6 +728,9 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
     const hookBinaries = packageHookBinaries(nativeAssembly.packageHook, root);
     await runCommand(nativeAssembly.packageHook, root);
     if (!opts.dryRun) writePackageHookSignedReceipt(root, hookBinaries);
+    if (!opts.dryRun) {
+      for (const { file, preSignSha256 } of hookBinaries) if (createHash("sha256").update(readFileSync(file)).digest("hex") !== preSignSha256) signedInPlace.add(file);
+    }
   }
   if (nativeFinalizer) {
     nativeFinalization = await runNativeFinalizer({
@@ -881,6 +888,11 @@ if (opts.platform === "mac") {
 }
 
 if (!hardened && (opts.platform !== "mac" || runMacPhase("harden"))) await runHardening();
+
+// Last before this run's upload routes and the seal in build-release.mjs: nothing re-signed here leaves without the product's signature.
+try {
+  assertWindowsRunSigned({ platform: opts.platform, dryRun: opts.dryRun, signed: signedInPlace, storedInput, resolve: (declared) => resolveReleaseArtifactPath(root, declared) });
+} catch (error) { fail(error.message); }
 
 if (opts.upload && target.publish) {
   await runCommand(target.publish, root);
@@ -1890,7 +1902,10 @@ async function signWindows(files, phase, root) {
   }
   console.log(`right-release: signing windows ${phase}`);
   await run("node", [...args, ...files], root);
-  if (!opts.dryRun) verifyWindowsReceipt(receipt, files, phase);
+  if (!opts.dryRun) {
+    verifyWindowsReceipt(receipt, files, phase);
+    for (const file of files) signedInPlace.add(path.resolve(file));
+  }
 }
 
 function windowsReceiptPath(root, phase) {

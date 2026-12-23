@@ -109,18 +109,25 @@
     "react": ">=18 <21"
   },
   "devDependencies": {
+    "@rightkit/app-update": "workspace:*",
     "@rightkit/license": "workspace:*",
     "@rightkit/logs": "workspace:*",
     "@rightkit/theme": "workspace:*",
-    "@rightkit/app-update": "workspace:*",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
     "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^26.1.0",
     "react": "^19.3.1",
-    "typescript": "^7.0.2"
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4",
+    "vitest": "^4.1.10"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "test": "pnpm run build && node --test test/*.test.mjs",
+    "test": "pnpm run build && node --test test/*.test.mjs && vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "publishConfig": {

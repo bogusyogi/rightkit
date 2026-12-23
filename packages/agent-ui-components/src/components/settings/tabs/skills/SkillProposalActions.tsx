@@ -2,6 +2,7 @@ import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { SkillItem, SkillProposalRecord } from "@rightkit/agent-ui-core/lib/types";
 import { OfflinePanel } from "@rightkit/agent-ui-settings/components/settings/tabs/shared";
 import type { SkillProposalActionsProps } from "./types.js";
+import { skillsTabClasses, type SkillsTabLook } from "./skillsTabLook.js";
 
 export function SkillProposalActions({
   selectedProposal,
@@ -9,8 +10,10 @@ export function SkillProposalActions({
   pendingId,
   onSelectInstalledSkill,
   onQuarantineProposal,
-  onMarkBenchmark,
+  onRunBenchmark,
+  look,
 }: SkillProposalActionsProps) {
+  const classes = skillsTabClasses(look);
   if (!selectedProposal) return null;
   const pendingProposal =
     pendingId === `proposal:quarantine:${selectedProposal.id}` ||
@@ -20,7 +23,7 @@ export function SkillProposalActions({
       {installedSkill ? (
         <button
           type="button"
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-transparent px-3 text-[12px] text-text-2 cursor-pointer hover:bg-panel-2 hover:text-text"
+          className={classes.openButton}
           onClick={() => onSelectInstalledSkill(installedSkill.slug)}
         >
           <Icon name="edit" size={13} /> Open
@@ -28,7 +31,7 @@ export function SkillProposalActions({
       ) : null}
       <button
         type="button"
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-transparent px-3 text-[12px] text-text-2 cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
+        className={classes.actionButton}
         disabled={pendingProposal || selectedProposal.status !== "proposed"}
         onClick={onQuarantineProposal}
       >
@@ -36,19 +39,11 @@ export function SkillProposalActions({
       </button>
       <button
         type="button"
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-transparent px-3 text-[12px] text-text-2 cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
+        className={classes.actionButton}
         disabled={pendingProposal}
-        onClick={() => onMarkBenchmark(true)}
+        onClick={onRunBenchmark}
       >
-        <Icon name="check" size={13} /> Pass
-      </button>
-      <button
-        type="button"
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-danger/50 bg-transparent px-3 text-[12px] text-danger cursor-pointer hover:bg-danger/10 disabled:opacity-40"
-        disabled={pendingProposal}
-        onClick={() => onMarkBenchmark(false)}
-      >
-        <Icon name="close" size={13} /> Fail
+        <Icon name="check" size={13} /> Run benchmark
       </button>
     </div>
   );
@@ -58,13 +53,16 @@ export function SkillProposalList({
   proposals,
   selectedProposal,
   onSelectProposal,
+  look,
 }: {
   proposals: SkillProposalRecord[];
   selectedProposal: SkillProposalRecord | null;
   onSelectProposal: (id: string) => void;
+  look?: SkillsTabLook;
 }) {
+  const classes = skillsTabClasses(look);
   return (
-    <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-line">
+    <div className={classes.proposalListCard}>
       <div className="flex min-h-0 flex-col divide-y divide-line overflow-auto">
         {proposals.length ? (
           proposals.map((proposal) => (
@@ -74,7 +72,7 @@ export function SkillProposalList({
               className={`grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-0 px-4 py-3 text-left cursor-pointer ${
                 selectedProposal?.id === proposal.id
                   ? "bg-panel-2 text-text"
-                  : "bg-transparent text-text-2 hover:bg-panel hover:text-text"
+                  : classes.proposalIdle
               }`}
               onClick={() => onSelectProposal(proposal.id)}
             >
@@ -88,14 +86,14 @@ export function SkillProposalList({
                 </span>
               </span>
               <span className="flex flex-col items-end gap-1">
-                <code className="rounded border border-line bg-bg px-1.5 py-0.5 text-[10px] text-accent-2">
+                <code className={classes.proposalTag}>
                   {proposal.status}
                 </code>
               </span>
             </button>
           ))
         ) : (
-          <OfflinePanel
+          <classes.Offline
             title="No skill proposals."
             action="Learning proposals will appear here after promotion."
           />
@@ -105,10 +103,11 @@ export function SkillProposalList({
   );
 }
 
-export function SkillProposalEmpty({ installedSkill }: { installedSkill: SkillItem | null }) {
+export function SkillProposalEmpty({ installedSkill, look }: { installedSkill: SkillItem | null; look?: SkillsTabLook }) {
+  const classes = skillsTabClasses(look);
   if (installedSkill) return null;
   return (
-    <OfflinePanel
+    <classes.Offline
       title="No installed skill matches the selected proposal."
       action="Install a skill to enable comparison."
     />

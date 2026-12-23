@@ -49,6 +49,7 @@ export default function Sidebar({
   onCreateExecutionWorkspace,
   onSelect,
   onDelete,
+  onArchive,
   onNewSession,
   onForkCurrentSession,
   onOpenSettings,
@@ -76,6 +77,7 @@ export default function Sidebar({
   searchSnippets: Map<string, string[]>;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
+  onArchive?: (id: string) => void;
   onNewSession: (driverKind?: DriverKind) => void;
   onForkCurrentSession: () => void;
   onNewSessionControls: (controls: NewSessionControls) => void;
@@ -395,6 +397,7 @@ export default function Sidebar({
               setPendingDelete({ id, title: row?.title || "Untitled session" });
             }}
             onSelectSession={onSelect}
+            onArchiveSession={onArchive}
             rows={virtualRows}
             sortable={false}
           />

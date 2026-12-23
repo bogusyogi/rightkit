@@ -7,8 +7,27 @@
 // transcript; raw HTML is never injected into the document.
 
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
+import type { ComponentType } from "react";
 import { useMarkdownArtifact } from "./markdownArtifact.js";
-import MarkdownText from "../workbench/MarkdownText.js";
+import LazyMarkdownText from "../workbench/LazyMarkdownText.js";
+
+export type MarkdownArtifactViewLook = {
+  status: string;
+  toggle: string;
+  refresh: string;
+  reveal: string;
+};
+
+const presentMarkdownArtifactViewLook: MarkdownArtifactViewLook = {
+  status:
+    "ml-auto text-[10px] text-text-3",
+  toggle:
+    "cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
+  refresh:
+    "cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50",
+  reveal:
+    "cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
+};
 
 export interface MarkdownArtifactViewProps {
   config: DaemonConfig | null;
@@ -30,7 +49,13 @@ export default function MarkdownArtifactView({
   artifact,
   defaultMode = "rendered",
   onReveal,
-}: MarkdownArtifactViewProps) {
+  look,
+  markdown: MarkdownText = LazyMarkdownText,
+}: MarkdownArtifactViewProps & {
+  look?: Partial<MarkdownArtifactViewLook>;
+  markdown?: ComponentType<{ text: string }>;
+}) {
+  const l = { ...presentMarkdownArtifactViewLook, ...look };
   const path = artifact.path;
   const { mode, toggleMode, status, response, reason, refresh, handleReveal, hasFile, source } =
     useMarkdownArtifact({ config, workspaceRoot, path, defaultMode, onReveal });
@@ -60,7 +85,7 @@ export default function MarkdownArtifactView({
         <span className="truncate font-mono" data-testid="markdown-artifact-title">
           {artifact.title ?? path}
         </span>
-        <span className="ml-auto text-[10px] text-text-3" role="status" aria-live="polite">
+        <span className={l.status} role="status" aria-live="polite">
           {statusLabel}
         </span>
         <button
@@ -69,7 +94,7 @@ export default function MarkdownArtifactView({
           data-testid="markdown-artifact-toggle"
           aria-label={`Show ${mode === "rendered" ? "source" : "rendered"} Markdown`}
           aria-pressed={mode === "source"}
-          className="cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+          className={l.toggle}
         >
           {mode === "rendered" ? "Source" : "Rendered"}
         </button>
@@ -78,7 +103,7 @@ export default function MarkdownArtifactView({
           onClick={handleReveal}
           disabled={!path.trim()}
           data-testid="markdown-artifact-reveal"
-          className="cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
+          className={l.refresh}
         >
           Reveal
         </button>
@@ -86,7 +111,7 @@ export default function MarkdownArtifactView({
           type="button"
           onClick={() => void refresh()}
           data-testid="markdown-artifact-refresh"
-          className="cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+          className={l.reveal}
         >
           Refresh
         </button>

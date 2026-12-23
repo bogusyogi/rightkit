@@ -40,6 +40,12 @@ public struct RecoveryKeyStore: Sendable {
         return RecoveryBackup(displayText: generated)
     }
 
+    /// The key inside a scanned recovery link's `key` query item, or the whole text when there is none.
+    public static func recoveryText(fromScanned url: URL) -> String {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "key" })?.value ?? url.absoluteString
+    }
+
     public func restore(from input: String) throws {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.isValidRecoveryKey(trimmed) else { throw RecoveryKeyError.invalidRestoreInput }

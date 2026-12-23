@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mail-gateway"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The mail adapter of the agent gateway: mail verbs (search, thread, draft, send with approval, forward, label, archive, move, delete, attachments) and their profiles, approvals and policy, on the rightkit-agent-gateway core."
@@ -28,5 +28,7 @@ rightkit-agent-gateway = { version = "0.4.0", path = "../rightkit-agent-gateway"
 rightkit-approvals = { version = "0.2.0", default-features = false, path = "../rightkit-approvals" }
 
 [dev-dependencies]
+rightkit-mail-store = { path = "../rightkit-mail-store", version = "0.4.0" }
+rightkit-google-apis = { path = "../rightkit-google-apis", version = "0.3.0" }
 # The crate's own tests link SQLite; a dependent picks the provider (as rightkit-agent-gateway does).
 rightkit-db = { version = "0.5.2", default-features = false, features = ["bundled"], path = "../rightkit-db" }

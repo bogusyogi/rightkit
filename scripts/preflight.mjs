@@ -38,6 +38,8 @@
 //                         source in packages/release (three were about 1,000 lines stale, rightkit#2122)
 //   breaking-version G39  scripts/ci/breaking-version.mjs: a changelog section newer than the published version that says Breaking needs a
 //                         version a caret requirement on the published one does not take (0.y.z: a new y; x.y.z: a new x)
+//   gate-table-twice     scripts/ci/gate-tables.mjs: .gate.toml writes the same table twice (two merges that each add one
+//                         workspace meet without a conflict); the steps of one of the two would never run
 //   tmpdir-realpath  G26  a test that passes its temp directory to realpath and also compares the unresolved directory: macOS answers
 //                         /private/var/... for /var/... (outdated-command.test.mjs before #1187)
 //
@@ -76,7 +78,8 @@ import { validatePackedClosure, validateRecipeEntry } from "./ci/npm-recipe-cons
 import { npmRecipePolicy } from "./ci/rk-npm-preflight.mjs";
 import { consumerRecipePolicy } from "./ci/rk-preflight.mjs";
 import { versionPinProblems } from "./ci/release-version-pins.mjs";
-import { frozenContentProblems, publishedVersions } from "./ci/published-contents.mjs";
+import { frozenContentProblems, isOwnTestFile, moduleParents, publishedVersions } from "./ci/published-contents.mjs";
+import { repeatedGateTables } from "./ci/gate-tables.mjs";
 import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
@@ -622,6 +625,10 @@ const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * expected path (`assert.equal(found, path.join(app, ...))`), the comparison fails on the Mac only (outdated-command.test.mjs
  * before #1187). Decided per test() block from the file alone: an unresolved temp directory in a test that never resolves it, or
  * one compared only with what the code echoes back, is correct and is not reported. */
+function gateTableTwice({ root, files }) {
+  return repeatedGateTables(readText(root, ".gate.toml") ?? "").map((problem) => ({ file: ".gate.toml", subject: "table", problem }));
+}
+
 function tmpdirRealpath({ root, files }) {
   if (!files.includes(RIGHTKIT_TREE)) return [];
   const out = [];
@@ -805,6 +812,27 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
       : (one(["diff", "--no-renames", "--name-only", `${base}:${pair.beforeDir}`, `${head}:${pair.afterDir}`]) ?? "").split("\n").filter(Boolean);
     pairs.push({ ...pair, files });
   }
+  // Test-only changes need no version: the rule compares each changed Rust file and Cargo.toml with its test code taken out, and reads
+  // the files that can declare a changed file as a test module.
+  for (const pair of pairs) {
+    const wanted = new Set();
+    for (const rel of pair.files) {
+      if (rel !== "Cargo.toml" && !rel.endsWith(".rs")) continue;
+      wanted.add(rel);
+      for (const parent of moduleParents(rel)?.parents ?? []) wanted.add(parent);
+    }
+    const texts = { before: readAll(base, [...wanted].map((rel) => `${pair.beforeDir}/${rel}`)), after: readAll(head, [...wanted].map((rel) => `${pair.afterDir}/${rel}`)) };
+    pair.read = (side, rel) => (wanted.has(rel) ? texts[side].get(`${pair[`${side}Dir`]}/${rel}`) : undefined);
+    // A changed Rust file under tests/ is test code unless src or build.rs pulls it in: read those only when such a file changed.
+    if (pair.files.some(isOwnTestFile)) {
+      const sourcesAt = (rev, dir) => {
+        const names = (one(["ls-tree", "-r", "--name-only", `${rev}:${dir}`]) ?? "").split("\n").filter((f) => f === "build.rs" || (f.startsWith("src/") && f.endsWith(".rs")));
+        return [...readAll(rev, names.map((f) => `${dir}/${f}`)).values()];
+      };
+      const held = { before: sourcesAt(base, pair.beforeDir), after: sourcesAt(head, pair.afterDir) };
+      pair.sources = (side) => held[side];
+    }
+  }
   return frozenContentProblems({ pairs, beforeRoot: before.get("Cargo.toml") ?? "", afterRoot: after.get("Cargo.toml") ?? "", published })
     .map((p) => p.kind === "contents"
       ? { subject: p.crate, problem: `${p.dir}: ${p.crate} ${p.version} is published, and this push changes files its package ships at that version (${p.files.slice(0, 5).join(", ")}${p.files.length > 5 ? `, and ${p.files.length - 5} more` : ""}); crates.io keeps ${p.version}'s files, so package verify and every consumer build the old ones`, fix: `raise ${p.crate}'s version (a patch is enough) in the same push, with its CHANGELOG entry, and stage it in packages/release/rightkit-versions.json stagedCargo; or keep the change out of the package (a test outside its include list)` }
@@ -952,6 +980,7 @@ export const RULES = Object.freeze([
   { id: "generated-docs", gap: "G10", run: generatedDocs },
   { id: "shared-behavior-presentation", run: sharedBehaviorPresentation },
   { id: "tmpdir-realpath", gap: "G26", run: tmpdirRealpath },
+  { id: "gate-table-twice", run: gateTableTwice },
   { id: "release-switch-reads", gap: "G32", run: releaseSwitchReads },
   { id: "build-script-scope", gap: "G35", run: buildScriptScope },
   { id: "class-a-coverage", gap: "G36", run: classACoverage },

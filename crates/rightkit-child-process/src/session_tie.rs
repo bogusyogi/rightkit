@@ -6,9 +6,14 @@
 //! The proof: while any process is in session `S`, the kernel does not hand out pid `S` again. So
 //! if a member recorded earlier (pid and start time) is still in session `S`, the session has
 //! existed ever since, and whoever is in it is ours. The first record is taken while the leader is
-//! still the supervisor's unreaped child. With no surviving record the watchdog exits and signals
-//! nothing: a job all of whose recorded relatives died between two scans is not reached, and
-//! neither is a process that left the session with `setsid`.
+//! still the supervisor's unreaped child.
+//!
+//! When a host dies, its terminal closes and the shell may be gone before the next scan, with jobs
+//! no scan has seen. On macOS a process keeps its parent's never-reused id after that parent died,
+//! so a member whose parent is on record proves the session as well. Linux has no such id: there
+//! the first second is scanned at a short interval instead. With neither proof the watchdog exits
+//! and signals nothing: on Linux a job all of whose recorded relatives died between two scans is
+//! not reached, and nowhere is a process that left the session with `setsid`.
 //!
 //! Signals go through a pidfd on Linux 5.3 and newer. On macOS, and older Linux, the start time is
 //! checked just before `kill`, which leaves the microsecond gap [`crate::identity`] describes.
@@ -18,11 +23,39 @@ use std::io;
 use std::os::fd::RawFd;
 
 const SCAN_MILLIS: libc::c_int = 250;
+/// A shell starts its first jobs right after its launch, so the first scans follow each other closely.
+const FIRST_SCAN_MILLIS: libc::c_int = 25;
+const FIRST_SCANS: u32 = 40;
 const MAX_IDS: usize = 65_536;
 const MAX_MEMBERS: usize = 4096;
 
-/// A process by pid and start time.
-type Member = (libc::pid_t, u64);
+/// A process by pid and start time, with the ids macOS never reuses (0 elsewhere).
+#[derive(Clone, Copy)]
+struct Member {
+    pid: libc::pid_t,
+    started: u64,
+    id: u64,
+    parent: u64,
+}
+
+impl Member {
+    const NONE: Self = Self {
+        pid: 0,
+        started: 0,
+        id: 0,
+        parent: 0,
+    };
+
+    /// Whether this member of session `sid` shows that the session is the one `known` was read
+    /// from: it is on record itself, or it was started by a process on record. A session leader
+    /// proves nothing by its parent, because it opened the session itself.
+    fn proves(&self, known: &[Self], sid: libc::pid_t) -> bool {
+        known.iter().any(|record| {
+            (record.pid == self.pid && record.started == self.started)
+                || (record.id != 0 && record.id == self.parent && self.pid != sid)
+        })
+    }
+}
 
 /// Everything the watchdog writes to, allocated before the fork.
 struct Buffers {
@@ -41,9 +74,9 @@ pub(crate) fn arm_session_watch(leader: libc::pid_t) -> io::Result<()> {
     let mut buffers = Buffers {
         ids: vec![0; MAX_IDS],
         bytes: vec![0; 16 * 1024],
-        found: vec![(0, 0); MAX_MEMBERS],
+        found: vec![Member::NONE; MAX_MEMBERS],
         found_len: 0,
-        proven: vec![(0, 0); MAX_MEMBERS],
+        proven: vec![Member::NONE; MAX_MEMBERS],
         proven_len: 0,
     };
     fork_watchdog(|ack_read, ack_write| run(supervisor, leader, ack_read, ack_write, &mut buffers))
@@ -89,7 +122,13 @@ fn run(
         if buffers.proven_len == 0 {
             libc::_exit(0);
         }
-        while !watch.gone_within(SCAN_MILLIS) {
+        let mut close_scans = FIRST_SCANS;
+        let mut pause = FIRST_SCAN_MILLIS;
+        while !watch.gone_within(pause) {
+            close_scans = close_scans.saturating_sub(1);
+            if close_scans == 0 {
+                pause = SCAN_MILLIS;
+            }
             if !buffers.refresh(leader) {
                 libc::_exit(0);
             }
@@ -149,7 +188,13 @@ impl Buffers {
                 break;
             }
             if let Some(started) = start_in_session(pid, sid) {
-                self.found[self.found_len] = (pid, started);
+                let (id, parent) = lineage(pid);
+                self.found[self.found_len] = Member {
+                    pid,
+                    started,
+                    id,
+                    parent,
+                };
                 self.found_len += 1;
             }
         }
@@ -169,7 +214,7 @@ impl Buffers {
         let known = &self.proven[..self.proven_len];
         // Checked again after the whole scan, so the proof covers everything the scan saw.
         let proven = self.found[..self.found_len].iter().any(|member| {
-            known.contains(member) && start_in_session(member.0, sid) == Some(member.1)
+            member.proves(known, sid) && start_in_session(member.pid, sid) == Some(member.started)
         });
         if proven {
             self.adopt();
@@ -180,7 +225,7 @@ impl Buffers {
     fn signal(&self, sid: libc::pid_t, signal: libc::c_int, supervisor: libc::pid_t) {
         // SAFETY: getpid has no preconditions.
         let own = unsafe { libc::getpid() };
-        for &(pid, started) in &self.proven[..self.proven_len] {
+        for &Member { pid, started, .. } in &self.proven[..self.proven_len] {
             if pid > 1 && pid != own && pid != supervisor {
                 signal_member(pid, started, sid, signal);
             }
@@ -246,6 +291,43 @@ fn start_in_session(pid: libc::pid_t, sid: libc::pid_t) -> Option<u64> {
         return None;
     }
     Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+}
+
+/// The never-reused ids of `pid` and of the process that started it. Both stay the same when that
+/// parent dies. Zeros when the system does not answer: such a member proves nothing by its parent.
+#[cfg(target_os = "macos")]
+fn lineage(pid: libc::pid_t) -> (u64, u64) {
+    /// `PROC_PIDUNIQIDENTIFIERINFO` of XNU's `sys/proc_info.h`.
+    const FLAVOR: libc::c_int = 17;
+    #[repr(C)]
+    struct Ids {
+        _uuid: [u8; 16],
+        id: u64,
+        parent: u64,
+        _versions: [i32; 2],
+        _reserved: [u64; 2],
+    }
+    let mut ids = Ids {
+        _uuid: [0; 16],
+        id: 0,
+        parent: 0,
+        _versions: [0; 2],
+        _reserved: [0; 2],
+    };
+    let size = std::mem::size_of::<Ids>() as libc::c_int;
+    // SAFETY: `ids` is a writable buffer of exactly `size` bytes.
+    let written =
+        unsafe { libc::proc_pidinfo(pid, FLAVOR, 0, (&mut ids as *mut Ids).cast(), size) };
+    if written == size {
+        (ids.id, ids.parent)
+    } else {
+        (0, 0)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn lineage(_pid: libc::pid_t) -> (u64, u64) {
+    (0, 0)
 }
 
 /// The start time of `pid` when it is in session `sid`: both from one read of `/proc/<pid>/stat`.

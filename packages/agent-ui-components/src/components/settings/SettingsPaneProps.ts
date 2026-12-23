@@ -1,4 +1,7 @@
-import type RuntimePane from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type {
+  RuntimePaneProps,
+  RuntimeTab,
+} from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
 import type TerminalPane from "@rightkit/terminal-ui/components/TerminalPane";
 import type TasksPane from "@rightkit/agent-ui-workbench/components/workbench/TasksPane";
 import type { PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
@@ -65,7 +68,7 @@ import type {
 import type { McpDiscoverPanelProps } from "@rightkit/agent-ui-settings/components/settings/marketplace/McpDiscoverPanel";
 import type { SkillMarketplaceProps } from "@rightkit/agent-ui-settings/components/settings/marketplace/SkillMarketplace";
 
-export interface SettingsPaneProps {
+export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   open?: boolean;
   onClose?: () => void;
   settings: OrchestrationSettings | null;
@@ -103,12 +106,12 @@ export interface SettingsPaneProps {
   plugins: PluginManifest[];
   pluginActionPending: string | null;
   pluginInstallDraft: PluginInstallDraft;
-  pluginMarketplacePath: string;
-  pluginMarketplaceEntries: PluginMarketplaceEntry[];
-  pluginMarketplaceQuery: string;
-  pluginMarketplaceSyncDraft: PluginMarketplaceSyncDraft;
-  pluginMarketplaceInstallDraft: PluginMarketplaceInstallDraft;
-  pluginMarketplaceError: string | null;
+  pluginMarketplacePath?: string;
+  pluginMarketplaceEntries?: PluginMarketplaceEntry[];
+  pluginMarketplaceQuery?: string;
+  pluginMarketplaceSyncDraft?: PluginMarketplaceSyncDraft;
+  pluginMarketplaceInstallDraft?: PluginMarketplaceInstallDraft;
+  pluginMarketplaceError?: string | null;
   mcpServers: McpServerRow[];
   mcpProbeResults: Record<string, McpProbeResult>;
   mcpServerModeStatus: McpServerModeStatus | null;
@@ -172,7 +175,7 @@ export interface SettingsPaneProps {
   newSessionWorkspacePending: boolean;
   onNewSessionControls: (controls: NewSessionControls) => void;
   onCreateExecutionWorkspace: () => void;
-  runtimePaneProps?: Parameters<typeof RuntimePane>[0];
+  runtimePaneProps?: RuntimePaneProps<PaneTab>;
   terminalPaneProps?: Parameters<typeof TerminalPane>[0];
   tasksPaneProps?: Parameters<typeof TasksPane>[0];
   config: DaemonConfig | null;
@@ -222,16 +225,18 @@ export interface SettingsPaneProps {
   onPluginInstallDraft: (draft: PluginInstallDraft) => void;
   onPickPluginSource: () => void;
   onInstallPlugin: () => void;
-  onPluginMarketplaceQuery: (query: string) => void;
-  onRefreshPluginMarketplace: () => void;
-  onPluginMarketplaceSyncDraft: (draft: PluginMarketplaceSyncDraft) => void;
-  onSyncPluginMarketplace: () => void;
-  onPluginMarketplaceInstallDraft: (draft: PluginMarketplaceInstallDraft) => void;
-  onInstallMarketplacePlugin: (entry: PluginMarketplaceEntry) => void;
+  onPluginMarketplaceQuery?: (query: string) => void;
+  onRefreshPluginMarketplace?: () => void;
+  onPluginMarketplaceSyncDraft?: (draft: PluginMarketplaceSyncDraft) => void;
+  onSyncPluginMarketplace?: () => void;
+  onPluginMarketplaceInstallDraft?: (draft: PluginMarketplaceInstallDraft) => void;
+  onInstallMarketplacePlugin?: (entry: PluginMarketplaceEntry) => void;
   onMcpDraft: (draft: McpDraft) => void;
   onSaveMcpServer: () => void;
   onRemoveMcpServer: (server: McpServerRow) => void;
   onProbeMcpServer: (server: McpServerRow) => void;
+  onApproveMcpServer?: (server: McpServerRow) => void;
+  onLoginMcpServer?: (server: McpServerRow) => void;
   onRefreshMcp: () => void;
   onRefreshLsp: () => void;
   onLspDraft: (draft: LspWorkspaceServer[]) => void;
@@ -251,7 +256,7 @@ export interface SettingsPaneProps {
   onToggleSkill: () => void;
   onDeleteSkill: () => void;
   onQuarantineSkillProposal: () => void;
-  onMarkSkillProposalBenchmark: (passed: boolean) => void;
+  onRunSkillProposalBenchmark: () => void;
   onReviewSkillDraftProvenance: () => void;
   onCreateSkillTrainingRun: () => void;
   onProposeSkillTrainingCandidate: () => void;
@@ -283,5 +288,6 @@ export interface SettingsPaneProps {
   onExportPermissionRules: () => void;
   onImportPermissionRules: () => void;
   onRefreshPermissions: () => void;
-  onCyclePermissionMode: () => void;
+  onSelectPermissionMode?: (mode: PermissionMode) => void;
+  onCyclePermissionMode?: () => void;
 }

@@ -31,3 +31,6 @@ fn ask_desktop_app() -> Option<EntitlementsSnapshot> {
     }
     serde_json::from_slice(&output.stdout.bytes).ok()
 }
+
+#[cfg(test)]
+mod tests;

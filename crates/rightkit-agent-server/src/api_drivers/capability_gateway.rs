@@ -981,6 +981,9 @@ mod memory_recall_tests {
 
     #[tokio::test]
     async fn memory_recall_scopes_the_search_by_the_session_repository() {
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
         let backend = std::sync::Arc::new(RepositoryRecorder::default());
         let workspace = tempfile::tempdir().expect("workspace");
         let root = workspace.path().to_string_lossy().into_owned();

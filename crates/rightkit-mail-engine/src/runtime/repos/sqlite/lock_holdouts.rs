@@ -23,18 +23,16 @@ impl SqliteMailWriteRepo {
         with_writer(app, |conn| db::take_new_mail(conn, account_id))
     }
 
-    /// Append one audit_log row. Best-effort by convention at call sites
-    /// (audit failures must never fail the operation being audited).
+    /// Append one audit_log row about something that already happened elsewhere and changed nothing
+    /// here. A failure goes to the performance log. A mailbox change uses `db::audit` in its own
+    /// transaction instead.
     pub fn audit(&self, kind: &str, account_id: Option<&str>, detail: &str) {
         let started = std::time::Instant::now();
         let app = &self.app;
         let k = kind.to_string();
         let a = account_id.map(str::to_string);
         let d = detail.to_string();
-        let written = with_writer(app, move |c| -> Result<(), String> {
-            db::audit(c, &k, a.as_deref(), &d);
-            Ok(())
-        });
+        let written = with_writer(app, move |c| db::audit(c, &k, a.as_deref(), &d));
         if let Err(e) = written {
             if !crate::db_gate::is_locked_error(&e) {
                 crate::write_perf_diag(&format!("audit_write_failed kind={kind} reason={e}"));

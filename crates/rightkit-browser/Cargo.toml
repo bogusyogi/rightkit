@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-browser"
-version = "0.3.16"
+version = "0.3.17"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared Chrome DevTools Protocol browser runtime for Right Suite: multi-page sessions, named profiles, real CDP input, observations with stale-ref checks."
@@ -64,6 +64,10 @@ secret-fill = ["dep:rightkit-crypto"]
 # `CHROME_FOR_TESTING_ROOT_ENV`. Off by default: both names are class S3 release-switch selectors, so a
 # release binary must not carry them (bogusyogi/rightkit#1805). Tests, QA runners and dev tools enable it.
 host-env = []
+
+[dev-dependencies]
+# `#[tokio::test(flavor = "multi_thread")]` in the e2e tests; production code needs no multi-thread runtime.
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [package.metadata.rightkit]
 continuous = "held-resource"

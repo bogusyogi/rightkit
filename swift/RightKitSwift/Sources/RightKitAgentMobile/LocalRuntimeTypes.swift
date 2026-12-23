@@ -25,6 +25,11 @@ public struct LocalGoalStatus: Decodable, Equatable, Sendable {
     public let stopReason: String?
 }
 
+extension LocalGoalStatus {
+    public var isStopped: Bool { state == "stopped" }
+    public var canAudit: Bool { state != "auditing" && !isStopped }
+}
+
 public struct LocalRuntimeMCPConfiguration: Encodable, Sendable {
     public var name: String
     public var endpoint: String

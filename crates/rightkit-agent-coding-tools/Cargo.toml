@@ -66,7 +66,7 @@ ignore = "0.4"
 globset = "0.4"
 regex = "1"
 flate2 = "1"
-rightkit-browser = { version = "0.3.7", path = "../rightkit-browser", optional = true }
+rightkit-browser = { version = "0.3.17", path = "../rightkit-browser", optional = true }
 rightkit-ocr = { version = "0.3.0", path = "../rightkit-ocr", default-features = false, features = ["native"], optional = true }
 rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg", features = ["agent_media"], optional = true }
 rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins", optional = true }

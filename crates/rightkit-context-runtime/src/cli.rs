@@ -803,6 +803,10 @@ pub fn blueprint_query_value(query: &[String], cwd: Option<&Path>) -> Result<Val
     if query.is_empty() {
         return Err("blueprint requires a query".into());
     }
+    // `--repo-root`, `--repo <id>=<root>`, `--path` and the positional paths, before any verb runs.
+    if !crate::outside_path::accepted_words(query) {
+        return Err(crate::outside_path::REFUSED.to_owned());
+    }
     if let Some(answer) = crate::blueprint_wire::query_verb(query, cwd) {
         return answer;
     }
@@ -5180,4 +5184,30 @@ fn secret_value_looks_credible(value: &str) -> bool {
         && (compact.chars().any(|character| character.is_ascii_digit())
             || compact.starts_with("sk-")
             || compact.starts_with("ghp_"))
+}
+
+#[cfg(all(test, windows))]
+mod outside_path_query_tests {
+    use super::*;
+
+    #[test]
+    fn a_query_naming_a_network_path_is_refused_before_its_verb_runs() {
+        let net = r"\\name.invalid\share";
+        let repo = format!("a={net}");
+        let path = format!("--path={net}");
+        for line in [
+            &["doctor", "--repo-root", net][..],
+            &["federate", "q", "--repo", &repo],
+            &["read_exact", &path, "--hash", "0"],
+            &["list", "--path", net],
+        ] {
+            let query: Vec<String> = line.iter().map(|word| (*word).to_owned()).collect();
+            let answer = blueprint_query_value(&query, None);
+            assert_eq!(
+                answer,
+                Err(crate::outside_path::REFUSED.to_owned()),
+                "{line:?}"
+            );
+        }
+    }
 }

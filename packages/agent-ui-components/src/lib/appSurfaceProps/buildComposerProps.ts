@@ -40,6 +40,7 @@ export type BuildComposerPropsParams = {
   usageContextTokens: number;
   cacheReadTokens: number;
   usageCacheCreationTokens: number;
+  usageNote?: string;
   permissionMode: PermissionMode;
   runTarget: RunTarget;
   isWorking: boolean;
@@ -106,6 +107,7 @@ export function buildComposerProps(params: BuildComposerPropsParams): ComposerIs
     usageContextTokens: params.usageContextTokens,
     cacheReadTokens: params.cacheReadTokens,
     usageCacheCreationTokens: params.usageCacheCreationTokens,
+    usageNote: params.usageNote,
     permissionMode: params.permissionMode,
     showWorkspaceMenu: params.showWorkspaceMenu,
     showBranchMenu: params.showBranchMenu,

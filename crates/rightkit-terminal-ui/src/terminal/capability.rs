@@ -658,3 +658,242 @@ pub fn rgb_to_ansi16(r: u8, g: u8, b: u8) -> u8 {
     };
     if max > 0xc0 { base + 8 } else { base }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unicode_is_assumed_unless_the_environment_says_otherwise() {
+        assert!(detect_unicode(&env(&[])));
+        assert!(detect_unicode(&env(&[("LANG", "en_US.UTF-8")])));
+        assert!(detect_unicode(&env(&[
+            ("LANG", "C.utf8"),
+            ("TERM", "xterm-256color")
+        ])));
+        assert!(!detect_unicode(&env(&[("TERM", "linux")])));
+        assert!(!detect_unicode(&env(&[("TERM", "dumb")])));
+        assert!(!detect_unicode(&env(&[("LANG", "en_US.ISO-8859-1")])));
+        assert!(!detect_unicode(&env(&[("LC_ALL", "C")])));
+        // LC_ALL outranks LANG.
+        assert!(detect_unicode(&env(&[
+            ("LC_ALL", "en_US.UTF-8"),
+            ("LANG", "C")
+        ])));
+        assert!(!detect_unicode(&env(&[
+            ("RIGHTKIT_ASCII", "1"),
+            ("LANG", "en_US.UTF-8")
+        ])));
+        assert!(detect_unicode(&env(&[
+            ("RIGHTKIT_UNICODE", "1"),
+            ("TERM", "linux")
+        ])));
+    }
+
+    fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn no_color_beats_every_positive_signal() {
+        let e = env(&[
+            ("NO_COLOR", "1"),
+            ("COLORTERM", "truecolor"),
+            ("TERM", "xterm-256color"),
+        ]);
+        assert_eq!(detect_color_depth(&e), ColorDepth::Monochrome);
+    }
+
+    #[test]
+    fn dumb_and_empty_terminals_are_monochrome() {
+        assert_eq!(
+            detect_color_depth(&env(&[("TERM", "dumb")])),
+            ColorDepth::Monochrome
+        );
+        assert_eq!(detect_color_depth(&env(&[])), ColorDepth::Monochrome);
+    }
+
+    #[test]
+    fn colorterm_and_vendor_markers_both_imply_truecolor() {
+        assert_eq!(
+            detect_color_depth(&env(&[("TERM", "xterm"), ("COLORTERM", "truecolor")])),
+            ColorDepth::TrueColor
+        );
+        assert_eq!(
+            detect_color_depth(&env(&[("TERM", "xterm"), ("WEZTERM_PANE", "0")])),
+            ColorDepth::TrueColor
+        );
+    }
+
+    #[test]
+    fn fragile_glyph_cache_terminals_are_stepped_down_despite_claiming_truecolor() {
+        let e = env(&[
+            ("TERM", "xterm-256color"),
+            ("COLORTERM", "truecolor"),
+            ("TERM_PROGRAM", "vscode"),
+        ]);
+        assert_eq!(detect_color_depth(&e), ColorDepth::Ansi256);
+    }
+
+    #[test]
+    fn plain_256_and_bare_named_terminals_degrade_in_order() {
+        assert_eq!(
+            detect_color_depth(&env(&[("TERM", "xterm-256color")])),
+            ColorDepth::Ansi256
+        );
+        assert_eq!(
+            detect_color_depth(&env(&[("TERM", "xterm")])),
+            ColorDepth::Ansi16
+        );
+    }
+
+    #[test]
+    fn multiplexers_are_detected_from_either_env_or_term() {
+        assert_eq!(
+            detect_multiplexer(&env(&[("ZELLIJ", "0")])),
+            Some(Multiplexer::Zellij)
+        );
+        assert_eq!(
+            detect_multiplexer(&env(&[("TMUX", "/tmp/sock")])),
+            Some(Multiplexer::Tmux)
+        );
+        assert_eq!(
+            detect_multiplexer(&env(&[("TERM", "screen-256color")])),
+            Some(Multiplexer::Screen)
+        );
+        assert_eq!(detect_multiplexer(&env(&[("TERM", "xterm")])), None);
+    }
+
+    /// WT_SESSION is the reliable WT marker (Codex detection);
+    /// TERM_PROGRAM is the fallback spelling.
+    #[test]
+    fn windows_terminal_is_detected_from_wt_session_or_term_program() {
+        assert!(detect_windows_terminal(&env(&[("WT_SESSION", "guid")])));
+        assert!(detect_windows_terminal(&env(&[(
+            "TERM_PROGRAM",
+            "WindowsTerminal"
+        )])));
+        assert!(!detect_windows_terminal(&env(&[("TERM", "xterm")])));
+        // Detection lands on the profile-facing capability too.
+        assert!(detect(&env(&[("WT_SESSION", "guid")])).windows_terminal);
+        assert!(!detect(&env(&[("TERM", "xterm")])).windows_terminal);
+    }
+
+    #[test]
+    fn a_multiplexer_disables_images_even_in_a_capable_terminal() {
+        let e = env(&[("KITTY_WINDOW_ID", "1"), ("TMUX", "/tmp/sock")]);
+        let mux = detect_multiplexer(&e);
+        assert_eq!(detect_image_protocol(&e, mux), ImageProtocol::None);
+    }
+
+    #[test]
+    fn image_protocol_picks_kitty_and_iterm_from_their_own_markers() {
+        let kitty = env(&[("KITTY_WINDOW_ID", "1")]);
+        assert_eq!(detect_image_protocol(&kitty, None), ImageProtocol::Kitty);
+
+        let iterm = env(&[("TERM_PROGRAM", "iTerm.app")]);
+        assert_eq!(detect_image_protocol(&iterm, None), ImageProtocol::ITerm2);
+
+        let plain = env(&[("TERM", "xterm-256color")]);
+        assert_eq!(detect_image_protocol(&plain, None), ImageProtocol::None);
+    }
+
+    #[test]
+    fn dark_navy_does_not_collapse_to_black() {
+        // The regression this whole function exists for: naive rounding sends
+        // dark blues to the cube origin, losing the hue entirely.
+        let code = rgb_to_xterm256(0x00, 0x00, 0x5f);
+        assert_ne!(code, 16, "navy collapsed to black");
+    }
+
+    // ── S:I4 OSC52 fallback chain ───────────────────────────────────────
+    #[test]
+    fn ssh_session_uses_plain_osc52() {
+        let e = env(&[("SSH_CONNECTION", "1.2 2.3 3.4 22"), ("TERM", "xterm")]);
+        assert_eq!(clipboard_strategy(&e), ClipboardStrategy::Osc52);
+        assert!(is_ssh_session(&e));
+        let seq = clipboard_osc52_for_env("hi", &e);
+        assert!(
+            seq.starts_with("\x1b]52;c;"),
+            "ssh must use plain OSC52, got {seq:?}"
+        );
+        assert!(!seq.contains("tmux"), "ssh must not wrap for tmux");
+    }
+
+    #[test]
+    fn tmux_session_uses_wrapped_osc52() {
+        let e = env(&[("TMUX", "/tmp/tmux-1000"), ("TERM", "screen-256color")]);
+        assert_eq!(
+            clipboard_strategy(&e),
+            ClipboardStrategy::NativeWithOsc52Fallback
+        );
+        let seq = clipboard_osc52_for_env("hello", &e);
+        assert!(seq.starts_with("\x1bPtmux;"), "tmux must wrap, got {seq:?}");
+        assert!(seq.contains("]52;c;"), "wrapped must still carry OSC52");
+    }
+
+    #[test]
+    fn plain_session_falls_back_to_native_with_osc52() {
+        let e = env(&[("TERM", "xterm-256color")]);
+        assert_eq!(
+            clipboard_strategy(&e),
+            ClipboardStrategy::NativeWithOsc52Fallback
+        );
+        let seq = clipboard_osc52_for_env("plain", &e);
+        assert!(seq.starts_with("\x1b]52;c;"));
+        assert!(!seq.contains("tmux"));
+    }
+
+    #[test]
+    fn osc52_sequences_are_valid_base64_and_round_trip() {
+        let cases = ["", "a", "hello", "hello world", "\u{1F600} emoji"];
+        for text in cases {
+            let seq = osc52_sequence(text);
+            // Extract base64 payload between ";" and "\x07".
+            let payload = seq
+                .strip_prefix("\x1b]52;c;")
+                .and_then(|s| s.strip_suffix("\x07"))
+                .expect("plain OSC52 shape");
+            // Re-decode manually to prove it matches input bytes.
+            let decoded = {
+                let mut out = Vec::new();
+                let mut buf: u32 = 0;
+                let mut bits: usize = 0;
+                for c in payload.chars() {
+                    if c == '=' {
+                        break;
+                    }
+                    let val = match c {
+                        'A'..='Z' => c as u32 - 'A' as u32,
+                        'a'..='z' => c as u32 - 'a' as u32 + 26,
+                        '0'..='9' => c as u32 - '0' as u32 + 52,
+                        '+' => 62,
+                        '/' => 63,
+                        _ => panic!("unexpected b64 char {c}"),
+                    };
+                    buf = (buf << 6) | val;
+                    bits += 6;
+                    if bits >= 8 {
+                        bits -= 8;
+                        out.push(((buf >> bits) & 0xFF) as u8);
+                    }
+                }
+                out
+            };
+            assert_eq!(decoded, text.as_bytes(), "round-trip failed for {text:?}");
+        }
+    }
+
+    #[test]
+    fn ssh_inside_tmux_uses_tmux_passthrough() {
+        let e = env(&[
+            ("SSH_CONNECTION", "1 2 3 4"),
+            ("TMUX", "/tmp/tmux"),
+            ("TERM", "tmux-256color"),
+        ]);
+        assert_eq!(clipboard_strategy(&e), ClipboardStrategy::Osc52Tmux);
+    }
+}

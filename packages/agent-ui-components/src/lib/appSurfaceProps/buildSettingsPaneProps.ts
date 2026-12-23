@@ -33,7 +33,8 @@ export type BuildSettingsPanePropsParams = {
   setSettingsTab: (tab: SettingsTab) => void;
   selected: SettingsPaneProps["selectedSession"];
   permissionMode: PermissionMode;
-  permissionModeCycle: () => Promise<void>;
+  selectPermissionMode?: (mode: PermissionMode) => Promise<void>;
+  permissionModeCycle?: () => Promise<void>;
   orchestration: Pick<
     UseOrchestrationSettingsReturn,
     | "settings"
@@ -62,6 +63,8 @@ export type BuildSettingsPanePropsParams = {
     | "submit"
     | "remove"
     | "probe"
+    | "approve"
+    | "login"
     | "load"
   >;
   lsp: UseLspSettingsReturn;
@@ -110,7 +113,9 @@ export type BuildSettingsPanePropsParams = {
   newSessionWorkspaceRoot: string;
 };
 
-export function buildSettingsPaneProps(params: BuildSettingsPanePropsParams): SettingsPaneProps {
+export function buildSettingsPaneProps(
+  params: BuildSettingsPanePropsParams,
+): Omit<SettingsPaneProps, "runtimePaneProps"> {
   const {
     config,
     workspaceRoot,
@@ -119,6 +124,7 @@ export function buildSettingsPaneProps(params: BuildSettingsPanePropsParams): Se
     setSettingsTab,
     selected,
     permissionMode,
+    selectPermissionMode,
     permissionModeCycle,
     orchestration,
     skills,
@@ -329,6 +335,8 @@ export function buildSettingsPaneProps(params: BuildSettingsPanePropsParams): Se
     onSaveMcpServer: () => void mcp.submit(config, workspaceRoot, setStatus),
     onRemoveMcpServer: (server) => void mcp.remove(config, workspaceRoot, server, setStatus),
     onProbeMcpServer: (server) => void mcp.probe(config, workspaceRoot, server, setStatus),
+    onApproveMcpServer: (server) => void mcp.approve(config, workspaceRoot, server, setStatus),
+    onLoginMcpServer: (server) => void mcp.login(config, workspaceRoot, server, setStatus),
     onRefreshMcp: () => void mcp.load(config, workspaceRoot, setStatus),
     onRefreshLsp: () => void lsp.loadLsp(),
     onLspDraft: lsp.setLspDraft,
@@ -348,8 +356,8 @@ export function buildSettingsPaneProps(params: BuildSettingsPanePropsParams): Se
     onToggleSkill: () => void skills.toggleSelectedSkill(),
     onDeleteSkill: () => void skills.deleteSelectedSkill(),
     onQuarantineSkillProposal: () => void skills.quarantineSelectedSkillProposal(),
-    onMarkSkillProposalBenchmark: (passed: boolean) =>
-      void skills.markSelectedSkillProposalBenchmark(passed),
+    onRunSkillProposalBenchmark: () =>
+      void skills.runSelectedSkillProposalBenchmark(),
     onReviewSkillDraftProvenance: () => void skills.reviewSkillDraftProvenance(),
     onCreateSkillTrainingRun: () => void skills.createSkillTrainingRun(),
     onProposeSkillTrainingCandidate: () =>
@@ -400,7 +408,10 @@ export function buildSettingsPaneProps(params: BuildSettingsPanePropsParams): Se
         selected?.workspaceRoot || workspaceRoot,
         setStatus,
       ),
-    onCyclePermissionMode: () => void permissionModeCycle(),
+    onSelectPermissionMode: selectPermissionMode
+      ? (mode) => void selectPermissionMode(mode)
+      : undefined,
+    onCyclePermissionMode: permissionModeCycle ? () => void permissionModeCycle() : undefined,
     newSessionControls: params.newSessionControls,
     modelOptions: params.modelOptions,
     newSessionWorkspaces: params.newSessionWorkspaces,

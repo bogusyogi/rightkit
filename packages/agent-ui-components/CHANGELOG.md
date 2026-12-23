@@ -2,6 +2,13 @@
 
 ## 0.2.0 (unpublished)
 
+- `ComposerIsland` and `buildComposerProps` take an optional `usageNote`, shown in the usage panel; `buildComposerProps` has its own entry point.
+- `SettingsPaneProps` and `buildSettingsPaneProps` have their own entry points and serve the desktop app: MCP approve and login, the skill benchmark run and `onSelectPermissionMode` are supported; handlers and fields only one host has are optional; `runtimePaneProps` takes the host's runtime tab type; `SettingsTab` includes `shortcuts`.
+- **Breaking:** `hooks/app/useAppSurfaces` (now an entry point), `buildSettingsSurface` and `buildSessionSurfaces` take the host's settings pane and composer builders. The surfaces wire sidebar archiving, forward `selectPermissionMode` and `usageNote`, and block model switching until a session exists.
+- `AssistantMessage` has its own entry point and takes `textClassName` and `contentLook`.
+- `BrowserPane` has its own entry point and takes `look` (class names, the empty-state words and an optional empty-state mark).
+- `SkillsTab` has its own entry point and takes `look` (`skillsTabLook`: class names and an `Offline` slot), passed down to every skill panel. A skill proposal now has one "Run benchmark" button (`onRunBenchmark`, `onRunSkillProposalBenchmark`) in place of Pass and Fail.
+- `lib/appSurfaceProps/shared` (header builders, connection label, `WorkbenchContentProps`), `buildSidebarProps` (takes `onArchive`) and `buildWorkbenchProps` are exported from their own entry points; the desktop app copies are removed.
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. `SkillEffectsText` is gone; use `skillEffectsText` in `@rightkit/agent-ui-settings`.
 - QA scenarios, the `?qa=1` branches and the licence-gate QA bypass are gone; the opened-urls event, stored conductor model key, skill metadata key and template export name follow `setHostAppName()`; `AppBody` draws the current `AppShellHeader` and takes `onOpenPalette` and `banner`; `readReply` reads `90`, `90%` and `9/10`, and `activityFileChangeStats` counts changed lines that start with `--` or `++`; the memory pane and `RecoverableFileOperationToast` are removed (their daemon routes are gone).
 - New `hooks/app/surfaces/sessionActions` (rename, archive, fork, delete and continue-on-account; archiving clears the selection only when the archived session is selected) and `lib/onboardingGate`.

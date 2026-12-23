@@ -230,3 +230,43 @@ pub mod build_script {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamp_known_values() {
+        assert_eq!(utc_stamp(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc_stamp(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(utc_stamp(1_760_000_000), "2025-10-09T08:53:20Z");
+    }
+
+    #[test]
+    fn defaults_and_override() {
+        let b = BuildIdentity::from_compile_time(None, Some("1"), None, None, None, "1.0.0");
+        assert_eq!(b.git_rev, "unknown");
+        assert!(b.dirty);
+        let b = b.with_runtime_override(|k| (k == ENV_CHANNEL).then(|| "beta".to_string()));
+        assert_eq!(b.channel, "beta");
+        assert!(b.display().starts_with("1.0.0+unknown-dirty"));
+    }
+}
+
+#[cfg(test)]
+mod env_file_tests {
+    use super::build_script::set_env_from_file;
+
+    #[test]
+    fn a_file_becomes_a_one_line_variable_and_a_missing_one_changes_nothing() {
+        let var = "RIGHTKIT_TEST_ENV_FROM_FILE";
+        let path = std::env::temp_dir().join(format!("rk-env-file-{}", std::process::id()));
+        assert!(!set_env_from_file(var, &path));
+        assert!(std::env::var_os(var).is_none());
+
+        std::fs::write(&path, "{\r\n \"a\": 1\n}\n").expect("write");
+        assert!(set_env_from_file(var, &path));
+        assert_eq!(std::env::var(var).expect("set"), "{ \"a\": 1}");
+        std::fs::remove_file(&path).expect("clean up");
+    }
+}

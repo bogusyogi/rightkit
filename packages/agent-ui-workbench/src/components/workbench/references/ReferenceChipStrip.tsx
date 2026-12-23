@@ -2,6 +2,7 @@ import { memo } from "react";
 
 import ReferenceChip from "./ReferenceChip.js";
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
+import type { ReferenceChipLook } from "./ReferenceChip.js";
 
 // Renders the typed-reference chip strip in two modes:
 // - composer: horizontal compact thumbnails, tightly packed above the textarea.
@@ -25,7 +26,8 @@ function ReferenceChipStripImpl({
   onAction,
   compact = true,
   ariaLabel,
-}: ReferenceChipStripProps) {
+  look,
+}: ReferenceChipStripProps & { look?: Partial<ReferenceChipLook> }) {
   if (!Array.isArray(references) || references.length === 0) return null;
   return (
     <ul
@@ -36,7 +38,7 @@ function ReferenceChipStripImpl({
     >
       {references.map((ref) => (
         <li key={ref.id}>
-          <ReferenceChip
+          <ReferenceChip look={look}
             reference={ref}
             onRemove={onRemove}
             onAction={onAction}

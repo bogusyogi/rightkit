@@ -11,6 +11,9 @@ data class SessionSummary(
     val workspaceRoot: String?,
     val updatedAt: String?,
 ) {
+    /** The model, workspace and update time the daemon gave, leaving out the ones it did not. */
+    val details: List<String> get() = listOfNotNull(model.ifEmpty { null }, workspaceRoot, updatedAt)
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("title", title)

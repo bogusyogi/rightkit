@@ -3,8 +3,9 @@
 
 use crate::documents::DocumentBackend;
 use crate::error::{broker_error, WorkspaceError};
-use crate::explorer::fs_io_error;
-use crate::grants::PathGrants;
+use crate::explorer::{fs_io_error, require_open_links, require_opened_folder};
+use crate::grants::{granted_file, PathGrants};
+use crate::path_text::{read_text, same_folder};
 use crate::store::{Db, FileEntry, PinEntry};
 
 pub fn clamp_recent_limit(limit: Option<i64>) -> i64 {
@@ -57,7 +58,7 @@ pub fn is_pinned_path(
     grants: &dyn PathGrants,
     path: &str,
 ) -> Result<bool, WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     db.is_pinned(&path).map_err(WorkspaceError::from)
 }
 
@@ -68,7 +69,7 @@ pub fn toggle_pin(
     path: &str,
     display_name: &str,
 ) -> Result<bool, WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     let format = docs.format_of(&path).to_string();
     db.toggle_pin(&path, display_name, &format)
         .map_err(WorkspaceError::from)
@@ -77,6 +78,8 @@ pub fn toggle_pin(
 /// All pins (files AND directories) in stored pin order. File rows are returned with a live read
 /// grant, so the row is directly openable the way an explorer row is. Directory pins hold no
 /// grant (grants cover file content only). Rows whose target vanished since pinning are skipped.
+/// Looking at a stored folder pin is all right: only the user's own pins are stored, a network one
+/// only for a folder that was already open (see [`toggle_pin_dir`]).
 pub fn list_pins(db: &Db, grants: &dyn PathGrants) -> Result<Vec<PinEntry>, WorkspaceError> {
     let rows = db.list_pins()?;
     let mut out = Vec::with_capacity(rows.len());
@@ -97,8 +100,10 @@ pub fn list_pins(db: &Db, grants: &dyn PathGrants) -> Result<Vec<PinEntry>, Work
     Ok(out)
 }
 
-/// Pin or unpin a DIRECTORY (the explorer sidebar's pinned folders). No grant is involved; the
-/// path is canonicalized and must exist and be a directory. Returns the new pinned state.
+/// Pin or unpin a DIRECTORY (the explorer sidebar's pinned folders). Unpinning a stored pin goes
+/// by its text, so it works when its server is gone. Otherwise the path is canonicalized and must
+/// exist and be a directory; a network path must first pass the explorer's text check (see
+/// [`crate::explorer`]), because a pin opens everything below it. Returns the new pinned state.
 pub fn toggle_pin_dir(
     db: &Db,
     grants: &dyn PathGrants,
@@ -106,6 +111,17 @@ pub fn toggle_pin_dir(
     path: &str,
     display_name: &str,
 ) -> Result<bool, WorkspaceError> {
+    let network = read_text(path).0;
+    let stored = db.list_pins()?.into_iter().find(|pin| {
+        pin.kind == "dir" && (pin.path == path || (network && same_folder(&pin.path, path)))
+    });
+    if let Some(pin) = stored {
+        return db
+            .toggle_pin_dir(&pin.path, display_name)
+            .map_err(WorkspaceError::from);
+    }
+    require_opened_folder(db, grants, path)?;
+    require_open_links(db, grants, path)?;
     let canon = std::fs::canonicalize(path).map_err(|e| fs_io_error(app_name, path, e))?;
     if !canon.is_dir() {
         return Err(WorkspaceError::FileNotFound(format!(
@@ -124,7 +140,7 @@ pub fn record_recent(
     path: &str,
     display_name: &str,
 ) -> Result<(), WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     let format = docs.format_of(&path).to_string();
     db.record_recent(&path, display_name, &format)
         .map_err(WorkspaceError::from)
@@ -138,7 +154,7 @@ pub fn save_view_state(
     last_view: &str,
     view_meta: Option<&str>,
 ) -> Result<(), WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     let format = docs.format_of(&path).to_string();
     let display_name = std::path::Path::new(&path)
         .file_name()
@@ -157,7 +173,7 @@ pub fn save_session(
     // Only persist paths that the broker recognizes (have a live grant). Silently skip others.
     let valid: Vec<(String, bool)> = tabs
         .into_iter()
-        .filter(|(path, _)| grants.require_existing_file(path).is_ok())
+        .filter(|(path, _)| granted_file(path, grants).is_ok())
         .collect();
     let refs: Vec<(&str, bool)> = valid.iter().map(|(p, a)| (p.as_str(), *a)).collect();
     db.save_session(&refs).map_err(WorkspaceError::from)
@@ -180,4 +196,16 @@ pub fn load_session(
 
 pub fn clear_session(db: &Db) -> Result<(), WorkspaceError> {
     db.clear_session().map_err(WorkspaceError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_limit_is_clamped() {
+        assert_eq!(clamp_recent_limit(None), 20);
+        assert_eq!(clamp_recent_limit(Some(0)), 1);
+        assert_eq!(clamp_recent_limit(Some(500)), 50);
+    }
 }

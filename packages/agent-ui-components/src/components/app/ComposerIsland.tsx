@@ -24,6 +24,7 @@ import { useComposerModeStore, type ComposerMode } from "@rightkit/agent-ui-core
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useEnvironmentsStore } from "@rightkit/agent-ui-core/state/environmentsStore";
 import ReferenceChipStrip from "@rightkit/agent-ui-workbench/components/workbench/references/ReferenceChipStrip";
+import ClampedText from "@rightkit/agent-ui-workbench/components/workbench/ClampedText";
 // Composer-specific helpers are kept in this component's existing utility import.
 import { WorkspaceStrip } from "./composerIsland/Chips.js";
 import { ComposerActivityStack } from "./composerIsland/ComposerActivityStack.js";
@@ -174,6 +175,7 @@ export interface ComposerIslandProps {
   usageContextTokens: number;
   cacheReadTokens: number;
   usageCacheCreationTokens: number;
+  usageNote?: string;
   permissionMode: PermissionMode;
   /** Compact the conversation. Rendered only when there is something to compact. */
   onCompact?: () => void;
@@ -283,6 +285,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
     usageContextTokens,
     cacheReadTokens,
     usageCacheCreationTokens,
+    usageNote,
     permissionMode,
     onCompact,
     canCompact = false,
@@ -482,7 +485,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
     cacheCreationTokens: usageCacheCreationTokens,
     costUsd,
   });
-  const hasUsage = tokensTotal > 0 || costUsd > 0;
+  const hasUsage = tokensTotal > 0 || costUsd > 0 || Boolean(usageNote);
   const isQueuing = sendAction === "queue";
   const sendLabel = { stop: "Stop", queue: "Queue", goal: "Start goal", send: "Send" }[sendAction];
   const sendIsPrimary = !isWorking && hasOutgoingPayload && !disabled;
@@ -1262,6 +1265,13 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                   cacheCreationTokens={usageCacheCreationTokens}
                   costUsd={costUsd}
                 />
+                {usageNote ? (
+                  <ClampedText
+                    text={usageNote}
+                    label="the session cost"
+                    className="mt-2 text-[12px] text-text-3"
+                  />
+                ) : null}
               </div>
             </details>
           ) : null}

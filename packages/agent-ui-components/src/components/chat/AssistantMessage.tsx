@@ -1,4 +1,4 @@
-import RenderedMessageContent from "@rightkit/agent-ui-workbench/components/workbench/RenderedMessageContent";
+import RenderedMessageContent, { type RenderedMessageLook } from "@rightkit/agent-ui-workbench/components/workbench/RenderedMessageContent";
 import ThinkingIndicator from "./ThinkingIndicator.js";
 
 // AssistantMessage — left-aligned plain-text response on the chat canvas.
@@ -14,6 +14,8 @@ export interface AssistantMessageProps {
   tokenCount?: number;
   thinkingStatus?: string;
   maxWidthClass?: string;
+  textClassName?: string;
+  contentLook?: RenderedMessageLook;
 }
 
 export default function AssistantMessage({
@@ -23,6 +25,8 @@ export default function AssistantMessage({
   tokenCount = 0,
   thinkingStatus,
   maxWidthClass = "max-w-[80%]",
+  textClassName = "text-[14px] leading-relaxed text-text",
+  contentLook,
 }: AssistantMessageProps) {
   const trimmed = content.trim();
   return (
@@ -31,8 +35,8 @@ export default function AssistantMessage({
       className={`flex flex-col gap-2 self-start ${maxWidthClass}`}
     >
       {trimmed ? (
-        <article className="text-[14px] leading-relaxed text-text">
-          <RenderedMessageContent content={trimmed} />
+        <article className={textClassName}>
+          <RenderedMessageContent content={trimmed} look={contentLook} />
         </article>
       ) : null}
       {isThinking ? (

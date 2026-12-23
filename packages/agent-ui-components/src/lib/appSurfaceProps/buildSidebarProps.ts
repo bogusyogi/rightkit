@@ -37,6 +37,7 @@ export type BuildSidebarPropsParams = {
   searchSnippets: Parameters<typeof Sidebar>[0]["searchSnippets"];
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
+  onArchive?: (id: string) => void;
   onNewSession: (
     driverKind?: Parameters<typeof Sidebar>[0]["newSessionControls"]["driverKind"],
   ) => void;
@@ -63,6 +64,7 @@ export function buildSidebarProps(params: BuildSidebarPropsParams): Parameters<t
     searchSnippets: params.searchSnippets,
     onSelect: params.onSelect,
     onDelete: params.onDelete,
+    onArchive: params.onArchive,
     onNewSession: params.onNewSession,
     onForkCurrentSession: params.onForkCurrentSession,
     onNewSessionControls: params.onNewSessionControls,

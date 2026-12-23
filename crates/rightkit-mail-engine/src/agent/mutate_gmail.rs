@@ -8,6 +8,7 @@
 
 use super::draft::DraftFailure;
 use super::mutate::{ModifyFailure, ModifyRequest, BATCH};
+use crate::google::Google;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::time::timeout;
@@ -16,16 +17,13 @@ const MODIFY_DEADLINE: Duration = Duration::from_secs(15);
 
 /// A failure carries the count of whole batches Gmail took before it, so the
 /// audit row can say the change may be partly applied.
-pub(super) async fn run(
-    (cid, secret, refresh): (String, String, String),
-    req: &ModifyRequest,
-) -> Result<(), ModifyFailure> {
+pub(super) async fn run(g: &Google, req: &ModifyRequest) -> Result<(), ModifyFailure> {
     let add: Vec<&str> = req.add.iter().map(String::as_str).collect();
     let remove: Vec<&str> = req.remove.iter().map(String::as_str).collect();
     let done = AtomicUsize::new(0);
     let all = async {
         for chunk in req.message_ids.chunks(BATCH) {
-            crate::gmail::modify_labels(&cid, &secret, &refresh, chunk, &add, &remove).await?;
+            crate::gmail::modify_labels_with(g, chunk, &add, &remove).await?;
             done.fetch_add(1, Ordering::SeqCst);
         }
         Ok::<(), String>(())

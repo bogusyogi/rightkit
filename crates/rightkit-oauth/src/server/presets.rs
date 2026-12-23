@@ -214,3 +214,6 @@ fn register_at(
         redirect_uris: returned,
     })
 }
+
+#[cfg(test)]
+mod tests;

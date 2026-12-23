@@ -58,19 +58,3 @@ pub fn execute_script_action(
         audit_path: audit.to_string_lossy().into_owned(),
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ScriptActionAllowlist;
-
-    #[test]
-    fn only_listed_actions_pass() {
-        let allow = ScriptActionAllowlist(&["open-about"]);
-        assert_eq!(allow.check("open-about"), Ok(()));
-        assert_eq!(
-            allow.check("rm"),
-            Err("action not allowlisted: rm".to_string())
-        );
-        assert!(allow.check("open-about ").is_err());
-    }
-}

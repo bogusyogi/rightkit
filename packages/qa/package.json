@@ -51,7 +51,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --import ./ts-register.mjs --test test/installed-harness.test.mjs",
+    "test": "tsc -p tsconfig.json && node --test test/page-probe.test.mjs && node --import ./ts-register.mjs --test test/ios.test.mjs && node --import ./ts-register.mjs --test test/installed-harness.test.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

@@ -1,6 +1,7 @@
 import { Button, Dialog } from "@rightkit/react-shell/react";
 import { type CustomizableShortcutAction, type ShortcutActionId } from "@rightkit/agent-ui-core/lib/shortcuts/schema";
 import { formatShortcutForDisplay, isRiskyBrowserShortcut, type ShortcutCombo } from "@rightkit/agent-ui-core/lib/shortcuts/bindings";
+import { positional } from "@rightkit/agent-ui-core/lib/positional";
 import { useShortcutRecording } from "./useShortcutRecording.js";
 export { type ShortcutRecordingState, settleShortcutRecordingState, updateShortcutRecordingState } from "./shortcutRecording.js";
 
@@ -11,7 +12,14 @@ interface ShortcutRecordingDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-export default function ShortcutRecordingDialog({ action, overrides, onSave, onOpenChange }: ShortcutRecordingDialogProps) {
+export default function ShortcutRecordingDialog({
+  action,
+  overrides,
+  onSave,
+  onOpenChange,
+  captureClassName = "mt-4 flex min-h-28 w-full items-center justify-center rounded-lg border border-line bg-panel-2 px-4 py-5 text-center outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
+  waitingClassName = "text-[12px] text-text-3",
+}: ShortcutRecordingDialogProps & { captureClassName?: string; waitingClassName?: string }) {
   const {
     recording,
     recordingRef,
@@ -40,17 +48,16 @@ export default function ShortcutRecordingDialog({ action, overrides, onSave, onO
         type="button"
         tabIndex={0}
         ref={recordingRef}
-        className="mt-4 flex min-h-28 w-full items-center justify-center rounded-lg border border-line bg-panel-2 px-4 py-5 text-center outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        className={captureClassName}
         onKeyDown={(event) => handleRecordingEvent(event, "keydown")}
         onKeyUp={(event) => handleRecordingEvent(event, "keyup")}
         onBlur={clearLivePreview}
         aria-label="Shortcut recorder"
       >
         <span className="flex flex-wrap items-center justify-center gap-2">
-          {recording.chords.map((chord, index) => (
+          {positional(recording.chords).map(({ position, value: chord }) => (
             <kbd
-              // biome-ignore lint/suspicious/noArrayIndexKey: repeated chords have no stable identity.
-              key={`${chord}-${index}`}
+              key={`${chord}-${position}`}
               className="rounded-md border border-line bg-bg px-3 py-2 text-[12px] font-mono text-text"
             >
               {formatShortcutForDisplay(chord)}
@@ -61,7 +68,7 @@ export default function ShortcutRecordingDialog({ action, overrides, onSave, onO
               {formatShortcutForDisplay(recording.livePreview)}
             </kbd>
           ) : null}
-          {recording.chords.length === 0 && !recording.livePreview ? <span className="text-[12px] text-text-3">Waiting for a key…</span> : null}
+          {recording.chords.length === 0 && !recording.livePreview ? <span className={waitingClassName}>Waiting for a key…</span> : null}
         </span>
       </button>
 

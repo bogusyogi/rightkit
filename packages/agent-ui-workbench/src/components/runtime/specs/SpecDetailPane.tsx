@@ -20,51 +20,54 @@ import type {
 import type {
   SpecFinding,
 } from "@rightkit/agent-ui-core/lib/types";
+import { presentSpecsLook, type SpecsLook } from "./specsLook.js";
 
-function SpecMetric({ label, value }: { label: string; value: number }) {
+function SpecMetric({ label, value, look }: { label: string; value: number } & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   return (
     <div className="rounded-md border border-line bg-panel px-3 py-2">
-      <span className="block text-[10px] font-semibold uppercase text-text-3">{label}</span>
+      <span className={l.metricLabel}>{label}</span>
       <span className="mt-1 block text-[15px] font-semibold text-text">{value}</span>
     </div>
   );
 }
 
-function SpecMetricStrip({ spec }: SpecMetricStripProps) {
+function SpecMetricStrip({ spec, look }: SpecMetricStripProps & { look?: Partial<SpecsLook> }) {
   return (
     <div className="mt-3 grid grid-cols-4 gap-2">
-      <SpecMetric label="Stories" value={spec.userStories.length} />
-      <SpecMetric label="Requirements" value={spec.functionalRequirements.length} />
-      <SpecMetric label="Criteria" value={spec.successCriteria.length} />
-      <SpecMetric label="Constitution" value={spec.constitutionSources.length} />
+      <SpecMetric look={look} label="Stories" value={spec.userStories.length} />
+      <SpecMetric look={look} label="Requirements" value={spec.functionalRequirements.length} />
+      <SpecMetric look={look} label="Criteria" value={spec.successCriteria.length} />
+      <SpecMetric look={look} label="Constitution" value={spec.constitutionSources.length} />
     </div>
   );
 }
 
-function WorkflowSection({ title, meta, rows, empty }: WorkflowSectionProps) {
+function WorkflowSection({ title, meta, rows, empty, look }: WorkflowSectionProps & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   return (
-    <div className="rounded border border-line bg-bg px-2.5 py-2">
+    <div className={l.workflowCard}>
       <div className="flex min-w-0 items-center gap-2">
-        <strong className="shrink-0 text-[11px] text-text-2">{title}</strong>
-        <span className="min-w-0 truncate text-[10px] text-text-3">{meta}</span>
+        <strong className={l.workflowTitle}>{title}</strong>
+        <span className={l.workflowMeta}>{meta}</span>
       </div>
       {rows.length ? (
         <div className="mt-1.5 grid gap-1">
           {rows.map((row) => (
             <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2" key={row.id}>
-              <code className="text-[10px] text-accent-2">{row.label}</code>
-              <span className="min-w-0 truncate text-[11px] text-text-2">{row.detail}</span>
+              <code className={l.workflowRowLabel}>{row.label}</code>
+              <span className={l.workflowRowDetail}>{row.detail}</span>
             </div>
           ))}
         </div>
       ) : (
-        <p className="mt-1.5 text-[11px] text-text-3">{empty}</p>
+        <p className={l.workflowEmpty}>{empty}</p>
       )}
     </div>
   );
 }
 
-function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflowPanelProps) {
+function SpecWorkflowPanel({ clarify, plan, checklist, implement, look }: SpecWorkflowPanelProps & { look?: Partial<SpecsLook> }) {
   if (!clarify && !plan && !checklist && !implement) return null;
   return (
     <div className="mt-3 grid gap-2 rounded-md border border-line bg-panel px-3 py-3">
@@ -72,7 +75,7 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
         <strong className="text-[12px] text-text">Spec workflow</strong>
       </div>
       {clarify ? (
-        <WorkflowSection
+        <WorkflowSection look={look}
           title="Clarify"
           meta={`${clarify.questions.length} questions · next ${clarify.nextAction}`}
           rows={clarifyRows(clarify)}
@@ -80,7 +83,7 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
         />
       ) : null}
       {plan ? (
-        <WorkflowSection
+        <WorkflowSection look={look}
           title="Plan"
           meta={`${plan.createdTaskCount} new tasks · ${plan.skippedExistingCount} already covered`}
           rows={planRows(plan)}
@@ -88,7 +91,7 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
         />
       ) : null}
       {checklist ? (
-        <WorkflowSection
+        <WorkflowSection look={look}
           title="Checklist"
           meta={`${checklist.blockerCount} blockers · ${checklist.warningCount} warnings`}
           rows={openChecklistRows(checklist)}
@@ -96,7 +99,7 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
         />
       ) : null}
       {implement ? (
-        <WorkflowSection
+        <WorkflowSection look={look}
           title="Implement"
           meta={implement.sessionId ? `session ${implement.sessionId}` : "prompt prepared"}
           rows={[implementRow(implement, "Implementation prompt ready.")]}
@@ -107,7 +110,8 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
   );
 }
 
-function SpecCompletionGate({ completion }: SpecCompletionGateProps) {
+function SpecCompletionGate({ completion, look }: SpecCompletionGateProps & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   const coverage = completion.coverage;
   const { tone, findings } = specCompletionGate(completion);
   const gateClass = {
@@ -120,16 +124,16 @@ function SpecCompletionGate({ completion }: SpecCompletionGateProps) {
   return (
     <div className="mt-3 rounded-md border border-line bg-panel px-3 py-3">
       <div className="flex min-w-0 items-center gap-2">
-        <span className={`rounded border bg-bg px-2 py-0.5 text-[10px] font-semibold ${gateClass}`}>
+        <span className={`${l.gateBadge} ${gateClass}`}>
           {gateLabel}
         </span>
         <strong className="min-w-0 flex-1 truncate text-[12px] text-text">Completion gate</strong>
-        <span className="shrink-0 text-[11px] text-text-3">
+        <span className={l.gateMeta}>
           {completion.blockerCount} blockers · {completion.warningCount} warnings
         </span>
       </div>
       {coverage ? (
-        <p className="mt-2 text-[11px] text-text-3">
+        <p className={l.gateNote}>
           {coverage.requirementsWithTasks}/{coverage.requirementCount} requirements mapped ·{" "}
           {coverage.tasksWithMapping}/{coverage.taskCount} tasks mapped ·{" "}
           {coverage.buildableCriteriaWithEvidence}/{coverage.successCriteriaCount} criteria
@@ -140,16 +144,16 @@ function SpecCompletionGate({ completion }: SpecCompletionGateProps) {
         <div className="mt-2 grid gap-1.5">
           {findings.map((finding: SpecFinding) => (
             <div
-              className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 rounded border border-line bg-bg px-2 py-1.5"
+              className={l.findingRow}
               key={finding.id}
             >
-              <code className="text-[10px] text-accent-2">{finding.kind}</code>
-              <span className="min-w-0 truncate text-[11px] text-text-2">{finding.message}</span>
+              <code className={l.findingKindCode}>{finding.kind}</code>
+              <span className={l.findingMessage}>{finding.message}</span>
             </div>
           ))}
         </div>
       ) : (
-        <p className="mt-2 text-[11px] text-text-3">
+        <p className={l.gateEmpty}>
           No blocking spec findings are currently preventing completion.
         </p>
       )}
@@ -160,22 +164,24 @@ function SpecCompletionGate({ completion }: SpecCompletionGateProps) {
 function SpecHeader({
   spec,
   selectedIsBound,
+  look,
 }: {
   spec: SpecDetailPaneProps["spec"];
   selectedIsBound: boolean;
-}) {
+} & { look?: Partial<SpecsLook> }) {
+  const l = { ...presentSpecsLook, ...look };
   return (
     <div className="flex items-start gap-3">
       <div className="min-w-0 flex-1">
         <h3 className="truncate text-[16px] font-semibold text-text">{spec.title}</h3>
-        <p className="mt-1 truncate text-[11px] text-text-3">
+        <p className={l.headerSummary}>
           {spec.workspaceRoot} · {spec.updatedAt}
         </p>
-        <code className="mt-1 block truncate text-[11px] text-accent-2">
+        <code className={l.headerId}>
           prompt {spec.sourcePromptHash}
         </code>
       </div>
-      <SpecStatusBadge status={spec.status} />
+      <SpecStatusBadge look={look} status={spec.status} />
       {selectedIsBound ? (
         <span className="inline-flex h-8 items-center rounded-md border border-accent-2 bg-panel px-3 text-[12px] font-semibold text-accent-2">
           Bound
@@ -202,7 +208,8 @@ export default function SpecDetailPane({
   onImplement,
   onBindSessionSpec,
   onClearSessionSpec,
-}: SpecDetailPaneProps) {
+  look,
+}: SpecDetailPaneProps & { look?: Partial<SpecsLook> }) {
   const constitutionDraft: SpecConstitutionDraft = {
     sourcePath: "",
     sourceSha256: "",
@@ -214,9 +221,10 @@ export default function SpecDetailPane({
 
   return (
     <div className="px-5 py-4">
-      <SpecHeader spec={spec} selectedIsBound={selectedIsBound} />
+      <SpecHeader look={look} spec={spec} selectedIsBound={selectedIsBound} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <SpecExecutionActions
+          actionClassName={look?.action}
           specId={spec.id}
           pending={pending}
           selectedIsBound={selectedIsBound}
@@ -230,17 +238,17 @@ export default function SpecDetailPane({
           onClearSessionSpec={onClearSessionSpec}
         />
       </div>
-      <SpecMetricStrip spec={spec} />
+      <SpecMetricStrip look={look} spec={spec} />
       {selectedIsBound && sessionSpecCompletion ? (
-        <SpecCompletionGate completion={sessionSpecCompletion} />
+        <SpecCompletionGate look={look} completion={sessionSpecCompletion} />
       ) : null}
-      <SpecWorkflowPanel
+      <SpecWorkflowPanel look={look}
         clarify={clarifyResult}
         plan={planResult}
         checklist={checklistResult}
         implement={implementResult}
       />
-      <SpecConstitutionPanel
+      <SpecConstitutionPanel look={look}
         spec={spec}
         decisions={[]}
         draft={constitutionDraft}

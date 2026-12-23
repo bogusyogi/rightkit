@@ -3,7 +3,7 @@
  * from the newest by how many later runs repeated it.
  */
 export function placeRunsOnMessages<
-  Run extends { prompt: string; laterSamePrompts: number },
+  Run extends { prompt: string | null; laterSamePrompts: number },
 >(runs: readonly Run[], messages: ReadonlyArray<{ id: string; $kind: string; content?: unknown }>) {
   const map = new Map<string, Run>();
   for (const run of runs) {
@@ -17,7 +17,7 @@ export function placeRunsOnMessages<
 }
 
 export function placeLatestRun<
-  Run extends { prompt: string; laterSamePrompts: number; latest: boolean },
+  Run extends { prompt: string | null; laterSamePrompts: number; latest: boolean },
 >(runs: readonly Run[], messages: ReadonlyArray<{ id: string; $kind: string; content?: unknown }>) {
   const byMessageId = placeRunsOnMessages<Run>(runs, messages);
   const latest = runs.find((run) => run.latest) ?? null;

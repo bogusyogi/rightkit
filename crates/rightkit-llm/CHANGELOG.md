@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.0
+- **Breaking:** `agent_providers::replay`: the ten files in `fixtures/replay-corpus` say what they are, hand-written scripts, and have no age. Gone: `check_freshness`, `freshness_warning`, `CORPUS_MAX_AGE_DAYS`, `CORPUS_MAX_AGE_SECS`, `CorpusError::Stale` and `CorpusError::UnparseableTimestamp`; `CorpusHeader::recorded_at` is an `Option` that only the recorder sets. The loaders refused the scripts from 8 November on and fell back to the same text in code.
 - #2309: added `model_profile` (bundled, sourced model profiles and `resolve`, which layers safe defaults, family, profile, measured and explicit values under provider and app limits). Additive. Not compiled.
 
 - #1128: the ChatGPT sign-in builds its pasted-code and callback exchange with `rightkit-oauth` (`authorization_request_for`, `exchange_form`), still sent through the host's `FormPoster`; its own request body and token parser are removed. Needs the `rightkit-oauth` release that adds `exchange_form`. Not compiled.

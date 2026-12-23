@@ -83,7 +83,7 @@ pub fn evaluate_windows_acl(info: &Value, target: &str, require_non_elevated: bo
     let b = normalized.as_bytes();
     let is_drive_root = b.len() == 2 && b[0].is_ascii_lowercase() && b[1] == b':';
     let is_program_data =
-        b.len() == 12 && b[0].is_ascii_lowercase() && &normalized[1..] == ":\\programdata";
+        b.first().is_some_and(u8::is_ascii_lowercase) && &normalized[1..] == ":\\programdata";
     let permit_creation = (is_drive_root || is_program_data)
         && field(info, "directory").as_bool() == Some(true)
         && field(info, "nonempty").as_bool() == Some(true);
@@ -383,5 +383,81 @@ pub fn production_authority_env() -> AuthorityEnv {
     AuthorityEnv {
         trust_file: trusted_path().ok(),
         audit: Box::new(|path| protected_location(path, true)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_acl_accepts_trusted_owner_and_read_only_users() {
+        let info = json!({"ownerSID": "S-1-5-18", "attributes": "Directory", "elevated": false, "directory": true, "nonempty": true,
+            "access": [{"identitySID": "S-1-5-32-545", "type": "Allow", "mask": 0x0012_00a9u32, "propagationFlags": 0}]});
+        assert!(evaluate_windows_acl(&info, r"C:\ProgramData\Orthic Labs", true).is_empty());
+    }
+
+    #[test]
+    fn windows_acl_refuses_user_owner_write_and_elevation() {
+        let info = json!({"ownerSID": "S-1-5-21-1-2-3-1001", "attributes": "Directory", "elevated": true,
+            "access": [{"identitySID": "S-1-5-32-545", "type": "Allow", "mask": 0x4000_0000u32, "propagationFlags": 0}]});
+        let problems = evaluate_windows_acl(&info, r"C:\x", true);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+    }
+}
+
+#[cfg(test)]
+mod program_data_tests {
+    use super::*;
+
+    /// The ACL Windows gives a system folder in which every user may create entries: Users
+    /// (S-1-5-32-545) read, and add files and folders.
+    fn users_may_create() -> Value {
+        json!({
+            "ownerSID": "S-1-5-18",
+            "attributes": "Directory",
+            "elevated": false,
+            "directory": true,
+            "nonempty": true,
+            "access": [
+                {"identitySID": "S-1-5-18", "mask": 0x001f_01ff, "propagationFlags": 0, "type": "Allow"},
+                {"identitySID": "S-1-5-32-545", "mask": 0x0012_01bf, "propagationFlags": 0, "type": "Allow"},
+            ],
+        })
+    }
+
+    #[test]
+    fn users_may_create_entries_in_program_data_and_a_drive_root_only() {
+        let acl = users_may_create();
+        for ancestor in [
+            r"C:\ProgramData",
+            r"c:\programdata\",
+            "D:/ProgramData",
+            r"C:\",
+        ] {
+            let problems = evaluate_windows_acl(&acl, ancestor, true);
+            assert!(problems.is_empty(), "{ancestor}: {problems:?}");
+        }
+        for other in [
+            r"C:\programdata2",
+            r"C:\programdat",
+            r"C:\ProgramData\Orthic Labs",
+            r"C:\x\programdata",
+            r"\\server\programdata",
+            "",
+        ] {
+            let problems = evaluate_windows_acl(&acl, other, true);
+            assert!(
+                problems.iter().any(|p| p.contains("S-1-5-32-545")),
+                "{other}: {problems:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn program_data_must_be_an_existing_nonempty_folder() {
+        let mut acl = users_may_create();
+        acl["nonempty"] = json!(false);
+        assert!(!evaluate_windows_acl(&acl, r"C:\ProgramData", true).is_empty());
     }
 }

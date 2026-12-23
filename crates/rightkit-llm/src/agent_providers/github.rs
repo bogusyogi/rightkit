@@ -343,3 +343,41 @@ fn base64_decode(input: &str) -> Result<String, ProviderError> {
 
     String::from_utf8(out).map_err(|e| ProviderError::Provider(format!("UTF-8 decode error: {e}")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn github_client_auth_header_format() {
+        let client = GitHubClient::new("ghp_abc123", None);
+        assert_eq!(client.auth_header(), "Bearer ghp_abc123");
+    }
+
+    #[test]
+    fn base64_decode_hello() {
+        let encoded = "aGVsbG8="; // "hello"
+        let cleaned: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
+        let decoded = base64_decode(&cleaned).unwrap();
+        assert_eq!(decoded, "hello");
+    }
+
+    #[tokio::test]
+    async fn constructed_client_uses_target_guard() {
+        // The client-level integration point: a private-IP base_url must be
+        // rejected through the client's own target_guard field, not just the
+        // guard module in isolation.
+        let client = GitHubClient::new("tok", Some("https://192.168.1.50:8443".to_string()));
+        let err = client.target_guard.ensure_allowed().await.unwrap_err();
+        assert!(err.to_string().contains("egress guard"));
+    }
+
+    #[tokio::test]
+    async fn approved_private_client_passes_guard() {
+        let client = GitHubClient::new_with_private_approval(
+            "tok",
+            Some("https://192.168.1.50:8443".to_string()),
+        );
+        assert!(client.target_guard.ensure_allowed().await.is_ok());
+    }
+}

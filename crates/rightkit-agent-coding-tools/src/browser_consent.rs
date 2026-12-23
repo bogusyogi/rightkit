@@ -78,23 +78,6 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Directory name of the private profile copy for `receipt` (same rule RightKit's
-/// `attach_user_browser` uses, so attach and import share one copy per browser profile).
-pub fn imported_profile_name(receipt: &UserConsentReceipt) -> String {
-    let slug: String = receipt
-        .profile
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    format!("user-{}-{}", receipt.browser.name(), slug)
-}
-
 /// The receipt store rooted at one folder.
 #[derive(Clone, Debug)]
 pub struct ConsentStore {
@@ -259,24 +242,25 @@ impl ConsentStore {
 
     /// Delete the private profile copy unless another still-active receipt uses it.
     async fn purge_copy(&self, receipt: &UserConsentReceipt) -> Result<(), String> {
-        let name = imported_profile_name(receipt);
+        let root = self.profiles_dir();
+        let name = rightkit_browser::imported_profile_name(&root, receipt);
         let (others, _) = self.list()?;
         let shared = others.iter().any(|other| {
             other.id != receipt.id
                 && other.check_active().is_ok()
-                && imported_profile_name(other) == name
+                && rightkit_browser::imported_profile_name(&root, other) == name
         });
         if shared {
             return Ok(());
         }
-        let dir = self.profiles_dir().join(&name);
+        let dir = root.join(&name);
         if !dir.exists() {
             return Ok(());
         }
         // A session shutdown releases the profile lock asynchronously; give it a moment.
         let mut last = None;
         for _ in 0..20 {
-            match rightkit_browser::purge_imported_profile(&self.profiles_dir(), &name) {
+            match rightkit_browser::purge_imported_profile(&root, &name) {
                 Ok(()) => return Ok(()),
                 Err(rightkit_browser::BrowserError::ProfileInUse(_)) => {
                     last = Some("the profile is still in use".to_string());

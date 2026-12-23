@@ -12,6 +12,43 @@ import type {
   WorkspaceFileSaveOutcome,
 } from "@rightkit/agent-ui-core/lib/types/workspace-files";
 
+export type WorkspaceFileViewerLook = {
+  status: string;
+  mode: string;
+  edit: string;
+  save: string;
+  hint: string;
+  conflict: string;
+  conflictPath: string;
+  conflictError: string;
+  reload: string;
+  keep: string;
+};
+
+const presentWorkspaceFileViewerLook: WorkspaceFileViewerLook = {
+  status:
+    "ml-auto text-[10px] text-text-3",
+  mode:
+    "text-[10px] text-text-3",
+  edit:
+    "cr-control-pill ml-1 inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50",
+  save:
+    "cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-accent/60 bg-accent px-2 text-[11px] font-semibold text-on-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50",
+  hint:
+    "mt-2 text-[10px] text-text-3",
+  conflict:
+    "mx-3 mt-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-[12px] text-text",
+  conflictPath:
+    "mt-1 font-mono text-[10px] text-text-3",
+  conflictError:
+    "mt-2 rounded border border-warning/40 bg-panel-2 px-2 py-1 text-[11px] text-warning",
+  reload:
+    "cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50",
+  keep:
+    "cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
+};
+
+
 export interface WorkspaceFileViewerProps {
   config: DaemonConfig | null;
   workspaceRoot: string;
@@ -34,7 +71,9 @@ export default function WorkspaceFileViewer({
   reloadToken = 0,
   onSaved,
   onResolvedConflict,
-}: WorkspaceFileViewerProps) {
+  look,
+}: WorkspaceFileViewerProps & { look?: Partial<WorkspaceFileViewerLook> }) {
+  const l = { ...presentWorkspaceFileViewerLook, ...look };
   const {
     status,
     response,
@@ -72,7 +111,7 @@ export default function WorkspaceFileViewer({
           {path}
         </span>
         <span
-          className="ml-auto text-[10px] text-text-3"
+          className={l.status}
           data-testid="workspace-file-viewer-status"
           role="status"
           aria-live="polite"
@@ -80,7 +119,7 @@ export default function WorkspaceFileViewer({
           {statusLabel}
         </span>
         {response?.permission ? (
-          <span className="text-[10px] text-text-3" data-testid="workspace-file-viewer-mode">
+          <span className={l.mode} data-testid="workspace-file-viewer-mode">
             {response.permission}
           </span>
         ) : null}
@@ -89,7 +128,7 @@ export default function WorkspaceFileViewer({
           onClick={revert}
           disabled={!dirty || loading}
           data-testid="workspace-file-viewer-revert"
-          className="cr-control-pill ml-1 inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
+          className={l.edit}
         >
           Revert
         </button>
@@ -98,14 +137,14 @@ export default function WorkspaceFileViewer({
           onClick={() => void handleSave()}
           disabled={!dirty || loading || status !== "ready"}
           data-testid="workspace-file-viewer-save"
-          className="cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-accent/60 bg-accent px-2 text-[11px] font-semibold text-on-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
+          className={l.save}
         >
           Save
         </button>
       </header>
 
       {status === "unsupported" && response?.kind === "binary" ? (
-        <BinaryNotice response={response} />
+        <BinaryNotice look={look} response={response} />
       ) : status === "unsupported" && response?.kind === "tooLarge" ? (
         <TooLargeNotice response={response} />
       ) : showConflict ? (
@@ -113,7 +152,7 @@ export default function WorkspaceFileViewer({
           className="flex h-full min-h-0 flex-col"
           data-testid="workspace-file-viewer-resolver-shell"
         >
-          <StaleConflictNotice
+          <StaleConflictNotice look={look}
             stash={remoteConflict}
             onReread={handleReread}
             onKeepLocal={handleKeepLocal}
@@ -143,12 +182,13 @@ export default function WorkspaceFileViewer({
   );
 }
 
-function BinaryNotice({ response }: { response: WorkspaceFileResponse }) {
+function BinaryNotice({ response, look }: { response: WorkspaceFileResponse } & { look?: Partial<WorkspaceFileViewerLook> }) {
+  const l = { ...presentWorkspaceFileViewerLook, ...look };
   return (
     <div className="px-3 py-4 text-[12px] text-text-2" data-testid="workspace-file-viewer-binary">
       <p className="font-medium text-text">Binary file</p>
       <p className="mt-1 text-text-3">{response.reason ?? "Binary content; preview disabled."}</p>
-      <p className="mt-2 text-[10px] text-text-3">
+      <p className={l.hint}>
         SHA-256: <code>{response.fingerprint ?? "unavailable"}</code>
       </p>
     </div>
@@ -175,18 +215,20 @@ function StaleConflictNotice({
   onKeepLocal,
   isReReading,
   readError,
+  look,
 }: {
   stash: WorkspaceFileResponse | null;
   onReread: () => void;
   onKeepLocal: () => void;
   isReReading: boolean;
   readError: string | null;
-}) {
+} & { look?: Partial<WorkspaceFileViewerLook> }) {
+  const l = { ...presentWorkspaceFileViewerLook, ...look };
   return (
     <div
       role="alert"
       data-testid="workspace-file-viewer-stale"
-      className="mx-3 mt-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-[12px] text-text"
+      className={l.conflict}
     >
       <p className="font-medium">Stale buffer</p>
       <p className="mt-1 text-text-2">
@@ -195,7 +237,7 @@ function StaleConflictNotice({
       </p>
       {stash?.fingerprint ? (
         <p
-          className="mt-1 font-mono text-[10px] text-text-3"
+          className={l.conflictPath}
           data-testid="workspace-file-viewer-conflict-fingerprint"
         >
           Remote fingerprint: {stash.fingerprint}
@@ -203,7 +245,7 @@ function StaleConflictNotice({
       ) : null}
       {readError ? (
         <p
-          className="mt-2 rounded border border-warning/40 bg-panel-2 px-2 py-1 text-[11px] text-warning"
+          className={l.conflictError}
           role="status"
           data-testid="workspace-file-viewer-reread-error"
         >
@@ -216,7 +258,7 @@ function StaleConflictNotice({
           onClick={() => void onReread()}
           disabled={isReReading}
           data-testid="workspace-file-viewer-reread"
-          className="cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
+          className={l.reload}
         >
           {isReReading ? "Re-reading…" : "Re-read file"}
         </button>
@@ -224,7 +266,7 @@ function StaleConflictNotice({
           type="button"
           onClick={onKeepLocal}
           data-testid="workspace-file-viewer-keep-local"
-          className="cr-control-pill inline-flex h-7 cursor-pointer items-center rounded-md border border-line bg-panel px-2 text-[11px] font-medium text-text hover:border-accent/60 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+          className={l.keep}
         >
           Keep my draft
         </button>

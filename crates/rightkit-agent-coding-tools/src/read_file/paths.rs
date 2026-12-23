@@ -239,3 +239,62 @@ pub(crate) fn enforce_path_deny(
     }
     Ok(())
 }
+
+#[cfg(all(test, windows))]
+mod symlink_escape_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn windows_scope_equivalence_preserves_boundaries() {
+        let workspace = tempdir().unwrap();
+        let canonical = workspace.path().canonicalize().unwrap();
+        let ordinary = canonical
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_string();
+        let target = Path::new(&ordinary).join("new-file.txt");
+        assert!(path_is_within(&target, &canonical));
+        assert!(path_is_within(
+            &canonical.join("new-file.txt"),
+            Path::new(&ordinary)
+        ));
+        assert!(resolve_in_workspace(target.to_str().unwrap(), &canonical).is_ok());
+        assert!(!path_is_within(
+            &canonical.join(r"..\outside.txt"),
+            &canonical
+        ));
+        assert!(!path_is_within(
+            Path::new(&format!("{ordinary}-other/file")),
+            &canonical
+        ));
+        assert!(path_is_within(
+            Path::new(r"\\server\share\repo\file"),
+            Path::new(r"\\?\UNC\server\share\repo")
+        ));
+        assert!(!path_is_within(
+            Path::new(r"\\server\other\repo\file"),
+            Path::new(r"\\?\UNC\server\share\repo")
+        ));
+    }
+}
+
+#[cfg(test)]
+mod empty_root_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn resolve_in_workspace_rejects_empty_root() {
+        // An empty workspace root must fail closed — otherwise a relative path
+        // resolves against the daemon's cwd and the escape check is bypassed.
+        let err = resolve_in_workspace("sample.rs", Path::new(""))
+            .expect_err("empty workspace root must be rejected");
+        assert!(err.contains("no workspace root"), "{err}");
+
+        // A real root still resolves a relative path inside it.
+        let dir = tempdir().unwrap();
+        let ok = resolve_in_workspace("sample.rs", dir.path()).expect("real root resolves");
+        assert!(ok.starts_with(dir.path()));
+    }
+}

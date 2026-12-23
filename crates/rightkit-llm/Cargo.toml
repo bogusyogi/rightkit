@@ -59,3 +59,6 @@ continuous_reason = "thread-spawn: one provider-stream thread per failover attem
 [[test]]
 name = "codex_originator_host"
 required-features = ["agent_providers"]
+
+[dev-dependencies]
+tempfile = "3"

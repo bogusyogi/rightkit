@@ -542,3 +542,29 @@ pub fn stats(store: &dyn InboxStore) -> Result<Value, Fail> {
         refused,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_person_sets_a_state() {
+        assert_eq!(require_human(" adrian ").expect("a person"), "adrian");
+        for agent in ["skill", "daemon"] {
+            assert_eq!(
+                require_human(agent).expect_err("an agent").0,
+                "author_forbidden"
+            );
+        }
+        assert_eq!(require_human("  ").expect_err("empty").0, "bad_input");
+        assert_eq!(require_human("claude").expect_err("unknown").0, "bad_input");
+    }
+
+    #[test]
+    fn the_body_hash_is_lowercase_hex_sha256() {
+        assert_eq!(
+            body_hash(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}

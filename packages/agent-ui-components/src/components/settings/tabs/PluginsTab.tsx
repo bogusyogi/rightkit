@@ -77,6 +77,8 @@ function Disclosure({ label, children }: { label: string; children: ReactNode })
     </div>
   );
 }
+const ignore = () => {};
+
 export default function PluginsTab({
   pluginDir = "",
   plugins = [],
@@ -93,34 +95,34 @@ export default function PluginsTab({
   onInstallDraft,
   onPickSource,
   onInstall,
-  onMarketplaceQuery,
-  onRefreshMarketplace,
-  onMarketplaceSyncDraft,
-  onSyncMarketplace,
-  onMarketplaceInstallDraft,
-  onInstallMarketplace,
+  onMarketplaceQuery = ignore,
+  onRefreshMarketplace = ignore,
+  onMarketplaceSyncDraft = ignore,
+  onSyncMarketplace = ignore,
+  onMarketplaceInstallDraft = ignore,
+  onInstallMarketplace = ignore,
 }: {
   pluginDir: string;
   plugins: PluginManifest[];
   pendingId: string | null;
   installDraft: PluginInstallDraft;
-  marketplacePath: string;
-  marketplaceEntries: PluginMarketplaceEntry[];
-  marketplaceQuery: string;
-  marketplaceSyncDraft: PluginMarketplaceSyncDraft;
-  marketplaceInstallDraft: PluginMarketplaceInstallDraft;
-  marketplaceError: string | null;
+  marketplacePath?: string;
+  marketplaceEntries?: PluginMarketplaceEntry[];
+  marketplaceQuery?: string;
+  marketplaceSyncDraft?: PluginMarketplaceSyncDraft;
+  marketplaceInstallDraft?: PluginMarketplaceInstallDraft;
+  marketplaceError?: string | null;
   onRefresh: () => void;
   onToggle: (plugin: PluginManifest) => void;
   onInstallDraft: (draft: PluginInstallDraft) => void;
   onPickSource: () => void;
   onInstall: () => void;
-  onMarketplaceQuery: (query: string) => void;
-  onRefreshMarketplace: () => void;
-  onMarketplaceSyncDraft: (draft: PluginMarketplaceSyncDraft) => void;
-  onSyncMarketplace: () => void;
-  onMarketplaceInstallDraft: (draft: PluginMarketplaceInstallDraft) => void;
-  onInstallMarketplace: (entry: PluginMarketplaceEntry) => void;
+  onMarketplaceQuery?: (query: string) => void;
+  onRefreshMarketplace?: () => void;
+  onMarketplaceSyncDraft?: (draft: PluginMarketplaceSyncDraft) => void;
+  onSyncMarketplace?: () => void;
+  onMarketplaceInstallDraft?: (draft: PluginMarketplaceInstallDraft) => void;
+  onInstallMarketplace?: (entry: PluginMarketplaceEntry) => void;
 }) {
   const installDisabled =
     pendingId !== null || !installDraft.sourcePath.trim() || !installDraft.trustAccepted;

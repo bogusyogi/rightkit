@@ -7,6 +7,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/chat/AssistantMessage": {
+      "types": "./dist/components/chat/AssistantMessage.d.ts",
+      "import": "./dist/components/chat/AssistantMessage.js"
+    },
     "./components/settings/tabs/skills/SkillListPanel": {
       "types": "./dist/components/settings/tabs/skills/SkillListPanel.d.ts",
       "import": "./dist/components/settings/tabs/skills/SkillListPanel.js"
@@ -31,9 +35,29 @@
       "types": "./dist/hooks/app/surfaces/sessionActions.d.ts",
       "import": "./dist/hooks/app/surfaces/sessionActions.js"
     },
+    "./lib/appSurfaceProps/shared": {
+      "types": "./dist/lib/appSurfaceProps/shared.d.ts",
+      "import": "./dist/lib/appSurfaceProps/shared.js"
+    },
+    "./lib/appSurfaceProps/buildSidebarProps": {
+      "types": "./dist/lib/appSurfaceProps/buildSidebarProps.d.ts",
+      "import": "./dist/lib/appSurfaceProps/buildSidebarProps.js"
+    },
+    "./lib/appSurfaceProps/buildWorkbenchProps": {
+      "types": "./dist/lib/appSurfaceProps/buildWorkbenchProps.d.ts",
+      "import": "./dist/lib/appSurfaceProps/buildWorkbenchProps.js"
+    },
     "./lib/appSurfaceProps/buildSessionSurfaceProps": {
       "types": "./dist/lib/appSurfaceProps/buildSessionSurfaceProps.d.ts",
       "import": "./dist/lib/appSurfaceProps/buildSessionSurfaceProps.js"
+    },
+    "./components/settings/tabs/SkillsTab": {
+      "types": "./dist/components/settings/tabs/SkillsTab.d.ts",
+      "import": "./dist/components/settings/tabs/SkillsTab.js"
+    },
+    "./components/settings/tabs/skills/skillsTabLook": {
+      "types": "./dist/components/settings/tabs/skills/skillsTabLook.d.ts",
+      "import": "./dist/components/settings/tabs/skills/skillsTabLook.js"
     },
     "./components/settings/tabs/skills/types": {
       "types": "./dist/components/settings/tabs/skills/types.d.ts",
@@ -47,9 +71,25 @@
       "types": "./dist/components/settings/tabs/ModelsTabProps.d.ts",
       "import": "./dist/components/settings/tabs/ModelsTabProps.js"
     },
+    "./components/settings/SettingsPaneProps": {
+      "types": "./dist/components/settings/SettingsPaneProps.d.ts",
+      "import": "./dist/components/settings/SettingsPaneProps.js"
+    },
+    "./lib/appSurfaceProps/buildComposerProps": {
+      "types": "./dist/lib/appSurfaceProps/buildComposerProps.d.ts",
+      "import": "./dist/lib/appSurfaceProps/buildComposerProps.js"
+    },
+    "./lib/appSurfaceProps/buildSettingsPaneProps": {
+      "types": "./dist/lib/appSurfaceProps/buildSettingsPaneProps.d.ts",
+      "import": "./dist/lib/appSurfaceProps/buildSettingsPaneProps.js"
+    },
     "./components/settings/types": {
       "types": "./dist/components/settings/types.d.ts",
       "import": "./dist/components/settings/types.js"
+    },
+    "./hooks/app/useAppSurfaces": {
+      "types": "./dist/hooks/app/useAppSurfaces.d.ts",
+      "import": "./dist/hooks/app/useAppSurfaces.js"
     },
     "./hooks/app/surfaces/types": {
       "types": "./dist/hooks/app/surfaces/types.d.ts",
@@ -163,6 +203,10 @@
     "./components/review/useReviewPane": {
       "types": "./dist/components/review/useReviewPane.d.ts",
       "import": "./dist/components/review/useReviewPane.js"
+    },
+    "./components/browser/BrowserPane": {
+      "types": "./dist/components/browser/BrowserPane.d.ts",
+      "import": "./dist/components/browser/BrowserPane.js"
     },
     "./components/browser/useBrowserPane": {
       "types": "./dist/components/browser/useBrowserPane.d.ts",

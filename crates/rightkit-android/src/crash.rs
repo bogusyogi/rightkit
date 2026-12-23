@@ -182,3 +182,88 @@ pub fn clear_reports(dir: &str) -> Result<usize, AndroidError> {
     }
     Ok(removed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rk-android-crash-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn names_are_validated() {
+        assert!(is_report_name(&report_name(7, 42, 0)));
+        assert!(is_report_name(&report_name(u64::MAX, u32::MAX, u32::MAX)));
+        for bad in [
+            "panic-1.txt/../x",
+            "../panic-1-2.txt",
+            "panic-a-2.txt",
+            "x.txt",
+            "panic-1-2.log",
+        ] {
+            assert!(!is_report_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn bad_directories_are_refused() {
+        for bad in ["", "relative", "/a/../b", "/a/\0"] {
+            assert!(pending_reports(bad).is_err(), "{bad:?}");
+            assert!(install_panic_recorder(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    // The read side takes Android's `/`-rooted paths as strings; a Windows temp dir is not one.
+    #[cfg(unix)]
+    #[test]
+    fn writes_prunes_reads_and_clears() {
+        let dir = temp("rw");
+        for secs in 0..(MAX_REPORTS as u64 + 3) {
+            let text = format_report("v", secs, "t", None);
+            assert!(write_report(&dir, &text, secs * 1000, 1).is_some());
+        }
+        let d = dir.to_str().unwrap();
+        let names = pending_reports(d).unwrap();
+        assert_eq!(names.len(), MAX_REPORTS);
+        let newest_ms = (MAX_REPORTS as u64 + 2) * 1000;
+        assert!(names[0].starts_with(&format!("{PREFIX}{newest_ms:015}-1-")));
+        assert!(read_report(d, &names[0]).unwrap().contains("time_unix: 10"));
+        assert!(read_report(d, "../../etc/passwd").is_err());
+        assert!(read_report(d, &report_name(999, 9, 0)).is_err());
+        assert_eq!(clear_reports(d).unwrap(), MAX_REPORTS);
+        assert!(pending_reports(d).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversized_report_is_refused() {
+        let dir = temp("big");
+        fs::create_dir_all(&dir).unwrap();
+        let name = report_name(1, 1, 0);
+        fs::write(dir.join(&name), vec![b'x'; MAX_REPORT_BYTES as usize + 1]).unwrap();
+        assert!(read_report(dir.to_str().unwrap(), &name).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_millisecond_writes_get_distinct_files() {
+        let dir = temp("seq");
+        let a = write_report(&dir, "first", 5_000, 7).unwrap();
+        let b = write_report(&dir, "second", 5_000, 7).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(fs::read_to_string(dir.join(&a)).unwrap(), "first");
+        assert_eq!(fs::read_to_string(dir.join(&b)).unwrap(), "second");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_directory_lists_nothing() {
+        assert!(pending_reports("/definitely/not/here/rk-crash")
+            .unwrap()
+            .is_empty());
+    }
+}

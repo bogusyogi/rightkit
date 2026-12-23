@@ -874,7 +874,9 @@
         "./components/app/useLegalGate",
         "./components/attention/useAttentionPanel",
         "./components/bots/useBotsPane",
+        "./components/browser/BrowserPane",
         "./components/browser/useBrowserPane",
+        "./components/chat/AssistantMessage",
         "./components/chat/ThinkingIndicator",
         "./components/composer/RichComposerEditor",
         "./components/delivery/useDeliveryPanel",
@@ -900,11 +902,14 @@
         "./components/run/useRunStrip",
         "./components/sessionListRows",
         "./components/sessionRowState",
+        "./components/settings/SettingsPaneProps",
         "./components/settings/tabs/ModelsTabProps",
         "./components/settings/tabs/PermissionsTabProps",
+        "./components/settings/tabs/SkillsTab",
         "./components/settings/tabs/skills/SkillDetailPanel",
         "./components/settings/tabs/skills/SkillListPanel",
         "./components/settings/tabs/skills/SkillProvenanceReviewPanel",
+        "./components/settings/tabs/skills/skillsTabLook",
         "./components/settings/tabs/skills/types",
         "./components/settings/types",
         "./components/useSessionListRows",
@@ -915,6 +920,7 @@
         "./hooks/app/surfaces/types",
         "./hooks/app/useAppAdminActions",
         "./hooks/app/useAppEffects",
+        "./hooks/app/useAppSurfaces",
         "./hooks/app/useCliAccountProfiles",
         "./hooks/app/useDockSurfaces",
         "./hooks/app/useFrameState",
@@ -945,7 +951,12 @@
         "./hooks/useSkillsRuntime",
         "./hooks/useTemplateLibrary",
         "./hooks/useTemplatePicker",
+        "./lib/appSurfaceProps/buildComposerProps",
         "./lib/appSurfaceProps/buildSessionSurfaceProps",
+        "./lib/appSurfaceProps/buildSettingsPaneProps",
+        "./lib/appSurfaceProps/buildSidebarProps",
+        "./lib/appSurfaceProps/buildWorkbenchProps",
+        "./lib/appSurfaceProps/shared",
         "./lib/composer/attachmentFiles",
         "./lib/onboardingGate",
         "./lib/shellLayout",
@@ -990,7 +1001,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-components/README.md": "1bde10ae98a511ee26bda91f39b0c772d9e4cb0b63d7864b677e65dd3673f3c0",
         "ci/consumers/npm/agent-ui-components/consumer.mjs": "c6bd63327acffd627bece40ece86561bb3f07797c44986b76091e306ff67366c",
-        "ci/consumers/npm/agent-ui-components/entries.mjs": "c7d0230f55c382c27f232b13b8d0d6b49a04f329bb3a90f26c5418a80274b1fe",
+        "ci/consumers/npm/agent-ui-components/entries.mjs": "b2daab8499379ca645779a518dea4df9d39452abd6ed5381ae81afe8e7da94f9",
         "ci/consumers/npm/agent-ui-components/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-components/package.json": "4c915dcec6cde8bb77771441c29066e0a49f7eb97f72f32e8bc098c5213ad8e5",
         "ci/consumers/npm/agent-ui-components/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1315,6 +1326,7 @@
         "./components/remote/RemoteHostsPanel",
         "./components/settings/helpers",
         "./components/settings/keyboard/KeyboardShortcutsSettings",
+        "./components/settings/keyboard/ShortcutRecordingDialog",
         "./components/settings/keyboard/shortcutOverrides",
         "./components/settings/keyboard/shortcutRecording",
         "./components/settings/keyboard/useShortcutRecording",
@@ -1339,6 +1351,7 @@
         "./components/settings/tabs/RuntimeMiddlewareTab",
         "./components/settings/tabs/WorkspaceTab",
         "./components/settings/tabs/childProviderPolicy",
+        "./components/settings/tabs/execution/ExecutionBackendCard",
         "./components/settings/tabs/execution/ExecutionBackendLimitsForm",
         "./components/settings/tabs/execution/ExecutionBackendList",
         "./components/settings/tabs/execution/ExecutionNetworkProfilesPanel",
@@ -1409,7 +1422,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-settings/README.md": "26aa80301a672100c3fa9ba405aafc075ef29900b7202f8099e87c5aa0a2a9c4",
         "ci/consumers/npm/agent-ui-settings/consumer.mjs": "17acb8c44538e8e92a0bcf8c29c53cfc2156158d8658dd27b6ed5e05c7fe7f81",
-        "ci/consumers/npm/agent-ui-settings/entries.mjs": "347f4b971c08de85417b97022bddc7a4edbbdd179d67cd14f1b81184b9910e53",
+        "ci/consumers/npm/agent-ui-settings/entries.mjs": "0c1a8cf5122aedc62551925b1c24e1e61a38ed204f875ad7c6f3c324411db739",
         "ci/consumers/npm/agent-ui-settings/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-settings/package.json": "c0215484ecd312f0c7251c20b9cad7b0e4b2f918de0a26e1acc5dc771f83425d",
         "ci/consumers/npm/agent-ui-settings/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1462,7 +1475,9 @@
         "./components/runtime/MessagesRuntimePanel",
         "./components/runtime/RecipeScheduleDialog",
         "./components/runtime/RecipesRuntimePanelProps",
+        "./components/runtime/RuntimeStat",
         "./components/runtime/SchedulesRuntimePanel",
+        "./components/runtime/SpecsRuntimePanel",
         "./components/runtime/TeamsRuntimePanel",
         "./components/runtime/WorkspaceFileViewer",
         "./components/runtime/contextStatus",
@@ -1470,6 +1485,7 @@
         "./components/runtime/harnessRadar",
         "./components/runtime/markdownArtifact",
         "./components/runtime/observationCounts",
+        "./components/runtime/panels/TasteMetricsPanels",
         "./components/runtime/recipeRules",
         "./components/runtime/recipeVerdictClass",
         "./components/runtime/reviewRoom",
@@ -1477,6 +1493,7 @@
         "./components/runtime/runtimeTabs",
         "./components/runtime/runtimeUtils",
         "./components/runtime/scheduleDraft",
+        "./components/runtime/specs/SpecExecutionActions",
         "./components/runtime/specs/coverage",
         "./components/runtime/specs/derivations",
         "./components/runtime/specs/types",
@@ -1490,10 +1507,13 @@
         "./components/workbench/ApprovalDetails",
         "./components/workbench/ApprovalKeyHandler",
         "./components/workbench/AwaySummaryCard",
+        "./components/workbench/ClampedText",
         "./components/workbench/ContextBadges",
         "./components/workbench/ConversationFindBar",
         "./components/workbench/DispatchBadge",
         "./components/workbench/DriverLifecycleStrip",
+        "./components/workbench/LazyMarkdownText",
+        "./components/workbench/MarkdownText",
         "./components/workbench/PermissionCard",
         "./components/workbench/PlanPrompt",
         "./components/workbench/QuestionPrompt",
@@ -1575,7 +1595,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-workbench/README.md": "3fc96db2e1a394f29039d0e1bdc80b54b5d0402b87f8ba4ee8b9f4b75158eec0",
         "ci/consumers/npm/agent-ui-workbench/consumer.mjs": "334fca0c7df65b6335e2bb0ac404b3e58aafe743997abbc6715f8da6f376eb20",
-        "ci/consumers/npm/agent-ui-workbench/entries.mjs": "d884e6c2045b9c590cfc04b32c6afab370dd30aad2b73270dc4e6a652f0f3ea5",
+        "ci/consumers/npm/agent-ui-workbench/entries.mjs": "55e99a80ef95cc57c6cf53fb8d6816c770c85c6149ae3d5c61315a2834dcf72b",
         "ci/consumers/npm/agent-ui-workbench/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-workbench/package.json": "3d1e6105da87b2aa44dfa04c2917ce3b42f8980913f684ae173dacd0a6ffb91b",
         "ci/consumers/npm/agent-ui-workbench/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -2111,7 +2131,7 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/media-gen-ui/README.md": "8ed3997aa069bd5cc71166db28764263f74408ec4b48f160dd03f1795b4f0675",
+        "ci/consumers/npm/media-gen-ui/README.md": "78f04b9a0446f084f75273ec95cfd4bd9ed82a985d5b2126c49e23a5c6f827e3",
         "ci/consumers/npm/media-gen-ui/consumer.mjs": "7964c962df0dc90460cdb31fd00a3d09c7d7d7280b4f9e25b5d6e339079ca5e7",
         "ci/consumers/npm/media-gen-ui/package.json": "7cffcaa44bc46118c105dff0ea789b1ae6f4814d16da9df54e4b96389ff5e0c7",
         "ci/consumers/npm/media-gen-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -2567,7 +2587,7 @@
       "pkId": "PK03",
       "id": "ci/consumers/rightkit-credentials/src/main.rs",
       "files": {
-        "Cargo.toml": "550aab27ffd3c7b2709677553a9fb87b99daf36aa4bbf00b5c6065d33996bf25",
+        "Cargo.toml": "358eb2aa4ea5d53b86c46ed92d23c138766edad0676f5964e22d4a595d4021fe",
         "prepare_signed_helper.py": "5416b80b5b81ef50528033bbc9b91131a73c421a66764b3390331dd80fa0cd6c",
         "qualification-helper/entitlements.plist": "a6aa6260390ae45abe50cc5bed4d0dd2b922a67ac93f69bd58b86419666f123c",
         "qualification-helper/Info.plist": "8a865dfac7975ff5b0bd3315625676af43490ed611e3e31d2a823debc7b664ad",
@@ -2630,7 +2650,7 @@
       "pkId": "PK12",
       "id": "ci/consumers/rightkit-browser/src/main.rs",
       "files": {
-        "Cargo.toml": "ed144ebeb99237c5526f5e0c3d9ab530bacf8e2582682a3ce314bc14afc17a47",
+        "Cargo.toml": "ce4c82212c16a84b20c676bb2bb72b8ea38115e08595710d0425140da1024d77",
         "README.md": "4b305010e7da423a717c6d97ea179d09ff4040bd7beb5e3812c0b05d220bc1af",
         "src/main.rs": "18b0feb7034a4c35791b30d0e2360ab5ad0a448a83959cb9229d4494eeffaa27"
       },
@@ -2827,7 +2847,7 @@
       "id": "ci/consumers/rightkit-oauth/src/main.rs",
       "dependency": "rightkit-oauth = { version = \"=0.11.2\", default-features = false, features = [\"secrets\", \"server\"] }",
       "extraDependencies": [
-        "rightkit-credentials = { version = \"=0.5.17\", default-features = false }",
+        "rightkit-credentials = { version = \"=0.5.18\", default-features = false }",
         "rightkit-http = { version = \"0.3\", default-features = false }"
       ],
       "consumes": "rightkit-daemon-remote/src/remote/oauth.rs::FlowOAuthHandler; PK06-5 existing remote consumer; PK10-3 typed OAuth port is consumer-facing abstraction, not DB ownership",
@@ -2875,7 +2895,7 @@
       "gateEvidence": "pure and offline: public keys and vectors copied verbatim from crates/rightkit-license/test-vectors (public material, verified byte-equal); clock ledger in a temp directory; client feature enabled for explicitly disabled LicenseClient status with synthetic device id; no network, no OS keychain or real user data; configured client operations, update-auth, engine-gate and subject-entitlement not exercised",
       "consumes": "PK05 plan (01-packages.md:167-183): every app licence migration; public items exercised: verify_token (crates/rightkit-license/src/lib.rs:514), VerifyError (src/lib.rs:390), verify_lease_envelope (src/lease.rs:168), FileClockStore (src/file_store.rs:184), ClockStore::load (src/clock.rs:305), MemoryClockStore (src/clock.rs:348), ProcessAnchor::new (src/clock.rs:243), NativeEntitlementSource (src/native_engine.rs:42), NativeEngineEntitlements::new and current_at (src/native_engine.rs:158,208), LifecyclePolicy (src/lifecycle.rs:118), LicenseClient::new/status/is_disabled (src/client/mod.rs:108,157,140) in Disabled mode only",
       "files": {
-        "Cargo.toml": "16f4ce69919783a45a4de0de0dc3887249ff463fd74f65a9c04af6790a6c4398",
+        "Cargo.toml": "376c45abfcf39d77e763300fc06e1b7b9f590647c0fad4cc4ec6a42795f55a87",
         "README.md": "b279b7b7ec7afe4439b1ba813c3cabf043cbd1e37874abf25b9e72e93c96f232",
         "src/main.rs": "37e527929bb03573ecaf8fe0b59952a25ac6fdc14b360ccea41a1922f0456c40"
       },
@@ -3086,7 +3106,7 @@
       "id": "ci/consumers/rightkit-vault/src/main.rs",
       "dependency": "rightkit-vault = { version = \"=0.3.0\" }",
       "extraDependencies": [
-        "rightkit-credentials = { version = \"=0.5.17\" }"
+        "rightkit-credentials = { version = \"=0.5.18\" }"
       ],
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
@@ -3842,7 +3862,7 @@
       "pkId": "PK93",
       "id": "ci/consumers/rightkit-document-workspace/src/main.rs",
       "files": {
-        "Cargo.toml": "645a65ed3fbd3f84d1503651cf3d3fe94ccc5f6efddf70aece0b1561436ab523",
+        "Cargo.toml": "82ebce13a9d6ce56a32ab2685276d0869a9690f646c3a1669936d554e6c5f98b",
         "README.md": "5ede4146ed109cea16010d109b35430fbd8ca3b34e90e5539d78372f956c7fa8",
         "src/main.rs": "3d2631f7ac19447109b6ee3b58534719431df2d862f6585e0afd180728a65182"
       },
@@ -3961,7 +3981,7 @@
       "pkId": "PK106",
       "id": "ci/consumers/rightkit-media-gen/src/main.rs",
       "files": {
-        "Cargo.toml": "95d853436804bb93e89f3afb4d46c7111f25a06ba43d22210a3077da5dcda37f",
+        "Cargo.toml": "c98c855c7a50ba5bfe99bb5bc133d1404b4d958bf3642a6d19cb12f268191f95",
         "README.md": "20599b48f24952ee4bb24754272aebd95904327b0756487356ddfe60be2bdc01",
         "src/main.rs": "ea2454caae989ad6f4bc8c1eec6f09f59bc05d1d39e0ce9689dc1794e9110715"
       }
@@ -3970,7 +3990,7 @@
       "pkId": "PK107",
       "id": "ci/consumers/rightkit-media-pipeline/src/main.rs",
       "files": {
-        "Cargo.toml": "1e0f65a80a53953250871f7017829b9320213be32234557d2dfe6a6d77f92fef",
+        "Cargo.toml": "8ff90989416eaf21010184d6f5acdb91dd891afc9967eefea7d5833601e2f84e",
         "README.md": "31b50647f1a49dbcd62a0b11d8c40544267cff9900d41c67498284432b07acd4",
         "src/main.rs": "e48ecb8152602862edaeb79f169be99903ad26ba2470aabff9ed5c68ff38a5ce"
       }
@@ -4015,7 +4035,7 @@
       "pkId": "PK112",
       "id": "ci/consumers/rightkit-remote-compute/src/main.rs",
       "files": {
-        "Cargo.toml": "5a5bdb2c02b3c621bdc7b14791568d42c5c63457e931ff21652e6dde0bfeed3c",
+        "Cargo.toml": "2cb9398bf48798e298b2c07e39bc6f177b9126254e5146a7f2b7e947307d3b8b",
         "README.md": "8ffd5890483a52d3e81ac189ae3da896f1e7ab1f1db87b42318473b347fc5ca9",
         "src/main.rs": "1d81e4a37a14b1dafc2cc838af540db3f55b425f480becbad64299402934d639"
       }
@@ -4424,7 +4444,7 @@
       "pkId": "PK217",
       "id": "ci/consumers/rightkit-media-gen-approvals/src/main.rs",
       "files": {
-        "Cargo.toml": "01614a9b595c104d406ecdc2560fb4d1f0d576990d0b40230fd42957e4964fbb",
+        "Cargo.toml": "73cdcf730ca784608c589d1d326d0cd280e9ee1790c017bfbb2dbea89ed07d48",
         "README.md": "c9d21a9f6c9481ce0770120e3ffa36f74883228278c63e95ca437da3e37f029b",
         "src/main.rs": "5ccca0a256e9b4384e7ccb612be03ef89d7ae1b7aaa6af9dba929513fa992c86"
       }
@@ -4433,7 +4453,7 @@
       "pkId": "PK240",
       "id": "ci/consumers/rightkit-media-gen-models/src/main.rs",
       "files": {
-        "Cargo.toml": "d53d016fa3b3f83625594aa2199eda145a33dbe208928b9cd9eb213f31f70a1e",
+        "Cargo.toml": "b6eb13d9da035fd6c26f05cacd78b14ec062a78df69f32a1fb9286e61e154098",
         "README.md": "c84a733f00458c68b51d6d890327cdce6bb21c19484360280cf82742c7115e4e",
         "src/main.rs": "9de58a932accb693c225b262a01b529fb8374bad277869fc01905f09f363a427"
       }
@@ -4668,7 +4688,7 @@
       "pkId": "PK187",
       "id": "ci/consumers/rightkit-prompt-recipes/src/main.rs",
       "files": {
-        "Cargo.toml": "ab27c11ba926196a55c961db784f0816e65ca4532bb0b97edd8c393eec721c59",
+        "Cargo.toml": "d124eecbe58aac6f7816d00a784f891ca7f15b056bdac63cc1771727474771b2",
         "README.md": "58fa17b7d65310a19d5f3eabe300a1b2f725ae431080bb21c7c0cc77e5e63e2e",
         "src/main.rs": "16d5bd2a1db77af76809e8fa618a9eaad03072be12b4cd7d97e5e1e33084593f"
       }
@@ -4929,7 +4949,7 @@
       "pkId": "PK250",
       "id": "ci/consumers/rightkit-media-gen-client/src/main.rs",
       "files": {
-        "Cargo.toml": "7ef5367d55deb7a2c57e181f7f45f5241f4568f5cab1a04a748521b67cce57d7",
+        "Cargo.toml": "6575f5983a4de2bd7681a5a694dcfc92b269c5c113b90a61a71a1fdc626b8d01",
         "README.md": "f65c58b3d715ad922b1348c1842dc8712e3bf549f7f113075c63a3a88118cfc3",
         "src/main.rs": "8c7da4e1f137577ac01f308a291d994dd96e7ad74b1e2ef3408f64cf92574540"
       }
@@ -4983,7 +5003,7 @@
       "pkId": "PK230",
       "id": "ci/consumers/rightkit-mail-gateway/src/main.rs",
       "files": {
-        "Cargo.toml": "5657f8f18e9e8a6223b7a16f9b856428c381d64da04e01fa0d450ce3c68cc9b0",
+        "Cargo.toml": "3185aa4e1ba9d857a9f53d26267f4bf20b7d5eb29464c51c194f4854b22226ae",
         "README.md": "bce65e0005cd3a5748955ce76aa12adb1442df232a4b28dc1f0841efdc809a75",
         "src/main.rs": "01fe54be9b5f3a7e2466621dc2ce28e404af4ed37ed582e17328343eb2eeb42c"
       }
