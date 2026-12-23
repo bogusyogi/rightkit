@@ -199,10 +199,10 @@ pub(crate) fn stamp() -> String {
 }
 
 /// The paths a command names, judged before the disk is asked. Only what the caller sent: the
-/// engine's own calls (under the data folder) do not pass through here. `run_id` is joined into
-/// the runs folder, so it is a path too. (`cutright_finish` checks its own fields.)
+/// engine's own calls (under the data folder) do not pass through here. `run_id` names a folder
+/// among the runs. (`cutright_finish` checks its own fields.)
 fn check_command(ctx: &Context, name: &str, input: &Value) -> GenResult<()> {
-    local("run_id", &field(input, "run_id"))?;
+    plain_name("run_id", &field(input, "run_id"))?;
     let (keys, list, item): (&[&str], &str, &str) = match name {
         "studio.pipelines.probe" => (&["path"], "", ""),
         "studio.pipelines.compose" => (
@@ -225,6 +225,16 @@ fn check_command(ctx: &Context, name: &str, input: &Value) -> GenResult<()> {
     }
     for entry in input[list].as_array().into_iter().flatten() {
         local_or_own(ctx, &format!("{list}.{item}"), &field(entry, item))?;
+    }
+    Ok(())
+}
+
+/// An id that becomes the name of a file or folder: one plain name, so that it cannot lead out of
+/// the folder it is joined to. A missing id is refused where it is needed.
+fn plain_name(key: &str, id: &str) -> GenResult<()> {
+    local(key, id)?;
+    if id == "." || id == ".." || id.contains(['/', '\\', ':', '\0']) {
+        return Err(invalid(format!("{key}: \"{id}\" is not a plain name")));
     }
     Ok(())
 }
@@ -259,8 +269,9 @@ fn check_inputs(ctx: &Context, run: &Value) -> GenResult<()> {
 /// the engine (the folder itself may be a redirected profile on a share).
 fn check_run(ctx: &Context, run: &Value) -> GenResult<()> {
     check_inputs(ctx, run)?;
+    plain_name("run_id", &tstr(run, "run_id"))?;
     for step in run["steps"].as_array().into_iter().flatten() {
-        local("steps.id", &tstr(step, "id"))?;
+        plain_name("steps.id", &tstr(step, "id"))?;
         for asset in step["assets"].as_array().into_iter().flatten() {
             let path = tstr(asset, "path");
             local_or_own(ctx, "assets.path", &path)?;
@@ -3280,4 +3291,24 @@ fn run_recover(ctx: &Context, input: &Value) -> GenResult<Value> {
         refresh(run);
         Ok(json!({ "run": run, "recovered": recovered, "orphaned": orphaned }))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::srt_text;
+
+    /// Golden SRT: a cue over an hour, a cue with fractional milliseconds
+    /// (4000.4 ms and 6001.6 ms round to whole milliseconds), and a plain cue.
+    #[test]
+    fn srt_export_matches_golden_output() {
+        let timed = vec![
+            (0.0, 2.5, "First cue".to_string()),
+            (4.0004, 6.0016, "Fractional ms.".to_string()),
+            (3700.25, 3702.125, "Over an hour in.".to_string()),
+        ];
+        let expected = "1\n00:00:00,000 --> 00:00:02,500\nFirst cue\n\n\
+2\n00:00:04,000 --> 00:00:06,002\nFractional ms.\n\n\
+3\n01:01:40,250 --> 01:01:42,125\nOver an hour in.\n\n";
+        assert_eq!(srt_text(&timed), expected);
+    }
 }

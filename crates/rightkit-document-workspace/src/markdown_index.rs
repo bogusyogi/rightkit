@@ -111,9 +111,7 @@ pub fn index_consented_markdown_folder(
             "folder index requires explicit user consent".to_string(),
         ));
     }
-    let document = grants
-        .require_existing_file(document_path)
-        .map_err(broker_error)?;
+    let document = crate::grants::granted_file(document_path, grants).map_err(broker_error)?;
     index_markdown_folder(Path::new(&document), recursive)
 }
 

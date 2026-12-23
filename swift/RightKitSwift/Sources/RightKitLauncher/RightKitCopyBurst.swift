@@ -197,7 +197,7 @@ public final class RightKitCopyBurst: ObservableObject {
                   event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
                   queue.pasteNow() != nil
             else { return .pass }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated { self?.pasted() }
             }
             return .pass

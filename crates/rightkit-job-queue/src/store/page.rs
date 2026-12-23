@@ -409,9 +409,8 @@ mod tests {
 /// Keyset paging through `JobStore::list_page`: a walk that sees writes between pages, the
 /// unpaged call as the first page, the per-page row cap, filters and their cursors, and extension
 /// columns. Rows are made up and live in a temporary database.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_paging_tests {
-    #![cfg(feature = "store")]
     use std::collections::{HashMap, HashSet};
 
     use crate::rusqlite::params;

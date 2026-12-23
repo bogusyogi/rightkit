@@ -29,7 +29,8 @@ use crate::document_io::natural_cmp;
 use crate::documents::DocumentBackend;
 use crate::error::{broker_error, WorkspaceError};
 use crate::grants::PathGrants;
-use crate::path_text::{climbs, links_allowed, read_text, same_folder, text_below};
+use crate::links::links_allowed;
+use crate::path_text::{climbs, read_text, same_folder, text_below};
 use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
 
@@ -718,8 +719,8 @@ mod network_folder_tests {
         fn normalize_existing_file(&self, _: &str) -> Result<PathBuf, String> {
             unimplemented!()
         }
-        fn path_to_string(&self, _: &Path) -> String {
-            unimplemented!()
+        fn path_to_string(&self, path: &Path) -> String {
+            path_to_string(path)
         }
         fn require_granted_normalized(&self, _: &Path, _: &str) -> Result<(), String> {
             unimplemented!()
@@ -849,6 +850,31 @@ mod network_folder_tests {
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let searched = run_folder_search(&request, &db, &Grants(&[]), &cancel, &mut |_| true);
         assert!(denied(searched));
+    }
+
+    #[test]
+    fn a_local_folder_is_searched_without_asking_the_host_for_a_file() {
+        // `Grants::normalize_existing_file` panics; a real host refuses a folder there.
+        let (_temp, db) = store();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.md"), "one needle").unwrap();
+        std::fs::write(folder.path().join("b.md"), "nothing").unwrap();
+        let request = FolderSearchRequest {
+            root: folder.path().to_str().unwrap().into(),
+            query: "needle".into(),
+            match_case: false,
+            whole_word: false,
+            pattern: false,
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut hits = Vec::new();
+        run_folder_search(&request, &db, &Grants(&[]), &cancel, &mut |batch| {
+            hits.extend(batch.hits);
+            true
+        })
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].path.ends_with("a.md"));
     }
 
     #[test]

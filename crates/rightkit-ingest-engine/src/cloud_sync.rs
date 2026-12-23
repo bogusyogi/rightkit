@@ -69,3 +69,63 @@ fn audio_quality(tag: &str) -> Result<AudioQuality, String> {
         other => return Err(format!("unknown audio quality '{other}'")),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transcribe_has_no_media() {
+        assert_eq!(
+            plan_media(CloudQueueMode::Transcribe, None).unwrap().media,
+            None
+        );
+    }
+
+    #[test]
+    fn images_mode_maps_to_images_action() {
+        let spec = plan_media(CloudQueueMode::Images, None)
+            .unwrap()
+            .media
+            .unwrap();
+        assert_eq!(spec.action, MediaAction::Images);
+        assert!(spec.video.is_none() && spec.audio.is_none());
+    }
+
+    #[test]
+    fn video_defaults_and_bad_quality() {
+        let spec = plan_media(CloudQueueMode::DownloadVideo, None)
+            .unwrap()
+            .media
+            .unwrap();
+        assert_eq!(spec.video, Some(VideoQuality::P1080));
+        assert!(plan_media(CloudQueueMode::DownloadAudio, Some("loud")).is_err());
+    }
+
+    #[test]
+    fn every_queue_mode_has_a_wire_mode_with_the_same_tag() {
+        let modes = [
+            QueueRequestMode::Transcribe,
+            QueueRequestMode::DownloadAudio,
+            QueueRequestMode::DownloadVideo,
+            QueueRequestMode::TranscribeAndDownload,
+            QueueRequestMode::Images,
+        ];
+        for mode in modes {
+            let wire = serde_json::to_string(&CloudQueueMode::from(mode)).unwrap();
+            assert_eq!(wire, format!("\"{}\"", mode.as_str()));
+        }
+    }
+
+    #[test]
+    fn mode_wire_tags() {
+        let tags = [
+            (CloudQueueMode::DownloadAudio, "download_audio"),
+            (CloudQueueMode::TranscribeAndDownload, "both"),
+            (CloudQueueMode::Images, "images"),
+        ];
+        for (mode, tag) in tags {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), format!("\"{tag}\""));
+        }
+    }
+}

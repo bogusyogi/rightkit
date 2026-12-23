@@ -7,8 +7,9 @@ use serde_json::Value;
 
 use crate::documents::{DocumentBackend, FileFingerprint, RawDocument, WriteDocumentResult};
 use crate::error::{broker_error, WorkspaceError};
-use crate::grants::{authorize_existing_for_read, PathGrants};
-use crate::path_text::{links_allowed, read_text, recorded_form, text_below};
+use crate::grants::{authorize_existing_for_read, granted_file, granted_write_target, PathGrants};
+use crate::links::links_allowed;
+use crate::path_text::{read_text, recorded_form, text_below};
 use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
 
@@ -44,7 +45,7 @@ pub fn write_document(
     encoding: Option<String>,
     expected_source_sha256: Option<&str>,
 ) -> Result<WriteDocumentResult, WorkspaceError> {
-    let path = grants.require_write_target(path).map_err(broker_error)?;
+    let path = granted_write_target(path, grants).map_err(broker_error)?;
     let encoding = encoding.unwrap_or_else(|| "UTF-8".to_string());
     let result = docs.write(&path, content, &encoding, expected_source_sha256);
     if result.is_ok() {
@@ -225,7 +226,7 @@ pub fn write_document_payload(
     path: &str,
     payload: WritePayload,
 ) -> Result<(), WorkspaceError> {
-    let path = grants.require_write_target(path).map_err(broker_error)?;
+    let path = granted_write_target(path, grants).map_err(broker_error)?;
     let result = match payload {
         WritePayload::Raw(bytes) => docs.write_raw_bytes(&path, &bytes),
         WritePayload::Base64(b64) => docs.write_bytes(&path, &b64),
@@ -243,9 +244,7 @@ pub fn copy_document(
     target_path: &str,
 ) -> Result<(), WorkspaceError> {
     let source = authorize_existing_for_read(source_path, grants).map_err(broker_error)?;
-    let target = grants
-        .require_write_target(target_path)
-        .map_err(broker_error)?;
+    let target = granted_write_target(target_path, grants).map_err(broker_error)?;
     docs.copy_document(&source, &target)
         .map_err(WorkspaceError::Io)?;
     grants
@@ -358,7 +357,7 @@ pub fn file_fingerprint(
     docs: &dyn DocumentBackend,
     path: &str,
 ) -> Result<FileFingerprint, WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     docs.fingerprint(&path).map_err(WorkspaceError::Io)
 }
 
@@ -367,7 +366,7 @@ pub fn watch_file(
     watcher: &dyn WorkspaceWatcher,
     path: &str,
 ) -> Result<(), WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     watcher.watch_files(&[path]).map_err(WorkspaceError::Watch)
 }
 
@@ -380,7 +379,7 @@ pub fn watch_files(
     // the whole arm (a navigated sub-page may have been deleted or had its grant revoked).
     let authorized: Vec<String> = paths
         .iter()
-        .filter_map(|p| grants.require_existing_file(p).ok())
+        .filter_map(|p| granted_file(p, grants).ok())
         .collect();
     if authorized.is_empty() {
         // Nothing left to watch (last tab closed, or every grant revoked): drop the previous
@@ -502,16 +501,16 @@ mod network_link_tests {
             grant: &|p| Ok(p.to_string_lossy().into_owned()),
         };
         let open = |target: &str| open_linked_document(&grants, &policy, None, None, target);
-        let mut refused = vec![
+        let refused = [
             r"\\server\share\x.md".to_string(),
             "//server/share/x.md".into(),
+            #[cfg(unix)]
+            {
+                let link = dir.path().join("link.md");
+                std::os::unix::fs::symlink("//server/share/x.md", &link).unwrap();
+                link.to_string_lossy().into_owned()
+            },
         ];
-        #[cfg(unix)]
-        {
-            let link = dir.path().join("link.md");
-            std::os::unix::fs::symlink("//server/share/x.md", &link).unwrap();
-            refused.push(link.to_string_lossy().into_owned());
-        }
         for target in refused {
             assert!(
                 matches!(open(&target), Err(WorkspaceError::BrokerDenied(_))),

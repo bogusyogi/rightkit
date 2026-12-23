@@ -3,8 +3,9 @@
 
 use crate::error::{broker_error, WorkspaceError};
 use crate::explorer::path_to_string;
-use crate::grants::PathGrants;
-use crate::path_text::{links_allowed, text_below};
+use crate::grants::{granted_file, PathGrants};
+use crate::links::links_allowed;
+use crate::path_text::text_below;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use rightkit_fs::atomic::create_dir_all_durable;
 use rightkit_fs::digest::sha256_bytes;
@@ -84,9 +85,7 @@ pub fn inspect_markdown_resources(
     requests: Vec<MarkdownResourceRequest>,
 ) -> Result<Vec<MarkdownResourceResult>, WorkspaceError> {
     check_inspection_request_count(requests.len())?;
-    let authorized = grants
-        .require_existing_file(document_path)
-        .map_err(broker_error)?;
+    let authorized = granted_file(document_path, grants).map_err(broker_error)?;
     let document = PathBuf::from(authorized);
     let root = std::fs::canonicalize(
         document
@@ -132,7 +131,14 @@ fn inspect_resource(
             return result;
         }
     };
-    let target = match std::fs::canonicalize(root.join(relative)) {
+    let target = root.join(relative);
+    // A link to a share outside the root is refused before it is followed.
+    let shown = path_to_string(root);
+    if !links_allowed(&target, &|path| text_below(&shown, path).is_some()) {
+        result.error = Some("path-escape".to_string());
+        return result;
+    }
+    let target = match std::fs::canonicalize(target) {
         Ok(path) => path,
         Err(_) => {
             result.error = Some("missing-target".to_string());
@@ -293,9 +299,7 @@ pub fn save_markdown_asset(
         ));
     }
 
-    let authorized_doc = grants
-        .require_existing_file(&req.document_path)
-        .map_err(broker_error)?;
+    let authorized_doc = granted_file(&req.document_path, grants).map_err(broker_error)?;
     let doc_path = PathBuf::from(authorized_doc);
     let doc_parent = doc_path
         .parent()

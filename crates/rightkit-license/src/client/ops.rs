@@ -1669,3 +1669,47 @@ pub(crate) fn plausible_email(email: &str) -> bool {
         && !email.ends_with('@')
         && !email.chars().any(|c| c.is_whitespace() || c.is_control())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FileClockStoreError;
+
+    #[test]
+    fn plausible_emails_are_filtered_before_any_network() {
+        assert!(plausible_email("a@b.co"));
+        for bad in ["", "ab", "@b.co", "a@", "a b@c.d", "a@b.co\n"] {
+            assert!(!plausible_email(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn clock_errors_map_to_busy_or_a_fixed_clock_refusal() {
+        assert_eq!(clock_error(ClockError::Contended), LicenseError::Busy);
+        assert_eq!(
+            clock_error(ClockError::Storage(ClientClockError::File(
+                FileClockStoreError::Io(std::io::Error::from(std::io::ErrorKind::WouldBlock))
+            ))),
+            LicenseError::Busy
+        );
+        assert_eq!(
+            clock_error(ClockError::Missing),
+            LicenseError::Clock(ClockRefusal::Missing)
+        );
+        assert!(matches!(
+            clock_error(ClockError::ReplayedAnchor {
+                last_server_iat: 5,
+                got: 4
+            }),
+            LicenseError::Clock(ClockRefusal::Rollback { highest_seen: 5 })
+        ));
+        // A storage failure carries no storage text.
+        let text = match clock_error(ClockError::Storage(ClientClockError::File(
+            FileClockStoreError::Io(std::io::Error::other("C:\\secret\\path")),
+        ))) {
+            LicenseError::Clock(ClockRefusal::Storage(text)) => text,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(text, "ledger");
+    }
+}

@@ -2588,9 +2588,8 @@ mod now_format_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod delete_reject_tests {
-    #![cfg(feature = "store")]
     // `JobStore::delete`, `JobStore::submit_rejected`, `JobStore::open_recovering` and
     // `JobStore::claimed_paths`.
 
@@ -2827,9 +2826,8 @@ mod delete_reject_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod held_tests {
-    #![cfg(feature = "store")]
     // Held statuses: a job parked after an unknown submission outcome leaves only through
     // `JobStore::resolve`.
 
@@ -3156,9 +3154,8 @@ mod held_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "contract"))]
 mod genright_tests {
-    #![cfg(feature = "contract")]
     // GenRight adoption: extension columns over GenRight's real on-disk schema,
     // its `submitted`/`running` vocabulary, provider-id crash safety, the per-attempt
     // spend reservation hook, the `assets(asset_id)` table, and GenRight's own wire.
@@ -4126,9 +4123,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 /// Caller-invoked pruning of finished jobs (`JobStore::prune`) and the optional bound applied at
 /// submit time (`SubmitOptions::prune`). Artifact files are returned to the caller, never deleted.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_prune_tests {
-    #![cfg(feature = "store")]
     use std::time::Duration;
 
     use crate::{ExtColumn, JobError, JobStore, NewJob, PrunePolicy, StoreConfig, SubmitOptions};
@@ -4425,9 +4421,8 @@ mod restored_prune_tests {
 /// Single-flight, latest-wins submit keyed by a caller string: a queued predecessor is superseded
 /// and never handed to a handler, a running one is signalled and its late result discarded, and
 /// keys are independent. Jobs live in a temporary database.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_single_flight_tests {
-    #![cfg(feature = "store")]
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -4612,9 +4607,8 @@ mod restored_single_flight_tests {
 /// 0.2.1 additions to the store: an explicit event status and attempt, an optional `retryable`
 /// in stored errors, and an error stored before the option is stripped on read. Databases live in
 /// a temporary directory.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_v021_store_tests {
-    #![cfg(feature = "store")]
     use crate::{JobError, JobStore, NewJob, StatusModel, StoreConfig};
     use serde_json::json;
 
@@ -4742,9 +4736,8 @@ mod restored_v021_store_tests {
 
 /// Progress events may be written with relaxed durability and coalesced; transitions never are.
 /// Databases live in a temporary directory.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_progress_policy_tests {
-    #![cfg(feature = "store")]
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;

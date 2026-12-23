@@ -352,3 +352,6 @@ pub(super) fn dollar_query_kind(query: &str) -> DollarQueryKind {
         DollarQueryKind::Completable
     }
 }
+
+#[cfg(test)]
+mod tests;

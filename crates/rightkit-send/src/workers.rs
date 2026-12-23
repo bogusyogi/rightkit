@@ -162,3 +162,82 @@ impl Worker {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    #[test]
+    fn a_stop_ends_an_hour_long_wait_at_once() {
+        let stopper = Arc::new(Stopper::new());
+        let (s, (tx, rx)) = (stopper.clone(), mpsc::channel());
+        let thread = thread::spawn(move || {
+            let _ = tx.send(s.wait(Duration::from_secs(3600)));
+        });
+        stopper.stop();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(10)),
+            Ok(true),
+            "the wait must end on stop"
+        );
+        thread.join().unwrap();
+        // Permanent: later waits report it without sleeping.
+        assert!(stopper.wait(Duration::from_secs(3600)));
+    }
+
+    #[test]
+    fn a_connection_to_itself_ends_a_blocked_accept_and_frees_the_port() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let flag = stopping.clone();
+        let worker = Worker::spawn(
+            "rk-send-test-accept",
+            move || {
+                let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+                let _ = TcpStream::connect_timeout(&address, Duration::from_millis(250));
+            },
+            move || {
+                while !flag.load(Ordering::SeqCst) {
+                    let _ = listener.accept();
+                }
+            },
+        )
+        .unwrap();
+        // Let the thread reach its blocking accept; stopping before it does works too.
+        thread::sleep(Duration::from_millis(100));
+        stopping.store(true, Ordering::SeqCst);
+        assert!(
+            worker.stop_within(Duration::from_secs(10)),
+            "the blocked accept must end"
+        );
+        // The listener went with the thread, so the same port binds again at once.
+        TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .expect("the port is free once the worker has ended");
+    }
+
+    #[test]
+    fn a_thread_that_will_not_end_is_left_after_the_bound() {
+        let (release, wait) = mpsc::channel::<()>();
+        let worker = Worker::spawn(
+            "rk-send-test-stuck",
+            || {},
+            move || {
+                let _ = wait.recv();
+            },
+        )
+        .unwrap();
+        assert!(!worker.stop_within(Duration::from_millis(300)));
+        // Let the detached thread end.
+        let _ = release.send(());
+    }
+
+    #[test]
+    fn a_thread_that_ends_on_its_own_is_joined() {
+        let worker = Worker::spawn("rk-send-test-short", || {}, || {}).unwrap();
+        assert!(worker.stop_within(Duration::from_secs(10)));
+    }
+}

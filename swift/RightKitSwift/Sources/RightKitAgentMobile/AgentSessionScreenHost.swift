@@ -10,6 +10,7 @@ import RightKitLLM
 import RightKitStore
 
 /// The part of a model routing store a session screen reads and writes.
+@MainActor
 public protocol AgentModelRouting: AnyObject {
     func startingSelection(
         accountID: String?, modelID: String?, accounts: [ProviderAccount], excludedAccountID: String

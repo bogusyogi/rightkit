@@ -396,3 +396,87 @@ impl Drop for Claim {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(files: Vec<FileRecord>) -> SendRecord<String> {
+        SendRecord {
+            batch: "b1".into(),
+            transfer_id: "t1".into(),
+            device_id: "d".into(),
+            paths: Vec::new(),
+            clipboard: false,
+            files,
+            at_ms: 1,
+            agent: None,
+        }
+    }
+
+    fn file(name: &str, hash: Option<&str>) -> FileRecord {
+        FileRecord {
+            name: name.into(),
+            size: 1,
+            attempt: format!("a-{name}"),
+            delivered: None,
+            hash: hash.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_record_keeps_its_fields_and_leaves_out_an_absent_tag() {
+        let text = serde_json::to_string(&record(vec![file("a", None)])).unwrap();
+        assert_eq!(
+            text,
+            r#"{"batch":"b1","transfer_id":"t1","device_id":"d","paths":[],"clipboard":false,"files":[{"name":"a","size":1,"attempt":"a-a","delivered":null,"hash":null}],"at_ms":1}"#
+        );
+    }
+
+    #[test]
+    fn a_delivery_with_other_bytes_drops_the_hash() {
+        let dir = std::env::temp_dir().join(format!("rk-send-records-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let records = Records::new(dir.clone(), Duration::from_secs(60), |batch| {
+            panic!("{batch}")
+        });
+        records.write(&record(vec![file("a", Some("x")), file("b", Some("y"))]));
+        records.mark_delivered::<String>("b1", 0, "saved", Some("z"));
+        let held = records.of::<String>("t1").unwrap();
+        assert_eq!(held.files[0].hash, None);
+        assert_eq!(held.files[0].delivered.as_deref(), Some("saved"));
+        records.mark_all_delivered::<String>("t1", "lan");
+        let held = records.of::<String>("t1").unwrap();
+        assert!(
+            held.files
+                .iter()
+                .all(|f| f.delivered.as_deref() == Some("lan"))
+        );
+        let plan = SendPlan::resume(&held, &[1, 0]);
+        assert_eq!(plan.attempts, ["a-b", "a-a"]);
+        assert_eq!(plan.delivered.len(), 2);
+        assert!(!plan.untouched(&held));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_claim_is_single_until_dropped() {
+        static CLAIMS: Claims = Claims::new();
+        let held = CLAIMS.take("t").unwrap();
+        assert!(CLAIMS.take("t").is_none());
+        drop(held);
+        assert!(CLAIMS.take("t").is_some());
+    }
+
+    #[test]
+    fn the_sent_hash_finishes_at_the_expected_length() {
+        let sent = SentHash::default();
+        let mut reader = sent.reader(Box::new(std::io::Cursor::new(b"abc".to_vec())), 3);
+        let mut out = [0u8; 3];
+        reader.read_exact(&mut out).unwrap();
+        assert_eq!(
+            sent.take().as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+    }
+}

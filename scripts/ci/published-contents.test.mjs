@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { frozenContentProblems, globMatcher, isPackaged, moduleParents, packageGlobs, publishedVersions, withoutTestCode } from "./published-contents.mjs";
+import { testAttribute, frozenContentProblems, globMatcher, isPackaged, moduleParents, packageGlobs, publishedVersions, withoutTestCode } from "./published-contents.mjs";
 
 const manifest = (version, extra = "") => `[package]\nname = "rightkit-http"\nversion = "${version}"\n${extra}\n[dependencies]\nserde = "1"\n`;
 const INCLUDE = 'include = ["src/**", "README.md", "CHANGELOG.md"]\n';
@@ -152,4 +152,19 @@ test("a Rust file under the crate's tests/ needs no version unless src or build.
   assert.deepEqual(tried(["tests/gen.rs"], LIB, 'fn main() {\n    include!("tests/gen.rs");\n}\n'), ["tests/gen.rs"]);
   // No source texts given (an older caller): judged like any other file.
   assert.deepEqual(run({ ...pair("0.4.0", "0.4.0", ["tests/journey.rs"], { extra: "" }), read: texts({ "tests/journey.rs": "a\n" }, { "tests/journey.rs": "b\n" }) }).flatMap((p) => p.files), ["tests/journey.rs"]);
+});
+
+test("cfg(all(test, ...)) is test code like cfg(test): a block and a module file under it pass", () => {
+  const block = BLOCK.replace("#[cfg(test)]", '#[cfg(all(test, target_os = "macos"))]');
+  assert.notEqual(block, BLOCK);
+  assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + block }), []);
+  const decl = LIB + "\n#[cfg(all(unix, test, feature = \"a,b\"))]\nmod tests;\n";
+  assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": decl, "src/tests.rs": "use super::*;\n" }), []);
+  assert.equal(testAttribute("    #[cfg(all(test, any(unix, windows)))]"), "    ");
+});
+test("any(test, ...), not(test) and a test nested below all() reach a product build and are refused", () => {
+  for (const cfg of ["any(test, feature = \"x\")", "not(test)", "all(unix, any(test, feature = \"x\"))", "all(unix, not(test))", "all(feature = \"test\")", "all(unix), test"]) {
+    assert.equal(testAttribute(`#[cfg(${cfg})]`), null, cfg);
+    assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + BLOCK.replace("#[cfg(test)]", `#[cfg(${cfg})]`) }), ["src/lib.rs"], cfg);
+  }
 });

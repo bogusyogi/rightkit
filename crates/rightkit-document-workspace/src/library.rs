@@ -4,7 +4,7 @@
 use crate::documents::DocumentBackend;
 use crate::error::{broker_error, WorkspaceError};
 use crate::explorer::{fs_io_error, require_open_links, require_opened_folder};
-use crate::grants::PathGrants;
+use crate::grants::{granted_file, PathGrants};
 use crate::path_text::{read_text, same_folder};
 use crate::store::{Db, FileEntry, PinEntry};
 
@@ -58,7 +58,7 @@ pub fn is_pinned_path(
     grants: &dyn PathGrants,
     path: &str,
 ) -> Result<bool, WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     db.is_pinned(&path).map_err(WorkspaceError::from)
 }
 
@@ -69,7 +69,7 @@ pub fn toggle_pin(
     path: &str,
     display_name: &str,
 ) -> Result<bool, WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     let format = docs.format_of(&path).to_string();
     db.toggle_pin(&path, display_name, &format)
         .map_err(WorkspaceError::from)
@@ -140,7 +140,7 @@ pub fn record_recent(
     path: &str,
     display_name: &str,
 ) -> Result<(), WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     let format = docs.format_of(&path).to_string();
     db.record_recent(&path, display_name, &format)
         .map_err(WorkspaceError::from)
@@ -154,7 +154,7 @@ pub fn save_view_state(
     last_view: &str,
     view_meta: Option<&str>,
 ) -> Result<(), WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     let format = docs.format_of(&path).to_string();
     let display_name = std::path::Path::new(&path)
         .file_name()
@@ -173,7 +173,7 @@ pub fn save_session(
     // Only persist paths that the broker recognizes (have a live grant). Silently skip others.
     let valid: Vec<(String, bool)> = tabs
         .into_iter()
-        .filter(|(path, _)| grants.require_existing_file(path).is_ok())
+        .filter(|(path, _)| granted_file(path, grants).is_ok())
         .collect();
     let refs: Vec<(&str, bool)> = valid.iter().map(|(p, a)| (p.as_str(), *a)).collect();
     db.save_session(&refs).map_err(WorkspaceError::from)

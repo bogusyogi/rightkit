@@ -98,3 +98,16 @@ pub fn install_stderr_tracing_or_noop(default_filter: &str) -> bool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_beats_default_and_bad_values_fall_back() {
+        assert_eq!(stderr_filter(Some("debug"), "warn").to_string(), "debug");
+        assert_eq!(stderr_filter(None, "warn").to_string(), "warn");
+        assert_eq!(stderr_filter(Some("info=["), "warn").to_string(), "warn");
+        assert_eq!(stderr_filter(None, "info=[").to_string(), "info");
+    }
+}

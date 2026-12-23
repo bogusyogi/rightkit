@@ -308,3 +308,58 @@ pub fn open_verification_url(url: &str) -> Result<(), String> {
         .map(|_| ())
         .map_err(|error| format!("could not open browser: {error}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Keychain stores are `None` here: the test never touches the OS credential store.
+    fn resolve(env: &[(&str, &str)], system: Option<&str>) -> Option<String> {
+        let env_map: Vec<(String, String)> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let env_fn = move |name: &str| {
+            env_map
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
+        let system = system.map(str::to_owned);
+        let system_fn = move || system.clone();
+        resolve_from(&TokenSources {
+            host: None,
+            gh: None,
+            gh_accounts: vec!["octocat".to_owned()],
+            env: &env_fn,
+            system: &system_fn,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn env_is_used_after_stores_in_gh_order() {
+        assert_eq!(
+            resolve(&[("GITHUB_TOKEN", "b"), ("GH_TOKEN", "a")], Some("sys")).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            resolve(&[("GH_TOKEN", "  "), ("GITHUB_TOKEN", "b")], None).as_deref(),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn falls_back_to_system_login_then_none() {
+        assert_eq!(resolve(&[], Some("sys")).as_deref(), Some("sys"));
+        assert_eq!(resolve(&[], None), None);
+    }
+
+    #[test]
+    fn parses_gh_login_without_reading_tokens() {
+        let yml =
+            "github.com:\n    oauth_token: SECRET\n    user: octocat\n    git_protocol: https\n";
+        assert_eq!(parse_gh_login(yml).as_deref(), Some("octocat"));
+        assert_eq!(parse_gh_login("example.com:\n    user: x\n"), None);
+    }
+}

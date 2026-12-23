@@ -220,10 +220,9 @@ pub fn run_folder_search(
     // A network root is judged by its text, as listing a folder is, before anything looks at it.
     require_opened_folder(db, grants, &req.root)?;
     require_open_links(db, grants, &req.root)?;
-    // Canonicalize only; this is not a grant check.
-    let root = grants
-        .normalize_existing_file(&req.root)
-        .map_err(broker_error)?;
+    // Canonicalize only; this is not a grant check. Not through the grants: a host's
+    // `normalize_existing_file` refuses a folder.
+    let root = std::fs::canonicalize(&req.root).map_err(|e| broker_error(e.to_string()))?;
     if root.parent().is_none() {
         return Err(WorkspaceError::Other(
             "Open a folder inside your files. The top of a drive cannot be searched.".to_string(),
