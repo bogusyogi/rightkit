@@ -137,10 +137,26 @@ pub fn set_engine_stem_prefix(prefix: &str) -> Result<(), String> {
     ENGINE_STEM_PREFIX.set(prefix)
 }
 
+static APP_PROGRAM: OnceLock<String> = OnceLock::new();
+
+/// Name the app's own program once at startup, without folder or `.exe` (such as `GenRight`). From
+/// then on only a parent with exactly that file stem, beside the engine, is the app; case is
+/// ignored. Default: unset, so every program beside the engine is accepted that is not an engine or
+/// a known command interpreter; a host should set this. Returns the rejected name when one is
+/// already set, or when `name` is empty.
+pub fn set_app_program(name: &str) -> Result<(), String> {
+    let name = name.trim().to_lowercase();
+    if name.is_empty() {
+        return Err(name);
+    }
+    APP_PROGRAM.set(name)
+}
+
 /// True when `parent_exe` is the app shell: an executable in the same folder as this engine binary
 /// (the app bundles its sidecar next to its own executable) that is not itself an engine or a
 /// command interpreter. An unreadable parent is not the app. Pure, so it is tested without a
-/// process tree. The engine-name refusal follows [`set_engine_stem_prefix`].
+/// process tree. The engine-name refusal follows [`set_engine_stem_prefix`]; with
+/// [`set_app_program`] only that program is accepted.
 pub fn parent_is_app(parent_exe: Option<&str>, engine_exe: &Path) -> bool {
     let Some(parent) = parent_exe
         .map(str::trim)
@@ -170,7 +186,15 @@ pub fn parent_is_app(parent_exe: Option<&str>, engine_exe: &Path) -> bool {
         "zsh",
         "fish",
         "dash",
+        "ash",
+        "ksh",
+        "csh",
+        "tcsh",
+        "busybox",
+        "env",
+        "osascript",
         "python",
+        "python2",
         "python3",
         "node",
         "powershell",
@@ -179,15 +203,55 @@ pub fn parent_is_app(parent_exe: Option<&str>, engine_exe: &Path) -> bool {
         "perl",
         "ruby",
     ];
-    let prefix = ENGINE_STEM_PREFIX.get();
-    let engine_named = match prefix {
-        Some(prefix) => stem.starts_with(prefix.as_str()),
+    stem_is_app(
+        &stem,
+        &engine_stem,
+        ENGINE_STEM_PREFIX.get().map(String::as_str),
+        APP_PROGRAM.get().map(String::as_str),
+    )
+}
+
+/// The name half of [`parent_is_app`]; every argument is lower case.
+fn stem_is_app(
+    stem: &str,
+    engine_stem: &str,
+    engine_prefix: Option<&str>,
+    app_program: Option<&str>,
+) -> bool {
+    if app_program.is_some_and(|app| app != stem) {
+        return false;
+    }
+    let denied = [
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "dash",
+        "ash",
+        "ksh",
+        "csh",
+        "tcsh",
+        "busybox",
+        "env",
+        "osascript",
+        "python",
+        "python2",
+        "python3",
+        "node",
+        "powershell",
+        "pwsh",
+        "cmd",
+        "perl",
+        "ruby",
+    ];
+    let engine_named = match engine_prefix {
+        Some(prefix) => stem.starts_with(prefix),
         None => stem.ends_with("-engine"),
     };
     !(stem.is_empty()
-        || (!engine_stem.is_empty() && stem.starts_with(&engine_stem))
+        || (!engine_stem.is_empty() && stem.starts_with(engine_stem))
         || engine_named
-        || denied.contains(&stem.as_str()))
+        || denied.contains(&stem))
 }
 
 /// Arm this engine process with the secret delivered over stdio. The caller (the stdio loop) offers
@@ -888,4 +952,45 @@ pub fn approval_fields(record: &Value) -> Map<String, Value> {
         map.insert(key.into(), record[key].clone());
     }
     map
+}
+
+#[cfg(test)]
+mod app_program_tests {
+    use super::stem_is_app;
+
+    #[test]
+    fn a_shell_or_interpreter_beside_the_engine_is_not_the_app() {
+        for shell in [
+            "sh",
+            "bash",
+            "ash",
+            "ksh",
+            "csh",
+            "tcsh",
+            "python2",
+            "busybox",
+            "env",
+            "osascript",
+        ] {
+            assert!(!stem_is_app(shell, "demo-engine", None, None), "{shell}");
+        }
+        assert!(stem_is_app("demo", "demo-engine", None, None));
+    }
+
+    #[test]
+    fn with_the_app_named_only_that_program_is_the_app() {
+        let app = Some("demo");
+        assert!(stem_is_app("demo", "demo-engine", None, app));
+        for other in ["mksh", "demo2", "dem", "demo-helper", "demo-engine", ""] {
+            assert!(!stem_is_app(other, "demo-engine", None, app), "{other}");
+        }
+        // Naming a shell or the engine as the app does not let it in.
+        assert!(!stem_is_app("bash", "demo-engine", None, Some("bash")));
+        assert!(!stem_is_app(
+            "demo-engine",
+            "demo-engine",
+            None,
+            Some("demo-engine")
+        ));
+    }
 }
