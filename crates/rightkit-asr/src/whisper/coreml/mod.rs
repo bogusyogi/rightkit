@@ -10,7 +10,7 @@
 //! sampled token; predict; apply the logits filters; argmax; write the
 //! `[1,5120,1,1]` KV update into `cache[:,:,:,i]`; advance the two masks.
 pub(crate) mod bridge;
-pub use bridge::ComputeUnits;
+pub use bridge::{f16_set, i32_set, ml_f16, ml_f32, ml_i32, read_f16, read_f32, ComputeUnits};
 // Whisper CoreML decoder: needs the `whisper-tokenizers` feature (tokenizer.json).
 #[cfg(feature = "whisper-tokenizers")]
 mod decoder;

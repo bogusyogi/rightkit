@@ -283,6 +283,16 @@ pub fn ml_i32(dims: &[usize], data: &[i32]) -> Result<Retained<MLMultiArray>, St
     }
 }
 
+pub fn ml_f32(dims: &[usize], data: &[f32]) -> Result<Retained<MLMultiArray>, String> {
+    check_len(dims, data.len())?;
+    unsafe {
+        let arr = new_marray(dims, MLMultiArrayDataType::Float32)?;
+        let ptr = arr.dataPointer().as_ptr() as *mut f32;
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
+        Ok(arr)
+    }
+}
+
 pub fn ml_f16(dims: &[usize], data: &[f32]) -> Result<Retained<MLMultiArray>, String> {
     check_len(dims, data.len())?;
     unsafe {
@@ -296,14 +306,36 @@ pub fn ml_f16(dims: &[usize], data: &[f32]) -> Result<Retained<MLMultiArray>, St
 }
 
 /// Write one f16 element by linear C-contiguous index (in-place KV cache updates).
-#[cfg(feature = "whisper-tokenizers")]
+///
+/// # Panics
+///
+/// When `arr` is not Float16 or `idx` is past its last element, like a slice index.
 pub fn f16_set(arr: &MLMultiArray, idx: usize, val: f32) {
-    unsafe { *(arr.dataPointer().as_ptr() as *mut f16).add(idx) = f16::from_f32(val) }
+    unsafe {
+        check_element(arr, idx, MLMultiArrayDataType::Float16);
+        *(arr.dataPointer().as_ptr() as *mut f16).add(idx) = f16::from_f32(val);
+    }
 }
 
-#[cfg(feature = "whisper-tokenizers")]
+/// Write one i32 element by linear C-contiguous index.
+///
+/// # Panics
+///
+/// When `arr` is not Int32 or `idx` is past its last element, like a slice index.
 pub fn i32_set(arr: &MLMultiArray, idx: usize, val: i32) {
-    unsafe { *(arr.dataPointer().as_ptr() as *mut i32).add(idx) = val }
+    unsafe {
+        check_element(arr, idx, MLMultiArrayDataType::Int32);
+        *(arr.dataPointer().as_ptr() as *mut i32).add(idx) = val;
+    }
+}
+
+unsafe fn check_element(arr: &MLMultiArray, idx: usize, dt: MLMultiArrayDataType) {
+    let (actual, count) = unsafe { (arr.dataType(), arr.count()) };
+    assert!(actual == dt, "MLMultiArray element type mismatch");
+    assert!(
+        usize::try_from(count).is_ok_and(|count| idx < count),
+        "MLMultiArray index {idx} out of {count}"
+    );
 }
 
 /// Row-padded fast path: when the innermost stride is 1 and the outer dims
@@ -368,7 +400,104 @@ pub fn read_f16(arr: &MLMultiArray) -> Vec<f32> {
 }
 
 /// Read an f32 MLMultiArray in C-contiguous order, honouring strides.
-#[allow(dead_code)]
 pub fn read_f32(arr: &MLMultiArray) -> Vec<f32> {
     unsafe { gather::<f32, f32>(arr, |x| x) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ml_f32, ml_i32, row_layout};
+
+    #[test]
+    fn a_shape_that_disagrees_with_the_data_is_refused() {
+        assert!(ml_i32(&[1], &[1, 2]).is_err());
+        assert!(ml_f32(&[2], &[1.0]).is_err());
+    }
+
+    /// Reference implementation: the element-wise odometer the fast path must
+    /// agree with, byte for byte.
+    fn odometer_gather(data: &[f32], shape: &[usize], strides: &[isize]) -> Vec<f32> {
+        let total: usize = shape.iter().product();
+        let ndim = shape.len();
+        let mut out = Vec::with_capacity(total);
+        let mut idx = vec![0usize; ndim];
+        for _ in 0..total {
+            let mut off: isize = 0;
+            for k in 0..ndim {
+                off += idx[k] as isize * strides[k];
+            }
+            out.push(data[off as usize]);
+            for k in (0..ndim).rev() {
+                idx[k] += 1;
+                if idx[k] < shape[k] {
+                    break;
+                }
+                idx[k] = 0;
+            }
+        }
+        out
+    }
+
+    fn rowwise_gather(data: &[f32], row_len: usize, row_pitch: usize, rows: usize) -> Vec<f32> {
+        let mut out = Vec::with_capacity(row_len * rows);
+        for row in 0..rows {
+            out.extend_from_slice(&data[row * row_pitch..row * row_pitch + row_len]);
+        }
+        out
+    }
+
+    #[test]
+    fn detects_the_real_ane_encoder_layout() {
+        // Measured on device 2026-07-19: rows of 188 padded to a 192 pitch.
+        let shape = [1usize, 1024, 188];
+        let strides = [196_608isize, 192, 1];
+        assert_eq!(row_layout(&shape, &strides), Some((188, 192, 1024)));
+    }
+
+    #[test]
+    fn plain_contiguous_is_row_layout_with_equal_pitch() {
+        let shape = [1usize, 4, 3];
+        let strides = [12isize, 3, 1];
+        assert_eq!(row_layout(&shape, &strides), Some((3, 3, 4)));
+    }
+
+    #[test]
+    fn rejects_non_unit_innermost_stride() {
+        // Transposed / interleaved: only the odometer is correct here.
+        let shape = [1usize, 4, 3];
+        let strides = [12isize, 1, 4];
+        assert_eq!(row_layout(&shape, &strides), None);
+        assert_eq!(row_layout(&[1, 3, 4], &[-12, 4, 1]), None);
+    }
+
+    #[test]
+    fn rejects_outer_dims_that_do_not_stack_on_the_pitch() {
+        let shape = [2usize, 4, 3];
+        let strides = [999isize, 4, 1]; // outer stride is not 4*4
+        assert_eq!(row_layout(&shape, &strides), None);
+    }
+
+    #[test]
+    fn fast_path_matches_the_odometer_on_padded_rows() {
+        // 4 rows of 3 values, padded to a pitch of 5; filler must never appear.
+        let row_len = 3usize;
+        let pitch = 5usize;
+        let rows = 4usize;
+        let mut data = vec![-1.0f32; pitch * rows];
+        for row in 0..rows {
+            for col in 0..row_len {
+                data[row * pitch + col] = (row * row_len + col) as f32;
+            }
+        }
+        let shape = [1usize, rows, row_len];
+        let strides = [(pitch * rows) as isize, pitch as isize, 1];
+
+        let (rl, rp, r) = row_layout(&shape, &strides).expect("row layout applies");
+        let fast = rowwise_gather(&data, rl, rp, r);
+        let reference = odometer_gather(&data, &shape, &strides);
+
+        assert_eq!(fast, reference);
+        assert_eq!(fast, (0..12).map(|v| v as f32).collect::<Vec<_>>());
+        assert!(!fast.contains(&-1.0), "row padding leaked into the output");
+    }
 }
