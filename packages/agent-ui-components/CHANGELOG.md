@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- New entry points: `components/app/composerBarHelpers`, `components/app/composerIsland/format`, `hooks/app/useAppAdminActions`, `hooks/app/useAppEffects`, `hooks/useComposerCompletions`.
+- `useAppEffects` loads tasks when the engine becomes healthy, owns Escape through `useEscapeOwner` at the lowest priority, takes an optional `permissions` store, and no longer requires `loadPluginMarketplace` or `clearQueuedMessages`.
+- `useComposerCompletions` keeps the active option until the trigger changes.
+
 ## 0.1.2
 
 - `BackgroundTasksPanel` names the host app in the isolation badge (it printed the literal "${hostAppName()} gateway"). The attention panel's "history preserved" is the `attentionHistoryLabel` host option; the sidebar's "Session options" panel renders when `newSessionOptionsPanel` is on (defaults: "history preserved", off).

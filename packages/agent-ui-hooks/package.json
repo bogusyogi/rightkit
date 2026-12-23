@@ -147,6 +147,10 @@
       "types": "./dist/hooks/useTranscriptSteps.d.ts",
       "import": "./dist/hooks/useTranscriptSteps.js"
     },
+    "./hooks/useSessionBranching": {
+      "types": "./dist/hooks/useSessionBranching.d.ts",
+      "import": "./dist/hooks/useSessionBranching.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
