@@ -60,6 +60,7 @@ let package = Package(
         .library(name: "RightKitHelperProtocol", targets: ["RightKitHelperProtocol"]),
         .library(name: "RightKitSystem", targets: ["RightKitSystem"]),
         .library(name: "RightKitNotifications", targets: ["RightKitNotifications"]),
+        .library(name: "RightKitHealth", targets: ["RightKitHealth"]),
         .library(name: "RightKitAgentSessions", targets: ["RightKitAgentSessions"]),
         .library(name: "RightKitLauncher", targets: ["RightKitLauncher"]),
         .library(name: "RightKitClipboardStore", targets: ["RightKitClipboardStore"]),
@@ -229,6 +230,8 @@ let package = Package(
         .target(name: "RightKitHelperProtocol"),
         .testTarget(name: "RightKitHelperProtocolTests", dependencies: ["RightKitHelperProtocol"]),
         .target(name: "RightKitNotifications"),
+        // Latest-value HealthKit reads, inert until the host allows them (iOS, watchOS). Its own target so only its users link HealthKit.
+        .target(name: "RightKitHealth"),
         .testTarget(name: "RightKitNotificationsTests", dependencies: ["RightKitNotifications"]),
         .target(name: "RightKitSystem"),
         .testTarget(name: "RightKitSystemTests", dependencies: ["RightKitSystem"]),
