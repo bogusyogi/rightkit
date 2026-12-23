@@ -5218,7 +5218,7 @@ mod push_tests {
 
     fn store(dir: &Path) -> MemoryStore {
         MemoryStore::try_open_with_embedder(
-            MemDb::open(&dir.join("cortex.db")).unwrap(),
+            MemDb::open(dir.join("cortex.db")).unwrap(),
             std::sync::Arc::new(rightkit_memory_core::HashEmbedder::new()),
         )
         .unwrap()

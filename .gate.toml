@@ -141,7 +141,8 @@ extra_build = [
 features = "desktop-context"
 
 [workspace.rightkit-credentials]
-features = "os-auth,protected-key,db-adapter"
+# db-adapter leaves the SQLCipher provider to the host; the build here picks the one the tests link.
+features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 [workspace.rightkit-password-vault]

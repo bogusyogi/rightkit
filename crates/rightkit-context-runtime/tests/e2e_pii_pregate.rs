@@ -338,8 +338,8 @@ fn nested_proposal_redaction_has_durable_unforgeable_count_receipt() {
 
 #[test]
 fn pii_receipts_preserve_strict_multiwriter_emission_validation() {
-    use rightkit_adapt_taste::authority::PrecedenceTier;
-    use rightkit_adapt_taste::multiwriter::{validate_proposal_emission, WriterRequestV1};
+    use rightkit_adapt::authority::PrecedenceTier;
+    use rightkit_adapt::multiwriter::{validate_proposal_emission, WriterRequestV1};
 
     for policy in ["deny", "redact"] {
         let fixture = Fixture::new(Some(policy), None);
