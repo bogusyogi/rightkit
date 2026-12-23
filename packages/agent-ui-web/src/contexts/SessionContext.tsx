@@ -74,6 +74,8 @@ interface Attempt {
   nonce: string
   /** The feed already lists the message. */
   listed: boolean
+  /** The daemon refused it, so the feed showing it does not mean that it ran. */
+  refused: boolean
 }
 
 function readSseMessages(buffer: string, onData: (data: string) => void): string {
@@ -197,8 +199,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       } else if (ev.$kind === 'userMessageSubmitted') {
         const pending = ev.nonce ? pendingNonces.current.get(ev.nonce) : undefined
         if (ev.nonce && ev.nonce === unconfirmed.current?.nonce) {
-          unconfirmed.current = null
-          setLateNonce(ev.nonce)
+          if (unconfirmed.current.refused) {
+            unconfirmed.current.listed = true
+          } else {
+            unconfirmed.current = null
+            setLateNonce(ev.nonce)
+          }
         }
         if (ev.nonce && pending) {
           pending.confirmed = true
@@ -333,6 +339,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setMsgs(p => [...p, { id: `u${Date.now()}`, role: 'user', text, nonce, attachments }])
     }
     let answered = false
+    let refused = false
     let retryIsNew = false
     try {
       const res = await daemonFetch(`${base}/sessions/${session}/messages`, {
@@ -343,6 +350,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       answered = true
       if (!res.ok) {
         const refusal = await res.json().catch(() => null)
+        refused = refusal?.code !== 'idempotency_outcome_pending'
         retryIsNew = refusal?.code === 'idempotency_key_conflict' || (!repeated && refusal?.effectState === 'none')
         throw new Error(`the daemon answered ${res.status}`)
       }
@@ -350,7 +358,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       // The feed may have confirmed the message before its answer was lost; then it was sent.
       if (pending.confirmed && !answered && !repeated?.listed) return
       if (currentSend.current === pending && !retryIsNew) {
-        unconfirmed.current = { session, content, nonce, listed: pending.confirmed }
+        unconfirmed.current = { session, content, nonce, listed: pending.confirmed, refused }
       }
       if (!pending.confirmed) {
         pendingNonces.current.delete(nonce)
