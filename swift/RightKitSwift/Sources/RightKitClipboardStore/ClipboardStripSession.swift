@@ -389,25 +389,13 @@ public final class ClipStripSession: RightKitCardStripHost {
 
     @discardableResult
     private func paste(_ item: ClipItem, plain: Bool) -> Bool {
-        let effectivePlain = settings.plainDefault ? !plain : plain
-        let restoring = settings.restoreAfterPaste && pastes
-        let saved = restoring ? RightKitPasteboardRestore.snapshot() : nil
-        guard store.write(item, plain: effectivePlain && item.kind != .image) else {
+        guard store.paste(item, plain: plain, plainDefault: settings.plainDefault, pastes: pastes,
+                          restores: settings.restoreAfterPaste,
+                          used: { surface?.stripClose() },
+                          send: { restore in surface?.stripSendPaste(restore: restore) }) else {
             machine.showFlash(wording.unreadableItem(), alert: true, seconds: 4)
             return false
         }
-        let written = NSPasteboard.general.changeCount
-        store.markUsed(item.id)
-        surface?.stripClose()
-        guard pastes else { return true }
-        let store = store
-        surface?.stripSendPaste(restore: {
-            if let saved {
-                RightKitPasteboardRestore.restore(saved, ifChangeCount: written) { [weak store] in
-                    store?.noteOwnWrite()
-                }
-            }
-        })
         return true
     }
 

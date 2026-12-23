@@ -16,9 +16,10 @@ plugins {
 val modelsEnabled = providers.gradleProperty("rightkit.models").orNull == "true"
 // Opt in for the Credential Manager base classes (the `credentials` package); it adds androidx.credentials.
 val credentialsEnabled = providers.gradleProperty("rightkit.credentials").orNull == "true"
-// Opt in for the `mesh` package (the native mesh binding, pairing and phone protocol); it adds kotlinx-coroutines-core.
+// Opt in for the `mesh` package (the native mesh binding, pairing, phone protocol and chat model); it adds
+// kotlinx-coroutines-core and lifecycle-viewmodel-ktx.
 val meshEnabled = providers.gradleProperty("rightkit.mesh").orNull == "true"
-// Opt in for the `qr` package (the camera-frame QR reader); it adds camera-core and ML Kit barcode scanning.
+// Opt in for the `qr` package (the camera QR reader and preview); it adds CameraX and ML Kit barcode scanning.
 val qrEnabled = providers.gradleProperty("rightkit.qr").orNull == "true"
 // The NDK this module is pinned to. A machine with another NDK installed passes -Prightkit.ndkVersion=<version>
 // (the Windows Kotlin gate does); the default is the pin in scripts/toolchain.versions.
@@ -102,6 +103,10 @@ dependencies {
         // package's Flow types are in its public signatures, so this is api.
         api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")
     }
+    if (meshEnabled) {
+        // MeshModel is a ViewModel, so it is api.
+        api("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+    }
     if (modelsEnabled) {
         // Matches rustls-platform-verifier-android in Cargo.lock.
         implementation("org.rustls:rustls-platform-verifier:0.2.0")
@@ -111,6 +116,10 @@ dependencies {
         // Versions are the consuming app's current pins (camerax 1.4.2, mlkit barcode 17.3.0); not yet locked.
         api("androidx.camera:camera-core:1.4.2")
         implementation("com.google.mlkit:barcode-scanning:17.3.0")
+        // QrCamera.preview returns a PreviewView, so camera-view is api.
+        api("androidx.camera:camera-view:1.4.2")
+        implementation("androidx.camera:camera-lifecycle:1.4.2")
+        implementation("androidx.camera:camera-camera2:1.4.2")
     }
 }
 
