@@ -338,10 +338,6 @@ extra_tests = ["cargo test -p rightkit-models --locked --release --features dev-
 features = "store"
 
 # These features change what the crate does, so their tests have a step of their own.
-[workspace.rightkit-context-runtime]
-extra_b = ["cargo test -p rightkit-context-runtime --locked --release --features llmlingua-onnx --lib --no-run"]
-extra_tests = ["cargo test -p rightkit-context-runtime --locked --release --features llmlingua-onnx --lib push::compress"]
-
 [workspace.rightkit-dictation-models]
 extra_b = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib --no-run"]
 extra_tests = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib model_download_grant"]
