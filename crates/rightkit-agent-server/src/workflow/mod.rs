@@ -67,3 +67,6 @@ pub fn maybe_build_supervisor(
         None
     }
 }
+
+#[cfg(test)]
+mod tests;

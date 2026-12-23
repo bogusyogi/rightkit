@@ -622,3 +622,9 @@ async fn cli_mcp_import(path: &str, scope: &str, workspace_root: Option<&str>) -
     }
     i32::from(failed)
 }
+
+#[cfg(test)]
+mod mcp_cli_format_tests {
+    use super::*;
+    include!("main_runtime_cli_management_tests.rs");
+}

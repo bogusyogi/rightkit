@@ -109,3 +109,103 @@ pub fn truncate_bytes(value: &str, max_bytes: usize) -> String {
     }
     value[..end].to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_workflow::control_plane::domain::ContentHash;
+
+    #[test]
+    fn raw_event_id_hash_has_the_exact_22_hex_digest_prefix() {
+        // sha256("agent-server:trigger-event-v1\x1f" "github:o/r" "\x1f" "deliv-1" "\x1f"
+        // be64(1_700_000_000_000)),
+        // first 11 bytes as lower-case hex. Stored event ids are compared against this output.
+        assert_eq!(
+            raw_event_id_hash("github:o/r", "deliv-1", 1_700_000_000_000),
+            "67e7238c6d7bb68b3be406"
+        );
+    }
+
+    #[test]
+    fn event_id_is_deterministic_for_same_inputs() {
+        let a = derive_event_id("github:o/r", "deliv-1", 1_700_000_000_000);
+        let b = derive_event_id("github:o/r", "deliv-1", 1_700_000_000_000);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn event_id_differs_when_any_input_changes() {
+        let base = derive_event_id("github:o/r", "deliv-1", 1_700_000_000_000);
+        assert_ne!(
+            derive_event_id("github:o/r", "deliv-2", 1_700_000_000_000),
+            base,
+        );
+        assert_ne!(
+            derive_event_id("github:o/r", "deliv-1", 1_700_000_000_001),
+            base,
+        );
+        assert_ne!(
+            derive_event_id("github:o/r", "deliv-1", 1_700_000_000_000).to_string(),
+            derive_event_id("github:other/r", "deliv-1", 1_700_000_000_000).to_string(),
+        );
+    }
+
+    #[test]
+    fn event_id_uses_namespaced_prefix() {
+        let id = derive_event_id("github:o/r", "deliv-1", 1);
+        let rendered = id.to_string();
+        assert!(
+            rendered.starts_with("wf_evt_"),
+            "event id must use the namespaced wf_evt prefix (got {rendered})"
+        );
+    }
+
+    #[test]
+    fn dedupe_key_folds_all_components() {
+        let content = ContentHash::sha256(b"hello");
+        let key = derive_dedupe_key("github:o/r", "deliv-1", &content, Some("wft_test"));
+        assert!(key.contains("github:o/r"));
+        assert!(key.contains("deliv-1"));
+        assert!(key.contains(content.as_str()));
+        assert!(key.contains("wft_test"));
+    }
+
+    #[test]
+    fn dedupe_key_omits_trigger_when_none() {
+        let content = ContentHash::sha256(b"hello");
+        let key = derive_dedupe_key("source", "id", &content, None);
+        // Should still contain source/id/content but no trigger suffix.
+        assert!(key.contains("source"));
+        assert!(key.contains("id"));
+        assert!(key.contains(content.as_str()));
+        // Trailing component separator must not appear when trigger is absent.
+        assert!(
+            !key.ends_with('|'),
+            "empty trigger id should not append a trailing separator"
+        );
+    }
+
+    #[test]
+    fn dedupe_key_truncates_to_max_bytes() {
+        let content = ContentHash::sha256(b"hello");
+        let huge_source = "a".repeat(MAX_COMPONENT_BYTES * 4);
+        let key = derive_dedupe_key(&huge_source, "id", &content, None);
+        assert!(
+            key.len() <= MAX_DEDUPE_KEY_BYTES,
+            "dedupe key must respect MAX_DEDUPE_KEY_BYTES (got {} bytes)",
+            key.len(),
+        );
+    }
+
+    #[test]
+    fn truncate_bytes_is_utf8_safe() {
+        // 4-byte char + ascii
+        let s = "🦀ascii";
+        let t = truncate_bytes(s, 4);
+        assert_eq!(t, "", "0..4 boundary must drop the 4-byte char whole");
+        let t = truncate_bytes(s, 5);
+        assert_eq!(t, "🦀");
+        let t = truncate_bytes(s, 6);
+        assert_eq!(t, "🦀a");
+    }
+}

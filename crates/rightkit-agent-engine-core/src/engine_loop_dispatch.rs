@@ -515,3 +515,108 @@ pub(crate) fn optional_gap_keys(report: &crate::verify_fanout::FanoutReport) -> 
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{SessionEngine, SessionEngineConfig};
+    use crate::{Conduit, LlmClient, LlmResponse, ScriptedLlm};
+    use async_trait::async_trait;
+    use rightkit_agent_coding_tools::ToolRegistry;
+    use rightkit_agent_engine_protocol::{ToolCall, TranscriptMessage};
+    use rightkit_agent_policy::PermissionMode;
+    use std::sync::{Arc, Mutex};
+
+    /// Scripted replies, keeping the text of every request the engine sent.
+    struct Recording {
+        inner: ScriptedLlm,
+        requests: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl LlmClient for Recording {
+        async fn complete(&self, messages: &[TranscriptMessage]) -> Result<LlmResponse, String> {
+            self.requests
+                .lock()
+                .unwrap()
+                .push(serde_json::to_string(messages).expect("serialize request"));
+            self.inner.complete(messages).await
+        }
+    }
+
+    fn call(id: &str, name: &str, args: serde_json::Value) -> LlmResponse {
+        LlmResponse::default().with_tool_call(ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments_json: args.to_string(),
+        })
+    }
+
+    #[tokio::test]
+    async fn post_edit_check_gate_sends_the_failing_check_back_before_the_turn_ends() {
+        const MARKER: &str = "Fix the errors";
+        let workspace = tempfile::tempdir().expect("workspace");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let llm = Arc::new(Recording {
+            inner: ScriptedLlm::new(vec![
+                call(
+                    "w1",
+                    "write_file",
+                    serde_json::json!({"path": "cfg.json", "content": "{\"a\": "}),
+                ),
+                call("r1", "read_file", serde_json::json!({"path": "cfg.json"})),
+                call(
+                    "e1",
+                    "edit_file",
+                    serde_json::json!({
+                        "path": "cfg.json",
+                        "old_string": "{\"a\": ",
+                        "new_string": "{\"a\": 1}"
+                    }),
+                ),
+                LlmResponse::text("repaired"),
+            ]),
+            requests: Arc::clone(&requests),
+        });
+        let mut engine = SessionEngine::new(
+            llm,
+            Arc::new(ToolRegistry::build_default()),
+            Arc::new(Conduit::new(256)),
+            SessionEngineConfig {
+                permission_mode: PermissionMode::Bypass,
+                workspace_root: workspace.path().to_path_buf(),
+                ..Default::default()
+            },
+        );
+        engine.set_run_origin_sink(Arc::new(
+            crate::run_origin::InMemoryOriginSink::always_ready(),
+        ));
+        engine.set_run_changes_sink(Arc::new(crate::InMemoryRunChangesSink::default()));
+        // A mutation is verifiable only once a receipt backs it; keep the
+        // broker inside this test's own folder.
+        let broker_path = workspace
+            .path()
+            .join(rightkit_agent_config::state_dir_name())
+            .join("sentinel")
+            .join("broker.jsonl");
+        let broker = crate::assurance_broker::AssuranceBroker::open(broker_path).unwrap();
+        engine.set_assurance_broker(Arc::new(Mutex::new(broker)));
+
+        engine
+            .submit_user_message("write cfg.json")
+            .await
+            .expect("turn completes");
+
+        let requests = requests.lock().unwrap();
+        assert!(
+            requests.len() >= 2 && requests[1].contains(MARKER) && requests[1].contains("cfg.json"),
+            "the request right after the broken write must carry the failing check: {:?}",
+            requests.get(1)
+        );
+        assert!(!requests[0].contains(MARKER), "nothing was edited yet");
+        let body = std::fs::read_to_string(workspace.path().join("cfg.json")).unwrap();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&body).is_ok(),
+            "the file must parse again once the turn ends: {body:?}"
+        );
+    }
+}

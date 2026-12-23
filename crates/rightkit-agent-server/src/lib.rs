@@ -445,3 +445,49 @@ mod tests {
 /// The headless half of a browser client: serve it before the page's own script, which calls
 /// `createAgentWebClient({ tokenKey, token, placeholderTitles })`.
 pub const WEB_CLIENT_CORE_JS: &str = include_str!("web/client_core.js");
+
+#[cfg(test)]
+mod binary_resource_profile_tests {
+    use super::binary_resource_profile;
+    use rightkit_agent_coding_tools::process_resource_authority::ResourceProfile;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn service_host_keeps_its_expanded_profile() {
+        for inherited_local_profile in [None, Some("strict"), Some("practical")] {
+            assert_eq!(
+                binary_resource_profile(Some(OsStr::new("serve")), inherited_local_profile)
+                    .unwrap(),
+                ResourceProfile::Expanded,
+            );
+        }
+    }
+
+    #[test]
+    fn all_other_binary_paths_receive_the_local_profile_before_dispatch() {
+        for command in [
+            None,
+            Some("run"),
+            Some("exec"),
+            Some("--plain"),
+            Some("onboard"),
+            Some("doctor"),
+            Some("acp-server"),
+            Some("mcp-server"),
+            Some("attach"),
+            Some("schedule"),
+            Some("__dogfood-inventory"),
+        ] {
+            let command = command.map(OsStr::new);
+            assert_eq!(
+                binary_resource_profile(command, None).unwrap(),
+                ResourceProfile::Practical
+            );
+            assert_eq!(
+                binary_resource_profile(command, Some("strict")).unwrap(),
+                ResourceProfile::Strict,
+            );
+            assert!(binary_resource_profile(command, Some("unbounded")).is_err());
+        }
+    }
+}

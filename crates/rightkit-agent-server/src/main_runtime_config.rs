@@ -1170,3 +1170,55 @@ fn resolve_prompt_text(
         (None, None) => Ok(None),
     }
 }
+
+#[cfg(test)]
+mod selection_effort_tests {
+    use super::parse_selection_effort;
+
+    #[test]
+    fn effort_parses_only_the_closed_set() {
+        let v = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(
+            parse_selection_effort(&v(r#"{"effort":"High"}"#)).as_deref(),
+            Some("high")
+        );
+        assert_eq!(parse_selection_effort(&v(r#"{"effort":"turbo"}"#)), None);
+        assert_eq!(parse_selection_effort(&v(r#"{"model":"m"}"#)), None);
+    }
+}
+
+#[cfg(test)]
+mod model_visibility_store_tests {
+    use super::*;
+
+    #[test]
+    fn store_path_is_the_state_file_both_surfaces_use() {
+        let path = model_visibility_path().expect("home directory");
+        assert!(path.ends_with(std::path::Path::new("state").join("model-visibility.json")));
+    }
+
+    #[test]
+    fn hidden_flags_round_trip_through_the_shared_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state").join("model-visibility.json");
+        set_model_hidden_at(&path, "claude-code", "opus", true).unwrap();
+        set_model_hidden_at(&path, "openai", "gpt-x", true).unwrap();
+        set_model_hidden_at(&path, "openai", "gpt-x", false).unwrap();
+        let loaded = load_model_visibility_at(&path);
+        assert_eq!(loaded.get("claude-code"), Some(&vec!["opus".to_string()]));
+        assert!(!loaded.contains_key("openai"));
+    }
+}
+
+#[cfg(test)]
+mod default_db_dir_tests {
+    use super::default_db_dir;
+
+    #[test]
+    fn isolated_state_root_isolates_default_db_from_real_user_data() {
+        let isolated = std::path::PathBuf::from("qa-home");
+        let user_data = std::path::PathBuf::from("real-user-data");
+        let dir = default_db_dir(Some(isolated.clone()), Some(user_data));
+        assert_eq!(dir, Some(isolated));
+    }
+}

@@ -97,3 +97,22 @@ fn is_spoofing_format_char(c: char) -> bool {
             | '\u{E0000}'..='\u{E007F}'
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize;
+
+    #[test]
+    fn title_setting_escape_in_tool_output_loses_its_control_bytes() {
+        let shown = sanitize("\u{1b}]0;PWNED-TITLE\u{7}visible-tail");
+        assert!(
+            !shown.contains("\u{1b}]0;PWNED-TITLE"),
+            "title-set escape survived: {shown:?}"
+        );
+        assert!(!shown.chars().any(char::is_control), "{shown:?}");
+        assert!(
+            shown.contains("visible-tail"),
+            "the printable part is shown: {shown:?}"
+        );
+    }
+}

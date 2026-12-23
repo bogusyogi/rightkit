@@ -297,3 +297,313 @@ fn provider_cache_coverage_tokens(
     let bytes = message_bytes.saturating_add(tool_bytes);
     (bytes > 0).then_some(bytes.saturating_add(3) / 4)
 }
+
+#[cfg(test)]
+mod tests {
+    //! A real `SessionEngine` against a provider that simulates prefix caching: the engine
+    //! must hand the detector the wire it sends and publish what the detector finds.
+    use crate::compaction_archive::WireProjection;
+    use crate::engine::{SessionEngine, SessionEngineConfig};
+    use crate::llm::{LlmResponseStream, LlmStreamEvent};
+    use crate::{Conduit, LlmClient, LlmRequestMetadata, LlmResponse};
+    use async_trait::async_trait;
+    use rightkit_agent_coding_tools::ToolRegistry;
+    use rightkit_agent_engine_protocol::{ProtocolEvent, TranscriptMessage};
+    use rightkit_agent_policy::PermissionMode;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// Simulates a provider prompt cache: whatever leading messages are byte-equal
+    /// to the previous request are served from cache, the rest is written. This is
+    /// independent of the detector, so a break only appears when the wire prefix
+    /// really diverged.
+    struct PrefixCacheProvider {
+        previous: Mutex<Vec<String>>,
+    }
+
+    impl PrefixCacheProvider {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                previous: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    fn approx_tokens(messages: &[String]) -> u32 {
+        messages
+            .iter()
+            .map(|message| message.len() / 4)
+            .sum::<usize>() as u32
+    }
+
+    #[async_trait]
+    impl LlmClient for PrefixCacheProvider {
+        async fn complete(&self, _messages: &[TranscriptMessage]) -> Result<LlmResponse, String> {
+            Ok(LlmResponse::text("ok"))
+        }
+
+        async fn stream_with_metadata(
+            &self,
+            messages: &[TranscriptMessage],
+            _metadata: &LlmRequestMetadata,
+        ) -> Result<LlmResponseStream, String> {
+            let current: Vec<String> = messages
+                .iter()
+                .filter_map(rightkit_llm::agent_providers::transcript_to_wire)
+                .map(|message| serde_json::to_string(&message).expect("serialize wire message"))
+                .collect();
+            let mut previous = self.previous.lock().unwrap();
+            let common = previous
+                .iter()
+                .zip(current.iter())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let cache_read = approx_tokens(&current[..common]);
+            let cache_creation = approx_tokens(&current[common..]);
+            *previous = current;
+            Ok(Box::pin(futures::stream::iter([
+                Ok(LlmStreamEvent::Text("ok".into())),
+                Ok(LlmStreamEvent::Usage {
+                    // Provider-normalised: excludes cache reads and writes.
+                    prompt_tokens: 40,
+                    completion_tokens: 5,
+                    cache_read_tokens: cache_read,
+                    cache_creation_tokens: cache_creation,
+                }),
+                Ok(LlmStreamEvent::Finished(Some("stop".into()))),
+            ])))
+        }
+    }
+
+    /// A wire projection the test drives between turns.
+    struct Mutations {
+        change_system: AtomicBool,
+        drop_history: AtomicBool,
+    }
+
+    impl WireProjection for Mutations {
+        fn project(&self, canonical: &[TranscriptMessage]) -> Vec<TranscriptMessage> {
+            let mut wire = canonical.to_vec();
+            if self.change_system.load(Ordering::SeqCst) {
+                if let Some(TranscriptMessage::System { content, .. }) = wire.first_mut() {
+                    content.push_str("\nPOLICY CHANGED MID-SESSION");
+                }
+            }
+            if self.drop_history.load(Ordering::SeqCst) {
+                // Keep the system tier and the newest message only.
+                let system = wire
+                    .iter()
+                    .take_while(|message| matches!(message, TranscriptMessage::System { .. }))
+                    .count();
+                if wire.len() > system + 1 {
+                    wire.drain(system..wire.len() - 1);
+                }
+            }
+            wire
+        }
+    }
+
+    struct Rig {
+        engine: SessionEngine,
+        conduit: Arc<Conduit>,
+        mutations: Arc<Mutations>,
+        _workspace: tempfile::TempDir,
+    }
+
+    fn rig() -> Rig {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let conduit = Arc::new(Conduit::new(1024));
+        let mut engine = SessionEngine::new(
+            PrefixCacheProvider::new(),
+            Arc::new(ToolRegistry::build_default()),
+            conduit.clone(),
+            SessionEngineConfig {
+                session_id: "cache-break".into(),
+                permission_mode: PermissionMode::Bypass,
+                workspace_root: workspace.path().to_path_buf(),
+                day_key: "2026-01-01".into(),
+                ..Default::default()
+            },
+        );
+        // ~2.7k tokens of stable system prompt, kept under the 12 kB stable-kernel
+        // ceiling so the session stays on the normal (non-degraded) cache path.
+        engine.set_system_prompt("S".repeat(11_000));
+        engine.set_run_changes_sink(Arc::new(crate::InMemoryRunChangesSink::default()));
+        engine.set_run_origin_sink(Arc::new(
+            crate::run_origin::InMemoryOriginSink::always_ready(),
+        ));
+        let mutations = Arc::new(Mutations {
+            change_system: AtomicBool::new(false),
+            drop_history: AtomicBool::new(false),
+        });
+        engine.set_wire_projection(mutations.clone());
+        Rig {
+            engine,
+            conduit,
+            mutations,
+            _workspace: workspace,
+        }
+    }
+
+    /// Warm a substantial prefix once; subsequent turns append a small suffix.
+    /// VG-001 measures reusable provider bytes, not newly submitted input.
+    fn big_message(label: &str) -> String {
+        let bytes = if label == "turn 1" { 60_000 } else { 200 };
+        format!("{label} {}", "u".repeat(bytes))
+    }
+
+    struct Break {
+        reason: String,
+        expected: bool,
+        tokens_lost: i64,
+        turn: i64,
+        detail: String,
+    }
+
+    fn breaks(conduit: &Conduit) -> Vec<Break> {
+        conduit
+            .events_after(0)
+            .into_iter()
+            .filter_map(|event| match event {
+                ProtocolEvent::PromptCacheBreak {
+                    reason,
+                    expected,
+                    tokens_lost,
+                    turn,
+                    detail,
+                    ..
+                } => Some(Break {
+                    reason,
+                    expected,
+                    tokens_lost,
+                    turn,
+                    detail,
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn hit_rates(conduit: &Conduit) -> Vec<f64> {
+        conduit
+            .events_after(0)
+            .into_iter()
+            .filter_map(|event| match event {
+                ProtocolEvent::TurnUsage { cache_hit_pct, .. } => Some(cache_hit_pct),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn engine_steady_session_has_high_hit_rate_and_no_breaks() {
+        let mut rig = rig();
+        for turn in 1..=5 {
+            rig.engine
+                .submit_user_message(&big_message(&format!("turn {turn}")))
+                .await
+                .expect("turn completes");
+        }
+        let rates = hit_rates(&rig.conduit);
+        assert_eq!(rates.len(), 5, "{rates:?}");
+        assert_eq!(rates[0], 0.0);
+        for (index, rate) in rates.iter().enumerate().skip(1) {
+            assert!(*rate >= 90.0, "turn {} at {rate:.1}%: {rates:?}", index + 1);
+        }
+        assert!(
+            breaks(&rig.conduit).is_empty(),
+            "no break expected in a steady session"
+        );
+    }
+
+    #[tokio::test]
+    async fn engine_system_prompt_change_mid_session_is_exactly_one_unexpected_system_break() {
+        let mut rig = rig();
+        for turn in 1..=3 {
+            rig.engine
+                .submit_user_message(&big_message(&format!("turn {turn}")))
+                .await
+                .expect("turn completes");
+        }
+        assert!(breaks(&rig.conduit).is_empty(), "warm-up must be clean");
+
+        // The deliberate mid-session system prompt change.
+        rig.mutations.change_system.store(true, Ordering::SeqCst);
+        for turn in 4..=6 {
+            rig.engine
+                .submit_user_message(&big_message(&format!("turn {turn}")))
+                .await
+                .expect("turn completes");
+        }
+
+        let found = breaks(&rig.conduit);
+        assert_eq!(found.len(), 1, "exactly one break: {} events", found.len());
+        let found = &found[0];
+        assert_eq!(found.reason, "system", "{}", found.detail);
+        assert!(!found.expected, "a system prompt change is not deliberate");
+        assert_eq!(found.turn, 4, "the first request after the change");
+        assert!(found.tokens_lost > 9_000, "{}", found.tokens_lost);
+        assert!(
+            found.detail.contains("system prompt changed"),
+            "{}",
+            found.detail
+        );
+
+        // The cache re-warms on the very next turn: the new prefix is stable.
+        let rates = hit_rates(&rig.conduit);
+        assert!(rates[3] < 5.0, "{rates:?}");
+        assert!(rates[4] >= 90.0 && rates[5] >= 90.0, "{rates:?}");
+    }
+
+    #[tokio::test]
+    async fn engine_compaction_is_an_expected_break_not_an_alarm() {
+        let mut rig = rig();
+        for turn in 1..=3 {
+            rig.engine
+                .submit_user_message(&big_message(&format!("turn {turn}")))
+                .await
+                .expect("turn completes");
+        }
+        // What a compaction does on the wire: history collapses and the epoch moves.
+        rig.engine.restore_compaction_epoch(1);
+        rig.mutations.drop_history.store(true, Ordering::SeqCst);
+        rig.engine
+            .submit_user_message(&big_message("turn 4"))
+            .await
+            .expect("turn completes");
+
+        let found = breaks(&rig.conduit);
+        assert_eq!(found.len(), 1, "one break for one compaction");
+        assert_eq!(found[0].reason, "compaction", "{}", found[0].detail);
+        assert!(found[0].expected, "compaction is a deliberate cache break");
+        assert!(found[0].tokens_lost > 10_000, "{}", found[0].tokens_lost);
+    }
+
+    #[tokio::test]
+    async fn engine_history_rewrite_without_compaction_is_an_unexpected_messages_break() {
+        let mut rig = rig();
+        for turn in 1..=3 {
+            rig.engine
+                .submit_user_message(&big_message(&format!("turn {turn}")))
+                .await
+                .expect("turn completes");
+        }
+        // Same history collapse, but the compaction epoch did NOT move: nothing
+        // sanctioned this, so it must be flagged.
+        rig.mutations.drop_history.store(true, Ordering::SeqCst);
+        rig.engine
+            .submit_user_message(&big_message("turn 4"))
+            .await
+            .expect("turn completes");
+
+        let found = breaks(&rig.conduit);
+        assert_eq!(found.len(), 1, "one break");
+        assert_eq!(found[0].reason, "messagesEdited", "{}", found[0].detail);
+        assert!(!found[0].expected);
+        assert!(
+            found[0].detail.contains("message 0 of 1 edited"),
+            "{}",
+            found[0].detail
+        );
+    }
+}

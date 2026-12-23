@@ -1186,6 +1186,12 @@ mod hosted_run_session {
             assert_eq!((millis(1), millis(2)), (250, 500));
         }
     }
+
+    #[cfg(test)]
+    mod hosted_cancellation_tests {
+        use super::*;
+        include!("main_runtime_cancel_tests.rs");
+    }
 }
 
 // Preserve the root names consumed by main_runtime_entry.rs. There is one

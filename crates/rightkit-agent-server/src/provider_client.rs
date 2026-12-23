@@ -4670,3 +4670,1642 @@ mod context_delivery_tests {
         assert!(identities.contains("membrane-item:m1@h1"));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_engine_protocol::ToolCall;
+    use std::time::{Duration, Instant};
+
+    /// Reads of the request lineage ledger, for the request-scoped lineage tests.
+    impl ProviderLlmClient {
+        fn lineage_ledger(&self) -> Vec<ProviderRequestLineage> {
+            lock_recover(&self.lineage_ledger, "provider lineage ledger")
+                .iter()
+                .cloned()
+                .collect()
+        }
+
+        fn request_lineage_for(&self, ordinal: u64) -> Option<ProviderRequestLineage> {
+            self.lineage_ledger()
+                .into_iter()
+                .find(|entry| entry.request_ordinal == ordinal)
+        }
+    }
+
+    /// The loop wiring of a route with no request authority and no thinking flip yet.
+    fn plain_wiring() -> AttemptWiring {
+        AttemptWiring {
+            request_authority: None,
+            submission_observer: None,
+            options: AnthropicOptions {
+                cache_retention: rightkit_llm::agent_providers::CacheRetention::Short,
+                deferred_tools: Vec::new(),
+                prefix_mismatch: rightkit_llm::agent_providers::ThinkingBlockBinding::Error,
+            },
+            thinking_flip: ThinkingFlip {
+                drop_block: Arc::new(AtomicBool::new(false)),
+                session: "s1".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn delivered_context_digest_has_the_exact_sha256_text() {
+        assert_eq!(
+            context_envelope_digest("hello"),
+            "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
+    }
+
+    #[test]
+    fn delivered_context_digest_is_content_addressed_over_exact_envelope() {
+        let a = context_envelope_digest("<membrane_context>a</membrane_context>");
+        assert!(a.starts_with("sha256:") && a.len() == "sha256:".len() + 64);
+        assert_eq!(
+            a,
+            context_envelope_digest("<membrane_context>a</membrane_context>")
+        );
+        assert_ne!(
+            a,
+            context_envelope_digest("<membrane_context>b</membrane_context>")
+        );
+    }
+
+    #[test]
+    fn context_evidence_is_complete_only_for_submitted_delivered_context() {
+        use rightkit_agent_telemetry::evidence::ProviderSubmissionStateV1 as S;
+        use rightkit_agent_telemetry::{ObservationCoverage, UnavailableReason};
+        let digest = Some(ContextDelivery {
+            digest: "sha256:abc".into(),
+            sources: Vec::new(),
+            receipt: None,
+        });
+        let (ids, retained) = context_evidence_values(
+            S::Submitted,
+            digest.clone(),
+            UnavailableReason::InputNotProvided,
+        );
+        assert_eq!(ids.value, Some(vec!["membrane-cli:sha256:abc".to_string()]));
+        assert_eq!(retained.value.as_deref(), Some("sha256:abc"));
+        for (state, reason) in [
+            (S::Rejected, UnavailableReason::SubmissionRejected),
+            (S::SubmissionUnknown, UnavailableReason::SubmissionUnknown),
+            (S::Unavailable, UnavailableReason::SubmissionUnavailable),
+        ] {
+            let (ids, retained) = context_evidence_values(state, digest.clone(), reason);
+            assert_eq!(ids.coverage, ObservationCoverage::Unavailable);
+            assert_eq!(retained.coverage, ObservationCoverage::Unavailable);
+            assert_eq!(retained.unavailable_reason, Some(reason));
+        }
+        // No delivered envelope: nothing is invented even when submitted.
+        let (ids, retained) =
+            context_evidence_values(S::Submitted, None, UnavailableReason::InputNotProvided);
+        assert_eq!(ids.coverage, ObservationCoverage::Unavailable);
+        assert_eq!(retained.coverage, ObservationCoverage::Unavailable);
+    }
+
+    #[test]
+    fn delivered_envelope_digest_matches_bytes_in_serialized_request() {
+        let mut body = serde_json::json!({"messages": [{"role": "user", "content": "fix it"}]})
+            .as_object()
+            .cloned()
+            .unwrap();
+        let envelope =
+            "<membrane_context source=\"pulse-membrane-cli\">x &lt; y</membrane_context>";
+        append_context_to_task_message(&mut body, envelope).unwrap();
+        let serialized = serde_json::to_string(&serde_json::Value::Object(body)).unwrap();
+        let content = serde_json::from_str::<serde_json::Value>(&serialized).unwrap()["messages"]
+            [0]["content"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let delivered = content.strip_prefix("fix it\n\n").unwrap();
+        assert_eq!(
+            context_envelope_digest(delivered),
+            context_envelope_digest(envelope)
+        );
+    }
+
+    fn canonical_empty_selection_decision(
+    ) -> rightkit_agent_engine_protocol::CompactionFederationDecisionV1 {
+        let selected = serde_json::Value::Array(Vec::new());
+        let selection_hash = format!(
+            "sha256:{}",
+            rightkit_fs::digest::sha256_bytes(&serde_json::to_vec(&selected).unwrap())
+        );
+        serde_json::from_value(serde_json::json!({
+            "$schema": "compaction-federation-v1",
+            "identity": "compact-7",
+            "fence": "session-1:compact-7",
+            "scope": "repo-1",
+            "decision": "approved",
+            "selectionReceipt": {
+                "selectedItemIds": [],
+                "selectionHash": selection_hash
+            },
+            "issuedMonotonicElapsedMs": 100,
+            "expiresAfterElapsedMs": 30000,
+            "restartEpoch": 42
+        }))
+        .unwrap()
+    }
+
+    fn validate_fixture(
+        decision: &rightkit_agent_engine_protocol::CompactionFederationDecisionV1,
+        start: Instant,
+        now: Instant,
+    ) -> Result<(), String> {
+        validate_compaction_federation_decision(
+            decision,
+            "compact-7",
+            "session-1:compact-7",
+            "repo-1",
+            42,
+            start,
+            now,
+        )
+    }
+
+    #[test]
+    fn canonical_fixture_allows_empty_selection_issuer_permits() {
+        let decision = canonical_empty_selection_decision();
+        let start = Instant::now();
+        assert!(validate_fixture(&decision, start, start + Duration::from_millis(1)).is_ok());
+    }
+
+    #[test]
+    fn altered_fence_scope_hash_or_epoch_is_rejected() {
+        for alter in ["fence", "scope", "hash", "epoch"] {
+            let mut decision = canonical_empty_selection_decision();
+            match alter {
+                "fence" => decision.fence.push_str("-altered"),
+                "scope" => decision.scope.push_str("-altered"),
+                "hash" => decision.selection_receipt.selection_hash = "sha256:altered".into(),
+                "epoch" => decision.restart_epoch = 41,
+                _ => unreachable!(),
+            }
+            let start = Instant::now();
+            assert!(
+                validate_fixture(&decision, start, start + Duration::from_millis(1)).is_err(),
+                "{alter}"
+            );
+        }
+    }
+
+    #[test]
+    fn excessive_ttl_is_rejected() {
+        let mut decision = canonical_empty_selection_decision();
+        decision.expires_after_elapsed_ms = COMPACTION_FEDERATION_MAX_TTL_MS + 1;
+        let start = Instant::now();
+        assert!(validate_fixture(&decision, start, start).is_err());
+    }
+
+    #[test]
+    fn expired_request_elapsed_is_rejected_before_return() {
+        let decision = canonical_empty_selection_decision();
+        let start = Instant::now();
+        assert!(validate_fixture(
+            &decision,
+            start,
+            start + Duration::from_millis(COMPACTION_FEDERATION_MAX_TTL_MS + 1),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn context_budget_is_bounded_fraction_of_window_never_all_remaining_room() {
+        // Default: a tenth of the window, capped.
+        assert_eq!(compute_context_budget(100_000, 4_000, 10_000, None), 10_000);
+        assert_eq!(
+            compute_context_budget(1_000_000, 4_000, 10_000, None),
+            12_000
+        );
+        // Floor for tiny windows, but never above the remaining room.
+        assert_eq!(compute_context_budget(4_000, 500, 100, None), 1_000);
+        assert_eq!(compute_context_budget(4_000, 500, 3_300, None), 200);
+        // Explicit override is honored yet still bounded by remaining room.
+        assert_eq!(compute_context_budget(100_000, 0, 0, Some(3_000)), 3_000);
+        assert_eq!(compute_context_budget(10_000, 0, 9_500, Some(3_000)), 500);
+        // Exhausted window never yields zero.
+        assert_eq!(compute_context_budget(10_000, 0, 10_000, None), 1);
+    }
+
+    struct FakeTool {
+        name: &'static str,
+        defer_schema: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl rightkit_agent_coding_tools::Tool for FakeTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn description(&self) -> &str {
+            "fake test tool"
+        }
+
+        fn input_schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+
+        fn defer_schema_by_default(&self) -> bool {
+            self.defer_schema
+        }
+
+        async fn execute(
+            &self,
+            _args: serde_json::Value,
+            _ctx: &rightkit_agent_coding_tools::ToolContext,
+        ) -> rightkit_agent_coding_tools::ToolResult {
+            rightkit_agent_coding_tools::ToolResult::ok("ok")
+        }
+    }
+
+    fn tool_def_names(defs: &[serde_json::Value]) -> Vec<String> {
+        defs.iter()
+            .filter_map(|def| {
+                def.get("function")
+                    .and_then(|function| function.get("name"))
+                    .and_then(|name| name.as_str())
+                    .map(|name| name.to_string())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn transcript_counts_keep_result_bytes_gap_separate_from_verdict_counts() {
+        let messages = vec![
+            TranscriptMessage::Assistant {
+                id: "assistant-1".into(),
+                created_at: "t".into(),
+                content: String::new(),
+                reasoning_content: None,
+                tool_calls: vec![ToolCall {
+                    id: "call-1".into(),
+                    name: "read_file".into(),
+                    arguments_json: "{}".into(),
+                }],
+                pinned: false,
+                origin: None,
+            },
+            TranscriptMessage::Tool {
+                id: "tool-1".into(),
+                created_at: "t".into(),
+                tool_call_id: "call-1".into(),
+                summary: "ok".into(),
+                output: None,
+                trust: None,
+                is_error: false,
+                pinned: false,
+                process_id: None,
+            },
+        ];
+        let counts = transcript_tool_counts(&messages)
+            .get("read_file")
+            .cloned()
+            .expect("tool count");
+        assert_eq!(counts.invocations, 1);
+        assert_eq!(counts.successes, 1);
+        assert!(counts.results_complete);
+        assert!(!counts.bytes_complete);
+        assert_eq!(counts.result_bytes, None);
+    }
+
+    #[test]
+    fn fallback_attempts_skip_blank_duplicate_and_primary_models() {
+        let route = ProviderRoute {
+            api_key: "key".into(),
+            model_id: "primary".into(),
+            base_url: "http://127.0.0.1:9".into(),
+            effort: Some("high".into()),
+            thinking_budget_tokens: Some(2048),
+            disable_thinking: false,
+            fallback_models: vec![
+                "".into(),
+                "primary".into(),
+                "fallback-a".into(),
+                "fallback-a".into(),
+                " fallback-b ".into(),
+            ],
+            approved_private: false,
+            api_key_required: false,
+            compat: Default::default(),
+        };
+
+        let attempts = fallback_attempt_routes(&route);
+        let models: Vec<_> = attempts.iter().map(|r| r.model_id.as_str()).collect();
+        assert_eq!(models, vec!["primary", "fallback-a", "fallback-b"]);
+        assert!(attempts.iter().all(|r| r.fallback_models.is_empty()));
+        assert!(attempts.iter().all(|r| r.effort.as_deref() == Some("high")));
+        assert!(attempts
+            .iter()
+            .all(|r| r.thinking_budget_tokens == Some(2048)));
+        assert!(attempts.iter().all(|r| !r.disable_thinking));
+    }
+
+    #[test]
+    fn provider_switch_changes_image_budget_profile_without_restart() {
+        use rightkit_agent_engine_core::image_eviction::ImageProviderProfile;
+        let route = Arc::new(Mutex::new(ProviderRoute {
+            api_key: "test".into(),
+            model_id: "model".into(),
+            base_url: "https://openrouter.ai/api/v1".into(),
+            effort: None,
+            thinking_budget_tokens: None,
+            disable_thinking: false,
+            fallback_models: Vec::new(),
+            approved_private: false,
+            api_key_required: false,
+            compat: Default::default(),
+        }));
+        let client = ProviderLlmClient::new_dynamic(route.clone(), Arc::new(ToolRegistry::new()));
+        let first = client.image_budget_policy();
+        assert_eq!(first.provider_profile, ImageProviderProfile::OpenRouter);
+        assert_eq!(first.trigger_bytes, 24 * 1024 * 1024);
+
+        lock_recover(&route, "route").base_url = "https://api.minimax.io/v1".into();
+        let second = client.image_budget_policy();
+        assert_eq!(second.provider_profile, ImageProviderProfile::MiniMax);
+        assert_eq!(second.trigger_bytes, 16 * 1024 * 1024);
+        assert!(second.reclaim_target_bytes < second.trigger_bytes);
+    }
+
+    #[test]
+    fn exact_image_accounting_includes_provider_request_envelope() {
+        use rightkit_agent_engine_core::image_eviction::ImageAccountingBasis;
+        let route = Arc::new(Mutex::new(ProviderRoute {
+            api_key: "test".into(),
+            model_id: "vision-model".into(),
+            base_url: "https://openrouter.ai/api/v1".into(),
+            effort: None,
+            thinking_budget_tokens: None,
+            disable_thinking: false,
+            fallback_models: Vec::new(),
+            approved_private: false,
+            api_key_required: false,
+            compat: Default::default(),
+        }));
+        let client = ProviderLlmClient::new_dynamic(route, Arc::new(ToolRegistry::new()));
+        let messages = vec![TranscriptMessage::User {
+            id: "u1".into(),
+            created_at: "2026-07-17T00:00:00Z".into(),
+            content: serde_json::json!([{
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,AAAA"}
+            }])
+            .to_string(),
+            trust: None,
+            pinned: false,
+            attachments: Vec::new(),
+        }];
+        let accounting = client.image_request_accounting(&messages, &LlmRequestMetadata::default());
+
+        assert_eq!(
+            accounting.basis,
+            ImageAccountingBasis::OpenAiChatCompletionsJsonV1
+        );
+        assert!(accounting.body_bytes > 100);
+    }
+
+    #[test]
+    fn fallback_eligibility_only_covers_provider_unavailability() {
+        // 429 is not a delivery proof: no fallback. 5xx and 408/425 may have been processed too.
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::Http {
+                status: 429,
+                body: String::new()
+            }
+        ));
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::Http {
+                status: 529,
+                body: String::new()
+            }
+        ));
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::Http {
+                status: 503,
+                body: "overloaded, temporarily unavailable".into()
+            }
+        ));
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::Http {
+                status: 408,
+                body: String::new()
+            }
+        ));
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::Http {
+                status: 425,
+                body: String::new()
+            }
+        ));
+        for status in [400u16, 401, 403] {
+            assert!(
+                provider_error_allows_model_fallback(&ProviderError::Http {
+                    status,
+                    body: String::new()
+                }),
+                "{status} is an explicit refusal"
+            );
+        }
+        for status in [404u16, 408, 409, 422, 425, 429, 500, 502, 503, 504, 529] {
+            assert!(
+                !provider_error_allows_model_fallback(&ProviderError::Http {
+                    status,
+                    body: "overloaded, temporarily unavailable".into()
+                }),
+                "{status} gets no fallback"
+            );
+        }
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::RateLimited {
+                retry_after_secs: 1
+            }
+        ));
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::Provider("model temporarily unavailable".into())
+        ));
+        assert!(provider_error_allows_model_fallback(&ProviderError::Auth));
+        // A post-send transport error may have been delivered; a connect failure provably was not.
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::Network("connection reset".into())
+        ));
+        assert!(provider_error_allows_model_fallback(
+            &ProviderError::NotDelivered("connection refused".into())
+        ));
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::DeliveryUncertain {
+                reason: "stream ended".into(),
+                delivered_output: false,
+            }
+        ));
+        assert!(!provider_error_allows_model_fallback(&ProviderError::Sse(
+            "bad chunk".into()
+        )));
+        assert!(provider_error_allows_model_fallback(
+            &ProviderError::Capacity(CapacityError::CapacityUnavailable {
+                route_id: "route-a".into(),
+                reason: "capacity profile absent".into(),
+            })
+        ));
+        assert!(provider_error_allows_model_fallback(
+            &ProviderError::Capacity(CapacityError::FinalInsertionOverBudget {
+                measured_tokens: 101,
+                effective_budget_tokens: 100,
+            })
+        ));
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::Capacity(CapacityError::ContinuationReauthorizationRequired)
+        ));
+        assert!(!provider_error_allows_model_fallback(
+            &ProviderError::Authority(
+                rightkit_llm::agent_providers::client::RequestAuthorityErrorV1::Denied {
+                    reason: "policy".into(),
+                }
+            )
+        ));
+    }
+
+    #[test]
+    fn successful_active_route_publishes_its_real_compaction_policy() {
+        let route = Arc::new(Mutex::new(ProviderRoute {
+            api_key: "test".into(),
+            model_id: "gpt-5-mini".into(),
+            base_url: "https://api.openai.com/v1".into(),
+            effort: None,
+            thinking_budget_tokens: None,
+            disable_thinking: false,
+            fallback_models: vec![],
+            approved_private: false,
+            api_key_required: false,
+            compat: Default::default(),
+        }));
+        let (tx, rx) = tokio::sync::watch::channel(
+            rightkit_agent_engine_core::CompactionModelPolicy::unknown("initial"),
+        );
+        let mut client = ProviderLlmClient::new_dynamic(route, Arc::new(ToolRegistry::new()));
+        client.compaction_policy_tx = Some(tx);
+
+        client.publish_active_compaction_policy("openai/gpt-5.1");
+
+        let policy = rx.borrow().clone();
+        assert!(policy.capacity_known);
+        assert_eq!(policy.context_window_tokens, Some(400_000));
+        assert_eq!(policy.summary_max_output_tokens, Some(32_768));
+    }
+
+    #[test]
+    fn unknown_route_publishes_visible_unknown_capacity() {
+        let policy = compaction_policy_for_model("acme/mystery");
+        assert!(!policy.capacity_known);
+        assert_eq!(policy.context_window_tokens, None);
+        assert_eq!(policy.auto_trigger_tokens(), None);
+    }
+
+    #[test]
+    fn provider_boundary_removes_orphan_think_closer() {
+        let (text, reasoning) = sanitize_provider_content(
+            "</think>Visible answer".into(),
+            Some("internal reasoning".into()),
+            false,
+        )
+        .expect("visible answer remains valid");
+
+        assert_eq!(text, "Visible answer");
+        assert_eq!(reasoning.as_deref(), Some("internal reasoning"));
+    }
+
+    #[test]
+    fn provider_boundary_rejects_reasoning_only_completion() {
+        let error =
+            sanitize_provider_content("</think>".into(), Some("internal reasoning".into()), false)
+                .expect_err("reasoning-only completion must not silently finish a run");
+
+        assert!(error.contains("no visible content or tool calls"));
+    }
+
+    #[tokio::test]
+    async fn streamed_content_matches_completed_sanitization_across_chunk_boundaries() {
+        let raw: rightkit_llm::agent_providers::ProviderResponseStream =
+            Box::pin(futures_util::stream::iter([
+                Ok(rightkit_llm::agent_providers::ProviderStreamEvent::Text(
+                    "<think>inline".into(),
+                )),
+                Ok(rightkit_llm::agent_providers::ProviderStreamEvent::Text(
+                    " reasoning</think>Visible".into(),
+                )),
+                Ok(
+                    rightkit_llm::agent_providers::ProviderStreamEvent::Reasoning(
+                        "provider reasoning".into(),
+                    ),
+                ),
+                Ok(
+                    rightkit_llm::agent_providers::ProviderStreamEvent::Finished(Some(
+                        "stop".into(),
+                    )),
+                ),
+            ]));
+        let mut stream = normalize_provider_stream(raw);
+        let mut events = Vec::new();
+        while let Some(event) = stream.next().await {
+            events.push(event.expect("synthetic stream should normalize"));
+        }
+
+        assert!(matches!(
+            events.first(),
+            Some(rightkit_llm::agent_providers::ProviderStreamEvent::Text(text)) if text == "Visible"
+        ));
+        let reasoning: String = events
+            .iter()
+            .filter_map(|event| match event {
+                rightkit_llm::agent_providers::ProviderStreamEvent::Reasoning(text) => {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reasoning, "provider reasoning\n\ninline reasoning");
+        assert!(matches!(
+            events.last(),
+            Some(rightkit_llm::agent_providers::ProviderStreamEvent::Finished(Some(reason))) if reason == "stop"
+        ));
+    }
+
+    #[tokio::test]
+    async fn streamed_visible_text_is_emitted_before_finished() {
+        let raw: rightkit_llm::agent_providers::ProviderResponseStream =
+            Box::pin(futures_util::stream::iter([
+                Ok(rightkit_llm::agent_providers::ProviderStreamEvent::Text(
+                    "live".into(),
+                )),
+                Ok(
+                    rightkit_llm::agent_providers::ProviderStreamEvent::Finished(Some(
+                        "stop".into(),
+                    )),
+                ),
+            ]));
+        let mut stream = normalize_provider_stream(raw);
+        assert!(matches!(
+            stream.next().await,
+            Some(Ok(rightkit_llm::agent_providers::ProviderStreamEvent::Text(text))) if text == "live"
+        ));
+        assert!(matches!(
+            stream.next().await,
+            Some(Ok(rightkit_llm::agent_providers::ProviderStreamEvent::Finished(Some(reason))))
+                if reason == "stop"
+        ));
+    }
+
+    #[test]
+    fn incremental_normalizer_handles_case_insensitive_split_tags_and_orphans() {
+        let mut normalizer = IncrementalContentNormalizer::default();
+        assert_eq!(normalizer.push_text("</TH"), "");
+        assert_eq!(normalizer.push_text("INK>visible <ThInK>hidden"), "visible");
+        assert_eq!(normalizer.push_text("</tH"), "");
+        assert_eq!(normalizer.push_text("InK> after"), "  after");
+        let (tail, reasoning) = normalizer.finish().expect("visible content is complete");
+        assert_eq!(tail, "");
+        assert_eq!(reasoning.as_deref(), Some("hidden"));
+    }
+
+    #[test]
+    fn stream_fallback_stops_after_visible_or_side_effectful_emission() {
+        assert!(stream_error_allows_fallback(
+            false,
+            true,
+            &ProviderError::NotDelivered("connection refused".into())
+        ));
+        assert!(stream_error_allows_fallback(
+            false,
+            true,
+            &ProviderError::Http {
+                status: 403,
+                body: String::new()
+            }
+        ));
+        assert!(!stream_error_allows_fallback(
+            false,
+            true,
+            &ProviderError::Network("connection reset".into())
+        ));
+        assert!(!stream_error_allows_fallback(
+            false,
+            true,
+            &ProviderError::Sse("truncated frame".into())
+        ));
+        assert!(!stream_error_allows_fallback(
+            true,
+            true,
+            &ProviderError::NotDelivered("connection refused".into())
+        ));
+        assert!(stream_error_allows_fallback(
+            false,
+            true,
+            &ProviderError::Auth
+        ));
+    }
+
+    #[test]
+    fn provider_request_captures_immutable_tool_catalog_generation() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(FakeTool {
+            name: "tool_search",
+            defer_schema: false,
+        }));
+        registry.register(Box::new(FakeTool {
+            name: "plugin_alpha",
+            defer_schema: true,
+        }));
+        let route = Arc::new(Mutex::new(ProviderRoute {
+            api_key: "test".into(),
+            model_id: "model".into(),
+            base_url: "http://127.0.0.1:9".into(),
+            effort: None,
+            thinking_budget_tokens: None,
+            disable_thinking: false,
+            fallback_models: Vec::new(),
+            approved_private: false,
+            api_key_required: false,
+            compat: Default::default(),
+        }));
+        let client = ProviderLlmClient::new_dynamic(route, Arc::new(registry));
+        let (first_defs, first_meta, first_scoped) = client
+            .prepare_turn_metadata(&[], &LlmRequestMetadata::default())
+            .unwrap();
+        assert_eq!(first_meta.tool_catalog_generation, Some(1));
+        assert_eq!(tool_def_names(&first_defs), vec!["tool_search"]);
+        let first_digest = first_meta.tool_catalog_digest.clone().unwrap();
+
+        let messages = vec![
+            TranscriptMessage::Assistant {
+                id: "a".into(),
+                created_at: "t".into(),
+                content: String::new(),
+                reasoning_content: None,
+                tool_calls: vec![ToolCall {
+                    id: "search-1".into(),
+                    name: "tool_search".into(),
+                    arguments_json: "{}".into(),
+                }],
+                pinned: false,
+                origin: None,
+            },
+            TranscriptMessage::Tool {
+                id: "r".into(),
+                created_at: "t".into(),
+                tool_call_id: "search-1".into(),
+                summary: serde_json::json!([{ "name": "plugin_alpha" }]).to_string(),
+                output: None,
+                trust: None,
+                is_error: false,
+                pinned: false,
+                process_id: None,
+            },
+        ];
+        let (second_defs, second_meta, second_scoped) = client
+            .prepare_turn_metadata(&messages, &LlmRequestMetadata::default())
+            .unwrap();
+        assert_eq!(second_meta.tool_catalog_generation, Some(2));
+        assert_ne!(
+            second_meta.tool_catalog_digest.as_deref(),
+            Some(first_digest.as_str())
+        );
+        assert_eq!(
+            tool_def_names(&second_defs),
+            vec!["plugin_alpha", "tool_search"]
+        );
+        // The first request owns its schema vector: observing a future
+        // generation cannot mutate an already-captured in-flight contract.
+        assert_eq!(tool_def_names(&first_defs), vec!["tool_search"]);
+
+        // HCTX-003: lineage is request-scoped, so each request stays
+        // attributable even though a later request has since run. The
+        // global `request_lineage` slot now names only the SECOND request,
+        // which is exactly why closure evidence must not depend on it.
+        assert_ne!(first_scoped.request_ordinal, second_scoped.request_ordinal);
+        assert_eq!(first_scoped.tool_catalog_generation, 1);
+        assert_eq!(second_scoped.tool_catalog_generation, 2);
+        assert_eq!(first_scoped.tool_catalog_digest, first_digest);
+        assert_ne!(
+            first_scoped.tool_catalog_digest,
+            second_scoped.tool_catalog_digest
+        );
+
+        // Re-reading by request identity returns each request's own lineage,
+        // not last-write-wins.
+        assert_eq!(
+            client.request_lineage_for(first_scoped.request_ordinal),
+            Some(first_scoped.clone())
+        );
+        assert_eq!(
+            client.request_lineage_for(second_scoped.request_ordinal),
+            Some(second_scoped.clone())
+        );
+        let ledger = client.lineage_ledger();
+        assert_eq!(ledger.len(), 2, "every request must be retained");
+        assert_eq!(ledger[0], first_scoped);
+        assert_eq!(ledger[1], second_scoped);
+
+        // The convenience slot is last-write-wins and therefore ambiguous.
+        assert_eq!(
+            lock_recover(&client.request_lineage, "provider request lineage")
+                .as_ref()
+                .and_then(|meta| meta.tool_catalog_generation),
+            Some(2),
+            "diagnostic slot reflects only the most recent request"
+        );
+    }
+
+    async fn capture_openai_request(
+        mut stream: tokio::net::TcpStream,
+        captures: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>>,
+        release: Option<Arc<tokio::sync::Notify>>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut request = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "request closed before headers");
+            request.extend_from_slice(&chunk[..n]);
+            assert!(
+                request.len() <= 1024 * 1024,
+                "fixture request exceeds 1 MiB"
+            );
+            if let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                break end + 4;
+            }
+        };
+        let headers = String::from_utf8_lossy(&request[..header_end]);
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("content-length: ")
+                    .or_else(|| line.strip_prefix("Content-Length: "))
+            })
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(content_length <= 1024 * 1024, "fixture body exceeds 1 MiB");
+        while request.len() < header_end + content_length {
+            let n = stream.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "request closed before body");
+            request.extend_from_slice(&chunk[..n]);
+        }
+        let body: serde_json::Value =
+            serde_json::from_slice(&request[header_end..header_end + content_length]).unwrap();
+        captures.lock().await.push(body);
+
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        if let Some(release) = release {
+            release.notified().await;
+        }
+        let payload = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        stream
+            .write_all(format!("{:X}\r\n{}\r\n0\r\n\r\n", payload.len(), payload).as_bytes())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "HCTX-003 final qualification: run the live streamed registry-generation driver"]
+    async fn qualification_hctx003_live_stream_registry_generation_is_request_scoped() {
+        use futures_util::StreamExt;
+        use tokio::net::TcpListener;
+
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base_url = format!("http://{}", listener.local_addr().unwrap());
+            let captures = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+            let release_first = Arc::new(tokio::sync::Notify::new());
+            let server_captures = captures.clone();
+            let server_release = release_first.clone();
+            let server = tokio::spawn(async move {
+                let mut handlers = Vec::new();
+                for request_index in 0..2 {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let captures = server_captures.clone();
+                    let release = (request_index == 0).then(|| server_release.clone());
+                    handlers.push(tokio::spawn(capture_openai_request(
+                        stream, captures, release,
+                    )));
+                }
+                for handler in handlers {
+                    handler.await.unwrap();
+                }
+            });
+
+            let mut first_registry = ToolRegistry::new();
+            first_registry.register(Box::new(FakeTool {
+                name: "plugin_alpha",
+                defer_schema: false,
+            }));
+            let client = ProviderLlmClient::new(
+                OpenAiCompatClient::new("test-key", "test-model", &base_url),
+                Arc::new(first_registry),
+            );
+
+            let mut first_stream = client
+                .stream_with_metadata(&[], &LlmRequestMetadata::default())
+                .await
+                .expect("first streamed request starts");
+            let first_lineage = client
+                .lineage_ledger()
+                .first()
+                .cloned()
+                .expect("first lineage");
+            let first_tools_before = {
+                let captured = captures.lock().await;
+                serde_json::to_vec(&captured[0]["tools"]).expect("first tool schemas serialize")
+            };
+
+            let mut second_registry = ToolRegistry::new();
+            second_registry.register(Box::new(FakeTool {
+                name: "plugin_alpha",
+                defer_schema: false,
+            }));
+            second_registry.register(Box::new(FakeTool {
+                name: "plugin_beta",
+                defer_schema: false,
+            }));
+            client.replace_tool_registry(Arc::new(second_registry));
+
+            let mut second_stream = client
+                .stream_with_metadata(&[], &LlmRequestMetadata::default())
+                .await
+                .expect("second streamed request starts");
+            let second_lineage = client
+                .lineage_ledger()
+                .get(1)
+                .cloned()
+                .expect("second lineage");
+
+            release_first.notify_one();
+            for stream in [&mut second_stream, &mut first_stream] {
+                let mut text = String::new();
+                let mut finished = false;
+                while let Some(event) = stream.next().await {
+                    match event.expect("provider stream must succeed") {
+                        LlmStreamEvent::Text(delta) => text.push_str(&delta),
+                        LlmStreamEvent::Finished(reason) => {
+                            assert_eq!(reason.as_deref(), Some("stop"));
+                            finished = true;
+                        }
+                        _ => {}
+                    }
+                }
+                assert_eq!(text, "ok", "each request must deliver its streamed text");
+                assert!(finished, "each request must finish successfully");
+            }
+            server.await.unwrap();
+
+            let captured = captures.lock().await;
+            assert_eq!(captured.len(), 2);
+            assert_eq!(
+                tool_def_names(captured[0]["tools"].as_array().unwrap()),
+                vec!["plugin_alpha"]
+            );
+            assert_eq!(
+                tool_def_names(captured[1]["tools"].as_array().unwrap()),
+                vec!["plugin_alpha", "plugin_beta"]
+            );
+            assert_eq!(
+                serde_json::to_vec(&captured[0]["tools"]).unwrap(),
+                first_tools_before,
+                "mutating the future registry cannot alter the already-sent schema bytes"
+            );
+            assert_eq!(first_lineage.tool_catalog_generation, 1);
+            assert_eq!(second_lineage.tool_catalog_generation, 2);
+            assert_ne!(
+                first_lineage.request_ordinal,
+                second_lineage.request_ordinal
+            );
+            assert_eq!(
+                client.request_lineage_for(first_lineage.request_ordinal),
+                Some(first_lineage.clone()),
+                "first request retains its own identity after a future request starts"
+            );
+            assert_eq!(
+                client.request_lineage_for(second_lineage.request_ordinal),
+                Some(second_lineage.clone())
+            );
+            assert_eq!(
+                client.lineage_ledger(),
+                vec![first_lineage.clone(), second_lineage.clone()]
+            );
+            assert_ne!(
+                first_lineage.tool_catalog_digest,
+                second_lineage.tool_catalog_digest
+            );
+        })
+        .await
+        .expect("live catalog qualification must finish within 30 seconds");
+    }
+
+
+    // ── P0-C 2c/2d: cache-prefix linkage + telemetry ────────────────────
+    //
+    // `complete_with_metadata` computes and observes the combined cache
+    // prefix key *before* it dispatches the network call, so these tests
+    // exercise it fully even though the Dynamic route below is
+    // unreachable — the network attempt fails, but the prefix/promotion
+    // observation already happened and was recorded through
+    // `rightkit_agent_telemetry::prompt_overhead`. Each test uses a unique
+    // `model_id` tag so it can filter the process-global telemetry sink
+    // down to just its own rows, safe under parallel test execution.
+
+    fn unreachable_dynamic_client(model_tag: &str, tools: Arc<ToolRegistry>) -> ProviderLlmClient {
+        let route = Arc::new(Mutex::new(ProviderRoute {
+            api_key: "test".into(),
+            model_id: model_tag.into(),
+            base_url: "http://127.0.0.1:9".into(),
+            effort: None,
+            thinking_budget_tokens: None,
+            disable_thinking: false,
+            fallback_models: Vec::new(),
+            approved_private: false,
+            api_key_required: false,
+            compat: Default::default(),
+        }));
+        ProviderLlmClient::new_dynamic(route, tools)
+    }
+
+    fn cache_prefix_events_for(
+        model_tag: &str,
+    ) -> Vec<rightkit_agent_telemetry::prompt_overhead::CachePrefixEvent> {
+        rightkit_agent_telemetry::prompt_overhead::cache_prefix_events()
+            .into_iter()
+            .filter(|event| event.model.as_deref() == Some(model_tag))
+            .collect()
+    }
+
+    fn pinned_system_messages() -> Vec<TranscriptMessage> {
+        vec![TranscriptMessage::System {
+            id: "sys".into(),
+            created_at: "t".into(),
+            content: "stable identity".into(),
+            pinned: true,
+        }]
+    }
+
+    #[tokio::test]
+    async fn cache_prefix_stable_across_a_no_promotion_turn() {
+        let model_tag = "p0c-prefix-stable";
+        let client = unreachable_dynamic_client(model_tag, Arc::new(ToolRegistry::new()));
+        let metadata = LlmRequestMetadata {
+            stable_prefix_key: Some("stable-key-v1".into()),
+            max_output_tokens: None,
+            ..LlmRequestMetadata::default()
+        };
+        let messages = pinned_system_messages();
+
+        // Two turns, identical messages and base stable_prefix_key, no
+        // tool_search anywhere — the combined prefix must not change.
+        let _ = client.complete_with_metadata(&messages, &metadata).await;
+        let _ = client.complete_with_metadata(&messages, &metadata).await;
+
+        let events = cache_prefix_events_for(model_tag);
+        assert_eq!(events.len(), 2);
+        assert!(
+            events[0].prefix_changed,
+            "first observation is always a change (Fresh)"
+        );
+        assert_eq!(events[0].prefix_generation, 1);
+        assert!(
+            !events[1].prefix_changed,
+            "identical stable prefix + tool set on turn 2 must not change the prefix"
+        );
+        assert_eq!(events[1].prefix_generation, 1);
+        assert!(events[1].prefix_change_reason.is_none());
+    }
+
+    #[tokio::test]
+    async fn cache_prefix_changes_with_attributable_reason_on_promotion_turn() {
+        let model_tag = "p0c-prefix-promotion";
+        // A lazy-loading registry with a real deferred, non-core tool
+        // (`github`) so a tool_search result can promote it.
+        let registry = Arc::new(ToolRegistry::build_default().with_lazy_loading(true));
+        let client = unreachable_dynamic_client(model_tag, registry);
+        let metadata = LlmRequestMetadata {
+            stable_prefix_key: Some("stable-key-v1".into()),
+            max_output_tokens: None,
+            ..LlmRequestMetadata::default()
+        };
+
+        // Turn 1: no promotion.
+        let turn1 = pinned_system_messages();
+        let _ = client.complete_with_metadata(&turn1, &metadata).await;
+
+        // Turn 2: same base stable_prefix_key, but tool_search has now
+        // scoped `github` into visibility — the tool_defs block changes,
+        // so the combined prefix must change too, with an attributable
+        // "tool-promotion:..." reason.
+        let mut turn2 = pinned_system_messages();
+        turn2.push(TranscriptMessage::Assistant {
+            id: "ast".into(),
+            created_at: "t".into(),
+            content: String::new(),
+            reasoning_content: None,
+            tool_calls: vec![ToolCall {
+                id: "search-1".into(),
+                name: "tool_search".into(),
+                arguments_json: serde_json::json!({"query": "github"}).to_string(),
+            }],
+            pinned: false,
+            origin: None,
+        });
+        turn2.push(TranscriptMessage::Tool {
+            id: "tool".into(),
+            created_at: "t".into(),
+            tool_call_id: "search-1".into(),
+            summary:
+                serde_json::json!([{"name": "github", "description": "Interact with GitHub."}])
+                    .to_string(),
+            output: None,
+            trust: None,
+            is_error: false,
+            process_id: None,
+            pinned: false,
+        });
+        let _ = client.complete_with_metadata(&turn2, &metadata).await;
+
+        let events = cache_prefix_events_for(model_tag);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].prefix_generation, 1);
+        assert!(events[1].prefix_changed);
+        assert_eq!(events[1].prefix_generation, 2);
+        let reason = events[1]
+            .prefix_change_reason
+            .as_deref()
+            .expect("a changed prefix must carry a reason");
+        assert!(
+            reason.starts_with("tool-promotion:"),
+            "expected an attributable tool-promotion reason, got {reason:?}"
+        );
+        assert!(reason.contains("github"));
+        assert_eq!(events[1].promoted_count, 1);
+        assert_eq!(events[1].promotion_events_this_session, 1);
+    }
+
+    #[tokio::test]
+    async fn promoted_tool_stays_promoted_for_the_session_lifetime() {
+        let model_tag = "p0c-promotion-monotonic";
+        let registry = Arc::new(ToolRegistry::build_default().with_lazy_loading(true));
+        let client = unreachable_dynamic_client(model_tag, registry);
+        let metadata = LlmRequestMetadata {
+            stable_prefix_key: Some("stable-key-v1".into()),
+            max_output_tokens: None,
+            ..LlmRequestMetadata::default()
+        };
+
+        let mut history = pinned_system_messages();
+        history.push(TranscriptMessage::Assistant {
+            id: "ast".into(),
+            created_at: "t".into(),
+            content: String::new(),
+            reasoning_content: None,
+            tool_calls: vec![ToolCall {
+                id: "search-1".into(),
+                name: "tool_search".into(),
+                arguments_json: serde_json::json!({"query": "github"}).to_string(),
+            }],
+            pinned: false,
+            origin: None,
+        });
+        history.push(TranscriptMessage::Tool {
+            id: "tool".into(),
+            created_at: "t".into(),
+            tool_call_id: "search-1".into(),
+            summary:
+                serde_json::json!([{"name": "github", "description": "Interact with GitHub."}])
+                    .to_string(),
+            output: None,
+            trust: None,
+            is_error: false,
+            process_id: None,
+            pinned: false,
+        });
+        let _ = client.complete_with_metadata(&history, &metadata).await;
+        {
+            let promoted = lock_recover(&client.promoted_tools, "promoted tool state");
+            assert!(promoted.promoted_names().contains("github"));
+        }
+
+        // A later turn whose message window no longer carries the
+        // tool_search call/result (e.g. compacted away) must still keep
+        // `github` promoted — promotion is session-lifetime, not
+        // recomputed from the live window each turn.
+        let later_turn = pinned_system_messages();
+        let _ = client.complete_with_metadata(&later_turn, &metadata).await;
+        {
+            let promoted = lock_recover(&client.promoted_tools, "promoted tool state");
+            assert!(
+                promoted.promoted_names().contains("github"),
+                "promotion must survive across turns even once the tool_search evidence scrolls out of the window"
+            );
+        }
+    }
+
+    /// CR-33: `LlmClient::promoted_tool_state_snapshot()` — the seam
+    /// `engine_loop.rs` uses to build the CacheTracker digest — must return
+    /// the SAME accumulated promoted set this client puts on the wire, not
+    /// a fresh/empty one. Regressing this would silently desynchronize the
+    /// wire prefix from the digest that is supposed to explain its change.
+    #[tokio::test]
+    async fn promoted_tool_state_snapshot_matches_the_accumulated_wire_state() {
+        let model_tag = "cr33-promotion-snapshot";
+        let registry = Arc::new(ToolRegistry::build_default().with_lazy_loading(true));
+        let client = unreachable_dynamic_client(model_tag, registry);
+        let metadata = LlmRequestMetadata {
+            stable_prefix_key: Some("stable-key-v1".into()),
+            max_output_tokens: None,
+            ..LlmRequestMetadata::default()
+        };
+
+        // Before any turn: both the wire-accumulated state and the snapshot
+        // seam agree there is nothing promoted yet.
+        assert!(
+            rightkit_agent_engine_core::llm::LlmClient::promoted_tool_state_snapshot(&client)
+                .promoted_names()
+                .is_empty()
+        );
+
+        let mut history = pinned_system_messages();
+        history.push(TranscriptMessage::Assistant {
+            id: "ast".into(),
+            created_at: "t".into(),
+            content: String::new(),
+            reasoning_content: None,
+            tool_calls: vec![ToolCall {
+                id: "search-1".into(),
+                name: "tool_search".into(),
+                arguments_json: serde_json::json!({"query": "github"}).to_string(),
+            }],
+            pinned: false,
+            origin: None,
+        });
+        history.push(TranscriptMessage::Tool {
+            id: "tool".into(),
+            created_at: "t".into(),
+            tool_call_id: "search-1".into(),
+            summary:
+                serde_json::json!([{"name": "github", "description": "Interact with GitHub."}])
+                    .to_string(),
+            output: None,
+            trust: None,
+            is_error: false,
+            process_id: None,
+            pinned: false,
+        });
+        let _ = client.complete_with_metadata(&history, &metadata).await;
+
+        let snapshot =
+            rightkit_agent_engine_core::llm::LlmClient::promoted_tool_state_snapshot(&client);
+        let wire_accumulated = {
+            let promoted = lock_recover(&client.promoted_tools, "promoted tool state");
+            promoted.promoted_names().clone()
+        };
+        assert_eq!(
+            snapshot.promoted_names(),
+            &wire_accumulated,
+            "the CacheTracker-facing snapshot must equal the exact set serialized onto the wire"
+        );
+        assert!(snapshot.promoted_names().contains("github"));
+    }
+
+    // ── R2 (CR-09/CR-11/CR-12/CR-34): streaming budget/route parity ────────
+
+    fn priced_dynamic_route(model_id: &str, fallback_models: Vec<String>) -> ProviderRoute {
+        ProviderRoute {
+            api_key: "test-key".into(),
+            model_id: model_id.into(),
+            base_url: "https://openrouter.ai/api/v1".into(),
+            effort: None,
+            thinking_budget_tokens: None,
+            disable_thinking: false,
+            fallback_models,
+            approved_private: false,
+            api_key_required: false,
+            compat: Default::default(),
+        }
+    }
+
+    /// DoD #2: `attempt_dynamic_route` — the single route+budget attempt
+    /// loop shared by `complete_with_metadata` and `stream_with_metadata` —
+    /// must fall back to the second route when the first fails with an
+    /// error `provider_error_allows_model_fallback` classifies as transient.
+    #[tokio::test]
+    async fn forced_first_route_failure_attempts_the_second_route() {
+        let route = priced_dynamic_route("primary-model", vec!["fallback-model".into()]);
+        let shared_route = Arc::new(Mutex::new(route));
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+
+        let (value, attempt_route, _reservation) = attempt_dynamic_route(
+            None,
+            0,
+            None,
+            &shared_route,
+            plain_wiring(),
+            |_client: AttemptClient| {
+                let attempt_index = calls.fetch_add(1, Ordering::AcqRel);
+                async move {
+                    if attempt_index == 0 {
+                        Err(Box::new(ProviderError::NotDelivered("connection refused".into())))
+                    } else {
+                        Ok(attempt_index)
+                    }
+                }
+            },
+        )
+        .await
+        .expect("second route must succeed after the first is classified as retryable");
+
+        assert_eq!(
+            value, 1,
+            "the second attempt must be the one that succeeded"
+        );
+        assert_eq!(attempt_route.model_id, "fallback-model");
+        assert_eq!(calls.load(Ordering::Acquire), 2);
+    }
+
+    /// M17: every uncertain failure is exactly one paid request. The attempt loop is given a second
+    /// route and must never run `op` for it; a provably undelivered or explicitly refused request
+    /// does run both.
+    #[tokio::test]
+    async fn an_uncertain_failure_is_exactly_one_paid_request() {
+        let uncertain = [
+            ProviderError::Http {
+                status: 408,
+                body: String::new(),
+            },
+            ProviderError::Http {
+                status: 425,
+                body: String::new(),
+            },
+            ProviderError::Http {
+                status: 429,
+                body: String::new(),
+            },
+            ProviderError::Http {
+                status: 500,
+                body: "overloaded".into(),
+            },
+            ProviderError::Http {
+                status: 503,
+                body: "temporarily unavailable".into(),
+            },
+            ProviderError::Http {
+                status: 529,
+                body: String::new(),
+            },
+            ProviderError::RateLimited {
+                retry_after_secs: 1,
+            },
+            ProviderError::Network("connection reset after send".into()),
+            ProviderError::Sse("stream cut".into()),
+            ProviderError::DeliveryUncertain {
+                reason: "stream ended".into(),
+                delivered_output: false,
+            },
+            ProviderError::Provider("model unavailable".into()),
+        ];
+        for error in uncertain {
+            let shared_route = Arc::new(Mutex::new(priced_dynamic_route(
+                "primary-model",
+                vec!["fallback-model".into()],
+            )));
+            let calls = AtomicUsize::new(0);
+            let text = error.to_string();
+            let result = attempt_dynamic_route(
+                None,
+                0,
+                None,
+                &shared_route,
+                plain_wiring(),
+                |_client: AttemptClient| {
+                    calls.fetch_add(1, Ordering::AcqRel);
+                    let error = match &error {
+                        ProviderError::Http { status, body } => ProviderError::Http {
+                            status: *status,
+                            body: body.clone(),
+                        },
+                        ProviderError::RateLimited { retry_after_secs } => {
+                            ProviderError::RateLimited {
+                                retry_after_secs: *retry_after_secs,
+                            }
+                        }
+                        ProviderError::Network(t) => ProviderError::Network(t.clone()),
+                        ProviderError::Sse(t) => ProviderError::Sse(t.clone()),
+                        ProviderError::Provider(t) => ProviderError::Provider(t.clone()),
+                        _ => ProviderError::DeliveryUncertain {
+                            reason: "stream ended".into(),
+                            delivered_output: false,
+                        },
+                    };
+                    async move { Err::<usize, _>(Box::new(error)) }
+                },
+            )
+            .await;
+            assert!(result.is_err(), "{text}");
+            assert_eq!(
+                calls.load(Ordering::Acquire),
+                1,
+                "{text}: exactly one paid request, no fallback"
+            );
+        }
+        // Provably not delivered, or explicitly refused: the next route is tried.
+        for status in [400u16, 401, 403] {
+            let shared_route = Arc::new(Mutex::new(priced_dynamic_route(
+                "primary-model",
+                vec!["fallback-model".into()],
+            )));
+            let calls = AtomicUsize::new(0);
+            let _ = attempt_dynamic_route(
+                None,
+                0,
+                None,
+                &shared_route,
+                plain_wiring(),
+                |_client: AttemptClient| {
+                    calls.fetch_add(1, Ordering::AcqRel);
+                    async move {
+                        Err::<usize, _>(Box::new(ProviderError::Http {
+                            status,
+                            body: String::new(),
+                        }))
+                    }
+                },
+            )
+            .await;
+            assert_eq!(calls.load(Ordering::Acquire), 2, "{status}");
+        }
+    }
+
+    // ── Dynamic route-update admission ─────────────────────────────────
+    //
+    // The legacy `Dynamic` inner previously had no `inference_active_requests`
+    // guard (unlike `Direct`), so idle compaction could dispatch
+    // a provider request while `live_turn_handle` was inactive and race a
+    // PATCH route update. `with_route_admission` installs the session's
+    // `route_update_gate` + `inference_active_requests` on the client: every
+    // request registers under the gate before route capture, then keeps the
+    // counter non-zero for the whole complete call / returned-stream
+    // lifetime. These tests drive a real `ProviderLlmClient` against local
+    // fake listeners only — no external network.
+
+    fn admitted_dynamic_client(
+        base_url: &str,
+    ) -> (
+        ProviderLlmClient,
+        Arc<tokio::sync::Mutex<()>>,
+        Arc<AtomicUsize>,
+    ) {
+        let route = Arc::new(Mutex::new(ProviderRoute {
+            api_key: "test".into(),
+            // Loaded capacity metadata is required before transport sends.
+            // An invented model fails before reaching the hanging listener.
+            model_id: "moonshotai/kimi-k2.6".into(),
+            base_url: base_url.into(),
+            effort: None,
+            thinking_budget_tokens: None,
+            disable_thinking: false,
+            fallback_models: Vec::new(),
+            approved_private: true,
+            api_key_required: false,
+            compat: Default::default(),
+        }));
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let active = Arc::new(AtomicUsize::new(0));
+        let client = ProviderLlmClient::new_dynamic(route, Arc::new(ToolRegistry::new()))
+            .with_route_admission(gate.clone(), active.clone());
+        (client, gate, active)
+    }
+
+    fn admission_test_messages() -> Vec<TranscriptMessage> {
+        vec![TranscriptMessage::User {
+            id: "u1".into(),
+            created_at: "t".into(),
+            content: "hi".into(),
+            trust: None,
+            pinned: false,
+            attachments: Vec::new(),
+        }]
+    }
+
+    /// Accepts connections and holds them open forever, never answering —
+    /// keeps the provider request deterministically in-flight.
+    async fn hanging_provider() -> (String, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind local fake");
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        (format!("http://{addr}"), task)
+    }
+
+    /// Answers with SSE response headers then holds the connection open with
+    /// no chunks — `stream_with_metadata` returns an open stream that emits
+    /// nothing until dropped.
+    async fn open_ended_sse_provider() -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind local fake");
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n",
+                    )
+                    .await;
+                held.push(socket);
+            }
+        });
+        (format!("http://{addr}"), task)
+    }
+
+    async fn wait_for_active(active: &AtomicUsize, expected: usize, context: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while active.load(Ordering::Acquire) != expected {
+            assert!(
+                Instant::now() < deadline,
+                "inference_active_requests never reached {expected}: {context}"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// The admission helper itself: `None` preserves legacy behavior (no
+    /// gate, no counter); `Some` marks the counter while the returned guard
+    /// lives and releases the async gate immediately.
+    #[tokio::test]
+    async fn route_admission_guard_tracks_counter_for_its_lifetime() {
+        assert!(acquire_dynamic_route_admission(&None).await.is_none());
+
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let active = Arc::new(AtomicUsize::new(0));
+        let admission = Some(DynamicRouteAdmission {
+            gate: gate.clone(),
+            active_requests: active.clone(),
+        });
+        let guard = acquire_dynamic_route_admission(&admission).await;
+        assert!(guard.is_some());
+        assert_eq!(active.load(Ordering::Acquire), 1);
+        assert!(
+            gate.try_lock().is_ok(),
+            "the async gate must be released immediately after registration"
+        );
+        drop(guard);
+        assert_eq!(active.load(Ordering::Acquire), 0);
+    }
+
+    /// A request that fails must still decrement the counter — the guard is
+    /// scoped to the attempt, not to success.
+    #[tokio::test]
+    async fn failed_dynamic_request_releases_active_request_guard() {
+        let (client, _gate, active) = admitted_dynamic_client("http://127.0.0.1:9");
+        let result = client
+            .complete_with_metadata(&admission_test_messages(), &LlmRequestMetadata::default())
+            .await;
+        assert!(result.is_err(), "unreachable provider must fail");
+        assert_eq!(
+            active.load(Ordering::Acquire),
+            0,
+            "a failed request must not leave the active counter elevated"
+        );
+    }
+
+    /// The decisive race: while the updater holds `route_update_gate`
+    /// (busy check through durable commit), a Dynamic request must not even
+    /// capture the route — it waits on the gate. Once the gate releases, the
+    /// request registers, and from then on the updater's
+    /// `inference_active_requests > 0` check refuses any new update.
+    #[tokio::test]
+    async fn held_route_update_gate_blocks_dynamic_route_capture() {
+        let (base_url, _server) = hanging_provider().await;
+        let (client, gate, active) = admitted_dynamic_client(&base_url);
+
+        let update_guard = gate.lock().await;
+        let request = tokio::spawn({
+            let messages = admission_test_messages();
+            async move { client.complete(&messages).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            active.load(Ordering::Acquire),
+            0,
+            "request must wait on the route-update gate before route capture"
+        );
+
+        drop(update_guard);
+        wait_for_active(&active, 1, "request registers once gate releases").await;
+
+        // Updater's view while the request is in-flight: the gate is free
+        // (the request must not hold it across the network call) but the
+        // counter refuses the update.
+        assert!(
+            gate.try_lock().is_ok(),
+            "gate must be free during the request"
+        );
+        assert!(
+            active.load(Ordering::Acquire) > 0,
+            "in-flight request must be visible to the updater's busy check"
+        );
+
+        request.abort();
+        wait_for_active(&active, 0, "aborted request releases the counter").await;
+    }
+
+    /// The stream path holds the active-request guard inside the returned
+    /// stream wrapper: dropping the stream — before any event, matching the
+    /// cancel path — must release the counter.
+    #[tokio::test]
+    async fn dropped_dynamic_stream_releases_active_request_guard() {
+        let (base_url, _server) = open_ended_sse_provider().await;
+        let (client, gate, active) = admitted_dynamic_client(&base_url);
+
+        let stream = client
+            .stream_with_metadata(&admission_test_messages(), &LlmRequestMetadata::default())
+            .await
+            .expect("SSE headers should establish the stream");
+        wait_for_active(&active, 1, "stream establishment marks the request active").await;
+        assert!(
+            gate.try_lock().is_ok(),
+            "gate must be free once the stream is live"
+        );
+
+        drop(stream);
+        wait_for_active(&active, 0, "dropping the stream releases the counter").await;
+    }
+
+    /// A stream-establishment failure (unreachable provider) must also
+    /// release the counter — the guard's Drop runs on every exit path.
+    #[tokio::test]
+    async fn failed_dynamic_stream_releases_active_request_guard() {
+        let (client, _gate, active) = admitted_dynamic_client("http://127.0.0.1:9");
+        let result = client
+            .stream_with_metadata(&admission_test_messages(), &LlmRequestMetadata::default())
+            .await;
+        assert!(result.is_err(), "unreachable provider must fail");
+        assert_eq!(active.load(Ordering::Acquire), 0);
+    }
+}
