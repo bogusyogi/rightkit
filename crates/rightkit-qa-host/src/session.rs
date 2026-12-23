@@ -297,12 +297,10 @@ pub fn settle<A: QaApp>(how: Settle) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{begin, guard_restarted_apps, restore_now};
-    use crate::recovery::Recovery;
+    use super::{begin, restore_now};
     use crate::QaApp;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
 
     static READY_CALLS: AtomicUsize = AtomicUsize::new(0);
     static HOLDS: AtomicUsize = AtomicUsize::new(0);
@@ -361,71 +359,5 @@ mod tests {
         assert_eq!(READY_CALLS.load(Ordering::SeqCst), 1);
         assert_eq!(HOLDS.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(Probe::recovery_folder());
-    }
-
-    const LONG: Duration = Duration::from_secs(30);
-
-    fn open_session(root: &Path) -> (Recovery, PathBuf) {
-        let live = root.join("App");
-        std::fs::create_dir_all(&live).unwrap();
-        std::fs::write(live.join("settings"), "before").unwrap();
-        let recovery = Recovery::new(root.join("recovery"));
-        drop(recovery.guard_lock().unwrap());
-        recovery
-            .snapshot(std::slice::from_ref(&live), "k".into(), &|_| None)
-            .unwrap();
-        (recovery, live)
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_restart_keeps_the_session_data_until_the_last_app_ends() {
-        let root = tempfile::tempdir().unwrap();
-        let (recovery, live) = open_session(root.path());
-        std::fs::write(live.join("settings"), "changed in the session").unwrap();
-        recovery.ask_restart().unwrap();
-        std::thread::scope(|scope| {
-            let guard = scope.spawn(|| guard_restarted_apps(&recovery, LONG, &|| Ok(false)));
-            for _ in 0..2 {
-                let mut app = std::process::Command::new("/bin/sleep")
-                    .arg("60")
-                    .spawn()
-                    .unwrap();
-                recovery.offer_app(app.id()).unwrap();
-                let deadline = Instant::now() + LONG;
-                while recovery.guarded_app() != Some(app.id()) {
-                    assert!(Instant::now() < deadline, "the guard took no app over");
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                assert!(!guard.is_finished() && recovery.pending());
-                let kept = std::fs::read_to_string(live.join("settings")).unwrap();
-                assert_eq!(kept, "changed in the session");
-                recovery.ask_restart().unwrap();
-                app.kill().unwrap();
-                app.wait().unwrap();
-            }
-            // `qa close`: nothing more is coming.
-            recovery.forget_restart().unwrap();
-            guard.join().unwrap().unwrap();
-        });
-        recovery.restore("k", false, &|_| None).unwrap();
-        let restored = std::fs::read_to_string(live.join("settings")).unwrap();
-        assert_eq!(restored, "before");
-    }
-
-    #[test]
-    fn a_restart_that_never_comes_ends_the_wait() {
-        let root = tempfile::tempdir().unwrap();
-        let (recovery, _live) = open_session(root.path());
-        recovery.ask_restart().unwrap();
-        guard_restarted_apps(&recovery, Duration::from_millis(100), &|| Ok(false)).unwrap();
-        assert!(!recovery.restart_asked() && recovery.pending());
-        // The shipped app started in between: the wait ends at once.
-        recovery.ask_restart().unwrap();
-        let started = Instant::now();
-        guard_restarted_apps(&recovery, LONG, &|| Ok(true)).unwrap();
-        assert!(started.elapsed() < LONG);
-        recovery.restore("k", false, &|_| None).unwrap();
-        assert!(recovery.ask_restart().is_err());
     }
 }

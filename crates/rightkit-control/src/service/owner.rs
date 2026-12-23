@@ -616,24 +616,10 @@ pub fn host_owner<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::{dev_session_only, readable_storage_key, DEV_SESSION_METHODS, OWNER_METHODS};
+    use super::readable_storage_key;
     use serde_json::json;
 
     const READABLE: &[&str] = &["settings.panel", "onboarding.done"];
-
-    #[test]
-    fn storage_clear_and_script_policy_are_refused_outside_a_dev_session() {
-        for method in ["storage_clear", "script_policy"] {
-            let e = dev_session_only(method, false).unwrap_err();
-            assert_eq!(e.code, "not_allowed");
-            assert!(e.message.contains(method), "{}", e.message);
-            assert!(dev_session_only(method, true).is_ok());
-        }
-        for method in OWNER_METHODS {
-            let refused = dev_session_only(method, false).is_err();
-            assert_eq!(refused, DEV_SESSION_METHODS.contains(method), "{method}");
-        }
-    }
 
     #[test]
     fn a_storage_order_may_read_a_key_the_app_names() {

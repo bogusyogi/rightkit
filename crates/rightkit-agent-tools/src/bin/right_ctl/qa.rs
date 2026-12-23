@@ -515,7 +515,6 @@ mod tests {
             started: (started.major, started.minor),
             exe,
             token: String::new(),
-            visible: false,
         };
         let reaper = std::thread::spawn(move || child.wait().unwrap());
         session.stop().unwrap();
@@ -552,53 +551,5 @@ mod tests {
         script(r#"{"verified":true}"#);
         assert!(run(&suite, &args("close --app heardright"), || None).is_ok());
         assert!(run(&suite, &args("close --app heardright"), || None).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_restart_stops_the_app_only_after_it_accepts_and_starts_it_on_the_same_session() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
-        let suite = Suite::at(root.clone()).unwrap();
-        let restart = args("restart --app heardright");
-        assert!(run(&suite, &restart, || None).is_err());
-
-        let exe = root.join("dev-app");
-        let script = |accepts: &str| {
-            let text = format!("#!/bin/sh\necho \"$1\" >> '{}'\nif [ \"$1\" = --qa-restart ]; then echo '{accepts}'; exit 0; fi\necho 'started again' >&2\nexit 3\n", root.join("flags").display());
-            std::fs::write(&exe, text).unwrap();
-            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
-        };
-        let mut app = Command::new("/bin/sleep").arg("60").spawn().unwrap();
-        let pid = NonZeroU32::new(app.id()).unwrap();
-        let started = AdoptedIdentity::capture(pid)
-            .unwrap()
-            .unwrap()
-            .start_token();
-        let session = Session {
-            pid,
-            started: (started.major, started.minor),
-            exe: exe.clone(),
-            token: String::new(),
-            visible: true,
-        };
-        let dir = session_dir(&suite, "heardright").unwrap();
-        let text = serde_json::to_string(&session).unwrap();
-        write_private_text(&dir.join("session.json"), &text).unwrap();
-
-        script(r#"{"restart":false,"error":"no session is open"}"#);
-        let refused = run(&suite, &restart, || None).unwrap_err();
-        assert!(refused.message.contains("not stopped"), "{refused:?}");
-        assert!(app.try_wait().unwrap().is_none());
-
-        app.kill().unwrap();
-        app.wait().unwrap();
-        script(r#"{"restart":true}"#);
-        let ended = run(&suite, &restart, || None).unwrap_err();
-        assert!(ended.message.contains("started again"), "{ended:?}");
-        let flags = std::fs::read_to_string(root.join("flags")).unwrap();
-        assert_eq!(flags, "--qa-restart\n--qa-restart\n--qa-session-again\n");
-        assert!(read_session(&dir).unwrap().unwrap().visible);
     }
 }

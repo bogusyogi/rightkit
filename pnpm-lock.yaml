@@ -767,9 +767,6 @@ importers:
         specifier: ^4.3.3
         version: 4.3.3
     devDependencies:
-      '@rightkit/qa':
-        specifier: workspace:^
-        version: link:../qa
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
@@ -936,9 +933,6 @@ importers:
       '@types/react-dom':
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.0)
-      jsdom:
-        specifier: ^26.1.0
-        version: 26.1.0(canvas@3.2.3)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -951,9 +945,6 @@ importers:
       vite:
         specifier: ^8.3.4
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
-      vitest:
-        specifier: ^4.1.10
-        version: 4.1.12(@types/node@26.6.6)(jsdom@26.1.0(canvas@3.2.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/i18n:
     devDependencies:
@@ -1268,9 +1259,6 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
-      '@testing-library/react':
-        specifier: ^16.3.2
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/mdast':
         specifier: ^4.0.4
         version: 4.0.4
@@ -1283,9 +1271,6 @@ importers:
       '@types/react-dom':
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.0)
-      jsdom:
-        specifier: ^26.1.0
-        version: 26.1.0(canvas@3.2.3)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -1298,9 +1283,6 @@ importers:
       vite:
         specifier: ^8.3.4
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
-      vitest:
-        specifier: ^4.1.10
-        version: 4.1.12(@types/node@26.6.6)(jsdom@26.1.0(canvas@3.2.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/media-gen-ui:
     dependencies:
@@ -1359,9 +1341,6 @@ importers:
 
   packages/media-ui:
     devDependencies:
-      '@testing-library/react':
-        specifier: ^16.3.2
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/react':
         specifier: ^19.3.0
         version: 19.3.0
@@ -1371,9 +1350,6 @@ importers:
       fabric:
         specifier: ^7.4.0
         version: 7.4.0
-      jsdom:
-        specifier: ^26.1.0
-        version: 26.1.0(canvas@3.2.3)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -1386,12 +1362,6 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
-      vite:
-        specifier: ^8.3.4
-        version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
-      vitest:
-        specifier: ^4.1.10
-        version: 4.1.12(@types/node@26.6.6)(jsdom@26.1.0(canvas@3.2.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/ml-lab: {}
 
