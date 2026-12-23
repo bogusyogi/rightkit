@@ -2,7 +2,9 @@
 
 ## 0.3.0 (unpublished)
 
+- The crate compiles again: the download progress callback passes the host's sentences (two merged changes disagreed).
 - **Breaking:** the host supplies the sentences the user reads (`text::FetchText`). `ExtractionError::{unsupported, needs_auth}`, `images_unsupported`, `reject_images_for_media`, `carousel_text_gate`, `carousel_err`, `auth_required_error`, `social_error` and `protocol::validate_media_spec` take it, `BatchContext` holds it in place of `product`, and `publish_staged_media` takes the sentence for a file in use. `ScrapeErr` has a new variant, `Unavailable`; `ListErr` has `NotAProfile` and `Unavailable`, `PlaylistErr` has `NotAPlaylist`.
+- `extraction::publish_staged_media` retries putting a replaced file back, and when that fails its error names where the backup is. **Breaking:** `PublishedMedia::rollback` returns a `Result`.
 
 ## 0.2.1
 

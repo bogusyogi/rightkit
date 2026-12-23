@@ -78,16 +78,25 @@ impl GgufFile {
         (idx >= 0).then_some(idx)
     }
 
+    /// The key's index, only when the file stores it with `kv_type`: ggml aborts the process on a
+    /// read of any other type.
+    fn typed_key_index(&self, key: &str, kv_type: sys::gguf_type) -> Option<i64> {
+        self.key_index(key)
+            .filter(|&idx| unsafe { sys::gguf_get_kv_type(self.ctx.as_ptr(), idx) } == kv_type)
+    }
+
+    /// `default` when the key is missing or is not a u32.
     #[must_use]
     pub fn get_u32(&self, key: &str, default: u32) -> u32 {
-        self.key_index(key)
+        self.typed_key_index(key, sys::gguf_type_GGUF_TYPE_UINT32)
             .map(|idx| unsafe { sys::gguf_get_val_u32(self.ctx.as_ptr(), idx) })
             .unwrap_or(default)
     }
 
+    /// `default` when the key is missing or is not an f32.
     #[must_use]
     pub fn get_f32(&self, key: &str, default: f32) -> f32 {
-        self.key_index(key)
+        self.typed_key_index(key, sys::gguf_type_GGUF_TYPE_FLOAT32)
             .map(|idx| unsafe { sys::gguf_get_val_f32(self.ctx.as_ptr(), idx) })
             .unwrap_or(default)
     }
@@ -113,7 +122,12 @@ impl GgufFile {
 
     #[must_use]
     pub fn get_arr_str(&self, key: &str) -> Option<Vec<String>> {
-        let idx = self.key_index(key)?;
+        let idx = self.typed_key_index(key, sys::gguf_type_GGUF_TYPE_ARRAY)?;
+        if unsafe { sys::gguf_get_arr_type(self.ctx.as_ptr(), idx) }
+            != sys::gguf_type_GGUF_TYPE_STRING
+        {
+            return None;
+        }
         let n = unsafe { sys::gguf_get_arr_n(self.ctx.as_ptr(), idx) };
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
@@ -247,4 +261,22 @@ pub fn load_and_validate(paths: &ModelPaths) -> Result<(), Qwen3TtsError> {
 
 fn validate_gguf_file(path: &Path) -> Result<(), Qwen3TtsError> {
     GgufFile::open(path).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixture::TestGguf;
+
+    #[test]
+    fn a_wrongly_typed_key_is_not_read() {
+        let fixture = TestGguf::write(&[("number", 7)], &[("text", "seven")], &[]);
+        let file = GgufFile::open(&fixture.0).unwrap();
+        assert_eq!(file.get_u32("number", 1), 7);
+        assert_eq!(file.get_u32("text", 1), 1);
+        assert_eq!(file.get_f32("number", 1.5), 1.5);
+        assert_eq!(file.get_f32("text", 1.5), 1.5);
+        assert_eq!(file.get_arr_str("number"), None);
+        assert_eq!(file.get_arr_str("text"), None);
+    }
 }
