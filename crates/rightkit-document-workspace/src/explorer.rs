@@ -796,6 +796,31 @@ mod network_folder_tests {
     }
 
     #[test]
+    fn a_local_folder_is_searched_without_asking_the_host_for_a_file() {
+        // `Grants::normalize_existing_file` panics; a real host refuses a folder there.
+        let (_temp, db) = store();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.md"), "one needle").unwrap();
+        std::fs::write(folder.path().join("b.md"), "nothing").unwrap();
+        let request = FolderSearchRequest {
+            root: folder.path().to_str().unwrap().into(),
+            query: "needle".into(),
+            match_case: false,
+            whole_word: false,
+            pattern: false,
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut hits = Vec::new();
+        run_folder_search(&request, &db, &Grants(&[]), &cancel, &mut |batch| {
+            hits.extend(batch.hits);
+            true
+        })
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].path.ends_with("a.md"));
+    }
+
+    #[test]
     fn an_unopened_network_file_is_not_authorized_for_reading_before_the_disk() {
         // `Grants::normalize_existing_file` panics, so reaching the disk step fails the test.
         let error = authorize_existing_for_read(r"\\evil\share\a.md", &Grants(&[GRANTED]))
