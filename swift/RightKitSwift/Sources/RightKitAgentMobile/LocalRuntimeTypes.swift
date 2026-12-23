@@ -1,0 +1,38 @@
+import Foundation
+
+public struct LocalRuntimeWebSearchConfiguration: Encodable, Sendable {
+    public var provider: String
+    public var apiKey: String
+
+    public init(provider: String, apiKey: String) {
+        self.provider = provider
+        self.apiKey = apiKey
+    }
+}
+
+public struct LocalSessionBriefing: Decodable, Equatable, Sendable {
+    public let recap: String
+    public let suggestedFollowUp: String
+    public let knowledgeBriefing: String
+}
+
+public struct LocalGoalStatus: Decodable, Equatable, Sendable {
+    public let goal: String
+    public let state: String
+    public let latestSummary: String?
+    public let blockers: [String]
+    public let auditCount: UInt32
+    public let stopReason: String?
+}
+
+public struct LocalRuntimeMCPConfiguration: Encodable, Sendable {
+    public var name: String
+    public var endpoint: String
+    public var accessToken: String?
+
+    public init(name: String, endpoint: String, accessToken: String? = nil) {
+        self.name = name
+        self.endpoint = endpoint
+        self.accessToken = accessToken
+    }
+}

@@ -203,7 +203,7 @@ let package = Package(
         .target(name: "RightKitToolHosts", path: "swift/RightKitSwift/Sources/RightKitToolHosts"),
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitCloudProviders"),
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitGitHub"),
-        .target(name: "RightKitAgentMobile", path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
+        .target(name: "RightKitAgentMobile", dependencies: ["RightKitCloudProviders"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
         .target(name: "RightKitFileBrowser", path: "swift/RightKitSwift/Sources/RightKitFileBrowser"),
         .testTarget(name: "RightKitFileBrowserTests", dependencies: ["RightKitFileBrowser"], path: "swift/RightKitSwift/Tests/RightKitFileBrowserTests"),
         .target(name: "RightKitApprovals", dependencies: ["RightKitCredentials"], path: "swift/RightKitSwift/Sources/RightKitApprovals"),
