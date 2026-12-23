@@ -2,6 +2,10 @@
 
 ## 0.3.0
 
+- Fixed: a `discovery::discover` reconcile that could not read a message left it out and returned the new cursor, so that message could be skipped for good. It now lists that id in `ids` with the others and still returns the new cursor, so newer mail keeps arriving; the caller sees the failure from `discovery::fetch` and keeps the id to read it again. Such an id is listed without the `not_before_ms` check. A 404 is not listed. The caller has to keep that id: a later discovery need not name it again. Written, not compiled.
+- Fixed: a reconcile cut its `ids` to `IDS_MAX` (100) while the cursor moved on; it now returns every id it listed. `IDS_MAX` now bounds only a delta. Written, not compiled.
+- Fixed: a delta with more than `DELTA_MAX` changes dropped the ids it had failed to read when it turned into a reconcile; they are read again and kept. If one was throttled, so its id is unknown, `discover` returns a rate-limit fault and the cursor stays. Written, not compiled.
+- Added `discovery::discover_checked` and `discovery::Checked` (additive): a reconcile's unread ids, the new messages a delta had read that the reconcile did not list, and whether its listing was full. A reconcile still lists only the newest `reconcile_max`, and `discover` alone does not say what it left out. Written, not compiled.
 - Added `google::Google::for_loopback(address)` (additive): a client whose Gmail calls go to a stand-in on this computer, so a test can prove what a caller sends. Only `http://127.0.0.1:<port>` or `http://[::1]:<port>` is taken; it takes no token and sends a made-up one, follows no redirect, uses no proxy and refuses every service but Gmail. No setting or environment variable reaches it. Written, not compiled.
 - Added `drafts::get_draft_with`, `drafts::send_existing_draft_with`, `labels::create_label_with` and `attachments::download_attachment_with` (additive): the same calls through an authorised client.
 - Breaking: `discovery::Fault::Text` is removed. Nothing produced it since `discover` reads the delta through `run_delta_sync_typed`. Written, not compiled.
