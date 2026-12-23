@@ -196,6 +196,8 @@ export function useHtmlSession({
   // edit (defense-in-depth alongside the background watcher) — on a mismatch it raises the conflict
   // dialog instead of writing. Returns true only when the page was written and holds no newer text.
   const htmlSaveSeqRef = useRef<Map<string, number>>(new Map());
+  // The entry's text as each session last handed it to its save.
+  const savedEntryTextRef = useRef<Map<string, string>>(new Map());
   const saveHtmlPage = useCallback(
     async (
       entryPath: string,
@@ -214,6 +216,7 @@ export function useHtmlSession({
       if (pagePath === entryPath) {
         const doc = openDocs.find((d) => d.path === entryPath);
         if (!doc) return false;
+        savedEntryTextRef.current.set(entryPath, editsRef.current[entryPath] ?? doc.content);
         // Page-specific draft already resolved above; prevent onSave's generic draft resolution
         // from double-committing other page drafts when this is Save Current.
         const saved = await onSave(doc, { ...options, resolveDrafts: false } as typeof options & {
@@ -285,6 +288,7 @@ export function useHtmlSession({
     [
       openDocs,
       onSave,
+      editsRef,
       htmlPagesRef,
       writeHtmlPages,
       markSelfSaved,
@@ -295,10 +299,11 @@ export function useHtmlSession({
     ],
   );
 
-  // Text typed in any page of the session while a save ran. `entryText` is the entry's text as saved.
+  // Text typed in any page of the session while a save ran. `entryText` is the entry's text as saved,
+  // or as it stood when a save of other pages began. No edit buffer means nothing was typed there.
   const hasNewerHtmlText = useCallback(
     (entryPath: string, entryText: string | undefined): boolean =>
-      editsRef.current[entryPath] !== entryText ||
+      (editsRef.current[entryPath] !== undefined && editsRef.current[entryPath] !== entryText) ||
       Object.values(htmlPagesRef.current[entryPath] ?? {}).some((b) => b.edited !== b.original) ||
       (blockDrafts?.snapshotModified(entryPath) ?? []).length > 0,
     [editsRef, htmlPagesRef, blockDrafts],
@@ -331,7 +336,7 @@ export function useHtmlSession({
       let entryText = editsRef.current[entryPath];
       for (const p of pages) {
         if (!(await saveHtmlPage(entryPath, p.path, options))) return false;
-        if (p.isEntry) entryText = editsRef.current[entryPath];
+        if (p.isEntry) entryText = savedEntryTextRef.current.get(entryPath);
       }
       return !hasNewerHtmlText(entryPath, entryText);
     },
@@ -416,7 +421,8 @@ export function useHtmlSession({
     const entryBefore = editsRef.current[c.entryPath];
     const ok = await saveHtmlPage(c.entryPath, active);
     if (c.mode !== "close" || !ok || unsavedElsewhere) return;
-    const entryText = active === c.entryPath ? editsRef.current[c.entryPath] : entryBefore;
+    const entryText = 
+      active === c.entryPath ? savedEntryTextRef.current.get(c.entryPath) : entryBefore;
     if (!hasNewerHtmlText(c.entryPath, entryText)) doClose(c.entryPath);
   }, [
     htmlConfirm,

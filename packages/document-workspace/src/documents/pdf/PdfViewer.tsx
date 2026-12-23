@@ -896,7 +896,9 @@ export function PdfViewer({
   const openSidePanel = useCallback(
     (kind: PdfSidePanelKind) => {
       if (formDirty) return setWriteError(FORM_NOT_SAVED);
+      // Typed values and marks on the page cannot be saved together, so the tools go off.
       if (kind === "forms" && editSession.session.mode === "edit") setTextEditActive(false);
+      if (kind === "forms" && pdfEditor.mode !== "none") pdfEditor.setMode("none");
       setWriteError(null);
       setPanelSha(null);
       setSidePanel((current) => (current === kind ? null : kind));
@@ -906,7 +908,7 @@ export function PdfViewer({
         );
       }
     },
-    [currentSha, editSession.session.mode, formDirty, setTextEditActive],
+    [currentSha, editSession.session.mode, formDirty, pdfEditor, setTextEditActive],
   );
 
   useEffect(() => {
@@ -938,10 +940,11 @@ export function PdfViewer({
     return () => window.removeEventListener("keydown", onKey);
   }, [closeSidePanel, sidePanel, signatureOpen, presenting]);
 
+  const needsFormFields = !readOnly || sidePanel === "forms";
   // Fillable fields decide whether "Fill form" is offered. An unreadable file offers nothing.
   useEffect(() => {
     let live = true;
-    if (readOnly || !pdfDoc) return;
+    if (!needsFormFields || !pdfDoc) return;
     listPdfFormFields(documentPath).then((fields) => labelFormFields(fields, pdfDoc)).then(
       (fields) => {
         if (live) setFormListing({ source: pdfDoc, fields });
@@ -953,7 +956,7 @@ export function PdfViewer({
     return () => {
       live = false;
     };
-  }, [documentPath, pdfDoc, readOnly, notesRevision]);
+  }, [documentPath, pdfDoc, needsFormFields, notesRevision]);
 
   // Reload the saved revision from disk after one of this viewer's own saves (see usePdfSavePlan).
   const reloadAfterOwnSave = async (result: PdfCommitResult): Promise<void> => {
@@ -1034,13 +1037,24 @@ export function PdfViewer({
   formSavePlanRef.current = !formDirty || pendingEdits
     ? null
     : async () => {
-        const sha = await currentSha();
-        const staged = await prepareFormFillSave(documentPath, sha, formDrafts.changed);
+        // Locked until the saved file is loaded: that starts the form clean, so nothing may be typed.
+        setSaveLocked(true);
+        let staged: Awaited<ReturnType<typeof prepareFormFillSave>>;
+        try {
+          staged = await prepareFormFillSave(documentPath, await currentSha(), formDrafts.changed);
+        } catch (error) {
+          setSaveLocked(false);
+          throw error;
+        }
         return {
           commit: async (targetPath) => {
-            const result = await saveStagedPdfForm(staged.token, targetPath);
-            await reloadAfterOwnSave(result);
-            return result;
+            try {
+              const result = await saveStagedPdfForm(staged.token, targetPath);
+              await reloadAfterOwnSave(result);
+              return result;
+            } finally {
+              setSaveLocked(false);
+            }
           },
           didCommit: async () => {},
         };

@@ -57,7 +57,13 @@ async function openSite(active = PAGE) {
       setHtmlConfirm,
       htmlConflict,
       setHtmlConflict,
-      onSave: async (doc) => doc.path,
+      // The entry is written; text typed before the save returns is newer than the file.
+      onSave: async (doc) => {
+        const during = disk.during;
+        disk.during = null;
+        during?.();
+        return doc.path;
+      },
       doClose,
       markSelfSaved: () => {},
       setError: () => {},
@@ -99,6 +105,22 @@ describe("closing a site while its page is saved", () => {
       expect(disk.files.get(PAGE)).toBe("new");
       expect(edited(PAGE)).toBe("newer");
       expect(doClose).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["htmlSaveCurrent", "htmlSaveAll"] as const)(
+    "%s keeps the tab when the entry is typed in while its own save finishes",
+    async (save) => {
+      const quiet = await openSite(ENTRY);
+      act(() => quiet.typeEntry("new"));
+      await act(async () => quiet.hook.result.current.session[save]());
+      expect(quiet.doClose).toHaveBeenCalledWith(ENTRY);
+
+      const busy = await openSite(ENTRY);
+      act(() => busy.typeEntry("new"));
+      disk.during = () => busy.typeEntry("newer");
+      await act(async () => busy.hook.result.current.session[save]());
+      expect(busy.doClose).not.toHaveBeenCalled();
     },
   );
 
