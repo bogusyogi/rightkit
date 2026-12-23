@@ -270,7 +270,7 @@ features = "session"
 features = "files"
 
 [workspace.rightkit-document-workspace]
-features = "docs-backend,remote-images"
+features = "docs-backend,remote-images,tauri-host"
 
 [workspace.rightkit-github]
 features = "observer"

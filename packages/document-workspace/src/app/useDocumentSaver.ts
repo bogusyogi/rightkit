@@ -44,12 +44,13 @@ import { resolveDocumentDrafts } from "./draftResolution.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 import type { PdfSaveFunction } from "../documents/pdf/pdfEditor.js";
 import type { PdfCommitResult, PdfSavePlan } from "../documents/pdf/pdfEditModel.js";
+import { notices } from "../notices.js";
 
 // Save-As default name for an untitled buffer: seed the dialog with the same first-line title shown in
 // the tab/titlebar (filesystem-sanitized), or "untitled.<ext>" when the buffer is empty/unusable.
 function untitledSaveName(text: string, ext: string): string {
   const stem = safeFileStem(untitledTitle(text));
-  return stem && stem !== "Untitled" ? `${stem}.${ext}` : `untitled.${ext}`;
+  return stem && stem !== "Untitled" ? `${stem}.${ext}` : notices().untitledFileName(ext);
 }
 
 /** Drop `path` from a dirty-flag set only when present (identity-preserving for React). */
@@ -87,12 +88,12 @@ function saveSucceeded(
   silent: boolean | undefined,
 ): string {
   logPerf(perfLabel, startedAt);
-  if (!silent) toast(`Saved ${baseName(savedPath)}`, "success");
+  if (!silent) toast(notices().saved(baseName(savedPath)), "success");
   return savedPath;
 }
 
 function saveErrorMessage(error: unknown): string {
-  return `Couldn’t save. ${pdfEditRefusal(error)}`;
+  return notices().saveFailed(pdfEditRefusal(error));
 }
 
 /** Shared performSave failure tail: surface the error and log it, returning null. */
@@ -328,7 +329,7 @@ export function useDocumentSaver({
       setActivePath(target);
       await recordRecent(loaded);
       await refreshLibrary();
-      if (opts.toastSaved) toast(`Saved ${baseName(target)}`, "success");
+      if (opts.toastSaved) toast(notices().saved(baseName(target)), "success");
       return target;
     },
     [
@@ -349,7 +350,7 @@ export function useDocumentSaver({
       if (!requested) return null;
       const output = editableImageOutputForPath(requested);
       if (!output) {
-        setError("Save image copies as .png, .jpg, .jpeg, or .webp.");
+        setError(notices().imageCopyExtensions);
         return null;
       }
       const target = requested;
@@ -415,7 +416,7 @@ export function useDocumentSaver({
             retainPathAsDirty(setPdfDirty, doc.path);
             logPerf("save:pdf", startedAt);
             if (!silent)
-              toast(`Saved ${baseName(result.committedPath)}; newer edits remain`, "success");
+              toast(notices().savedNewerEditsRemain(baseName(result.committedPath)), "success");
             return null;
           }
           return await succeed(result.committedPath, result.committedPath);
@@ -459,7 +460,7 @@ export function useDocumentSaver({
       }
       if (!bytes) {
         restorePathToSet(setPdfDirty, doc.path, wasDirty);
-        setError("PDF edits could not be serialized.");
+        setError(notices().pdfSerializeFailed);
         return null;
       }
       try {
@@ -533,7 +534,7 @@ export function useDocumentSaver({
           if (!complete) {
             logPerf("save:image", startedAt);
             if (!options.silent)
-              toast(`Saved ${baseName(doc.path)}; newer edits remain`, "success");
+              toast(notices().savedNewerEditsRemain(baseName(doc.path)), "success");
             return null;
           }
           return saveSucceeded("save:image", startedAt, doc.path, options.silent);
@@ -551,7 +552,7 @@ export function useDocumentSaver({
       if (doc.lossy) {
         if (!options.silent)
           setError(
-            "This file couldn’t be decoded cleanly, so saving over it would overwrite its original bytes. Use Save As to write a copy.",
+            notices().undecodableSaveRefused,
           );
         return null;
       }
@@ -588,7 +589,7 @@ export function useDocumentSaver({
         if (typedDuringSave) {
           logPerf("save:text", startedAt);
           if (!options.silent)
-            toast(`Saved ${baseName(doc.path)}; newer edits remain`, "success");
+            toast(notices().savedNewerEditsRemain(baseName(doc.path)), "success");
           return null;
         }
         return saveSucceeded("save:text", startedAt, doc.path, options.silent);
@@ -711,7 +712,7 @@ export function useDocumentSaver({
         setActivePath(target);
         await recordRecent(newDoc);
         await refreshLibrary();
-        toast(`Saved ${baseName(target)}`, "success");
+        toast(notices().saved(baseName(target)), "success");
         return target;
       } catch (e) {
         setError(saveErrorMessage(e));

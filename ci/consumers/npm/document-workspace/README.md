@@ -4,6 +4,6 @@ Packed-archive consumer for `@rightkit/document-workspace` 0.2.1 (the workspace 
 
 Surface (exact `exports` keys): `.`, `./package.json`, `./styles.css`.
 
-Scenario (1): the installed manifest is the reviewed package and its export keys match; the root entry imports and exposes `App`, `AppDialogs`, `AppDialogsHost`, `AppRoot`, `configureDocumentWorkspace`, `configureLegal`, `legalConfigured`, `missingLegalConfiguration`; unconfigured, the legal gate fails closed (`legalConfigured()` is false, `missingLegalConfiguration()` names both `firstRun` and `configureLegal`, and no receipt is current).
+Scenario (1): the installed manifest is the reviewed package and its export keys match; the root entry imports and exposes `AppProvider`, `AppRoot`, `useAppContext`, `configureDocumentWorkspace`, `configureLegal`, `legalConfigured`, `missingLegalConfiguration`; unconfigured, the legal gate fails closed (`legalConfigured()` is false, `missingLegalConfiguration()` names both `firstRun` and `configureLegal`, and no receipt is current).
 
 Required environment: `RIGHTKIT_CONSUMER_ARTIFACT`, `RIGHTKIT_CONSUMER_ARTIFACT_SHA256`, `RIGHTKIT_CONSUMER_EXPECTED_VERSION` and `RIGHTKIT_CONSUMER_RESOLUTION` (`packed` or `fetched`). `provenance.mjs` is the shared byte-identical helper that binds every installed file to the supplied archive. No network, no credentials. Output is one JSON line; `nativeHostQualified` is always false.

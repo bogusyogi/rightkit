@@ -1,6 +1,7 @@
 # Changelog
 ## 0.4.0
 
+- Feature `tauri-host`: module `tauri_host` with the Tauri commands, `PathBroker` adapter, `file-changed` and `explorer:changed` watchers, dialogs, PDF, OCR and HTML-preview commands, moved from an app. The app passes one `DocumentHost` to `tauri_host::manage`. The default build is unchanged.
 - **Breaking**, security: the explorer refuses a network folder the user has not opened anything in, before the disk is asked. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. A network folder passes at or above a granted file, at or below a pinned folder, or in the user's own home, Desktop, Documents, Downloads and OneDrive folders. Local folders and mapped drives work as before.
   - `explorer_list_dir`, `explorer_watch_dir`, `explorer_unwatch_dir`, `explorer_reveal` and `explorer_open_file` take the app's `&Db`, and all but `explorer_open_file` (which had it) newly take its `&dyn PathGrants`.
   - `run_folder_search` takes `&Db`, and judges its root the same way.

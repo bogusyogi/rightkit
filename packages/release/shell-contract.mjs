@@ -757,7 +757,13 @@ const qaWindowLabel = perApp(({ app, root }) => {
       let cursor = m.index + m[0].length;
       for (;;) {
         const method = /^\s*\.\s*([A-Za-z_]\w*)\s*\(/.exec(f.skel.slice(cursor));
-        if (!method) break;
+        if (!method) {
+          // The rule assumes that a call wrapping the Control, as register(..) does, returns it: the chain goes on after its bracket.
+          const wrapped = /^\s*(?:,\s*)?\)/.exec(f.skel.slice(cursor));
+          if (!wrapped) break;
+          cursor += wrapped[0].length;
+          continue;
+        }
         const open = cursor + method[0].length - 1;
         const close = matchClose(f.skel, open);
         if (close < 0) break;

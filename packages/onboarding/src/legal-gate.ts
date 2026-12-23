@@ -1,5 +1,6 @@
 // Whether the app may open: reads the stored receipt and checks it against the contract. Anything that is not a current
-// receipt, a failed read included, keeps the gate closed. `useLegalReceiptGate` is this controller in React state.
+// receipt, a failed read included, keeps the gate closed; a failed read after `accept` keeps what was accepted.
+// `useLegalReceiptGate` is this controller in React state.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { legalReceiptCurrent } from "./legal-contract.js";
 import type { LegalContract } from "./legal-settings.js";
@@ -23,7 +24,7 @@ export interface LegalReceiptGate extends LegalReceiptGateState {
 export interface UseLegalReceiptGateOptions {
   port: Pick<LegalReceiptPort, "read">;
   contract: LegalContract;
-  /** Told of a failed read; the gate stays closed either way. */
+  /** Told of a failed read; it never opens the gate. */
   onError?(error: unknown): void;
 }
 
@@ -33,6 +34,8 @@ const REQUIRED: LegalReceiptGateState = Object.freeze({ status: "required", acce
 /** The gate without React. Only the newest `refresh` or `accept` sets the state. */
 function createLegalReceiptGate(options: UseLegalReceiptGateOptions, onChange: (state: LegalReceiptGateState) => void) {
   let latest = 0;
+  /** An acceptance handed over by `accept`: it was just stored, so a failed read says nothing against it. */
+  let kept: LegalReceiptGateState | null = null;
   const stateOf = (receipt: unknown): LegalReceiptGateState => legalReceiptCurrent(receipt, options.contract)
     ? { status: "accepted", acceptedAt: (receipt as LegalAcceptanceRecord).acceptedAt }
     : REQUIRED;
@@ -44,19 +47,23 @@ function createLegalReceiptGate(options: UseLegalReceiptGateOptions, onChange: (
         next = stateOf(await options.port.read());
       } catch (error) {
         if (turn !== latest) return;
-        onChange(next); // close the gate before reporting, so a throwing onError cannot leave it at "checking"
+        onChange(kept ?? next); // set the gate before reporting, so a throwing onError cannot leave it at "checking"
         try {
           options.onError?.(error);
         } catch {
-          // Reporting failed; the gate is already closed.
+          // Reporting failed; the gate is already set.
         }
         return;
       }
-      if (turn === latest) onChange(next);
+      if (turn !== latest) return;
+      if (next === REQUIRED) kept = null; // the stored receipt says otherwise
+      onChange(next);
     },
     accept(record: LegalAcceptanceRecord): void {
       latest += 1;
-      onChange(stateOf(record));
+      const state = stateOf(record);
+      kept = state === REQUIRED ? null : state;
+      onChange(state);
     },
     /** Drops any read still in flight. */
     cancel(): void {

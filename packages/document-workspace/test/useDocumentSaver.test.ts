@@ -6,6 +6,9 @@ import type { LoadedDocument, ViewMode } from "@rightkit/document-core/documents
 import type { ImageSaveFunction } from "@rightkit/media-ui";
 import type { PdfSavePlan } from "../src/documents/pdf/pdfEditModel.js";
 import { useDocumentSaver } from "../src/app/useDocumentSaver.js";
+import { configureTestNotices, testNotices } from "./testNotices.js";
+
+configureTestNotices();
 import {
   copyDocument,
   fileFingerprint,
@@ -185,7 +188,7 @@ describe("useDocumentSaver", () => {
 
     expect(saved).toBeNull();
     expect(result.current.pdfDirtyRef.current.has(pdf.path)).toBe(true);
-    expect(result.current.error).toBe("PDF edits could not be serialized.");
+    expect(result.current.error).toBe(testNotices.pdfSerializeFailed);
   });
 
   it("keeps newer PDF edits dirty & avoids Save As tab replacement", async () => {

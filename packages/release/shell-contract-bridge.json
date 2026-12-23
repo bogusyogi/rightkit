@@ -20,6 +20,7 @@
       "rk_shell_quit",
       "rk_shell_open_external",
       "rk_shell_window",
+      "rk_shell_set_fullscreen",
       "rk_shell_open_window",
       "rk_shell_traffic_lights",
       "rk_shell_set_menu_item_enabled",
@@ -42,6 +43,8 @@
       "rk_shell_presence_evaluate",
       "rk_shell_idle_status",
       "rk_shell_idle_note",
+      "rk_shell_pick_file",
+      "rk_shell_pick_folder",
       "rk_shell_path_require",
       "rk_shell_path_revoke",
       "rk_shell_path_grant_recent",
@@ -80,6 +83,9 @@
     ],
     "window.do": [
       "rk_shell_window"
+    ],
+    "window.setFullscreen": [
+      "rk_shell_set_fullscreen"
     ],
     "window.minimize": [
       "rk_shell_window"
@@ -170,6 +176,13 @@
       "rk_shell_idle_note"
     ],
     "idle.onChange": [],
+    "dialogs.pickFile": [
+      "rk_shell_pick_file"
+    ],
+    "dialogs.pickFolder": [
+      "rk_shell_pick_folder"
+    ],
+    "dialogs.pickSave": [],
     "paths.require": [
       "rk_shell_path_require"
     ],
@@ -189,6 +202,8 @@
       "rk_shell_open_paths_ready"
     ],
     "openPaths.onOpen": [],
+    "onDrop": [],
+    "onSnapshot": [],
     "associations.status": [
       "rk_shell_associations_status"
     ],

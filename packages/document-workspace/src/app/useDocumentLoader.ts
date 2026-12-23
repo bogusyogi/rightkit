@@ -25,6 +25,7 @@ import { readFileDraft, clearFileDraft, keepDraftBase } from "./documentDrafts.j
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { logError, logEvent, logPerf } from "@rightkit/document-core/state/diagnostics";
 import { hostAppName } from "../appName.js";
+import { notices } from "../notices.js";
 
 export interface OpenDocumentOptions {
   /** Add the tab without activating it. */
@@ -104,7 +105,7 @@ export function useDocumentLoader({
       logEvent("open:start");
       if (isUnsupportedBinary(path)) {
         setError(
-          `${hostAppName()} can't open ${path.split(".").pop()?.toUpperCase()} files yet. Supported: Markdown, TXT, HTML, DOCX, PDF, and images (PNG, JPG, WEBP, GIF, BMP, SVG, ICO, AVIF).`,
+          notices().unsupportedFileType(hostAppName(), path.split(".").pop()?.toUpperCase()),
         );
         logEvent("open:unsupported");
         return;
@@ -243,12 +244,12 @@ export function useDocumentLoader({
       setError(null);
       const url = normalizeLivePreviewUrl(input);
       if (!url) {
-        setError("Open URL accepts http(s) URLs, localhost previews, and bare domains.");
+        setError(notices().openUrlRejected);
         return;
       }
       if (isHostAppOrigin(url)) {
         setError(
-          `${hostAppName()} cannot frame its own app origin. Use the localhost port for the app you want to preview.`,
+          notices().cannotFrameOwnOrigin(hostAppName()),
         );
         return;
       }

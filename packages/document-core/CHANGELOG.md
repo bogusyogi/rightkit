@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking**: themes, accents, fonts and text sizes come from the host: `configureDocumentAppearance()` once at startup, then `documentThemes()`, `accentPresets()`, `bundledFonts()`, `fontSizes()` and `defaultThemeId()`. `THEMES`, `BASE_THEME_IDS`, `ACCENT_PRESETS`, `BUNDLED_FONTS`, `FONT_SIZES`, `DEFAULT_DARK` and `DEFAULT_LIGHT` are gone. Without configuration there is one neutral light and one dark theme with system fonts.
+
 ## 0.3.7
 
 - `FileGone`: the dialog for a file that can no longer be found while its tab has unsaved edits.

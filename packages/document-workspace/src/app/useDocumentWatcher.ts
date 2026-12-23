@@ -16,6 +16,7 @@ import { clearDraft, clearFileDraft, noteReload } from "./documentDrafts.js";
 import { useLatest, toast } from "@rightkit/platform-ui/headless";
 import { resolveDocumentDrafts } from "./draftResolution.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
+import { notices } from "../notices.js";
 
 const CLOSED_STACK_MAX = 10;
 const EMPTY_PENDING_SAVE_PATHS: ReadonlySet<string> = new Set();
@@ -282,7 +283,7 @@ export function useDocumentWatcher({
       void activate(entry.path);
     } else {
       void open(entry.path).catch(() => {
-        toast("Couldn't reopen — the file may have been removed", "info");
+        toast(notices().reopenFailed, "info");
       });
     }
   }, [activate, open, openLiveUrl, openDocs]);
@@ -418,11 +419,11 @@ export function useDocumentWatcher({
               if (draft.identity.documentPath === path || draft.identity.pagePath === path)
                 blockDrafts.markStale(
                   draft.identity,
-                  "Source changed on disk while this block was open.",
+                  notices().blockSourceChanged,
                 );
         })
         .catch(() => {
-          toast("Couldn't reload the changed file on disk", "info");
+          toast(notices().reloadFailed, "info");
         });
     },
     [
@@ -469,7 +470,7 @@ export function useDocumentWatcher({
               if (draft.identity.documentPath === p || draft.identity.pagePath === p)
                 blockDrafts.markStale(
                   draft.identity,
-                  "Source changed on disk while this block was open.",
+                  notices().blockSourceChanged,
                 );
           }
           if (isDirty(doc)) setConflict(p);
@@ -482,7 +483,7 @@ export function useDocumentWatcher({
               if (draft.identity.pagePath === p)
                 blockDrafts.markStale(
                   draft.identity,
-                  "Source changed on disk while this block was open.",
+                  notices().blockSourceChanged,
                 );
           }
           reloadHtmlSubpage(p);

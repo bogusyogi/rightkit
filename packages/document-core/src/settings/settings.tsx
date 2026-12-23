@@ -16,16 +16,13 @@ import {
 import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
 import { SETTINGS_DOCUMENT_KEY, nativeSettingsBackend } from "../state/tauriBridge.js";
 import {
-  ACCENT_PRESETS,
-  DEFAULT_DARK,
-  DEFAULT_LIGHT,
-  THEMES,
   accentPreset,
   themeById,
   tokenPreset,
   type ThemePreset,
 } from "./themes.js";
 import { fontStackFor } from "./fonts.js";
+import { accentPresets, defaultThemeId, documentThemes } from "./appearance.js";
 import { createSettingsBackend } from "./settingsBackend.js";
 import {
   MARKDOWN_READING_DEFAULTS,
@@ -135,7 +132,7 @@ function parseSettingsDocument(stored: SettingsValues): Settings {
   const parsed = { ...stored } as Partial<Settings>;
   // Unknown or removed ids land on a shipped theme (the default for light) rather than resolving
   // to a missing preset.
-  parsed.themeId = parsed.themeId === "auto" ? "auto" : (knownThemeId(parsed.themeId) ?? DEFAULT_LIGHT);
+  parsed.themeId = parsed.themeId === "auto" ? "auto" : (knownThemeId(parsed.themeId) ?? defaultThemeId("light"));
   const merged = { ...DEFAULTS, ...parsed };
   // Clamp the persisted measure so a corrupt or hand-edited payload can't lay out an absurd column.
   merged.readingWidthPx = Math.min(
@@ -168,11 +165,11 @@ const REMOVED_THEME_IDS: Record<string, string> = {
 function knownThemeId(id: unknown): string | null {
   if (typeof id !== "string") return null;
   const mapped = REMOVED_THEME_IDS[id] ?? id;
-  return THEMES.some((t) => t.id === mapped) ? mapped : null;
+  return documentThemes().some((t) => t.id === mapped) ? mapped : null;
 }
 
 export function resolveTheme(settings: Settings): ThemePreset {
-  if (settings.themeId === "auto") return themeById(prefersDark() ? DEFAULT_DARK : DEFAULT_LIGHT);
+  if (settings.themeId === "auto") return themeById(defaultThemeId(prefersDark() ? "dark" : "light"));
   return themeById(settings.themeId);
 }
 
@@ -189,7 +186,7 @@ export function resolveAccentColors(settings: Settings): { primary: string; seco
     custom: string | null,
     fallback: string,
   ): string =>
-    id != null && ACCENT_PRESETS.some((item) => item.id === id)
+    id != null && accentPresets().some((item) => item.id === id)
       ? (presetTokens(accentPreset(theme, variable), id)[variable] ?? fallback)
       : (custom ?? fallback);
   return {

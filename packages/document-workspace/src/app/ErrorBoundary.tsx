@@ -4,7 +4,7 @@ import { ErrorBoundary as ShellErrorBoundary } from "@rightkit/react-shell/react
 import { logError } from "@rightkit/document-core/state/diagnostics";
 import { hostAppName } from "../appName.js";
 import { documentEvent } from "@rightkit/document-core/host";
-import "../styles/start.css";
+import { notices } from "../notices.js";
 
 interface Props {
   children: ReactNode;
@@ -35,23 +35,21 @@ export function ErrorBoundary({ children, label, resetKey, closeTabPath }: Props
         <div className="flex h-full min-h-0 items-center justify-center bg-ink p-6">
           <div role="alert" className="vr-error-card">
             <WarningCircle size={36} weight="regular" aria-hidden className="vr-error-icon" />
-            <p className="vr-error-title">Something went wrong in {name}</p>
-            <p className="vr-error-text">
-              This view couldn&apos;t be displayed, and your unsaved changes and file are untouched.
-            </p>
+            <p className="vr-error-title">{notices().crashTitle(name)}</p>
+            <p className="vr-error-text">{notices().crashText}</p>
             <div className="vr-error-actions">
               <button
                 type="button"
-                aria-label={`Reload ${name}`}
+                aria-label={notices().crashReloadLabel(name)}
                 onClick={reset}
                 className="vr-press vr-focus rounded bg-copper/20 px-3 py-1.5 font-sans text-chrome-sm text-copper-hi hover:bg-copper/30"
               >
-                Reload
+                {notices().crashReload}
               </button>
               {closeTabPath ? (
                 <button
                   type="button"
-                  aria-label="Close tab"
+                  aria-label={notices().crashCloseTab}
                   onClick={() =>
                     window.dispatchEvent(
                       new CustomEvent(documentEvent("close-tab"), { detail: { path: closeTabPath } }),
@@ -59,7 +57,7 @@ export function ErrorBoundary({ children, label, resetKey, closeTabPath }: Props
                   }
                   className="vr-press vr-focus rounded px-3 py-1.5 font-sans text-chrome-sm text-muted hover:bg-ink/40 hover:text-paper"
                 >
-                  Close tab
+                  {notices().crashCloseTab}
                 </button>
               ) : null}
             </div>

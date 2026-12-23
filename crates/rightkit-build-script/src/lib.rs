@@ -108,6 +108,40 @@ pub fn windows_bin_link_lines() -> Vec<String> {
     ]
 }
 
+/// Print the link arguments of the app binary for the target: Common Controls on Windows.
+pub fn link_app() {
+    if env::target_os().as_deref() == Some("windows") {
+        println!("{}", windows_app_link_line());
+    }
+}
+
+/// Print the link arguments of a secondary binary (the dev entry point) for the target: the
+/// manifest on Windows, the Swift runtime path on macOS.
+pub fn link_secondary_bin() {
+    for line in secondary_bin_lines(env::target_os().as_deref()) {
+        println!("{line}");
+    }
+}
+
+fn secondary_bin_lines(target_os: Option<&str>) -> Vec<String> {
+    match target_os {
+        Some("windows") => windows_bin_link_lines(),
+        Some("macos") => vec![macos_swift_rpath_line()],
+        _ => Vec::new(),
+    }
+}
+
+/// Print the rebuild triggers: the script runs again when one of `files` or of the environment
+/// variables `vars` changes.
+pub fn rerun_if_changed(files: &[&str], vars: &[&str]) {
+    for file in files {
+        println!("cargo:rerun-if-changed={file}");
+    }
+    for var in vars {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
+}
+
 /// macOS: the Swift runtime search path, for binaries that link Swift libraries.
 pub fn macos_swift_rpath_line() -> String {
     "cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift".to_string()
@@ -116,6 +150,16 @@ pub fn macos_swift_rpath_line() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_secondary_binary_gets_the_arguments_of_its_target() {
+        assert_eq!(secondary_bin_lines(Some("windows")).len(), 2);
+        assert_eq!(
+            secondary_bin_lines(Some("macos")),
+            [macos_swift_rpath_line()]
+        );
+        assert!(secondary_bin_lines(Some("linux")).is_empty());
+    }
 
     #[test]
     fn profile_comes_from_the_out_dir_segment_before_build() {

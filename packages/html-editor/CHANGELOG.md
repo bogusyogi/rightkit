@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- Uses `@rightkit/document-core` 0.4.0.
+
 ## 0.3.6
 
 - Fixed: a web page can no longer open the print dialog on its own; only a print the person asked for is accepted.

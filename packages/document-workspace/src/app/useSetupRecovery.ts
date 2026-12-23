@@ -18,6 +18,7 @@ import {
   saveSetupRecoverySnapshot,
 } from "./setupRecovery.js";
 import { resolveAllDrafts } from "./draftResolution.js";
+import { notices } from "../notices.js";
 
 interface SetupRecoveryDeps {
   blockDrafts: BlockDraftRegistry;
@@ -78,7 +79,7 @@ export function useSetupRecovery({
       const outcome = await resolveAllDrafts(blockDrafts, "setup-replacement", "done");
       if (outcome !== "resolved") {
         setupPreparingRef.current = false;
-        setError("Setup could not preserve an open block edit.");
+        setError(notices().setupBlockEditNotPreserved);
         return;
       }
       const snapshot = await captureSetupRecovery({
@@ -95,7 +96,7 @@ export function useSetupRecovery({
       await getCurrentWindow().destroy();
     } catch (e) {
       setupPreparingRef.current = false;
-      setError(`Setup could not preserve unsaved changes: ${errorMessage(e)}`);
+      setError(notices().setupPreserveFailed(errorMessage(e)));
     }
   }, [
     docxSaversRef,
@@ -118,11 +119,11 @@ export function useSetupRecovery({
         const document = { ...entry.document } as LoadedDocument;
         if (entry.document.format === "docx") {
           if (!entry.binary?.base64)
-            throw new Error(`Recovery data is missing for ${entry.document.displayName}.`);
+            throw new Error(notices().setupRecoveryDataMissing(entry.document.displayName));
           document.content = entry.binary.base64;
         } else if (entry.document.format === "image") {
           if (!entry.binary?.base64 || !entry.binary.mime)
-            throw new Error(`Recovery data is missing for ${entry.document.displayName}.`);
+            throw new Error(notices().setupRecoveryDataMissing(entry.document.displayName));
           document.content = `data:${entry.binary.mime};base64,${entry.binary.base64}`;
         }
         return { entry, document };
@@ -181,7 +182,7 @@ export function useSetupRecovery({
       await clearSetupRecoverySnapshot();
       return active;
     } catch (e) {
-      setError(`Setup recovery could not be restored: ${errorMessage(e)}`);
+      setError(notices().setupRestoreFailed(errorMessage(e)));
       return null;
     }
   }, [
