@@ -45,6 +45,24 @@ impl DocumentBackend for DocsBackend {
     fn write_raw_bytes(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
         files::write_raw_bytes(path, bytes)
     }
+    fn write_bytes_checked(
+        &self,
+        path: &str,
+        content_base64: &str,
+        expected_source_sha256: Option<&str>,
+    ) -> Result<(), String> {
+        files::write_bytes_checked(path, content_base64, expected_source_sha256)
+    }
+
+    fn write_raw_bytes_checked(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        expected_source_sha256: Option<&str>,
+    ) -> Result<(), String> {
+        files::write_raw_bytes_checked(path, bytes, expected_source_sha256)
+    }
+
     fn copy_document(&self, source: &str, target: &str) -> Result<(), String> {
         files::copy_document(source, target)
     }
@@ -53,5 +71,114 @@ impl DocumentBackend for DocsBackend {
             mtime_ms: fp.mtime_ms,
             size: fp.size,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use rightkit_fs::digest::sha256_bytes;
+
+    use super::*;
+    use crate::document_io::{
+        write_document_payload, write_document_payload_checked, WritePayload,
+    };
+    use crate::error::WorkspaceError;
+    use crate::grants::testing::MemoryGrants;
+    use crate::grants::PathGrants;
+
+    #[test]
+    fn a_stale_binary_save_is_a_conflict_and_keeps_the_newer_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = std::fs::canonicalize(dir.path())
+            .unwrap()
+            .join("report.docx");
+        std::fs::write(&file, b"opened").unwrap();
+        let grants = MemoryGrants::default();
+        grants.grant_existing_file_path(Path::new(&file)).unwrap();
+        let path = file.to_str().unwrap();
+        let opened = sha256_bytes(b"opened");
+        std::fs::write(&file, b"changed outside").unwrap();
+
+        // "bWluZQ==" is "mine".
+        for payload in [
+            WritePayload::Raw(b"mine".to_vec()),
+            WritePayload::Base64("bWluZQ==".to_string()),
+        ] {
+            let result =
+                write_document_payload_checked(&grants, &DocsBackend, path, payload, Some(&opened));
+            assert!(matches!(result, Err(WorkspaceError::WriteConflict(_))));
+            assert_eq!(std::fs::read(&file).unwrap(), b"changed outside");
+        }
+
+        let current = sha256_bytes(b"changed outside");
+        write_document_payload_checked(
+            &grants,
+            &DocsBackend,
+            path,
+            WritePayload::Raw(b"mine".to_vec()),
+            Some(&current),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        write_document_payload_checked(
+            &grants,
+            &DocsBackend,
+            path,
+            WritePayload::Base64("bmV4dA==".to_string()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"next");
+        // "bGFzdA==" is "last".
+        write_document_payload_checked(
+            &grants,
+            &DocsBackend,
+            path,
+            WritePayload::Base64("bGFzdA==".to_string()),
+            Some(&sha256_bytes(b"next")),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"last");
+    }
+
+    /// A save with no digest stays unconditional, as callers of the unchecked function expect.
+    #[test]
+    fn an_unchecked_binary_save_overwrites_a_file_changed_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = std::fs::canonicalize(dir.path())
+            .unwrap()
+            .join("report.docx");
+        std::fs::write(&file, b"opened").unwrap();
+        let grants = MemoryGrants::default();
+        grants.grant_existing_file_path(Path::new(&file)).unwrap();
+        let path = file.to_str().unwrap();
+
+        // "bWluZQ==" is "mine".
+        for payload in [
+            WritePayload::Raw(b"mine".to_vec()),
+            WritePayload::Base64("bWluZQ==".to_string()),
+        ] {
+            std::fs::write(&file, b"changed outside").unwrap();
+            write_document_payload(&grants, &DocsBackend, path, payload).unwrap();
+            assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        }
+    }
+
+    /// Binary documents may be far larger than the text limit; the digest check must reach them.
+    #[test]
+    fn a_checked_save_over_a_large_binary_document_is_not_a_false_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("large.docx");
+        let opened = vec![7_u8; 21 * 1024 * 1024];
+        std::fs::write(&file, &opened).unwrap();
+        files::write_raw_bytes_checked(
+            file.to_str().unwrap(),
+            b"mine",
+            Some(&sha256_bytes(&opened)),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
     }
 }

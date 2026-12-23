@@ -23,7 +23,7 @@ docs-backend = ["dep:rightkit-docs"]
 
 [dependencies]
 dirs = "7.0.0"
-rightkit-docs = { version = "0.1.8", path = "../rightkit-docs", features = ["files"], optional = true }
+rightkit-docs = { version = "0.1.9", path = "../rightkit-docs", features = ["files"], optional = true }
 rightkit-file-watch = { version = "0.4.4", default-features = false, path = "../rightkit-file-watch" }
 rightkit-roots = { version = "0.3.4", path = "../rightkit-roots" }
 serde = { version = "1", features = ["derive"] }
