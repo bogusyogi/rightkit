@@ -22,6 +22,7 @@ let package = Package(
         .library(name: "RightKitAppleCredentials", targets: ["RightKitAppleCredentials"]),
         .library(name: "RightKitCredentialProvider", targets: ["RightKitCredentialProvider"]),
         .library(name: "RightKitVaultProvider", targets: ["RightKitVaultProvider"]),
+        .library(name: "RightKitVaultProviderFFI", targets: ["RightKitVaultProviderFFI"]),
         .library(name: "RightKitOverlay", targets: ["RightKitOverlay"]),
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
@@ -103,6 +104,10 @@ let package = Package(
         // identity-store sync, the engine backend, enrolment and the extension controller. Hosts supply names, wording and views.
         // Swift 5 mode: the AuthenticationServices and LocalAuthentication classes are not Sendable.
         .target(name: "RightKitVaultProvider", dependencies: ["RightKitCredentials", "RightKitEngineClient"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        // The Swift side of crate rightkit-vault-provider-ffi. A host links that crate's static library; without it these
+        // symbols are unresolved, so this is a product of its own and no test target depends on it.
+        .target(name: "CRightKitVaultProviderFFI"),
+        .target(name: "RightKitVaultProviderFFI", dependencies: ["CRightKitVaultProviderFFI", "RightKitVaultProvider"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitVaultProviderTests", dependencies: ["RightKitVaultProvider"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"]),
         .target(name: "RightKitOverlay"),

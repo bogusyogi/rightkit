@@ -1,0 +1,72 @@
+#if canImport(AuthenticationServices) && canImport(LocalAuthentication) && !os(watchOS)
+import Foundation
+import RightKitEngineClient
+
+/// Where a Mac's running engine is, for a host that signs passkeys through it and falls back to the vault copy.
+public struct VaultProviderEngine: Sendable {
+    public let stateDirectory: URL
+    public let executable: URL
+    /// The passkey service's app label.
+    public let app: String
+    public let engineName: String
+
+    public init(stateDirectory: URL, executable: URL, app: String, engineName: String) {
+        self.stateDirectory = stateDirectory
+        self.executable = executable
+        self.app = app
+        self.engineName = engineName
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, *)
+public extension ProviderEnvironment {
+    /// The environment of a credential provider extension over the vault copy in the App Group. With `engine` (macOS only;
+    /// ignored elsewhere) passkeys go to the running engine when it answers, else to the vault copy; the engine's prompts use
+    /// the same words as the vault copy's. nil when the App Group or the Keychain is not available.
+    static func vaultCopy<Library: VaultCopyLibrary>(configuration: ProviderConfiguration, library: Library,
+                                                     reasons: VaultCopyReasons = VaultCopyReasons(),
+                                                     engine: VaultProviderEngine? = nil) -> ProviderEnvironment? {
+        guard let vaultURL = configuration.vaultFileURL(),
+              let rootKeys = try? RightKitRootKeyStore(configuration: configuration)
+        else { return nil }
+        return vaultCopy(library: library, vaultURL: vaultURL, rootKeys: rootKeys, reasons: reasons,
+                         identityStore: ASIdentityStoreClient(), clearPolicy: configuration.identityClearPolicy,
+                         engine: engine)
+    }
+
+    internal static func vaultCopy<Library: VaultCopyLibrary>(library: Library, vaultURL: URL, rootKeys: RootKeyStore,
+                                                              reasons: VaultCopyReasons,
+                                                              identityStore: IdentityStoreClient,
+                                                              clearPolicy: IdentityClearPolicy,
+                                                              engine: VaultProviderEngine?) -> ProviderEnvironment {
+        var backend: CredentialBackend = VaultCopyBackend(library: library, vaultURL: vaultURL, rootKeys: rootKeys,
+                                                          reasons: reasons)
+        #if os(macOS)
+        if let engine {
+            let connection = MacEngineConnection.makeAttachedEngine(
+                stateDirectory: engine.stateDirectory,
+                engineExecutable: engine.executable,
+                app: engine.app,
+                engineName: engine.engineName
+            )
+            let viaEngine = EnginePasskeyBackend(
+                configuration: EnginePasskeyConfiguration(signInReason: reasons.signIn,
+                                                          createReason: reasons.createPasskey),
+                transport: EngineClientTransport(client: connection),
+                verifier: LocalAuthenticationVerifier()
+            )
+            backend = FallbackBackend(primary: viaEngine, fallback: backend)
+        }
+        #endif
+        // The extension never reads the vault to list identities on its own; it only forgets a stale one. The host app owns
+        // the sync, so the source here is given no key.
+        let sync = IdentitySyncCoordinator(
+            source: VaultCopyIdentitySource(library: library, vaultURL: vaultURL,
+                                            rootKey: { throw ProviderError.needsApp(.notEnrolled) }),
+            store: identityStore,
+            clearPolicy: clearPolicy
+        )
+        return ProviderEnvironment(backend: backend, identitySync: sync)
+    }
+}
+#endif

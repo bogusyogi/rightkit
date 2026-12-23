@@ -4660,6 +4660,15 @@
         "README.md": "ac7ee24632a46c1e4bab1e90c8972554f5c77a121063bfc060bcc5e15c0e3787",
         "src/main.rs": "2d83af4445870202a4ccb8e81e1572f4b35708c0db4214dffcb0dadefb7ffc62"
       }
+    },
+    "rightkit-vault-provider-ffi": {
+      "pkId": "PK280",
+      "id": "ci/consumers/rightkit-vault-provider-ffi/src/main.rs",
+      "files": {
+        "Cargo.toml": "e2ce6e6b38f391da15d399ed6a9b3b116be2a6a7ab3153d6966d561fdf1b150f",
+        "README.md": "7e93955dc120f736492364b174b116fe4787f3a5f1e24d4af9b6020921c057a2",
+        "src/main.rs": "26542bd1ac3171e7863575d548663bdf4aace5e383a788b13f1b3c345048e072"
+      }
     }
   }
 }

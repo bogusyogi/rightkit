@@ -13,17 +13,26 @@ public struct VaultCopyReasons: Sendable {
     public var signIn: @Sendable (_ relyingParty: String) -> String
     /// The reason shown when a passkey is created for `relyingParty`.
     public var createPasskey: @Sendable (_ relyingParty: String) -> String
+    public var chooseFillItem: String
+    public var fillCard: String
+    public var fillAddress: String
 
     public init(fillPassword: String = "Verify to fill a password",
                 chooseLogin: String = "Verify to choose a login",
                 saveLogin: String = "Verify to save a login",
                 signIn: @escaping @Sendable (_ relyingParty: String) -> String = { "Verify to sign in with a passkey for \($0)" },
-                createPasskey: @escaping @Sendable (_ relyingParty: String) -> String = { "Verify to create a passkey for \($0)" }) {
+                createPasskey: @escaping @Sendable (_ relyingParty: String) -> String = { "Verify to create a passkey for \($0)" },
+                chooseFillItem: String = "Verify to choose a card or address",
+                fillCard: String = "Verify to fill a card",
+                fillAddress: String = "Verify to fill an address") {
         self.fillPassword = fillPassword
         self.chooseLogin = chooseLogin
         self.saveLogin = saveLogin
         self.signIn = signIn
         self.createPasskey = createPasskey
+        self.chooseFillItem = chooseFillItem
+        self.fillCard = fillCard
+        self.fillAddress = fillAddress
     }
 }
 
@@ -57,7 +66,7 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
     public let library: Library
     private let vaultURL: URL
     private let rootKeys: RootKeyStore
-    private let reasons: VaultCopyReasons
+    let reasons: VaultCopyReasons
 
     public init(library: Library, vaultURL: URL, rootKeys: RootKeyStore,
                 reasons: VaultCopyReasons = VaultCopyReasons()) {
