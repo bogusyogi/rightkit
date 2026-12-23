@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- `RuntimePaneProps` takes the host's own tab union as an optional type parameter.
+- The runtime pane types and tab labels are exported as subpaths.
+
 ## 0.1.1
 
 - The webhook trigger panel's secret placeholder is the `webhookSecretEnv` host option (default `RIGHTKIT_WEBHOOK_SECRET`). `TranscriptStream` takes an optional `hasHistory` (default false) that hides the empty state when history is shown above. The driver lifecycle strip polls with `setVisibleInterval`.

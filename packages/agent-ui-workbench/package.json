@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-workbench",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Workbench and runtime panels for coding-agent UIs.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -155,7 +155,15 @@
       "types": "./dist/components/workbench/useConversationFind.d.ts",
       "import": "./dist/components/workbench/useConversationFind.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./components/runtime/runtimePaneTypes": {
+      "types": "./dist/components/runtime/runtimePaneTypes.d.ts",
+      "import": "./dist/components/runtime/runtimePaneTypes.js"
+    },
+    "./components/runtime/runtimeTabs": {
+      "types": "./dist/components/runtime/runtimeTabs.d.ts",
+      "import": "./dist/components/runtime/runtimeTabs.js"
+    }
   },
   "files": [
     "dist",
