@@ -78,11 +78,11 @@ fn child_step() {
     ));
     match operation.as_str() {
         "build" => {
-            let response = cli::run_one_shot("b5-build", Operation::Build, root, None);
+            let response = cli::run_one_shot("b5-build", Operation::Build, root, Some(60_000));
             assert!(response.ok, "build failed");
         }
         "refresh" => {
-            let answer = cli::manual_refresh(root, None).expect("incremental refresh");
+            let answer = cli::manual_refresh(root, Some(30_000)).expect("incremental refresh");
             println!(
                 "REFRESH_MODE={}",
                 answer

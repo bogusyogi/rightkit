@@ -176,11 +176,11 @@ fn equivalence_child_step() {
     ));
     match operation.as_str() {
         "build" => {
-            let response = cli::run_one_shot("eq-build", Operation::Build, root, None);
+            let response = cli::run_one_shot("eq-build", Operation::Build, root, Some(60_000));
             assert!(response.ok, "build failed");
         }
         "refresh" => {
-            cli::manual_refresh(root, None).expect("incremental refresh");
+            cli::manual_refresh(root, Some(30_000)).expect("incremental refresh");
         }
         other => panic!("unknown step {other}"),
     }
