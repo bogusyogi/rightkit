@@ -496,3 +496,127 @@ mod independent_tests {
         assert_eq!(a.native_id("stop"), a.native_id("stop"));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menu::{MenuEntry, MAX_SUBMENU_DEPTH};
+
+    /// `levels` submenus wrapped around one leaf item.
+    fn nested(levels: usize) -> Vec<MenuEntry> {
+        let mut e = vec![MenuEntry::item("leaf", "Leaf")];
+        for i in 0..levels {
+            e = vec![MenuEntry::submenu(&format!("s{i}"), e)];
+        }
+        e
+    }
+
+    #[test]
+    fn tray_menus_accept_check_items_and_submenus_and_validate_nested_ids() {
+        let spec = TraySpec {
+            items: vec![
+                MenuEntry::check("mute", "Mute", true),
+                MenuEntry::submenu(
+                    "Sounds",
+                    vec![MenuEntry::item("chime", "Chime"), MenuEntry::Separator],
+                ),
+            ],
+            ..Default::default()
+        };
+        let rows = TrayOptions::default().menu_items(&spec).unwrap();
+        assert_eq!(
+            rows.len(),
+            spec.items.len() + 4,
+            "show, sep, items, sep, quit"
+        );
+        assert_eq!(
+            TrayOptions::custom_only("t").menu_items(&spec).unwrap(),
+            spec.items
+        );
+
+        // A nested duplicate or reserved id is caught like a flat one.
+        let dup = TraySpec {
+            items: vec![
+                MenuEntry::item("chime", "Chime"),
+                MenuEntry::submenu("Sounds", vec![MenuEntry::check("chime", "Again", false)]),
+            ],
+            ..Default::default()
+        };
+        assert!(TrayOptions::default().menu_items(&dup).is_err());
+        let reserved = TraySpec {
+            items: vec![MenuEntry::submenu(
+                "Sounds",
+                vec![MenuEntry::item(ID_SHOW, "Mine")],
+            )],
+            ..Default::default()
+        };
+        assert!(TrayOptions::default().menu_items(&reserved).is_err());
+        assert!(TrayOptions::custom_only("t").menu_items(&reserved).is_ok());
+        // And the depth limit applies to tray menus too.
+        let deep = TraySpec {
+            items: nested(MAX_SUBMENU_DEPTH + 1),
+            ..Default::default()
+        };
+        assert!(TrayOptions::default().menu_items(&deep).is_err());
+    }
+
+    #[test]
+    fn custom_only_is_exact_even_for_shell_action_names() {
+        let spec = TraySpec {
+            items: vec![
+                MenuEntry::item(ID_SHOW, "Own action"),
+                MenuEntry::Separator,
+                MenuEntry::item("stop", "Stop demo"),
+            ],
+            ..Default::default()
+        };
+        let options = TrayOptions::custom_only("cutright-demo");
+        assert_eq!(options.menu_items(&spec).unwrap(), spec.items);
+        assert!(options.menu_items(&TraySpec::default()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn default_options_keep_show_custom_quit_order_and_labels() {
+        let spec = TraySpec {
+            show_label: "Open".into(),
+            quit_label: "Exit".into(),
+            items: vec![MenuEntry::item("stop", "Stop")],
+            ..Default::default()
+        };
+        assert_eq!(
+            TrayOptions::default().menu_items(&spec).unwrap(),
+            vec![
+                MenuEntry::item(ID_SHOW, "Open"),
+                MenuEntry::Separator,
+                MenuEntry::item("stop", "Stop"),
+                MenuEntry::Separator,
+                MenuEntry::item(ID_QUIT, "Exit")
+            ]
+        );
+    }
+
+    #[test]
+    fn ids_are_validated_and_independent_specs_do_not_share_rows() {
+        let mut spec = TraySpec {
+            items: vec![MenuEntry::item("stop", "Stop")],
+            ..Default::default()
+        };
+        let first = TrayOptions::custom_only("one");
+        let second = TrayOptions::custom_only("two");
+        assert_eq!(
+            first.menu_items(&spec).unwrap(),
+            second.menu_items(&spec).unwrap()
+        );
+        spec.items.push(MenuEntry::item("stop", "Again"));
+        assert!(first.menu_items(&spec).is_err());
+        assert!(TrayOptions::custom_only("")
+            .menu_items(&TraySpec::default())
+            .is_err());
+        assert!(TrayOptions::default()
+            .menu_items(&TraySpec {
+                items: vec![MenuEntry::item(ID_QUIT, "Quit")],
+                ..Default::default()
+            })
+            .is_err());
+    }
+}

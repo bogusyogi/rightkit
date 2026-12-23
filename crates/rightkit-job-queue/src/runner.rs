@@ -1522,8 +1522,9 @@ mod lock_wait_tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod cancel_signal_tests {
+    #![cfg(feature = "store")]
     // The in-memory cancel token is the fast path; the database flag stays the source of truth.
 
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1649,8 +1650,9 @@ mod cancel_signal_tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod claim_scope_tests {
+    #![cfg(feature = "store")]
     // `ClaimScope`: which jobs' files a sweep treats as owned. `NonTerminal` is what the sweep has
     // always done; `All` also claims the artifact and work paths of finished jobs still in the store.
 
@@ -1824,8 +1826,9 @@ mod claim_scope_tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod job_lock_tests {
+    #![cfg(feature = "store")]
     // Job locks must not look held because another thread forked a child.
 
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1906,8 +1909,9 @@ mod job_lock_tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod job_lock_process_tests {
+    #![cfg(feature = "store")]
     #![cfg(unix)]
     // A job lock held by another process reads as busy, and frees when that process dies.
 
@@ -1980,8 +1984,9 @@ mod job_lock_process_tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod job_lock_fifo_tests {
+    #![cfg(feature = "store")]
     // `FifoScope::CrossProcess`: waiters for one job lock are served in arrival order across
     // separate `JobLocks` values and across processes, and a waiter that dies leaves the line.
 
@@ -2315,8 +2320,9 @@ mod job_lock_fifo_tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod fencing_tests {
+    #![cfg(feature = "store")]
     // Attempt fencing: a stalled attempt's worker thread may outlive its
     // abandonment, but every write it attempts must be rejected once a newer
     // generation owns the job. Generations are durable across restarts.
@@ -2583,8 +2589,9 @@ mod fencing_tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod handler_outcome_tests {
+    #![cfg(feature = "store")]
     // `HandlerOutcome`: a handler that already settled its job (or handed it on) owns the outcome,
     // and the runner writes nothing more for it.
 
@@ -3039,5 +3046,969 @@ mod handler_outcome_tests {
         );
         // Per job: queued -> running, running -> complete. No runner write on top.
         assert_eq!(rig.moves.n.load(Ordering::SeqCst), 4);
+    }
+}
+
+/// Per-job lock files do not outlive the job: the runner removes `<id>.lock` once the job is
+/// terminal, and `JobLocks::remove` / `JobLocks::sweep` / `Runner::sweep_job_locks` clear what
+/// crashed runs and older versions left behind. Lock files live in a temporary directory.
+#[cfg(test)]
+mod restored_lock_cleanup_tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    use crate::{
+        Job, JobControl, JobError, JobHandler, JobLocks, JobResult, JobStore, NewJob, RunOutcome,
+        Runner, StoreConfig,
+    };
+    use serde_json::{json, Value};
+
+    struct Probe {
+        locks_dir: PathBuf,
+        fail: bool,
+        saw_lock_while_running: AtomicBool,
+    }
+
+    impl JobHandler for Probe {
+        fn run(&self, job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            if self.locks_dir.join(format!("{}.lock", job.job_id)).exists() {
+                self.saw_lock_while_running.store(true, Ordering::SeqCst);
+            }
+            if self.fail {
+                return Err(JobError::new("boom", "handler failed"));
+            }
+            Ok(json!({}))
+        }
+    }
+
+    fn new_job() -> NewJob {
+        NewJob {
+            request_id: None,
+            kind: "k".into(),
+            request: json!({}),
+        }
+    }
+
+    struct Rig {
+        _dir: tempfile::TempDir,
+        locks_dir: PathBuf,
+        store: Arc<JobStore>,
+        locks: JobLocks,
+        handler: Arc<Probe>,
+        runner: Runner,
+    }
+
+    fn rig(fail: bool) -> Rig {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().to_path_buf();
+        let locks_dir = base.join("locks");
+        let store =
+            Arc::new(JobStore::open_configured(base.join("jobs.db"), StoreConfig::new()).unwrap());
+        let locks = JobLocks::new(&locks_dir);
+        let handler = Arc::new(Probe {
+            locks_dir: locks_dir.clone(),
+            fail,
+            saw_lock_while_running: AtomicBool::new(false),
+        });
+        let runner = Runner::new(store.clone(), locks.clone(), handler.clone());
+        Rig {
+            _dir: dir,
+            locks_dir,
+            store,
+            locks,
+            handler,
+            runner,
+        }
+    }
+
+    fn lock_files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = match std::fs::read_dir(dir) {
+            Ok(rd) => rd
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_completed_job_leaves_no_lock_file() {
+        let rig = rig(false);
+        let id = rig.store.submit(&new_job()).unwrap().0.job_id;
+        match rig.runner.run(&id).unwrap() {
+            RunOutcome::Finished(job) => assert_eq!(job.status, "complete"),
+            other => panic!("expected the job to finish, got {other:?}"),
+        }
+        assert!(
+            rig.handler.saw_lock_while_running.load(Ordering::SeqCst),
+            "the lock exists while the handler runs"
+        );
+        assert_eq!(lock_files(&rig.locks_dir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_failed_job_leaves_no_lock_file() {
+        let rig = rig(true);
+        let id = rig.store.submit(&new_job()).unwrap().0.job_id;
+        match rig.runner.run(&id).unwrap() {
+            RunOutcome::Finished(job) => assert_eq!(job.status, "failed"),
+            other => panic!("expected the job to finish, got {other:?}"),
+        }
+        assert_eq!(lock_files(&rig.locks_dir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn remove_deletes_a_free_lock_file_and_never_a_held_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = JobLocks::new(dir.path().join("locks"));
+
+        // Nothing there yet.
+        assert!(!locks.remove("job-1").unwrap());
+
+        drop(locks.try_lock("job-1").unwrap().unwrap());
+        assert_eq!(lock_files(&dir.path().join("locks")), vec!["job-1.lock"]);
+        assert!(locks.remove("job-1").unwrap());
+        assert!(lock_files(&dir.path().join("locks")).is_empty());
+
+        let held = locks.try_lock("job-2").unwrap().unwrap();
+        assert!(
+            !locks.remove("job-2").unwrap(),
+            "a held lock is not removed"
+        );
+        assert!(locks.try_lock("job-2").unwrap().is_none(), "still held");
+        drop(held);
+        assert!(locks.remove("job-2").unwrap());
+
+        // An id that cannot be a lock name is refused like try_lock refuses it.
+        assert!(locks.remove("../x").is_err());
+    }
+
+    #[test]
+    fn a_lock_can_be_taken_again_after_its_file_was_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = JobLocks::new(dir.path().join("locks"));
+        drop(locks.try_lock("job-1").unwrap().unwrap());
+        assert!(locks.remove("job-1").unwrap());
+        let again = locks.try_lock("job-1").unwrap();
+        assert!(again.is_some());
+        assert!(locks.try_lock("job-1").unwrap().is_none());
+    }
+
+    #[test]
+    fn sweep_removes_only_unheld_files_the_predicate_rejects() {
+        let dir = tempfile::tempdir().unwrap();
+        let locks_dir = dir.path().join("locks");
+        let locks = JobLocks::new(&locks_dir);
+        for id in ["live", "gone-a", "gone-b"] {
+            drop(locks.try_lock(id).unwrap().unwrap());
+        }
+        let held = locks.try_lock("gone-held").unwrap().unwrap();
+        std::fs::write(locks_dir.join("notes.txt"), "keep").unwrap();
+
+        let removed = locks.sweep(|id| id == "live").unwrap();
+        assert_eq!(removed, vec!["gone-a".to_string(), "gone-b".to_string()]);
+        let left = lock_files(&locks_dir);
+        assert!(left.contains(&"live.lock".to_string()));
+        assert!(left.contains(&"gone-held.lock".to_string()));
+        assert!(left.contains(&"notes.txt".to_string()));
+        assert!(!left.contains(&"gone-a.lock".to_string()));
+        drop(held);
+    }
+
+    #[test]
+    fn sweep_of_a_missing_directory_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = JobLocks::new(dir.path().join("never-created"));
+        assert!(locks.sweep(|_| false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn runner_sweep_job_locks_keeps_queued_jobs_and_clears_finished_and_unknown_ones() {
+        let rig = rig(false);
+        let queued = rig.store.submit(&new_job()).unwrap().0.job_id;
+        let finished = rig.store.submit(&new_job()).unwrap().0.job_id;
+        rig.store.complete(&finished, &json!({})).unwrap();
+        for id in [queued.as_str(), finished.as_str(), "unknown-job"] {
+            drop(rig.locks.try_lock(id).unwrap().unwrap());
+        }
+
+        let mut removed = rig.runner.sweep_job_locks().unwrap();
+        removed.sort();
+        let mut want = vec![finished.clone(), "unknown-job".to_string()];
+        want.sort();
+        assert_eq!(removed, want);
+        assert_eq!(lock_files(&rig.locks_dir), vec![format!("{queued}.lock")]);
+    }
+}
+
+/// Per-job recovery class (`Recovery::Never`): a job that began an attempt and then lost its
+/// runner (crash, lost lock) is failed with `interrupted` and is never handed to a handler again.
+/// The crash case re-runs this test binary as a child process; the rows live in a temporary
+/// directory.
+#[cfg(test)]
+mod restored_recovery_tests {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use crate::{
+        Job, JobControl, JobError, JobHandler, JobLocks, JobResult, JobStore, NewJob, Recovery,
+        RunOutcome, Runner, StoreConfig, SubmitOptions, FAILED, INTERRUPTED,
+    };
+    use serde_json::{json, Value};
+
+    const CHILD_DIR: &str = "RIGHTKIT_JOBS_TEST_CRASH_DIR";
+    const CHILD_ID: &str = "RIGHTKIT_JOBS_TEST_CRASH_ID";
+    /// The test path of [`crash_child_entry`] within this test binary, for `--exact`.
+    const CHILD_TEST: &str = "runner::restored_recovery_tests::crash_child_entry";
+
+    fn new_job() -> NewJob {
+        NewJob {
+            request_id: None,
+            kind: "uninstall".into(),
+            request: json!({"app": "x"}),
+        }
+    }
+
+    struct Counter {
+        calls: AtomicUsize,
+    }
+
+    impl Counter {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                calls: AtomicUsize::new(0),
+            })
+        }
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl JobHandler for Counter {
+        fn run(&self, _job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"ran": true}))
+        }
+    }
+
+    /// Records the kind of every job handed to it.
+    struct KindLog(std::sync::Mutex<Vec<String>>);
+
+    impl JobHandler for KindLog {
+        fn run(&self, job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            self.0.lock().unwrap().push(job.kind.clone());
+            Ok(json!({"ran": true}))
+        }
+    }
+
+    struct Retrying(AtomicUsize);
+
+    impl JobHandler for Retrying {
+        fn run(&self, _job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(JobError::retryable("net_down", "network went away"))
+        }
+    }
+
+    /// Appends one line per handler call, then dies without finishing (a crash).
+    struct Crasher(std::path::PathBuf);
+
+    impl JobHandler for Crasher {
+        fn run(&self, _job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.0)
+                .unwrap();
+            writeln!(f, "call").unwrap();
+            f.sync_all().unwrap();
+            std::process::abort();
+        }
+    }
+
+    #[test]
+    fn crash_child_entry() {
+        let (Ok(dir), Ok(id)) = (std::env::var(CHILD_DIR), std::env::var(CHILD_ID)) else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let store = Arc::new(JobStore::open(dir.join("jobs.db")).unwrap());
+        let runner = Runner::new(
+            store,
+            JobLocks::new(dir.join("locks")),
+            Arc::new(Crasher(dir.join("calls.log"))),
+        );
+        let _ = runner.run(&id);
+    }
+
+    fn rig(dir: &std::path::Path) -> (Arc<JobStore>, JobLocks) {
+        (
+            Arc::new(JobStore::open(dir.join("jobs.db")).unwrap()),
+            JobLocks::new(dir.join("locks")),
+        )
+    }
+
+    fn submit(store: &JobStore, recovery: Recovery) -> String {
+        store
+            .submit_with(
+                &new_job(),
+                &Default::default(),
+                &SubmitOptions::new().recovery(recovery),
+            )
+            .unwrap()
+            .record
+            .job
+            .job_id
+    }
+
+    /// What the runner does at the start of an attempt; dropping it models a crash with the lock
+    /// free.
+    fn start_and_lose(store: &JobStore, id: &str) {
+        store.begin_run_fenced(id, true).unwrap().unwrap();
+    }
+
+    fn error_code(job: &Job) -> Option<String> {
+        job.error.as_ref()?["code"].as_str().map(String::from)
+    }
+
+    #[test]
+    fn never_job_is_not_rerun_after_a_real_process_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let id = submit(&store, Recovery::Never);
+        drop(store);
+
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
+            .env(CHILD_DIR, dir.path())
+            .env(CHILD_ID, &id)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success(), "the child must have crashed");
+        let log = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+        assert_eq!(log.lines().count(), 1, "the handler ran once in the child");
+
+        // New process: reopen, resume.
+        let store = Arc::new(JobStore::open(dir.path().join("jobs.db")).unwrap());
+        assert_eq!(
+            store.recovery(&id).unwrap(),
+            Recovery::Never,
+            "class is persisted"
+        );
+        let counter = Counter::new();
+        let runner = Runner::new(store.clone(), locks, counter.clone());
+        let outcomes = runner.resume_recoverable().unwrap();
+
+        assert_eq!(
+            counter.calls(),
+            0,
+            "a Never job is never handed to a handler again"
+        );
+        assert_eq!(outcomes.len(), 1);
+        let RunOutcome::Finished(job) = &outcomes[0] else {
+            panic!("expected a terminal outcome, got {:?}", outcomes[0]);
+        };
+        assert_eq!(job.status, FAILED);
+        assert_eq!(error_code(job).as_deref(), Some(INTERRUPTED));
+        assert!(store
+            .events_after(&id, 0)
+            .unwrap()
+            .iter()
+            .any(|e| e.stage == "interrupted"));
+
+        // A second pass and an explicit run both leave it alone.
+        assert!(runner.resume_recoverable().unwrap().is_empty());
+        assert!(matches!(runner.run(&id).unwrap(), RunOutcome::Finished(_)));
+        assert_eq!(counter.calls(), 0);
+    }
+
+    #[test]
+    fn recoverable_ids_interrupts_never_jobs_and_lists_resume_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let never = submit(&store, Recovery::Never);
+        let resume = submit(&store, Recovery::Resume);
+        start_and_lose(&store, &never);
+        start_and_lose(&store, &resume);
+
+        let runner = Runner::new(store.clone(), locks, Counter::new());
+        assert_eq!(runner.recoverable_ids().unwrap(), vec![resume.clone()]);
+        let job = store.get(&never).unwrap();
+        assert_eq!(job.status, FAILED);
+        assert_eq!(error_code(&job).as_deref(), Some(INTERRUPTED));
+        assert!(!store.get(&resume).unwrap().is_terminal());
+    }
+
+    #[test]
+    fn run_refuses_a_started_never_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let id = submit(&store, Recovery::Never);
+        start_and_lose(&store, &id);
+        let counter = Counter::new();
+        let runner = Runner::new(store.clone(), locks, counter.clone());
+
+        let RunOutcome::Finished(job) = runner.run(&id).unwrap() else {
+            panic!("run must end terminal");
+        };
+        assert_eq!(job.status, FAILED);
+        assert_eq!(error_code(&job).as_deref(), Some(INTERRUPTED));
+        assert_eq!(counter.calls(), 0);
+        assert_eq!(store.get(&id).unwrap().attempts, 1, "no attempt was spent");
+    }
+
+    #[test]
+    fn never_job_that_never_started_still_runs_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let id = submit(&store, Recovery::Never);
+        let counter = Counter::new();
+        let runner = Runner::new(store.clone(), locks, counter.clone());
+        assert_eq!(runner.recoverable_ids().unwrap(), vec![id.clone()]);
+        let out = runner.resume_recoverable().unwrap();
+        assert_eq!(counter.calls(), 1);
+        assert!(matches!(&out[0], RunOutcome::Finished(j) if j.status == "complete"));
+    }
+
+    #[test]
+    fn never_job_does_not_pause_on_a_retryable_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let id = submit(&store, Recovery::Never);
+        let handler = Arc::new(Retrying(AtomicUsize::new(0)));
+        let runner = Runner::new(store.clone(), locks, handler.clone());
+
+        let RunOutcome::Finished(job) = runner.run(&id).unwrap() else {
+            panic!("a Never job must not pause after its handler ran");
+        };
+        assert_eq!(job.status, FAILED);
+        assert_eq!(error_code(&job).as_deref(), Some(INTERRUPTED));
+        assert!(job.error.as_ref().unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .contains("net_down"));
+        assert!(runner.resume_recoverable().unwrap().is_empty());
+        assert_eq!(handler.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn default_class_resumes_exactly_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let (job, _) = store.submit(&new_job()).unwrap();
+        assert_eq!(store.recovery(&job.job_id).unwrap(), Recovery::Resume);
+        start_and_lose(&store, &job.job_id);
+        let counter = Counter::new();
+        let runner = Runner::new(store.clone(), locks, counter.clone());
+        assert_eq!(runner.recoverable_ids().unwrap(), vec![job.job_id.clone()]);
+        runner.resume_recoverable().unwrap();
+        assert_eq!(counter.calls(), 1);
+    }
+
+    #[test]
+    fn rows_written_by_0_2_7_read_as_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jobs.db");
+        {
+            let conn = crate::rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE jobs (
+  job_id TEXT PRIMARY KEY, request_id TEXT UNIQUE, kind TEXT NOT NULL,
+  request_json TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  error_json TEXT, result_json TEXT, acked_by TEXT, acked_at TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempt_gen INTEGER NOT NULL DEFAULT 0);
+INSERT INTO jobs (job_id, kind, request_json, status, attempts, created_at, updated_at, attempt_gen)
+  VALUES ('old-1', 'k', '{}', 'running', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1);",
+            )
+            .unwrap();
+        }
+        let store = Arc::new(JobStore::open(&path).unwrap());
+        assert!(
+            store.adoption().added_columns.is_empty(),
+            "the app's jobs table is not altered: the class lives in a crate-owned side table"
+        );
+        assert_eq!(store.recovery("old-1").unwrap(), Recovery::Resume);
+        let counter = Counter::new();
+        let runner = Runner::new(
+            store,
+            JobLocks::new(dir.path().join("locks")),
+            counter.clone(),
+        );
+        runner.resume_recoverable().unwrap();
+        assert_eq!(
+            counter.calls(),
+            1,
+            "an old started row is resumed, as in 0.2.7"
+        );
+    }
+
+    #[test]
+    fn deduplicated_submit_keeps_the_original_class() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = rig(dir.path());
+        let n = NewJob {
+            request_id: Some("r1".into()),
+            kind: "k".into(),
+            request: json!({}),
+        };
+        let a = store
+            .submit_with(
+                &n,
+                &Default::default(),
+                &SubmitOptions::new().recovery(Recovery::Never),
+            )
+            .unwrap();
+        let b = store
+            .submit_with(&n, &Default::default(), &SubmitOptions::new())
+            .unwrap();
+        assert!(b.deduplicated);
+        assert_eq!(a.record.job.job_id, b.record.job.job_id);
+        assert_eq!(
+            store.recovery(&a.record.job.job_id).unwrap(),
+            Recovery::Never
+        );
+    }
+
+    #[test]
+    fn a_kind_class_applies_to_jobs_of_that_kind_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = StoreConfig::default().recovery_for_kind("uninstall", Recovery::Never);
+        assert_eq!(cfg.kind_recovery("uninstall"), Some(Recovery::Never));
+        assert_eq!(cfg.kind_recovery("sync"), None);
+        let store = JobStore::open_configured(dir.path().join("jobs.db"), cfg).unwrap();
+        let submit_kind = |kind: &str, opts: &SubmitOptions| {
+            let n = NewJob {
+                request_id: None,
+                kind: kind.into(),
+                request: json!({}),
+            };
+            store
+                .submit_with(&n, &Default::default(), opts)
+                .unwrap()
+                .record
+                .job
+                .job_id
+        };
+        let named = submit_kind("uninstall", &SubmitOptions::new());
+        let other = submit_kind("sync", &SubmitOptions::new());
+        assert_eq!(store.recovery(&named).unwrap(), Recovery::Never);
+        assert_eq!(store.recovery(&other).unwrap(), Recovery::Resume);
+
+        // The class does the work: a started job of the named kind is failed, not re-run. The
+        // queued job of the other kind is recoverable and does run, so the handler must see that
+        // kind and only that kind.
+        start_and_lose(&store, &named);
+        let store = Arc::new(store);
+        let log = Arc::new(KindLog(std::sync::Mutex::new(Vec::new())));
+        let runner = Runner::new(
+            store.clone(),
+            JobLocks::new(dir.path().join("locks")),
+            log.clone(),
+        );
+        runner.resume_recoverable().unwrap();
+        assert_eq!(
+            *log.0.lock().unwrap(),
+            vec!["sync".to_string()],
+            "the named kind is never handed to a handler; the other kind is"
+        );
+        let job = store.get(&named).unwrap();
+        assert_eq!(job.status, FAILED);
+        assert_eq!(error_code(&job).as_deref(), Some(INTERRUPTED));
+    }
+}
+
+/// Resume without all-or-nothing, the claimed-path sweep's symlink rule, held jobs, and the
+/// cancel/late-error race. Jobs and directories live in a temporary directory.
+#[cfg(test)]
+mod restored_resume_sweep_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use crate::{
+        ExtColumn, Job, JobControl, JobError, JobHandler, JobLocks, JobResult, JobStore, NewJob,
+        RunOutcome, Runner, StatusModel, StoreConfig, CANCELLED, FAILED,
+    };
+    use serde_json::{json, Value};
+
+    fn new_job(kind: &str) -> NewJob {
+        NewJob {
+            request_id: None,
+            kind: kind.into(),
+            request: json!({}),
+        }
+    }
+
+    fn rig(dir: &std::path::Path) -> (Arc<JobStore>, JobLocks) {
+        (
+            Arc::new(JobStore::open(dir.join("jobs.db")).unwrap()),
+            JobLocks::new(dir.join("locks")),
+        )
+    }
+
+    fn submit(store: &JobStore, kind: &str) -> String {
+        store.submit(&new_job(kind)).unwrap().0.job_id
+    }
+
+    /// Fails the job kinds named `bad`, completes the rest; counts every call.
+    struct Picky {
+        calls: AtomicUsize,
+    }
+
+    impl JobHandler for Picky {
+        fn run(&self, job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if job.kind == "bad" {
+                Err(JobError::new("boom", "this one fails"))
+            } else {
+                Ok(json!({"ok": true}))
+            }
+        }
+    }
+
+    #[test]
+    fn one_failing_job_does_not_stop_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let ids = [
+            submit(&store, "good"),
+            submit(&store, "bad"),
+            submit(&store, "good"),
+        ];
+        let handler = Arc::new(Picky {
+            calls: AtomicUsize::new(0),
+        });
+        let runner = Runner::new(store.clone(), locks, handler.clone());
+
+        let results = runner.resume_recoverable_each().unwrap();
+        assert_eq!(handler.calls.load(Ordering::SeqCst), 3);
+        let got: Vec<&str> = results.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(got, ids.iter().map(String::as_str).collect::<Vec<_>>());
+        for (id, r) in &results {
+            let outcome = r.as_ref().unwrap();
+            let job = outcome.job().unwrap();
+            assert_eq!(&job.job_id, id);
+            let want = if id == &ids[1] { FAILED } else { "complete" };
+            assert_eq!(job.status, want);
+        }
+        assert!(runner.recoverable_ids().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sweep_never_follows_a_symlink_out_of_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("precious.txt"), b"keep").unwrap();
+        let root = dir.path().join("scratch");
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let runner = Runner::new(
+            store,
+            locks,
+            Arc::new(Picky {
+                calls: AtomicUsize::new(0),
+            }),
+        );
+
+        let removed = runner.sweep_unclaimed(&root).unwrap();
+        assert!(removed.is_empty());
+        assert!(outside.join("precious.txt").exists());
+        assert!(root.join("link").exists());
+    }
+
+    fn held_config() -> StoreConfig {
+        StoreConfig::new()
+            .column(ExtColumn::text("provider_job_id"))
+            .external_id("provider_job_id")
+            .statuses(
+                StatusModel::new("queued", ["queued", "running", "held"])
+                    .allow("queued", "running")
+                    .hold("held")
+                    .run_status(Some("running")),
+            )
+    }
+
+    #[test]
+    fn held_job_is_not_recoverable() {
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            Arc::new(JobStore::open_configured(dir.path().join("jobs.db"), held_config()).unwrap());
+        let locks = JobLocks::new(dir.path().join("locks"));
+        let held = submit(&store, "good");
+        let plain = submit(&store, "good");
+        store.begin_submission(&held, 3).unwrap().unwrap();
+        store
+            .hold_submission(
+                &held,
+                &JobError::new("outcome_unknown", "may have been sent"),
+                "held",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.get(&held).unwrap().status, "held");
+
+        let handler = Arc::new(Picky {
+            calls: AtomicUsize::new(0),
+        });
+        let runner = Runner::new(store.clone(), locks, handler.clone());
+
+        assert_eq!(runner.recoverable_ids().unwrap(), vec![plain.clone()]);
+        let results = runner.resume_recoverable_each().unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].0, plain);
+        assert_eq!(runner.resume_recoverable().unwrap().len(), 0);
+
+        // An explicit run is refused with Paused and counts nothing.
+        let attempts_before = store.get(&held).unwrap().attempts;
+        match runner.run(&held).unwrap() {
+            RunOutcome::Paused(job) => assert_eq!(job.status, "held"),
+            other => panic!("expected Paused, got {other:?}"),
+        }
+        assert_eq!(
+            handler.calls.load(Ordering::SeqCst),
+            1,
+            "only the plain job ran"
+        );
+        let after = store.get(&held).unwrap();
+        assert_eq!(after.status, "held");
+        assert_eq!(after.attempts, attempts_before);
+    }
+
+    /// Cancels its own job, then fails with an ordinary error.
+    struct CancelThenFail;
+
+    impl JobHandler for CancelThenFail {
+        fn run(&self, job: &Job, ctl: &JobControl) -> JobResult<Value> {
+            ctl.store().cancel(&job.job_id)?;
+            Err(JobError::new("late", "failed after the cancel landed"))
+        }
+    }
+
+    #[test]
+    fn late_error_after_cancel_ends_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let id = submit(&store, "good");
+        let runner = Runner::new(store.clone(), locks, Arc::new(CancelThenFail));
+
+        match runner.run(&id).unwrap() {
+            RunOutcome::Finished(job) => {
+                assert_eq!(job.status, CANCELLED);
+                assert_ne!(job.status, FAILED);
+            }
+            other => panic!("expected Finished, got {other:?}"),
+        }
+        assert_eq!(store.get(&id).unwrap().status, CANCELLED);
+    }
+}
+
+/// A job's terminal event is announced once, from data the runner holds, and its row cannot be
+/// pruned before that announcement has gone out. Also: the runner's implicit events can be turned
+/// off. Databases live in a temporary directory.
+#[cfg(test)]
+mod restored_terminal_announce_tests {
+    #![cfg(feature = "store")]
+    use std::sync::{Arc, Mutex};
+
+    use crate::{
+        Event, EventSink, Job, JobControl, JobHandler, JobLocks, JobResult, JobStore, NewJob,
+        PrunePolicy, RunOutcome, Runner, SubmitOptions, COMPLETE, FAILED,
+    };
+    use serde_json::{json, Value};
+
+    fn new_job(tag: &str) -> NewJob {
+        NewJob {
+            request_id: None,
+            kind: "announce".into(),
+            request: json!({"tag": tag}),
+        }
+    }
+
+    struct Done;
+
+    impl JobHandler for Done {
+        fn run(&self, _job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            Ok(json!({"ok": true}))
+        }
+    }
+
+    /// What the sink saw when a `complete` event reached it.
+    #[derive(Debug, Default)]
+    struct Seen {
+        complete_events: usize,
+        /// Status of the row, read from inside the sink.
+        row_in_sink: Option<String>,
+        /// Jobs a prune made from inside the sink removed.
+        pruned_in_sink: Vec<String>,
+    }
+
+    fn rig(
+        dir: &std::path::Path,
+        prune_in_sink: Option<PrunePolicy>,
+    ) -> (Arc<JobStore>, Runner, Arc<Mutex<Seen>>) {
+        let store = Arc::new(JobStore::open(dir.join("jobs.db")).unwrap());
+        let seen: Arc<Mutex<Seen>> = Arc::default();
+        let (s, st) = (seen.clone(), store.clone());
+        let sink: EventSink = Arc::new(move |ev: &Event| {
+            if ev.stage != "complete" {
+                return;
+            }
+            let mut seen = s.lock().unwrap();
+            seen.complete_events += 1;
+            seen.row_in_sink = st.get(&ev.job_id).ok().map(|j| j.status);
+            if let Some(policy) = &prune_in_sink {
+                seen.pruned_in_sink = st.prune(policy).unwrap().jobs;
+            }
+        });
+        let runner = Runner::new(
+            store.clone(),
+            JobLocks::new(dir.join("locks")),
+            Arc::new(Done),
+        )
+        .with_sink(sink);
+        (store, runner, seen)
+    }
+
+    #[test]
+    fn the_first_completion_beside_more_active_jobs_than_the_cap_is_announced_once() {
+        let dir = tempfile::tempdir().unwrap();
+        // The cap is applied from inside the sink, as an adopter does when it trims after a job ends.
+        let (store, runner, seen) = rig(dir.path(), Some(PrunePolicy::new().keep_total(200)));
+        let ids: Vec<String> = (0..201)
+            .map(|i| store.submit(&new_job(&format!("j{i}"))).unwrap().0.job_id)
+            .collect();
+
+        let RunOutcome::Finished(job) = runner.run(&ids[0]).unwrap() else {
+            panic!("expected Finished");
+        };
+        assert_eq!(job.status, COMPLETE);
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.complete_events, 1, "announced exactly once");
+        assert_eq!(
+            seen.row_in_sink.as_deref(),
+            Some(COMPLETE),
+            "the row is readable by whoever receives the event"
+        );
+        assert!(seen.pruned_in_sink.is_empty(), "{:?}", seen.pruned_in_sink);
+        // The row is still there afterwards, and the 200 active rows beside it were never touched.
+        assert_eq!(store.get(&ids[0]).unwrap().status, COMPLETE);
+        assert_eq!(store.non_terminal_ids().unwrap().len(), 200);
+    }
+
+    #[test]
+    fn a_terminal_row_is_not_pruned_before_its_event_has_gone_out() {
+        let dir = tempfile::tempdir().unwrap();
+        // The most aggressive bound there is: every terminal row goes.
+        let (store, runner, seen) = rig(dir.path(), Some(PrunePolicy::new().keep_latest(0)));
+        let id = store.submit(&new_job("only")).unwrap().0.job_id;
+
+        let RunOutcome::Finished(job) = runner.run(&id).unwrap() else {
+            panic!("expected Finished");
+        };
+        assert_eq!(job.status, COMPLETE);
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.complete_events, 1);
+            assert_eq!(seen.row_in_sink.as_deref(), Some(COMPLETE));
+            assert!(
+                seen.pruned_in_sink.is_empty(),
+                "a prune from inside the sink skipped the row being announced"
+            );
+        }
+        assert_eq!(store.get(&id).unwrap().status, COMPLETE);
+
+        // Once the run has ended the row is an ordinary finished row.
+        let report = store.prune(&PrunePolicy::new().keep_latest(0)).unwrap();
+        assert_eq!(report.jobs, vec![id.clone()]);
+        assert_eq!(store.get(&id).unwrap_err().code, "job_not_found");
+    }
+
+    #[test]
+    fn a_submit_that_prunes_leaves_active_rows_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = JobStore::open(dir.path().join("jobs.db")).unwrap();
+        for i in 0..201 {
+            store.submit(&new_job(&format!("j{i}"))).unwrap();
+        }
+        let s = store
+            .submit_with(
+                &new_job("one more"),
+                &Default::default(),
+                &SubmitOptions::new().prune(PrunePolicy::new().keep_total(200)),
+            )
+            .unwrap();
+        assert!(s.pruned.jobs.is_empty());
+        assert_eq!(store.non_terminal_ids().unwrap().len(), 202);
+    }
+
+    struct Own;
+    impl JobHandler for Own {
+        fn run(&self, job: &Job, ctl: &JobControl) -> JobResult<Value> {
+            ctl.progress("submitted", None, None);
+            if job.kind == "fail" {
+                return Err(crate::JobError::new("nope", "failed"));
+            }
+            ctl.progress("downloading", Some(0.9), None);
+            Ok(json!({"ok": true}))
+        }
+    }
+
+    fn stages(store: &JobStore, id: &str) -> Vec<String> {
+        store
+            .events_after(id, 0)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.stage)
+            .collect()
+    }
+
+    #[test]
+    fn runner_implicit_events_can_be_turned_off() {
+        for (implicit, ok_stages, fail_stages) in [
+            (
+                true,
+                vec!["started", "submitted", "downloading", "complete"],
+                vec!["started", "submitted", "failed"],
+            ),
+            (false, vec!["submitted", "downloading"], vec!["submitted"]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(JobStore::open(dir.path().join("j.db")).unwrap());
+            let runner = Runner::new(
+                store.clone(),
+                JobLocks::new(dir.path().join("locks")),
+                Arc::new(Own),
+            )
+            .with_implicit_events(implicit);
+            assert_eq!(runner.implicit_events(), implicit);
+            let (a, _) = store.submit(&new_job("ok")).unwrap();
+            let RunOutcome::Finished(j) = runner.run(&a.job_id).unwrap() else {
+                panic!("not finished")
+            };
+            assert_eq!(j.status, COMPLETE);
+            assert_eq!(stages(&store, &a.job_id), ok_stages);
+
+            let (b, _) = store
+                .submit(&NewJob {
+                    kind: "fail".into(),
+                    ..new_job("fail")
+                })
+                .unwrap();
+            let RunOutcome::Finished(j) = runner.run(&b.job_id).unwrap() else {
+                panic!("not finished")
+            };
+            assert_eq!(j.status, FAILED);
+            assert_eq!(stages(&store, &b.job_id), fail_stages);
+        }
     }
 }

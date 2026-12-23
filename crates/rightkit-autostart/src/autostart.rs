@@ -753,3 +753,470 @@ fn remove_legacy(
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn spec(app_id: &str, options: AutostartOptions, legacy: Option<&str>) -> AutostartSpec {
+        AutostartSpec {
+            app_id: app_id.into(),
+            app_name: "Demo".into(),
+            executable: PathBuf::from("/Applications/Demo.app/Contents/MacOS/Demo"),
+            options,
+            legacy_plugin_name: legacy.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn pure_builders_place_arguments_and_low_priority_io() {
+        let args = vec!["--background".to_owned(), "--quiet".to_owned()];
+        let bundled = macos_program_arguments_with(
+            Path::new("/Applications/Demo.app/Contents/MacOS/Demo"),
+            &args,
+        );
+        assert_eq!(
+            &bundled[..4],
+            ["/usr/bin/open", "-g", "-a", "/Applications/Demo.app"]
+        );
+        assert_eq!(&bundled[4..], ["--args", "--background", "--quiet"]);
+
+        let plain = macos_program_arguments_with(Path::new("/usr/local/bin/demo"), &args);
+        assert_eq!(
+            plain,
+            vec!["/usr/local/bin/demo", "--background", "--quiet"]
+        );
+
+        assert!(macos_plist_with("x", &args, true).contains("<key>LowPriorityIO</key>"));
+        assert!(!macos_plist_with("x", &args, false).contains("LowPriorityIO"));
+
+        assert_eq!(
+            windows_run_command(
+                Path::new(r"C:\Program Files\Demo\demo.exe"),
+                &["--background".to_owned(), "a b".to_owned()],
+            ),
+            r#""C:\Program Files\Demo\demo.exe" --background "a b""#
+        );
+    }
+
+    #[test]
+    fn the_linux_entry_gains_startup_wm_class_only_when_asked() {
+        let exe = Path::new("/opt/code/coderight");
+        let args = [BACKGROUND_ARG.to_owned()];
+        let plain = linux_desktop_entry_for("CodeRight", exe, &args, None);
+        assert!(!plain.contains("StartupWMClass"));
+        // Byte-identical to the entry written before the option existed.
+        assert_eq!(plain, linux_desktop_entry_with("CodeRight", exe, &args));
+
+        let with = linux_desktop_entry_for("CodeRight", exe, &args, Some("coderight"));
+        assert!(with.contains("\nStartupWMClass=coderight\n"));
+        assert!(with.starts_with("[Desktop Entry]\n"));
+        assert!(with.contains("Exec=/opt/code/coderight --background\n"));
+    }
+
+    #[test]
+    fn a_wm_class_cannot_inject_extra_desktop_keys() {
+        let exe = Path::new("/opt/code/coderight");
+        for bad in ["x\nExec=/bin/evil", "x\r", "", "  "] {
+            let body = linux_desktop_entry_for("CodeRight", exe, &[], Some(bad));
+            assert!(!body.contains("StartupWMClass"), "{bad:?}");
+            assert!(!body.contains("evil"));
+        }
+    }
+
+    #[test]
+    fn macos_unsupported_is_a_host_choice_and_the_default_is_unchanged() {
+        assert!(!reports_unsupported(&AutostartOptions::default(), true));
+        let off = AutostartOptions {
+            macos_unsupported: true,
+            ..AutostartOptions::default()
+        };
+        assert!(reports_unsupported(&off, true));
+        assert!(!reports_unsupported(&off, false), "only macOS is affected");
+    }
+
+    #[test]
+    fn startup_approved_flag_rule_matches_auto_launch() {
+        assert!(!startup_approved_is_disabled(&[
+            2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ]));
+        assert!(startup_approved_is_disabled(&[
+            3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8
+        ]));
+        assert!(
+            !startup_approved_is_disabled(&[3, 0, 0]),
+            "too short to be a Task Manager record"
+        );
+        assert!(!startup_approved_is_disabled(&[]));
+    }
+
+    // The entries below are written under a temporary home, never the real user's.
+    #[cfg(not(windows))]
+    mod posix_entries {
+        use super::*;
+
+        /// The path of the shell's entry for `app_id`, derived the way the platform does.
+        fn our_entry(home: &Path, app_id: &str) -> PathBuf {
+            if cfg!(target_os = "macos") {
+                home.join("Library/LaunchAgents")
+                    .join(format!("{app_id}.autostart.plist"))
+            } else {
+                home.join(".config/autostart")
+                    .join(format!("{app_id}.desktop"))
+            }
+        }
+
+        /// The path of an entry written by `tauri-plugin-autostart` under the package name.
+        fn legacy_entry(home: &Path, name: &str) -> PathBuf {
+            if cfg!(target_os = "macos") {
+                home.join("Library/LaunchAgents")
+                    .join(format!("{name}.plist"))
+            } else {
+                home.join(".config/autostart")
+                    .join(format!("{name}.desktop"))
+            }
+        }
+
+        #[test]
+        fn the_entry_carries_the_options_and_migration_leaves_one_login_item() {
+            let home = tempfile::tempdir().unwrap();
+            std::env::set_var("RIGHTKIT_SHELL_HOME", home.path());
+            std::env::set_var("XDG_CONFIG_HOME", home.path().join(".config"));
+
+            // An earlier build's login item, written by tauri-plugin-autostart under the package name.
+            let legacy = legacy_entry(home.path(), "demo");
+            std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+            std::fs::write(&legacy, "legacy plugin entry").unwrap();
+
+            let options = AutostartOptions {
+                args: vec!["--background".into(), "--quiet".into()],
+                low_priority_io: true,
+                migrate_from_plugin_entry: true,
+                ..AutostartOptions::default()
+            };
+            let demo = spec("com.example.demo", options, Some("demo"));
+
+            // Migration: the shell's entry is written with the options, and the legacy entry is removed.
+            assert_eq!(
+                migrate_plugin_entry(&demo, "demo").unwrap(),
+                AutostartMigration::Migrated
+            );
+            assert!(!legacy.exists(), "the legacy login item must be removed");
+            assert_eq!(
+                migrate_plugin_entry(&demo, "demo").unwrap(),
+                AutostartMigration::NoLegacy
+            );
+
+            let ours = our_entry(home.path(), "com.example.demo");
+            let body = std::fs::read_to_string(&ours).unwrap();
+            assert!(
+                body.contains("--quiet"),
+                "the configured arguments are written"
+            );
+            if cfg!(target_os = "macos") {
+                assert!(body.contains("<key>LowPriorityIO</key>"));
+                assert!(body.contains("/usr/bin/open"));
+            }
+            assert!(status(&demo).enabled);
+
+            // Disabling removes the shell's entry, and with the migration flag it also leaves no legacy entry.
+            let after_off = set_enabled(&demo, false).unwrap();
+            assert!(!after_off.enabled);
+            assert!(!ours.exists());
+
+            // Default options write the plain background entry, with no LowPriorityIO.
+            let plain = spec("com.example.plain", AutostartOptions::default(), None);
+            set_enabled(&plain, true).unwrap();
+            let body =
+                std::fs::read_to_string(our_entry(home.path(), "com.example.plain")).unwrap();
+            assert!(body.contains("--background"));
+            assert!(!body.contains("LowPriorityIO"));
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn an_unsupported_macos_host_creates_no_launch_agent() {
+            let home = tempfile::tempdir().unwrap();
+            let options = AutostartOptions {
+                macos_unsupported: true,
+                config_home: Some(home.path().to_path_buf()),
+                ..AutostartOptions::default()
+            };
+            let s = spec("com.example.nolaunch", options, None);
+            let st = status(&s);
+            assert!(!st.supported && !st.enabled && st.entry.is_none());
+            assert!(set_enabled(&s, true).is_err());
+            assert!(
+                !home.path().join("Library").exists(),
+                "nothing may be written"
+            );
+            // Turning it off is harmless.
+            assert!(set_enabled(&s, false).is_ok());
+        }
+
+        #[test]
+        fn an_injected_config_home_places_the_entry_without_touching_the_environment() {
+            let home = tempfile::tempdir().unwrap();
+            let options = AutostartOptions {
+                config_home: Some(home.path().to_path_buf()),
+                startup_wm_class: Some("demo-class".into()),
+                ..AutostartOptions::default()
+            };
+            let s = spec("com.example.injected", options, None);
+            let expected = if cfg!(target_os = "macos") {
+                home.path()
+                    .join("Library/LaunchAgents/com.example.injected.autostart.plist")
+            } else {
+                home.path().join("autostart/com.example.injected.desktop")
+            };
+            assert_eq!(entry_path(&s), Some(expected.clone()));
+            set_enabled(&s, true).unwrap();
+            assert!(expected.is_file());
+            if !cfg!(target_os = "macos") {
+                let body = std::fs::read_to_string(&expected).unwrap();
+                assert!(body.contains("StartupWMClass=demo-class"));
+            }
+            assert!(status(&s).enabled);
+            set_enabled(&s, false).unwrap();
+            assert!(!expected.exists());
+        }
+
+        #[test]
+        fn service_management_is_opt_in_and_a_redirected_home_never_selects_it() {
+            assert_eq!(
+                AutostartOptions::default().macos_backend,
+                MacosBackend::LaunchAgent
+            );
+            // A sandboxed run (config_home) must not register the real user's login item: it keeps the plist.
+            let home = tempfile::tempdir().unwrap();
+            let options = AutostartOptions {
+                macos_backend: MacosBackend::ServiceManagement,
+                config_home: Some(home.path().to_path_buf()),
+                ..AutostartOptions::default()
+            };
+            let s = spec("com.example.sm", options, None);
+            assert!(!uses_service_management(&s));
+            let st = set_enabled(&s, true).unwrap();
+            assert!(st.supported);
+            assert!(st.login_item.is_none());
+        }
+    }
+
+    // Windows registry scratch keys: a made-up key under HKCU\Software\RightKitShellTest, never the
+    // real Run keys. Like the other real-store tests, they run only on CI or with the opt-in variable.
+    #[cfg(windows)]
+    mod registry {
+        use super::*;
+        use std::os::windows::process::CommandExt;
+
+        const ENABLED: &str = "020000000000000000000000";
+        const DISABLED: &str = "030000000102030405060708";
+        const LEGACY: &str = "RkLegacyDemo";
+        const NEW: &str = "RkNewDemo";
+        const SCRATCH_PREFIX: &str = r"HKCU\Software\RightKitShellTest\";
+
+        fn real_user_stores_allowed(test: &str) -> bool {
+            let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|v| v == value);
+            if is("GITHUB_ACTIONS", "true") || is("RIGHTKIT_TEST_REAL_USER_STORES", "1") {
+                return true;
+            }
+            println!(
+                "skipped {test}: it writes to the real user's registry (HKEY_CURRENT_USER); it runs only on CI \
+                 (GITHUB_ACTIONS=true) or with RIGHTKIT_TEST_REAL_USER_STORES=1"
+            );
+            false
+        }
+
+        fn reg(args: &[&str]) -> std::process::Output {
+            std::process::Command::new("reg.exe")
+                .creation_flags(0x0800_0000)
+                .args(args)
+                .output()
+                .unwrap()
+        }
+
+        struct Scratch {
+            root: String,
+            keys: RegistryKeys,
+        }
+
+        impl Scratch {
+            fn new(case: &str) -> Self {
+                let root = format!(r"{SCRATCH_PREFIX}{}-{case}", std::process::id());
+                assert!(root.starts_with(SCRATCH_PREFIX), "{root}");
+                let keys = RegistryKeys {
+                    run: format!(r"{root}\Run"),
+                    startup_approved: format!(r"{root}\StartupApproved\Run"),
+                };
+                Self { root, keys }
+            }
+
+            fn put_run(&self, name: &str, command: &str) {
+                assert!(reg(&[
+                    "ADD",
+                    &self.keys.run,
+                    "/v",
+                    name,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    command,
+                    "/f"
+                ])
+                .status
+                .success());
+            }
+
+            fn put_approved(&self, name: &str, hex: &str) {
+                assert!(reg(&[
+                    "ADD",
+                    &self.keys.startup_approved,
+                    "/v",
+                    name,
+                    "/t",
+                    "REG_BINARY",
+                    "/d",
+                    hex,
+                    "/f"
+                ])
+                .status
+                .success());
+            }
+
+            fn run_exists(&self, name: &str) -> bool {
+                reg(&["QUERY", &self.keys.run, "/v", name]).status.success()
+            }
+
+            /// The approved value as uppercase hex, or None when absent.
+            fn approved(&self, name: &str) -> Option<String> {
+                let out = reg(&["QUERY", &self.keys.startup_approved, "/v", name]);
+                if !out.status.success() {
+                    return None;
+                }
+                let text = String::from_utf8_lossy(&out.stdout).into_owned();
+                let line = text.lines().find(|l| l.contains("REG_BINARY"))?;
+                Some(line.split("REG_BINARY").nth(1)?.trim().to_uppercase())
+            }
+        }
+
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = reg(&["DELETE", &self.root, "/f"]);
+            }
+        }
+
+        #[test]
+        fn an_enabled_legacy_flag_migrates_without_disabling_the_new_entry() {
+            if !real_user_stores_allowed(
+                "an_enabled_legacy_flag_migrates_without_disabling_the_new_entry",
+            ) {
+                return;
+            }
+            let s = Scratch::new("enabled");
+            s.put_run(LEGACY, r"C:\old\demo.exe --x");
+            s.put_approved(LEGACY, ENABLED);
+            let outcome = migrate_plugin_entry_in(
+                &s.keys,
+                &spec(NEW, AutostartOptions::default(), None),
+                LEGACY,
+            )
+            .unwrap();
+            assert_eq!(outcome, AutostartMigration::Migrated);
+            assert!(s.run_exists(NEW));
+            assert!(!s.run_exists(LEGACY), "the legacy command is removed");
+            assert_eq!(s.approved(LEGACY), None, "the legacy flag is removed");
+            assert_eq!(
+                s.approved(NEW),
+                None,
+                "an enabled item leaves no disabled flag behind"
+            );
+        }
+
+        #[test]
+        fn a_disabled_legacy_flag_is_carried_to_the_new_entry() {
+            if !real_user_stores_allowed("a_disabled_legacy_flag_is_carried_to_the_new_entry") {
+                return;
+            }
+            let s = Scratch::new("disabled");
+            s.put_run(LEGACY, r"C:\old\demo.exe");
+            s.put_approved(LEGACY, DISABLED);
+            migrate_plugin_entry_in(
+                &s.keys,
+                &spec(NEW, AutostartOptions::default(), None),
+                LEGACY,
+            )
+            .unwrap();
+            assert!(s.run_exists(NEW));
+            assert!(!s.run_exists(LEGACY));
+            assert_eq!(s.approved(LEGACY), None, "the legacy flag is removed");
+            assert_eq!(
+                s.approved(NEW).as_deref(),
+                Some(DISABLED),
+                "the user's Task Manager choice is kept"
+            );
+        }
+
+        #[test]
+        fn an_absent_legacy_flag_migrates_cleanly() {
+            if !real_user_stores_allowed("an_absent_legacy_flag_migrates_cleanly") {
+                return;
+            }
+            let s = Scratch::new("absent");
+            s.put_run(LEGACY, r"C:\old\demo.exe");
+            migrate_plugin_entry_in(
+                &s.keys,
+                &spec(NEW, AutostartOptions::default(), None),
+                LEGACY,
+            )
+            .unwrap();
+            assert!(s.run_exists(NEW));
+            assert!(!s.run_exists(LEGACY));
+            assert_eq!(s.approved(NEW), None);
+        }
+
+        #[test]
+        fn no_legacy_run_value_means_nothing_to_migrate_and_nothing_is_touched() {
+            if !real_user_stores_allowed(
+                "no_legacy_run_value_means_nothing_to_migrate_and_nothing_is_touched",
+            ) {
+                return;
+            }
+            let s = Scratch::new("none");
+            s.put_approved(LEGACY, DISABLED);
+            let outcome = migrate_plugin_entry_in(
+                &s.keys,
+                &spec(NEW, AutostartOptions::default(), None),
+                LEGACY,
+            )
+            .unwrap();
+            assert_eq!(outcome, AutostartMigration::NoLegacy);
+            assert!(!s.run_exists(NEW));
+            assert_eq!(s.approved(LEGACY).as_deref(), Some(DISABLED));
+        }
+
+        #[test]
+        fn when_the_new_entry_has_the_legacy_name_the_flag_stays_and_still_applies() {
+            if !real_user_stores_allowed(
+                "when_the_new_entry_has_the_legacy_name_the_flag_stays_and_still_applies",
+            ) {
+                return;
+            }
+            let s = Scratch::new("same-name");
+            s.put_run(LEGACY, r"C:\old\demo.exe");
+            s.put_approved(LEGACY, DISABLED);
+            migrate_plugin_entry_in(
+                &s.keys,
+                &spec(LEGACY, AutostartOptions::default(), None),
+                LEGACY,
+            )
+            .unwrap();
+            assert!(s.run_exists(LEGACY), "the shell's entry now owns the name");
+            assert_eq!(
+                s.approved(LEGACY).as_deref(),
+                Some(DISABLED),
+                "the user stays off"
+            );
+        }
+    }
+}

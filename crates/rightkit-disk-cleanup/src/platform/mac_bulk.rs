@@ -72,3 +72,58 @@ fn bulk_file(entry: &rightkit_fsindex::Entry) -> Option<BulkFile> {
         modified,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+
+    /// Bulk facts must agree with lstat for every regular file they describe.
+    /// Runs on a scratch folder of made-up files, never on the user's folders.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bulk_file_facts_match_lstat() {
+        let scratch =
+            std::env::temp_dir().join(format!("rightkit-disk-cleanup-bulk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&scratch);
+        fs::create_dir_all(&scratch).unwrap();
+        for name in ["alpha.txt", "beta.bin", "gamma.log"] {
+            fs::write(scratch.join(name), vec![7u8; 1_500]).unwrap();
+        }
+        let dir = scratch.as_path();
+        let (listed, truncated) = crate::platform::bulk_children_bounded(dir, 100_000).unwrap();
+        assert!(!truncated);
+        let (plain, _) = crate::platform::children_bounded(dir, 100_000).unwrap();
+        let mut bulk_names: Vec<_> = listed.iter().map(|(p, _)| p.clone()).collect();
+        bulk_names.sort();
+        assert_eq!(
+            bulk_names, plain,
+            "bulk and plain listings must name the same entries"
+        );
+        let mut checked = 0;
+        for (child, file) in listed {
+            let Some(file) = file else { continue };
+            let meta = fs::symlink_metadata(&child).unwrap();
+            assert!(
+                meta.file_type().is_file(),
+                "{child:?} must be a regular file"
+            );
+            assert_eq!(file.dev, meta.dev(), "{child:?} dev");
+            assert_eq!(file.ino, meta.ino(), "{child:?} ino");
+            assert_eq!(file.logical, meta.len(), "{child:?} logical");
+            assert_eq!(file.allocation, meta.blocks() * 512, "{child:?} allocation");
+            assert_eq!(file.modified, meta.mtime() as u64, "{child:?} modified");
+            let created = meta
+                .created()
+                .unwrap()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            assert_eq!(file.created, created, "{child:?} created");
+            checked += 1;
+        }
+        assert!(checked > 0, "expected some regular files in {dir:?}");
+        let _ = fs::remove_dir_all(&scratch);
+    }
+}

@@ -4123,3 +4123,880 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         );
     }
 }
+
+/// Caller-invoked pruning of finished jobs (`JobStore::prune`) and the optional bound applied at
+/// submit time (`SubmitOptions::prune`). Artifact files are returned to the caller, never deleted.
+#[cfg(test)]
+mod restored_prune_tests {
+    #![cfg(feature = "store")]
+    use std::time::Duration;
+
+    use crate::{
+        ExtColumn, JobError, JobStore, NewJob, PrunePolicy, StoreConfig, SubmitOptions, COMPLETE,
+    };
+    use serde_json::json;
+
+    fn new_job(tag: &str) -> NewJob {
+        NewJob {
+            request_id: None,
+            kind: "scan".into(),
+            request: json!({"tag": tag}),
+        }
+    }
+
+    fn open(dir: &std::path::Path) -> JobStore {
+        JobStore::open_configured(dir.join("j.db"), StoreConfig::new()).unwrap()
+    }
+
+    /// A finished job with an event and an artifact file on disk.
+    fn finished(store: &JobStore, dir: &std::path::Path, tag: &str) -> String {
+        let id = store.submit(&new_job(tag)).unwrap().0.job_id;
+        store.add_event(&id, "work", Some(0.5), None).unwrap();
+        let file = dir.join(format!("{tag}.bin"));
+        std::fs::write(&file, tag).unwrap();
+        store.add_artifact(&id, &file, "text/plain").unwrap();
+        store.complete(&id, &json!({"tag": tag})).unwrap();
+        id
+    }
+
+    fn set_updated(store: &JobStore, id: &str, at: &str) {
+        store
+            .write(|c| {
+                c.execute(
+                    "UPDATE jobs SET updated_at=?2, created_at=?2 WHERE job_id=?1",
+                    [id, at],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn count(store: &JobStore, table: &str) -> i64 {
+        store
+            .read(|c| Ok(c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_policy_without_a_limit_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        finished(&store, dir.path(), "a");
+        let e = store.prune(&PrunePolicy::new()).unwrap_err();
+        assert_eq!(e.code, "bad_input");
+        assert_eq!(count(&store, "jobs"), 1);
+    }
+
+    #[test]
+    fn older_than_removes_terminal_jobs_with_events_and_artifact_rows_but_not_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let old = finished(&store, dir.path(), "old");
+        let fresh = finished(&store, dir.path(), "fresh");
+        let running = store.submit(&new_job("running")).unwrap().0.job_id;
+        set_updated(&store, &old, "2020-01-01T00:00:00Z");
+        set_updated(&store, &running, "2020-01-01T00:00:00Z");
+
+        let report = store
+            .prune(&PrunePolicy::new().older_than(Duration::from_secs(3600)))
+            .unwrap();
+        assert_eq!(report.jobs, vec![old.clone()]);
+        assert_eq!(report.events, 1);
+        assert_eq!(report.artifacts.len(), 1);
+        let path = std::path::Path::new(&report.artifacts[0].path);
+        assert!(
+            path.exists(),
+            "the caller owns artifact files; they are returned, not deleted"
+        );
+        assert!(store.get(&old).is_err());
+        assert!(store.get(&fresh).is_ok());
+        assert!(
+            !store.get(&running).unwrap().is_terminal(),
+            "a non-terminal job is never pruned, however old"
+        );
+        assert_eq!(count(&store, "job_events"), 1);
+        assert_eq!(count(&store, "artifacts"), 1);
+    }
+
+    #[test]
+    fn keep_latest_keeps_the_newest_terminal_jobs_and_every_live_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let ids: Vec<String> = (0..5)
+            .map(|i| {
+                let id = finished(&store, dir.path(), &format!("j{i}"));
+                set_updated(&store, &id, &format!("2024-01-0{}T00:00:00Z", i + 1));
+                id
+            })
+            .collect();
+        let live = store.submit(&new_job("live")).unwrap().0.job_id;
+        set_updated(&store, &live, "2000-01-01T00:00:00Z");
+
+        let report = store.prune(&PrunePolicy::new().keep_latest(2)).unwrap();
+        let mut gone = report.jobs.clone();
+        gone.sort();
+        let mut want = vec![ids[0].clone(), ids[1].clone(), ids[2].clone()];
+        want.sort();
+        assert_eq!(gone, want);
+        assert!(store.get(&ids[3]).is_ok() && store.get(&ids[4]).is_ok());
+        assert!(store.get(&live).is_ok());
+        assert_eq!(report.artifacts.len(), 3);
+    }
+
+    #[test]
+    fn both_limits_apply_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let a = finished(&store, dir.path(), "a");
+        let b = finished(&store, dir.path(), "b");
+        let c = finished(&store, dir.path(), "c");
+        set_updated(&store, &a, "2020-01-01T00:00:00Z");
+        set_updated(&store, &b, "2999-01-02T00:00:00Z");
+        set_updated(&store, &c, "2999-01-03T00:00:00Z");
+        // a is too old; b is beyond the newest one even though it is young.
+        let report = store
+            .prune(
+                &PrunePolicy::new()
+                    .older_than(Duration::from_secs(3600))
+                    .keep_latest(1),
+            )
+            .unwrap();
+        let mut gone = report.jobs;
+        gone.sort();
+        let mut want = vec![a, b];
+        want.sort();
+        assert_eq!(gone, want);
+        assert!(store.get(&c).is_ok());
+    }
+
+    #[test]
+    fn failed_and_cancelled_jobs_are_terminal_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let f = store.submit(&new_job("f")).unwrap().0.job_id;
+        store.fail(&f, &JobError::new("boom", "x")).unwrap();
+        let c = store.submit(&new_job("c")).unwrap().0.job_id;
+        store.cancel(&c).unwrap();
+        let report = store.prune(&PrunePolicy::new().keep_latest(0)).unwrap();
+        assert_eq!(report.jobs.len(), 2);
+        assert_eq!(store.get(&f).unwrap_err().code, "job_not_found");
+    }
+
+    #[test]
+    fn prune_is_one_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let a = finished(&store, dir.path(), "a");
+        let b = finished(&store, dir.path(), "b");
+        // Deleting b's job row (the last step) fails after every event and artifact row already went.
+        store
+            .write(|c| {
+                c.execute_batch(&format!(
+                    "CREATE TRIGGER block_b BEFORE DELETE ON jobs WHEN OLD.job_id='{b}' \
+                     BEGIN SELECT RAISE(ABORT,'blocked'); END;"
+                ))?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.prune(&PrunePolicy::new().keep_latest(0)).is_err());
+        assert!(store.get(&a).is_ok() && store.get(&b).is_ok());
+        assert_eq!(count(&store, "jobs"), 2);
+        assert_eq!(count(&store, "job_events"), 2);
+        assert_eq!(count(&store, "artifacts"), 2);
+    }
+
+    #[test]
+    fn submit_time_bound_prunes_in_the_submit_transaction_and_reports_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let a = finished(&store, dir.path(), "a");
+        let b = finished(&store, dir.path(), "b");
+        let c = finished(&store, dir.path(), "c");
+        set_updated(&store, &a, "2024-01-01T00:00:00Z");
+        set_updated(&store, &b, "2024-01-02T00:00:00Z");
+        set_updated(&store, &c, "2024-01-03T00:00:00Z");
+        let s = store
+            .submit_with(
+                &new_job("new"),
+                &Default::default(),
+                &SubmitOptions::new().prune(PrunePolicy::new().keep_latest(1)),
+            )
+            .unwrap();
+        let mut gone = s.pruned.jobs.clone();
+        gone.sort();
+        let mut want = vec![a, b];
+        want.sort();
+        assert_eq!(gone, want);
+        assert_eq!(s.pruned.artifacts.len(), 2);
+        assert!(store.get(&c).is_ok());
+        assert!(!store.get(&s.record.job.job_id).unwrap().is_terminal());
+    }
+
+    #[test]
+    fn prune_removes_submission_rows_and_extension_data_with_the_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = StoreConfig::new()
+            .column(ExtColumn::text("provider_job_id"))
+            .external_id("provider_job_id");
+        let store = JobStore::open_configured(dir.path().join("j.db"), cfg).unwrap();
+        let id = store.submit(&new_job("s")).unwrap().0.job_id;
+        store.begin_submission(&id, 3).unwrap();
+        store.complete(&id, &json!({})).unwrap();
+        let report = store.prune(&PrunePolicy::new().keep_latest(0)).unwrap();
+        assert_eq!(report.submissions, 1);
+        assert_eq!(count(&store, "rk_job_submissions"), 0);
+    }
+
+    #[test]
+    fn keep_total_counts_and_removes_only_terminal_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let mut terminal = Vec::new();
+        for i in 0..201 {
+            let id = store.submit(&new_job(&format!("t{i}"))).unwrap().0.job_id;
+            store.complete(&id, &json!({})).unwrap();
+            set_updated(
+                &store,
+                &id,
+                &format!("2024-01-01T00:{:02}:{:02}Z", i / 60, i % 60),
+            );
+            terminal.push(id);
+        }
+        let active: Vec<String> = (0..3)
+            .map(|i| {
+                let id = store.submit(&new_job(&format!("a{i}"))).unwrap().0.job_id;
+                set_updated(&store, &id, "2000-01-01T00:00:00Z");
+                id
+            })
+            .collect();
+
+        // Active rows neither count toward the bound nor are removed by it.
+        let report = store.prune(&PrunePolicy::new().keep_total(200)).unwrap();
+        assert_eq!(
+            report.jobs,
+            vec![terminal[0].clone()],
+            "only the oldest went"
+        );
+        assert_eq!(
+            count(&store, "jobs"),
+            203,
+            "200 terminal rows plus 3 active"
+        );
+        for id in &active {
+            assert!(store.get(id).is_ok(), "an active job is never dropped");
+        }
+        assert!(store.get(&terminal[200]).is_ok());
+
+        // More active jobs than the bound: the newest `n` terminal rows still stay.
+        let report = store.prune(&PrunePolicy::new().keep_total(2)).unwrap();
+        assert_eq!(report.jobs.len(), 198);
+        assert_eq!(count(&store, "jobs"), 5);
+        for id in &active {
+            assert!(store.get(id).is_ok());
+        }
+        assert!(store.get(&terminal[200]).is_ok());
+        assert!(store.get(&terminal[199]).is_ok());
+    }
+
+    #[test]
+    fn keep_total_with_more_active_jobs_than_the_bound_keeps_terminal_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let active: Vec<String> = (0..201)
+            .map(|i| store.submit(&new_job(&format!("a{i}"))).unwrap().0.job_id)
+            .collect();
+        // The first completion must not be pruned the moment it lands.
+        store.complete(&active[0], &json!({})).unwrap();
+        let report = store.prune(&PrunePolicy::new().keep_total(200)).unwrap();
+        assert!(report.jobs.is_empty(), "{:?}", report.jobs);
+        assert_eq!(store.get(&active[0]).unwrap().status, COMPLETE);
+        assert_eq!(count(&store, "jobs"), 201);
+    }
+
+    #[test]
+    fn keep_total_in_a_submit_bounds_the_terminal_rows_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        for i in 0..5 {
+            let id = store.submit(&new_job(&format!("t{i}"))).unwrap().0.job_id;
+            store.complete(&id, &json!({})).unwrap();
+            set_updated(&store, &id, &format!("2024-01-0{}T00:00:00Z", i + 1));
+        }
+        let s = store
+            .submit_with(
+                &new_job("new"),
+                &Default::default(),
+                &SubmitOptions::new().prune(PrunePolicy::new().keep_total(3)),
+            )
+            .unwrap();
+        assert_eq!(s.pruned.jobs.len(), 2);
+        assert_eq!(
+            count(&store, "jobs"),
+            4,
+            "three kept terminal rows plus the new job"
+        );
+        assert!(!store.get(&s.record.job.job_id).unwrap().is_terminal());
+    }
+}
+
+/// Single-flight, latest-wins submit keyed by a caller string: a queued predecessor is superseded
+/// and never handed to a handler, a running one is signalled and its late result discarded, and
+/// keys are independent. Jobs live in a temporary database.
+#[cfg(test)]
+mod restored_single_flight_tests {
+    #![cfg(feature = "store")]
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use crate::{
+        Job, JobControl, JobHandler, JobLocks, JobResult, JobStore, NewJob, RunOutcome, Runner,
+        SubmitOptions, CANCELLED, COMPLETE, SUPERSEDED,
+    };
+    use serde_json::{json, Value};
+
+    fn new_job(tag: &str) -> NewJob {
+        NewJob {
+            request_id: None,
+            kind: "scan".into(),
+            request: json!({"tag": tag}),
+        }
+    }
+
+    fn flight(key: &str) -> SubmitOptions {
+        SubmitOptions::new().single_flight(key)
+    }
+
+    fn open(dir: &std::path::Path) -> Arc<JobStore> {
+        Arc::new(JobStore::open(dir.join("j.db")).unwrap())
+    }
+
+    struct Counter(AtomicUsize);
+
+    impl JobHandler for Counter {
+        fn run(&self, _job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({}))
+        }
+    }
+
+    #[test]
+    fn queued_predecessor_is_superseded_and_never_handed_to_a_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let a = store
+            .submit_with(&new_job("a"), &Default::default(), &flight("scan:home"))
+            .unwrap();
+        assert!(a.superseded.is_empty());
+        let b = store
+            .submit_with(&new_job("b"), &Default::default(), &flight("scan:home"))
+            .unwrap();
+        let (a_id, b_id) = (a.record.job.job_id, b.record.job.job_id);
+        assert_ne!(a_id, b_id);
+        assert_eq!(b.superseded, vec![a_id.clone()]);
+
+        let old = store.get(&a_id).unwrap();
+        assert_eq!(old.status, CANCELLED);
+        let err = old.error.unwrap();
+        assert_eq!(err["code"], SUPERSEDED);
+        assert!(err["message"].as_str().unwrap().contains(&b_id));
+        assert!(!store.get(&b_id).unwrap().is_terminal());
+
+        let counter = Arc::new(Counter(AtomicUsize::new(0)));
+        let runner = Runner::new(
+            store.clone(),
+            JobLocks::new(dir.path().join("locks")),
+            counter.clone(),
+        );
+        assert!(
+            matches!(runner.run(&a_id).unwrap(), RunOutcome::Finished(j) if j.status == CANCELLED)
+        );
+        assert_eq!(counter.0.load(Ordering::SeqCst), 0);
+        assert!(
+            matches!(runner.run(&b_id).unwrap(), RunOutcome::Finished(j) if j.status == COMPLETE)
+        );
+    }
+
+    /// Runs until its token fires, then returns a late `Ok` result to prove it is discarded.
+    struct Late {
+        entered: Mutex<mpsc::Sender<()>>,
+    }
+
+    impl JobHandler for Late {
+        fn run(&self, _job: &Job, ctl: &JobControl) -> JobResult<Value> {
+            let token = ctl.cancel_token();
+            self.entered.lock().unwrap().send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !token.is_cancelled() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(
+                token.is_cancelled(),
+                "superseded predecessor must be told to stop"
+            );
+            Ok(json!({"stale": true}))
+        }
+    }
+
+    #[test]
+    fn running_predecessor_is_cancelled_signalled_and_its_late_result_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let (tx, rx) = mpsc::channel();
+        let runner = Arc::new(Runner::new(
+            store.clone(),
+            JobLocks::new(dir.path().join("locks")),
+            Arc::new(Late {
+                entered: Mutex::new(tx),
+            }),
+        ));
+        let a = store
+            .submit_with(&new_job("a"), &Default::default(), &flight("k"))
+            .unwrap()
+            .record
+            .job
+            .job_id;
+        let t = {
+            let (runner, a) = (runner.clone(), a.clone());
+            std::thread::spawn(move || runner.run(&a).unwrap())
+        };
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let b = store
+            .submit_with(&new_job("b"), &Default::default(), &flight("k"))
+            .unwrap();
+        assert_eq!(b.superseded, vec![a.clone()]);
+        // The predecessor is cancelled in the database at once, before its handler has stopped.
+        let now = store.get(&a).unwrap();
+        assert_eq!(now.status, CANCELLED);
+        assert_eq!(now.error.unwrap()["code"], SUPERSEDED);
+
+        let out = t.join().unwrap();
+        assert!(
+            matches!(out, RunOutcome::Finished(j) if j.status == CANCELLED && j.result.is_none())
+        );
+        assert_eq!(
+            store.get(&a).unwrap().result,
+            None,
+            "the stale result was discarded"
+        );
+        assert!(!store.get(&b.record.job.job_id).unwrap().is_terminal());
+    }
+
+    #[test]
+    fn keys_are_independent_and_terminal_jobs_are_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let a = store
+            .submit_with(&new_job("a"), &Default::default(), &flight("x"))
+            .unwrap()
+            .record
+            .job
+            .job_id;
+        let other = store
+            .submit_with(&new_job("o"), &Default::default(), &flight("y"))
+            .unwrap();
+        assert!(other.superseded.is_empty());
+        let plain = store.submit(&new_job("p")).unwrap().0;
+        store.complete(&a, &json!({"done": true})).unwrap();
+        let b = store
+            .submit_with(&new_job("b"), &Default::default(), &flight("x"))
+            .unwrap();
+        assert!(b.superseded.is_empty(), "a finished job is not superseded");
+        assert_eq!(store.get(&a).unwrap().status, COMPLETE);
+        assert!(!store.get(&other.record.job.job_id).unwrap().is_terminal());
+        assert!(!store.get(&plain.job_id).unwrap().is_terminal());
+    }
+
+    #[test]
+    fn deduplicated_submit_supersedes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let mut n = new_job("a");
+        n.request_id = Some("req-1".into());
+        let first = store
+            .submit_with(&n, &Default::default(), &flight("k"))
+            .unwrap();
+        let again = store
+            .submit_with(&n, &Default::default(), &flight("k"))
+            .unwrap();
+        assert!(again.deduplicated && again.superseded.is_empty());
+        assert_eq!(again.record.job.job_id, first.record.job.job_id);
+        assert!(!store.get(&first.record.job.job_id).unwrap().is_terminal());
+    }
+}
+
+/// 0.2.1 additions to the store: an explicit event status and attempt, an optional `retryable`
+/// in stored errors, and an error stored before the option is stripped on read. Databases live in
+/// a temporary directory.
+#[cfg(test)]
+mod restored_v021_store_tests {
+    #![cfg(feature = "store")]
+    use crate::{JobError, JobStore, NewJob, StatusModel, StoreConfig};
+    use serde_json::json;
+
+    fn two_status() -> StatusModel {
+        StatusModel::new("submitted", ["submitted", "running"])
+            .allow("submitted", "running")
+            .allow("running", "submitted")
+    }
+
+    fn new_job() -> NewJob {
+        NewJob {
+            request_id: None,
+            kind: "k".into(),
+            request: json!({}),
+        }
+    }
+
+    #[test]
+    fn add_event_with_records_explicit_status_and_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = JobStore::open_configured(
+            dir.path().join("j.db"),
+            StoreConfig::new().statuses(two_status()),
+        )
+        .unwrap();
+        let (job, _) = store.submit(&new_job()).unwrap();
+        let id = job.job_id;
+        // Default: from the row (status `submitted`, attempts 0).
+        let d = store.add_event(&id, "downloading", None, None).unwrap();
+        assert_eq!((d.status.as_str(), d.attempt), ("submitted", 0));
+        // Explicit status and attempt.
+        let e = store
+            .add_event_with(
+                &id,
+                Some("running"),
+                "downloading",
+                Some(7),
+                Some(0.5),
+                Some("m"),
+            )
+            .unwrap();
+        assert_eq!(
+            (e.status.as_str(), e.attempt, e.progress),
+            ("running", 7, Some(0.5))
+        );
+        // Partial: status only keeps the row attempt; attempt only keeps the row status.
+        let s = store
+            .add_event_with(&id, Some("running"), "x", None, None, None)
+            .unwrap();
+        assert_eq!((s.status.as_str(), s.attempt), ("running", 0));
+        let a = store
+            .add_event_with(&id, None, "x", Some(3), None, None)
+            .unwrap();
+        assert_eq!((a.status.as_str(), a.attempt), ("submitted", 3));
+        // Stored as given.
+        let evs = store.events_after(&id, 0).unwrap();
+        assert_eq!(evs[1].status, "running");
+        assert_eq!(evs[1].attempt, 7);
+        // Unknown status and unknown job are refused.
+        assert_eq!(
+            store
+                .add_event_with(&id, Some("bogus"), "x", None, None, None)
+                .unwrap_err()
+                .code,
+            "bad_input"
+        );
+        assert_eq!(
+            store
+                .add_event_with("nope", None, "x", None, None, None)
+                .unwrap_err()
+                .code,
+            "job_not_found"
+        );
+    }
+
+    #[test]
+    fn retryable_is_optional_in_stored_errors() {
+        let err = JobError::retryable("rate", "slow down");
+        assert_eq!(err.to_json()["retryable"], true);
+        assert!(err.to_json_with(false).get("retryable").is_none());
+
+        for (include, cfg) in [
+            (true, StoreConfig::new()),
+            (true, StoreConfig::new().include_retryable(true)),
+            (false, StoreConfig::new().include_retryable(false)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = JobStore::open_configured(dir.path().join("j.db"), cfg).unwrap();
+            let (a, _) = store.submit(&new_job()).unwrap();
+            store.record_error(&a.job_id, &err).unwrap();
+            let e = store.get(&a.job_id).unwrap().error.unwrap();
+            assert_eq!(e.get("retryable").is_some(), include, "recorded: {e}");
+            assert_eq!(e["code"], "rate");
+            store.fail(&a.job_id, &err).unwrap();
+            let e = store.get(&a.job_id).unwrap().error.unwrap();
+            assert_eq!(e.get("retryable").is_some(), include, "failed: {e}");
+            assert_eq!(e["message"], "slow down");
+            let v = store.get(&a.job_id).unwrap().to_value();
+            assert_eq!(v["error"].get("retryable").is_some(), include);
+        }
+    }
+
+    #[test]
+    fn retryable_is_stripped_from_errors_stored_before_the_option() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("j.db");
+        let id = {
+            let store = JobStore::open(&db).unwrap();
+            let (a, _) = store.submit(&new_job()).unwrap();
+            store
+                .fail(&a.job_id, &JobError::new("boom", "bad"))
+                .unwrap();
+            assert_eq!(
+                store.get(&a.job_id).unwrap().error.unwrap()["retryable"],
+                false
+            );
+            a.job_id
+        };
+        let store =
+            JobStore::open_configured(&db, StoreConfig::new().include_retryable(false)).unwrap();
+        let e = store.get(&id).unwrap().error.unwrap();
+        assert_eq!(e, json!({"code": "boom", "message": "bad"}));
+    }
+}
+
+/// Progress events may be written with relaxed durability and coalesced; transitions never are.
+/// Databases live in a temporary directory.
+#[cfg(test)]
+mod restored_progress_policy_tests {
+    #![cfg(feature = "store")]
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use crate::{
+        Job, JobControl, JobHandler, JobLocks, JobResult, JobStore, NewJob, ProgressPolicy, Runner,
+        StoreConfig,
+    };
+    use serde_json::{json, Value};
+
+    fn new_job() -> NewJob {
+        NewJob {
+            request_id: None,
+            kind: "scan".into(),
+            request: json!({}),
+        }
+    }
+
+    fn open(dir: &std::path::Path, policy: ProgressPolicy) -> JobStore {
+        JobStore::open_configured(dir.join("j.db"), StoreConfig::new().progress_policy(policy))
+            .unwrap()
+    }
+
+    fn synchronous(store: &JobStore) -> i64 {
+        store
+            .read(|c| Ok(c.query_row("PRAGMA synchronous", [], |r| r.get(0))?))
+            .unwrap()
+    }
+
+    fn started(store: &JobStore) -> (String, i64) {
+        let id = store.submit(&new_job()).unwrap().0.job_id;
+        let (_, gen) = store.begin_run_fenced(&id, true).unwrap().unwrap();
+        (id, gen)
+    }
+
+    const FULL: i64 = 2;
+
+    #[test]
+    fn default_policy_writes_every_progress_event_fully_durable() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path(), ProgressPolicy::default());
+        let (id, gen) = started(&store);
+        for i in 0..10 {
+            let ev = store
+                .progress_fenced(&id, gen, "work", Some(i as f64 / 10.0), None)
+                .unwrap();
+            assert!(ev.is_some());
+        }
+        assert_eq!(store.events_after(&id, 0).unwrap().len(), 10);
+        let stats = store.progress_stats();
+        assert_eq!((stats.relaxed_writes, stats.coalesced), (0, 0));
+        assert_eq!(synchronous(&store), FULL);
+    }
+
+    #[test]
+    fn coalescing_keeps_the_latest_progress_per_interval_and_flushes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(
+            dir.path(),
+            ProgressPolicy::default().coalesce(Duration::from_secs(60)),
+        );
+        let (id, gen) = started(&store);
+        for i in 0..100 {
+            store
+                .progress_fenced(&id, gen, "work", Some(i as f64 / 100.0), None)
+                .unwrap();
+        }
+        let evs = store.events_after(&id, 0).unwrap();
+        assert_eq!(
+            evs.len(),
+            1,
+            "only the first tick is written inside the interval"
+        );
+        assert_eq!(evs[0].progress, Some(0.0));
+        assert_eq!(store.progress_stats().coalesced, 99);
+
+        store.flush_progress(&id).unwrap();
+        let evs = store.events_after(&id, 0).unwrap();
+        assert_eq!(evs.len(), 2);
+        assert_eq!(evs[1].progress, Some(0.99), "the latest tick wins");
+    }
+
+    #[test]
+    fn a_transition_flushes_pending_progress_before_it_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(
+            dir.path(),
+            ProgressPolicy::default().coalesce(Duration::from_secs(60)),
+        );
+        let (id, gen) = started(&store);
+        for i in 0..5 {
+            store
+                .progress_fenced(&id, gen, "work", Some(i as f64 / 10.0), None)
+                .unwrap();
+        }
+        store.complete_fenced(&id, gen, &json!({})).unwrap();
+        let evs = store.events_after(&id, 0).unwrap();
+        assert_eq!(evs.last().unwrap().progress, Some(0.4));
+        assert_eq!(
+            evs.last().unwrap().status,
+            "running",
+            "flushed before the status change"
+        );
+    }
+
+    #[test]
+    fn due_progress_is_visible_to_a_polling_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(
+            dir.path(),
+            ProgressPolicy::default().coalesce(Duration::from_millis(50)),
+        );
+        let (id, gen) = started(&store);
+        store
+            .progress_fenced(&id, gen, "work", Some(0.1), None)
+            .unwrap();
+        store
+            .progress_fenced(&id, gen, "work", Some(0.2), None)
+            .unwrap();
+        assert_eq!(store.events_after(&id, 0).unwrap().len(), 1);
+        std::thread::sleep(Duration::from_millis(120));
+        let evs = store.events_after(&id, 0).unwrap();
+        assert_eq!(evs.last().unwrap().progress, Some(0.2));
+    }
+
+    #[test]
+    fn events_without_a_fraction_are_not_coalesced() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(
+            dir.path(),
+            ProgressPolicy::default().coalesce(Duration::from_secs(60)),
+        );
+        let (id, gen) = started(&store);
+        for i in 0..5 {
+            store
+                .progress_fenced(&id, gen, "stage", None, Some(&format!("m{i}")))
+                .unwrap();
+        }
+        assert_eq!(store.events_after(&id, 0).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn pending_progress_of_a_superseded_attempt_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(
+            dir.path(),
+            ProgressPolicy::default().coalesce(Duration::from_secs(60)),
+        );
+        let (id, gen) = started(&store);
+        store
+            .progress_fenced(&id, gen, "work", Some(0.1), None)
+            .unwrap();
+        store
+            .progress_fenced(&id, gen, "work", Some(0.9), None)
+            .unwrap();
+        store.fence(&id, gen).unwrap();
+        store.flush_progress(&id).unwrap();
+        assert_eq!(
+            store.events_after(&id, 0).unwrap().len(),
+            1,
+            "stale tick never lands"
+        );
+    }
+
+    #[test]
+    fn relaxed_durability_applies_to_progress_only_and_restores_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(
+            dir.path(),
+            ProgressPolicy::default().relaxed_durability(true),
+        );
+        let (id, gen) = started(&store);
+        for i in 0..4 {
+            store
+                .progress_fenced(&id, gen, "work", Some(i as f64 / 4.0), None)
+                .unwrap();
+        }
+        assert_eq!(store.events_after(&id, 0).unwrap().len(), 4);
+        assert_eq!(store.progress_stats().relaxed_writes, 4);
+        assert_eq!(
+            synchronous(&store),
+            FULL,
+            "the connection is back to full durability"
+        );
+        let before = store.progress_stats().relaxed_writes;
+        store.complete_fenced(&id, gen, &json!({})).unwrap();
+        store.add_event(&id, "marker", None, None).unwrap();
+        assert_eq!(
+            store.progress_stats().relaxed_writes,
+            before,
+            "transitions and plain events are never relaxed"
+        );
+    }
+
+    struct Ticker(AtomicUsize);
+
+    impl JobHandler for Ticker {
+        fn run(&self, _job: &Job, ctl: &JobControl) -> JobResult<Value> {
+            for i in 0..50 {
+                ctl.progress("work", Some(i as f64 / 50.0), None);
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(json!({"ok": true}))
+        }
+    }
+
+    #[test]
+    fn runner_lifecycle_events_stay_durable_under_coalescing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(open(
+            dir.path(),
+            ProgressPolicy::default()
+                .coalesce(Duration::from_secs(60))
+                .relaxed_durability(true),
+        ));
+        let runner = Runner::new(
+            store.clone(),
+            JobLocks::new(dir.path().join("locks")),
+            Arc::new(Ticker(AtomicUsize::new(0))),
+        );
+        let id = store.submit(&new_job()).unwrap().0.job_id;
+        runner.run(&id).unwrap();
+        let stages: Vec<String> = store
+            .events_after(&id, 0)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.stage)
+            .collect();
+        assert_eq!(stages.first().map(String::as_str), Some("started"));
+        assert_eq!(stages.last().map(String::as_str), Some("complete"));
+        let work = stages.iter().filter(|s| *s == "work").count();
+        assert!(
+            (1..=3).contains(&work),
+            "coalesced to the first and latest tick, got {work}"
+        );
+        assert_eq!(synchronous(&store), FULL);
+    }
+}

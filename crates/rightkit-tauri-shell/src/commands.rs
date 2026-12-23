@@ -1157,3 +1157,42 @@ mod secret_guard_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capabilities_report_what_the_host_enabled_in_the_names_the_npm_package_reads() {
+        let off = serde_json::to_value(capabilities_for(false)).unwrap();
+        assert_eq!(
+            off,
+            serde_json::json!({"quitDrain": false, "notifyBypassDnd": true})
+        );
+        let on = serde_json::to_value(capabilities_for(true)).unwrap();
+        assert_eq!(
+            on,
+            serde_json::json!({"quitDrain": true, "notifyBypassDnd": true})
+        );
+        let _: ShellCapabilities = capabilities_for(true);
+    }
+    #[test]
+    fn the_exempt_commands_own_url_policy_binds_every_caller() {
+        use crate::commands::{external_url_shape_allowed, MAX_EXTERNAL_URL_BYTES};
+        assert!(external_url_shape_allowed("https://example.com/a?b=c"));
+        assert!(external_url_shape_allowed("mailto:a@example.com"));
+        assert!(!external_url_shape_allowed("https://example.com/\nHost: x"));
+        assert!(!external_url_shape_allowed("https://example.com/\u{0}"));
+        let long = format!("https://example.com/{}", "a".repeat(MAX_EXTERNAL_URL_BYTES));
+        assert!(!external_url_shape_allowed(&long));
+        // The scheme allowlist (`opener::open_checked`) is the other half.
+        for refused in [
+            "file:///C:/x",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "ms-settings:",
+        ] {
+            assert!(!crate::nav::external_scheme_allowed(refused), "{refused}");
+        }
+    }
+}

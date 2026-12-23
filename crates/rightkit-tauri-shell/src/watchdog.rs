@@ -1820,32 +1820,95 @@ mod tests {
         });
         assert!(handle.stop().stopped);
     }
+}
+
+#[cfg(test)]
+mod restored_tests {
+    use super::*;
 
     #[test]
-    fn the_config_defaults_keep_the_established_behaviour() {
-        let d = WatchdogConfig::default();
-        assert_eq!(d.threshold, Duration::from_secs(5));
-        assert_eq!(d.heartbeat_interval, Duration::from_secs(1));
-        assert_eq!(d.poll_interval, DEFAULT_POLL_INTERVAL);
-        assert!(d.emit_event && d.on_stall.is_none());
-        assert!(d.capture.is_none() && d.on_event.is_none());
-        assert_eq!(d.observer_gap, DEFAULT_OBSERVER_GAP);
-        assert_eq!(d.shutdown_bound, DEFAULT_SHUTDOWN_BOUND);
-        // HeardRight's timings are an input, expressible without a new type.
-        let hr = WatchdogConfig {
-            threshold: Duration::from_millis(200),
-            heartbeat_interval: Duration::from_millis(50),
-            poll_interval: Duration::from_millis(50),
-            ..Default::default()
-        }
-        .observer_gap(Duration::from_secs(1))
-        .with_capture(
-            CaptureConfig::new(|_| CaptureOutcome::Skipped("unsupported"))
-                .cooldown(Duration::from_secs(60)),
-        );
-        assert_eq!(
-            hr.capture.as_ref().unwrap().cooldown,
-            Duration::from_secs(60)
+    fn watchdog_fires_once_per_stall() {
+        assert!(!should_fire(1_000, 1_500, false, 1_000));
+        assert!(should_fire(1_000, 2_500, false, 1_000));
+        assert!(!should_fire(1_000, 2_500, true, 1_000));
+        assert!(
+            !should_fire(5_000, 1_000, false, 1_000),
+            "clock skew never fires"
         );
     }
+}
+
+#[cfg(test)]
+mod stall_tests {
+    use super::*;
+    use std::time::Duration;
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream caps
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream observer
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Clipboard
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Setup recovery
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Cache-directory repair
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Modular install
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Idle failure callback
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // The broker as a plain library type
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Watchdog
+    // ---------------------------------------------------------------------------------------------
+
+    #[test]
+    fn stall_detector_reports_each_episode_once_with_the_stall_duration() {
+        let mut detector = StallDetector::new(Duration::from_secs(5));
+        assert!(
+            detector.observe(1_000, 4_000).is_none(),
+            "within the threshold"
+        );
+
+        let report = detector
+            .observe(1_000, 7_000)
+            .expect("the stall is reported");
+        assert_eq!(report.stalled_ms, 6_000);
+        assert_eq!(report.threshold_ms, 5_000);
+
+        assert!(
+            detector.observe(1_000, 9_000).is_none(),
+            "one report per episode"
+        );
+        assert!(
+            detector.observe(8_500, 9_000).is_none(),
+            "a fresh beat re-arms the detector"
+        );
+
+        let next = detector
+            .observe(8_500, 20_000)
+            .expect("a new episode is reported");
+        assert_eq!(next.stalled_ms, 11_500);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Traffic lights without the shell plugin
+    // ---------------------------------------------------------------------------------------------
 }

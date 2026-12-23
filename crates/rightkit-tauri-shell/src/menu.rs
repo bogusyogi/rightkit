@@ -1219,3 +1219,183 @@ fn history_script(namespace: &str, command: &str) -> String {
         "(() => {{ let el = document.activeElement; try {{ while (el?.tagName === 'IFRAME' && el.contentDocument?.activeElement) el = el.contentDocument.activeElement; }} catch {{}} const modelEditor = el?.closest('.cm-editor, .ProseMirror'); if (modelEditor) el.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'z', metaKey: true, shiftKey: '{command}' === 'redo', bubbles: true, cancelable: true }})); else if (el?.closest('input, textarea, [contenteditable=\"true\"]')) el.ownerDocument.execCommand('{command}'); else window.dispatchEvent(new Event('{namespace}:{command}', {{ cancelable: true }})); }})()"
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(entries: Vec<MenuEntry>) -> MenuSpec {
+        MenuSpec {
+            app_name: "App".into(),
+            groups: vec![MenuGroup {
+                label: "View".into(),
+                entries,
+                platforms: Vec::new(),
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// `levels` submenus wrapped around one leaf item.
+    fn nested(levels: usize) -> Vec<MenuEntry> {
+        let mut e = vec![MenuEntry::item("leaf", "Leaf")];
+        for i in 0..levels {
+            e = vec![MenuEntry::submenu(&format!("s{i}"), e)];
+        }
+        e
+    }
+
+    #[test]
+    fn check_and_submenu_round_trip_through_json() {
+        let entries: Vec<MenuEntry> = serde_json::from_str(
+            r#"[{"kind":"check","id":"v.wrap","label":"Word Wrap","checked":true},
+                {"kind":"submenu","label":"Zoom","entries":[{"kind":"item","id":"z.in","label":"In"},{"kind":"separator"},{"kind":"check","id":"z.fit","label":"Fit"}]}]"#,
+        )
+        .unwrap();
+        assert_eq!(entries[0], MenuEntry::check("v.wrap", "Word Wrap", true));
+        assert!(matches!(
+            &entries[1],
+            MenuEntry::Submenu { label, entries, .. } if label == "Zoom" && entries.len() == 3
+        ));
+        let again: Vec<MenuEntry> =
+            serde_json::from_str(&serde_json::to_string(&entries).unwrap()).unwrap();
+        assert_eq!(again, entries);
+        // Defaults: enabled, unchecked, no accelerator; a submenu may be empty.
+        let c: MenuEntry =
+            serde_json::from_str(r#"{"kind":"check","id":"a","label":"A"}"#).unwrap();
+        assert_eq!(c, MenuEntry::check("a", "A", false));
+        let sub: MenuEntry = serde_json::from_str(r#"{"kind":"submenu","label":"Empty"}"#).unwrap();
+        assert_eq!(sub, MenuEntry::submenu("Empty", Vec::new()));
+    }
+
+    #[test]
+    fn duplicate_and_empty_ids_are_refused_across_groups_help_settings_and_overrides() {
+        assert!(validate(&spec(vec![
+            MenuEntry::item("a", "A"),
+            MenuEntry::check("b", "B", true)
+        ]))
+        .is_ok());
+        let dup = validate(&spec(vec![
+            MenuEntry::item("a", "A"),
+            MenuEntry::submenu("S", vec![MenuEntry::check("a", "A2", false)]),
+        ]));
+        assert!(dup.unwrap_err().contains("duplicate menu item id a"));
+        assert!(validate(&spec(vec![MenuEntry::item(" ", "x")]))
+            .unwrap_err()
+            .contains("empty id"));
+        assert!(validate(&spec(vec![MenuEntry::check("", "x", false)]))
+            .unwrap_err()
+            .contains("empty id"));
+        let mut s = spec(vec![MenuEntry::item("a", "A")]);
+        s.help = vec![MenuEntry::item("a", "Help A")];
+        assert!(validate(&s).is_err());
+        let mut s = spec(vec![MenuEntry::item("settings", "A")]);
+        s.settings = Some(("settings".into(), "CmdOrCtrl+,".into()));
+        assert!(validate(&s).is_err());
+        let mut s = spec(vec![MenuEntry::item("a", "A")]);
+        s.overrides = vec![MenuOverride::new(OverrideRole::Undo, "a")];
+        assert!(validate(&s).unwrap_err().contains("duplicate"));
+        // The shell's own quit id is not an app id.
+        assert!(validate(&spec(vec![MenuEntry::item(ID_QUIT, "Quit")]))
+            .unwrap_err()
+            .contains("reserved"));
+    }
+
+    #[test]
+    fn an_override_role_can_be_given_only_once() {
+        let mut s = spec(vec![]);
+        s.overrides = vec![
+            MenuOverride::new(OverrideRole::Quit, "app.quit"),
+            MenuOverride::new(OverrideRole::Quit, "app.quit2"),
+        ];
+        assert!(validate(&s).unwrap_err().contains("given twice"));
+        s.overrides = vec![
+            MenuOverride::new(OverrideRole::Quit, "app.quit"),
+            MenuOverride::new(OverrideRole::CloseWindow, "app.close"),
+        ];
+        assert!(validate(&s).is_ok());
+    }
+
+    #[test]
+    fn submenu_nesting_is_bounded() {
+        // A group's entries are depth 1; each wrapped Submenu adds one level.
+        assert!(
+            validate(&spec(nested(MAX_SUBMENU_DEPTH))).is_ok(),
+            "{MAX_SUBMENU_DEPTH} levels are allowed"
+        );
+        let too_deep = nested(MAX_SUBMENU_DEPTH + 1);
+        assert!(validate(&spec(too_deep.clone()))
+            .unwrap_err()
+            .contains("nest deeper"));
+        assert!(validate_entries(&too_deep).is_err());
+        assert!(validate_entries(&nested(MAX_SUBMENU_DEPTH)).is_ok());
+        // Help is bounded too.
+        let mut s = spec(vec![]);
+        s.help = nested(MAX_SUBMENU_DEPTH + 1);
+        assert!(validate(&s).unwrap_err().contains("help menu"));
+    }
+
+    #[test]
+    fn overrides_replace_native_items_with_app_ids_keeping_native_label_and_accelerator() {
+        let mut s = spec(vec![]);
+        s.app_name = "Notes".into();
+        s.overrides = vec![
+            MenuOverride::new(OverrideRole::Quit, "app.quit"),
+            MenuOverride::new(OverrideRole::Undo, "app.undo")
+                .label("Undo edit")
+                .accelerator("CmdOrCtrl+Alt+Z"),
+        ];
+        // Not overridden: the native item stays.
+        assert_eq!(override_entry(&s, OverrideRole::Redo, true), None);
+        // Quit keeps the native label and accelerator for the platform.
+        assert_eq!(
+            override_entry(&s, OverrideRole::Quit, true),
+            Some(MenuEntry::accel("app.quit", "Quit Notes", "CmdOrCtrl+Q"))
+        );
+        assert_eq!(
+            override_entry(&s, OverrideRole::Quit, false),
+            Some(MenuEntry::item("app.quit", "Exit Notes"))
+        );
+        // Own label and accelerator win.
+        assert_eq!(
+            override_entry(&s, OverrideRole::Undo, false),
+            Some(MenuEntry::accel("app.undo", "Undo edit", "CmdOrCtrl+Alt+Z"))
+        );
+        assert_eq!(
+            role_defaults(OverrideRole::CloseWindow, "Notes", false),
+            ("Close Window".to_owned(), Some("CmdOrCtrl+W"))
+        );
+        let json = serde_json::to_string(&OverrideRole::CloseWindow).unwrap();
+        assert_eq!(json, "\"close-window\"");
+    }
+
+    #[test]
+    fn state_updates_need_a_known_id_and_checked_needs_a_check_item() {
+        let is_item = |id: &str| id == "plain";
+        let is_check = |id: &str| id == "tick";
+        let up = |id: &str| MenuItemState::new(id);
+        assert!(check_state(&up("plain").with_enabled(false), is_item, is_check).is_ok());
+        assert!(check_state(
+            &up("tick").with_enabled(true).with_checked(true),
+            is_item,
+            is_check
+        )
+        .is_ok());
+        assert!(
+            check_state(&up("missing").with_enabled(true), is_item, is_check)
+                .unwrap_err()
+                .contains("no menu item missing")
+        );
+        assert!(
+            check_state(&up("plain").with_checked(true), is_item, is_check)
+                .unwrap_err()
+                .contains("not a check item")
+        );
+        let parsed: Vec<MenuItemState> = serde_json::from_str(
+            r#"[{"id":"tick","checked":true},{"id":"plain","enabled":false}]"#,
+        )
+        .unwrap();
+        assert_eq!(parsed[0], up("tick").with_checked(true));
+        assert_eq!(parsed[1], up("plain").with_enabled(false));
+    }
+}

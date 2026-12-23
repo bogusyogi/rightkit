@@ -120,3 +120,114 @@ where
     })?;
     ensure_cache_dir(&root.join(identifier))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_dirs_are_created_kept_or_repaired() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("cache");
+        assert_eq!(ensure_cache_dir(&dir).unwrap(), CacheDirOutcome::Created);
+        assert_eq!(ensure_cache_dir(&dir).unwrap(), CacheDirOutcome::Existing);
+        let file = root.path().join("was-a-file");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(ensure_cache_dir(&file).unwrap(), CacheDirOutcome::Repaired);
+        assert!(file.is_dir());
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream caps
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream observer
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Clipboard
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Setup recovery
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Cache-directory repair
+    // ---------------------------------------------------------------------------------------------
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_is_replaced_by_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("cache");
+        std::os::unix::fs::symlink(dir.path().join("gone"), &link).unwrap();
+        assert_eq!(ensure_cache_dir(&link).unwrap(), CacheDirOutcome::Repaired);
+        assert!(link.is_dir());
+        assert!(!std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    #[test]
+    fn http_cache_identifier_must_be_one_path_component() {
+        for bad in ["", ".", "..", "a/b", "a\\b"] {
+            let err = ensure_http_cache_dir(bad).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn http_cache_dir_with_uses_the_caller_root_and_validates_the_identifier() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let outcome = ensure_http_cache_dir_with("com.example.app", || Some(root.clone())).unwrap();
+        assert_eq!(outcome, CacheDirOutcome::Created);
+        assert!(root.join("com.example.app").is_dir());
+        assert_eq!(
+            ensure_http_cache_dir_with("com.example.app", || Some(root.clone())).unwrap(),
+            CacheDirOutcome::Existing
+        );
+        // A file where the directory belongs is repaired under the supplied root.
+        std::fs::remove_dir(root.join("com.example.app")).unwrap();
+        std::fs::write(root.join("com.example.app"), b"stray").unwrap();
+        assert_eq!(
+            ensure_http_cache_dir_with("com.example.app", || Some(root.clone())).unwrap(),
+            CacheDirOutcome::Repaired
+        );
+        let none = ensure_http_cache_dir_with("x", || None).unwrap_err();
+        assert_eq!(none.kind(), std::io::ErrorKind::NotFound);
+        let bad = ensure_http_cache_dir_with("../x", || -> Option<std::path::PathBuf> {
+            panic!("root must not be resolved for an invalid identifier")
+        })
+        .unwrap_err();
+        assert_eq!(bad.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Modular install
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Idle failure callback
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // The broker as a plain library type
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Watchdog
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Traffic lights without the shell plugin
+    // ---------------------------------------------------------------------------------------------
+}

@@ -458,3 +458,147 @@ mod tests {
         assert!(response.body().is_empty());
     }
 }
+
+#[cfg(test)]
+mod restored_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use crate::broker::PathBroker;
+    use tauri::http::{Request, Response, StatusCode};
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream caps
+    // ---------------------------------------------------------------------------------------------
+
+    fn stream_sync(broker: &PathBroker, policy: &StreamPolicy, id: &str) -> Response<Vec<u8>> {
+        let request = Request::builder()
+            .uri(format!("demo-stream://localhost/{id}"))
+            .body(Vec::new())
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        serve(broker, policy, &request, move |r| {
+            let _ = tx.send(r);
+        });
+        rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    }
+
+    fn granted_file(dir: &tempfile::TempDir, name: &str, len: usize) -> (PathBroker, String) {
+        let path = dir.path().join(name);
+        std::fs::write(&path, vec![b'x'; len]).unwrap();
+        let broker = PathBroker::default();
+        let granted = broker.grant_file(&path).unwrap();
+        let id = broker.grant_stream(&granted).unwrap();
+        (broker, id)
+    }
+
+    #[test]
+    fn per_kind_cap_refuses_oversize_images_and_leaves_other_kinds_on_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = StreamPolicy::default().with_kind_cap("image", 10);
+
+        let (broker, png) = granted_file(&dir, "big.png", 20);
+        assert_eq!(
+            stream_sync(&broker, &policy, &png).status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+
+        let (broker, pdf) = granted_file(&dir, "doc.pdf", 20);
+        assert_eq!(stream_sync(&broker, &policy, &pdf).status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn extension_key_beats_family_and_full_mime_key_applies_to_its_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = StreamPolicy::default()
+            .with_kind_cap("image", 10)
+            .with_kind_cap(".png", 100)
+            .with_kind_cap("application/pdf", 5);
+
+        let (broker, png) = granted_file(&dir, "wide.png", 20);
+        assert_eq!(stream_sync(&broker, &policy, &png).status(), StatusCode::OK);
+
+        let (broker, jpg) = granted_file(&dir, "photo.jpg", 20);
+        assert_eq!(
+            stream_sync(&broker, &policy, &jpg).status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+
+        let (broker, pdf) = granted_file(&dir, "tiny.pdf", 10);
+        assert_eq!(
+            stream_sync(&broker, &policy, &pdf).status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream observer
+    // ---------------------------------------------------------------------------------------------
+
+    fn stream_request(
+        broker: &PathBroker,
+        policy: &StreamPolicy,
+        id: &str,
+        method: &str,
+        range: Option<&str>,
+    ) -> Response<Vec<u8>> {
+        let mut b = Request::builder()
+            .method(method)
+            .uri(format!("demo-stream://localhost/{id}"));
+        if let Some(r) = range {
+            b = b.header("Range", r);
+        }
+        let request = b.body(Vec::new()).unwrap();
+        let (tx, rx) = mpsc::channel();
+        serve(broker, policy, &request, move |r| {
+            let _ = tx.send(r);
+        });
+        rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    }
+
+    #[test]
+    fn a_panicking_observer_does_not_break_the_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let (broker, id) = granted_file(&dir, "doc.pdf", 8);
+        let policy = StreamPolicy::default().observer(|_| panic!("observer bug"));
+        let full = stream_request(&broker, &policy, &id, "GET", None);
+        assert_eq!(full.status(), StatusCode::OK);
+        assert_eq!(full.body().len(), 8);
+        let part = stream_request(&broker, &policy, &id, "GET", Some("bytes=0-3"));
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.body().len(), 4);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Clipboard
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Setup recovery
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Cache-directory repair
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Modular install
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Idle failure callback
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // The broker as a plain library type
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Watchdog
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Traffic lights without the shell plugin
+    // ---------------------------------------------------------------------------------------------
+}

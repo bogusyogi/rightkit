@@ -1086,3 +1086,18 @@ where
         self(pcm_f32)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn talker_kv_mode_parse_accepts_aliases() {
+        assert_eq!(TalkerKvMode::parse("f16").unwrap(), TalkerKvMode::F16);
+        assert_eq!(
+            TalkerKvMode::parse("turboquant").unwrap(),
+            TalkerKvMode::TurboQuant
+        );
+        assert_eq!(TalkerKvMode::parse("q8").unwrap(), TalkerKvMode::TurboQuant);
+    }
+}

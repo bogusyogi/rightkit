@@ -325,3 +325,362 @@ pub fn take_tier(words: &[Word], take: Range<usize>) -> Tier {
         Tier::Auto
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_transcript::EndSource;
+
+    /// Builds words back to back. Each part is (text, pause before it in ms, confidence).
+    fn line(parts: &[(&str, u64, Option<f32>)]) -> Vec<Word> {
+        let mut out = Vec::new();
+        let mut t: u64 = 0;
+        for (text, gap, conf) in parts {
+            let start = t + gap;
+            let end = start + 300;
+            out.push(Word {
+                text: (*text).into(),
+                start_ms: start,
+                end_ms: end,
+                confidence: *conf,
+                end_source: EndSource::Model,
+            });
+            t = end;
+        }
+        out
+    }
+
+    fn texts<'a>(words: &'a [Word], mask: &[bool], want: bool) -> Vec<&'a str> {
+        words
+            .iter()
+            .zip(mask)
+            .filter(|(_, m)| **m == want)
+            .map(|(w, _)| w.text.as_str())
+            .collect()
+    }
+
+    /// Earlier complete attempt ("we ship on friday.") then a later take that stops
+    /// mid-phrase ("we ship on monday").
+    fn take_transcript() -> Vec<Word> {
+        ["we", "ship", "on", "friday.", "we", "ship", "on", "monday"]
+            .iter()
+            .enumerate()
+            .map(|(i, text)| Word {
+                text: (*text).into(),
+                start_ms: i as u64 * 300,
+                end_ms: i as u64 * 300 + 300,
+                confidence: None,
+                end_source: EndSource::Model,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn complete_earlier_take_is_auto_cuttable() {
+        let words = take_transcript();
+        assert!(!is_broken_take(&words, 0..4));
+        assert_eq!(take_tier(&words, 0..4), Tier::Auto);
+    }
+
+    #[test]
+    fn broken_later_take_is_suggested_not_auto_cut() {
+        let words = take_transcript();
+        assert!(is_broken_take(&words, 4..8));
+        assert_eq!(take_tier(&words, 4..8), Tier::Suggest);
+    }
+
+    #[test]
+    fn empty_or_out_of_range_take_is_suggested() {
+        let words = take_transcript();
+        assert_eq!(take_tier(&words, 0..0), Tier::Suggest);
+        assert_eq!(take_tier(&words, 4..20), Tier::Suggest);
+    }
+
+    #[test]
+    fn strong_cue_removes_attempt_and_cue_keeps_restart() {
+        let words = line(&[
+            ("we", 0, None),
+            ("ship", 0, None),
+            ("on", 0, None),
+            ("monday", 0, None),
+            ("scratch", 0, None),
+            ("that", 0, None),
+            ("we", 0, None),
+            ("ship", 0, None),
+            ("on", 0, None),
+            ("friday.", 0, None),
+        ]);
+        let hits = self_talk(&words, &RuleConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rule, RetakeRule::SelfTalk);
+        assert_eq!(hits[0].verdict, Verdict::Cut);
+        let mask = cut_mask(words.len(), &hits);
+        assert_eq!(
+            texts(&words, &mask, true),
+            vec!["we", "ship", "on", "monday", "scratch", "that"]
+        );
+        assert_eq!(
+            texts(&words, &mask, false),
+            vec!["we", "ship", "on", "friday."]
+        );
+    }
+
+    #[test]
+    fn sentence_end_limits_the_attempt_to_the_last_sentence() {
+        let words = line(&[
+            ("thanks", 0, None),
+            ("for", 0, None),
+            ("watching.", 0, None),
+            ("today", 0, None),
+            ("we", 0, None),
+            ("talk", 0, None),
+            ("pricing.", 0, None),
+            ("wait", 0, None),
+            ("no,", 0, None),
+            ("today", 0, None),
+            ("we", 0, None),
+            ("talk", 0, None),
+            ("budgets.", 0, None),
+        ]);
+        let hits = self_talk(&words, &RuleConfig::default());
+        let mask = cut_mask(words.len(), &hits);
+        assert_eq!(
+            texts(&words, &mask, true),
+            vec!["today", "we", "talk", "pricing.", "wait", "no,"]
+        );
+        assert_eq!(
+            texts(&words, &mask, false),
+            vec![
+                "thanks",
+                "for",
+                "watching.",
+                "today",
+                "we",
+                "talk",
+                "budgets."
+            ]
+        );
+    }
+
+    #[test]
+    fn pause_limits_the_attempt_to_words_after_it() {
+        // A 400 ms pause before "we" ends the earlier phrase, so "okay so" is outside the attempt.
+        let words = line(&[
+            ("okay", 0, None),
+            ("so", 0, None),
+            ("we", 400, None),
+            ("ship", 0, None),
+            ("it", 0, None),
+            ("wait", 0, None),
+            ("no", 0, None),
+            ("we", 0, None),
+            ("ship", 0, None),
+            ("friday.", 0, None),
+        ]);
+        let hits = self_talk(&words, &RuleConfig::default());
+        let mask = cut_mask(words.len(), &hits);
+        assert_eq!(
+            texts(&words, &mask, true),
+            vec!["we", "ship", "it", "wait", "no"]
+        );
+        assert_eq!(
+            texts(&words, &mask, false),
+            vec!["okay", "so", "we", "ship", "friday."]
+        );
+    }
+
+    #[test]
+    fn ambiguous_cue_is_escalated_and_kept() {
+        let words = line(&[
+            ("i", 0, None),
+            ("mean", 0, None),
+            ("the", 0, None),
+            ("blue", 0, None),
+            ("one.", 0, None),
+        ]);
+        let hits = self_talk(&words, &RuleConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].verdict, Verdict::Escalate);
+        assert_eq!(escalations(&hits).len(), 1);
+        let mask = cut_mask(words.len(), &hits);
+        assert!(texts(&words, &mask, true).is_empty());
+    }
+
+    #[test]
+    fn strong_cue_without_restart_is_escalated_and_kept() {
+        let words = line(&[
+            ("we", 0, None),
+            ("ship", 0, None),
+            ("friday", 0, None),
+            ("scratch", 0, None),
+            ("that", 0, None),
+        ]);
+        let hits = self_talk(&words, &RuleConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].verdict, Verdict::Escalate);
+        let mask = cut_mask(words.len(), &hits);
+        assert!(texts(&words, &mask, true).is_empty());
+    }
+
+    /// Rule 23: an abandoned attempt is capped at `max_attempt_words` (12 by default).
+    /// The cap keeps words further back than 12 before the cue.
+    #[test]
+    fn attempt_cap_keeps_words_beyond_twelve() {
+        let mut parts: Vec<(String, u64, Option<f32>)> =
+            (0..20).map(|i| (format!("w{i}"), 0, None)).collect();
+        for text in ["scratch", "that", "we", "ship", "friday."] {
+            parts.push((text.into(), 0, None));
+        }
+        let refs: Vec<(&str, u64, Option<f32>)> =
+            parts.iter().map(|(t, g, c)| (t.as_str(), *g, *c)).collect();
+        let words = line(&refs);
+        assert_eq!(words.len(), 25);
+
+        let hits = self_talk(&words, &RuleConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].verdict, Verdict::Cut);
+        // Cue sits at index 20; 12 words back from it is index 8.
+        assert_eq!(hits[0].first, 8, "attempt capped at 12 words");
+        let mask = cut_mask(words.len(), &hits);
+        let kept = texts(&words, &mask, false);
+        assert_eq!(
+            &kept[..8],
+            &["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"],
+            "words beyond the cap survive"
+        );
+        assert_eq!(&kept[8..], &["we", "ship", "friday."]);
+
+        // With the cap raised to cover the whole run, the attempt is removed from the start.
+        let wide = RuleConfig {
+            max_attempt_words: 30,
+            ..RuleConfig::default()
+        };
+        let hits = self_talk(&words, &wide);
+        assert_eq!(hits[0].first, 0);
+    }
+
+    /// Rule 26: only words marked Cut are removed; every other word is kept. An
+    /// ambiguous "sorry" is escalated and must survive the mask, and a Cut range past
+    /// the transcript end never removes words beyond it.
+    #[test]
+    fn only_cut_words_are_removed() {
+        let words = line(&[
+            ("we", 0, None),
+            ("ship", 0, None),
+            ("monday", 0, None),
+            ("scratch", 0, None),
+            ("that", 0, None),
+            ("we", 0, None),
+            ("ship", 0, None),
+            ("friday.", 0, None),
+            ("sorry", 0, None),
+            ("the", 0, None),
+            ("budget", 0, None),
+            ("is", 0, None),
+            ("set.", 0, None),
+        ]);
+        let hits = self_talk(&words, &RuleConfig::default());
+        let mask = cut_mask(words.len(), &hits);
+        assert_eq!(
+            texts(&words, &mask, true),
+            vec!["we", "ship", "monday", "scratch", "that"]
+        );
+        assert_eq!(escalations(&hits).len(), 1);
+        assert_eq!(escalations(&hits)[0].verdict, Verdict::Escalate);
+        assert!(texts(&words, &mask, false).contains(&"sorry"));
+
+        let hand = vec![
+            RuleHit {
+                rule: RetakeRule::SelfTalk,
+                first: 1,
+                end: 10,
+                verdict: Verdict::Cut,
+                reason: "past the end".into(),
+            },
+            RuleHit {
+                rule: RetakeRule::SelfTalk,
+                first: 0,
+                end: 1,
+                verdict: Verdict::Escalate,
+                reason: "kept".into(),
+            },
+        ];
+        assert_eq!(cut_mask(3, &hand), vec![false, true, true]);
+    }
+
+    #[test]
+    fn isolated_confident_filler_is_cut() {
+        let words = line(&[
+            ("the", 0, Some(0.95)),
+            ("plan", 0, Some(0.95)),
+            ("is", 0, Some(0.95)),
+            ("like", 400, Some(0.92)),
+            ("fast", 400, Some(0.95)),
+        ]);
+        let hits = soft_filler_gate(&words, &RuleConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].verdict, Verdict::Cut);
+        let mask = cut_mask(words.len(), &hits);
+        assert_eq!(texts(&words, &mask, true), vec!["like"]);
+        assert_eq!(
+            texts(&words, &mask, false),
+            vec!["the", "plan", "is", "fast"]
+        );
+    }
+
+    #[test]
+    fn filler_touching_speech_on_a_side_is_kept() {
+        let words = line(&[
+            ("it", 0, Some(0.95)),
+            ("is", 0, Some(0.95)),
+            ("like", 0, Some(0.95)),
+            ("fast", 0, Some(0.95)),
+        ]);
+        let hits = soft_filler_gate(&words, &RuleConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].verdict, Verdict::Keep);
+        let mask = cut_mask(words.len(), &hits);
+        assert!(texts(&words, &mask, true).is_empty());
+    }
+
+    #[test]
+    fn isolated_low_confidence_filler_is_kept_and_escalated() {
+        let words = line(&[
+            ("a", 0, Some(0.95)),
+            ("like", 400, Some(0.5)),
+            ("b", 400, Some(0.95)),
+        ]);
+        let hits = soft_filler_gate(&words, &RuleConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].verdict, Verdict::Escalate);
+        assert_eq!(escalations(&hits).len(), 1);
+        let mask = cut_mask(words.len(), &hits);
+        assert!(texts(&words, &mask, true).is_empty());
+    }
+
+    #[test]
+    fn filler_without_confidence_is_kept() {
+        let words = line(&[("a", 0, None), ("like", 400, None), ("b", 400, None)]);
+        let hits = soft_filler_gate(&words, &RuleConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].verdict, Verdict::Keep);
+        let mask = cut_mask(words.len(), &hits);
+        assert!(texts(&words, &mask, true).is_empty());
+    }
+
+    #[test]
+    fn multi_word_filler_is_cut_as_one_unit() {
+        let words = line(&[
+            ("it", 0, Some(0.9)),
+            ("is", 0, Some(0.9)),
+            ("you", 400, Some(0.9)),
+            ("know", 0, Some(0.9)),
+            ("fast", 400, Some(0.9)),
+        ]);
+        let hits = soft_filler_gate(&words, &RuleConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].verdict, Verdict::Cut);
+        let mask = cut_mask(words.len(), &hits);
+        assert_eq!(texts(&words, &mask, true), vec!["you", "know"]);
+    }
+}

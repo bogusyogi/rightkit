@@ -224,3 +224,157 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), ShellError> {
     let _ = fs::remove_file(old);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    use crate::broker::PathBroker;
+    use crate::ShellError;
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream caps
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream observer
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Clipboard
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Setup recovery
+    // ---------------------------------------------------------------------------------------------
+
+    fn snapshot_for(path: &Path) -> String {
+        serde_json::json!({
+            "version": 1,
+            "documents": [{"document": {"path": path.to_string_lossy()}}]
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn an_exact_snapshot_path_is_used_verbatim_and_round_trips_through_the_broker() {
+        let dir = tempfile::tempdir().unwrap();
+        let exact = dir.path().join("custom").join("session.snapshot.json");
+        let store = RecoveryStore::new(
+            RecoverySpec::documents().at_path(&exact),
+            &dir.path().join("state"),
+        );
+        assert_eq!(store.path(), exact.as_path());
+
+        let doc = dir.path().join("doc.txt");
+        std::fs::write(&doc, "x").unwrap();
+        let broker = PathBroker::default();
+        let raw = snapshot_for(&doc);
+
+        // Authority: an ungranted document is refused before anything is written.
+        assert!(matches!(
+            store.save(&raw, &broker),
+            Err(ShellError::BrokerDenied(_))
+        ));
+        assert!(!exact.exists());
+
+        broker.grant_file(&doc).unwrap();
+        store.save(&raw, &broker).unwrap();
+        assert!(exact.exists());
+        // Atomic write leaves no sidecar files behind.
+        let names: Vec<String> = std::fs::read_dir(exact.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["session.snapshot.json".to_string()]);
+
+        let reader = PathBroker::default();
+        assert_eq!(store.load(&reader).unwrap().as_deref(), Some(raw.as_str()));
+        assert!(
+            reader.require_file(doc.to_str().unwrap()).is_ok(),
+            "load re-grants"
+        );
+
+        store.clear().unwrap();
+        assert_eq!(store.load(&reader).unwrap(), None);
+    }
+
+    #[test]
+    fn legacy_snapshot_migrates_once_and_never_clobbers_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("old").join("setup-recovery-v1.json");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let raw = r#"{"version":1,"documents":[]}"#;
+        std::fs::write(&legacy, raw).unwrap();
+
+        let store = RecoveryStore::new(
+            RecoverySpec::documents().at_path(dir.path().join("current.json")),
+            dir.path(),
+        );
+        assert_eq!(
+            store.migrate_legacy(&legacy).unwrap(),
+            MigrationOutcome::Migrated
+        );
+        assert_eq!(std::fs::read_to_string(store.path()).unwrap(), raw);
+        assert!(!legacy.exists(), "a migrated legacy file is removed");
+        assert_eq!(
+            store.migrate_legacy(&legacy).unwrap(),
+            MigrationOutcome::NoLegacy
+        );
+
+        // A current snapshot wins: the legacy file is kept, nothing is overwritten.
+        std::fs::write(
+            &legacy,
+            r#"{"version":1,"documents":[{"document":{"path":"untitled:1"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store.migrate_legacy(&legacy).unwrap(),
+            MigrationOutcome::AlreadyCurrent
+        );
+        assert!(legacy.exists());
+        assert_eq!(std::fs::read_to_string(store.path()).unwrap(), raw);
+    }
+
+    #[test]
+    fn an_invalid_legacy_snapshot_is_an_error_and_is_left_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("legacy.json");
+        std::fs::write(&legacy, r#"{"version":2,"documents":[]}"#).unwrap();
+        let store = RecoveryStore::new(
+            RecoverySpec::documents().at_path(dir.path().join("current.json")),
+            dir.path(),
+        );
+        assert!(matches!(
+            store.migrate_legacy(&legacy),
+            Err(ShellError::Invalid(_))
+        ));
+        assert!(legacy.exists());
+        assert!(!store.path().exists());
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Cache-directory repair
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Modular install
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Idle failure callback
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // The broker as a plain library type
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Watchdog
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Traffic lights without the shell plugin
+    // ---------------------------------------------------------------------------------------------
+}
