@@ -3200,8 +3200,8 @@
       "pkId": "PK267",
       "id": "ci/consumers/rightkit-vault-import/src/main.rs",
       "files": {
-        "Cargo.toml": "a1f15a4ebd9ecf3f6e0287c9b73873aff8fe99cc457e981221bd6a5feffa97f2",
-        "README.md": "0cbbf8b722051bf4734e990e3b84c70b6d3d1b97eba522fee6fb3aa046ec87c9",
+        "Cargo.toml": "a3a8017084bdbb8d36d4f7ae15cd76cc85e636b7e6bd077c1461bd34643c5f86",
+        "README.md": "1ddde8e2536adcdcc49b5793eabca80ad330833358acaaf594cda032dcb4f0b6",
         "src/main.rs": "4782a931106b3a89b0852a8f7b30469954349e78248c25ad51dad920ef46eac6",
         "fixtures/bitwarden.csv": "c294679444236c92613452d38a1766e8aedc68bd79325d6a3dfa498097aca3da",
         "fixtures/bitwarden.json": "96aac320981db0f0c6685c06396dbe76c5171e1704d1085268465519457f5d75",
