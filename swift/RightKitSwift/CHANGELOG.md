@@ -2,6 +2,8 @@
 
 ## 0.13.1 - 2026-12-23
 - **Breaking**: RightKitLLM `ProviderAccountStore` and `WebSearchCredentialStore` need `secrets:`; the default never compiled, because `SecretStore` needs the app's own Keychain service name. Pass `SecretStore(service:)` with the service the app already uses, or its stored keys are not found.
+- **Breaking**: RightKitAgentMobile `AgentHandoffBridge.makeStore` needs `git:` and `AgentHandoffLabels` needs `targetName:`; pass the app's `LocalGitService` and its wording for each `DaemonConfig.TargetKind`.
+- **Breaking**: RightKitAgentMobile `MemoryPanelStore.local(storageDir:runtime:labels:)`, `LocalSkillCatalogSource(runtime:roots:bundledRoot:)` and `LocalAuditLogModel(runtime:)` need the app's `LocalRuntimeBridge`; the package has no shared one.
 - Moved from a host app (iOS), additive, written, not compiled: RightKitAgentMobile `AgentSessionScreenModel` (start, resume, reconfigure, fork, drafts, links, callbacks, model selection, diff walkthrough) with `AgentSessionScreenHost`, `AgentSessionScreenLabels`, `AgentSessionLaunch`, `AgentSessionLink`, `AgentSessionLinkActions` and `AgentModelRouting` (the host passes its stores, engine functions and wording). RightKitAgentMobile now also depends on RightKitIntents and RightKitLLM.
 - Moved from a host app (iOS), additive, written, not compiled: RightKitAgentClient `PushWakePayload.computerID(in:)`.
 - Moved from a host app (iOS), additive, written, not compiled: new product RightKitAgentMeshLink with `MeshLinkTransport` and `MeshLinkTransportHost` (the host passes its state directory, Keychain service, ALPNs, URI schemes and sentence).
