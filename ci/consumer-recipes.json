@@ -2847,7 +2847,7 @@
       "id": "ci/consumers/rightkit-oauth/src/main.rs",
       "dependency": "rightkit-oauth = { version = \"=0.11.2\", default-features = false, features = [\"secrets\", \"server\"] }",
       "extraDependencies": [
-        "rightkit-credentials = { version = \"=0.5.17\", default-features = false }",
+        "rightkit-credentials = { version = \"=0.5.18\", default-features = false }",
         "rightkit-http = { version = \"0.3\", default-features = false }"
       ],
       "consumes": "rightkit-daemon-remote/src/remote/oauth.rs::FlowOAuthHandler; PK06-5 existing remote consumer; PK10-3 typed OAuth port is consumer-facing abstraction, not DB ownership",
@@ -3106,7 +3106,7 @@
       "id": "ci/consumers/rightkit-vault/src/main.rs",
       "dependency": "rightkit-vault = { version = \"=0.3.0\" }",
       "extraDependencies": [
-        "rightkit-credentials = { version = \"=0.5.17\" }"
+        "rightkit-credentials = { version = \"=0.5.18\" }"
       ],
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
