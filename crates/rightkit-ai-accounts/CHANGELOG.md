@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- Added: `published_usage`, the projection of a published usage snapshot into one record per provider and account. The host passes the file name, the publisher's name and whether it is running. Not compiled here.
+
 ## 0.1.6
 
 - Added: `usage_windows`, the pure parsing of provider usage responses into limit windows: `claude_windows` (the `/usage` endpoint's `limits`, `five_hour`, `seven_day` and `spend`), `parse_cli_usage` (the `claude /usage` text; the printed local time is read by a closure the host passes, so no platform call lives here), `codex_windows`, `codex_credits`, `codex_resets`, `parse_iso8601`, and `jwt_expiry` / `jwt_claims`. A window's name is a `WindowLabel` (session, all models, a model's weekly, spend, a Codex window by length, or other text) instead of display text; the host maps it to its own language. Parsing uses `rightkit_launcher::json::Value`, so object order and number reading are those Pulse always had. Moved from Pulse's `windows/src/usage.rs` (bogusyogi/pulse#643). Adds `rightkit-launcher` and `rightkit-crypto` as dependencies.
