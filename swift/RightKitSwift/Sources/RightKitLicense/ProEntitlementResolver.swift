@@ -2,6 +2,15 @@ import Foundation
 #if canImport(Combine)
 import Combine
 
+/// A store the app drives from its own screen: ``ProPurchaseAuthorizing`` plus the calls that
+/// reload it.
+@MainActor
+public protocol ProStorefront: ProPurchaseAuthorizing {
+    func configure() async
+    func refreshEntitlements() async
+    func restore() async
+}
+
 /// The App Store half of ``ProEntitlementResolver``. RightKitPurchases' `TieredProStoreController`
 /// conforms.
 @MainActor
@@ -14,6 +23,71 @@ public protocol ProPurchaseAuthorizing: AnyObject {
     func recordServerVerifiedFullLicenseKey(_ key: String?)
     func markDeviceAuthorizationGranted()
     func markDeviceAuthorizationDenied()
+}
+
+/// The device-license half of ``ProEntitlementResolver``, for an app that keeps its own license
+/// records. An app using ``LicenseController`` does not implement this.
+@MainActor
+public protocol ProLicenseSource: AnyObject {
+    var deviceId: String { get }
+    var isLocallyPro: Bool { get }
+    var activationToken: String? { get }
+    var isBridgeConsumptionSuppressed: Bool { get }
+    var needsReconnect: Bool { get }
+    func reloadLocalLicense() async
+    func persistLeasedLicense(_ lease: LicenseLeaseEnvelope, activationToken: String) async throws
+}
+
+public extension ProLicenseSource {
+    var needsReconnect: Bool { false }
+    func reloadLocalLicense() async {}
+}
+
+/// Where a continuity bridge token is kept between devices.
+public protocol ProBridgeTokenStoring: Sendable {
+    var isSyncEnabled: Bool { get }
+    func read() -> String?
+    func write(_ token: String) throws
+    func delete() throws
+}
+
+/// What an exchanged bridge lease resolves to when it cannot be used.
+public struct ProResolutionMessages: Sendable {
+    public var leaseNotSaved: String
+    /// Non-nil: after saving an exchanged lease the source must report Pro, or this is the failure.
+    public var leaseNotPro: String?
+
+    public init(leaseNotSaved: String = "Could not save the device entitlement locally.", leaseNotPro: String? = nil) {
+        self.leaseNotSaved = leaseNotSaved
+        self.leaseNotPro = leaseNotPro
+    }
+}
+
+@MainActor
+private final class LicenseControllerSource: ProLicenseSource {
+    private let license: LicenseController
+    private let publicKeyBase64url: String
+    private let requiresAllowedScope: Bool
+
+    init(license: LicenseController, publicKeyBase64url: String, requiresAllowedScope: Bool) {
+        self.license = license
+        self.publicKeyBase64url = publicKeyBase64url
+        self.requiresAllowedScope = requiresAllowedScope
+    }
+
+    var deviceId: String { license.client.configuration.deviceID() }
+    var isLocallyPro: Bool { requiresAllowedScope ? license.isProWithinAllowedScopes : license.isProCandidate }
+    var activationToken: String? { license.license?.activationToken }
+    var isBridgeConsumptionSuppressed: Bool { license.isBridgeConsumptionSuppressed }
+    var needsReconnect: Bool { requiresAllowedScope ? license.needsReconnectWithinAllowedScopes : license.needsReconnect }
+
+    func persistLeasedLicense(_ lease: LicenseLeaseEnvelope, activationToken: String) async throws {
+        let stored = try LicenseActivationClient.license(
+            fromLease: lease, activationToken: activationToken, deviceId: deviceId,
+            publicKeyBase64url: publicKeyBase64url
+        )
+        try await license.persist(stored)
+    }
 }
 
 /// Decides where Pro comes from, in order: a store purchase (authorized with the server, kept when
@@ -40,16 +114,15 @@ public final class ProEntitlementResolver: ObservableObject {
         return false
     }
 
-    private let license: LicenseController
+    private let license: any ProLicenseSource
+    private let messages: ProResolutionMessages
     private let purchase: any ProPurchaseAuthorizing
     private let bridge: ContinuityBridgeClient
-    private let publicKeyBase64url: String
     private let isSyncEnabled: () -> Bool
     private let readBridgeToken: () -> String?
     private let writeBridgeToken: (String) throws -> Void
     private let onBridgePublishFailure: (Error) -> Void
     private let storeKitPublishesBridge: Bool
-    private let requiresAllowedScope: Bool
 
     private var isResolving = false
 
@@ -65,16 +138,36 @@ public final class ProEntitlementResolver: ObservableObject {
         storeKitPublishesBridge: Bool = false,
         requiresAllowedScope: Bool = false
     ) {
-        self.license = license
+        self.license = LicenseControllerSource(
+            license: license, publicKeyBase64url: publicKeyBase64url, requiresAllowedScope: requiresAllowedScope
+        )
+        self.messages = ProResolutionMessages()
         self.purchase = purchase
         self.bridge = bridge
-        self.publicKeyBase64url = publicKeyBase64url
         self.isSyncEnabled = isSyncEnabled
         self.readBridgeToken = readBridgeToken
         self.writeBridgeToken = writeBridgeToken
         self.onBridgePublishFailure = onBridgePublishFailure
         self.storeKitPublishesBridge = storeKitPublishesBridge
-        self.requiresAllowedScope = requiresAllowedScope
+    }
+
+    public init(
+        source: any ProLicenseSource,
+        purchase: any ProPurchaseAuthorizing,
+        bridge: ContinuityBridgeClient,
+        tokens: any ProBridgeTokenStoring,
+        messages: ProResolutionMessages = ProResolutionMessages(),
+        onBridgePublishFailure: @escaping (Error) -> Void = { _ in }
+    ) {
+        self.license = source
+        self.messages = messages
+        self.purchase = purchase
+        self.bridge = bridge
+        self.isSyncEnabled = { tokens.isSyncEnabled }
+        self.readBridgeToken = { tokens.read() }
+        self.writeBridgeToken = { try tokens.write($0) }
+        self.onBridgePublishFailure = onBridgePublishFailure
+        self.storeKitPublishesBridge = false
     }
 
     public func resolve() async {
@@ -82,8 +175,10 @@ public final class ProEntitlementResolver: ObservableObject {
         isResolving = true
         defer { isResolving = false }
 
+        await license.reloadLocalLicense()
+
         let storeKitPurchasePresent = purchase.hasActivePurchase
-        let licenseLocallyPro = requiresAllowedScope ? license.isProWithinAllowedScopes : license.isProCandidate
+        let licenseLocallyPro = license.isLocallyPro
         var storeKitFailure: ContinuityBridgeFailure?
 
         if storeKitPurchasePresent {
@@ -126,7 +221,7 @@ public final class ProEntitlementResolver: ObservableObject {
             state = resolvedFreeState(bridgeFailure: storeKitFailure ?? .noBridgeAvailable)
             return
         }
-        let deviceId = license.client.configuration.deviceID()
+        let deviceId = license.deviceId
         guard !deviceId.isEmpty else {
             state = resolvedFreeState(bridgeFailure: .unreachable("No local device id."))
             return
@@ -143,11 +238,14 @@ public final class ProEntitlementResolver: ObservableObject {
                 return
             }
             do {
-                let stored = try verifiedLicense(lease, activationToken: activationToken, deviceId: deviceId)
-                try await license.persist(stored)
-                state = .pro(source: .license)
+                try await license.persistLeasedLicense(lease, activationToken: activationToken)
+                if let notPro = messages.leaseNotPro, !license.isLocallyPro {
+                    state = resolvedFreeState(bridgeFailure: .rejected(notPro))
+                } else {
+                    state = .pro(source: .license)
+                }
             } catch {
-                state = resolvedFreeState(bridgeFailure: .rejected("Could not save the device entitlement locally."))
+                state = resolvedFreeState(bridgeFailure: .rejected(messages.leaseNotSaved))
             }
         } catch let failure as ContinuityBridgeFailure {
             state = resolvedFreeState(bridgeFailure: failure)
@@ -156,15 +254,8 @@ public final class ProEntitlementResolver: ObservableObject {
         }
     }
 
-    private func verifiedLicense(_ lease: LicenseLeaseEnvelope, activationToken: String, deviceId: String) throws -> StoredLicense {
-        try LicenseActivationClient.license(
-            fromLease: lease, activationToken: activationToken, deviceId: deviceId,
-            publicKeyBase64url: publicKeyBase64url
-        )
-    }
-
     private func resolvedFreeState(bridgeFailure: ContinuityBridgeFailure?) -> ProResolutionState {
-        if requiresAllowedScope ? license.needsReconnectWithinAllowedScopes : license.needsReconnect {
+        if license.needsReconnect {
             return .needsReconnect
         }
         return .free(bridgeFailure)
@@ -177,7 +268,7 @@ public final class ProEntitlementResolver: ObservableObject {
     }
 
     private func authorizeStoreKitDevice() async -> StoreKitAuthorization {
-        let deviceId = license.client.configuration.deviceID()
+        let deviceId = license.deviceId
         guard !deviceId.isEmpty else { return .unreachable(.unreachable("No local device id.")) }
         guard let proof = purchase.storeKitAuthorizationProof else {
             return .unreachable(.unreachable("No verified App Store transaction is available yet."))
@@ -199,8 +290,7 @@ public final class ProEntitlementResolver: ObservableObject {
                   let lease = response.activation?.lease else {
                 return .unreachable(.rejected("The authorization response contained no device lease."))
             }
-            let stored = try verifiedLicense(lease, activationToken: activationToken, deviceId: deviceId)
-            try await license.persist(stored)
+            try await license.persistLeasedLicense(lease, activationToken: activationToken)
             return .authorized
         } catch let failure as ContinuityBridgeFailure {
             switch failure {
@@ -215,9 +305,9 @@ public final class ProEntitlementResolver: ObservableObject {
     }
 
     private func publishLicenseBridge() async {
-        let deviceId = license.client.configuration.deviceID()
+        let deviceId = license.deviceId
         guard !deviceId.isEmpty else { return }
-        guard let token = license.license?.activationToken,
+        guard let token = license.activationToken,
               !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return
         }
