@@ -6,8 +6,10 @@
 //! on failure. A deterministic aside name lets the next startup recover from a
 //! kill in the narrow rename window.
 
+use super::manifest;
 pub use crate::archive_core::ExtractLimits;
 use crate::archive_core::{self, Compression};
+use crate::store::{is_link, remove_tree};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -105,6 +107,9 @@ fn install_inner(
     )
     .and_then(|()| {
         let dest = dest_root.join(installed_name);
+        // An aside an earlier kill left may be the only copy, or hold an app's files: settle it
+        // before its name is used again.
+        recover_orphaned_install(dest_root, installed_name)?;
         // Never delete `dest` before the replacement is in place: a crash or a
         // failed rename between the two would leave no model at all. Move the
         // existing install aside, commit the new one, and only then drop the
@@ -113,17 +118,13 @@ fn install_inner(
             .exists()
             .then(|| previous_aside_path(dest_root, installed_name));
         if let Some(aside) = aside.as_ref() {
-            let _ = fs::remove_dir_all(aside);
+            let _ = drop_aside(aside);
             fs::rename(&dest, aside)
                 .map_err(|err| format!("stage previous {}: {err}", dest.display()))?;
         }
         match fs::rename(&staging, &dest) {
-            Ok(()) => {
-                if let Some(aside) = aside.as_ref() {
-                    let _ = fs::remove_dir_all(aside);
-                }
-                Ok(())
-            }
+            // The replacement stands: move an app's own files over, then drop the aside.
+            Ok(()) => recover_orphaned_install(dest_root, installed_name).map(|_| ()),
             Err(err) => {
                 if let Some(aside) = aside.as_ref() {
                     let _ = fs::rename(aside, &dest);
@@ -147,10 +148,57 @@ pub(crate) fn previous_aside_path(dest_root: &Path, installed_name: &str) -> Pat
     dest_root.join(format!(".{installed_name}.previous-aside"))
 }
 
-/// Recover from a process death between `rename(dest -> aside)` and
-/// `rename(staging -> dest)` in [`install_tar_gz`]: a hard kill in that window
-/// leaves `dest` missing and the previously-working install sitting one
-/// rename away at the deterministic aside path.
+/// Move what the replaced entry `aside` holds beside the model over into its replacement `dest`:
+/// every file the old `manifest.json` does not list is the app's. Without a readable manifest
+/// that is every file. When it fails, `aside` still holds what was not moved, and the error
+/// names it.
+pub(crate) fn carry_own_files(aside: &Path, dest: &Path) -> Result<(), String> {
+    let owned: Vec<String> = match manifest::read_manifest(aside) {
+        Ok(Some(manifest)) => manifest
+            .files
+            .into_iter()
+            .filter(|f| f.shared.is_none())
+            .map(|f| f.path)
+            .collect(),
+        _ => Vec::new(),
+    };
+    crate::legacy_layout::carry_foreign(aside, dest, &owned, true).map_err(|e| {
+        format!(
+            "{}; the new files are in place, and the app's own files not yet moved over are kept in {}",
+            e.message,
+            aside.display()
+        )
+    })
+}
+
+/// Delete a replaced entry, its `manifest.json` last: a kill part way through leaves an aside
+/// that still says which of its files are the model's.
+pub(crate) fn drop_aside(aside: &Path) -> Result<(), String> {
+    if !is_link(aside) {
+        let manifest = super::paths::manifest_path(aside);
+        let entries: Vec<_> = fs::read_dir(aside)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        for path in entries.iter().filter(|path| **path != manifest) {
+            remove_tree(path).map_err(|e| e.message)?;
+        }
+    }
+    remove_tree(aside).map_err(|e| e.message)
+}
+
+/// Recover from a process death during a swap ([`install_tar_gz`] and the store's install).
+///
+/// Killed between `rename(dest -> aside)` and `rename(staging -> dest)`, `dest` is missing and
+/// the previously-working install sits one rename away at the deterministic aside path: it is
+/// put back, and the answer is `true`.
+///
+/// Killed after the second rename, the replacement stands and the aside is dropped, but not
+/// before the files an app kept in it are moved over. When they cannot be, that is an error, and
+/// the aside stays. Only when neither side has a `manifest.json` is there nothing to move: that
+/// is an archive install outside the store, whose folder is the archive's alone.
 ///
 /// Call before trusting `dest` — the store's readiness check runs it so
 /// recovery happens the next time anything asks "is this model installed?".
@@ -161,7 +209,11 @@ pub fn recover_orphaned_install(dest_root: &Path, installed_name: &str) -> Resul
     }
     let dest = dest_root.join(installed_name);
     if dest.exists() {
-        let _ = fs::remove_dir_all(&aside);
+        let has_manifest = |dir: &Path| matches!(manifest::read_manifest(dir), Ok(Some(_)));
+        if has_manifest(&aside) || has_manifest(&dest) {
+            carry_own_files(&aside, &dest)?;
+        }
+        let _ = drop_aside(&aside);
         return Ok(false);
     }
     fs::rename(&aside, &dest).map_err(|err| {
@@ -174,7 +226,9 @@ pub fn recover_orphaned_install(dest_root: &Path, installed_name: &str) -> Resul
 }
 
 /// Stale staging dirs from dead installs: `<name>.installing-*` siblings in
-/// `dest_root`. Cleaned up at status time — they are never valid installs.
+/// `dest_root`; they are never valid installs. A `.previous-aside` is not touched: it can be the
+/// only copy of a model or hold an app's files, and [`recover_orphaned_install`] settles it.
+/// Nothing in RightKit calls this; it goes in the next breaking release.
 pub fn cleanup_staging_dirs(dest_root: &Path) {
     let Ok(entries) = fs::read_dir(dest_root) else {
         return;
@@ -182,9 +236,7 @@ pub fn cleanup_staging_dirs(dest_root: &Path) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.starts_with('.')
-            && (name.contains(".installing-") || name.ends_with(".previous-aside"))
-        {
+        if name.starts_with('.') && name.contains(".installing-") {
             let _ = fs::remove_dir_all(entry.path());
         }
     }

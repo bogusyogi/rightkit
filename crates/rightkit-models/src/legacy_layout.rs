@@ -30,6 +30,7 @@
 use crate::error::{Error, ErrorCode, Result};
 use crate::store::{is_link, manifest_for, remove_tree, State, Store, VerifyMode};
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 /// Names under `<root>/<id>` that belonged to the revisioned store.
@@ -174,7 +175,7 @@ pub(crate) fn migrate_locked(store: &Store, id: &str) -> Result<bool> {
         crate::suite::manifest::write_manifest(&staged, &manifest_for(id, &key, &record.files))
             .map_err(|e| Error::new(ErrorCode::Io, e))?;
     }
-    carry_foreign(&dir, &staged, &[])?;
+    carry_foreign(&dir, &staged, &[], false)?;
     keep_old(&store.root, id, &old)?;
     rename(&dir, &old)?;
     rename(&staged, &dir)?;
@@ -183,27 +184,113 @@ pub(crate) fn migrate_locked(store: &Store, id: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Move every real top-level entry of `from` that the store does not own into `to`, unless `to`
-/// already has that name: the old layout's names ([`LEGACY_NAMES`]), `manifest.json`, `owned`
-/// (the previous manifest's top-level names) and links (old aliases) stay behind.
-pub(crate) fn carry_foreign(from: &Path, to: &Path, owned: &[String]) -> Result<()> {
-    let Ok(entries) = fs::read_dir(from) else {
-        return Ok(());
+/// Move every real file and folder of `from` that the store does not own into `to`. The old
+/// layout's names ([`LEGACY_NAMES`]), `manifest.json`, the files `owned` lists (paths relative to
+/// `from`, `/`-separated) and links (old aliases) stay behind; in a folder that holds owned files,
+/// only the others move. What `to` already has under the same name wins: the old one stays behind,
+/// or, with `keep_both`, moves in as `<name>.previous` unless the bytes are the same.
+pub(crate) fn carry_foreign(
+    from: &Path,
+    to: &Path,
+    owned: &[String],
+    keep_both: bool,
+) -> Result<()> {
+    let reserved = |name: &str| name == "manifest.json" || LEGACY_NAMES.contains(&name);
+    carry_level(from, to, owned, keep_both, &reserved)
+}
+
+fn carry_level(
+    from: &Path,
+    to: &Path,
+    owned: &[String],
+    keep_both: bool,
+    reserved: &dyn Fn(&str) -> bool,
+) -> Result<()> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    // Listed in full first: moving entries out while reading the folder can skip some.
+    let entries = match fs::read_dir(from).and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>())
+    {
+        Ok(entries) => entries,
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => return Ok(()),
+        Err(e) => return Err(Error::io(from.display(), e)),
     };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(text) = name.to_str() else { continue };
-        let path = entry.path();
-        if LEGACY_NAMES.contains(&text)
-            || text == "manifest.json"
-            || owned.iter().any(|o| o == text)
-            || is_link(&path)
-            || exists(&to.join(&name))
-        {
+    for entry in entries {
+        let (name, path) = (entry.file_name(), entry.path());
+        // A name that is not UTF-8 is in no manifest: it is the app's.
+        let text = name.to_str().unwrap_or_default();
+        if is_link(&path) || reserved(text) || owned.iter().any(|o| o == text) {
             continue;
         }
-        fs::rename(&path, to.join(&name))
-            .map_err(|e| Error::io(format!("keep {}", path.display()), e))?;
+        let mut target = to.join(&name);
+        let inside: Vec<String> = owned
+            .iter()
+            .filter_map(|o| o.strip_prefix(text)?.strip_prefix('/'))
+            .map(String::from)
+            .collect();
+        if !inside.is_empty() {
+            carry_level(&path, &target, &inside, keep_both, &|_| false)?;
+            continue;
+        }
+        if exists(&target) {
+            if !keep_both || same_bytes(&path, &target) {
+                continue;
+            }
+            target = free_name(to, &name);
+        }
+        fs::create_dir_all(to).map_err(|e| Error::io(to.display(), e))?;
+        fs::rename(&path, &target).map_err(|e| Error::io(format!("keep {}", path.display()), e))?;
     }
     Ok(())
+}
+
+/// `<name>.previous` in `dir`, or `<name>.previous.<n>` with the first free `n`.
+fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    let mut base = name.to_os_string();
+    base.push(".previous");
+    (0u32..)
+        .map(|n| {
+            let mut name = base.clone();
+            if n > 0 {
+                name.push(format!(".{n}"));
+            }
+            dir.join(name)
+        })
+        .find(|p| !exists(p))
+        .expect("an unbounded range has a free name")
+}
+
+/// Two real files with the same content. Anything unreadable counts as different.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let (Ok(x), Ok(y)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else {
+        return false;
+    };
+    if !x.is_file() || !y.is_file() || x.len() != y.len() {
+        return false;
+    }
+    // An adopted model is hard-linked: gigabytes that need no reading.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (x.dev(), x.ino()) == (y.dev(), y.ino()) {
+            return true;
+        }
+    }
+    let open = |p: &Path| fs::File::open(p).map(|f| BufReader::with_capacity(1 << 20, f));
+    let (Ok(mut a), Ok(mut b)) = (open(a), open(b)) else {
+        return false;
+    };
+    loop {
+        let (Ok(x), Ok(y)) = (a.fill_buf(), b.fill_buf()) else {
+            return false;
+        };
+        let n = x.len().min(y.len());
+        if n == 0 {
+            return x.len() == y.len();
+        }
+        if x[..n] != y[..n] {
+            return false;
+        }
+        a.consume(n);
+        b.consume(n);
+    }
 }

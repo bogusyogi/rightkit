@@ -959,18 +959,7 @@ impl Store {
             }
             Ok(())
         };
-        // Top-level names the previous entry's manifest owns; everything else in it is the app's.
-        let owned: Vec<String> = crate::suite::manifest::read_manifest(&dest)
-            .ok()
-            .flatten()
-            .map(|m| {
-                m.files
-                    .iter()
-                    .filter(|f| f.shared.is_none())
-                    .filter_map(|f| f.path.split('/').next().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let io = |e: String| Error::new(ErrorCode::Io, e);
         let aside = self.aside_dir(&id)?;
         let had_previous = fs::symlink_metadata(&dest).is_ok();
         // A running app may have the live entry loaded: replacing it then must not rename files
@@ -983,7 +972,7 @@ impl Store {
             None
         };
         if had_previous {
-            remove_tree(&aside)?;
+            crate::suite::archive::drop_aside(&aside).map_err(io)?;
             // Windows refuses to move a folder while a program has a file in it open: that is a
             // model in use, reported as such, with the installed entry exactly as it was.
             fs::rename(&dest, &aside).map_err(|e| in_use_or_io(&id, &dest, e))?;
@@ -998,8 +987,8 @@ impl Store {
         crash(CrashPoint::AfterSwap)?;
         crash(CrashPoint::AfterState)?;
         if had_previous {
-            crate::legacy_layout::carry_foreign(&aside, &dest, &owned)?;
-            remove_tree(&aside)?;
+            crate::suite::archive::carry_own_files(&aside, &dest).map_err(io)?;
+            crate::suite::archive::drop_aside(&aside).map_err(io)?;
         }
         self.tidy_incoming(&id);
         let previous = state.active.clone().filter(|a| a != key);
