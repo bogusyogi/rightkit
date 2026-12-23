@@ -15,12 +15,11 @@
 //! - **both**.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use rightkit_agent_engine_protocol::{ProtocolEvent, TranscriptMessage};
 
-use crate::api::{lock_recover, now_iso, touch_session, DaemonState};
+use crate::api::{lock_recover, now_iso, touch_session, DaemonState, LiveSession};
 
 /// A rewind (or redo) command for the engine task (which owns the engine transcript).
 pub(crate) struct RewindRequest {
@@ -34,8 +33,7 @@ pub(crate) struct RewindRequest {
 /// check it again on the engine task.
 struct RewindTarget {
     point: RewindPoint,
-    history: Arc<Mutex<Vec<TranscriptMessage>>>,
-    pending_admissions: Arc<AtomicUsize>,
+    live: Arc<LiveSession>,
     /// Where the removed messages go, kept for redo.
     removed: tokio::sync::oneshot::Sender<RemovedTails>,
 }
@@ -106,10 +104,10 @@ impl RewindRequest {
             None => engine.trim_before_last_user(),
             // A prompt the engine has not begun is in the history and not yet in its
             // transcript, so the count would name an older one.
-            Some(target) if target.pending_admissions.load(Ordering::Acquire) > 0 => None,
+            Some(target) if target.live.prompt_waiting() => None,
             Some(target) => {
                 let tails = cut_both(
-                    &mut lock_recover(&target.history, "session.transcript"),
+                    &mut lock_recover(&target.live.transcript, "session.transcript"),
                     &target.point,
                     |point| {
                         engine.take_tail_before_user_matching(
@@ -497,8 +495,7 @@ pub(crate) async fn rewind_to_message(
         let (removed_tx, removed_rx) = tokio::sync::oneshot::channel::<RemovedTails>();
         let target = RewindTarget {
             point: point.clone(),
-            history: live.transcript.clone(),
-            pending_admissions: live.pending_admissions.clone(),
+            live: live.clone(),
             removed: removed_tx,
         };
         live.rewind_tx

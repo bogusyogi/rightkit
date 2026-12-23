@@ -76,6 +76,9 @@ pub struct LiveSession {
     /// updates treat queued work as busy so a switch never lands between
     /// admission and the first provider request of that turn.
     pub pending_admissions: Arc<std::sync::atomic::AtomicUsize>,
+    /// Prompts being accepted: from before they enter `transcript` until they are handed to the
+    /// engine (then counted in `pending_admissions`) or refused. See [`Self::accept_prompt`].
+    pub(crate) accepting_prompts: Arc<std::sync::atomic::AtomicUsize>,
     pub workspace_root: String,
     pub role: Option<String>,
     pub parent_session_id: Option<String>,
@@ -287,7 +290,31 @@ impl Drop for PendingElicitationCleanup {
     }
 }
 
+/// One prompt counted in [`LiveSession::accepting_prompts`] until this is dropped.
+pub(crate) struct AcceptingPrompt(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for AcceptingPrompt {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
 impl LiveSession {
+    /// Take this before a prompt enters `transcript`, and hold it until the engine has it.
+    pub(crate) fn accept_prompt(&self) -> AcceptingPrompt {
+        self.accepting_prompts
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        AcceptingPrompt(self.accepting_prompts.clone())
+    }
+
+    /// True while `transcript` may hold a prompt whose turn the engine has not begun.
+    pub(crate) fn prompt_waiting(&self) -> bool {
+        // In the order a prompt passes through them, so none is missed in between.
+        [&self.accepting_prompts, &self.pending_admissions]
+            .into_iter()
+            .any(|count| count.load(std::sync::atomic::Ordering::Acquire) > 0)
+    }
+
     /// Tell the engine task this session was removed, so its loop ends.
     pub(crate) fn mark_removed(&self) {
         let _ = self.removed_tx.send(true);

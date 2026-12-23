@@ -104,6 +104,7 @@ impl DaemonState {
             .ok_or_else(|| format!("session '{id}' not found"))?;
         touch_session(&live);
         let trust = trust_envelope(trust_level, source, text);
+        let _accepting = live.accept_prompt();
         lock_recover(&live.transcript, "session.transcript").push(TranscriptMessage::User {
             id: format!("user-{}", now_millis()),
             created_at: now_iso(),
@@ -213,6 +214,7 @@ impl DaemonState {
                 .unwrap_or_default()
         );
         let trust = trust_envelope(ContentTrust::RemoteAgentUntrusted, &source, text);
+        let _accepting = live.accept_prompt();
         lock_recover(&live.transcript, "session.transcript").push(TranscriptMessage::User {
             id: format!("remote-user-{}", now_millis()),
             created_at: now_iso(),
@@ -306,6 +308,7 @@ impl DaemonState {
             pinned: true,
             attachments: Vec::new(),
         };
+        let _accepting = live.accept_prompt();
         lock_recover(&live.transcript, "session.transcript").push(message);
         let seq = live.conduit.next_seq();
         live.conduit.publish(ProtocolEvent::UserMessageSubmitted {

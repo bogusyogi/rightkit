@@ -406,6 +406,7 @@ pub(crate) async fn post_message(
     };
     evt005_qualification_fault("after_admission_before_dispatch");
     let user_message_id = format!("user-{user_seq}");
+    let _accepting = live.accept_prompt();
     // The transcript guard must not be part of this future's state: holding a
     // std MutexGuard across the await below makes the handler non-Send and the
     // axum route fails to compile. A block scope guarantees it is released.
