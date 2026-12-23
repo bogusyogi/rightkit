@@ -228,7 +228,10 @@ fn restores_secrets_for(tool: &str) -> bool {
         || name.starts_with("list_mcp_")
         || name.starts_with("read_mcp_")
         || name.starts_with("browser_")
-        || matches!(name.as_str(), "web_search" | "recursive_fetch"))
+        || matches!(
+            name.as_str(),
+            "web_search" | "recursive_fetch" | "image_generate"
+        ))
 }
 
 fn flush(r: &SecretRedactor, carry: &mut String, out: &mut Vec<Result<LlmStreamEvent, String>>) {

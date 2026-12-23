@@ -114,6 +114,8 @@ fn prepare_actual_message_request(
         &client.base_url,
     )?;
     if client.request_authority.is_none() && (!continuation || client.direct_dispatch) {
+        let mut body = body.clone();
+        crate::agent_providers::secret_mask::mask_request_secrets(&mut body);
         let rendered_body = body.to_string();
         let modality = if rendered_body.contains("image_url")
             || rendered_body.contains("\"type\":\"image\"")
@@ -123,7 +125,7 @@ fn prepare_actual_message_request(
             PreparedModalityV1::TextOnly
         };
         let (mut prepared, measured) = prepare_and_admit_message_body(
-            body,
+            &body,
             client.base_url.clone(),
             client.model_id.clone(),
             ANTHROPIC_MESSAGE_SERIALIZER_GENERATION_V1,
@@ -2638,6 +2640,32 @@ mod tests {
     fn string_user_content_is_untouched() {
         let (_, out) = anthropic_messages(vec![json!({"role":"user","content":"hello"})]);
         assert_eq!(out[0]["content"], "hello");
+    }
+
+    #[test]
+    fn a_key_in_the_transcript_is_not_in_the_prepared_messages_body() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let client = AnthropicCompatClient::new("key", "claude-sonnet-4-5", "http://127.0.0.1:9");
+        let secret = format!("sk-{}", "FAKE".repeat(8));
+        let body = json!({
+            "model": "claude-sonnet-4-5",
+            "system": [{"type": "text", "text": "Summarize."}],
+            "messages": [
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "the password: something123", "signature": "SIG"},
+                    {"type": "tool_use", "id": "c", "name": "login", "input": {"password": "correct horse"}}]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "c", "content": secret}]}
+            ]
+        });
+        let prepared = prepare_actual_message_request(&client, &body, false).unwrap();
+        let sent: Value = serde_json::from_slice(&prepared.bytes).unwrap();
+        assert!(!sent.to_string().contains("FAKE"), "{sent}");
+        assert!(!sent.to_string().contains("correct horse"), "{sent}");
+        assert_eq!(
+            sent["messages"][0]["content"][0], body["messages"][0]["content"][0],
+            "a signed thinking block is sent as the provider wrote it"
+        );
     }
 
     #[test]

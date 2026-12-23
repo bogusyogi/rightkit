@@ -32,6 +32,7 @@ mod reasoning_store;
 pub mod registry;
 pub mod registry_meta;
 pub mod replay;
+pub mod secret_mask;
 pub mod subscription_auth;
 pub mod token_plan_auth;
 pub mod tool_emulation;

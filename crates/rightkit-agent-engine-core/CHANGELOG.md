@@ -1,6 +1,7 @@
 # Changelog
 ## 0.3.0
 
+- **Security:** a key placeholder in an `image_generate` prompt is no longer turned back into the key, as for the other tools that send their arguments to a third party. Not compiled.
 - Security: while a call is still being judged, the check for a new test file reads only below the workspace. A path to another computer (`\\server\share`, any mix of slashes), outside the workspace or through `..` is judged by its text, and an entry that cannot be read no longer counts as a new file, which had allowed the write (bogusyogi/coderight#567).
 - A provider status error that arrives after reply content is retried even when the transport re-sent the same request earlier; it used to fail the run (bogusyogi/coderight#556).
 - "Approve and clear context" stays cleared after a restart: replaying it no longer brings back skill reads, open obligations or summaries from before it. Such a `sessionCompacted` event now carries `retained_turns` = `u32::MAX` (bogusyogi/coderight#66).

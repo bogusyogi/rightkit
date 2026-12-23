@@ -647,7 +647,7 @@ pub fn prepare_authorized_request(
     continuation: bool,
 ) -> Result<PreparedProviderRequestV1, ProviderError> {
     let draft_model = draft_body.get("model").cloned();
-    let (body, identity, authorization_id) = if let Some(authority) = authority {
+    let (mut body, identity, authorization_id) = if let Some(authority) = authority {
         let (identity, response) =
             authority.authorize(draft_body, profile.clone(), continuation)?;
         (
@@ -667,6 +667,8 @@ pub fn prepare_authorized_request(
         }
         .into());
     }
+    // After the authority: the context it adds is masked too.
+    crate::agent_providers::secret_mask::mask_request_secrets(&mut body);
     let model_id = body
         .get("model")
         .and_then(serde_json::Value::as_str)
@@ -1776,6 +1778,46 @@ mod tests {
 
     fn profile(route: &str) -> CapacityProfileV1 {
         CapacityProfileV1::new(8192, 128, "model", route, Some("catalog-v1".into()))
+    }
+
+    #[test]
+    fn a_key_in_the_draft_or_in_the_added_context_is_masked() {
+        struct AddsContext;
+        impl RequestAuthorityV1 for AddsContext {
+            fn authorize(
+                &self,
+                input: RequestAuthorityInputV1,
+            ) -> Result<RequestAuthorityResponseV1, RequestAuthorityErrorV1> {
+                let mut final_body = input.draft_body;
+                final_body["messages"][0]["content"] = format!(
+                    "{} context sk-{}",
+                    final_body["messages"][0]["content"].as_str().unwrap(),
+                    "FAKECTX".repeat(4)
+                )
+                .into();
+                Ok(RequestAuthorityResponseV1 {
+                    authorization_id: "opaque".into(),
+                    final_body,
+                })
+            }
+        }
+        let binding = RequestAuthorityBindingV1::new(
+            ProviderRequestIdentityV1 {
+                session_id: "session".into(),
+                task_id: "task".into(),
+                request_id: "request".into(),
+                generation: 1,
+            },
+            Arc::new(AddsContext),
+        );
+        let draft = serde_json::json!({"model": "model", "messages": [
+            {"role": "user", "content": format!("sk-{}", "FAKE".repeat(8))}]});
+        let prepared =
+            prepare_authorized_request(draft, profile("route"), 1, None, Some(&binding), false)
+                .unwrap();
+        let sent = String::from_utf8(prepared.bytes.to_vec()).unwrap();
+        assert!(!sent.contains("FAKE"), "{sent}");
+        assert_eq!(sent.matches("[[CR_SECRET_APIKEY_REDACTED]]").count(), 2);
     }
 
     #[test]

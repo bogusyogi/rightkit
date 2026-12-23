@@ -794,6 +794,8 @@ impl ResponsesClient {
         if let Some(effort) = &self.reasoning_effort {
             body["reasoning"] = json!({ "effort": effort });
         }
+        // This route has its own transport; the other two mask inside `rightkit-llm`.
+        rightkit_llm::agent_providers::secret_mask::mask_request_secrets(&mut body);
         body
     }
 
@@ -1424,6 +1426,9 @@ mod tests {
             client.request_body(&[user("hello")], &[])["reasoning"]["effort"],
             "high"
         );
+        let secret = format!("my key is sk-{}", "FAKE".repeat(8));
+        let body = client.request_body(&[user(&secret)], &[]).to_string();
+        assert!(!body.contains("FAKE"), "{body}");
     }
 
     #[test]

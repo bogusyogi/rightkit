@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rightkit_agent_engine_core::llm::LlmClient;
+use rightkit_agent_engine_core::secret_redaction::SecretRedactor;
 use rightkit_agent_engine_protocol::ArtifactRow as ProtocolArtifact;
 use rightkit_agent_engine_protocol::{ProtocolEvent, TaskNode, TaskState, TranscriptMessage};
 use rightkit_agent_engine_tasks::TaskGraph;

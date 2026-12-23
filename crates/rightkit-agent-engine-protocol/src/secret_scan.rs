@@ -277,8 +277,31 @@ pub fn find_secrets(text: &str) -> Vec<SecretSpan> {
         }
     }
     found.extend(pem);
-    found.sort_by_key(|s| s.start);
-    found
+    found.sort_by_key(|s| (s.start, std::cmp::Reverse(s.end)));
+    // `PRIVATE_KEY="-----BEGIN ..."` is both an assigned value and a PEM block. Callers slice
+    // between spans, so spans that overlap become one.
+    let mut spans: Vec<SecretSpan> = Vec::with_capacity(found.len());
+    for span in found {
+        match spans.last_mut() {
+            Some(last) if span.start < last.end => last.end = last.end.max(span.end),
+            _ => spans.push(span),
+        }
+    }
+    spans
+}
+
+/// Whether `value`, stored under `name` in structured data (a JSON member), is a secret as a
+/// whole. The same names and limits as `NAME=value` in text; a value that already carries a
+/// placeholder is not one.
+pub fn is_secret_value(name: &str, value: &str) -> bool {
+    if value.contains(SECRET_PLACEHOLDER_OPEN) {
+        return false;
+    }
+    if name_is_secretish(name) {
+        value.len() >= MIN_ASSIGNED_VALUE_LEN
+    } else {
+        name_is_weakly_secretish(name) && looks_random(value)
+    }
 }
 
 /// Irreversibly replace every secret with `[[CR_SECRET_<KIND>_REDACTED]]`.
@@ -385,5 +408,34 @@ mod tests {
         let s = find_secrets(t);
         assert_eq!(s.len(), 1);
         assert_eq!(s[0].kind, "PRIVATEKEY");
+    }
+
+    #[test]
+    fn an_assigned_pem_block_is_one_span_and_is_replaced_whole() {
+        let pem = concat!(
+            "-----BEGIN ",
+            "PRIVATE KEY-----\nFAKEBODY\n-----END PRIVATE KEY-----"
+        );
+        for text in [
+            format!("PRIVATE_KEY=\"{pem}\"\nNEXT=1"),
+            format!("{{\"private_key\": \"{pem}\"}}"),
+            format!("private_key: x{pem} tail"),
+        ] {
+            let spans = find_secrets(&text);
+            assert!(spans.windows(2).all(|w| w[0].end <= w[1].start), "{text}");
+            let out = redact_irreversible(&text);
+            assert!(!out.contains("FAKEBODY"), "{out}");
+            assert!(!out.contains("PRIVATE KEY-----"), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_named_value_is_judged_by_its_name() {
+        assert!(is_secret_value("password", "correct horse battery"));
+        assert!(is_secret_value("api-key", "fakevalue1"));
+        assert!(!is_secret_value("password", "short"));
+        assert!(!is_secret_value("path", "/tmp/a/long/file/name"));
+        assert!(!is_secret_value("key", "a plain setting"));
+        assert!(!is_secret_value("password", "[[CR_SECRET_ASSIGNED_1]]"));
     }
 }
