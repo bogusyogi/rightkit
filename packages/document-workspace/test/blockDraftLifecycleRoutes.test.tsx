@@ -4,6 +4,9 @@ import { useRef, useState } from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createBlockDraftRegistry, type BlockDraftIdentity } from "@rightkit/document-core/app/blockDrafts";
 import { useDocumentSaver } from "../src/app/useDocumentSaver.js";
+import { configureTestNotices } from "./testNotices.js";
+
+configureTestNotices();
 import type { LoadedDocument, ViewMode } from "@rightkit/document-core/documents/types";
 
 const md = (path: string): LoadedDocument => ({

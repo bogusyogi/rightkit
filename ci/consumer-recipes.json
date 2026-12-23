@@ -1615,6 +1615,7 @@
         "./host",
         "./package.json",
         "./platform",
+        "./settings/appearance",
         "./settings/fonts",
         "./settings/markdownReading",
         "./settings/settings",
@@ -1650,7 +1651,7 @@
       },
       "files": {
         "ci/consumers/npm/document-core/README.md": "e9c74ad94c3471dfc03722b8492c7977d2fa2654b8fb121200e862e9026109a5",
-        "ci/consumers/npm/document-core/consumer.mjs": "6279c3131b53288d222fae76f1c296a7bcbd682f1f4845039e59d7f98c1cb264",
+        "ci/consumers/npm/document-core/consumer.mjs": "d9e8b26388686c5830e25c7008999268000b08514cdefa0c6dfb88cacb5e1df7",
         "ci/consumers/npm/document-core/package.json": "069e3d52872300ef25e65b3a78f2d74f36bb90f43738503b341aced9c6b00309",
         "ci/consumers/npm/document-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -1664,8 +1665,7 @@
       "surface": [
         ".",
         "./package.json",
-        "./styles.css",
-        "./theme.css"
+        "./styles.css"
       ],
       "closure": {
         "install": {
@@ -1715,8 +1715,8 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/document-workspace/README.md": "b42f51dec6c13e377372b9611a5af357e8baa15d9c89e7f7a314107ee49082b8",
-        "ci/consumers/npm/document-workspace/consumer.mjs": "15828ba90bbadefb4611d85d0a4a24c5a19f5a4361ad1473bb7859622b227a41",
+        "ci/consumers/npm/document-workspace/README.md": "1ca17b72812e15852e24d0d4514c5f5b12b7c503b933bfd8572a8b11d149a559",
+        "ci/consumers/npm/document-workspace/consumer.mjs": "1d7c4cfd8f4f93ff2872291a3e32adaf246e92b36d309f44b43f32d41de909ac",
         "ci/consumers/npm/document-workspace/package.json": "b144842ab16411fa89a2d6333a68a4e893286091c45aad8198e7fce062a18901",
         "ci/consumers/npm/document-workspace/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- Uses `@rightkit/document-core` 0.4.0.
+
 ## 0.4.3
 
 - After inserting a heading, list, quote or footnote from the insert menu, its example words are selected, so typing replaces them. They used to stay in the text.

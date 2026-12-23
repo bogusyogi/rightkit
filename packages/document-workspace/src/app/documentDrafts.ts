@@ -1,5 +1,6 @@
 import { toast } from "@rightkit/platform-ui/headless";
 import { baseName } from "@rightkit/document-core/documents/types";
+import { notices } from "../notices.js";
 
 // ── Debounced writers (T2-1) ────────────────────────────────────────────────────────────────────
 // writeDraft/writeFileDraft below are synchronous localStorage.setItem calls — JSON.stringify-ing the
@@ -35,7 +36,7 @@ function persistDraft(path: string, write: () => void): void {
     if (draftWriteFailed.has(path)) return;
     draftWriteFailed.add(path);
     toast(
-      `Couldn't keep a recovery copy of ${baseName(path)}. Save it to keep your changes.`,
+      notices().recoveryCopyFailed(baseName(path)),
       "error",
     );
   }

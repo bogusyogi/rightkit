@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Onboarding,
   createNativeLegalReceiptPort,
@@ -18,12 +18,12 @@ import {
   legalRecordCurrent,
 } from "../state/legal.js";
 import { LegalReceiptProvider } from "../state/legalReceipt.js";
-import { App } from "./App.js";
 import { useReadyShow } from "./useReadyShow.js";
 import { logError, type DiagnosticEvent } from "@rightkit/document-core/state/diagnostics";
 import { getShell, nativeIpc } from "@rightkit/document-core/state/tauriBridge";
 import { hostAppName } from "../appName.js";
 import { workspaceConfig } from "../config.js";
+import { notices } from "../notices.js";
 
 /**
  * What the host left out of the legal configuration: `configureDocumentWorkspace({ firstRun })` (the gate's
@@ -156,12 +156,13 @@ const nativeLegalReceipt = createNativeLegalReceiptPort({
 /**
  * Top-level shell: renders the shared Right Suite legal gate (configured by the host with
  * `configureDocumentWorkspace({ firstRun })` and `configureLegal`) in place of the document workspace
- * until the native legal receipt is current, then swaps to <App/>. Fails closed: when either
+ * until the native legal receipt is current, then swaps to the host's workspace (`children`, which is
+ * not mounted before that). Fails closed: when either
  * configuration is missing it renders a blocking "Legal configuration missing" screen, never the
  * workspace. Owns the one call to useReadyShow() for BOTH paths, because the gate's window starts
  * hidden too.
  */
-export function AppRoot() {
+export function AppRoot({ children }: { children: ReactNode }) {
   const missing = useMemo(missingLegalConfiguration, []);
   const legal = useMemo(legalStep, []);
   // One read decides both the window state and the first render. An unreadable receipt counts as
@@ -217,9 +218,9 @@ export function AppRoot() {
         // The native service stamps the time, stores the record and returns what it read back.
         const record = await nativeLegalReceipt.create?.(request);
         if (!legalRecordCurrent(record)) {
-          throw new Error("The legal receipt does not match the agreement shown.");
+          throw new Error(notices().legalReceiptMismatch);
         }
-        // Restore native controls & maximize BEFORE the swap mounts <App/>, so app never mounts in
+        // Restore native controls & maximize BEFORE the swap mounts the workspace, so it never mounts in
         // fixed legal-gate state even for a single frame.
         await prepareWorkspaceWindow();
         setReceipt(record);
@@ -237,13 +238,13 @@ export function AppRoot() {
   if (legalRecordCurrent(receipt)) {
     return (
       <LegalReceiptProvider value={receipt}>
-        <App />
+        {children}
       </LegalReceiptProvider>
     );
   }
 
   // Onboarding's legal step comes first and wraps the shared LegalGate; with no further steps,
-  // accepting the receipt is the whole first run and the state swap above mounts <App/>.
+  // accepting the receipt is the whole first run and the state swap above mounts the workspace.
   return (
     <Onboarding
       settings={onboardingSettings}

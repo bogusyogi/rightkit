@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { useDocumentTabs } from "../src/app/useDocumentTabs.js";
 import { useDocumentWatcher } from "../src/app/useDocumentWatcher.js";
+import { configureTestNotices } from "./testNotices.js";
+
+configureTestNotices();
 import { fileFingerprint } from "@rightkit/document-core/state/tauriBridge";
 
 const FILE_A = "D:\\docs\\a.txt";

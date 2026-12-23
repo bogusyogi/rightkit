@@ -45,6 +45,7 @@ import { useDocumentCreation } from "./useDocumentCreation.js";
 import { useDocumentOutputActions } from "./useDocumentOutputActions.js";
 import { pinnedFirst } from "./tabs/tabPinOrder.js";
 import { setTabPinned, useTabPins } from "./tabs/tabPinStore.js";
+import { notices } from "../notices.js";
 
 const EMPTY_PENDING_SAVE_PATHS: ReadonlySet<string> = new Set();
 
@@ -398,7 +399,7 @@ export function useDocuments(deps: {
   const onSaveFlushed = useCallback(
     async (doc: LoadedDocument, options?: { silent?: boolean }) => {
       if (isUnchangedFile(doc.path)) {
-        if (!options?.silent) toast("No changes to save");
+        if (!options?.silent) toast(notices().noChangesToSave);
         return doc.path;
       }
       flushDraft(doc.path);
@@ -409,7 +410,7 @@ export function useDocuments(deps: {
   const onDocxSaveCommand = useCallback(
     async (path: string, buffer: ArrayBuffer) => {
       if (isUnchangedFile(path)) {
-        toast("No changes to save");
+        toast(notices().noChangesToSave);
         return true;
       }
       return onDocxSave(path, buffer);
@@ -548,7 +549,7 @@ export function useDocuments(deps: {
           // PDF edits are positions in the bytes that were opened, so they cannot go onto another
           // version of the file. They stay in the tab, and a save asks again.
           setError(
-            "This PDF changed on disk, so your edits can't be saved to it. They stay open here until you reload.",
+            notices().pdfChangedOnDisk,
           );
           return;
         }
@@ -559,7 +560,7 @@ export function useDocuments(deps: {
       try {
         const loaded = await readDocument(path);
         if (!loaded.sourceSha256) {
-          setError("Couldn't refresh file identity before overwrite.");
+          setError(notices().fileIdentityRefreshFailed);
           return;
         }
         if (loaded.fingerprint) fingerprints.current.set(path, loaded.fingerprint);

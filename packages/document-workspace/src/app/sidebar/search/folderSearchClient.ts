@@ -8,6 +8,7 @@
 import { isTauri } from "@rightkit/platform-ui";
 import { invoke, nativeIpc } from "@rightkit/document-core/state/shellClient";
 import type { FolderSearchBatch, FolderSearchOptions } from "./folderSearchModel.js";
+import { notices } from "../../../notices.js";
 
 export const FOLDER_SEARCH_BATCH_EVENT = "folder-search-batch";
 
@@ -15,9 +16,6 @@ export interface FolderSearchBatchEvent {
   searchId: number;
   batch: FolderSearchBatch;
 }
-
-export const FOLDER_SEARCH_UNAVAILABLE =
-  "Folder search runs in the desktop app. Open the app to search this folder.";
 
 export function folderSearchAvailable(): boolean {
   return isTauri();
@@ -30,7 +28,7 @@ export async function startFolderSearch(
   query: string,
   options: FolderSearchOptions,
 ): Promise<void> {
-  if (!isTauri()) throw new Error(FOLDER_SEARCH_UNAVAILABLE);
+  if (!isTauri()) throw new Error(notices().folderSearchUnavailable);
   await invoke<void>("folder_search_start", {
     searchId,
     root,

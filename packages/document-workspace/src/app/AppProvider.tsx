@@ -2,7 +2,7 @@ import { hostAppName } from "@rightkit/document-core/host";
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { useSplitView } from "./split/useSplitView.js";
 import { useSplitNarrow } from "./split/useSplitNarrow.js";
-import type { TabStripProps } from "./tabs/TabStrip.js";
+import type { TabStripProps } from "./tabs/tabStripProps.js";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import { useReadEdit } from "./useReadEdit.js";
 import { useSearchJumpSource } from "./sidebar/search/useSearchJumpSource.js";
@@ -16,6 +16,7 @@ import { useAppTabChrome } from "./useAppTabChrome.js";
 import { useAppCommands } from "./useAppCommands.js";
 import { useAppSlots } from "./useAppSlots.js";
 import { writeClipboardText } from "@rightkit/document-core/state/tauriBridge";
+import { notices } from "../notices.js";
 
 /**
  * Hook composition for the whole app shell. Hook call order matches the original useAppState exactly:
@@ -92,7 +93,7 @@ function useAppState() {
     openFind,
     toggleFind,
     closeFind,
-    findBarEl,
+    findBarProps,
     canOpenFind,
     findOpen,
     findMode,
@@ -140,8 +141,8 @@ function useAppState() {
     activeTextLike && active
       ? () =>
           void writeClipboardText(activeText)
-            .then(() => toast("Document contents copied", "success"))
-            .catch(() => toast("Couldn't copy to clipboard", "error"))
+            .then(() => toast(notices().documentContentsCopied, "success"))
+            .catch(() => toast(notices().clipboardCopyFailed, "error"))
       : null;
 
   const {
@@ -211,7 +212,7 @@ function useAppState() {
       setTabOverviewOpen,
     });
 
-  const { onOpenPathForRouter, menuSlot, modeSlot } = useAppSlots({
+  const { onOpenPathForRouter, menuProps, modeProps } = useAppSlots({
     docs,
     active,
     view,
@@ -261,8 +262,8 @@ function useAppState() {
     handleOpenSettings,
     sidebarMode,
     setSidebarOpen,
-    menuSlot,
-    modeSlot,
+    menuProps,
+    modeProps,
     active,
     activeIndex,
     activeEditable,
@@ -285,7 +286,7 @@ function useAppState() {
     inspectorOpen,
     toggleInspector,
     closeInspector,
-    findBarEl,
+    findBarProps,
     canOpenFind,
     findOpen,
     zoom,
