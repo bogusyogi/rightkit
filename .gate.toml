@@ -165,6 +165,12 @@ extra_build = [
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
 
+[workspace.rightkit-agent-policy]
+features = "legion"
+
+[workspace.rightkit-agent-engine-storage]
+features = "workflow"
+
 [workspace.rightkit-agents]
 features = "driver_host,session"
 

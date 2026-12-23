@@ -2082,3 +2082,174 @@ mod share_lifetime_tests {
         assert!(parse_share_lifetime("18446744073709551615d").is_err());
     }
 }
+
+#[cfg(test)]
+mod launch_layout_tests {
+    use super::*;
+    use clap::Parser as _;
+
+    #[test]
+    fn launch_flags_route_to_the_interactive_launch_not_a_subcommand() {
+        let argv = |parts: &[&str]| parts.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        for parts in [
+            &["app", "--yolo"][..],
+            &["app", "--ask"],
+            &["app", "--accept-edits", "--plain"],
+            &["app", "--auto", "--model", "openai/gpt-x"],
+            &["app", "--model=gpt-x"],
+            &["app", "-p", "do the thing"],
+            &["app", "--print", "do the thing", "--yolo"],
+            // Missing value still routes to LaunchCli so clap reports it.
+            &["app", "-p"],
+        ] {
+            assert!(interactive_layout_invocation(&argv(parts)), "{parts:?}");
+        }
+        for parts in [
+            &["app", "run", "hi"][..],
+            &["app", "--yolo", "run", "hi"],
+            &["app", "--help"],
+            &["app", "--bogus"],
+        ] {
+            assert!(!interactive_layout_invocation(&argv(parts)), "{parts:?}");
+        }
+    }
+
+    #[test]
+    fn print_launch_reuses_the_run_command_with_resolved_route() {
+        let launch = LaunchCli::try_parse_from(["app", "-p", "x", "--yolo"]).unwrap();
+        let argv = print_launch_run_argv(&launch, "--weird prompt", Some(("openai", "gpt-x")));
+        let cli = Cli::try_parse_from(&argv).expect("synthetic run argv parses");
+        match cli.command {
+            Command::Run { args, .. } => {
+                assert!(args.print);
+                assert_eq!(args.prompt.as_deref(), Some("--weird prompt"));
+                assert_eq!(args.provider.as_deref(), Some("openai"));
+                assert_eq!(args.model.as_deref(), Some("gpt-x"));
+            }
+            other => panic!("expected the run command, got {other:?}"),
+        }
+        // No `--model`: the run command resolves its own default route.
+        let argv = print_launch_run_argv(&launch, "hi", None);
+        assert!(!argv.iter().any(|a| a == "--model" || a == "--provider"));
+    }
+
+    #[test]
+    fn p17_launch_tool_flags_are_layout_flags_and_reach_print_run() {
+        let raw: Vec<String> = [
+            "app",
+            "--tools",
+            "read_file",
+            "--exclude-tools=shell",
+            "--no-mcp",
+            "hello",
+        ]
+        .iter()
+        .map(|part| part.to_string())
+        .collect();
+        assert!(interactive_layout_invocation(&raw));
+        let launch = LaunchCli::try_parse_from(&raw).unwrap();
+        let argv = print_launch_run_argv(&launch, "hello", None);
+        match Cli::try_parse_from(&argv)
+            .expect("synthetic run argv parses")
+            .command
+        {
+            Command::Run { args, .. } => {
+                assert_eq!(args.tools, vec!["read_file"]);
+                assert_eq!(args.exclude_tools, vec!["shell"]);
+                assert!(args.no_mcp);
+            }
+            other => panic!("expected the run command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn p17_unknown_only_launch_tool_globs_are_a_usage_error() {
+        let launch = LaunchCli::try_parse_from(["app", "--tools", "nope_*"]).unwrap();
+        let error = install_launch_tool_filters(&launch).unwrap_err();
+        assert!(error.contains("--tools"), "{error}");
+    }
+
+    #[test]
+    fn print_launch_argv_carries_preset_system_prompt() {
+        let mut launch = LaunchCli::try_parse_from(["app", "-p", "hi"]).unwrap();
+        launch.preset_system_prompt = Some("be brief".into());
+        let argv = print_launch_run_argv(&launch, "hi", None);
+        let at = argv
+            .iter()
+            .position(|a| a == "--append-system-prompt")
+            .unwrap();
+        assert_eq!(argv[at + 1], "be brief");
+    }
+
+    #[test]
+    fn print_launch_argv_carries_images() {
+        let launch = LaunchCli::try_parse_from([
+            "app",
+            "--image",
+            "a.png",
+            "--image",
+            "b.png",
+            "-p",
+            "hi",
+        ])
+        .unwrap();
+        let argv = print_launch_run_argv(&launch, "hi", None);
+        let images: Vec<&String> = argv
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| *a == "--image")
+            .map(|(i, _)| &argv[i + 1])
+            .collect();
+        assert_eq!(images, ["a.png", "b.png"]);
+        assert!(
+            argv.iter().position(|a| a == "--image").unwrap()
+                < argv.iter().position(|a| a == "--").unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod trust_command_tests {
+    use super::{trust_command_refusal, trust_workspace};
+
+    /// R38: `trust` is granted only by a person at a terminal, never by a flag.
+    #[test]
+    fn trust_is_refused_for_yes_and_without_a_person_at_a_terminal() {
+        assert!(trust_command_refusal(true, true).is_some_and(|r| r.contains("--yes")));
+        assert!(trust_command_refusal(false, false).is_some_and(|r| r.contains("terminal")));
+        assert_eq!(trust_command_refusal(false, true), None);
+    }
+
+    #[cfg(feature = "state-store-env")]
+    #[test]
+    fn trusting_a_workspace_persists_only_that_workspace_in_the_trust_store() {
+        let _env = crate::test_support::process_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().canonicalize().unwrap().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let store_file = dir.path().join("workspace-trust.json");
+        let variable = rightkit_agent_config::env_name("WORKSPACE_TRUST_STORE");
+        let previous = std::env::var_os(&variable);
+        std::env::set_var(&variable, &store_file);
+        let root = workspace.to_string_lossy().into_owned();
+        let outcome = trust_workspace(&root);
+        match previous {
+            Some(value) => std::env::set_var(&variable, value),
+            None => std::env::remove_var(&variable),
+        }
+        outcome.expect("trust the workspace");
+
+        let store: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&store_file).unwrap()).unwrap();
+        let projects = store["projects"].as_object().expect("workspace records");
+        assert_eq!(projects.len(), 1, "{store}");
+        let record = projects
+            .get(&crate::api::workspace_trust_key(&root))
+            .expect("canonical workspace record");
+        assert_eq!(record["trust"], "trusted");
+        assert_eq!(record["approvedBy"], "user");
+        assert!(record["updatedAt"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty()));
+    }
+}

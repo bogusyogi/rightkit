@@ -1694,3 +1694,43 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod driver_lease_refusal_tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    use crate::api::{build_router, DaemonState};
+
+    /// A driver start without a valid capability lease fails closed, and an
+    /// unknown session answers the same way as a bad lease.
+    #[tokio::test]
+    async fn driver_start_without_a_valid_lease_is_unauthorized() {
+        let state = DaemonState::new("");
+        let workspace = tempfile::tempdir().unwrap();
+        state.create_session(
+            "s-lease",
+            None,
+            &workspace.path().to_string_lossy(),
+            "Lease",
+            None,
+        );
+        let app = build_router(state);
+        for session in ["s-lease", "s-unknown"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/sessions/{session}/driver/start"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"bindingId":"unauthorized-binding"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{session}");
+        }
+    }
+}

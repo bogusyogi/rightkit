@@ -1251,3 +1251,87 @@ impl Cell for RoleMarkedCell {
         cell.display_lines(width, theme)
     }
 }
+
+#[cfg(test)]
+mod card_interaction_tests {
+    use super::*;
+    use crate::terminal::{Background, ColorDepth};
+    use crossterm::event::KeyEvent;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn overlay(command: &str) -> ApprovalOverlay {
+        let mut overlay = ApprovalOverlay::new("s1");
+        assert!(overlay.enqueue(ApprovalRequest::new(
+            "s1",
+            "call-1",
+            ApprovalKind::Exec {
+                command: command.to_string(),
+                cwd: None,
+                reason: None,
+                writes: None,
+                network: None,
+            },
+            vec![
+                ApprovalDecision::Approved,
+                ApprovalDecision::ApprovedForSession,
+                ApprovalDecision::Denied,
+                ApprovalDecision::Redirect,
+            ],
+        )));
+        overlay
+    }
+
+    fn draw(overlay: &mut ApprovalOverlay) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let theme = Theme::new(Background::Dark, ColorDepth::Monochrome);
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                overlay.render(frame, area, &theme);
+            })
+            .unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    }
+
+    fn press(overlay: &mut ApprovalOverlay, code: KeyCode) {
+        overlay.handle(&Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    }
+
+    fn resolved(decision: ApprovalDecision) -> Vec<ApprovalIntent> {
+        vec![ApprovalIntent::Resolve {
+            session_id: "s1".into(),
+            request_id: "call-1".into(),
+            decision,
+        }]
+    }
+
+    #[test]
+    fn arrow_keys_move_the_card_selection_and_enter_decides() {
+        let mut card = overlay("echo arrow-choice");
+        draw(&mut card);
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Up, KeyCode::Enter] {
+            press(&mut card, code);
+        }
+        assert_eq!(
+            card.drain_intents(),
+            resolved(ApprovalDecision::ApprovedForSession)
+        );
+        assert!(card.is_complete());
+    }
+
+    #[test]
+    fn hostile_command_bytes_never_reach_the_drawn_card() {
+        let mut card = overlay("echo a; # \u{1b}]0;PWNED-TITLE\u{7}");
+        let screen = draw(&mut card);
+        assert!(screen.contains("echo a"), "{screen}");
+        assert!(!screen.contains('\u{1b}'), "{screen:?}");
+        assert!(!screen.contains('\u{7}'), "{screen:?}");
+    }
+}

@@ -211,3 +211,23 @@ fn the_scan_reads_method_chains_and_skips_test_items() {
     assert_eq!(without_test_items(src), "keep\n\nalso");
     assert_eq!(without_test_items("a #[cfg(test)] mod t; b"), "a  b");
 }
+
+/// OPS-004: the other direction. A contract entry whose path or method the
+/// router does not serve would answer a client 404 or 405.
+#[test]
+fn every_contract_route_is_served() {
+    let served = served_routes();
+    let unserved: Vec<String> = crate::api_contract::declared_endpoints()
+        .iter()
+        .filter(|endpoint| {
+            !served.contains_key(&(endpoint.method.to_string(), normalised(endpoint.path)))
+        })
+        .map(|endpoint| format!("{} {}", endpoint.method, endpoint.path))
+        .collect();
+    assert!(
+        unserved.is_empty(),
+        "{} contract routes are not served:\n{}",
+        unserved.len(),
+        unserved.join("\n")
+    );
+}

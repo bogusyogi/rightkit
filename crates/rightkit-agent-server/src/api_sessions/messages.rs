@@ -1590,3 +1590,147 @@ mod machine_contract_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod restart_retry_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    const KEY: &str = "restart-nonce";
+    const TEXT: &str = "stable body";
+
+    /// The durable state a daemon leaves when it dies after admitting a prompt,
+    /// optionally after fencing its provider dispatch, then a fresh daemon on it.
+    fn restarted_daemon(
+        workspace: &std::path::Path,
+        fenced: bool,
+    ) -> (
+        DaemonState,
+        std::sync::Arc<tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>>,
+    ) {
+        let request: PostMessage =
+            serde_json::from_value(serde_json::json!({ "text": TEXT, "nonce": KEY }))
+                .expect("request body");
+        let digest = machine_message_digest(&request);
+        let mut store =
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
+        store
+            .create_session(&rightkit_agent_engine_storage::SessionRow {
+                id: "s-restart".into(),
+                title: "Restart".into(),
+                workspace_root: workspace.to_string_lossy().into_owned(),
+                created_at: "t".into(),
+                updated_at: "t".into(),
+                parent_session_id: None,
+                role: None,
+                status: "dormant".into(),
+                config_json: "{}".into(),
+                tags: String::new(),
+                recovery_marker: None,
+            })
+            .expect("session row");
+        store
+            .claim_idempotent_request_wire("s-restart", "post_message", KEY, &digest, "corr", "t1")
+            .expect("claim");
+        let event = ProtocolEvent::UserMessageSubmitted {
+            session_id: "s-restart".into(),
+            seq: 1,
+            created_at: "t2".into(),
+            text: TEXT.into(),
+            nonce: Some(KEY.into()),
+            trust: None,
+            attachments: Vec::new(),
+        };
+        store
+            .append_event_at_seq(
+                "s-restart",
+                1,
+                "userMessageSubmitted",
+                &serde_json::to_string(&event).expect("payload"),
+            )
+            .expect("admit");
+        if fenced {
+            assert!(store
+                .mark_idempotent_request_dispatching(
+                    "s-restart",
+                    "post_message",
+                    KEY,
+                    &digest,
+                    "t3"
+                )
+                .expect("fence"));
+        }
+        let storage = std::sync::Arc::new(tokio::sync::Mutex::new(store));
+        (DaemonState::new("").with_storage(storage.clone()), storage)
+    }
+
+    async fn retry(state: DaemonState) -> (StatusCode, serde_json::Value) {
+        let response = crate::api::build_router(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/sessions/s-restart/messages")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({ "text": TEXT, "nonce": KEY }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    async fn submitted_rows(
+        storage: &tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>,
+    ) -> usize {
+        storage
+            .lock()
+            .await
+            .all_events("s-restart")
+            .expect("durable events")
+            .into_iter()
+            .filter(|row| row.kind == "userMessageSubmitted" && row.payload_json.contains(KEY))
+            .count()
+    }
+
+    /// EVT-005 case A: the identical retry adopts the admitted turn.
+    #[tokio::test]
+    async fn retry_after_restart_adopts_an_admitted_prompt_without_duplicating_it() {
+        let workspace = tempfile::tempdir().unwrap();
+        let (state, storage) = restarted_daemon(workspace.path(), false);
+        let (status, body) = retry(state).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(submitted_rows(&storage).await, 1);
+    }
+
+    /// EVT-005 case B: a prompt whose dispatch was fenced is never sent again blindly.
+    #[tokio::test]
+    async fn retry_after_restart_refuses_a_dispatch_fenced_prompt() {
+        let workspace = tempfile::tempdir().unwrap();
+        let (state, storage) = restarted_daemon(workspace.path(), true);
+        let (status, body) = retry(state).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "idempotency_outcome_pending", "{body}");
+        assert_eq!(
+            body["schemaVersion"],
+            crate::host_identity::schema("error.v1")
+        );
+        assert_eq!(body["retryable"], true, "{body}");
+        assert_eq!(body["effectState"], "unknown", "{body}");
+        assert!(body.get("remediation").is_some(), "{body}");
+        for field in ["detail", "correlationId"] {
+            assert!(body[field].as_str().is_some_and(|value| !value.is_empty()));
+        }
+        assert_eq!(submitted_rows(&storage).await, 1);
+    }
+}

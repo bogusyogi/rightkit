@@ -488,3 +488,91 @@ fn derive_message_id(message: &TranscriptMessage, row_seq: i64) -> String {
         Fold { .. } => crate::ids::message_id(row_seq),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::AssistantMessagePhase;
+    use crate::message::TranscriptMessage;
+
+    fn assistant_with_id(id: &str) -> TranscriptMessage {
+        TranscriptMessage::Assistant {
+            id: id.into(),
+            created_at: "t".into(),
+            content: "hi".into(),
+            reasoning_content: None,
+            tool_calls: vec![],
+            pinned: false,
+            origin: None,
+        }
+    }
+
+    #[test]
+    fn set_seq_rewrites_every_variant() {
+        let mut ev = ProtocolEvent::AssistantDelta {
+            session_id: "s".into(),
+            seq: 0,
+            created_at: "t".into(),
+            text: "x".into(),
+            is_reasoning: false,
+        };
+        ev.set_seq(42);
+        assert_eq!(ev.seq(), 42);
+
+        let mut ev = ProtocolEvent::ModelRouteDecision {
+            session_id: "s".into(),
+            seq: 0,
+            created_at: "t".into(),
+            decision: crate::event::ModelRouteDecisionPayload {
+                agent_role: "default".into(),
+                model_id: "test-model".into(),
+                tier: "cheap".into(),
+                reason: "unit-test".into(),
+                signals_digest: "0".into(),
+                price_snapshot: crate::event::PriceSnapshot {
+                    prompt_per_m: 0.0,
+                    completion_per_m: 0.0,
+                    source: "test".into(),
+                    fetched_at: "t".into(),
+                    hash: "h".into(),
+                },
+                est_cost_usd: 0.0,
+                schema_version: 1,
+            },
+        };
+        ev.set_seq(7);
+        assert_eq!(ev.seq(), 7);
+    }
+
+    #[test]
+    fn canonicalize_identity_assigns_seq_and_message_id() {
+        let mut ev = ProtocolEvent::AssistantMessageCompleted {
+            session_id: "s".into(),
+            seq: 0,
+            created_at: "t".into(),
+            message: assistant_with_id("final"),
+            phase: AssistantMessagePhase::Final,
+        };
+        ev.canonicalize_identity(11);
+        assert_eq!(ev.seq(), 11);
+        match &ev {
+            ProtocolEvent::AssistantMessageCompleted { message, .. } => {
+                assert_eq!(message.id(), "assistant:11");
+            }
+            _ => panic!("variant"),
+        }
+    }
+
+    #[test]
+    fn canonicalize_session_started_keeps_variants_without_a_message() {
+        let mut ev = ProtocolEvent::SessionStarted {
+            session_id: "s".into(),
+            seq: 0,
+            created_at: "t".into(),
+            title: None,
+        };
+        ev.canonicalize_identity(3);
+        assert_eq!(ev.seq(), 3);
+        assert_eq!(ev.session_id(), "s");
+    }
+}

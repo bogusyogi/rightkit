@@ -10308,6 +10308,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "toml 1.2.0+spec-1.1.0",
@@ -10394,6 +10395,7 @@ dependencies = [
  "rightkit-workflow",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -10517,6 +10519,7 @@ dependencies = [
 name = "rightkit-agent-policy"
 version = "0.2.6"
 dependencies = [
+ "async-trait",
  "globset",
  "libc 0.2.191",
  "rightkit-agent-engine-protocol",
@@ -10641,6 +10644,7 @@ dependencies = [
  "rightkit-fs",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.0+spec-1.1.0",
  "url",
@@ -10730,6 +10734,7 @@ name = "rightkit-agents"
 version = "0.4.0"
 dependencies = [
  "async-trait",
+ "futures",
  "libc 0.2.191",
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
@@ -10744,6 +10749,7 @@ dependencies = [
  "rightkit-time",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

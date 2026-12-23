@@ -840,3 +840,128 @@ mod tests {
         assert_eq!(value["detail"], "disk read failed");
     }
 }
+
+#[cfg(test)]
+mod history_resync_tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use rightkit_agent_engine_protocol::ProtocolEvent;
+    use tower::ServiceExt;
+
+    use crate::api::{build_router, DaemonState};
+
+    /// A daemon that came back on a database holding `count` events of a session
+    /// no live session has been rebuilt for.
+    fn state_with_history(count: i64) -> DaemonState {
+        let mut store =
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
+        store
+            .create_session(&rightkit_agent_engine_storage::SessionRow {
+                id: "s-history".into(),
+                title: "History".into(),
+                workspace_root: std::env::temp_dir().to_string_lossy().into_owned(),
+                created_at: "t".into(),
+                updated_at: "t".into(),
+                parent_session_id: None,
+                role: None,
+                status: "dormant".into(),
+                config_json: "{}".into(),
+                tags: String::new(),
+                recovery_marker: None,
+            })
+            .expect("session row");
+        for seq in 1..=count {
+            let event = ProtocolEvent::UserMessageSubmitted {
+                session_id: "s-history".into(),
+                seq,
+                created_at: "t".into(),
+                text: format!("message {seq}"),
+                nonce: None,
+                trust: None,
+                attachments: Vec::new(),
+            };
+            store
+                .append_event_at_seq(
+                    "s-history",
+                    seq,
+                    "userMessageSubmitted",
+                    &serde_json::to_string(&event).expect("payload"),
+                )
+                .expect("append");
+        }
+        DaemonState::new("").with_storage(std::sync::Arc::new(tokio::sync::Mutex::new(store)))
+    }
+
+    async fn history(app: &axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    fn seqs(rows: &serde_json::Value) -> Vec<i64> {
+        rows.as_array()
+            .expect("events/history returns an array")
+            .iter()
+            .map(|row| {
+                row["seq"]
+                    .as_i64()
+                    .expect("every durable event carries a seq")
+            })
+            .collect()
+    }
+
+    /// EVT-004 / OPS-005: a reconnecting client pages backwards from the tail to
+    /// the beginning, or catches up from its last cursor, with no gap or overlap.
+    #[tokio::test]
+    async fn reconnecting_client_rebuilds_the_durable_order_by_paging_and_by_cursor() {
+        let app = build_router(state_with_history(5));
+        let mut cursor = 6_i64;
+        let mut pages = Vec::new();
+        loop {
+            let (status, rows) = history(
+                &app,
+                &format!("/sessions/s-history/events/history?before={cursor}&limit=2"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{rows}");
+            let page = seqs(&rows);
+            if page.is_empty() {
+                break;
+            }
+            let lowest = *page.iter().min().unwrap();
+            assert!(lowest < cursor, "a backward page must precede its cursor");
+            cursor = lowest;
+            pages.push(page);
+        }
+        let paged: Vec<i64> = pages.into_iter().rev().flatten().collect();
+        assert_eq!(paged, vec![1, 2, 3, 4, 5]);
+
+        let (status, rows) = history(&app, "/sessions/s-history/events/history?after=2").await;
+        assert_eq!(status, StatusCode::OK, "{rows}");
+        assert_eq!(seqs(&rows), vec![3, 4, 5]);
+    }
+
+    /// EVT-004 regression: ending backward paging with an empty page must not
+    /// turn a session that never existed into a silent success.
+    #[tokio::test]
+    async fn unknown_session_still_404s_even_when_paging_backwards() {
+        let app = build_router(state_with_history(1));
+        for uri in [
+            "/sessions/never-existed/events/history?before=100&limit=2",
+            "/sessions/never-existed/events/history",
+        ] {
+            let (status, body) = history(&app, uri).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
+        }
+    }
+}

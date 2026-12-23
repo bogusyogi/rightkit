@@ -211,3 +211,102 @@ async fn run_soak_handler(
 pub(crate) fn soak_routes() -> Router<DaemonState> {
     Router::new().route("/runtime/soak", post(run_soak_handler))
 }
+
+#[cfg(test)]
+mod soak_route_tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+
+    use super::soak_routes;
+    use crate::api::DaemonState;
+
+    async fn publish(request: Value) -> Value {
+        let response = soak_routes()
+            .with_state(DaemonState::new(""))
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/runtime/soak")
+                    .header("content-type", "application/json")
+                    .body(Body::from(request.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).expect("runtime soak JSON")
+    }
+
+    #[tokio::test]
+    async fn runtime_soak_publishes_receipts_and_digest_linked_rows() {
+        let body = publish(json!({
+            "runId": "acceptance-soak",
+            "scenarios": ["S0", "S1"],
+            "cancelledWorkers": 1,
+            "completedWorkers": 2,
+            "ownershipViolations": 0
+        }))
+        .await;
+        assert_eq!(body["runId"], "acceptance-soak", "{body}");
+        let receipts = body["receipts"].as_array().expect("receipt manifest");
+        assert_eq!(receipts.len(), 2);
+        assert_eq!(body["receiptCount"], 2);
+        assert_eq!(body["observedReceipts"], 2);
+        let markdown = body["performanceMarkdown"]
+            .as_str()
+            .expect("published Markdown table");
+        assert!(markdown
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .contains("receipt digest"));
+        for receipt in receipts {
+            let digest = receipt["receiptDigest"].as_str().expect("receipt digest");
+            assert!(digest.starts_with("sha256:"));
+            let scenario = receipt["scenario"]
+                .as_str()
+                .expect("receipt scenario")
+                .to_ascii_uppercase();
+            let row = markdown
+                .lines()
+                .find(|line| line.starts_with(&format!("| {scenario} |")))
+                .expect("scenario publication row");
+            assert!(row.contains(digest), "row must link its receipt: {row}");
+            let observation = &receipt["observation"];
+            assert_eq!(observation["cancelledWorkers"], 1);
+            assert_eq!(observation["completedWorkers"], 2);
+            assert_eq!(observation["ownershipViolations"], 0);
+        }
+    }
+
+    /// FM-189: with a real worker drive the receipt carries measured counts,
+    /// never the caller's numbers.
+    #[tokio::test]
+    async fn runtime_soak_drives_real_workers_and_publishes_measured_counts() {
+        let workspace = tempfile::tempdir().unwrap();
+        let body = publish(json!({
+            "runId": "real-worker-soak",
+            "scenarios": ["S0"],
+            "cancelledWorkers": 999,
+            "completedWorkers": 999,
+            "ownershipViolations": 999,
+            "driveRealWorkers": {
+                "workerCount": 4,
+                "durationSecs": 0,
+                "workspaceRoot": workspace.path().to_string_lossy()
+            }
+        }))
+        .await;
+        let receipts = body["receipts"].as_array().expect("receipt manifest");
+        assert_eq!(receipts.len(), 1, "{body}");
+        let observation = &receipts[0]["observation"];
+        assert_eq!(observation["completedWorkers"], 2);
+        assert_eq!(observation["cancelledWorkers"], 2);
+        assert_eq!(observation["ownershipViolations"], 0);
+    }
+}
