@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Add `stepplugin`: the Go form of `rightkit-qa`'s `step_plugin` (serve loop, spawn requests, `clipboard_text`, `mcp`, `os_read`, objects and screen steps). Text put into a PowerShell script cannot end its string, also not with curly quotes; the clipboard step uses `clipboard`, on macOS and Windows.
-- Add `clipboard` (macOS; BLOCKED elsewhere): `Read`, `Write`, `RoundTrip` and `Preserving`, which puts the earlier text back even when the journey panics or fails at once.
 - Add `legalgate`: passes an app's first-run agreement in a `rightctl` session (`Accept`, `AcceptIfShown`, `EnterMainView`); the caller names the screen, the boxes and the button.
 - Add `clipboard` (macOS and Windows; BLOCKED elsewhere): `Read`, `Write`, `RoundTrip`, `Save`, which refuses a clipboard that holds a picture, a file or anything else that is not text, and `Preserving`, which puts the earlier text back even when the journey panics or fails at once.
 - Add `rightctl`: a tester's session on an app through `right-ctl qa` (open, wait, click, type, texts, screenshot, any other order, restart, product commands, close), the Go form of `rightkit-qa`'s `right_ctl_session`. It never closes a session that someone else has open.
