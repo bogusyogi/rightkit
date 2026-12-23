@@ -6,17 +6,8 @@ import type {
   McpRegistryServer,
   RegistryHealthProjection,
 } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
-
-export type McpInstallAgent = "claude" | "codex";
-export type McpInstallScope = "user" | "project" | "local";
-
-export interface McpInstallSelection {
-  agent: McpInstallAgent;
-  scope: McpInstallScope;
-  cwd?: string;
-  environment: Record<string, string>;
-  headers: Record<string, string>;
-}
+import { type McpInstallAgent, type McpInstallScope, type McpInstallSelection, transport, transportLabel, codexKey, isInstalled } from "./mcpDiscover.js";
+export { type McpInstallAgent, type McpInstallScope, type McpInstallSelection } from "./mcpDiscover.js";
 
 export interface McpDiscoverPanelProps {
   projectCwd?: string;
@@ -40,34 +31,6 @@ export interface McpDiscoverPanelProps {
   onInstall: (server: McpRegistryServer, selection: McpInstallSelection) => void | Promise<void>;
   onImportClaudeDesktop?: () => void | Promise<void>;
   onImportJson?: (file: File) => void | Promise<void>;
-}
-
-function transport(server: McpRegistryServer): "stdio" | "http" {
-  return server.remotes.length > 0 ? "http" : "stdio";
-}
-
-function transportLabel(server: McpRegistryServer): string {
-  if (server.remotes.length > 0) return "HTTP";
-  return server.packages[0]?.registryType || "stdio";
-}
-
-function codexKey(name: string): string {
-  return name.replace(/[^a-zA-Z0-9_-]/g, "-").replace(/-{2,}/g, "-").replace(/^-|-$/g, "");
-}
-
-function isInstalled(
-  server: McpRegistryServer,
-  installedServers: ConfiguredMcpServerProjection[],
-  agent: McpInstallAgent,
-): boolean {
-  const rows = installedServers.filter((item) => (item.agent ?? "claude") === agent);
-  if (server.remotes.length > 0) {
-    return rows.some((item) => item.url === server.remotes[0]?.url);
-  }
-  const identifier = server.packages[0]?.identifier;
-  return identifier
-    ? rows.some((item) => item.args?.some((arg) => arg === identifier || arg.includes(identifier)))
-    : false;
 }
 
 function RegistryStatus({ health, onRefresh, refreshing }: Pick<McpDiscoverPanelProps, "health" | "onRefresh" | "refreshing">) {

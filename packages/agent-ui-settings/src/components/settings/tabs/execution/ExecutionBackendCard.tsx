@@ -8,6 +8,7 @@ import type {
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { ExecutionBackendLimitsForm } from "./ExecutionBackendLimitsForm.js";
 import type { NetworkProfileChange, ResourceLimitsChange, ResourceLimitsDraft } from "./types.js";
+import { initialResourceDraft } from "./drafts.js";
 
 interface ExecutionBackendCardProps {
   backend: ExecutionBackendConfig;
@@ -261,18 +262,6 @@ function ActionButton({
       {pending ? savingLabel : idleLabel}
     </button>
   );
-}
-
-function initialResourceDraft(backend: ExecutionBackendConfig): ResourceLimitsDraft {
-  return {
-    cpu: formatLimitInput(backend.resourceLimits.cpu),
-    memoryMb: formatLimitInput(backend.resourceLimits.memoryMb),
-    diskMb: formatLimitInput(backend.resourceLimits.diskMb),
-  };
-}
-
-function formatLimitInput(value?: number | null) {
-  return value ? String(value) : "";
 }
 
 function executionVerdictClass(status: BackendDoctorReport["verdict"]) {
