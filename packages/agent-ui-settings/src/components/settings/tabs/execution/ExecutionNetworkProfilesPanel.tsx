@@ -1,10 +1,9 @@
-import { useState } from "react";
 import { Checkbox, ConfirmDialog, Select } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { ExecutionNetworkDefault, ExecutionNetworkProfile } from "@rightkit/agent-ui-core/lib/types";
-import type { NetworkProfileDraft } from "./types.js";
 import { TextSettingInput } from "./TextSettingInput.js";
-import { emptyNetworkProfileDraft, networkProfileDraftFrom, splitNetworkProfileHosts } from "./drafts.js";
+import { networkProfileDraftFrom } from "./drafts.js";
+import { useNetworkProfileDraft } from "./useExecutionDrafts.js";
 
 interface ExecutionNetworkProfilesPanelProps {
   profiles: ExecutionNetworkProfile[];
@@ -30,13 +29,8 @@ export function ExecutionNetworkProfilesPanel({
   onSaveDefinition,
   onDeleteDefinition,
 }: ExecutionNetworkProfilesPanelProps) {
-  const [draft, setDraft] = useState<NetworkProfileDraft>(() => emptyNetworkProfileDraft());
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-  const draftId = draft.id.trim();
-  const saving = draftId ? pendingId === `profile:${draftId}` : false;
-  const deleting = draftId ? pendingId === `profile-delete:${draftId}` : false;
-  const saveDisabled = !draftId || saving || deleting;
-  const deleteDisabled = !draftId || saving || deleting;
+  const { draft, setDraft, draftId, saving, deleting, saveDisabled, deleteDisabled, save, confirmDeleteOpen, setConfirmDeleteOpen } =
+    useNetworkProfileDraft(pendingId, onSaveDefinition);
   return (
     <section className="grid gap-4 rounded-xl border border-line bg-panel p-4 max-w-[1100px]">
       <div className="flex items-center justify-between gap-3">
@@ -51,15 +45,7 @@ export function ExecutionNetworkProfilesPanel({
             type="button"
             className="inline-flex items-center justify-center gap-2 h-8 px-3 rounded-lg border border-line bg-transparent text-text-2 text-[13px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40 whitespace-nowrap"
             disabled={saveDisabled}
-            onClick={() =>
-              onSaveDefinition(draftId, {
-                name: draft.name.trim() || draftId,
-                default: draft.defaultMode,
-                allowHosts: splitNetworkProfileHosts(draft.allowHosts),
-                allowPrivateNetworks: draft.allowPrivateNetworks,
-                denyPrivateNetworks: draft.denyPrivateNetworks,
-              })
-            }
+            onClick={save}
           >
             <Icon name="check" />
             {saving ? "Saving profile" : "Save profile"}

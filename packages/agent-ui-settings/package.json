@@ -27,6 +27,18 @@
       "types": "./dist/components/settings/helpers.d.ts",
       "import": "./dist/components/settings/helpers.js"
     },
+    "./components/settings/lsp/lspServers": {
+      "types": "./dist/components/settings/lsp/lspServers.d.ts",
+      "import": "./dist/components/settings/lsp/lspServers.js"
+    },
+    "./components/settings/tools/toolsetDraft": {
+      "types": "./dist/components/settings/tools/toolsetDraft.d.ts",
+      "import": "./dist/components/settings/tools/toolsetDraft.js"
+    },
+    "./components/settings/tabs/execution/useExecutionDrafts": {
+      "types": "./dist/components/settings/tabs/execution/useExecutionDrafts.d.ts",
+      "import": "./dist/components/settings/tabs/execution/useExecutionDrafts.js"
+    },
     "./components/settings/keyboard/useShortcutRecording": {
       "types": "./dist/components/settings/keyboard/useShortcutRecording.d.ts",
       "import": "./dist/components/settings/keyboard/useShortcutRecording.js"

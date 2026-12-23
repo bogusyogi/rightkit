@@ -1,5 +1,4 @@
 import { Select } from "@rightkit/react-shell/react";
-import { useEffect, useState } from "react";
 import { hostOption } from "../../../../appName.js";
 import type {
   CoreSandboxSettings,
@@ -9,6 +8,7 @@ import type {
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { diagnosticsLabel, diagnosticsStatusClass } from "../shared.js";
 import { RemoteStatusCard } from "./RemoteStatusCard.js";
+import { useCoreSandboxTierDraft } from "./useExecutionDrafts.js";
 
 interface CoreSandboxTierPanelProps {
   report: DiagnosticsReport | null;
@@ -42,18 +42,8 @@ export function CoreSandboxTierPanel({
   onSaveTier,
 }: CoreSandboxTierPanelProps) {
   const sandboxCheck = report?.checks.find((check) => check.id === "core_sandbox");
-  const [draftTier, setDraftTier] = useState<CoreSandboxTier>(
-    settings?.workspaceTier ?? settings?.tier ?? "landlock-seccomp",
-  );
-  const persistedWorkspaceTier = settings?.workspaceTier ?? settings?.tier;
-  useEffect(() => {
-    if (persistedWorkspaceTier) {
-      setDraftTier(persistedWorkspaceTier);
-    }
-  }, [persistedWorkspaceTier]);
+  const { draftTier, setDraftTier, savedWorkspaceTier, tierDirty } = useCoreSandboxTierDraft(settings);
   const selectedTier = CORE_SANDBOX_TIERS.find((option) => option.value === draftTier);
-  const savedWorkspaceTier = persistedWorkspaceTier;
-  const tierDirty = settings ? draftTier !== savedWorkspaceTier : draftTier !== "landlock-seccomp";
   return (
     <section className="grid grid-cols-1 gap-3 rounded-xl border border-line bg-panel p-4 max-w-[980px]">
       <div className="flex items-start justify-between gap-3">
