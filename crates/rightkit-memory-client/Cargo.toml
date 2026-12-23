@@ -37,3 +37,6 @@ rightkit-memory-core = { version = "0.2.0", path = "../rightkit-memory-core" }
 [target.'cfg(unix)'.dependencies]
 # R20: the effective user id a payload's owner is checked against.
 libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

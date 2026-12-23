@@ -87,3 +87,24 @@ impl Link for ServiceLink<'_> {
         client.call(method, json!({"key": key, "params": params}))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pairing key goes only to the configured hosts: not to the app binary or any other.
+    #[test]
+    fn only_the_configured_host_stems_are_expected_hosts() {
+        let expect =
+            host_expectation(&["examplemail-core"]).expect("the test's own folder resolves");
+        let names: Vec<String> = expect
+            .executables()
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        let core = format!("examplemail-core{}", std::env::consts::EXE_SUFFIX);
+        assert!(!names.is_empty());
+        assert!(names.iter().all(|n| *n == core), "{names:?}");
+        assert!(host_expectation(&[]).is_err());
+    }
+}

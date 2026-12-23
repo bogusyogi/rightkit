@@ -99,3 +99,6 @@ pub(super) fn legal_receipt_service(
         DocumentReceiptStore::new(document),
     ))
 }
+
+#[cfg(test)]
+mod legal_tests;

@@ -302,3 +302,6 @@ fn with_reader_gated_using<T>(
     crate::runtime::timing::record_reader_fallback(caller_op);
     with_writer_gated(state, f)
 }
+
+#[cfg(test)]
+mod tests;

@@ -322,3 +322,180 @@ impl ClientSecretStore for CredentialsClientSecret {
         Self::decode(&secret)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_credentials::{Backend, Config, Interaction, Namespace};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    /// Stands in for the OS credential store, which a test must never touch.
+    #[derive(Default)]
+    struct MemKeychain(Mutex<BTreeMap<String, Vec<u8>>>);
+
+    impl Backend for MemKeychain {
+        fn name(&self) -> &'static str {
+            "memory"
+        }
+        fn get(
+            &self,
+            _: &Namespace,
+            account: &str,
+            _: Interaction,
+        ) -> rightkit_credentials::Result<Option<Secret>> {
+            let items = self.0.lock().unwrap();
+            Ok(items.get(account).map(|v| Secret::from_bytes(v.clone())))
+        }
+        fn exists(
+            &self,
+            _: &Namespace,
+            account: &str,
+            _: Interaction,
+        ) -> rightkit_credentials::Result<bool> {
+            Ok(self.0.lock().unwrap().contains_key(account))
+        }
+        fn set(
+            &self,
+            _: &Namespace,
+            account: &str,
+            v: &Secret,
+            _: Interaction,
+        ) -> rightkit_credentials::Result<()> {
+            let bytes = v.expose_bytes().to_vec();
+            self.0.lock().unwrap().insert(account.into(), bytes);
+            Ok(())
+        }
+        fn add_if_absent(
+            &self,
+            ns: &Namespace,
+            account: &str,
+            v: &Secret,
+            mode: Interaction,
+        ) -> rightkit_credentials::Result<bool> {
+            if self.exists(ns, account, mode)? {
+                return Ok(false);
+            }
+            self.set(ns, account, v, mode).map(|()| true)
+        }
+        fn delete(
+            &self,
+            _: &Namespace,
+            account: &str,
+            _: Interaction,
+        ) -> rightkit_credentials::Result<bool> {
+            Ok(self.0.lock().unwrap().remove(account).is_some())
+        }
+    }
+
+    fn store(name: &str) -> Store {
+        let ns = Namespace::new(format!("dev.rightkit.vault.test.{name}")).unwrap();
+        Store::open(Config::new(ns).backend(Arc::new(MemKeychain::default())))
+    }
+
+    fn keys() -> ServerKeys {
+        ServerKeys {
+            current: ServerKey::new("k2", [2; 32]),
+            previous: vec![ServerKey::new("k1", [1; 32])],
+        }
+    }
+
+    #[test]
+    fn debug_never_shows_key_bytes() {
+        let k = ServerKey::new("k1", [0xAB; 32]);
+        let s = format!("{k:?} {:?}", ClientSecret::from_bytes([0xCD; 32]));
+        assert!(!s.contains("171") && !s.contains("205") && !s.contains("ab") && !s.contains("cd"));
+        assert!(s.contains("redacted"));
+    }
+
+    #[test]
+    fn cache_codec_roundtrip() {
+        let entry = CachedKeys {
+            keys: keys(),
+            fetched_at: 1234,
+        };
+        let got = decode_cache(&encode_cache(&entry)).unwrap();
+        assert_eq!(got.fetched_at, 1234);
+        assert_eq!(got.keys.current.id(), "k2");
+        assert_eq!(got.keys.current.bytes(), &[2; 32]);
+        assert_eq!(got.keys.previous.len(), 1);
+        assert_eq!(got.keys.previous[0].bytes(), &[1; 32]);
+    }
+
+    #[test]
+    fn cache_codec_rejects_garbage() {
+        let entry = CachedKeys {
+            keys: keys(),
+            fetched_at: 1,
+        };
+        let good = encode_cache(&entry);
+        assert!(decode_cache(&[]).is_none());
+        assert!(decode_cache(&good[..good.len() - 1]).is_none());
+        let mut trailing = good.to_vec();
+        trailing.push(0);
+        assert!(decode_cache(&trailing).is_none());
+        let mut bad_format = good.to_vec();
+        bad_format[0] = 9;
+        assert!(decode_cache(&bad_format).is_none());
+    }
+
+    #[test]
+    fn credentials_cache_roundtrip_clear_and_garbage_is_a_miss() {
+        let st = store("cache");
+        let cache = CredentialsKeyCache::new(st.clone(), "app", "sub");
+        assert!(cache.load().unwrap().is_none());
+        cache
+            .store(&CachedKeys {
+                keys: keys(),
+                fetched_at: 77,
+            })
+            .unwrap();
+        let got = cache.load().unwrap().unwrap();
+        assert_eq!(got.fetched_at, 77);
+        assert!(got.keys.get("k1").is_some() && got.keys.get("k2").is_some());
+        assert!(got.keys.get("k3").is_none());
+        cache.clear().unwrap();
+        assert!(cache.load().unwrap().is_none());
+        st.set(
+            "vault-keys.app.sub",
+            &Secret::from_string("not a cache entry"),
+        )
+        .unwrap();
+        assert!(cache.load().unwrap().is_none());
+    }
+
+    #[test]
+    fn client_secret_is_created_once_and_installs_never_replace() {
+        let st = store("client");
+        let c = CredentialsClientSecret::new(st, "app", "sub");
+        assert!(c.get().unwrap().is_none());
+        let a = c.get_or_create().unwrap();
+        let b = c.get_or_create().unwrap();
+        assert_eq!(a.as_bytes(), b.as_bytes());
+        assert_eq!(c.get().unwrap().unwrap().as_bytes(), a.as_bytes());
+        let other = ClientSecret::from_bytes([5; 32]);
+        assert!(!c.install_if_absent(&other).unwrap());
+        assert_eq!(c.get().unwrap().unwrap().as_bytes(), a.as_bytes());
+        assert!(c.delete().unwrap());
+        assert!(c.install_if_absent(&other).unwrap());
+        assert_eq!(c.get().unwrap().unwrap().as_bytes(), &[5; 32]);
+    }
+
+    #[test]
+    fn malformed_client_secret_is_an_error_not_a_fresh_one() {
+        let st = store("malformed");
+        st.set("vault-client.app.sub", &Secret::from_string("AAAA"))
+            .unwrap();
+        let c = CredentialsClientSecret::new(st, "app", "sub");
+        assert!(matches!(c.get(), Err(Error::ClientSecret(_))));
+        assert!(matches!(c.get_or_create(), Err(Error::ClientSecret(_))));
+    }
+
+    #[test]
+    fn key_id_validation() {
+        assert!(valid_key_id("k1").is_ok());
+        assert!(valid_key_id("").is_err());
+        assert!(valid_key_id("a\nb").is_err());
+        assert!(valid_key_id(&"x".repeat(129)).is_err());
+    }
+}
