@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { spawnSync } from "./background-process.mjs";
 import { breakingBump, loadRightkitVersions } from "./rightkit-drift.mjs";
 
@@ -192,6 +193,65 @@ export function qaExemption({ appRoot, repoRoot }, { exemptions = loadExemptions
 }
 
 
+const GO_KIT = "github.com/bogusyogi/rightkit/qa/go";
+const GO_PLATFORMS = ["macos", "windows", "linux", "ios", "android"];
+const goDirective = (text, word) => {
+  const lines = [];
+  let block = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\/\/.*$/, "").replace(/["`]/g, "").trim();
+    if (block && line === ")") block = false;
+    else if (block) lines.push(line);
+    else if (new RegExp(`^${word}\\s*\\($`).test(line)) block = true;
+    else if (new RegExp(`^${word}\\s`).test(line)) lines.push(line.slice(word.length).trim());
+  }
+  return lines.map((line) => line.split(/\s+/));
+};
+const names = (lines) => lines.some(([name]) => name === GO_KIT);
+// Reads journeys.toml by the rules of qa/go/journeys/manifest.go: one bad entry and the kit runs nothing, so there is no lane. A lane also needs
+// the published kit: required by the module of each named test, with no replace and no go.work that puts a local copy in its place.
+export function goJourneyLane(appRoot, { readdir = readdirSync, readFile = readFileSync } = {}) {
+  const read = (...parts) => { try { return readFile(path.join(appRoot, ...parts), "utf8"); } catch { return null; } };
+  const text = read("journeys.toml");
+  if (text === null) return null;
+  let doc;
+  try { doc = parseToml(text); } catch { return null; }
+  if (doc.version !== 1 || typeof doc.app !== "string" || !doc.app || !Array.isArray(doc.journey)) return null;
+  const onKit = (dir) => {
+    let mod = null;
+    for (let at = dir; ; at = path.posix.dirname(at)) {
+      const work = read(at, "go.work");
+      if (work !== null && (names(goDirective(work, "replace")) || goDirective(work, "use").some(([used]) => /(^|\/)rightkit(\/|$)/.test(used)))) return false;
+      mod ??= read(at, "go.mod");
+      if (at === ".") break;
+    }
+    return mod !== null && names(goDirective(mod, "require")) && !names(goDirective(mod, "replace"));
+  };
+  const source = (dir) => {
+    try { return readdir(path.join(appRoot, dir)).map(String).filter((file) => /^[^_.].*_test\.go$/.test(file)).map((file) => read(dir, file) ?? "").filter((body) => !/^\/\/go:build ignore\s*$/m.test(body)).join("\n"); } catch { return ""; }
+  };
+  const goTest = (go) => {
+    if (!go || typeof go !== "object" || Object.keys(go).some((key) => !["output", "dir", "test"].includes(key))) return false;
+    const tests = [go.test].flat();
+    if (typeof go.dir !== "string" || /\\|^\/|^[A-Za-z]:/.test(go.dir) || typeof go.output !== "string" || !/^[A-Za-z0-9._-]+(?:\/(?!\.{1,2}(?:\/|$))[^/\\:\0]+)+$/.test(go.output)) return false;
+    const dir = path.posix.normalize(go.dir).replace(/\/$/, "");
+    if (dir.split("/")[0] === ".." || !tests.length || new Set(tests).size !== tests.length || !onKit(dir)) return false;
+    const body = source(dir);
+    return tests.every((name) => typeof name === "string" && /^Test[A-Za-z0-9_]*$/.test(name) && new RegExp(`^func ${name}\\(\\w+ \\*testing\\.T\\)`, "m").test(body));
+  };
+  const seen = new Set();
+  let count = 0;
+  for (const { id, title, platforms, state, go } of doc.journey) {
+    if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(id) || seen.has(id.toLowerCase()) || typeof title !== "string" || !title) return null;
+    seen.add(id.toLowerCase());
+    if (!Array.isArray(platforms) || !platforms.length || platforms.some((name) => !GO_PLATFORMS.includes(name))) return null;
+    if (![undefined, "runnable", "declared"].includes(state)) return null;
+    if (go === undefined) continue;
+    if (state === "declared" || !goTest(go)) return null;
+    count += 1;
+  }
+  return count ? `Go journeys (journeys.toml, ${count})` : null;
+}
 export function evaluateQaAdoption({ appRoot, repoRoot, app }, deps = {}) {
   const { readFile = readFileSync, exists = existsSync, versions = loadRightkitVersions() } = deps;
   const exempt = qaExemption({ appRoot, repoRoot }, deps);
@@ -213,11 +273,12 @@ export function evaluateQaAdoption({ appRoot, repoRoot, app }, deps = {}) {
   const label = app ?? "this app";
   const adopted = [...new Set(pins.filter((pin) => pin.name !== NPM_QA_CHROME && (pin.name !== CARGO_QA_HOST || pin.version)).map((pin) => pin.name))];
   const nativeApple = deps.nativeAppleLanes ?? nativeAppleUiTestLanes(appRoot, deps);
-  const lane = [...(exists(path.join(appRoot, "right-qa.config.mjs")) ? ["native wdio lane (right-qa.config.mjs)"] : []), ...nativeApple, ...adopted];
+  const goJourneys = deps.goJourneys !== undefined ? deps.goJourneys : goJourneyLane(appRoot, deps);
+  const lane = [...(exists(path.join(appRoot, "right-qa.config.mjs")) ? ["native wdio lane (right-qa.config.mjs)"] : []), ...nativeApple, ...(goJourneys ? [goJourneys] : []), ...adopted];
   const refusals = [];
   const warnings = [];
   if (lane.length === 0) {
-    refusals.push(`RightKit QA is mandatory for every Orthic Labs app, and ${label} has no QA lane: no right-qa.config.mjs, no XCUITest target, no ${NPM_QA} in a package.json, no ${CARGO_QA_HOST} in a Cargo.toml${unreadable.length ? ` (unreadable: ${unreadable.join("; ")})` : ""}. Adopt it: add ${CARGO_QA_HOST} to the app's private dev entry crate (docs/design/SUITE-QA-ARCHITECTURE.md). Only a repository that is not an app is exempt (${QA_EXEMPTIONS_FILE}); an app cannot opt out`);
+    refusals.push(`RightKit QA is mandatory for every Orthic Labs app, and ${label} has no QA lane: no right-qa.config.mjs, no XCUITest target, no runnable Go journey in journeys.toml on ${GO_KIT}, no ${NPM_QA} in a package.json, no ${CARGO_QA_HOST} in a Cargo.toml${unreadable.length ? ` (unreadable: ${unreadable.join("; ")})` : ""}. Adopt it: add ${CARGO_QA_HOST} to the app's private dev entry crate (docs/design/SUITE-QA-ARCHITECTURE.md). Only a repository that is not an app is exempt (${QA_EXEMPTIONS_FILE}); an app cannot opt out`);
   }
   const lagging = pins
     .map((pin) => ({ ...pin, latest: pin.version && latestFor(versions, pin.ecosystem, pin.name) }))
