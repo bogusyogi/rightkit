@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 import {
   getOrchestrationSettings,
   getSettingsConfigStatus,
@@ -9,6 +8,13 @@ import {
 import type { DaemonConfig, OrchestrationSettings, SettingsConfigStatus } from "@rightkit/agent-ui-core/lib/types";
 import type { SettingsDraft } from "../components/settings/types.js";
 import type { InferenceSelection } from "@rightkit/agent-ui-core/lib/types/inference";
+import {
+  modelChoiceBody,
+  primarySelectionFromSettings,
+  roleSelectionsFromSettings,
+} from "@rightkit/agent-ui-core/lib/settingsModelSelection";
+import { reportFailure } from "@rightkit/agent-ui-core/lib/failures";
+import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 
 interface UseOrchestrationSettingsOptions {
   config: DaemonConfig | null;
@@ -20,8 +26,8 @@ interface UseOrchestrationSettingsOptions {
 function toDraft(settings: OrchestrationSettings): SettingsDraft {
   return {
     primaryOrchestratorModelId: settings.primaryOrchestratorModelId,
-    primarySelection: settings.primarySelection ?? null,
-    roleSelections: { ...(settings.roleSelections ?? {}) },
+    primarySelection: primarySelectionFromSettings(settings),
+    roleSelections: roleSelectionsFromSettings(settings),
     roleModelMode: settings.roleModelMode,
     roleModelSplitAvailable: settings.roleModelSplitAvailable,
     modelOverrides: {},
@@ -109,10 +115,10 @@ export function useOrchestrationSettings({
         settingsDraft.remote.telegramAllowedUsersText,
       );
       const telegramToken = settingsDraft.remote.telegramToken.trim();
-      const next = {
+      const modelChoices = modelChoiceBody(settings, settingsDraft);
+      await saveOrchestrationSettings(config, {
         workspaceRoot: settings.workspaceRoot,
-        primarySelection: settingsDraft.primarySelection,
-        roleSelections: settingsDraft.roleSelections ?? {},
+        ...modelChoices,
         roleModelMode: settingsDraft.roleModelMode,
         budget: settingsDraft.budget,
         benchmarks: settingsDraft.benchmarks,
@@ -122,36 +128,13 @@ export function useOrchestrationSettings({
           telegramAllowedUsers,
           webEnabled: settingsDraft.remote.webEnabled,
         },
-        routing: settingsDraft.routing,
+        routing: {
+          capabilityRouter: settingsDraft.routing.capabilityRouter,
+          aggressiveness: settingsDraft.routing.aggressiveness,
+        },
         keepDaemonResident: settingsDraft.keepDaemonResident,
-      };
-      await saveOrchestrationSettings(config, next);
-      const tokenConfigured = settingsDraft.remote.clearTelegramToken
-        ? false
-        : Boolean(telegramToken) || settings.remote.telegramTokenConfigured;
-      const savedRemote = {
-        telegramTokenConfigured: tokenConfigured,
-        telegramAllowedUsers,
-        webEnabled: settingsDraft.remote.webEnabled,
-      };
-      setSettings((current) => (current ? { ...current, ...next, remote: savedRemote } : current));
-      setSettingsDraftState((current) =>
-        current
-          ? {
-              ...current,
-              remote: {
-                telegramToken: "",
-                clearTelegramToken: false,
-                telegramAllowedUsersText: telegramAllowedUsers.join(", "),
-                webEnabled: savedRemote.webEnabled,
-                telegramTokenConfigured: savedRemote.telegramTokenConfigured,
-              },
-            }
-          : current,
-      );
-      setSettingsDirty(false);
-      // Only the Telegram bot token/allow-list needs a daemon restart to take
-      // effect — don't claim it for unrelated saves (budgets, models, etc.).
+      });
+      await loadSettings();
       const telegramChanged = Boolean(telegramToken) || settingsDraft.remote.clearTelegramToken;
       onStatus(
         telegramChanged
@@ -167,22 +150,26 @@ export function useOrchestrationSettings({
     } catch (err) {
       onStatus(formatError(err, "Settings save failed"));
     }
-  }, [config, formatError, onStatus, settings, settingsDraft]);
+  }, [config, formatError, loadSettings, onStatus, settings, settingsDraft]);
 
   const saveRoleSelection = useCallback(async (roleId: string, selection: InferenceSelection) => {
     if (!config || !settings || !settingsDraft || !settings.agents.some((agent) => agent.id === roleId)) {
       throw new Error("Unknown role");
     }
-    const roleSelections = { ...(settingsDraft.roleSelections ?? {}), [roleId]: selection };
+    const modelChoices = modelChoiceBody(settings, {
+      roleSelections: { [roleId]: selection },
+    });
     await saveOrchestrationSettings(config, {
       workspaceRoot: settings.workspaceRoot,
-      primarySelection: settingsDraft.primarySelection,
-      roleSelections,
+      modelOverrides: modelChoices.modelOverrides,
       roleModelMode: settingsDraft.roleModelMode,
       budget: settingsDraft.budget,
       benchmarks: settingsDraft.benchmarks,
       remote: { telegramAllowedUsers: parseTelegramAllowedUsers(settingsDraft.remote.telegramAllowedUsersText), webEnabled: settingsDraft.remote.webEnabled },
-      routing: settingsDraft.routing,
+      routing: {
+        capabilityRouter: settingsDraft.routing.capabilityRouter,
+        aggressiveness: settingsDraft.routing.aggressiveness,
+      },
       keepDaemonResident: settingsDraft.keepDaemonResident,
     });
     await loadSettings();
@@ -239,7 +226,7 @@ export function useOrchestrationSettings({
           onStatus("Settings reloaded from changed config files.");
         }
       } catch {
-        // Polling is best-effort; manual refresh surfaces errors.
+        reportFailure("settings_config_poll");
       }
     };
     const stopTimer = setVisibleInterval(() => {

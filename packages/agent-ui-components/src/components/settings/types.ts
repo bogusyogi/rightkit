@@ -237,7 +237,7 @@ export interface ToolsetDraft {
 export interface SettingsDraft {
   primaryOrchestratorModelId: string;
   primarySelection?: InferenceSelection | null;
-  roleSelections?: Record<string, InferenceSelection>;
+  roleSelections?: Record<string, InferenceSelection | null>;
   roleModelMode: OrchestrationSettings["roleModelMode"];
   roleModelSplitAvailable: boolean;
   /** Per-role model overrides keyed by agent id (e.g. `{ coder: "qwen/..." }`).

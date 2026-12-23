@@ -116,6 +116,18 @@
       "types": "./dist/hooks/app/useToolsetSettingsState.d.ts",
       "import": "./dist/hooks/app/useToolsetSettingsState.js"
     },
+    "./hooks/useOrchestrationSettings": {
+      "types": "./dist/hooks/useOrchestrationSettings.d.ts",
+      "import": "./dist/hooks/useOrchestrationSettings.js"
+    },
+    "./hooks/usePluginsRuntime": {
+      "types": "./dist/hooks/usePluginsRuntime.d.ts",
+      "import": "./dist/hooks/usePluginsRuntime.js"
+    },
+    "./hooks/useSkillsRuntime": {
+      "types": "./dist/hooks/useSkillsRuntime.d.ts",
+      "import": "./dist/hooks/useSkillsRuntime.js"
+    },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"

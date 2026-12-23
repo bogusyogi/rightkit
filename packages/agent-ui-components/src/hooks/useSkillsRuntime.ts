@@ -12,6 +12,7 @@ import {
   quarantineSkillProposal,
   readSkill,
   recordSkillProposalBenchmark,
+  runSkillProposalBenchmark,
   reviewSkillProvenance,
   saveSkill,
   transitionSkillLifecycle,
@@ -337,6 +338,29 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
     }
   }, [config, formatError, loadSkills, onStatus, selectedSkillProposalId]);
 
+  const runSelectedSkillProposalBenchmark = useCallback(async () => {
+    if (!config || !selectedSkillProposalId) return;
+    const proposal = skillGovernance?.proposals.find((row) => row.id === selectedSkillProposalId);
+    if (!proposal) return;
+    const id = selectedSkillProposalId;
+    setSkillActionPending(`proposal:benchmark:${id}`);
+    setSkillError(null);
+    try {
+      const result = await runSkillProposalBenchmark(config, id, { gateMode: "hard" });
+      await loadSkillGovernance();
+      onStatus(
+        result.record.benchmarkVerdict.passed
+          ? `Benchmark passed: ${proposal.slug} (score ${result.scoreContinuous})`
+          : `Benchmark failed: ${proposal.slug} (score ${result.scoreContinuous})`,
+      );
+    } catch (err) {
+      const message = formatError(err, "Skill benchmark run failed");
+      setSkillError(message);
+      onStatus(message);
+    } finally {
+      setSkillActionPending(null);
+    }
+  }, [config, formatError, loadSkillGovernance, onStatus, selectedSkillProposalId, skillGovernance]);
   const markSelectedSkillProposalBenchmark = useCallback(
     async (passed: boolean) => {
       if (!config || !selectedSkillProposalId) return;
@@ -598,6 +622,7 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
     deleteSelectedSkill,
     quarantineSelectedSkillProposal,
     markSelectedSkillProposalBenchmark,
+    runSelectedSkillProposalBenchmark,
     reviewSkillDraftProvenance,
     transitionSelectedSkill,
     createSkillTrainingRun,
