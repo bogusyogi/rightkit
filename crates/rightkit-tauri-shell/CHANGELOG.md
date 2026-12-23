@@ -2,6 +2,7 @@
 
 ## 0.8.23
 
+- Additive. Feature `daemon-host`: `daemon_host::{DaemonHost, DaemonHostSpec, DaemonConnection}`, the supervisor for a detached loopback daemon. The host gives the daemon discovery, the command and the presence names.
 - `pending_route::PendingRoute`: the section a window was asked to show before its page was ready.
 - `site`: containment of relative paths and links in a site root (`resolve_relative_in_root`, `resolve_link_in_root`, `is_safe_document_link`, `authorize_relative_document`). An `index.html` link that leaves the root is refused, and so are links to `.env.*` and `.netrc`.
 - `devtools::ContentInspector`: inspector state and navigation gate for a content webview.
