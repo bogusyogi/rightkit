@@ -408,3 +408,40 @@ test("an update the licence does not cover is never installed by itself", async 
   assert.equal(status.eligible, false);
   assert.deepEqual(t.calls, ["rightkit_update_check"]);
 });
+
+test("an update found more than an hour ago is looked up again and then installed", async (context) => {
+  context.mock.timers.enable({ apis: ["Date"] });
+  let checks = 0;
+  const { t, client } = autoClient({}, {
+    rightkit_update_check: () => checkAvailable({ handleId: `h${++checks}` }),
+    rightkit_update_download: ({ handleId }) => ({ handleId, state: "downloaded", message: "none" }),
+    rightkit_update_install: ({ handleId }) => (handleId === "h2" ? installing : { state: "refused", reason: "stale", message: "updateRefused" }),
+  });
+  await client.checkOnce();
+  context.mock.timers.tick(90 * 60_000);
+  assert.equal((await client.installAvailable()).kind, "ready");
+  assert.deepEqual(t.calls, ["rightkit_update_check", "rightkit_update_check", "rightkit_update_download", "rightkit_update_install"]);
+});
+
+test("a second install request joins the first", async () => {
+  const { t, client } = autoClient({ canInstall: async () => true });
+  await client.checkOnce();
+  const [first, second] = await Promise.all([client.installAvailable(), client.installAvailable()]);
+  assert.equal(first.kind, "ready");
+  assert.equal(second.kind, "ready");
+  assert.equal(t.calls.filter((call) => call === "rightkit_update_download").length, 1);
+});
+
+test("an app that got busy during the download keeps the downloaded update for later", async () => {
+  let idle = true;
+  const { t, client } = autoClient(
+    { canInstall: () => idle },
+    { rightkit_update_download: () => { idle = false; return downloaded; } },
+  );
+  await client.checkOnce();
+  assert.equal((await client.installAvailable()).kind, "deferred");
+  assert.ok(!t.calls.includes("rightkit_update_install"));
+  idle = true;
+  assert.equal((await client.installAvailable()).kind, "ready");
+  assert.equal(t.calls.filter((call) => call === "rightkit_update_download").length, 1);
+});

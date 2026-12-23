@@ -261,8 +261,13 @@ interface PendingUpdate {
   readonly version: string;
   readonly tier: UpdateTier;
   readonly generation: number;
+  /** `Date.now()` when the check that found it began. */
+  readonly checkedAt: number;
   prepared: boolean;
 }
+
+/** A found update is looked up again before an install once it is this old: the host forgets it after an hour. */
+const RENEW_AFTER_MS = 50 * 60_000;
 
 export interface NativeAutoUpdateOptions {
   /** Metadata-only Pro release version that nudges an ineligible install when the native check finds nothing. */
@@ -305,6 +310,8 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
   let working = 0;
   /** An update is installed and the app still runs: installing means restarting. */
   let installed: { version: string; tier: UpdateTier | null } | null = null;
+  /** The install under way; a second request joins it. */
+  let installing: Promise<AutoUpdateStatus> | null = null;
   const pendingByHandle = new WeakMap<StagedUpdateHandle, PendingUpdate>();
 
   function emit(status: AutoUpdateStatus): AutoUpdateStatus {
@@ -355,10 +362,15 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
     return handle;
   }
 
-  async function checkOnce(): Promise<AutoUpdateStatus> {
+  function checkOnce(): Promise<AutoUpdateStatus> {
+    return check(true);
+  }
+
+  async function check(mayInstall: boolean): Promise<AutoUpdateStatus> {
     // Answered without `emit` and without a new generation, so the running operation keeps its status and its update.
     if (working > 0) return { kind: 'error', message: words('busy') };
     const checkGeneration = ++generation;
+    const checkedAt = Date.now();
     current = null;
     emit({ kind: 'checking' });
     try {
@@ -382,9 +394,9 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
         return emit({ kind: 'error', message: words(refusalMessages[view.refusal] ?? 'unknown') });
       }
       if (view.handleId === undefined) throw new Error('native update check names no handle');
-      current = { handleId: view.handleId, version, tier, generation: checkGeneration, prepared: false };
+      current = { handleId: view.handleId, version, tier, generation: checkGeneration, checkedAt, prepared: false };
       const available = emit({ kind: 'available', version, tier, eligible: true });
-      const autoInstall = (await options.shouldAutoInstall?.()) ?? false;
+      const autoInstall = mayInstall && ((await options.shouldAutoInstall?.()) ?? false);
       if (generation !== checkGeneration) return { kind: 'idle' };
       return autoInstall ? await installAvailable() : available;
     } catch (error) {
@@ -484,19 +496,34 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
     }
   }
 
-  async function installAvailable(): Promise<AutoUpdateStatus> {
-    if (installed) return restart(installed);
+  /** The status of an install the app cannot take now, or null when it can. The update stays available. */
+  async function deferred(): Promise<AutoUpdateStatus | null> {
     const pending = current;
-    if (pending && !((await options.canInstall?.()) ?? true)) {
-      if (generation !== pending.generation) return { kind: 'idle' };
-      return emit({
-        kind: 'deferred', version: pending.version, tier: pending.tier, reason: options.deferReason?.() ?? 'host_not_idle',
-      });
+    if (!pending || ((await options.canInstall?.()) ?? true)) return null;
+    if (generation !== pending.generation) return { kind: 'idle' };
+    return emit({
+      kind: 'deferred', version: pending.version, tier: pending.tier, reason: options.deferReason?.() ?? 'host_not_idle',
+    });
+  }
+
+  function installAvailable(): Promise<AutoUpdateStatus> {
+    installing ??= installCurrent().finally(() => { installing = null; });
+    return installing;
+  }
+
+  async function installCurrent(): Promise<AutoUpdateStatus> {
+    if (installed) return restart(installed);
+    const beforeDownload = await deferred();
+    if (beforeDownload) return beforeDownload;
+    if (current && Date.now() - current.checkedAt > RENEW_AFTER_MS) {
+      const status = await check(false);
+      if (status.kind !== 'available' || !status.eligible) return status;
     }
     const prepared = await prepare();
     // The host may have told only now that another window installed the update.
     if (!prepared.ok) return installed ? restart(installed) : prepared.status;
-    return installStaged(prepared.handle);
+    // The user may have started something during the download. The downloaded update waits.
+    return (await deferred()) ?? installStaged(prepared.handle);
   }
 
   return { checkOnce, downloadAvailable, installStaged, installAvailable, discardStaged };
