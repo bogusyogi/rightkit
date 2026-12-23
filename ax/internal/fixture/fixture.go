@@ -155,7 +155,11 @@ func call(kind string, params map[string]any) map[string]any {
 		value, visible := os.LookupEnv(wanted)
 		home, _ := os.LookupEnv("HOME")
 		entries, _ := os.ReadDir(home)
-		structured := map[string]any{"status": "ok", "echo": fmt.Sprintf("visible=%t value=%s homeEntries=%d", visible, value, len(entries))}
+		names := []string{}
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		structured := map[string]any{"status": "ok", "echo": fmt.Sprintf("visible=%t value=%s homeEntries=%d%v", visible, value, len(entries), names)}
 		body, _ := json.Marshal(structured)
 		return map[string]any{"structuredContent": structured, "content": []any{map[string]any{"type": "text", "text": string(body)}}}
 	}
