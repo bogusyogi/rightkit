@@ -75,6 +75,7 @@ let package = Package(
         .library(name: "RightKitAgentClient", targets: ["RightKitAgentClient"]),
         .library(name: "RightKitTranscriptContent", targets: ["RightKitTranscriptContent"]),
         .library(name: "RightKitFileBrowser", targets: ["RightKitFileBrowser"]),
+        .library(name: "RightKitFileProvider", targets: ["RightKitFileProvider"]),
         .library(name: "RightKitApprovals", targets: ["RightKitApprovals"]),
         .library(name: "RightKitPresentation", targets: ["RightKitPresentation"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
@@ -239,11 +240,14 @@ let package = Package(
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
-        .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitDaemonClient"]),
+        .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitDaemonClient", "RightKitJobQueue", "RightKitStore"]),
         .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient"]),
         // Transcript export to Markdown and JSON, session package import, terminal escape stripping and message
         // link normalizing. Foundation; the export menu is iOS only.
         // File browser data: listing, search, read, contained write and revision caches under a workspace root.
+        // File Provider over one folder: identifiers, containment, listing and the extension base class (iOS).
+        .target(name: "RightKitFileProvider"),
+        .testTarget(name: "RightKitFileProviderTests", dependencies: ["RightKitFileProvider"]),
         .target(name: "RightKitFileBrowser"),
         .testTarget(name: "RightKitFileBrowserTests", dependencies: ["RightKitFileBrowser"]),
         // Approval binding, signed proof and decision body; the device key is a RightKitCredentials OwnerKey.
