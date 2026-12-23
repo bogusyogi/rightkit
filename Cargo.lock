@@ -10418,6 +10418,7 @@ dependencies = [
  "rightkit-fs",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -10483,6 +10484,7 @@ name = "rightkit-agent-engine-storage"
 version = "0.4.0"
 dependencies = [
  "rightkit-agent-engine-protocol",
+ "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-db",
  "rightkit-fs",
@@ -10491,6 +10493,7 @@ dependencies = [
  "rightkit-workflow",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -10575,6 +10578,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -10592,6 +10596,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "thiserror 2.0.21",
  "tiktoken-rs",
 ]
@@ -10600,12 +10605,14 @@ dependencies = [
 name = "rightkit-agent-plugins"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "rightkit-agent-config",
  "rightkit-child-process",
  "rightkit-fs",
  "rightkit-sandbox",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -10614,6 +10621,7 @@ dependencies = [
 name = "rightkit-agent-policy"
 version = "0.2.6"
 dependencies = [
+ "async-trait",
  "globset",
  "libc 0.2.191",
  "rightkit-agent-engine-protocol",
@@ -10738,6 +10746,7 @@ dependencies = [
  "rightkit-fs",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.0+spec-1.1.0",
  "url",
@@ -10819,6 +10828,7 @@ dependencies = [
  "rightkit-fs",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -12805,7 +12815,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-agent-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "rightkit-agent-tools",
@@ -13211,6 +13221,7 @@ dependencies = [
  "rightkit-video-project",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]

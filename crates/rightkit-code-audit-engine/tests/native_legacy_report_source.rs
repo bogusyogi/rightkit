@@ -29,7 +29,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 fn root(tag: &str) -> PathBuf {
-    let nonce = ((SystemTime::now()
+    let nonce = (SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos())
@@ -37,7 +37,7 @@ fn root(tag: &str) -> PathBuf {
         | ({
             static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             u128::from(SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-        }));
+        });
     let root = std::env::temp_dir().join(format!(
         "legion-report-source-test-{tag}-{}-{nonce}",
         std::process::id()
@@ -49,7 +49,7 @@ fn root(tag: &str) -> PathBuf {
 /// Writes an executable shell script into `<root>/node_modules/.bin/<name>`,
 /// which is exactly where the production resolver
 /// (`legacy_checks::resolver::resolve_named_path`) looks first.
-fn write_fake_tool(root: &PathBuf, name: &str, script: &str) {
+fn write_fake_tool(root: &std::path::Path, name: &str, script: &str) {
     let bin = root.join("node_modules/.bin");
     fs::create_dir_all(&bin).unwrap();
     let path = bin.join(name);
@@ -61,7 +61,7 @@ fn write_fake_tool(root: &PathBuf, name: &str, script: &str) {
 
 /// Sorted relative listing of every entry under `root`, for before/after
 /// comparison proving an audit left the tree untouched.
-fn tree_listing(root: &PathBuf) -> Vec<String> {
+fn tree_listing(root: &std::path::Path) -> Vec<String> {
     fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();

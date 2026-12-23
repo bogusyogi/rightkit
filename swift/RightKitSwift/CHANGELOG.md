@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed: RightKitAgentSessions compiles: `RightKitCodexActivityMonitor.sessions` and `sessionsPublisher` are public, as its protocol asks, and `RightKitCodexThread` declares its public initializer in the type.
 - **Breaking**: RightKitAgentMobile `AgentModelRouting` is `@MainActor`, so that the main-actor `RoleModelRoutingStore` can conform in Swift 6. An app's own conformer is isolated to the main actor too.
 - **Breaking**: RightKitLLM `ProviderAccountStore` and `WebSearchCredentialStore` need `secrets:`; the default never compiled, because `SecretStore` needs the app's own Keychain service name. Pass `SecretStore(service:)` with the service the app already uses, or its stored keys are not found.
 - **Breaking**: RightKitAgentMobile `AgentHandoffBridge.makeStore` needs `git:` and `AgentHandoffLabels` needs `targetName:`; pass the app's `LocalGitService` and its wording for each `DaemonConfig.TargetKind`.

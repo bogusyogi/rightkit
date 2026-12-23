@@ -9,15 +9,12 @@ mod static_config;
 mod tree;
 #[path = "common/wait_for.rs"]
 mod wait_for;
-#[path = "common/write.rs"]
-mod write;
 
 use config::config;
 use rightkit_fsindex::{Error, Index};
 use static_config::static_config;
 use tree::tree;
 use wait_for::wait_for;
-use write::write;
 
 fn cfg_with(
     root: &std::path::Path,

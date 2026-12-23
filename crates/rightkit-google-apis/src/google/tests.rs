@@ -91,10 +91,29 @@ fn query_is_appended_form_encoded_and_respects_existing_query() {
 }
 
 #[test]
-fn shared_http_client_builds_with_the_shared_policy() {
-    if let Err(e) = http_client() {
-        panic!("shared client failed to build: {e}");
-    }
+fn every_call_gets_the_same_http_client() {
+    let first = http_client().expect("the shared client builds");
+    assert!(std::ptr::eq(first, http_client().unwrap()));
+}
+
+#[test]
+fn refused_system_proxy_settings_fall_back_to_the_environment_proxy() {
+    let refused = || {
+        Err(HttpError::SystemProxyUnsupported {
+            element: "pac".into(),
+        })
+    };
+    let used = build_with_proxy_fallback(|proxy| match proxy {
+        ProxyMode::System => refused(),
+        ProxyMode::Environment => Ok("environment"),
+        _ => Ok("other"),
+    });
+    assert!(matches!(used, Ok("environment")));
+    let used = build_with_proxy_fallback(|proxy| match proxy {
+        ProxyMode::System => Ok("system"),
+        _ => Ok("other"),
+    });
+    assert!(matches!(used, Ok("system")));
 }
 
 fn transport(connect_phase: bool, phase: rightkit_http::Phase) -> HttpError {

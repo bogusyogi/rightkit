@@ -24,7 +24,7 @@ private extension RightKitReadOnlyDB {
     }
 }
 
-public enum RightKitRightKitCodexThreadStore {
+public enum RightKitCodexThreadStore {
     public static func newestDesktopThread(in url: URL, fallbackTitle: String = "Codex")
     -> (title: String, updatedAt: Date, threadID: String)? {
         guard let db = openStore(url) else { return nil }
@@ -108,6 +108,17 @@ public struct RightKitCodexThread: Equatable {
     public let cwd: String?
     public let parentID: String?
     public let isHelper: Bool
+
+    public init(id: String, rollout: URL?, name: String?, preview: String?,
+                cwd: String?, parentID: String?, isHelper: Bool) {
+        self.id = id
+        self.rollout = rollout
+        self.name = name
+        self.preview = preview
+        self.cwd = cwd
+        self.parentID = parentID
+        self.isHelper = isHelper
+    }
 
     public var key: String { id.isEmpty ? (rollout?.path ?? "") : id }
 
@@ -229,17 +240,6 @@ public struct RightKitCodexThread: Equatable {
 }
 
 extension RightKitCodexThread {
-    public init(id: String, rollout: URL?, name: String?, preview: String?,
-                cwd: String?, parentID: String?, isHelper: Bool) {
-        self.id = id
-        self.rollout = rollout
-        self.name = name
-        self.preview = preview
-        self.cwd = cwd
-        self.parentID = parentID
-        self.isHelper = isHelper
-    }
-
     init(row: [String]) {
         func text(_ index: Int) -> String? {
             let value = row[index].trimmingCharacters(in: .whitespacesAndNewlines)

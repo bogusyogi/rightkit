@@ -3,6 +3,7 @@
 ## 0.7.10
 
 - `network::is_metered()`: whether the operating system calls the current connection metered (macOS and iOS expensive or Low Data Mode, Windows connection cost), so an automatic download can wait. `None` when offline or unknown. No existing item changed.
+- Windows: the folder link for a legacy model folder is a junction made directly, no longer through `cmd /C mklink`. A path with `&` was split there, and the user's own cmd start-up command ran first.
 
 ## 0.7.9
 

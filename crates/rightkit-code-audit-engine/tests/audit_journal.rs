@@ -34,7 +34,7 @@ fn has(v: &rightkit_code_audit_engine::journal::JournalVerification, code: Defec
 }
 
 /// plan_frozen, a finished (receipt r-a), b started only.
-fn interrupted_run(dir: &PathBuf) {
+fn interrupted_run(dir: &std::path::Path) {
     let mut j = Journal::create(dir, PLAN, 1000).unwrap();
     j.append(EventKind::ProviderStarted, "a", "sha256:x", 1010)
         .unwrap();
@@ -44,7 +44,7 @@ fn interrupted_run(dir: &PathBuf) {
         .unwrap();
 }
 
-fn lines(dir: &PathBuf) -> Vec<String> {
+fn lines(dir: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(dir.join(EVENTS_FILE))
         .unwrap()
         .lines()
@@ -52,7 +52,7 @@ fn lines(dir: &PathBuf) -> Vec<String> {
         .collect()
 }
 
-fn write_lines(dir: &PathBuf, lines: &[String]) {
+fn write_lines(dir: &std::path::Path, lines: &[String]) {
     std::fs::write(dir.join(EVENTS_FILE), lines.join("\n") + "\n").unwrap();
 }
 

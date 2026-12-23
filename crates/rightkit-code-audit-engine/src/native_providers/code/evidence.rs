@@ -1567,7 +1567,7 @@ mod rust_context_tests {
         crate::test_path::set();
         let f = Fixture::new();
         let manifest = f.file("Cargo.toml", "[features]\noptional=[]\n");
-        let made = f.produce(&[manifest.clone()], &EvidenceLimits::default());
+        let made = f.produce(std::slice::from_ref(&manifest), &EvidenceLimits::default());
         assert_eq!((made.expected, made.examined), (0, 0));
         assert_eq!((made.context_expected, made.context_examined), (1, 1));
         assert_eq!(made.input["facts"][0]["filesRead"], 0);

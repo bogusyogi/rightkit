@@ -3,6 +3,7 @@
 #![cfg(unix)]
 
 use super::*;
+use std::num::NonZeroU16;
 
 // Capture-specific tests must not inherit the tmux session running the test binary.
 fn enter_with_mouse_enabled(
@@ -61,7 +62,9 @@ fn failed_mouse_encoding_setup_is_cleaned_up() {
     screen.leave(&mut writer).unwrap();
 
     let mut terminal = vt100::Parser::new(
-        /*rows*/ 24, /*cols*/ 80, /*scrollback_len*/ 0,
+        /*rows*/ NonZeroU16::new(24).unwrap(),
+        /*cols*/ NonZeroU16::new(80).unwrap(),
+        /*scrollback_len*/ 0,
     );
     terminal.process(&writer.output);
     assert_eq!(
@@ -113,7 +116,9 @@ fn failed_mouse_cleanup_still_leaves_owned_screen_and_remains_retryable() {
         .restore(&mut writer, KeyboardRestore::ResetAfterExit)
         .unwrap();
     let mut terminal = vt100::Parser::new(
-        /*rows*/ 24, /*cols*/ 80, /*scrollback_len*/ 0,
+        /*rows*/ NonZeroU16::new(24).unwrap(),
+        /*cols*/ NonZeroU16::new(80).unwrap(),
+        /*scrollback_len*/ 0,
     );
     terminal.process(&writer.output);
     assert_eq!(
