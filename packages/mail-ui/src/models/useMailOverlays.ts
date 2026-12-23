@@ -8,6 +8,7 @@ import { useAppStore, UNDO_TOAST_MS } from "../store/index.js";
 import type { ComposeState } from "../store/types.js";
 import { useLabelActions } from "../hooks/useLabelActions.js";
 import { mailLabels } from "../lib/host.js";
+import { isUnlocked } from "../lib/lockState.js";
 import { undoLastAction } from "./mailActions.js";
 
 export interface MailMenuItem {
@@ -103,26 +104,29 @@ export function useOriginalMessage() {
   return text === null ? null : { text, close: () => setRawView(null) };
 }
 
-/** A lasting toast with Undo while a send is held, and the timed one for other undoable actions.
+/** A lasting toast with Undo for each held send, not shown over the lock screen, and the timed one for other undoable actions.
  *  They go to the shared toast bus; the host mounts its viewport. */
-export function useSendToasts({ undoSend, doUndo = undoLastAction }: { undoSend: () => void; doUndo?: () => void }) {
-  const pendingSend = useAppStore((s) => s.pendingSend);
+export function useSendToasts({ undoSend, doUndo = undoLastAction }: { undoSend: (nonce?: number) => void; doUndo?: () => void }) {
+  const pendingSends = useAppStore((s) => s.pendingSends);
+  const unlocked = useAppStore((s) => isUnlocked(s.appLock));
   const undo = useAppStore((s) => s.undo);
   const undoSendRef = useRef(undoSend);
   const doUndoRef = useRef(doUndo);
   undoSendRef.current = undoSend;
   doUndoRef.current = doUndo;
-  const sending = !!pendingSend;
+  const sending = pendingSends.length > 0;
   const shown = sending ? null : undo;
 
   useEffect(() => {
-    if (!sending) return;
-    const id = defaultToastBus.push(mailLabels().sendPending, {
-      ttl: 0,
-      action: { label: mailLabels().undo, run: () => undoSendRef.current() },
+    if (!unlocked) return;
+    const ids = pendingSends.map(({ draft }) => {
+      const { sendPending, undo: label } = mailLabels();
+      // Several look alike, so each then says which message it is.
+      const text = pendingSends.length > 1 && draft.subject ? `${sendPending} ${draft.subject}` : sendPending;
+      return defaultToastBus.push(text, { ttl: 0, action: { label, run: () => undoSendRef.current(draft.nonce) } });
     });
-    return () => defaultToastBus.dismiss(id);
-  }, [sending]);
+    return () => ids.forEach((id) => defaultToastBus.dismiss(id));
+  }, [pendingSends, unlocked]);
 
   useEffect(() => {
     if (!shown) return;

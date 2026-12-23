@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.6
+- Fixed: a second Send and a quit sent a held message at once, inside its Undo time. Every held message now has its own deadline and its own Undo. The deadline is stored with the draft at Send. A quit waits up to 6 seconds for a message that is nearly due; one due later goes after the next start and unlock. Undo is not offered over the lock screen. The store has `pendingSends` instead of `pendingSend`, and `undoSend` takes the message's `nonce`. (bogusyogi/mailright#81)
 - Add `useSemanticModelDownload(enabled)` and `semanticModelStatus`, moved from MailRight: the meaning-search model is fetched in the background when it is missing, with an hourly retry. An install that somebody else started counts as open and is looked at again, and there is never more than one waiting retry. (bogusyogi/mailright#81)
 
 - Fix: a search with a clock time (`10:30`) or a reply prefix (`Re:invoice`) is read by meaning search too; it was taken for an operator. Add `hasSearchOperator` and `SEARCH_TEXT_PREFIXES`. (bogusyogi/mailright#81)
