@@ -9,6 +9,7 @@ import { managedRuntimeClient, spawnCollect } from "./managed-cargo.mjs";
 import { defaultSpawnAsync, planScans, runScans } from "./deterministic-scans.mjs";
 import { createBrokerLive } from "./broker-admission.mjs";
 import { pathDependencyDirs, readCargoPackage } from "./crate-graph.mjs";
+import { committedCargoWorkspace, workspaceLock } from "./committed-cargo-workspace.mjs";
 import { deriveCrateLayers } from "./local-publish.mjs";
 import { RUNTIME_BUDGET_CRATES } from "./runtime-budget-crates.mjs";
 import { measureRuntimeCrate, bindRuntimeManifest } from "./local-runtime.mjs";
@@ -348,7 +349,11 @@ async function localScanRecord({ root, commit, crates, jobs, scratch, deps, log 
     const client = managedRuntimeClient(deps.env ?? process.env, deps.platform ?? process.platform) ?? (hostCommand[0] === "rustright" ? "rustright" : null);
     const brokerLive = client ? createBrokerLive({ client, env: deps.env ?? process.env, spawn: defaultSpawnAsync, platform: deps.platform ?? process.platform }) : null;
     const result = await (deps.runScans ?? runScans)(plan, { classes: ["A", "B"], jobs: Math.max(1, Number(jobs ?? 4) || 4), brokerHost: true, ...(brokerLive ? { brokerLive } : {}), onResult: (row, progress) => log(`[local-qualify] scan [${progress.done}/${progress.total}] ${row.status.padEnd(7)} ${row.id}`) });
-    const cargoLocks = Object.fromEntries([...crates].sort().map((name) => [name, { path: `crates/${name}/Cargo.lock`, sha256: sha256(fs.readFileSync(path.join(root, "crates", name, "Cargo.lock"))) }]));
+    const committed = (file) => fs.existsSync(path.join(root, file)) ? fs.readFileSync(path.join(root, file)) : null;
+    const cargoLocks = Object.fromEntries([...crates].sort().map((name) => {
+      const lock = workspaceLock(committedCargoWorkspace({ unitDir: `crates/${name}`, read: committed }));
+      return [name, { path: lock, sha256: sha256(fs.readFileSync(path.join(root, lock))) }];
+    }));
     return modules.buildLocalScanRecord({ result, planned: plan.scans, sourceCommit: commit, headCommit: commit, cargoLocks, observedTools, units: crates, files: files.length });
   } finally { fs.rmSync(exportRoot, { recursive: true, force: true }); }
 }

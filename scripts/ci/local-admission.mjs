@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { candidateWorkspace } from "../../packages/release/committed-cargo-workspace.mjs";
+import { candidateWorkspace, workspaceLock } from "../../packages/release/committed-cargo-workspace.mjs";
 import { batchReceiptProblems, batchClippyMissingForHost, validatePublicationEvidence } from "../../packages/release/publication-gate.mjs";
 import { readCargoPackage } from "../../packages/release/crate-graph.mjs";
 import { readArchiveEntries } from "./archive-secret-scan.mjs";
@@ -328,11 +328,11 @@ export async function localAdmission({ candidate, manifest, manifestSha256, sour
   const fail = (text) => failures.push(text);
   if (!source || source.source?.sha !== candidate.sourceSha || manifest.commit !== candidate.sourceSha || manifest.registry !== candidate.registry || candidate.registry !== "crates") fail("candidate/source/manifest identity mismatch");
   const hosts = Object.keys(candidate.assets).filter((key) => key !== "packed");
-  // rightkit#1285: every crate unit is bound to its own crate workspace lock (crates/<x>/Cargo.lock), read from the authenticated source.
+  // Every crate unit is bound to the lock of the workspace that owns it (rightkit#1505), read from the authenticated source.
   let cargoLocks = {};
   try {
     for (const u of manifest.units) if (!/^crates\/[^/]+$/.test(String(u.dir))) throw new Error(`${u.name}: unit dir ${JSON.stringify(u.dir)} is not crates/<x>`);
-    cargoLocks = cargoLocksFor({ units: candidate.units, registry: "crates", workspaces: manifest.units.map((u) => ({ name: u.name, lock: `${u.dir}/Cargo.lock` })), read: source.readData });
+    cargoLocks = cargoLocksFor({ units: candidate.units, registry: "crates", workspaces: manifest.units.map((u) => ({ name: u.name, lock: workspaceLock(candidateWorkspace(source, u.dir)) })), read: source.readData });
   } catch (error) { fail(`crate locks: ${error.message}`); }
   // fix5: what each host must prove is recomputed from the authenticated source, never from the receipts.
   const sourceText = (name) => source.readData(name).toString("utf8");
