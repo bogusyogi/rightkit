@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- Added `set_app_program(name)` (default: unset). With a name set, only that program beside the engine is the app that may arm it. (bogusyogi/mailright#81)
+- Fix: without a name, `ash`, `ksh`, `csh`, `tcsh`, `busybox`, `env`, `osascript` and `python2` beside the engine no longer count as the app. (bogusyogi/mailright#81)
+
 ## 0.1.2
 
 - Recover pending legacy media approval challenges with the original launch-secret proof, input binding, expiry & single-use marker. Preserve previously written receipts ([GenRight #305](https://github.com/bogusyogi/genright/issues/305)).

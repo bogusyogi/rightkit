@@ -815,7 +815,8 @@ impl NetworkPolicy {
     }
 
     /// Worst class across the host's addresses (any blocked address blocks the
-    /// host), the address that produced it, and every address.
+    /// host), the address that produced it, and every address. An address no
+    /// caller can allow comes before one the policy refuses, then one it allows.
     async fn host_class(&self, host: &str) -> (AddressClass, IpAddr, Vec<IpAddr>) {
         let unspecified = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
         if let Ok(ip) = host.parse::<IpAddr>() {
@@ -826,10 +827,17 @@ impl NetworkPolicy {
             return (AddressClass::Loopback, ip, vec![ip]);
         }
         let addrs = self.resolve(host).await;
+        let severity = |ip: &IpAddr| match classify_ip(*ip) {
+            AddressClass::Public => 0,
+            AddressClass::LinkLocal if self.hard_block_link_local => 3,
+            class if !self.address_allowed(host, class) => 2,
+            _ => 1,
+        };
         let worst = addrs
             .iter()
             .copied()
-            .find(|ip| classify_ip(*ip) != AddressClass::Public);
+            .filter(|ip| severity(ip) > 0)
+            .max_by_key(severity);
         match worst {
             Some(ip) => (classify_ip(ip), ip, addrs),
             None => (
