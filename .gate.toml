@@ -544,7 +544,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/agent-ui-hooks^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-agent-ui-hooks.tgz\"", outputs = ["rightkit-agent-ui-hooks.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-agent-ui-hooks.tgz\"", outputs = ["rightkit-agent-ui-hooks.tgz"] },
@@ -1016,7 +1016,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/terminal-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-terminal-ui.tgz\"", outputs = ["rightkit-terminal-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-terminal-ui.tgz\"", outputs = ["rightkit-terminal-ui.tgz"] },
