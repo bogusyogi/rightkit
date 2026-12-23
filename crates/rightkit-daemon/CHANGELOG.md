@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.10
+- Additive, moved from a host. `single_instance::claim_single`: takes the spawn claim of a service, or returns the holder's published pid. Not compiled or run.
 - Additive, moved from a host. `supervisor_record`: `SupervisorRecord` (the state a supervisor publishes, written at most every 5 s unless forced), `write_state`, and the requested-stop marker (`write_stop_marker`, `stop_requested_since`). The host names the files. Not compiled or run.
 - Additive. Feature `engine-cli` (off by default): the `engine_cli` module (from Prana), the `status`, `stop` and `restart` command for a supervised resident engine. The app passes the process name and flags, state directory, shutdown request, supervisor log names, restart route and help text (`EngineCli`).
 

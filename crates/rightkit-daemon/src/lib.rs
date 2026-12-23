@@ -84,6 +84,7 @@ mod server;
 mod service;
 mod shutdown;
 pub mod heartbeat;
+pub mod single_instance;
 pub mod stop;
 pub mod subscription;
 pub mod supervised_probe;
