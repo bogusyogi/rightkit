@@ -2,6 +2,7 @@
 
 ## 0.8.23
 
+- Security: `b64::decode` accepts canonical standard base64 only. Whitespace, missing or extra padding, data after padding and non-zero pad bits are refused; before, it stopped at the first `=` and took what came before it. It reads the page's clipboard data, the engine's licence acknowledgement and the wallpaper; all three are written by a standard encoder.
 - Fix: after a login start, a restart for an update opens the window again when it was open. It repeated `--background` and stayed hidden. A window that was hidden stays hidden. (bogusyogi/mailright#81)
 - Fix: at start, an own login entry without arguments gets `--background` (`rightkit-autostart` 0.1.2), so a login start stays hidden. Not under `lifecycle_only`: such a host owns its entry. (bogusyogi/mailright#81)
 - Security: files a page itself put on the clipboard (`rk_shell_clipboard_write`) come back from `rk_shell_clipboard_item` only when they are open already. Before, a page could open any file, also one on another computer, by copying its name. Files the person copied work as before.
