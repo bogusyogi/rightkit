@@ -54,6 +54,7 @@ let package = Package(
         .library(name: "RightKitURLPolicy", targets: ["RightKitURLPolicy"]),
         .library(name: "RightKitDaemonClient", targets: ["RightKitDaemonClient"]),
         .library(name: "RightKitTranscriptContent", targets: ["RightKitTranscriptContent"]),
+        .library(name: "RightKitFileBrowser", targets: ["RightKitFileBrowser"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
@@ -173,6 +174,9 @@ let package = Package(
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
         // Transcript export to Markdown and JSON, session package import, terminal escape stripping and message
         // link normalizing. Foundation; the export menu is iOS only.
+        // File browser data: listing, search, read, contained write and revision caches under a workspace root.
+        .target(name: "RightKitFileBrowser"),
+        .testTarget(name: "RightKitFileBrowserTests", dependencies: ["RightKitFileBrowser"]),
         .target(name: "RightKitTranscriptContent"),
         .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"]),
     ],

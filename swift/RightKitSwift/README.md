@@ -25,6 +25,7 @@ minimum deployment targets of iOS 17 and macOS 14.
 | `RightKitAppleCredentials` | Security.framework credential backend: raw-status probing (`probeStatus`), all-location deletion (`deleteAnyScope`), and `ForeignGenericPassword`, a read-only reader for another app's legacy file-Keychain item that does not prompt by default (macOS). |
 | `RightKitOverlay` | Overlay state, hit testing, and the non-activating overlay panel model (the panel is macOS only), with per-rectangle click-through (`setClickThrough`, `hitRegions`, `updateClickThrough(forMouseAt:)`). |
 | `RightKitTranscriptContent` | Transcript export to Markdown and JSON with an iOS share menu, session package import, terminal escape stripping and message link normalizing. |
+| `RightKitFileBrowser` | File browser data: listing, search, read and contained write under a workspace root, with tree, chunk and revision caches. |
 | `RightKitActionChannel` | macOS Unix socket action delivery with peer code-signature validation and optional cold-start delivery. |
 | `RightKitMenuBarHelper` | macOS menu bar helper lifecycle, state notifications, actions, and parent monitoring. Hosts supply icons, labels, and actions. |
 | `RightKitDictationPill` | macOS dictation overlay lifecycle, state, clipboard, splash, and transitions. Hosts supply views, copy, motion, and callbacks. |
