@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- RightKitLLM, moved from a host app: `ProviderAccount`, `OpenCodeService`, `ProviderAccountStore`, `MobileProviderSessionAuthentication`, `ProviderModelList`, `ModelReference`, `RoleModelRoutingStore` (generic over the host's roles) and `WebSearchCredentialStore`. The host supplies defaults keys, unlock prompts, roles and error wording. Stored formats and Keychain kinds are unchanged. Written, not compiled. Additive.
 - RightKitAccount: `AccountSessionStatus(session:)` reads the status of a stored session without the actor. Written, not compiled. Additive.
 - RightKitAgentMobile, moved from a host app: `AgentSessionStore`, `AgentSessionRecord`, `AgentSessionUsage`, `QueuedInstruction`, `AgentInstructionQueue` and `AgentInstructionOrigin`, generic over the host's `AgentSessionMessage` and `AgentSessionUsageTotals`, in the same stored JSON form. The host supplies the wording. Written, not compiled. Additive.
 - Moved from a host app, additive: RightKitTranscriptContent gains `MessageSemanticExtractor` and its snapshot, `CodeHighlighting`/`CodeToken` (the host picks colours) and `RenderCache`; RightKitAgentClient gains `TranscriptExporter`, `TranscriptExportFormat`, `TranscriptExportDocument`, `TranscriptExportIdentity` (the host supplies its names) and the `Codable` conformances of `TranscriptMessage` and `MessageRole`. Written, not compiled.
