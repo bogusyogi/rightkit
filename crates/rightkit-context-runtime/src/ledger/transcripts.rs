@@ -1890,7 +1890,8 @@ pub fn expand(
 /// What the lane holds and how each source fared. An unavailable or empty source is reported as
 /// such, never as corruption; `enabled` mirrors the manifest. `revocationsPending` names the
 /// revoked sources whose rows are still stored, also while the lane is off; it is null when
-/// there is no manifest or it cannot be read. A host may forget a revocation only once it is not named there.
+/// there is no manifest or it cannot be read. A host may forget a revocation only once a list
+/// that is not null no longer names it.
 pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, String> {
     let manifest = load_manifest(manifest);
     let (enabled, manifest_error) = match &manifest {
