@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- RightKitFileBrowser, moved from a host app: `FileViewerDocument` and `FileBrowserListing` (protocols carrying the viewer, save-conflict, tree and search rules over the host state), `FileSaveConflict`, `makeSimpleDiff`, `filePreviewResult`, `FilePreviewFileSystem.recordLoaded`/`recordSaved` and `UnimplementedFilePreviewFileSystem`. Written, not compiled. Additive.
 - New target and product `RightKitFileProvider` (tests `RightKitFileProviderTests`), moved from a host app: `FileProviderContainment`, `FileProviderItem`, `FileProviderEnumerator` and `WorkspaceFileProviderExtension` (iOS). The host subclasses the extension and names the folder. Written, not compiled. Additive.
 - RightKitAgentClient, moved from a host app: `CredentialRequestState`, `SecretString`, `CredentialRequestAction`, and `ToolInteractions` (tool call and approval values, command risk rules and `ApprovalReducer` with `ApprovalMessages`). The host words the labels. Written, not compiled. Additive.
 - RightKitAgentClient, moved from a host app: `SessionViewModel` with `SessionModelLabels` (the connection runs on iOS), `ProtocolEvent.displayMessage(labels:)` with `DisplayMessageLabels`, and `DaemonSessionLifecycleTransport`; `ProtocolEvent` now conforms to `SessionLifecycleEvent`. The target now depends on RightKitJobQueue and RightKitStore. The host supplies wording, notification names and the transcript-change hook. Written, not compiled. Additive.
