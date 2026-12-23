@@ -1,6 +1,8 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- **Breaking**, fixed, not compiled: RightKitLLM `UserTextRulesStore.load()` returns every saved word; it used to return the first 100 to a Pro user's dictation too. `load(isPro:)` is gone. Without the entitlement a longer saved list keeps its length and cannot grow. A snippet or word with `$` or a backslash is inserted as written. Words that were not said are skipped before the search.
+- Moved from a host app, additive, written, not compiled: RightKitLicense `CachedProAccessStore.entitles(licenseIsPro:)`; RightKitCloudSync `TranscriptCloudSyncStatus.name`; RightKitDictationPill `RightKitPillModel.mountedHint`, `clipboardMounted` and `dismissHint()`.
 - Moved from a host app (iOS), additive, written, not compiled: RightKitCredentials `DeviceAppLock` and `DeviceAppLockWording`; RightKitMeshClient `SendProblemWording`, `ComputerList.keepCircleSynced`, `findNearby`, `followPaths`, `isSetUp` and `needsSetup(finished:)`, and `ComputerFeed.firstLine(of:)`; RightKitPresentation `RightKitShortStamp`; RightKitStore `AppGroupConfiguration.dataDirectory(named:override:)`.
 - Fixed, not compiled: the root manifest builds RightKitAgentSessions in Swift 5 mode, as the package manifest does.
 - Fixed, not compiled: RightKitSettingsModel `SettingsLauncherConfig` keeps `shortcutHotkeys`; saving any launcher list used to delete the stored shortcut hotkeys. New `SettingsRules.shortcutDisplay` (the host passes the key names).

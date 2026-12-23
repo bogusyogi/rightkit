@@ -12,7 +12,7 @@ public final class UserTextRulesController: ObservableObject {
     public init(store: UserTextRulesStore, isPro: @escaping @MainActor () -> Bool) {
         self.store = store
         self.isPro = isPro
-        rules = store.load(isPro: isPro())
+        rules = store.load()
     }
 
     public var vocabularyCap: Int {
@@ -62,10 +62,8 @@ public final class UserTextRulesController: ObservableObject {
         let trimmedExtra = isPro ? max(0, fresh.count - accepted.count) : 0
         var next = rules
         next.vocabulary.append(contentsOf: accepted)
-        let normalized = next.normalized(isPro: isPro)
-        rules = normalized
-        store.save(normalized, isPro: isPro)
-        return .accepted(added: accepted.count, total: normalized.vocabulary.count, skipped: skipped + trimmedExtra)
+        save(next)
+        return .accepted(added: accepted.count, total: rules.vocabulary.count, skipped: skipped + trimmedExtra)
     }
 
     /// A snippet needs both texts; blank ones are dropped when the rules are saved.
@@ -86,10 +84,15 @@ public final class UserTextRulesController: ObservableObject {
         save(next)
     }
 
+    /// Without the entitlement the list cannot grow past the free cap, but a longer saved list keeps
+    /// its length: the entitlement may be unknown for a moment, or gone.
     private func save(_ next: UserTextRules) {
-        let isPro = self.isPro()
-        let normalized = next.normalized(isPro: isPro)
-        rules = normalized
-        store.save(normalized, isPro: isPro)
+        let kept = UserTextRules(
+            vocabulary: UserTextRules.normalizedVocabulary(
+                next.vocabulary, cap: max(vocabularyCap, rules.vocabulary.count)),
+            snippets: next.normalized(isPro: isPro()).snippets
+        )
+        rules = kept
+        store.write(kept)
     }
 }

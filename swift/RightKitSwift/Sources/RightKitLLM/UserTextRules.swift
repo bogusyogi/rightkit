@@ -122,20 +122,13 @@ public struct UserTextRulesStore: @unchecked Sendable {
         self.key = key
     }
 
+    /// Every saved rule. The free cap limits what can be added, never what was already saved.
     public func load() -> UserTextRules {
         guard let data = defaults?.data(forKey: key),
               let rules = try? JSONDecoder().decode(UserTextRules.self, from: data) else {
             return .empty
         }
-        return rules.normalized
-    }
-
-    public func load(isPro: Bool) -> UserTextRules {
-        guard let data = defaults?.data(forKey: key),
-              let rules = try? JSONDecoder().decode(UserTextRules.self, from: data) else {
-            return .empty
-        }
-        return rules.normalized(isPro: isPro)
+        return rules.normalized(isPro: true)
     }
 
     public func save(_ rules: UserTextRules) {
@@ -145,8 +138,11 @@ public struct UserTextRulesStore: @unchecked Sendable {
     }
 
     public func save(_ rules: UserTextRules, isPro: Bool) {
-        let normalized = rules.normalized(isPro: isPro)
-        if let data = try? JSONEncoder().encode(normalized) {
+        write(rules.normalized(isPro: isPro))
+    }
+
+    func write(_ rules: UserTextRules) {
+        if let data = try? JSONEncoder().encode(rules) {
             defaults?.set(data, forKey: key)
         }
     }
@@ -176,7 +172,10 @@ public enum UserTextRuleApplier {
 
     public static func applyVocabularyCasing(_ text: String, vocabulary: [String]) -> String {
         var out = text
+        let spoken = Set(words(in: text))
         for term in vocabulary {
+            // A search per term is slow for a long list, so a term whose first word was not said is skipped.
+            if let first = words(in: term).first, !spoken.contains(first) { continue }
             out = out.replacingOccurrences(
                 of: wordPattern(for: term),
                 with: escapedReplacement(term),
@@ -186,14 +185,18 @@ public enum UserTextRuleApplier {
         return out
     }
 
+    private static func words(in text: String) -> [String] {
+        text.lowercased()
+            .split { !($0.isLetter || $0.isNumber || $0 == "_") }
+            .map(String.init)
+    }
+
     private static func wordPattern(for literal: String) -> String {
         #"(?i)(?<![\p{L}\p{N}_])"# + NSRegularExpression.escapedPattern(for: literal) + #"(?![\p{L}\p{N}_])"#
     }
 
     private static func escapedReplacement(_ replacement: String) -> String {
-        replacement
-            .replacingOccurrences(of: #"\"#, with: #"\\\\"#)
-            .replacingOccurrences(of: "$", with: #"\\$"#)
+        NSRegularExpression.escapedTemplate(for: replacement)
     }
 
     private static func normalizeSpaces(_ text: String) -> String {
