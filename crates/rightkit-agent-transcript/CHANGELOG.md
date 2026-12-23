@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- **Behaviour change:** `peer_mirror` calls `MirrorHost::revoked` also for a device that is no longer listed, and before the mirror is removed, so that a host can record the revocation. Not compiled.
 - Additive, moved from a host: `peer_mirror`, other devices' chat history mirrored as Codex rollout files, with the pull and deletion rules supplied by the host. Written, not compiled.
 
 ## 0.1.4

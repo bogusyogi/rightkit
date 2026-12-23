@@ -22,7 +22,9 @@ pub trait MirrorHost {
     fn remove_tree(&self, path: &Path) -> io::Result<()>;
     /// A step whose failure is recorded and otherwise ignored; a missing target is not one.
     fn gone(&self, step: &str, result: io::Result<()>);
-    /// The mirror of a refusing device was removed.
+    /// This device's history may no longer be kept: it refused, or it is not listed any more. Told
+    /// before its mirror is removed, so that a host can record it first: the folder being gone does
+    /// not say why. Told again while a removal that failed is tried again.
     fn revoked(&self, label: &str);
     fn cursor_write_failed(&self, error: String);
 }
@@ -170,7 +172,9 @@ pub fn mirror(
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let label = name.strip_suffix(".cursor.json").unwrap_or(&name);
-            if !labels.iter().any(|(_, wanted)| wanted == label) {
+            // The folder and its cursor file are two entries; the first one removes both.
+            if !labels.iter().any(|(_, wanted)| wanted == label) && entry.path().exists() {
+                host.revoked(label);
                 purge(host, root, label);
             }
         }
@@ -189,8 +193,8 @@ pub fn mirror(
                 Ok(answer) => answer,
                 Err(PullFailure::Refused) => {
                     if root.join(&label).exists() || cursor_file.exists() {
-                        purge(host, root, &label);
                         host.revoked(&label);
+                        purge(host, root, &label);
                     }
                     break;
                 }
