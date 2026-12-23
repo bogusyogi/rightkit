@@ -873,10 +873,10 @@ mod tests {
     }
 
     fn fail(code: &str, charge: Charge) -> Scripted {
-        Err(CallFailure {
-            error: GenError::new(code, "scripted failure"),
+        Err(CallFailure::new(
+            GenError::new(code, "scripted failure"),
             charge,
-        })
+        ))
     }
 
     fn segs(texts: &[&str]) -> Vec<Value> {
