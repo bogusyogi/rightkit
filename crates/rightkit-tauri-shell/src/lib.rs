@@ -45,8 +45,6 @@ pub mod crash_commands;
 pub mod crash_hang;
 #[cfg(feature = "daemon-stream")]
 pub mod daemon_stream;
-#[cfg(feature = "workspace-tools")]
-pub mod workspace_tools;
 pub mod devtools;
 #[cfg(feature = "engine")]
 pub mod engine;
@@ -125,6 +123,8 @@ pub mod webview2_env;
 pub mod webview2_menu;
 pub mod window_motion;
 pub mod window_state;
+#[cfg(feature = "workspace-tools")]
+pub mod workspace_tools;
 /// The `windows` / `webview2-com` generation selected by `wv2-0_38` / `wv2-0_39`.
 #[cfg(windows)]
 pub(crate) mod winapi {
