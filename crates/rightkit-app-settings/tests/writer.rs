@@ -330,12 +330,14 @@ fn flat_migration_stays_in_memory_read_only_and_skips_missing_files_and_envelope
     assert_eq!(calls.load(Ordering::SeqCst), 1, "read-only");
     assert_eq!(ro.get().new_name, "x", "the migrated value");
     assert_eq!(fs::read(&p).unwrap(), before);
+    // Each read of a read-only store migrates again, so count from here.
+    let after_reads = calls.load(Ordering::SeqCst);
     // Missing file: nothing to migrate.
     Store::<Cfg>::open_path(d.path().join("missing.json"), mk(FileFormat::Flat)).unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "missing file");
+    assert_eq!(calls.load(Ordering::SeqCst), after_reads, "missing file");
     // Envelope format: the hook is for flat files only.
     Store::<Cfg>::open_path(d.path().join("env.json"), mk(FileFormat::Envelope)).unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "envelope");
+    assert_eq!(calls.load(Ordering::SeqCst), after_reads, "envelope");
 }
 
 #[test]
