@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- New entry points `hooks/useWaitingSessionIds`, `hooks/useSetupPending` and `lib/worktrees/samePath`.
 - Daemon client, types, stores and helpers resynced from the CodeRight desktop app, with new subpaths for the modules it added and a new dependency on `@rightkit/tauri`.
 - The command palette lists sessions first and eight recent ones until a query is typed; it takes `labels` and `paletteWidth`.
 - `WorkspaceTrustGate` is the compact prompt and takes optional `labels`. The host defines `--cr-column`.

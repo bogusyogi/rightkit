@@ -559,6 +559,18 @@
       "types": "./dist/lib/voice/dictation.d.ts",
       "import": "./dist/lib/voice/dictation.js"
     },
+    "./hooks/useWaitingSessionIds": {
+      "types": "./dist/hooks/useWaitingSessionIds.d.ts",
+      "import": "./dist/hooks/useWaitingSessionIds.js"
+    },
+    "./hooks/useSetupPending": {
+      "types": "./dist/hooks/useSetupPending.d.ts",
+      "import": "./dist/hooks/useSetupPending.js"
+    },
+    "./lib/worktrees/samePath": {
+      "types": "./dist/lib/worktrees/samePath.d.ts",
+      "import": "./dist/lib/worktrees/samePath.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
