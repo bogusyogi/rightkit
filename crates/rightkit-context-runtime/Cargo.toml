@@ -40,6 +40,7 @@ rightkit-sync = { version = "0.4.7", path = "../rightkit-sync" }
 rightkit-file-watch = { version = "0.4.2", path = "../rightkit-file-watch" }
 rightkit-hooks = { version = "0.4.0", path = "../rightkit-hooks" }
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox" }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }

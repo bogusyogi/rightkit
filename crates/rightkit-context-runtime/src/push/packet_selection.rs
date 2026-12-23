@@ -68,13 +68,77 @@ pub fn build_packet_reduction_plan_with_policy(
     policy: &PushPolicy,
 ) -> Result<PacketReductionPlanV1, PacketReductionRequestError> {
     // Pure callers cannot claim recovery for an unretained input.
-    build_with_recovery(packet, basis, policy, None)
+    build_with_recovery(packet, basis, policy, None, None, None)
 }
+const RETAIN_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+const OMISSIONS_PART_BYTES: usize = 24 * 1024;
+
+fn omissions_schema() -> String {
+    format!(
+        "{}.context.omissions.v1",
+        crate::paths::PRODUCT_DIR_NAME.to_ascii_lowercase()
+    )
+}
+
+/// Publish the omissions a delivery could not list as a chain of retained parts and
+/// return the handle of the first.
+pub fn retain_omissions(
+    store: &super::recovery::RecoveryStore,
+    scope: &super::recovery::RecoveryScope,
+    omissions: &[Value],
+) -> Result<Value, super::recovery::RecoveryError> {
+    let mut parts = Vec::new();
+    let mut part = Vec::new();
+    let mut part_bytes = 0;
+    for omission in omissions {
+        let bytes = omission.to_string().len();
+        if !part.is_empty() && part_bytes + bytes > OMISSIONS_PART_BYTES {
+            parts.push(std::mem::take(&mut part));
+            part_bytes = 0;
+        }
+        part.push(omission);
+        part_bytes += bytes;
+    }
+    parts.push(part);
+    let mut next = Value::Null;
+    for part in parts.iter().rev() {
+        let list = serde_json::json!({
+            "schema": omissions_schema(),
+            "omissions": part,
+            "next": next,
+        });
+        let reference = store.publish(
+            scope,
+            list.to_string().as_bytes(),
+            RETAIN_MS,
+            super::recovery::now_ms(),
+        )?;
+        next = Value::String(reference.handle);
+    }
+    Ok(next)
+}
+
+/// Which session a recovery handle in this scope belongs to.
+pub fn recovery_binding(scope: &super::recovery::RecoveryScope) -> Value {
+    serde_json::json!({"taskId": scope.task_id(), "sessionId": scope.session_id()})
+}
+
+const MARKER_SAMPLE_HEX: &str = "9f3a7c1e5b2d80644ac1f7e93b6d0a25c8e41f7b30d96a52e8c17b4f06d3a9e1";
+
+fn recovery_marker(handle: &str, expires_at: u64, store_id: &str) -> String {
+    format!(
+        "\n[Push original: {handle}; expiresAt={expires_at}; store={store_id}; resolve using membrane_push_resolve]"
+    )
+}
+
 fn build_with_recovery(
     packet: &ContextPacketV1,
     basis: rightkit_context_protocol::host_observation::EstimatorBasisV1,
     policy: &PushPolicy,
     recovery: Option<&RecoveryContext<'_>>,
+    budget_tokens: Option<u64>,
+    projection_framing: Option<u64>,
 ) -> Result<PacketReductionPlanV1, PacketReductionRequestError> {
     if packet.trace_id.trim().is_empty() {
         return Err(PacketReductionRequestError::EmptyPacket("traceId"));
@@ -111,9 +175,6 @@ fn build_with_recovery(
             protected.push(block.id.clone());
         }
     }
-    // Ordinary retrieval may contain no protected blocks. The empty protected
-    // set is valid; exact measurement, recovery & host capacity still apply.
-    // Refused query policy is terminal. The public opt-in cannot mint proof.
     let policy_admitted = match policy {
         PushPolicy::Control => true,
         PushPolicy::QueryAware(metadata) => metadata.authority_admitted && metadata.freshness_valid,
@@ -127,19 +188,82 @@ fn build_with_recovery(
     let full_tokens = measure_packet(&full, &basis)?;
     let mut reduced = packet.clone();
     let mut floor = packet.clone();
+    let block_tokens: Vec<u64> = packet
+        .blocks
+        .iter()
+        .map(|block| rightkit_memory_core::estimate_tokens(&block.text) as u64)
+        .collect();
+    let total_block_tokens: u64 = block_tokens.iter().sum();
+    let binding_reserve = match (projection_framing, recovery) {
+        (Some(_), Some(owner)) => rightkit_memory_core::estimate_tokens(
+            &serde_json::json!({"recovery": recovery_binding(owner.scope)}).to_string(),
+        ) as u64,
+        _ => 0,
+    };
+    let framing = full_tokens
+        .saturating_sub(total_block_tokens)
+        .max(projection_framing.unwrap_or_default())
+        + binding_reserve;
+    let text_budget = budget_tokens.map(|budget| budget.saturating_sub(framing));
+    let marker_reserve = text_budget.map_or(0, |_| {
+        let handle = format!("mr://anchor/{MARKER_SAMPLE_HEX}");
+        let mut reserved = recovery_marker(&handle, 9_999_999_999_999, MARKER_SAMPLE_HEX);
+        if projection_framing.is_some() {
+            reserved.push_str(&serde_json::json!({"recoveryHandle": handle}).to_string());
+        }
+        rightkit_memory_core::estimate_tokens(&reserved) as u64
+    });
     if let Some(owner) = recovery {
-        for (reduced_block, floor_block) in reduced.blocks.iter_mut().zip(floor.blocks.iter_mut()) {
+        for (index, (reduced_block, floor_block)) in reduced
+            .blocks
+            .iter_mut()
+            .zip(floor.blocks.iter_mut())
+            .enumerate()
+        {
             if reduced_block.protected {
                 continue;
             }
             let original = reduced_block.text.clone();
-            // Complete no-op/unsupported results stay exact; no second lossy
-            // transform runs after a refusal or failed source-span proof.
             let path = Path::new(&reduced_block.source_ref);
+            let prose_target = match text_budget {
+                Some(text_budget) => {
+                    if total_block_tokens == 0 {
+                        continue;
+                    }
+                    let share = u64::try_from(
+                        u128::from(text_budget) * u128::from(block_tokens[index])
+                            / u128::from(total_block_tokens),
+                    )
+                    .unwrap_or(u64::MAX);
+                    if block_tokens[index] <= share {
+                        continue;
+                    }
+                    Some(
+                        usize::try_from(share.saturating_sub(marker_reserve)).unwrap_or(usize::MAX),
+                    )
+                }
+                None => None,
+            };
+            let prose_compressed = prose_target.is_some()
+                && !is_code_ext(path)
+                && !is_structured_text(path, &original);
             let (candidate, mappings) = if is_code_ext(path) {
                 super::ast::render(path, &original)
             } else if is_structured_text(path, &original) {
                 (original.clone(), Vec::new())
+            } else if let Some(target) = prose_target {
+                let result = super::compress::compress_to_budget(&original, target);
+                let text = if !result.budget_met
+                    && projection_framing.is_some()
+                    && reduced_block.recoverable
+                    && reduced_block.id.starts_with("memory:role:")
+                    && reduced_block.source_hash == super::recovery::digest(original.as_bytes())
+                {
+                    String::new()
+                } else {
+                    result.text
+                };
+                (text, Vec::new())
             } else {
                 match super::fidelity::extract_lines(&original, original.len() / 2, &[]) {
                     Ok(result) => result,
@@ -149,46 +273,43 @@ fn build_with_recovery(
             if candidate == original || candidate.len() >= original.len() {
                 continue;
             }
-            if super::fidelity::validate(
-                original.as_bytes(),
-                &super::recovery::digest(original.as_bytes()),
-                candidate.as_bytes(),
-                &mappings,
-                &[],
-            )
-            .is_err()
+            if !prose_compressed
+                && super::fidelity::validate(
+                    original.as_bytes(),
+                    &super::recovery::digest(original.as_bytes()),
+                    candidate.as_bytes(),
+                    &mappings,
+                    &[],
+                )
+                .is_err()
             {
                 continue;
             }
             let reference = match owner.store.publish(
                 owner.scope,
                 original.as_bytes(),
-                7 * 24 * 60 * 60 * 1000,
+                RETAIN_MS,
                 super::recovery::now_ms(),
             ) {
                 Ok(reference) => reference,
                 Err(_) => continue,
             };
-            // Keep protected lines even in floor. Error/constraint information
-            // is not replaced by a pointer just because the original survives.
             let protected_spans = super::fidelity::protected_lines(&original);
             let protected_size = protected_spans.iter().map(|s| s.end - s.start).sum();
-            let floor_text = if is_code_ext(path) {
+            let floor_text = if candidate.is_empty() || is_code_ext(path) {
                 candidate.clone()
             } else {
                 super::fidelity::extract_lines(&original, protected_size, &[])
                     .map(|x| x.0)
                     .unwrap_or_else(|_| original.clone())
             };
-            let marker = format!(
-                "\n[Push original: {}; expiresAt={}; store={}; resolve using membrane_push_resolve]",
-                reference.handle, reference.expires_at, reference.store_id
-            );
+            let marker =
+                recovery_marker(&reference.handle, reference.expires_at, &reference.store_id);
             reduced_block.text = format!("{candidate}{marker}");
             reduced_block.resolver = reference.handle.clone();
             reduced_block.recoverable = true;
             floor_block.text = format!("{floor_text}{marker}");
-            floor_block.resolver = reference.handle;
+            floor_block.resolver = reference.handle.clone();
             floor_block.recoverable = true;
         }
     }
@@ -214,7 +335,11 @@ fn build_with_recovery(
         let mut resolver_paths = Vec::new();
         for resolver in content["blocks"]
             .as_array()
-            .unwrap()
+            .ok_or_else(|| {
+                PacketReductionRequestError::ContentSerialization(
+                    "push_packet_blocks_missing".into(),
+                )
+            })?
             .iter()
             .filter_map(|block| block["resolver"].as_str())
         {
@@ -334,10 +459,8 @@ fn measured_packet_content(
         .map_err(|error| PacketReductionRequestError::ContentSerialization(error.to_string()))
 }
 
-pub(crate) fn finalize_receipts(
-    fields: &mut serde_json::Map<String, Value>,
-    selected_packet: &Value,
-) {
+/// Copy the delivered representation's accounting onto the packet receipts.
+pub fn finalize_receipts(fields: &mut serde_json::Map<String, Value>, selected_packet: &Value) {
     const COPIED: &[&str] = &[
         "deliveryStage",
         "deliveryClass",
@@ -423,6 +546,8 @@ pub fn select_packet_for_h8_with_recovery(
         ceiling.remaining_tokens.basis.clone(),
         policy,
         recovery,
+        None,
+        None,
     )?;
     let selected = plan
         .select_for_capacity(ceiling)
@@ -477,7 +602,7 @@ pub fn select_packet_for_token_budget(
     }
     let basis =
         rightkit_context_protocol::host_observation::EstimatorBasisV1::new("o200k_base", "1");
-    let plan = build_with_recovery(packet, basis, policy, recovery)?;
+    let plan = build_with_recovery(packet, basis, policy, recovery, Some(budget_tokens), None)?;
     let mut selected: Option<&PacketReductionRepresentationV1> = None;
     for representation in &plan.representations {
         if representation.tokens <= budget_tokens
@@ -514,7 +639,8 @@ pub fn select_packet_for_token_budget(
 }
 
 /// The mapping sentence `deliveredResponse` carries: what its numbers count.
-const WHOLE_RESPONSE_MAPPING: &str = "o200k_base/1 count and byte length of the exact bytes delivered in this mode (json: the whole document; text: the context and a newline); packetTokens: the serialized packet, not delivered";
+const WHOLE_RESPONSE_MAPPING: &str =
+    "wholeResponse counts stdout including LF. packetTokens counts the serialized packet.";
 
 /// The most passes, after the seed projection, the self-referential accounting gets to settle.
 pub const WHOLE_RESPONSE_MAX_PASSES: usize = 4;
@@ -636,8 +762,34 @@ pub fn select_packet_for_whole_response(
     }
     let basis =
         rightkit_context_protocol::host_observation::EstimatorBasisV1::new("o200k_base", "1");
-    let plan =
-        build_with_recovery(packet, basis, policy, recovery).map_err(WholeResponseError::Plan)?;
+    let probe =
+        measured_packet_content(packet.clone(), &basis).map_err(WholeResponseError::Plan)?;
+    let probe_packet_tokens = measure_packet(&probe, &basis).map_err(WholeResponseError::Plan)?;
+    let probe_context = consumer_visible_text(&probe).unwrap_or_default();
+    let probe_context_tokens =
+        crate::hook::count_o200k(&probe_context).map_err(WholeResponseError::Fatal)?;
+    let projection_framing = if probe_context.trim().is_empty() {
+        0
+    } else {
+        let (probe_whole_tokens, _) = settle_whole_response(
+            &probe,
+            mode,
+            probe_context_tokens,
+            probe_packet_tokens,
+            live,
+            project,
+        )?;
+        probe_whole_tokens.saturating_sub(probe_context_tokens)
+    };
+    let plan = build_with_recovery(
+        packet,
+        basis,
+        policy,
+        recovery,
+        Some(budget_tokens),
+        Some(projection_framing),
+    )
+    .map_err(WholeResponseError::Plan)?;
     let mut selected: Option<(&PacketReductionRepresentationV1, u64, Value)> = None;
     let mut largest = 0u64;
     let mut smallest = u64::MAX;

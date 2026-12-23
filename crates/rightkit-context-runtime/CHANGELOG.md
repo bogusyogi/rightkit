@@ -1,8 +1,13 @@
 # Changelog
 
 ## 0.1.12
+- `sensor_hub` (the resident code sensors over a `SensorHost`, with its language-server client) and `sensor_parse` (analyser output to problems) are new.
 - `markdown` and `lifecycle_log` are public.
-- `push::compress::install_token_counter` lets a host name the token counter for Push budgets; the default stays the word count.
+- `push::compress::install_token_counter` lets a host name the token counter for Push budgets and the basis recorded beside its counts (`compress::token_basis`, `PrepEntry.token_basis`); the default stays the word count, `lexical_whitespace_v1`.
+- `compress_to_budget` returns text already within budget unchanged, gives blank lines no cost, keeps a trimmed line's break and refits until the output is within budget.
+- `compress::compress_with_model` runs the ONNX model or fails; the ONNX path keeps protected spans verbatim. `compress::install_llmlingua_assets` lets a host supply the model and tokenizer.
+- Packet reduction fits each block to its share of a declared budget, including recovery markers and whole-response framing. `packet_selection::retain_omissions`, `recovery_binding` and `finalize_receipts` are public.
+- `membrane_push_resolve` also looks in the shared store and the session scope, answers with `<product>.context.resolve.v1` and reports `expired`, `not_found` or `denied`.
 - Agent memory source rows no longer hold a foreign key to `memories`; an older table is rebuilt in place with its rows.
 - Query-aware compression also keeps links, `path:line` citations and fenced blocks.
 

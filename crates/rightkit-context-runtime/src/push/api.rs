@@ -7,6 +7,34 @@ use rightkit_context_federation::deadline::{Deadline, SystemClock};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
+fn resolve_schema() -> String {
+    format!(
+        "{}.context.resolve.v1",
+        crate::paths::PRODUCT_DIR_NAME.to_ascii_lowercase()
+    )
+}
+
+fn resolve_status(code: &str) -> Option<&'static str> {
+    match code {
+        "push_artifact_expired" | "push_artifact_invalidated" => Some("expired"),
+        "push_artifact_not_found" | "push_invalid_anchor" => Some("not_found"),
+        code if code.contains("denied") => Some("denied"),
+        _ => None,
+    }
+}
+
+fn resolve_failure(code: &str, handle: Option<&str>) -> Value {
+    let mut envelope = failure("membrane_push_resolve", code);
+    if let Some(status) = resolve_status(code) {
+        envelope["result"]["resolve"] = json!({
+            "schema": resolve_schema(),
+            "status": status,
+            "handle": handle,
+        });
+    }
+    envelope
+}
+
 const MAX_PUSH_TEXT_BYTES: usize = 1024 * 1024;
 
 fn failure(operation: &str, code: &str) -> Value {
@@ -188,20 +216,35 @@ pub fn execute_with_control(
                             .ok_or("push_invalid_limit")?,
                         None => 16 * 1024,
                     };
-                    serde_json::to_value(
-                        store
-                            .resolve_with_control(
-                                &scope,
-                                handle,
-                                &selector,
-                                max,
-                                recovery::now_ms(),
-                                deadline,
-                                cancellation,
-                            )
-                            .map_err(|e| e.to_string())?,
-                    )
-                    .map_err(|_| "push_serialization_failed")?
+                    let session_scope = RecoveryScope::new(std::path::Path::new(root), session)
+                        .map_err(|e| e.to_string())?;
+                    let shared = RecoveryStore::shared();
+                    let mut found = Err(RecoveryError::NotFound);
+                    for (store, scope) in [
+                        (&store, &scope),
+                        (&store, &session_scope),
+                        (&shared, &scope),
+                        (&shared, &session_scope),
+                    ] {
+                        found = store.resolve_with_control(
+                            scope,
+                            handle,
+                            &selector,
+                            max,
+                            recovery::now_ms(),
+                            deadline,
+                            cancellation,
+                        );
+                        if !matches!(found, Err(RecoveryError::NotFound)) {
+                            break;
+                        }
+                    }
+                    let artifact = found.map_err(|e| e.to_string())?;
+                    let mut document =
+                        serde_json::to_value(artifact).map_err(|_| "push_serialization_failed")?;
+                    document["schema"] = json!(resolve_schema());
+                    document["status"] = json!("resolved");
+                    document
                 }
                 _ => return Err("push_invalid_operation".into()),
             },
@@ -232,6 +275,13 @@ pub fn execute_with_control(
                 envelope
             }
         }
+        Err(code) if operation == "membrane_push_resolve" => resolve_failure(
+            &code,
+            arguments
+                .get("handle")
+                .or_else(|| arguments.get("anchor"))
+                .and_then(Value::as_str),
+        ),
         Err(code) => failure(operation, &code),
     }
 }

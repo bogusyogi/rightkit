@@ -10,6 +10,10 @@ pub mod clock;
 #[cfg(windows)]
 pub mod diag;
 #[cfg(windows)]
+pub mod dropped;
+#[cfg(windows)]
+pub mod event;
+#[cfg(windows)]
 pub mod fileicon;
 #[cfg(windows)]
 pub mod glyphs;
@@ -17,6 +21,8 @@ pub mod glyphs;
 pub mod process;
 #[cfg(windows)]
 pub mod raii;
+#[cfg(windows)]
+pub mod screen;
 #[cfg(windows)]
 pub mod surface;
 #[cfg(windows)]
