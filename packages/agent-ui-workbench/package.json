@@ -171,6 +171,22 @@
     "./components/runtime/RecipesRuntimePanelProps": {
       "types": "./dist/components/runtime/RecipesRuntimePanelProps.d.ts",
       "import": "./dist/components/runtime/RecipesRuntimePanelProps.js"
+    },
+    "./components/workbench/references/referenceRegistry": {
+      "types": "./dist/components/workbench/references/referenceRegistry.d.ts",
+      "import": "./dist/components/workbench/references/referenceRegistry.js"
+    },
+    "./components/workbench/references/referenceActions": {
+      "types": "./dist/components/workbench/references/referenceActions.d.ts",
+      "import": "./dist/components/workbench/references/referenceActions.js"
+    },
+    "./components/workbench/references/ReferenceStoreBootstrap": {
+      "types": "./dist/components/workbench/references/ReferenceStoreBootstrap.d.ts",
+      "import": "./dist/components/workbench/references/ReferenceStoreBootstrap.js"
+    },
+    "./components/workbench/references/ImageZoomViewer": {
+      "types": "./dist/components/workbench/references/ImageZoomViewer.d.ts",
+      "import": "./dist/components/workbench/references/ImageZoomViewer.js"
     }
   },
   "files": [

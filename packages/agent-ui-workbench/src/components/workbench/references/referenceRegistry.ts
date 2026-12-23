@@ -60,11 +60,15 @@ export function getInlineReferenceResolver(): InlineReferenceResolver {
 /** Convenience renderer: returns a ReactNode for a known reference, or
  * `undefined` for a fallback. Used by `MarkdownText` so the call site stays
  * a single-line expression. */
-export function renderInlineReference(url: string, label?: string): ReactNode | undefined {
+export function renderInlineReference(
+  url: string,
+  label?: string,
+  Link: typeof ReferenceLink = ReferenceLink,
+): ReactNode | undefined {
   const resolution = activeResolver.resolveByUrl(url);
   if (!resolution) return undefined;
   if (resolution.node) return resolution.node;
-  return createElement(ReferenceLink, {
+  return createElement(Link, {
     reference: resolution.reference,
     ...(label === undefined ? {} : { label }),
     onAction: (id, action) => {

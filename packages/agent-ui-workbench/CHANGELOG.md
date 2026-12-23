@@ -4,6 +4,7 @@
 
 - `RuntimePaneProps` takes the host's own tab union as an optional type parameter.
 - `useConversationFind` closes on Escape through the shell's escape-owner stack, so only the topmost owner reacts.
+- `renderInlineReference` takes the host's own link component as an optional third argument, and the reference registry, actions, store bootstrap and zoom viewer are exported as subpaths.
 - The runtime pane types and tab labels are exported as subpaths.
 
 ## 0.1.1
