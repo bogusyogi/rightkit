@@ -405,7 +405,7 @@ pub fn compare_folders(
 // ---- home-scan history and the "what grew" summary (moved out of Pulse's `growth.rs`) -----------
 
 /// Folders smaller than this are not kept in a saved home snapshot. A home scan has ~250k folders,
-/// which pushed the snapshot past the store's 64 MiB cap, so nothing was saved and a previous home
+/// which pushed the snapshot past the store's size cap, so nothing was saved and a previous home
 /// scan could never be shown. The scan roots always stay.
 pub const MIN_FOLDER_BYTES: u64 = 1024 * 1024;
 /// Grown folders in a [`Growth`] summary.
