@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- `./views/Monitor`: `MonitorView`, the process monitor (pressure notice, history charts, process table with quit, force quit and Inspect), with its words under the `monitor` labels. The host passes `system` and `sourceDown` for its sensor readings, `onWatchSensors` and `ownProcessNames`.
 
 - Every word the views and charts show is now a label. `./labels` adds `systemLabels` (neutral English defaults), `SystemLabelsProvider` (`labels`, `locale`), `useSystemLabels` and `dateLocale`; without a provider the defaults apply. The defaults no longer name the host: `appName` is not interpolated into view copy, so a host that wants its name passes the strings that carry it.
 - The Activity, Apps, Cleanup, Drive Health, Duplicates, Storage and Chrome snapshot views take the newer host behaviour: timeline paging through `useActivityTimeline`, one duplicate review per host client, a Storage notice for a scan lost to the engine memory limit, `scanOn` and `duplicatesOn` switches, grouped network volumes, moved and trashed items dropped from the saved scan, a reviewed Cleanup confirmation that closes when its items change, 200 rows per Cleanup list, and an app update undo action.

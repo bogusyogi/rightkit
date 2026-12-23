@@ -28,6 +28,10 @@
       "types": "./dist/metrics.d.ts",
       "import": "./dist/metrics.js"
     },
+    "./views/Monitor": {
+      "types": "./dist/views/Monitor.d.ts",
+      "import": "./dist/views/Monitor.js"
+    },
     "./views/Storage": {
       "types": "./dist/views/Storage.d.ts",
       "import": "./dist/views/Storage.js"
