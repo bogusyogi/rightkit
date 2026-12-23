@@ -2516,6 +2516,7 @@ mod tests {
         };
         assert_eq!(negative.chars_saved(), -40);
         assert_eq!(negative.tokens_saved(), -10);
+    }
 
     /// A store file as the first migration alone writes it, holding one memory.
     fn schema_1_store(name: &str) -> PathBuf {
