@@ -139,7 +139,6 @@ pub fn orphan_snapshot(conn: &Connection) -> Result<OrphanSnapshot> {
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
