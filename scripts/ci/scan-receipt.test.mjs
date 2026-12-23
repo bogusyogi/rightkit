@@ -161,6 +161,26 @@ test("the CI gate passes only when every planned scan passed", () => {
   assert.equal(scanGatePassed(planned, { ...full, deferred: ["x"] }), false);
 });
 
+test("gate.mjs starts no compile or test step unless the scans step passed or the hygiene job's result is success", async () => {
+  const source = fs.readFileSync(new URL("./gate.mjs", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("let scansPassed = false;"), source.lastIndexOf("process.exit(report(selection)"));
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const stepsRun = async (steps, result, scans = false) => {
+    const ran = [], results = [];
+    const step = (name) => async () => { ran.push(name); };
+    await new AsyncFunction("STEPS", "process", "results", "selection", "consumers", "console", "scansGate", "chromeGate", "rustGate", "npmGate", "swiftGate", body)(
+      new Set(steps), { env: result === undefined ? {} : { RK_SCANS_JOB_RESULT: result } }, results, {}, new Map(), { log() {} },
+      async () => scans, step("chrome"), step("rust"), step("npm"), step("swift"));
+    return { ran, refused: results.some((row) => !row.ok) };
+  };
+  for (const steps of [["test"], ["closure"], ["test", "closure"]]) {
+    for (const result of [undefined, "", "failure", "cancelled", "skipped"]) assert.deepEqual(await stepsRun(steps, result), { ran: [], refused: true }, `${steps} with ${result}`);
+    assert.ok((await stepsRun(steps, "success")).ran.includes("rust"), `${steps} after a green hygiene job`);
+  }
+  assert.deepEqual((await stepsRun(["scans", "test"], "success")).ran, [], "a failed scans step here is not replaced by the hygiene result");
+  assert.deepEqual((await stepsRun(["lock"], undefined)).ran, ["rust"], "a lock-only run needs no scan result");
+});
+
 // ---- original-run verification with a fake GitHub ---------------------------------------------------------
 
 function world(over = {}) {
