@@ -50,6 +50,8 @@ where
     let mut command = OwnedCommand::new("git");
     {
         let inner = command.command_mut();
+        // A read that is killed at its deadline must not leave `.git/index.lock` behind.
+        inner.env("GIT_OPTIONAL_LOCKS", "0");
         inner.args(args);
         if let Some(cwd) = cwd {
             inner.current_dir(cwd);

@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- Fixed: git reads run with `GIT_OPTIONAL_LOCKS=0`, so one killed at its deadline no longer leaves an empty `.git/index.lock` in the user's repository.
 - Per-symbol surface digests (02.1): `files.surface_symbols` holds one digest per symbol, and a refresh of a file whose surface changed re-resolves by name only the symbols whose digest changed, appeared or went. A change to a re-export or macro, and a file with no stored digests, still names the whole file.
 - Breaking: store schema version 4; an older store is set aside and rebuilt on first use. `surface_hash::diff` takes the stored symbol digests as a new second argument, `SurfaceSnapshot` has the field `symbols`, and `FileDelta` has the field `surface_symbols`.
 - A batched first build that reaches its deadline now keeps its completed batches in `refresh-progress/` and the next build applies them again, as a large refresh already did (Prana #635). Before, every build of a large tree started from nothing. The saved progress is capped as before, and each batched build adds a line to `refresh-attempts.jsonl`.
