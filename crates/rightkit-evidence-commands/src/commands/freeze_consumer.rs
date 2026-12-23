@@ -540,3 +540,191 @@ where
 {
     Err(fail("authenticated Unix broker required"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_policy_rules::rules::frozen_scope as policy;
+    use serde_json::json;
+    fn adapter() -> AdapterConfig {
+        let fixture_root = std::env::temp_dir()
+            .canonicalize()
+            .expect("fixture temporary directory resolves to an absolute path")
+            .join("legion-native-consumer-fixture");
+        AdapterConfig {
+            operation: ConsumeOperation::Publish,
+            executable: FilePin {
+                path: fixture_root.join("protected").join("native"),
+                sha256: format!("sha256:{}", policy::sha256(b"native")),
+            },
+            dependencies: vec![],
+            uid: 501,
+            home: fixture_root.join("owner"),
+            endpoint: "owner-endpoint".into(),
+            destination: "fixed-destination".into(),
+            timeout_seconds: 30,
+        }
+    }
+    fn frame() -> serde_json::Value {
+        json!({"phase":"prepared","protocol":PROTOCOL,"preparation_nonce":"nonce","effect":{
+            "repository":"repo","operation":"Publish","native_record_id":"record", "source_oid":"1".repeat(40),
+            "candidate":null,"endpoint":"owner-endpoint","destination":"fixed-destination",
+            "native_effect_sha256":policy::sha256(b"effect"),"provenance_sha256":policy::sha256(b"provenance"),
+            "artifact_sha256":policy::sha256(b"artifact")}})
+    }
+    #[test]
+    fn strict_protocol_requires_exact_transaction_source_destination_and_artifact() {
+        assert!(prepared(
+            serde_json::from_value(frame()).unwrap(),
+            &adapter(),
+            "nonce",
+            "record"
+        )
+        .is_ok());
+        for (key, value) in [
+            ("source_oid", json!("HEAD")),
+            ("destination", json!("other")),
+            ("artifact_sha256", json!(null)),
+            ("native_record_id", json!("other")),
+            ("operation", json!("Build")),
+        ] {
+            let mut bad = frame();
+            bad["effect"][key] = value;
+            assert!(prepared(
+                serde_json::from_value(bad).unwrap(),
+                &adapter(),
+                "nonce",
+                "record"
+            )
+            .is_err());
+        }
+        assert!(prepared(
+            serde_json::from_value(frame()).unwrap(),
+            &adapter(),
+            "other",
+            "record"
+        )
+        .is_err());
+        let mut bad = frame();
+        bad["approved"] = json!(true);
+        assert!(serde_json::from_value::<Response>(bad).is_err());
+    }
+    #[test]
+    fn enrollment_denies_root_duplicates_and_wrong_operation() {
+        let fixture = adapter();
+        assert!(fixture.executable.path.is_absolute());
+        assert!(fixture.home.is_absolute());
+        assert!(validate_enrollment(&[], &[]).is_ok());
+        assert!(validate_enrollment(&[fixture], &[Operation::Publish]).is_ok());
+        assert!(validate_enrollment(&[adapter()], &[Operation::Build]).is_err());
+        assert!(validate_enrollment(&[adapter(), adapter()], &[Operation::Publish]).is_err());
+        let mut root = adapter();
+        root.uid = 0;
+        assert!(validate_enrollment(&[root], &[Operation::Publish]).is_err());
+    }
+    #[test]
+    fn no_prepared_or_replayed_completion_can_complete_transaction() {
+        assert!(complete(serde_json::from_value(frame()).unwrap(), "nonce", "digest").is_err());
+        let frame = json!({"phase":"complete","protocol":PROTOCOL,"transaction_nonce":"nonce","prepared_sha256":"digest"});
+        assert!(complete(
+            serde_json::from_value(frame.clone()).unwrap(),
+            "nonce",
+            "digest"
+        )
+        .is_ok());
+        assert!(complete(serde_json::from_value(frame).unwrap(), "other", "digest").is_err());
+    }
+    #[test]
+    fn commit_requires_successful_durable_authorization_and_preserves_uncertainty() {
+        use std::cell::RefCell;
+        let order = RefCell::new(Vec::new());
+        let effect = prepared(
+            serde_json::from_value(frame()).unwrap(),
+            &adapter(),
+            "nonce",
+            "record",
+        )
+        .unwrap();
+        let journal = RefCell::new(None);
+        let result = authorize_and_commit(
+            effect.clone(),
+            "nonce".into(),
+            "digest".into(),
+            Instant::now() + std::time::Duration::from_secs(60),
+            Instant::now,
+            |effect, nonce, digest, _| {
+                order.borrow_mut().push("durable");
+                *journal.borrow_mut() = Some(PendingConsume {
+                    transaction_nonce: nonce.into(),
+                    prepared_sha256: digest.into(),
+                    freeze_revision: 7,
+                    prepared: effect.clone(),
+                });
+                Ok(7)
+            },
+            |pending| {
+                order.borrow_mut().push("commit");
+                assert_eq!(pending.freeze_revision, 7);
+                assert!(journal.borrow().is_some());
+                Err("pipe lost".into())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(*order.borrow(), ["durable", "commit"]);
+        assert!(journal.borrow().is_some());
+        assert!(authorize_and_commit(
+            effect,
+            "nonce".into(),
+            "digest".into(),
+            Instant::now() + std::time::Duration::from_secs(60),
+            Instant::now,
+            |_, _, _, _| Err("denied".into()),
+            |_| panic!("denial must not commit")
+        )
+        .is_err());
+    }
+    #[test]
+    fn expired_authorization_never_commits_and_keeps_the_journal() {
+        use std::{cell::Cell, time::Duration};
+        let effect = prepared(
+            serde_json::from_value(frame()).unwrap(),
+            &adapter(),
+            "nonce",
+            "record",
+        )
+        .unwrap();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(1);
+        assert!(authorize_and_commit(
+            effect.clone(),
+            "nonce".into(),
+            "digest".into(),
+            deadline,
+            || deadline,
+            |_, _, _, _| panic!("expired authorization must not start"),
+            |_| panic!("expired authorization must not commit")
+        )
+        .is_err());
+        let clock = Cell::new(start);
+        let journal = Cell::new(false);
+        let result = authorize_and_commit(
+            effect,
+            "nonce".into(),
+            "digest".into(),
+            deadline,
+            || clock.get(),
+            |_, _, _, observed_deadline| {
+                assert_eq!(observed_deadline, deadline);
+                journal.set(true);
+                clock.set(deadline);
+                Ok(1)
+            },
+            |_| panic!("late authorization must not commit"),
+        );
+        assert!(result.is_err());
+        assert!(
+            journal.get(),
+            "durable pending state survives expiry after authorization"
+        );
+    }
+}

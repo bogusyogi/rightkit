@@ -95,3 +95,46 @@ fn pick(name: &str, resource_dir: Option<&Path>) -> Result<PathBuf, ProjectError
         )))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn touch(p: &Path) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b"").unwrap();
+    }
+
+    #[test]
+    fn a_tool_is_picked_from_the_bundle_runtime_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let bundled = d
+            .path()
+            .join(format!("runtime/ffmpeg{}", std::env::consts::EXE_SUFFIX));
+        touch(&bundled);
+        assert_eq!(pick("ffmpeg", Some(d.path())).unwrap(), bundled);
+    }
+
+    #[test]
+    fn a_bundled_file_that_is_not_the_approved_build_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        for name in ["ffmpeg", "ffprobe"] {
+            touch(
+                &d.path()
+                    .join(format!("runtime/{name}{}", std::env::consts::EXE_SUFFIX)),
+            );
+        }
+        let e = MediaTools::resolve(Some(d.path())).unwrap_err();
+        assert_eq!(e.code(), "media_tool_missing");
+        assert!(e.to_string().contains("is not an approved build"), "{e}");
+    }
+
+    #[test]
+    fn missing_tool_is_typed() {
+        let d = tempfile::tempdir().unwrap();
+        for bundle in [Some(d.path()), None] {
+            let e = MediaTools::resolve(bundle).unwrap_err();
+            assert_eq!(e.code(), "media_tool_missing");
+        }
+    }
+}

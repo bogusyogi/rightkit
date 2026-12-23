@@ -299,3 +299,6 @@ pub(crate) fn lock_state_fn(mirror: Arc<LockMirror>) -> LockStateFn {
         }
     })
 }
+
+#[cfg(test)]
+mod supervise_tests;

@@ -9,6 +9,7 @@ import {
   startSearchPager,
 } from "../lib/searchPaging.js";
 import {
+  hasSearchOperator,
   searchAccountId,
   visibleThreadMatches,
 } from "../lib/searchRouting.js";
@@ -18,8 +19,6 @@ import { useAppStore } from "../store/index.js";
 const DEBOUNCE_MS = 50;
 /** Start of the error for a query the parser rejects (`rightkit-mail`). */
 const QUERY_ERROR_PREFIX = "Invalid search: ";
-/** An `in:`, `from:` and the like: meaning search does not read operators. */
-const OPERATOR = /(^|\s)[-({]*[a-z0-9_]+:/i;
 
 export function useSearchRouting() {
   const activeAccount = useAppStore((s) => s.activeAccount);
@@ -81,7 +80,7 @@ export function useSearchRouting() {
       const keyword = () =>
         searchThreads(trimmedQuery, accountId, label, null, null, newest ? null : 0);
       const run: Promise<{ rows: Thread[]; note: string | null; usedMeaning: boolean }> =
-        meaning && !OPERATOR.test(trimmedQuery)
+        meaning && !hasSearchOperator(trimmedQuery)
           ? meaningOrKeyword(() => semanticSearch(trimmedQuery, accountId, label), keyword)
           : keyword().then((rows) => ({ rows, note: null, usedMeaning: false }));
       run

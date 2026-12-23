@@ -71,3 +71,6 @@ impl TextArea {
         id
     }
 }
+
+#[cfg(test)]
+mod tests;

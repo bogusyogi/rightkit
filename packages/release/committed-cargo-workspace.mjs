@@ -39,6 +39,9 @@ export function committedCargoWorkspace({ unitDir, read }) {
   return ".";
 }
 
+/** The Cargo.lock that governs a crate of owning workspace `workspace` ("." is the root workspace). */
+export const workspaceLock = (workspace) => workspace === "." ? "Cargo.lock" : `${workspace}/Cargo.lock`;
+
 const sourceReads = new WeakMap();
 export function candidateWorkspace(source, unitDir) {
   if (typeof source?.readData !== "function") throw new Error("authenticated source reader missing");

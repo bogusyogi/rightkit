@@ -107,3 +107,6 @@ pub(crate) fn lookup(key: &VerifyKey) -> VerifyEntry {
 pub(crate) fn remember(key: VerifyKey, update: impl FnOnce(&mut VerifyEntry)) {
     update(lock().entry(key).or_default());
 }
+
+#[cfg(test)]
+mod tests;

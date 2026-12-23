@@ -133,3 +133,53 @@ pub fn mark_delivered(item: &mut OutboxItem, now_unix_ms: i64) {
     item.status = OutboxStatus::Delivered;
     item.delivered_at_unix_ms = Some(now_unix_ms);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(status: OutboxStatus) -> OutboxItem {
+        OutboxItem {
+            id: "wf_outbox_1".into(),
+            run_id: "wfr_run".into(),
+            kind: OutboxKind::Approval,
+            payload_json: "{}".into(),
+            status,
+            created_at_unix_ms: 1_000,
+            delivered_at_unix_ms: None,
+        }
+    }
+
+    #[test]
+    fn mark_delivered_sets_status_and_timestamp() {
+        let mut i = item(OutboxStatus::Pending);
+        assert_eq!(i.status, OutboxStatus::Pending);
+        assert!(i.delivered_at_unix_ms.is_none());
+
+        mark_delivered(&mut i, 5_000);
+
+        assert_eq!(i.status, OutboxStatus::Delivered);
+        assert_eq!(i.delivered_at_unix_ms, Some(5_000));
+    }
+
+    #[test]
+    fn outbox_kind_as_str_is_stable() {
+        assert_eq!(OutboxKind::Approval.as_str(), "approval");
+        assert_eq!(OutboxKind::Input.as_str(), "input");
+        assert_eq!(OutboxKind::PolicyBlock.as_str(), "policy_block");
+        assert_eq!(OutboxKind::DeadLetter.as_str(), "dead_letter");
+        assert_eq!(OutboxKind::Failure.as_str(), "failure");
+        assert_eq!(OutboxKind::UncertainEffect.as_str(), "uncertain_effect");
+        assert_eq!(OutboxKind::Deliverable.as_str(), "deliverable");
+    }
+
+    #[test]
+    fn outbox_item_round_trips_via_serde_with_delivered_timestamp() {
+        let mut i = item(OutboxStatus::Pending);
+        mark_delivered(&mut i, 9_999);
+        let j = serde_json::to_string(&i).expect("serialize");
+        let back: OutboxItem = serde_json::from_str(&j).expect("deserialize");
+        assert_eq!(back, i);
+        assert_eq!(back.delivered_at_unix_ms, Some(9_999));
+    }
+}

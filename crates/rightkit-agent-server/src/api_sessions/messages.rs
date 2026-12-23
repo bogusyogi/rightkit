@@ -1,7 +1,7 @@
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Json, Response},
+    response::Json,
 };
 
 use rightkit_agent_engine_core::agents::is_website_task;
@@ -1274,15 +1274,14 @@ pub(crate) async fn rewind_session(
     Path(id): Path<String>,
     headers: HeaderMap,
     body: Option<Json<RewindSessionRequest>>,
-) -> Result<Json<serde_json::Value>, Response> {
-    enforce_trusted_source_authority(&headers).map_err(IntoResponse::into_response)?;
+) -> Result<Json<serde_json::Value>, crate::refused::Refused> {
+    enforce_trusted_source_authority(&headers)?;
     // CR3 #57: each rewind removes another user turn, so a retry must replay
     // the first result rather than rewinding a second time.
     let nonce = super::idempotency::normalize_nonce(
         body.as_ref()
             .and_then(|Json(request)| request.nonce.as_deref()),
-    )
-    .map_err(IntoResponse::into_response)?;
+    )?;
     let canonical = match body.as_ref() {
         Some(Json(request)) => serde_json::json!({
             "point": request.point.as_ref().map(|point| serde_json::json!({
@@ -1313,8 +1312,8 @@ pub(crate) async fn rewind_session(
     .await
     // A lease refusal answers with its reason and holder; other refusals stay a bare status.
     .map_err(|status| match lease.get() {
-        Some(refusal) => (status, Json(refusal.body())).into_response(),
-        None => status.into_response(),
+        Some(refusal) => (status, Json(refusal.body())).into(),
+        None => status.into(),
     })
 }
 

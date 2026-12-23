@@ -9,7 +9,7 @@ import { isNewerVersion } from '../version.js';
 /** Safe renderer DTOs for M12-DESIGN v3.1 section 2 + v3.2 (no cached view). */
 export type UpdateKind = 'patch' | 'update';
 export type UpdateRefusal = 'notLicensed' | 'expired' | 'revoked' | 'tierIneligible' | 'busy' | 'unresolved' | 'disabledNoPublicPatch' | 'offline' | 'none';
-export type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'failed';
+export type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'installed' | 'failed';
 /**
  * Message text for the fixed message codes of the native update host. The keys are exactly the codes
  * `crates/rightkit-tauri-shell/src/update.rs` sends (`UpdateMessage`, camelCase); a key is added here only
@@ -21,6 +21,7 @@ export const UPDATE_MESSAGES = Object.freeze({
   unconfigured: 'Updates are not available in this build.',
   busy: 'Another update operation is in progress. Try again in a moment.',
   deferred: 'The update will install when you are not in the middle of something.',
+  restartRequired: 'The update is installed. Restart the app to finish.',
   unresolved: 'The last update did not finish. Try again to complete it.',
   networkUnavailable: 'Could not reach the update server. Check your connection and try again.',
   revoked: 'This update is not available for this installation.',
@@ -87,9 +88,13 @@ export class NativeUpdateClientError extends Error {
     this.name = 'NativeUpdateClientError'; this.code = code; this.messageCode = messageCode;
   }
 }
+/** The host refuses every operation because an installed update waits for the restart of the app. */
+function needsRestart(error: unknown): boolean {
+  return error instanceof NativeUpdateClientError && error.messageCode === 'restartRequired';
+}
 const kinds = ['patch', 'update'] as const;
 const refusals = ['notLicensed', 'expired', 'revoked', 'tierIneligible', 'busy', 'unresolved', 'disabledNoPublicPatch', 'offline', 'none'] as const;
-const states = ['idle', 'checking', 'available', 'downloading', 'downloaded', 'installing', 'failed'] as const;
+const states = ['idle', 'checking', 'available', 'downloading', 'downloaded', 'installing', 'installed', 'failed'] as const;
 function releaseStatusView(value: unknown): ReleaseStatus {
   if (!isReleaseStatus(value)) return invalid();
   return value;
@@ -291,6 +296,8 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
   let current: PendingUpdate | null = null;
   /** Downloads and installs under way. The host runs one update operation at a time. */
   let working = 0;
+  /** An update is installed and the app still runs: installing means restarting. */
+  let installed: { version: string; tier: UpdateTier | null } | null = null;
   const pendingByHandle = new WeakMap<StagedUpdateHandle, PendingUpdate>();
 
   function emit(status: AutoUpdateStatus): AutoUpdateStatus {
@@ -306,6 +313,28 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
   function fail(error: unknown): AutoUpdateStatus {
     options.onError?.(error);
     return emit({ kind: 'error', message: words(error instanceof NativeUpdateClientError ? error.messageCode : 'unknown') });
+  }
+
+  /** `ready` when the host refuses because an installed update waits for the restart; otherwise the error. */
+  async function failOrReady(error: unknown): Promise<AutoUpdateStatus> {
+    if (needsRestart(error)) {
+      const view = await native.status().catch(() => null);
+      if (view?.version !== undefined) installed = { version: view.version, tier: view.kind ?? null };
+      if (installed) return emit({ kind: 'ready', ...installed });
+    }
+    return fail(error);
+  }
+
+  /** Emits `ready` for the installed update and restarts the app when the host gave a `relaunch`. */
+  async function restart(done: { version: string; tier: UpdateTier | null }): Promise<AutoUpdateStatus> {
+    const ready = emit({ kind: 'ready', version: done.version, tier: done.tier });
+    try {
+      if (options.relaunch) await options.relaunch();
+    } catch (error) {
+      if (!options.keepReadyOnRelaunchFailure) return fail(error);
+      options.onError?.(error);
+    }
+    return ready;
   }
 
   function handleFor(pending: PendingUpdate): StagedUpdateHandle {
@@ -351,7 +380,7 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
     } catch (error) {
       if (generation !== checkGeneration) return { kind: 'idle' };
       current = null;
-      return fail(error);
+      return failOrReady(error);
     }
   }
 
@@ -373,7 +402,7 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
   /** Downloads and verifies the current update once; emits no `staged` status. */
   async function prepare(): Promise<{ ok: true; handle: StagedUpdateHandle } | { ok: false; status: AutoUpdateStatus }> {
     const pending = current;
-    if (!pending) return { ok: false, status: emit({ kind: 'up_to_date' }) };
+    if (!pending) return { ok: false, status: emit(installed ? { kind: 'ready', ...installed } : { kind: 'up_to_date' }) };
     if (!pending.prepared) {
       let result: UpdateDownloadResult;
       try {
@@ -381,7 +410,7 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
         result = await downloadPending(pending);
       } catch (error) {
         if (generation !== pending.generation) return { ok: false, status: { kind: 'idle' } };
-        return { ok: false, status: fail(error) };
+        return { ok: false, status: await failOrReady(error) };
       } finally {
         working--;
       }
@@ -435,24 +464,21 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
         return emit({ kind: 'deferred', version: pending.version, tier: pending.tier, reason: words('deferred') });
       }
       if (result.state !== 'installing') return emit({ kind: 'error', message: words(result.message) });
-      const ready = emit({ kind: 'ready', version: pending.version, tier: pending.tier });
-      try {
-        if (options.relaunch) await options.relaunch();
-      } catch (error) {
-        if (!options.keepReadyOnRelaunchFailure) throw error;
-        options.onError?.(error);
-      }
-      return ready;
+      installed = { version: pending.version, tier: pending.tier };
+      return await restart(installed);
     } catch (error) {
-      return fail(error);
+      const status = await failOrReady(error);
+      return installed && status.kind === 'ready' ? restart(installed) : status;
     } finally {
       working--;
     }
   }
 
   async function installAvailable(): Promise<AutoUpdateStatus> {
+    if (installed) return restart(installed);
     const prepared = await prepare();
-    if (!prepared.ok) return prepared.status;
+    // The host may have told only now that another window installed the update.
+    if (!prepared.ok) return installed ? restart(installed) : prepared.status;
     return installStaged(prepared.handle);
   }
 
@@ -641,6 +667,8 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
 
   let pendingUpdate: { handleId: string; tier: UpdateTier | null } | null = null;
   let pendingExternalUpdateUrl: string | null = null;
+  /** An update is installed and the app still runs: installing again means restarting. */
+  let restartPending = false;
 
   const publicInstallerUrl = (): string =>
     publicInstallerUrlFor(appKey, options.isMacOS() ? options.installerPaths.macos : options.installerPaths.windows);
@@ -734,29 +762,49 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     }
   };
 
-  const relaunchAfterInstall = async (): Promise<void> => {
+  const relaunchAfterInstall = async (setInstallError?: (message: string) => void): Promise<void> => {
+    restartPending = true;
+    // The manual download staged earlier is older than what is installed now.
+    pendingExternalUpdateUrl = null;
     try {
       // The native host sequences the exit and restart; it refuses unless this install completed.
       await native.relaunch();
     } catch {
-      /* the host may already be restarting; the install itself succeeded */
+      // The install itself succeeded, so the user only has to restart the app.
+      setInstallError?.(UPDATE_MESSAGES.restartRequired);
     }
+  };
+
+  const showRestart = async (
+    setLatestVersion: (version: string) => void,
+    setUpdateState: (state: UpdateFlowState) => void,
+    setLatestTier?: (tier: UpdateTier | null) => void,
+  ): Promise<UpdateFlowState> => {
+    restartPending = true;
+    const installed = await native.status().catch(() => null);
+    if (installed?.version !== undefined) setLatestVersion(installed.version);
+    setLatestTier?.(installed?.kind ?? null);
+    setUpdateState('installing');
+    return 'installing';
   };
 
   const checkForUpdate: UpdateFlow['checkForUpdate'] = async (setLatestVersion, setUpdateState, setLatestTier) => {
     pendingUpdate = null;
     pendingExternalUpdateUrl = null;
+    if (restartPending) return showRestart(setLatestVersion, setUpdateState, setLatestTier);
     setUpdateState('checking');
 
     let outcome: PersistedCheckResult<FlowCheckResult>;
     try {
       outcome = await updateCheckCache.run(async () => resultFromCheck(await native.check()));
-    } catch {
+    } catch (error) {
+      if (needsRestart(error)) return showRestart(setLatestVersion, setUpdateState, setLatestTier);
       return checkPublicReleaseFallback(setLatestVersion, setUpdateState, setLatestTier);
     }
 
     const result = outcome.value;
     if (outcome.source === 'last-known-good') {
+      if (needsRestart(outcome.error)) return showRestart(setLatestVersion, setUpdateState, setLatestTier);
       // The live check failed, so a stored result is not a check that ran now: ask the public release status.
       return checkPublicReleaseFallback(setLatestVersion, setUpdateState, setLatestTier);
     }
@@ -788,6 +836,11 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
   };
 
   const installPendingUpdate: UpdateFlow['installPendingUpdate'] = async (setUpdateState, setInstallError) => {
+    if (restartPending) {
+      setUpdateState('installing');
+      await relaunchAfterInstall(setInstallError);
+      return 'installing';
+    }
     if (!pendingUpdate) return 'idle';
     const { handleId, tier } = pendingUpdate;
     pendingUpdate = null;
@@ -799,7 +852,7 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
       if (downloaded.state === 'downloaded') {
         const installed = await native.install(handleId);
         if (installed.state === 'installing') {
-          await relaunchAfterInstall();
+          await relaunchAfterInstall(setInstallError);
           return 'installing';
         }
         if (installed.state === 'refused' && installed.reason && FLOW_LICENSE_REFUSALS.has(installed.reason)) {
@@ -815,6 +868,11 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
         failure = UPDATE_MESSAGES[downloaded.message] || failure;
       }
     } catch (error) {
+      if (needsRestart(error)) {
+        // Another window installed an update meanwhile.
+        await relaunchAfterInstall(setInstallError);
+        return 'installing';
+      }
       // NativeUpdateClientError text is a fixed, closed message; native detail never crosses IPC.
       if (error instanceof Error && error.message) failure = error.message;
     }
@@ -884,7 +942,13 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     },
     hasPendingExternalUpdate: () => pendingExternalUpdateUrl !== null,
     async checkForBackgroundUpdate() {
-      const view = await native.check();
+      let view: UpdateCheckView;
+      try {
+        view = await native.check();
+      } catch (error) {
+        if (needsRestart(error)) return null;
+        throw error;
+      }
       return view.available && view.eligible && view.version
         ? { version: view.version, tier: view.kind ?? null }
         : null;

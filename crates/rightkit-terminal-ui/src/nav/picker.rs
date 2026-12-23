@@ -585,3 +585,113 @@ impl Component for ListPicker {
         h.min(available)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: KeyCode) -> Event {
+        Event::Key(crossterm::event::KeyEvent::new(
+            code,
+            crossterm::event::KeyModifiers::NONE,
+        ))
+    }
+
+    fn items() -> Vec<SelectionItem> {
+        vec![
+            SelectionItem::new("alpha"),
+            SelectionItem::new("beta").current(true),
+            SelectionItem::new("gamma"),
+        ]
+    }
+
+    #[test]
+    fn the_cursor_wraps_and_never_lands_on_a_disabled_row() {
+        let mut list = items();
+        list[1].is_disabled = true;
+        let mut picker = ListPicker::new(PickerParams::picker(1, "pick", list));
+        picker.handle(&key(KeyCode::Down));
+        assert_eq!(picker.selected(), Some(2));
+        picker.handle(&key(KeyCode::Down));
+        assert_eq!(picker.selected(), Some(0));
+        picker.handle(&key(KeyCode::Up));
+        assert_eq!(picker.selected(), Some(2));
+    }
+
+    #[test]
+    fn search_filters_and_the_cursor_clamps_into_bounds() {
+        let mut picker = ListPicker::new(PickerParams::picker(1, "pick", items()));
+        picker.handle(&key(KeyCode::Char('g')));
+        assert_eq!(picker.items().len(), 1);
+        assert_eq!(picker.selected(), Some(0));
+        picker.handle(&key(KeyCode::Backspace));
+        assert_eq!(picker.items().len(), 3);
+    }
+
+    #[test]
+    fn accepting_emits_the_filtered_index_and_closes() {
+        let mut picker = ListPicker::new(PickerParams::picker(7, "pick", items()));
+        picker.handle(&key(KeyCode::Down));
+        picker.handle(&key(KeyCode::Enter));
+        assert_eq!(
+            picker.drain_actions(),
+            vec![PickerAction::Accepted {
+                view_id: 7,
+                index: 1
+            }]
+        );
+        assert!(picker.is_done());
+    }
+
+    #[test]
+    fn a_disabled_row_cannot_be_accepted_even_if_forced_selected() {
+        let mut list = items();
+        list[1].is_disabled = true;
+        let mut picker = ListPicker::new(PickerParams::picker(1, "pick", list));
+        // Navigation never lands on a disabled row (covered above); force
+        // the cursor there anyway to prove Enter still emits nothing.
+        picker.select(1);
+        picker.handle(&key(KeyCode::Enter));
+        assert!(picker.drain_actions().is_empty());
+        assert!(!picker.is_done());
+    }
+
+    #[test]
+    fn escape_cancels_only_when_allowed() {
+        let mut picker = ListPicker::new(PickerParams::picker(3, "pick", items()));
+        picker.handle(&key(KeyCode::Esc));
+        assert_eq!(
+            picker.drain_actions(),
+            vec![PickerAction::Cancelled { view_id: 3 }]
+        );
+
+        let mut params = PickerParams::picker(3, "pick", items());
+        params.allow_cancel = false;
+        let mut picker = ListPicker::new(params);
+        picker.handle(&key(KeyCode::Esc));
+        assert!(picker.drain_actions().is_empty());
+        assert!(!picker.is_done());
+    }
+
+    #[test]
+    fn digits_jump_select_when_the_filter_is_empty() {
+        let mut params = PickerParams::picker(1, "pick", items());
+        params.is_searchable = false;
+        let mut picker = ListPicker::new(params);
+        picker.handle(&key(KeyCode::Char('2')));
+        assert_eq!(
+            picker.drain_actions(),
+            vec![PickerAction::Accepted {
+                view_id: 1,
+                index: 1
+            }]
+        );
+    }
+
+    #[test]
+    fn hostile_item_text_is_sanitized_at_construction() {
+        let item = SelectionItem::new("evil \x1b[2J name").description("\x07desc");
+        assert!(!item.name.contains('\u{1b}'));
+        assert!(!item.description.unwrap().contains('\u{7}'));
+    }
+}

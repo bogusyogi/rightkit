@@ -65,3 +65,21 @@ pub fn health_summary(saved: &Value, more: &[&str]) -> Value {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stale_or_unknown_state_is_not_reported() {
+        let path = std::env::temp_dir().join(format!("rk-health-{}.json", std::process::id()));
+        let now = since_epoch().unwrap().as_secs();
+        std::fs::write(&path, format!(r#"{{"state":"healthy","updated":{now}}}"#)).unwrap();
+        assert!(fresh_state(&path, 60).is_some());
+        std::fs::write(&path, r#"{"state":"healthy","updated":1}"#).unwrap();
+        assert!(fresh_state(&path, 60).is_none());
+        std::fs::write(&path, format!(r#"{{"state":"odd","updated":{now}}}"#)).unwrap();
+        assert!(fresh_state(&path, 60).is_none());
+        std::fs::remove_file(&path).unwrap();
+    }
+}

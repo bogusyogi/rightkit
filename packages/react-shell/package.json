@@ -51,16 +51,19 @@
   },
   "devDependencies": {
     "@rightkit/platform-ui": "workspace:*",
+    "@rightkit/qa-chrome": "workspace:*",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/build-shell-css.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "test": "pnpm run build && node --test test/*.test.mjs",
+    "test:e2e": "node --test --test-concurrency=1 e2e/*.e2e.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build:css": "node scripts/build-shell-css.mjs",
     "check:css": "node scripts/build-shell-css.mjs --check"

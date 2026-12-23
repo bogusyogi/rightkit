@@ -41,3 +41,17 @@ pub trait RuntimeService: Send + Sync {
     /// Structured health payload — see `health::ServiceHealth`.
     fn health_snapshot(&self) -> ServiceHealth;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_phase_strings_are_stable_for_frontend() {
+        // The frontend parses these strings. Renaming is a breaking change.
+        assert_eq!(ServicePhase::Idle.as_str(), "idle");
+        assert_eq!(ServicePhase::Running.as_str(), "running");
+        assert_eq!(ServicePhase::Degraded.as_str(), "degraded");
+        assert_eq!(ServicePhase::Unwired.as_str(), "unwired");
+    }
+}

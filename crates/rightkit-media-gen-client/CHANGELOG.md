@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Fix: a catalog row whose `min_duration_s` is above its `max_duration_s` states no range, as `models.durations` rows already did. It refused every duration. A length beyond 32 bits is ignored instead of cut.
+
 ## 0.1.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.1.0 requires 0.4.9. The 0.1.0 manifest on crates.io stays as published; this version carries the new requirements.

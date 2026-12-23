@@ -56,3 +56,37 @@ pub fn gate<'a>(hello: &'a PeerHello, extra: Option<&str>) -> Option<Gate<'a>> {
         _ => Some(Gate::ExtraUnknown),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn known(caps: &[&str]) -> PeerHello {
+        PeerHello::Known {
+            build: "1".into(),
+            caps: caps.iter().map(|c| c.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn older_comes_before_the_extra_capability() {
+        assert_eq!(
+            gate(&PeerHello::Legacy, Some("x")),
+            Some(Gate::Older { build: None })
+        );
+        assert_eq!(
+            gate(&known(&[]), None),
+            Some(Gate::Older { build: Some("1") })
+        );
+        assert_eq!(gate(&PeerHello::Unknown, None), None);
+        assert_eq!(
+            gate(&PeerHello::Unknown, Some("x")),
+            Some(Gate::ExtraUnknown)
+        );
+        assert_eq!(
+            gate(&known(&[CAP_SEND_MANIFEST]), Some("x")),
+            Some(Gate::ExtraUnsupported)
+        );
+        assert_eq!(gate(&known(&[CAP_SEND_MANIFEST, "x"]), Some("x")), None);
+    }
+}

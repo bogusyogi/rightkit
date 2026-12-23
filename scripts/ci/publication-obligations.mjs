@@ -62,7 +62,7 @@ export function derivePublicationObligations({ registry, units, host, config = {
   commands.push(...requiredConsumerLockCommands([...selection.rust.test, ...selection.rust.check].flatMap((name) => config.rust?.[name]?.consumerRows ?? [])).map(({ unit, command }) => ({ unit, command })));
   // rustfmt runs once per crate workspace (no root workspace exists to batch -p flags in).
   for (const name of selection.rust.test) commands.push({ unit: "fmt", command: `cargo fmt --manifest-path ${dirOf.get(name)}/Cargo.toml --all` });
-  if (tokens) commands.push(...requiredShardCommands(tokens, { config, packages, nativePublication: NATIVE_RUNNER[host] }));
+  if (tokens) commands.push(...requiredShardCommands(tokens, { config, packages, nativePublication: NATIVE_RUNNER[host], crateManifests: new Map(memberManifests.map(({ dir, text }) => [dir, text])) }));
   if (new Set(commands.map(signature)).size !== commands.length) throw new Error("duplicate required publication command");
   const unitPolicies = units.map((name) => ({
     name,

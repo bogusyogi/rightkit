@@ -155,3 +155,26 @@ impl KeyProvider for StaticKeys {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Error;
+
+    #[test]
+    fn static_keys_pick_the_highest_version() {
+        let (a, b) = (DataKey::generate(1).unwrap(), DataKey::generate(2).unwrap());
+        let s = StaticKeys::new(vec![a.clone(), b.clone()], "app", "zone").unwrap();
+        assert_eq!(s.current_key().unwrap().key_id(), b.key_id());
+        assert_eq!(s.key_by_id(a.key_id()).unwrap().unwrap().version(), 1);
+        let unknown = DataKey::generate(3).unwrap();
+        assert!(s.key_by_id(unknown.key_id()).unwrap().is_none());
+        assert_eq!(
+            StaticKeys::new(vec![], "app", "zone")
+                .unwrap()
+                .current_key()
+                .unwrap_err(),
+            Error::NotEnrolled
+        );
+    }
+}

@@ -181,6 +181,13 @@ impl WorktreePool {
     async fn create_one_async(&self) -> Result<WorktreeRecord> {
         let id = format!("pool-{}", uuid_like());
         let dest = self.pool_root.join(&id);
+        if self.process_launch_context.sandbox_required {
+            if let Some(reason) =
+                crate::repository_root::worktree_add_refusal(&self.source, &self.source, &dest)
+            {
+                anyhow::bail!(reason);
+            }
+        }
         let adapter: Arc<dyn ProcessLaunchAdapter> = self
             .process_launch_adapter
             .clone()
@@ -657,4 +664,170 @@ fn uuid_like() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     format!("{nanos:x}-{}", std::process::id())
+}
+
+/// The governed async pool API (`host` feature), run against a real temporary repository.
+#[cfg(all(test, feature = "host"))]
+mod async_pool_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// The real path of the temporary folder. Git compares its ceiling with the real path, so a
+    /// temporary folder reached through a symlink (macOS `/var`) is resolved first.
+    fn ceiling() -> PathBuf {
+        let temp = std::env::temp_dir();
+        std::fs::canonicalize(&temp).unwrap_or(temp)
+    }
+
+    /// The null device for git's config files, so no user or system config reaches a test.
+    fn null_device() -> &'static str {
+        if cfg!(windows) {
+            "NUL"
+        } else {
+            "/dev/null"
+        }
+    }
+
+    /// Runs git in a temporary repository with the author set by `-c`.
+    fn git_in(dir: &Path, args: &[&str]) {
+        let output = rightkit_child_process::command_std("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", null_device())
+            .env("GIT_CONFIG_SYSTEM", null_device())
+            .env("GIT_CEILING_DIRECTORIES", ceiling())
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// The pool lives in the repository's own state folder, as in the app: git runs in a sandbox
+    /// that may write only inside the repository.
+    const STATE: &str = ".state";
+
+    fn init_repo(path: &Path) {
+        git_in(path, &["init", "-q"]);
+        std::fs::create_dir_all(path.join(".git/info")).unwrap();
+        std::fs::write(path.join(".git/info/exclude"), format!("/{STATE}/\n")).unwrap();
+    }
+
+    fn commit_all(path: &Path, message: &str) {
+        git_in(path, &["add", "-A"]);
+        git_in(path, &["commit", "-q", "-m", message]);
+    }
+
+    #[tokio::test]
+    async fn fill_creates_target_warm_worktrees_and_is_idempotent() {
+        let temp = TempDir::new().expect("temp dir");
+        let source = temp.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        init_repo(&source);
+        std::fs::write(source.join("file.txt"), "v1").unwrap();
+        commit_all(&source, "initial");
+
+        let pool_root = source.join(STATE).join("pool");
+        let state_dir = source.join(STATE).join("pool-state");
+        let pool = WorktreePool::open(&source, &pool_root, &state_dir).expect("open pool");
+
+        let created = pool.fill_async(2).await.expect("fill");
+        assert_eq!(created, 2);
+        assert_eq!(pool.warm_count().unwrap(), 2);
+
+        // Idempotent: filling to the same target again creates nothing new.
+        let created_again = pool.fill_async(2).await.expect("fill again");
+        assert_eq!(created_again, 0);
+        assert_eq!(pool.warm_count().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn acquire_syncs_and_removes_from_pool_then_release_returns_it() {
+        let temp = TempDir::new().expect("temp dir");
+        let source = temp.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        init_repo(&source);
+        std::fs::write(source.join("file.txt"), "v1").unwrap();
+        commit_all(&source, "initial");
+
+        let pool_root = source.join(STATE).join("pool");
+        let state_dir = source.join(STATE).join("pool-state");
+        let pool = WorktreePool::open(&source, &pool_root, &state_dir).expect("open pool");
+        pool.fill_async(1).await.expect("fill");
+        assert_eq!(pool.warm_count().unwrap(), 1);
+
+        // Source advances after the pool worktree was created.
+        std::fs::write(source.join("file.txt"), "v2").unwrap();
+        commit_all(&source, "second");
+
+        let acquired = pool.acquire_async(false).await.expect("acquire");
+        assert_eq!(
+            pool.warm_count().unwrap(),
+            0,
+            "acquired worktree leaves the pool"
+        );
+        assert_eq!(
+            std::fs::read_to_string(acquired.join("file.txt")).unwrap(),
+            "v2",
+            "acquire must sync to source's current HEAD"
+        );
+
+        pool.release_async(&acquired).await.expect("release");
+        assert_eq!(
+            pool.warm_count().unwrap(),
+            1,
+            "released worktree rejoins the pool"
+        );
+    }
+
+    /// The sandbox lets git write only inside the workspace. In a subfolder of a repository, and in
+    /// a linked worktree, the repository's data lies outside it: the pool says so and starts no git.
+    #[tokio::test]
+    async fn a_workspace_whose_git_data_lies_outside_is_refused_before_git_starts() {
+        // Beside this test program: on macOS the sandbox lets git write to the temporary folders.
+        let build = std::env::current_exe().unwrap();
+        let temp = TempDir::new_in(build.parent().unwrap()).expect("scratch folder");
+        let source = temp.path().join("source");
+        let sub = source.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        init_repo(&source);
+        std::fs::write(sub.join("file.txt"), "v1").unwrap();
+        commit_all(&source, "initial");
+        let linked = temp.path().join("linked");
+        git_in(
+            &source,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                linked.to_str().unwrap(),
+            ],
+        );
+
+        for workspace in [&sub, &linked] {
+            let pool_root = workspace.join(STATE).join("pool");
+            let state_dir = workspace.join(STATE).join("pool-state");
+            let pool = WorktreePool::open(workspace, &pool_root, &state_dir).expect("open pool");
+            let error = pool.fill_async(1).await.expect_err("refused").to_string();
+            assert!(
+                error.starts_with("git cannot make a worktree for") && error.contains("sandbox"),
+                "{error}"
+            );
+            assert_eq!(std::fs::read_dir(&pool_root).unwrap().count(), 0);
+        }
+        // Only the linked worktree made above is registered.
+        let registered = std::fs::read_dir(source.join(".git/worktrees")).unwrap();
+        assert_eq!(registered.count(), 1);
+    }
 }

@@ -287,7 +287,7 @@ pub(crate) async fn prompt_agent_runtime(
     Path((session_id, agent_id)): Path<(String, String)>,
     headers: HeaderMap,
     Json(body): Json<DriverPromptRequest>,
-) -> axum::response::Result<Json<Value>> {
+) -> Result<Json<Value>, Refused> {
     enforce_trusted_source_authority(&headers)?;
     let binding_id = agent_binding_id(&state, &session_id, &agent_id).await?;
     let executor = state

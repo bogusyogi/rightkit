@@ -410,3 +410,177 @@ fn set_opt(f: &mut BTreeMap<String, FieldValue>, key: &str, value: Option<String
         }
     };
 }
+
+#[cfg(test)]
+mod tests {
+    //! Wire pins of the record types, field keys, field kinds, body spill rule and tombstone
+    //! shape. The phone's codec is the other end of this format; its key list is pinned here.
+    use super::*;
+    use rightkit_sync::{read_tombstone, write_tombstone};
+
+    #[test]
+    fn images_mode_tag_round_trips() {
+        assert_eq!(
+            QueueRequestMode::from_tag("images"),
+            Some(QueueRequestMode::Images)
+        );
+        assert_eq!(QueueRequestMode::Images.as_str(), "images");
+    }
+
+    fn sample() -> TranscriptPayload {
+        TranscriptPayload {
+            id: "mac-qr-abc".into(),
+            title: Some("Title".into()),
+            text: "hello".into(),
+            markdown: Some("# hello".into()),
+            timed_json: Some("[]".into()),
+            source: "https://example.com/v".into(),
+            kind: Some("youtube".into()),
+            duration_s: Some(12.5),
+            created_at_ms: 1_700_000_000_000,
+            updated_at_ms: 1_700_000_000_500,
+            origin_device_id: "dev-1".into(),
+            request_id: Some("abc".into()),
+        }
+    }
+
+    fn keys(record: &RawRecord) -> Vec<String> {
+        let mut keys: Vec<String> = record.fields.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn wire_records_keep_their_field_keys_kinds_and_round_trip() {
+        // Transcript record: field keys, typed values and round trip.
+        {
+            let mut record = RawRecord::new(record_type::TRANSCRIPT, "mac-qr-abc");
+            sample().apply_to(&mut record);
+            let mut expected = vec![
+                "id",
+                "title",
+                "source",
+                "kind",
+                "durationSeconds",
+                "createdAt",
+                "updatedAt",
+                "originDeviceID",
+                "requestID",
+                "timedJSON",
+                "text",
+                "md",
+            ];
+            expected.sort();
+            assert_eq!(keys(&record), expected);
+            assert_eq!(
+                record.get("createdAt"),
+                Some(&FieldValue::Date(1_700_000_000_000))
+            );
+            assert_eq!(
+                record.get("updatedAt"),
+                Some(&FieldValue::Date(1_700_000_000_500))
+            );
+            assert_eq!(record.get("durationSeconds"), Some(&FieldValue::F64(12.5)));
+            assert_eq!(record.get("text"), Some(&FieldValue::Text("hello".into())));
+            assert!(record.get("deletedAt").is_none());
+            assert_eq!(TranscriptPayload::from_record(&record), Some(sample()));
+        }
+
+        // Long transcript bodies spill to assets.
+        {
+            let mut payload = sample();
+            payload.text = "x".repeat(INLINE_TEXT_LIMIT_BYTES + 1);
+            payload.markdown = None;
+            let mut record = RawRecord::new(record_type::TRANSCRIPT, "t");
+            payload.apply_to(&mut record);
+            assert!(record.get("text").is_none());
+            assert!(
+                matches!(record.get("textAsset"), Some(FieldValue::Bytes(b)) if b.len() == INLINE_TEXT_LIMIT_BYTES + 1)
+            );
+            assert!(record.get("md").is_none() && record.get("mdAsset").is_none());
+            let decoded = TranscriptPayload::from_record(&record).expect("asset body decodes");
+            assert_eq!(decoded.text.len(), INLINE_TEXT_LIMIT_BYTES + 1);
+        }
+
+        // Tombstones keep identity fields and clear content.
+        {
+            let mut record = RawRecord::new(record_type::TRANSCRIPT, "mac-qr-abc");
+            sample().apply_to(&mut record);
+            write_tombstone(
+                &mut record,
+                "mac-qr-abc",
+                1_700_000_900_000,
+                crate::cloud_sync_mapper::TOMBSTONE_KEEP_FIELDS,
+            );
+            let mut expected = vec![
+                "id",
+                "updatedAt",
+                "deletedAt",
+                "createdAt",
+                "originDeviceID",
+            ];
+            expected.sort();
+            assert_eq!(keys(&record), expected);
+            assert_eq!(
+                record.get("updatedAt"),
+                Some(&FieldValue::Date(1_700_000_900_000))
+            );
+            assert_eq!(
+                read_tombstone(&record),
+                Some(("mac-qr-abc".to_string(), 1_700_000_900_000))
+            );
+            assert!(TranscriptPayload::from_record(&record).is_none());
+        }
+
+        // Queue request and device records.
+        {
+            let request = QueueRequestPayload {
+                id: "r1".into(),
+                url: "https://example.com".into(),
+                mode: QueueRequestMode::TranscribeAndDownload,
+                quality: Some("p1080".into()),
+                created_at_ms: 10,
+                requesting_device: "phone".into(),
+                status: QueueRequestStatus::Running,
+                status_detail: Some("Transcribing — 40%".into()),
+                item_id: Some("mac-qr-r1".into()),
+                executing_device: Some("mac".into()),
+                updated_at_ms: 20,
+            };
+            let mut record = RawRecord::new(record_type::QUEUE_REQUEST, &request.record_name());
+            request.apply_to(&mut record);
+            let mut expected = vec![
+                "id",
+                "url",
+                "mode",
+                "quality",
+                "createdAt",
+                "requestingDevice",
+                "status",
+                "statusDetail",
+                "itemID",
+                "executingDevice",
+                "updatedAt",
+            ];
+            expected.sort();
+            assert_eq!(keys(&record), expected);
+            assert_eq!(record.record_name, "qr-r1");
+            assert_eq!(record.text("mode").as_deref(), Some("both"));
+            assert_eq!(QueueRequestPayload::from_record(&record), Some(request));
+
+            let device = DevicePayload {
+                id: "mac".into(),
+                name: "Studio".into(),
+                platform: DevicePlatform::Mac,
+                last_seen_at_ms: 5,
+            };
+            let mut record = RawRecord::new(record_type::DEVICE, &device.record_name());
+            device.apply_to(&mut record);
+            let mut expected = vec!["id", "name", "platform", "lastSeenAt"];
+            expected.sort();
+            assert_eq!(keys(&record), expected);
+            assert_eq!(record.record_name, "device-mac");
+            assert_eq!(DevicePayload::from_record(&record), Some(device));
+        }
+    }
+}

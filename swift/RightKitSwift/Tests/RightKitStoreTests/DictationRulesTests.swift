@@ -44,7 +44,7 @@ final class DictationRulesTests: XCTestCase {
     }
 
     func testPendingActionIsTakenOnceAndExpires() throws {
-        let suite = "pending-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "pending-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let slot = PendingActionSlot(defaults: defaults, actionKey: "a", savedAtKey: "t", maxAge: 60)

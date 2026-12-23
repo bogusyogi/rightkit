@@ -544,3 +544,33 @@ fn fs_to_io(error: rightkit_fs::FsError) -> io::Error {
         other => io::Error::other(other.to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sink(dir: &Path) -> Arc<RotatingTextWriter> {
+        Arc::new(RotatingTextWriter::new(dir.join("job.log"), 1 << 20).with_generations(3))
+    }
+
+    fn cursor(dir: &Path) -> String {
+        fs::read_to_string(dir.join("job.log.raw.pos"))
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    }
+
+    #[test]
+    fn a_new_child_on_an_emptied_file_keeps_the_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = DetachedLog::new(sink(dir.path()));
+        fs::write(log.raw_path(), b"").unwrap();
+        fs::write(dir.path().join("job.log.raw.pos"), "0 guard").unwrap();
+        let _child = log.stderr_file().unwrap();
+        assert_eq!(cursor(dir.path()), "0 guard");
+        // A plain position on an empty file is cleared as before.
+        fs::write(dir.path().join("job.log.raw.pos"), "500").unwrap();
+        let _again = log.stderr_file().unwrap();
+        assert_eq!(cursor(dir.path()), "");
+    }
+}

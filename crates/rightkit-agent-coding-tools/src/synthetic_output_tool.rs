@@ -56,3 +56,46 @@ impl Tool for SyntheticOutputTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::PermissionMode;
+    use rightkit_agent_policy::WorkspaceTrust;
+    use std::path::PathBuf;
+
+    fn ctx() -> ToolContext {
+        ToolContext::new(
+            "test",
+            PathBuf::from("/tmp"),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    #[tokio::test]
+    async fn synthetic_output_echoes_output_as_success() {
+        let result = SyntheticOutputTool
+            .execute(json!({"output": "test result"}), &ctx())
+            .await;
+        assert!(!result.is_error);
+        assert_eq!(result.content, "test result");
+    }
+
+    #[tokio::test]
+    async fn synthetic_output_marks_result_as_error_when_asked() {
+        let result = SyntheticOutputTool
+            .execute(json!({"output": "error message", "is_error": true}), &ctx())
+            .await;
+        assert!(result.is_error);
+        assert_eq!(result.content, "error message");
+    }
+
+    #[tokio::test]
+    async fn synthetic_output_rejects_missing_output() {
+        let result = SyntheticOutputTool
+            .execute(json!({"is_error": false}), &ctx())
+            .await;
+        assert!(result.is_error);
+    }
+}

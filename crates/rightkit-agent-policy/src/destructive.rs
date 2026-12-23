@@ -84,6 +84,11 @@ pub fn exec_reason(program: &str, args: &[String], cwd: &std::path::Path) -> Opt
         program.to_string()
     };
 
+    // Opening it would contact that computer, from outside the sandbox the command runs in.
+    if cfg!(windows) && crate::remote_path::names_other_computer(&candidate) {
+        return Some("a program on another computer cannot be inspected before it runs");
+    }
+
     let path: std::path::PathBuf = if candidate.contains('/') || candidate.contains('\\') {
         cwd.join(&candidate)
     } else {
@@ -1247,4 +1252,40 @@ fn is_catastrophic_rm(args: &[&str]) -> bool {
     args.iter()
         .filter(|t| !t.starts_with('-') && !t.is_empty())
         .any(|t| names_system_root(t))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_rm_rf_root() {
+        assert!(catastrophic_reason("rm -rf /").is_some());
+        assert!(catastrophic_reason("rm -rf /*").is_some());
+        assert!(catastrophic_reason("sudo rm -rf / --no-preserve-root").is_some());
+        assert!(catastrophic_reason("rm -fr ~").is_some());
+    }
+
+    #[test]
+    fn blocks_fork_bomb_and_mkfs() {
+        assert!(catastrophic_reason(":(){ :|:& };:").is_some());
+        assert!(catastrophic_reason("mkfs.ext4 /dev/sda1").is_some());
+        assert!(catastrophic_reason("dd if=/dev/zero of=/dev/sda").is_some());
+    }
+
+    #[test]
+    fn blocks_power_state() {
+        assert!(catastrophic_reason("shutdown -h now").is_some());
+        assert!(catastrophic_reason("reboot").is_some());
+    }
+
+    #[test]
+    fn allows_normal_commands() {
+        assert!(catastrophic_reason("rm -rf target/").is_none());
+        assert!(catastrophic_reason("rm -rf node_modules").is_none());
+        assert!(catastrophic_reason("cargo build && rm -f out.tmp").is_none());
+        assert!(catastrophic_reason("git push --force origin feature").is_none());
+        assert!(catastrophic_reason("echo hi > /dev/null").is_none());
+        assert!(catastrophic_reason("dd if=in.img of=out.img").is_none());
+    }
 }

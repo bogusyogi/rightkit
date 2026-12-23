@@ -30,6 +30,7 @@ export * from "./lib/composer/editorProjection.js";
 export * from "./lib/concurrency/runtimeGuards.js";
 export * from "./lib/conductorModels.js";
 export * from "./lib/conductorOptions.js";
+export * from "./lib/lspSettings.js";
 export * from "./lib/connection/connectionAttemptState.js";
 export * from "./lib/connection/connectionErrorProjection.js";
 export * from "./lib/connection/recovery/recoveryPolicy.js";

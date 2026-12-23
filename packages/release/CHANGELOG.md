@@ -1,5 +1,23 @@
 # Changelog
 ## 0.6.120-rc.37
+- Added: `directRelease.bootstrap.windowsSwitchWaitSeconds`: the Windows installer downloads and verifies first, then waits up to that long for programs running from the installed folder before it switches. A build begun during the download made the install fail and roll back. Without the key nothing changes.
+- Fixed: `right-release qualify` binds a crate to the lock of the workspace that owns it: the root `Cargo.lock` for a member, its own for a crate with `[workspace]` (#1505). It asked every crate for its own lock and stopped after the scans.
+- Fixed: `upload-large` and `pub-upload` no longer refuse a host without pnpm; uploads go up in process.
+- Fixed: a rule with no scan-gap id prints without `(undefined)`.
+- Fixed: the runtime budget list names every crate declared `held-resource`.
+- Fixed: `rightkit-gate --help` says that only `ci-only` rejects `--workspace`.
+- Fixed: a home passed on purpose now wins over a redirected profile (`ClaudeProfiles`) HOME, so a scratch home no longer resolves to the account's real signing agent folder. Reinstall the signing agent (`managed-roots.mjs` is one of its runtime files).
+- Fixed: the secret scan finds a private key whose header is followed by a blank line or armor header lines (PGP, `Proc-Type` / `DEK-Info`).
+- Fixed: the `sign-existing.yml` check accepts the guard job's `timeout-minutes: 2` line.
+- Fixed: `ci.yml`, `qualification.yml` and `swift-check.yml` may hold the `swift.privatePackages` credential with a `workflow_dispatch` trigger.
+- Fixed: a help or version word no longer skips the release guards from anywhere in a command line. `-v` / `--version` count only first; `-h` / `--help` count first, directly after the command or subcommand, or last when not an option's value, never after `--`. A command whose script does not answer help now prints the `right-release` help and starts nothing.
+- Fixed: `swift-package` prints its usage on `-h` / `--help` and refuses unknown arguments.
+- Fixed: `linux-publish presign` is read-only, not an upload; `linux-publish publish` stays refused.
+- Changed: `qa policy` and `qa runner`, like `qa audit`, do not run the app check.
+- Changed: the package's tests run with a scratch home loaded into every test file.
+- Fixed: `web-dist-check.mjs` has its policy tier in the command table (host-local utility: it writes one hash file beside the manifest).
+- Restored (rightkit#2302): after the Windows signing steps, each file the run signed (the MSIX package included), each binary a package hook rewrote and each stored unsigned binary whose bytes changed must carry a valid timestamped Authenticode signature by the product's signer; so must each Windows binary copied into the seal, after `preSeal`. Archives and installers are not unpacked. Otherwise the run stops with `RK_SIGNED_IN_PLACE_UNSIGNED`, `_INVALID`, `_WRONG_SIGNER`, `_MISSING` or `_BLOCKED` (no verifier). Not run on Windows.
+- Fixed: `right-release` asks git for the commit it builds without opening a console window on Windows.
 - Depends on `@rightkit/outdated` 0.3.2.
 - `stage-xcframework`: `--headers` is optional, for a host whose C header comes from a Swift package C target (`RightKitMeshLink`). Not run.
 - Added: `right-release kill-processes --platform mac|win` stops running app processes by exact name before a build (`pkill -x` on mac, `taskkill /IM` on Windows), from config `stopProcesses` (`{ mac: [...], win: [...] }`). Names must be plain process names; a platform without a list fails. It is refused by hand, like `runtime-stage`. Moved from an app's `scripts/kill-stale-app.mjs`.

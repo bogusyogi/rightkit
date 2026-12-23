@@ -91,3 +91,23 @@ pub fn file_answer(answer: &Value, limit: usize) -> Option<Value> {
         },
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn only_a_plain_first_page_is_answered() {
+        let params = search_params(&words("a --ext .TXT --min-size 3"), 0, 5).unwrap_or_default();
+        assert_eq!(params["extensions"][0], "txt");
+        assert_eq!(params["minBytes"], 3);
+        assert!(search_params(&words("a b"), 0, 5).is_none());
+        assert!(search_params(&words("a --newer 1"), 0, 5).is_none());
+        assert!(search_params(&words("a"), 5, 5).is_none());
+        assert!(file_answer(&json!({"source": "walk", "rows": []}), 5).is_none());
+    }
+}

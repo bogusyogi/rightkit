@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.10.31
+- `Scenario::load` refuses a step with `always` or `when` and names the file and the step. Both were ignored: a restore step marked `always` did not run after a failure, and a `when` step ran every time (bogusyogi/prana#774).
 - More journey pieces moved out of an app, additive. Names, selectors and words come from the caller:
   - `app_driver::dom`: reads, presses, waits, page-text checks, ticking a drawn control, screenshots, pointer, palette command, control-layout and tooltip asserts, native window frames. `AppDriver::press` and `count` use it.
   - `app_driver::public_command`: one command on an app's public control door.

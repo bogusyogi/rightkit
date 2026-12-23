@@ -1,7 +1,6 @@
 //! Native metadata facts: generic reasons for missing fields, hard-link and directory identity,
 //! volume identity and UUID rendering. Real files live in a unique temp folder.
 
-use rightkit_disk_cleanup::platform::format_uuid;
 use rightkit_disk_cleanup::{
     EntryKind, FileIdentity, FileMetadata, FilesystemProvider, FsError, ScanOptions, SnapshotState,
     StdFilesystemProvider, VolumeIdentity, VolumeUsage, scan_with_provider,
@@ -134,4 +133,3 @@ fn macos_volume_identity_is_uuid_or_flagged_unstable() {
         assert!(has(&reasons, "not stable"));
     }
 }
-

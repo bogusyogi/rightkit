@@ -439,3 +439,41 @@ pub(crate) fn terminate(
     };
     job_result.and(direct_result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bits(flags: PROCESS_CREATION_FLAGS) -> u32 {
+        flags.0
+    }
+
+    /// The detached fallback never asks for breakaway: that would let the child leave the job
+    /// the caller relies on. A hidden child uses `CREATE_NO_WINDOW` alone, because
+    /// `DETACHED_PROCESS` would make the system ignore it.
+    #[test]
+    fn the_in_job_detached_fallback_has_no_breakaway_and_one_console_flag() {
+        let flags = bits(in_job_detached_flags(true, false, ProcessPriority::Normal));
+        assert_eq!(flags, bits(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP));
+        assert_eq!(flags & bits(CREATE_BREAKAWAY_FROM_JOB), 0);
+        assert_eq!(flags & bits(DETACHED_PROCESS), 0);
+        let visible = bits(in_job_detached_flags(false, false, ProcessPriority::Normal));
+        assert_eq!(visible, bits(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP));
+    }
+
+    /// Only `ERROR_ACCESS_DENIED` means the job refused breakaway; other failures pass through.
+    #[test]
+    fn only_access_denied_counts_as_a_denied_breakaway() {
+        assert!(is_breakaway_denied(&io::Error::from_raw_os_error(5)));
+        assert!(!is_breakaway_denied(&io::Error::from_raw_os_error(2)));
+        assert!(!is_breakaway_denied(&io::Error::other("no code")));
+    }
+
+    /// A new console wins over hidden: the two console flags are never combined.
+    #[test]
+    fn a_new_console_replaces_the_hidden_console_flag() {
+        let flags = bits(creation_flags(false, true, true, ProcessPriority::Normal));
+        assert_ne!(flags & bits(CREATE_NEW_CONSOLE), 0);
+        assert_eq!(flags & bits(CREATE_NO_WINDOW), 0);
+    }
+}

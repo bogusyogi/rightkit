@@ -72,7 +72,11 @@ pub async fn create_label(
         client_secret.to_string(),
         refresh_token.to_string(),
     );
+    create_label_with(&g, name).await
+}
 
+/// [`create_label`] through an authorised client.
+pub async fn create_label_with(g: &Google, name: &str) -> Result<LabelResult, String> {
     let body = serde_json::json!({
         "name": name,
         "labelListVisibility": "labelShow",

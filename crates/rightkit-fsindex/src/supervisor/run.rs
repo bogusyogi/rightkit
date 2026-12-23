@@ -1748,3 +1748,27 @@ pub fn status(host: &dyn Host) -> DiskIndexStatus {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_ladder_reads_back_and_a_bad_file_is_a_new_one() {
+        let ladder = Ladder {
+            trips: 2,
+            paused_until: Some(900),
+            pause_minutes: 10,
+            auto_off: false,
+            reason: "crawl repeating on /".into(),
+        };
+        let bytes = serde_json::to_vec(&ladder_body(&ladder)).unwrap();
+        let back = ladder_from(Some(bytes));
+        assert_eq!(back.trips, 2);
+        assert_eq!(back.paused_until, Some(900));
+        assert_eq!(back.pause_minutes, 10);
+        assert_eq!(back.reason, ladder.reason);
+        assert_eq!(ladder_from(Some(b"{".to_vec())).trips, 0);
+        assert_eq!(ladder_from(None).trips, 0);
+    }
+}

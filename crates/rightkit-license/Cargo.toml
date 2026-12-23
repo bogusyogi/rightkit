@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-license"
-version = "0.3.6"
+version = "0.3.7"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Right Suite license enforcement primitive — offline verification of server-signed Ed25519 entitlement tokens. The Rust (security) half of @rightkit/license."
@@ -42,6 +42,9 @@ rightkit-http = { version = "0.4.0", path = "../rightkit-http", optional = true 
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials", optional = true }
 zeroize = { version = "1.9", optional = true }
 url = { version = "2", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
 
 [package.metadata.rightkit]
 continuous = false

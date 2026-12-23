@@ -6,8 +6,8 @@ import { assertReleaseExecutionAllowed } from "../execution-policy.mjs";
 import { installSpawnLedger } from "../spawn-ledger.mjs";
 import { hostUploadRefusalMessage } from "../host-upload-refusal.mjs";
 import { DISPATCH_SCRIPTS } from "../command-table.mjs";
-import { classifyCommand, commandAdmission, conflictingFlags, desktopPublication } from "../command-policy.mjs";
-import { POLICY_TIERS } from "../command-table.mjs";
+import { asksForHelp, classifyCommand, commandAdmission, conflictingFlags, desktopPublication } from "../command-policy.mjs";
+import { COMMAND_TABLE, POLICY_TIERS } from "../command-table.mjs";
 
 import { armCompilerTripwire } from "../compiler-tripwire.mjs";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,7 +45,16 @@ async function requireGreenCheck() {
   for (const line of refused.lines) console.error(line);
   process.exit(refused.exitCode);
 }
-const helpOrVersion = args.includes("-h") || args.includes("--help") || args.includes("-v") || args.includes("--version");
+// -v / --version is right-release's own only as the first word; asksForHelp says where a help word counts.
+const helpOrVersion = asksForHelp(args) || first === "-v" || first === "--version";
+// Only these scripts stop on -h / --help before acting. Help for any other command is the general help, printed here, and nothing is started.
+const HELP_SCRIPTS = new Set(["apple-profile-create.mjs", "apple-profile-renew.mjs", "app-sync-command.mjs", "build-release.mjs", "deps.mjs", "github-release.mjs", "hardeningscan.mjs", "ios-credentials-command.mjs", "model-promote.mjs", "release.mjs", "ship-command.mjs", "swift-package-command.mjs", "upload-release.mjs"]);
+// These two dispatch to another script than the command table names, and that one does not answer help.
+const dispatchesElsewhere = (first === "publish" && ["cargo", "npm", "swift"].includes(args[1])) || (first === "build" && args.includes("--web"));
+if (asksForHelp(args) && COMMAND_TABLE[first] && (dispatchesElsewhere || !HELP_SCRIPTS.has(COMMAND_TABLE[first][0]))) {
+  printHelp();
+  process.exit(0);
+}
 // Refuse ambiguous flags and unqualified uploads before the app check.
 // Desktop publication, including a seal rehearsal, needs the selected gate result.
 {
@@ -70,7 +79,7 @@ const helpOrVersion = args.includes("-h") || args.includes("--help") || args.inc
     let repo; let commit;
     if (split) { repo = split.checkout; commit = split.commit; } else {
       const dir = appDirectory(args, process.cwd());
-      const git = (...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8" });
+      const git = (...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8", windowsHide: true });
       const top = git("rev-parse", "--show-toplevel");
       const head = git("rev-parse", "HEAD");
       commit = head.status === 0 ? head.stdout.trim() : null;

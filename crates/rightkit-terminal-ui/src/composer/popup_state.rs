@@ -112,3 +112,6 @@ pub(super) enum ActivePopup {
 }
 
 impl ActivePopup {}
+
+#[cfg(test)]
+mod tests;

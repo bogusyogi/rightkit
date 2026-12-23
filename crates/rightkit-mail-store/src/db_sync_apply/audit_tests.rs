@@ -7,8 +7,11 @@ use rightkit_google_apis::gmail::{DeltaOutcome, SyncWork};
 const A: &str = "a@example.com";
 
 fn store() -> Connection {
+    crate::test_host::register();
+    crate::db::semantic::vec_ext::ensure_registered();
     let conn = Connection::open_in_memory().unwrap();
     crate::db::migrations::migrate(&conn).unwrap();
+    crate::db::ensure_runtime_schema(&conn).unwrap();
     upsert_account(&conn, A).unwrap();
     set_history_id(&conn, A, "1").unwrap();
     conn

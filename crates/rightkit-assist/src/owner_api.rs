@@ -234,3 +234,37 @@ pub fn owner_remove<S: AssistStore>(store: &S, params: &Value) -> ApiResult<Valu
         .map_err(ApiError::Storage)?;
     Ok(json!({ "address": address, "removed": removed }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::MemoryAssistStore;
+
+    #[test]
+    fn a_sender_is_stored_lowercase_and_removed() {
+        let store = MemoryAssistStore::default();
+        let set = sender_set(
+            &store,
+            &json!({ "pattern": " Desk@Hotel.example ", "category": "travel" }),
+        );
+        assert!(matches!(set, Ok(reply) if reply["pattern"] == "desk@hotel.example"));
+        let removed = sender_remove(&store, &json!({ "pattern": "desk@hotel.example" }));
+        assert!(matches!(removed, Ok(reply) if reply["removed"] == true));
+    }
+
+    #[test]
+    fn an_owner_address_is_not_a_domain() {
+        let store = MemoryAssistStore::default();
+        assert!(owner_add(&store, &json!({ "address": "@hotel.example" })).is_err());
+        assert!(owner_add(&store, &json!({ "address": "me@home.example" })).is_ok());
+        assert!(matches!(owner_list(&store), Ok(reply)
+            if reply["addresses"] == json!(["me@home.example"])));
+    }
+
+    #[test]
+    fn a_read_refuses_an_unknown_state() {
+        let store = MemoryAssistStore::default();
+        assert!(signals(&store, &json!({ "state": "nope" })).is_err());
+        assert!(facts(&store, &json!({ "limit": "x" })).is_err());
+    }
+}

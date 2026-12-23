@@ -985,3 +985,6 @@ unsafe extern "system" {
         template: RawHandle,
     ) -> RawHandle;
 }
+
+#[cfg(test)]
+mod tests;

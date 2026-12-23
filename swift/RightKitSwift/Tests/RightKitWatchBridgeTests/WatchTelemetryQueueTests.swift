@@ -3,7 +3,7 @@ import XCTest
 
 final class WatchTelemetryQueueTests: XCTestCase {
     func testEventsAreHeldUntilEnabledAndCapped() throws {
-        let suite = "telemetry-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "telemetry-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var sent: [String] = []

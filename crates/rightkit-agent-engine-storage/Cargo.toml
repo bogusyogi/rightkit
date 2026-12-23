@@ -29,3 +29,7 @@ rightkit-workflow = { version = "0.2.1", path = "../rightkit-workflow", features
 [features]
 # Durable storage for the agent workflow control plane (journal writer, repository, triggers).
 workflow = ["dep:rightkit-workflow"]
+
+[dev-dependencies]
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
+tempfile = { version = "3" }

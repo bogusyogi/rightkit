@@ -137,3 +137,104 @@ pub fn tag_completed(ctx: &Context, record: &mut Value) {
     };
     record["library"] = tag_job(ctx, &job_id, &caller, &current_registration());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn caller() -> Caller {
+        rightkit_media_gen::host::parse_caller("PostApp").unwrap()
+    }
+
+    #[test]
+    fn registration_follows_the_brief_run_guard() {
+        let user = std::env::temp_dir().join("rightkit-caller-tag-user-root-does-not-exist");
+        let iso = Some(std::env::temp_dir().join("rightkit-caller-tag-isolated"));
+        // The per-user folder: tagged; a QA-marked or debug engine never tags.
+        assert_eq!(
+            registration(None, &user, false, false),
+            Registration::TagInPlace
+        );
+        assert_eq!(
+            registration(None, &user, true, false),
+            Registration::Skip("qa_marked")
+        );
+        assert_eq!(
+            registration(None, &user, false, true),
+            Registration::Skip("debug_build")
+        );
+        // An isolated explicit folder stays isolated.
+        assert_eq!(
+            registration(iso, &user, false, false),
+            Registration::Skip("explicit_data_folder")
+        );
+    }
+
+    #[test]
+    fn caller_tagging_on_job_run_tags_a_completed_jobs_files_and_only_when_allowed() {
+        let dir =
+            std::env::temp_dir().join(format!("rightkit-caller-job-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = Context::new(dir.clone());
+        let file = dir.join("out.png");
+        std::fs::write(&file, b"png").unwrap();
+
+        let db = rightkit_media_gen::store::open(&ctx).unwrap();
+        let (job, _) = rightkit_media_gen::store::insert_or_existing(
+            &db,
+            &rightkit_media_gen::store::NewJob {
+                request_id: Some("caller-tag-job-run"),
+                kind: "image",
+                provider: "fake",
+                model: "m",
+                request_json: "{}",
+                est_usd: 0.0,
+            },
+        )
+        .unwrap();
+        rightkit_media_gen::store::mark_complete(
+            &db,
+            &job.job_id,
+            &json!({"assets": [{"asset_id": "a1", "path": file.to_string_lossy()}]}),
+        )
+        .unwrap();
+
+        // Guard says skip: nothing is written beside the file.
+        let skipped = tag_job(
+            &ctx,
+            &job.job_id,
+            &caller(),
+            &Registration::Skip("qa_marked"),
+        );
+        assert_eq!(
+            (skipped["status"].as_str(), skipped["reason"].as_str()),
+            (Some("skipped"), Some("qa_marked"))
+        );
+        assert!(!dir.join("out.png.caller.json").exists());
+
+        // Guard says tag: the job's file carries the caller tag the Gallery reads.
+        let tagged = tag_job(&ctx, &job.job_id, &caller(), &Registration::TagInPlace);
+        assert_eq!(tagged["status"], "tagged", "{tagged}");
+        let body: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("out.png.caller.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            (body["caller"].as_str(), body["label"].as_str()),
+            (Some("postapp"), Some("PostApp"))
+        );
+
+        // Another caller cannot retag the same file: reported, the original tag stays.
+        let other = rightkit_media_gen::host::parse_caller("CutApp").unwrap();
+        let clash = tag_job(&ctx, &job.job_id, &other, &Registration::TagInPlace);
+        assert_eq!(clash["status"], "partial", "{clash}");
+        let body: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("out.png.caller.json")).unwrap())
+                .unwrap();
+        assert_eq!(body["caller"], "postapp");
+
+        // A job that is not complete tags nothing (no result to read).
+        let missing = tag_job(&ctx, "no-such-job", &caller(), &Registration::TagInPlace);
+        assert_eq!(missing["status"], "failed");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

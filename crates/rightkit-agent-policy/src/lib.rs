@@ -32,6 +32,7 @@ pub mod net_guard;
 pub mod owning_process;
 pub mod pdp;
 pub mod provenance;
+pub mod remote_path;
 pub mod role_pack_resolver;
 pub mod sandbox_escalation;
 pub mod sandbox_policy;
@@ -82,6 +83,7 @@ pub use provenance::{
     memory_write_is_authorized, memory_write_requires_approval, shell_durable_write_is_authorized,
     ContentOrigin, ContentProvenance, DurableWriteKind,
 };
+pub use remote_path::names_other_computer;
 pub use sandbox_escalation::{
     evaluate_escalation, sandbox_denial_prompt, EscalationOutcome, RecognizedDenialCategory,
     SandboxDenialPrompt,
@@ -105,3 +107,6 @@ pub use workspace_trust_gate::{GateOutcome, TrustGateState, WorkspaceTrustGate};
 pub mod legion;
 
 pub use approval_binding::{ApprovalBinding, ApprovalBindingError, PayloadDigest, SessionGrants};
+
+#[cfg(test)]
+mod injection_harness_tests;

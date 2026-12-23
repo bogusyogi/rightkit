@@ -42,3 +42,40 @@ pub async fn submit_profile_images(
     crate::commands::run_blocking(&queue, move |queue| queue.submit_profile_images(url, limit))
         .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::normalise_profile_url;
+
+    #[test]
+    fn profile_url_is_trimmed() {
+        assert_eq!(
+            normalise_profile_url("  https://www.instagram.com/someone/ \n").unwrap(),
+            "https://www.instagram.com/someone/"
+        );
+    }
+
+    #[test]
+    fn needs_auth_keeps_platform_for_sign_in_prompt() {
+        use rightkit_ingest_protocol::EngineError;
+        let mut err = EngineError::new("needs_auth", "sign in first");
+        err.details = Some(serde_json::json!({"platform": "Instagram"}));
+        assert_eq!(super::profile_error_text(&err), "[needs_auth] Instagram");
+    }
+
+    #[test]
+    fn other_profile_errors_keep_code_and_message() {
+        use rightkit_ingest_protocol::EngineError;
+        let busy = EngineError::new("profile_busy", "a listing is running");
+        assert_eq!(
+            super::profile_error_text(&busy),
+            "[profile_busy] a listing is running"
+        );
+    }
+
+    #[test]
+    fn empty_profile_url_is_refused_with_code() {
+        let err = normalise_profile_url("   ").unwrap_err();
+        assert!(err.starts_with("[profile_unsupported]"), "{err}");
+    }
+}

@@ -10,7 +10,7 @@ use crate::input_watch::{InputWatch, OwnerInput};
 use crate::keys;
 use crate::lease::{Admitted, Fence, Lease, LeaseRequest, LeaseStatus, Leases};
 use crate::model::*;
-use crate::platform::{InputEvent, Platform};
+use crate::platform::{network_or_device_path, InputEvent, Platform};
 use crate::policy::*;
 use crate::redact::{self, Redactor, ShotContext, ShotReport};
 use crate::secret::{FieldOrigin, Secret};
@@ -886,6 +886,12 @@ impl<P: Platform> Automation<P> {
             return Err(deny(
                 DeniedBy::Policy,
                 Error::Blocked("kill switch engaged".into()),
+            ));
+        }
+        if network_or_device_path(spec) {
+            return Err(deny(
+                DeniedBy::Policy,
+                Error::Invalid("a program on a network or device path is not started".into()),
             ));
         }
         // Resolve first, run nothing: an unresolvable or non-allowlisted spec fails closed

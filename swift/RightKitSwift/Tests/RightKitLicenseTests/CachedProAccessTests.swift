@@ -3,7 +3,7 @@ import XCTest
 
 final class CachedProAccessTests: XCTestCase {
     func testAccessIsClosedUntilSavedAndClosedAgainAfterClear() throws {
-        let suite = "cached-pro-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "cached-pro-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CachedProAccessStore(

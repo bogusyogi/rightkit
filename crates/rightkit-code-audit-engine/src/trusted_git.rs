@@ -338,3 +338,9 @@ pub(crate) fn run_stdout(
     }
     Some(stdout)
 }
+
+#[cfg(test)]
+mod tool_tests;
+
+#[cfg(test)]
+mod exploit_tests;

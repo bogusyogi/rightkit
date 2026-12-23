@@ -10,6 +10,7 @@ public struct AgentHandoffLabels: Sendable {
     public var sessionMissing: String
     public var workspaceMissing: String
     public var nothingToMove: String
+    public var targetName: @Sendable (_ kind: DaemonConfig.TargetKind) -> String
     public var notPaired: @Sendable (_ kind: String) -> String
     public var notGitHubRepository: String
     public var cloudCannotReach: @Sendable (_ repository: String) -> String
@@ -37,6 +38,7 @@ public struct AgentHandoffLabels: Sendable {
         sessionMissing: String,
         workspaceMissing: String,
         nothingToMove: String,
+        targetName: @escaping @Sendable (DaemonConfig.TargetKind) -> String,
         notPaired: @escaping @Sendable (String) -> String,
         notGitHubRepository: String,
         cloudCannotReach: @escaping @Sendable (String) -> String,
@@ -63,6 +65,7 @@ public struct AgentHandoffLabels: Sendable {
         self.sessionMissing = sessionMissing
         self.workspaceMissing = workspaceMissing
         self.nothingToMove = nothingToMove
+        self.targetName = targetName
         self.notPaired = notPaired
         self.notGitHubRepository = notGitHubRepository
         self.cloudCannotReach = cloudCannotReach
@@ -133,6 +136,7 @@ public enum AgentHandoffBridge {
         github: GitHubAccountStore,
         gate: AppLockGate,
         runtime: LocalRuntimeBridge,
+        git: LocalGitService,
         source: String,
         labels: AgentHandoffLabels,
         describe: @escaping @Sendable (LocalHandoffStore.Problem) -> String,
@@ -145,10 +149,11 @@ public enum AgentHandoffBridge {
             workspaces: workspaces,
             daemonConfig: daemonConfig,
             github: github,
+            gate: gate,
             runtime: runtime,
+            git: git,
             source: source,
             labels: labels,
-            gate: gate,
             interruptSession: interruptSession,
             chooseComputerWorkspaceRoot: chooseComputerWorkspaceRoot,
             prepared: PreparedBox(),
@@ -289,6 +294,7 @@ extension AgentHandoffBridge {
         let github: GitHubAccountStore
         let gate: AppLockGate
         let runtime: LocalRuntimeBridge
+        let git: LocalGitService
         let source: String
         let labels: AgentHandoffLabels
         let interruptSession: (@MainActor @Sendable (_ sessionID: String) async -> Void)?
@@ -303,7 +309,6 @@ extension AgentHandoffBridge {
             let context = try await sessionContext(sessionID, sessions: sessions, workspaces: workspaces, labels: labels)
             if let interruptSession { await interruptSession(sessionID) }
 
-            let git = LocalGitService()
             let status = try await git.status(workspace: context.root)
             guard status.entries.isEmpty else {
                 throw Failure(labels.uncommitted(status.entries.count))
@@ -378,7 +383,7 @@ extension AgentHandoffBridge {
             case .computer: kind = .computer
             case .local: throw Failure(labels.destinationRequired)
             }
-            guard let config = await daemonConfig(kind) else { throw Failure(labels.notPaired(kind.label)) }
+            guard let config = await daemonConfig(kind) else { throw Failure(labels.notPaired(labels.targetName(kind))) }
             let messages = try await transcript(sessionID, sessions: sessions, labels: labels)
             let workspaceRoot = try await destinationWorkspaceRoot(kind: kind, config: config, state: state)
 

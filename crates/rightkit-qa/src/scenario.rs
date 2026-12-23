@@ -124,6 +124,18 @@ impl Scenario {
         if s.steps.is_empty() {
             return err(format!("{}: scenario has no steps", path.display()));
         }
+        for (i, step) in s.steps.iter().enumerate() {
+            for word in ["always", "when"] {
+                if step.params.contains_key(word) {
+                    return err(format!(
+                        "{}: step {} ({}): a step takes no `{word}`; the run stops at the first failed step, so a restore step belongs in a journey's cleanup",
+                        path.display(),
+                        i + 1,
+                        step.label.as_deref().unwrap_or(&step.kind),
+                    ));
+                }
+            }
+        }
         s.grants = crate::pool::parse_tokens(&s.tokens)
             .map_err(|e| Error(format!("{}: {}", path.display(), e.0)))?;
         validate_inputs(path, &s.inputs)?;

@@ -138,3 +138,41 @@ fn extract_first_sentence(text: &str) -> Option<String> {
         Some(trimmed.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::PermissionMode;
+    use rightkit_agent_policy::WorkspaceTrust;
+    use std::path::PathBuf;
+
+    fn plan_context() -> ToolContext {
+        ToolContext::new(
+            "test",
+            PathBuf::from("/tmp"),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    #[tokio::test]
+    async fn test_brief_with_bullets() {
+        let tool = BriefTool;
+        let ctx = plan_context();
+
+        let text = "Main point.\n\n- Key item 1\n- Key item 2";
+        let result = tool.execute(json!({"context": text}), &ctx).await;
+        assert!(!result.is_error);
+        assert!(result.content.contains("Key item 1"));
+        assert!(result.content.contains("Key item 2"));
+    }
+
+    #[tokio::test]
+    async fn test_brief_missing_context() {
+        let tool = BriefTool;
+        let ctx = plan_context();
+
+        let result = tool.execute(json!({}), &ctx).await;
+        assert!(result.is_error);
+    }
+}

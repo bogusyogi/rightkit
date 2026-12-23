@@ -129,7 +129,7 @@ impl Engine {
         &self,
         id: u64,
         events: &mut Vec<EngineEvent>,
-    ) -> Result<serde_json::Value, WireError> {
+    ) -> Result<serde_json::Value, Box<WireError>> {
         let deadline = Instant::now() + STEP_TIMEOUT;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -145,7 +145,7 @@ impl Engine {
                     return if ok {
                         Ok(result.unwrap_or_default())
                     } else {
-                        Err(error.expect("a failed response carries its error"))
+                        Err(Box::new(error.expect("a failed response carries its error")))
                     };
                 }
                 Frame::Event { event, .. } => events.extend(parse_event(&event)),

@@ -3135,7 +3135,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.17"
+version = "0.5.18"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
