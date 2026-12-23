@@ -1,6 +1,6 @@
 # RightKit CI
 
-**RightKit goes through CI, never the local Gate queue** (Adrian, 23 December 2026, OD-35). Build, test and publish through the workflows here, or from a cloud chat that compiles on Linux and publishes via CI. The local queue on the Mac and the Dell is for apps. This replaces the local-first rule of 18 December 2026; where a later section still says to build or publish locally, this line wins.
+**RightKit builds locally when the machine is free, and never waits behind app builds** (Adrian, 23 December 2026, OD-35, corrected the same day). When the Mac or the Dell is free, build and test here through `gate`, where the cache is warm. When it is busy with app builds, use the workflows here or a cloud chat that compiles on Linux, whichever is faster. Publishing goes through the workflows below.
 
 `rightkit-host-gate`, `rightkit-gate` and `rustright cargo` are retired. Where a later section still names one, it describes the earlier gate; use the commands above.
 
@@ -314,7 +314,7 @@ After a publish, refresh the record of what the registries serve and commit it: 
 (`--check` reports drift without writing). It sets `registry` in `packages/release/rightkit-versions.json` and its byte copy
 from npm and crates.io; the record had been edited by hand and had fallen behind (it said `@rightkit/release` 0.6.104 at 0.6.118).
 
-**Current route: CI (OD-35, 23 December 2026), by two workflows started by hand on `main`.** Each publishes what it names from one
+**Current publishing route: CI, by two workflows started by hand on `main`.** Each publishes what it names from one
 commit on `main`, after that package's own checks; neither waits for a green ci run (GC-T23b).
 - npm: `gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/<name> -f commit=<sha>`
 - crates: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>" -f commit=<sha>`,
