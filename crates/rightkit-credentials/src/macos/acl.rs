@@ -11,8 +11,8 @@
 //!   `SecACLCopyAuthorizations`, `SecACLCopyContents`) and the item is admitted only when every
 //!   entry that authorizes reading the secret lists exactly one trusted application and that
 //!   application is satisfied by this process's executable. The one exception is an entry that
-//!   authorizes encrypting and nothing else with an "any application" list, which Apple's standard
-//!   access carries and which reads nothing. Nothing is changed and no secret is read.
+//!   authorizes only encrypting or the item's integrity record with an "any application" list:
+//!   Apple puts both on a new item, and neither reads anything. Nothing is changed and no secret is read.
 //! * an ISOLATED write ([`set_isolated`]): an absent item is created with an explicit access object
 //!   that trusts only the current process (`SecTrustedApplicationCreateFromPath(NULL)`,
 //!   `SecAccessCreate`, `SecKeychainItemCreateFromContent`) and is proved again after creation; a
@@ -21,7 +21,7 @@
 //!   every other mutation, after the same destination checks.
 //!
 //! Fail closed: an access object that cannot be read, an entry that cannot be decoded, an
-//! unrecognised authorization, an "any application" list on anything but an encrypt-only entry (or a
+//! unrecognised authorization, an "any application" list on anything but those two entries (or a
 //! change-access entry that asks for the keychain password), more or fewer than one trusted
 //! application, a trusted application this process does not satisfy, a partition list that names
 //! anything but this team: none is admitted.
@@ -54,6 +54,7 @@ const PROMPT_REQUIRE_PASSPHRASE: u16 = 0x0001;
 const TAG_ANY: &str = "ACLAuthorizationAny";
 const TAG_DECRYPT: &str = "ACLAuthorizationDecrypt";
 const TAG_ENCRYPT: &str = "ACLAuthorizationEncrypt";
+const TAG_INTEGRITY: &str = "ACLAuthorizationIntegrity";
 const TAG_PARTITION: &str = "ACLAuthorizationPartitionID";
 const TAG_CHANGE_ACL: &str = "ACLAuthorizationChangeACL";
 const TAG_CHANGE_OWNER: &str = "ACLAuthorizationChangeOwner";
@@ -237,7 +238,7 @@ fn description_bytes(text: &str) -> Vec<u8> {
 /// token (`teamid:` of another team, `cdhash:`, `apple-tool:`, `apple:`). A token is found at every
 /// byte offset, so the length byte a binary property list puts before a string cannot hide it.
 fn partition_is_only(bytes: &[u8], team_id: &str) -> bool {
-    const OTHER: [&[u8]; 3] = [b"cdhash:", b"apple-tool:", b"apple:"];
+    const OTHER: [&[u8]; 4] = [b"cdhash:", b"apple-tool:", b"apple:", b"unsigned:"];
     const TEAM: &[u8] = b"teamid:";
     let team = team_id.as_bytes();
     let mut own = 0usize;
@@ -291,11 +292,11 @@ fn all_self(apps: *const c_void, exe: &CStr) -> bool {
     }
 }
 
-/// True only for an entry that authorizes encrypting and nothing else. Such an entry reads no
-/// secret, so its "any application" list (part of Apple's standard access) is accepted. Any
-/// further authorization, known or not, makes this false.
-fn encrypt_only(tags: &[String]) -> bool {
-    !tags.is_empty() && tags.iter().all(|t| t == TAG_ENCRYPT)
+/// True only for an entry that authorizes encrypting, the item's integrity record or both, and
+/// nothing else. Such an entry reads no secret, so its "any application" list (Apple puts one on
+/// both) is accepted. Any further authorization, known or not, makes this false.
+fn reads_nothing(tags: &[String]) -> bool {
+    !tags.is_empty() && tags.iter().all(|t| t == TAG_ENCRYPT || t == TAG_INTEGRITY)
 }
 
 /// The proof for one item reference. Reads only.
@@ -361,7 +362,7 @@ fn item_proof(item: *mut c_void, team_id: &str, exe: &CStr) -> Result<AccessProo
                 }
             }
 
-            if applications.0.is_null() && encrypt_only(&tags) {
+            if applications.0.is_null() && reads_nothing(&tags) {
                 continue;
             }
 
@@ -654,9 +655,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_an_entry_that_encrypts_and_nothing_else_may_trust_any_application() {
+    fn only_an_entry_that_reads_nothing_may_trust_any_application() {
         let tags = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        assert!(encrypt_only(&tags(&[TAG_ENCRYPT])));
+        assert!(reads_nothing(&tags(&[TAG_ENCRYPT])));
+        assert!(reads_nothing(&tags(&[TAG_INTEGRITY])));
+        assert!(reads_nothing(&tags(&[TAG_ENCRYPT, TAG_INTEGRITY])));
         for other in [
             TAG_ANY,
             TAG_DECRYPT,
@@ -666,9 +669,29 @@ mod tests {
             TAG_CHANGE_OWNER,
             "ACLAuthorizationUnknown",
         ] {
-            assert!(!encrypt_only(&tags(&[other])), "{other}");
-            assert!(!encrypt_only(&tags(&[TAG_ENCRYPT, other])), "{other}");
+            assert!(!reads_nothing(&tags(&[other])), "{other}");
+            assert!(!reads_nothing(&tags(&[TAG_ENCRYPT, other])), "{other}");
+            assert!(!reads_nothing(&tags(&[TAG_INTEGRITY, other])), "{other}");
         }
-        assert!(!encrypt_only(&[]));
+        assert!(!reads_nothing(&[]));
+    }
+
+    #[test]
+    fn a_partition_list_names_this_team_and_no_one_else() {
+        assert!(partition_is_only(b"teamid:ABCDE12345", "ABCDE12345"));
+        for other in [
+            "unsigned:",
+            "apple:",
+            "apple-tool:",
+            "cdhash:00",
+            "teamid:ZZZZZ99999",
+        ] {
+            let list = format!("teamid:ABCDE12345 {other}");
+            assert!(!partition_is_only(list.as_bytes(), "ABCDE12345"), "{other}");
+            assert!(
+                !partition_is_only(other.as_bytes(), "ABCDE12345"),
+                "{other}"
+            );
+        }
     }
 }
