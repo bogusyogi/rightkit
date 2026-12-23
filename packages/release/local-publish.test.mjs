@@ -14,7 +14,7 @@ import { startRun, endRun } from './gate-stages.mjs';
 import { mintTestCapability } from './test-support/publish-capability-fixture.mjs';
 import { LOCAL_WIN32_HOST_POLICY_REASON, LocalPublishError, batchCargoExecute, batchClippyInvocations, checkCrateLayers, consumerRows, deriveCrateLayers, hostScratchRoot, localTestPlan, parseCrateLayers, parseLocalPublishArgs, runLocalPublishUploadEngine as runLocalPublish, compileLocalUnit, packageLocalUnit, qualifyLocalUnit, closeLocalUnit, localUnitCompileRequests } from './local-publish.mjs';
 import { runCargoAsync, spawnCollect } from './managed-cargo.mjs';
-import { tgzOf } from './test-support/tgz.mjs';
+import { tgzOf } from '../../scripts/ci/test-support/tgz.mjs';
 import { npmContentDigest } from './pack-digest.mjs';
 const DEMO_TGZ = tgzOf([{ path: 'package/package.json', data: '{"name":"@rightkit/demo"}' }, { path: 'package/index.mjs', data: 'export {};\n' }]);
 const RELEASE_ENTRIES = [{ path: 'package/package.json', data: '{}' }, { path: 'package/bin/darwin/rightkit-swap', data: 'signed-helper', mode: 0o755 }, { path: 'package/bin/darwin/rightkit-swap.sign.json', data: '{"schema":1}' }];

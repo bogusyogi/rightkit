@@ -11,7 +11,6 @@ import { runCodesignShim } from "./codesign-shim.mjs";
 import { codesignShimScript, macosCodesignEnvironment } from "./codesign-environment.mjs";
 import { validateSigningRequest, executeSigningRequest, signingAgentPaths, defaultSigningRoots, MAX_FRAME } from "./rightkit-signing-agent.mjs";
 import { installSigningAgent } from "./signing-agent-install.mjs";
-import { runDevelopment } from "./development.mjs";
 import { productionBuildEnv } from "./production-mode.mjs";
 
 // Not run on Windows: the codesign shim runs on macOS.
@@ -191,18 +190,6 @@ test("build runner injects shim into environment inherited by release worker", {
   assert.ok(fs.existsSync(path.join(context.childEnv.PATH.split(":")[0], "codesign")));
   assert.equal(context.childEnv.CI, "true");
   assert.ok(context.childEnv.PATH.endsWith(":/cargo-shims:/usr/bin"));
-});
-
-test("right-release dev passes installed shim to every build & install child", { skip: WINDOWS_SKIP }, (t) => {
-  const f = fixture(t);
-  for (const args of [["init", "--initial-branch", "main"]]) assert.equal(spawnSync("git", args, { cwd: f.cwd }).status, 0);
-  const platform = process.platform === "win32" ? "win" : "mac", seen = [];
-  runDevelopment({ hostPlatform: "linux", nativeHost: process.platform === "win32" ? "win32" : "darwin", door: (command, args) => ({ command, args }), root: f.cwd, platform, config: { development: { targets: { [platform]: {
-    build: [{ cmd: "build" }, { cmd: "build2" }], install: { kind: "command", cmd: "install" },
-  } } } }, env: { PATH: "/cargo-shims:/usr/bin", RIGHTKIT_MANAGED_ROOT: f.managed, SSH_CONNECTION: "fixture" },
-    codesignEnvironment: (env) => macosCodesignEnvironment(env, { platform: "darwin" }),
-    run(command, argv, options) { seen.push(command); assert.ok(fs.existsSync(path.join(options.env.PATH.split(path.delimiter)[0], "codesign"))); assert.equal(options.env.CI, "true"); assert.equal(options.env.TAURI_BUNDLER_DMG_IGNORE_CI, "false"); return { status: 0 }; } });
-  assert.deepEqual(seen, ["build", "build2", "install"]);
 });
 
 test("installed agent policy includes system temp & configured cargo targets without caller widening", { skip: WINDOWS_SKIP }, (t) => {

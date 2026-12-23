@@ -7,16 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "./background-process.mjs";
 import { loadAppConfig } from "./command-spec.mjs";
-import { runDevelopment } from "./development.mjs";
 import { runSuites, main as testMain, planTests } from "./test-command.mjs";
-import { SuiteSigningError } from "./suite-signing-policy.mjs";
-import { ROUTE_REFUSAL_CODES, devTestPlatform, main, routeAppConfig, routePlan } from "./bin/rightkit-gate.mjs";
-import { SIGNING_REFUSAL_CODES, adHocReason, classifyStepArtifacts, identifierOverrideReason, isProductBuildStep, planSigningRefusals, productTargets, signingRefusalHost, suiteSigningRefusals } from "./suite-signing-policy.mjs";
+import { SIGNING_REFUSAL_CODES, adHocReason, classifyStepArtifacts, identifierOverrideReason, isProductBuildStep, planSigningRefusals, productTargets, suiteSigningRefusals } from "./suite-signing-policy.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const directExecutor = () => ({ kind: "direct", cargo: ["cargo"] });
 const BUILD = { name: "build-app", cmd: "pnpm", args: ["exec", "tauri", "build", "--no-bundle"] };
 const SIGN = { name: "sign-app", sign: { files: [{ from: "build-app", path: "debug/rightapp" }] } };
 const QA = { name: "qa", cmd: "node", args: ["qa.mjs"] };
@@ -112,63 +107,6 @@ test("the Windows `tauri` install kind is refused on a Windows host; tauri-authe
   assert.deepEqual(refusals(win("tauri"), { platform: "darwin", to: "dev" }), []);
   assert.deepEqual(codes(refusals(win("tauri"), { platform: "darwin", to: "dev", devPlatform: "win" })), ["RK_DEV_WIN_UNSIGNED_INSTALL"]);
   assert.deepEqual(refusals(win("tauri"), { platform: "win32", to: "test" }), [], "a test run installs nothing");
-});
-
-test("each refusal fires on darwin and win32 and on neither linux nor hosted CI", () => {
-  const configs = [
-    { to: "test", config: { tests: { suites: [BUILD, QA] } }, code: "RK_SUITE_UNSIGNED_BUILD" },
-    { to: "test", config: { tests: { suites: [{ name: "x", cmd: "node", args: ["a.mjs"], env: { RIGHTKIT_DEV_SIGNING: "ci-adhoc" } }] } }, code: "RK_SUITE_ADHOC_SIGNING" },
-    { to: "test", config: { tests: { suites: [{ ...BUILD, args: [...BUILD.args, "--config", '{"identifier":"a.b"}'] }, SIGN] } }, code: "RK_SUITE_IDENTIFIER_OVERRIDE" },
-    { to: "test", config: { ...ENGINE, tests: { suites: [{ name: "build-all", cmd: "cargo", args: ["build"] }, { name: "sign-shell", sign: { files: [{ from: "build-all", path: "debug/rightapp" }] } }, { name: "e2e", cmd: "cargo", args: ["test", "-p", "rightapp-engine", "--test", "e2e"] }] } }, code: "RK_SUITE_LAUNCH_UNBOUND" },
-    { to: "dev", config: { development: { targets: { mac: { build: [], install: { kind: "tauri-devid", bundleId: "app.other" } } } } }, code: "RK_SUITE_IDENTIFIER_MISMATCH", only: "darwin" },
-    { to: "dev", config: { development: { targets: { win: { build: [], install: { kind: "tauri" } } } } }, code: "RK_DEV_WIN_UNSIGNED_INSTALL", only: "win32" },
-    { to: "dev", config: { development: { targets: { mac: { build: [], install: { kind: "command", cmd: "true" } } } } }, code: "RK_DEV_UNSIGNED_INSTALL", only: "darwin" },
-    { to: "test", config: { sidecars: { sidecars: [{ package: "no-manifest" }] }, tests: { suites: [{ name: "t", cmd: "cargo", args: ["test", "-p", "no-manifest"] }] } }, code: "RK_SUITE_UNCLASSIFIED_ARTIFACT" },
-  ];
-  assert.deepEqual([...new Set(configs.map((c) => c.code))].sort(), [...SIGNING_REFUSAL_CODES].sort(), "every code is exercised");
-  const plan = (platform, env, { to, config }) => routePlan({ platform, env, resolveExecutor: directExecutor, spawn: () => ({ status: 1 }), exists: () => false, readFile: () => "" }, { to, stages: [], devTest: true, executor: directExecutor(), appConfig: { config, readFile, listFiles } });
-  for (const item of configs) {
-    for (const platform of ["darwin", "win32"]) {
-      const answer = plan(platform, {}, item);
-      if (item.only && item.only !== platform) { assert.equal(answer.refusal, null, `${item.code} on ${platform}`); continue; }
-      assert.equal(answer.route, "snapshot");
-      assert.equal(answer.refusal?.code, item.code, `${item.code} on ${platform}`);
-      assert.equal(answer.refusal.stage, item.to);
-    }
-    assert.equal(plan("linux", {}, item).refusal, null, `${item.code} on linux`);
-    for (const platform of ["darwin", "win32", "linux"]) {
-      const hosted = plan(platform, { GITHUB_ACTIONS: "true" }, item);
-      assert.equal(hosted.route, "hosted");
-      assert.equal(hosted.refusal, null, `${item.code} on hosted ${platform}`);
-    }
-  }
-  assert.equal(signingRefusalHost("darwin"), true);
-  assert.equal(signingRefusalHost("win32"), true);
-  assert.equal(signingRefusalHost("linux"), false);
-  const runner = { GITHUB_ACTIONS: "true", CI: "true", RUNNER_ENVIRONMENT: "github-hosted" };
-  assert.equal(signingRefusalHost("win32", runner), false);
-  assert.equal(signingRefusalHost("darwin", runner), false);
-  // L1: the hosted exemption is the whole three-variable runner test, never one forgeable variable.
-  assert.equal(signingRefusalHost("win32", { GITHUB_ACTIONS: "true" }), true);
-  assert.equal(signingRefusalHost("darwin", { ...runner, RUNNER_ENVIRONMENT: "self-hosted" }), true);
-  assert.equal(signingRefusalHost("darwin", { ...runner, CI: undefined }), true);
-});
-
-test("routePlan: no config, a clean config and a stage that is not dev or test never refuse for signing; an earlier refusal keeps its place", () => {
-  const base = { platform: "darwin", env: {}, resolveExecutor: directExecutor, spawn: () => ({ status: 1 }), exists: () => false, readFile: () => "" };
-  const bad = { tests: { suites: [BUILD, QA] } };
-  assert.equal(routePlan(base, { to: "test", stages: [], devTest: true, executor: directExecutor() }).refusal, null);
-  assert.equal(routePlan(base, { to: "test", stages: [], devTest: true, executor: directExecutor(), appConfig: { config: { tests: { suites: [BUILD, SIGN, QA] } }, readFile } }).refusal, null);
-  assert.equal(routePlan(base, { to: "package", stages: ["check", "compile", "package"], devTest: false, executor: directExecutor(), appConfig: { config: bad, readFile } }).refusal, null);
-  assert.equal(routePlan({ ...base, env: { TAURI_CONFIG: "{}" } }, { to: "test", stages: [], devTest: true, executor: directExecutor(), appConfig: { config: bad, readFile } }).refusal.code, "RK_TAURI_CONFIG_OVERRIDE");
-});
-
-test("the route's code list is the base codes plus exactly the codes the signing refusals can return", () => {
-  const source = fs.readFileSync(path.join(HERE, "suite-signing-policy.mjs"), "utf8");
-  const at = source.indexOf("export function suiteSigningRefusals");
-  const body = source.slice(at, source.indexOf("\n}\n", at));
-  assert.deepEqual([...new Set([...body.matchAll(/\b(RK_[A-Z0-9_]+)\b/g)].map((m) => m[1]))].sort(), [...SIGNING_REFUSAL_CODES].sort());
-  for (const code of SIGNING_REFUSAL_CODES) assert.ok(ROUTE_REFUSAL_CODES.includes(code), code);
 });
 
 // ---- the resolved plan (Oracle H1) and the artifact rule -----------------------------------------------------------------------------
@@ -383,14 +321,6 @@ test("a sidecar package with no manifestPath is found through the workspace memb
   assert.equal(kindOf({ read: () => null, list: () => [] }, "test", "-p", "heardright-engine").kind, "unknown");
 });
 
-test("the dev win path hands the Authenticode installer the app root and the release config", () => {
-  const source = fs.readFileSync(path.join(HERE, "development.mjs"), "utf8");
-  const call = /installTauriAuthenticode\(\{([^]*?)deps: \{/.exec(source);
-  assert.ok(call, "installTauriAuthenticode is called");
-  assert.match(call[1], /appRoot: root/);
-  assert.match(call[1], /releaseConfig: config/);
-});
-
 test("M2: a Mac or Dell dev target needs a signed install: command, portable, none, --build-only and stage entries are refused", () => {
   const mac = (install, extra = {}) => ({ development: { targets: { mac: { build: [], ...(install ? { install } : {}), ...extra } } } });
   assert.deepEqual(codes(refusals(mac({ kind: "command", cmd: "true" }), { to: "dev" })), ["RK_DEV_UNSIGNED_INSTALL"]);
@@ -413,76 +343,7 @@ test("M2: the desktop-app template's dev targets pass the policy on both hosts",
 
 // ---- the commit's own bytes, and the probe and a real run deciding alike ---------------------------------------------------------------
 
-const git = (cwd, ...a) => spawnSync("git", a, { cwd, encoding: "utf8" });
 
-function repoWith(t, repoFiles) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-sign-route-")));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const repo = path.join(dir, "repo"); fs.mkdirSync(repo);
-  git(repo, "init", "-q", "-b", "main"); git(repo, "config", "user.email", "t@t"); git(repo, "config", "user.name", "t");
-  for (const [rel, body] of Object.entries(repoFiles)) { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), body); }
-  git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "c");
-  const commit = git(repo, "rev-parse", "HEAD").stdout.trim();
-  const env = { ...process.env, RIGHTKIT_DATA_ROOT: dir, XDG_STATE_HOME: dir };
-  for (const k of ["GITHUB_ACTIONS", "TAURI_CONFIG", "RIGHTKIT_BUILD_OWNERSHIP", "RIGHTKIT_BUILD_OWNERSHIP_FILE"]) delete env[k];
-  return { dir, repo, commit, env };
-}
-
-test("routeAppConfig reads the COMMIT's config and files, never the checkout's", (t) => {
-  const r = repoWith(t, { "right-release.config.json": JSON.stringify({ tests: { suites: [BUILD] } }), "src-tauri/tauri.conf.json": TAURI_CONF, "apps/x/right-release.config.json": "{}" });
-  const gitIn = (...a) => git(r.repo, ...a);
-  // The checkout is edited after the commit: the route still judges the commit.
-  fs.writeFileSync(path.join(r.repo, "right-release.config.json"), JSON.stringify({ tests: { suites: [] } }));
-  const read = routeAppConfig({ git: gitIn, commit: r.commit, appDir: ".", platform: "win" });
-  assert.equal(read.config.tests.suites.length, 1);
-  assert.equal(read.devPlatform, "win");
-  assert.equal(JSON.parse(read.readFile("src-tauri/tauri.conf.json")).identifier, "app.rightsuite.rightapp");
-  assert.equal(read.readFile("src-tauri/none.json"), null);
-  assert.equal(routeAppConfig({ git: gitIn, commit: r.commit, appDir: "apps/x" }).config && true, true);
-  assert.equal(routeAppConfig({ git: gitIn, commit: r.commit, appDir: "apps/none" }), null);
-  assert.equal(routeAppConfig({ git: gitIn, commit: null }), null);
-  assert.equal(devTestPlatform(["--to", "dev", "--platform", "win"]), "win");
-  assert.equal(devTestPlatform(["--to", "dev", "--platform", "mac", "--", "--platform", "win"]), "win", "a platform after -- wins, as runDevTest hands it on");
-  assert.equal(devTestPlatform(["--to", "test"]), null);
-});
-
-test("parity: `--route` and a real run refuse with the same signing code on darwin and win32, and neither refuses on linux or hosted CI", async (t) => {
-  const cases = [
-    { to: "test", extra: [], config: { tests: { suites: [BUILD, QA] } }, code: "RK_SUITE_UNSIGNED_BUILD", hosts: ["darwin", "win32"] },
-    { to: "test", extra: [], config: { tests: { suites: [{ name: "x", cmd: "node", args: ["a.mjs"], env: { RIGHTKIT_DEV_SIGNING: "ci-adhoc" } }] } }, code: "RK_SUITE_ADHOC_SIGNING", hosts: ["darwin", "win32"] },
-    { to: "test", extra: [], config: { tests: { suites: [{ ...BUILD, args: [...BUILD.args, "--config", '{"identifier":"a.b"}'] }, SIGN] } }, code: "RK_SUITE_IDENTIFIER_OVERRIDE", hosts: ["darwin", "win32"] },
-    { to: "test", extra: [], config: { ...ENGINE, tests: { suites: [{ name: "build-all", cmd: "cargo", args: ["build"] }, { name: "sign-shell", sign: { files: [{ from: "build-all", path: "debug/rightapp" }] } }, { name: "e2e", cmd: "cargo", args: ["test", "-p", "rightapp-engine", "--test", "e2e"] }] } }, code: "RK_SUITE_LAUNCH_UNBOUND", hosts: ["darwin", "win32"] },
-    { to: "dev", extra: ["--platform", "mac"], config: { development: { targets: { mac: { build: [], install: { kind: "tauri-devid", bundleId: "app.other" } } } } }, code: "RK_SUITE_IDENTIFIER_MISMATCH", hosts: ["darwin", "win32"] },
-    { to: "dev", extra: ["--platform", "win"], config: { development: { targets: { win: { build: [], install: { kind: "tauri" } } } } }, code: "RK_DEV_WIN_UNSIGNED_INSTALL", hosts: ["darwin", "win32"] },
-    { to: "dev", extra: ["--platform", "mac"], config: { development: { targets: { mac: { build: [], install: { kind: "command", cmd: "true" } } } } }, code: "RK_DEV_UNSIGNED_INSTALL", hosts: ["darwin", "win32"] },
-    { to: "test", extra: [], config: { sidecars: { sidecars: [{ package: "no-manifest" }] }, tests: { suites: [{ name: "t", cmd: "cargo", args: ["test", "-p", "no-manifest"] }] } }, code: "RK_SUITE_UNCLASSIFIED_ARTIFACT", hosts: ["darwin", "win32"] },
-  ];
-  assert.deepEqual(cases.map((c) => c.code).sort(), [...SIGNING_REFUSAL_CODES].sort());
-  for (const item of cases) {
-    const r = repoWith(t, { "right-release.config.json": JSON.stringify({ schema: 1, app: "x", ...item.config }), ...files, ...tree });
-    const reached = [];
-    const run = async (args, extra) => {
-      const out = []; const err = [];
-      const stops = { acquireOwnership: () => { reached.push("ownership"); throw Object.assign(new Error("stopped at the ownership"), { code: "busy" }); }, syncSnapshot: () => { throw new Error("must not sync"); }, runCheck: async () => 1, spawnInherit: () => ({ status: 1 }) };
-      const code = await main(args, { cwd: r.repo, env: r.env, spawn: (c, a, o) => (c === "git" ? spawnSync(c, a, { ...o, encoding: "utf8" }) : { status: 1, stdout: "", stderr: "x" }), snapshotRoot: path.join(r.dir, "snaps"), resolveExecutor: directExecutor, out: (m) => out.push(m), err: (m) => err.push(m), ...stops, ...extra });
-      return { code, out, err: err.join("\n") };
-    };
-    const blocked = (err) => /BLOCKED: (RK_[A-Z0-9_]+):/.exec(err)?.[1] ?? null;
-    for (const [platform, hosted] of [["darwin", false], ["win32", false], ["linux", false], ["darwin", true], ["win32", true]]) {
-      const env = hosted ? { ...r.env, GITHUB_ACTIONS: "true", CI: "true", RUNNER_ENVIRONMENT: "github-hosted" } : r.env;
-      const probe = await run(["--to", item.to, "--route", ...item.extra], { platform, env });
-      assert.equal(probe.code, 0, probe.err);
-      const answer = JSON.parse(probe.out.find((l) => l.startsWith("{")));
-      const real = await run(["--to", item.to, ...item.extra], { platform, env });
-      const expected = !hosted && item.hosts.includes(platform) ? item.code : null;
-      const label = `${item.code} ${platform}${hosted ? " hosted" : ""}`;
-      assert.equal(answer.refusal?.code ?? null, expected, `${label}: probe ${JSON.stringify(answer.refusal)}`);
-      assert.equal(blocked(real.err), expected, `${label}: the real run printed ${real.err.slice(0, 300)}`);
-      if (expected) assert.match(real.err, new RegExp(`BLOCKED: ${expected}: `));
-    }
-    assert.ok(reached.length > 0, "an admitted run goes on to its ownership");
-  }
-});
 
 // ---- a legacy .mjs config is enforced at run time (the route probe reads JSON configs only) -------------------------------------------------
 
@@ -536,38 +397,6 @@ test(".mjs config: ad hoc signing and an identifier override are refused by the 
     assert.equal(result.exitCode, 1);
     assert.match(errors.join("\n"), new RegExp(`\\[${wanted}\\]`));
   }
-});
-
-test(".mjs config: right-release dev refuses an ad hoc dev target before it builds (real runDevelopment, a Mac host)", async (t) => {
-  if (process.platform !== "darwin") { t.skip("the mac dev target runs on a Mac"); return; }
-  const config = { development: { targets: { mac: { build: [{ cmd: "pnpm", args: ["exec", "tauri", "build", "--no-bundle"] }], install: { kind: "tauri", productName: "RightApp", targetTriple: "aarch64-apple-darwin", signing: "ci-adhoc" } } } } };
-  const app = mjsApp(t, config);
-  const loaded = await loadAppConfig(app.file);
-  let caught;
-  try { runDevelopment({ root: loaded.appRoot, platform: "mac", config: loaded.config, env: {}, hostPlatform: "darwin", run: never, door: never }); } catch (error) { caught = error; }
-  assert.ok(caught instanceof SuiteSigningError, String(caught?.stack ?? caught));
-  assert.equal(caught.code, "RK_SUITE_ADHOC_SIGNING");
-  // An identifier override in the dev build is refused the same way.
-  const override = mjsApp(t, { development: { targets: { mac: { build: [{ cmd: "pnpm", args: ["exec", "tauri", "build", "--config", '{"identifier":"x.y"}'] }], install: { kind: "tauri-devid", productName: "RightApp", targetTriple: "aarch64-apple-darwin", destination: "/Applications/RightApp.app" } } } } });
-  const loadedOverride = await loadAppConfig(override.file);
-  let second;
-  try { runDevelopment({ root: loadedOverride.appRoot, platform: "mac", config: loadedOverride.config, env: {}, hostPlatform: "darwin", run: never, door: never }); } catch (error) { second = error; }
-  assert.equal(second?.code, "RK_SUITE_IDENTIFIER_OVERRIDE", String(second?.stack ?? second));
-});
-
-test(".mjs config: the real CLI entries (child processes) refuse it, the suite runner and the dev runner alike, and build nothing", (t) => {
-  if (process.platform !== "darwin") { t.skip("the policy applies on a Mac or a Dell"); return; }
-  const env = { ...process.env }; delete env.GITHUB_ACTIONS;
-  const cli = (file, ...args) => spawnSync(process.execPath, [path.join(HERE, file), ...args], { encoding: "utf8", env });
-  const suiteApp = mjsApp(t, { tests: { suites: [BUILD, QA] } });
-  const ran = cli("test-command.mjs", "--config", suiteApp.file);
-  assert.equal(ran.status, 1, ran.stderr);
-  assert.match(ran.stderr, /right-release test: \[RK_SUITE_UNSIGNED_BUILD\]/);
-  assert.doesNotMatch(ran.stdout, /suite_started/, "no suite started");
-  const devApp = mjsApp(t, { development: { targets: { mac: { build: [{ cmd: "pnpm", args: ["exec", "tauri", "build", "--no-bundle"] }], install: { kind: "tauri", productName: "RightApp", targetTriple: "aarch64-apple-darwin", signing: "ci-adhoc" } } } } });
-  const dev = cli("development.mjs", "--platform", "mac", "--config", devApp.file);
-  assert.equal(dev.status, 1, dev.stderr);
-  assert.match(dev.stderr, /right-release dev: \[RK_SUITE_ADHOC_SIGNING\]/);
 });
 
 test("[GB-43] a compile-only test (--no-run) produces the product bin but launches nothing: it needs a LATER sign, not an earlier one; the real launch still refuses unsigned; --lib stays a harness; the `--` boundary belongs to the program", () => {

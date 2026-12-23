@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileEvidence } from "./macos-file-evidence.mjs";
-import { SignDevArtifactError, readDevArtifactSignManifest, signDevArtifact } from "./sign-dev-artifact.mjs";
+import { SignMacFilesError, readMacSignManifest, signMacFiles } from "./sign-mac-files.mjs";
 
 const IDENTITY = "Developer ID Application: Orthic Labs (6KLGD3LLKF)";
 const TEAM = "6KLGD3LLKF";
@@ -13,7 +13,7 @@ const NAMES = ["legion", "legion-hook", "legion-mcp"];
 
 function prepare() {
   const f = (() => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "sign-dev-artifact-"));
+    const root = mkdtempSync(path.join(os.tmpdir(), "sign-mac-files-"));
     const artifact = path.join(root, "artifact");
     return { root, artifact };
   })();
@@ -52,7 +52,7 @@ function fakes() {
   };
 }
 
-const run = (p, extra = {}) => signDevArtifact({ artifact: p.artifact, manifestPath: p.manifest, evidencePath: p.evidence, platform: "darwin", ...fakes(), ...extra });
+const run = (p, extra = {}) => signMacFiles({ artifact: p.artifact, manifestPath: p.manifest, evidencePath: p.evidence, platform: "darwin", ...fakes(), ...extra });
 
 test("signs each loose executable with its fixed identifier, refreshes the payload metadata and writes evidence", () => {
   const p = prepare();
@@ -85,7 +85,7 @@ test("refuses to sign when a recorded hash no longer matches, and signs nothing"
   try {
     appendFileSync(path.join(p.artifact, "legion-hook"), "tampered");
     const f = fakes();
-    assert.throws(() => run(p, f), (error) => error instanceof SignDevArtifactError && error.code === "SIGN_DEV_ARTIFACT_HASH_MISMATCH");
+    assert.throws(() => run(p, f), (error) => error instanceof SignMacFilesError && error.code === "SIGN_MAC_FILES_HASH_MISMATCH");
     assert.equal(f.state.signed.length, 0);
   } finally { rmSync(p.root, { recursive: true, force: true }); }
 });
@@ -95,19 +95,19 @@ test("a manifest file whose hash was never recorded is refused", () => {
   try {
     writeFileSync(p.manifest, JSON.stringify({ schema: 1, entries: [{ file: "extra", identifier: "com.example.extra" }] }));
     writeFileSync(path.join(p.artifact, "extra"), "x");
-    assert.throws(() => run(p), (error) => error.code === "SIGN_DEV_ARTIFACT_NOT_RECORDED");
+    assert.throws(() => run(p), (error) => error.code === "SIGN_MAC_FILES_NOT_RECORDED");
   } finally { rmSync(p.root, { recursive: true, force: true }); }
 });
 
 test("manifest validation: identifier required, valid, relative paths only, nested code before its bundle", () => {
   const p = prepare();
   try {
-    const read = (entries) => { writeFileSync(p.manifest, JSON.stringify({ schema: 1, entries })); return readDevArtifactSignManifest(p.manifest, p.artifact); };
-    assert.throws(() => read([{ file: "legion" }]), (error) => error.code === "SIGN_DEV_ARTIFACT_IDENTIFIER_REQUIRED");
+    const read = (entries) => { writeFileSync(p.manifest, JSON.stringify({ schema: 1, entries })); return readMacSignManifest(p.manifest, p.artifact); };
+    assert.throws(() => read([{ file: "legion" }]), (error) => error.code === "SIGN_MAC_FILES_IDENTIFIER_REQUIRED");
     assert.throws(() => read([{ file: "legion", identifier: "bad id" }]), (error) => error.code === "MAC_SIGN_IDENTIFIER_INVALID");
-    assert.throws(() => read([{ file: "../outside", identifier: "a.b" }]), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_INVALID");
-    assert.throws(() => read([{ file: path.join(p.artifact, "legion"), identifier: "a.b" }]), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_INVALID");
-    assert.throws(() => read([{ file: "Installer.app", identifier: "a.installer" }, { file: "Installer.app/Contents/MacOS/x", identifier: "a.x" }]), (error) => error.code === "SIGN_DEV_ARTIFACT_ORDER_INVALID");
+    assert.throws(() => read([{ file: "../outside", identifier: "a.b" }]), (error) => error.code === "SIGN_MAC_FILES_PATH_INVALID");
+    assert.throws(() => read([{ file: path.join(p.artifact, "legion"), identifier: "a.b" }]), (error) => error.code === "SIGN_MAC_FILES_PATH_INVALID");
+    assert.throws(() => read([{ file: "Installer.app", identifier: "a.installer" }, { file: "Installer.app/Contents/MacOS/x", identifier: "a.x" }]), (error) => error.code === "SIGN_MAC_FILES_ORDER_INVALID");
     const ok = read([{ file: "Installer.app/Contents/MacOS/x", identifier: "a.x" }, { file: "Installer.app", identifier: "a.installer" }]);
     assert.equal(ok.length, 2);
     assert.equal(ok[0].identifier, "a.x");
@@ -129,25 +129,25 @@ test("containment is on disk, not only lexical: a symlink inside the artifact ca
     mkdirSync(path.join(p.artifact, "inside"), { recursive: true });
     assert.ok(linkDirectory(path.join(p.artifact, "inside"), path.join(p.artifact, "alias")), "a link that stays inside is created");
     writeFileSync(path.join(p.artifact, "inside", "ok"), "x");
-    const read = (entries) => { writeFileSync(p.manifest, JSON.stringify({ schema: 1, entries })); return readDevArtifactSignManifest(p.manifest, p.artifact); };
-    assert.throws(() => read([{ file: "escape/victim", identifier: "a.b" }]), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_ESCAPE");
-    assert.throws(() => read([{ file: "legion", identifier: "a.b", entitlements: "escape/victim" }]), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_ESCAPE");
-    assert.throws(() => read([{ file: "escape", identifier: "a.b" }]), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_ESCAPE", "the link itself is refused");
+    const read = (entries) => { writeFileSync(p.manifest, JSON.stringify({ schema: 1, entries })); return readMacSignManifest(p.manifest, p.artifact); };
+    assert.throws(() => read([{ file: "escape/victim", identifier: "a.b" }]), (error) => error.code === "SIGN_MAC_FILES_PATH_ESCAPE");
+    assert.throws(() => read([{ file: "legion", identifier: "a.b", entitlements: "escape/victim" }]), (error) => error.code === "SIGN_MAC_FILES_PATH_ESCAPE");
+    assert.throws(() => read([{ file: "escape", identifier: "a.b" }]), (error) => error.code === "SIGN_MAC_FILES_PATH_ESCAPE", "the link itself is refused");
     assert.equal(read([{ file: "alias/ok", identifier: "a.b" }]).length, 1, "a link that resolves inside the artifact is allowed");
     // The payload metadata path goes through the same check, so a recorded path cannot read outside either.
     writeFileSync(p.metadata, JSON.stringify({ schema: 1, files: [{ path: "escape/victim", sha256: "0".repeat(64) }] }));
-    assert.throws(() => run(p), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_ESCAPE");
+    assert.throws(() => run(p), (error) => error.code === "SIGN_MAC_FILES_PATH_ESCAPE");
   } finally { rmSync(p.root, { recursive: true, force: true }); }
 });
 
 test("an entry equal to the artifact root is refused", () => {
   const p = prepare();
   try {
-    const read = (entries) => { writeFileSync(p.manifest, JSON.stringify({ schema: 1, entries })); return readDevArtifactSignManifest(p.manifest, p.artifact); };
+    const read = (entries) => { writeFileSync(p.manifest, JSON.stringify({ schema: 1, entries })); return readMacSignManifest(p.manifest, p.artifact); };
     for (const file of [".", "", "./", "inside/..", "inside/../."]) {
-      assert.throws(() => read([{ file, identifier: "a.b" }]), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_INVALID", JSON.stringify(file));
+      assert.throws(() => read([{ file, identifier: "a.b" }]), (error) => error.code === "SIGN_MAC_FILES_PATH_INVALID", JSON.stringify(file));
     }
-    assert.throws(() => read([{ file: "legion", identifier: "a.b", entitlements: "." }]), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_INVALID");
+    assert.throws(() => read([{ file: "legion", identifier: "a.b", entitlements: "." }]), (error) => error.code === "SIGN_MAC_FILES_PATH_INVALID");
   } finally { rmSync(p.root, { recursive: true, force: true }); }
 });
 
@@ -167,12 +167,12 @@ test("a wrong team or a cdhash-bound designated requirement fails the read-back"
   const p = prepare();
   try {
     const f = fakes();
-    assert.throws(() => run(p, { ...f, inspect: (c, a) => f.inspect(c, a).replace(`TeamIdentifier=${TEAM}`, "TeamIdentifier=OTHER") }), (error) => error.code === "SIGN_DEV_ARTIFACT_TEAM_MISMATCH");
+    assert.throws(() => run(p, { ...f, inspect: (c, a) => f.inspect(c, a).replace(`TeamIdentifier=${TEAM}`, "TeamIdentifier=OTHER") }), (error) => error.code === "SIGN_MAC_FILES_TEAM_MISMATCH");
   } finally { rmSync(p.root, { recursive: true, force: true }); }
   const q = prepare();
   try {
     const f = fakes();
-    assert.throws(() => run(q, { ...f, inspect: (c, a) => a.includes("-r-") ? "designated => cdhash H\"abc\"\n" : f.inspect(c, a) }), (error) => error.code === "SIGN_DEV_ARTIFACT_UNSTABLE_REQUIREMENT");
+    assert.throws(() => run(q, { ...f, inspect: (c, a) => a.includes("-r-") ? "designated => cdhash H\"abc\"\n" : f.inspect(c, a) }), (error) => error.code === "SIGN_MAC_FILES_UNSTABLE_REQUIREMENT");
   } finally { rmSync(q.root, { recursive: true, force: true }); }
 });
 
@@ -181,7 +181,7 @@ test("dry run verifies hashes only: no identity lookup, no signing, no metadata 
   try {
     const f = fakes();
     const metadataBefore = readFileSync(p.metadata, "utf8");
-    const result = signDevArtifact({ artifact: p.artifact, manifestPath: p.manifest, dryRun: true, platform: "linux", ...f, resolveSigning: () => { throw new Error("must not resolve"); } });
+    const result = signMacFiles({ artifact: p.artifact, manifestPath: p.manifest, dryRun: true, platform: "linux", ...f, resolveSigning: () => { throw new Error("must not resolve"); } });
     assert.equal(result.dryRun, true);
     assert.equal(f.state.signed.length, 0);
     assert.equal(readFileSync(p.metadata, "utf8"), metadataBefore);
@@ -191,6 +191,6 @@ test("dry run verifies hashes only: no identity lookup, no signing, no metadata 
 test("a non-macOS host is refused before any signing", () => {
   const p = prepare();
   try {
-    assert.throws(() => run(p, { platform: "win32" }), (error) => error.code === "SIGN_DEV_ARTIFACT_PLATFORM");
+    assert.throws(() => run(p, { platform: "win32" }), (error) => error.code === "SIGN_MAC_FILES_PLATFORM");
   } finally { rmSync(p.root, { recursive: true, force: true }); }
 });

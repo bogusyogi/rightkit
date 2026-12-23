@@ -4,9 +4,9 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSy
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { sha256TreeV1 } from "./dev-artifact-refresh.mjs";
+import { sha256TreeV1 } from "./sign-files-refresh.mjs";
 import { fileEvidence } from "./macos-file-evidence.mjs";
-import { signDevArtifact } from "./sign-dev-artifact.mjs";
+import { signMacFiles } from "./sign-mac-files.mjs";
 
 const IDENTITY = "Developer ID Application: Orthic Labs (6KLGD3LLKF)";
 const TEAM = "6KLGD3LLKF";
@@ -42,7 +42,7 @@ function treeDigest(root) {
 
 // A fixture shaped like the Legion macOS installer artifact: a wrapper .app holding the portable release as its payload.
 function prepare({ provenance, portableCoreSha256, metadataInsideWrapper = false } = {}) {
-  const root = mkdtempSync(path.join(os.tmpdir(), "dev-artifact-refresh-"));
+  const root = mkdtempSync(path.join(os.tmpdir(), "sign-files-refresh-"));
   const artifact = path.join(root, "artifact");
   const at = (relative) => path.join(artifact, ...relative.split("/"));
   const put = (relative, text) => { mkdirSync(path.dirname(at(relative)), { recursive: true }); writeFileSync(at(relative), text); };
@@ -114,7 +114,7 @@ function fakes(p) {
   };
 }
 
-const run = (p, f = fakes(p), extra = {}) => signDevArtifact({ artifact: p.artifact, manifestPath: p.manifest, evidencePath: p.evidence, platform: "darwin", ...f, ...extra });
+const run = (p, f = fakes(p), extra = {}) => signMacFiles({ artifact: p.artifact, manifestPath: p.manifest, evidencePath: p.evidence, platform: "darwin", ...f, ...extra });
 const cleanup = (p) => rmSync(p.root, { recursive: true, force: true });
 const read = (p, relative) => JSON.parse(readFileSync(p.at(`${PAYLOAD}/${relative}`), "utf8"));
 const text = (p, relative) => readFileSync(p.at(`${PAYLOAD}/${relative}`), "utf8");
@@ -185,7 +185,7 @@ test("a provenance that is not a recomputable locator (a signed attestation) sto
   const p = prepare({ provenance: "rightkit-release://attested/abc123" });
   try {
     const f = fakes(p);
-    assert.throws(() => run(p, f), (error) => error.code === "SIGN_DEV_ARTIFACT_REFRESH_UNRECOMPUTABLE" && /rightkit-release:\/\/attested\/abc123/.test(error.message));
+    assert.throws(() => run(p, f), (error) => error.code === "SIGN_MAC_FILES_REFRESH_UNRECOMPUTABLE" && /rightkit-release:\/\/attested\/abc123/.test(error.message));
     assert.ok(!f.state.signed.includes(APP), "the wrapper is not signed");
     assert.equal(read(p, "share/legion/release.json").runtime.provenance, "rightkit-release://attested/abc123");
   } finally { cleanup(p); }
@@ -195,7 +195,7 @@ test("currentMatches requires the original locator prefix, and format is applied
   const wrong = prepare({ provenance: "local-build://macos-arm64/abc" });
   try {
     const f = fakes(wrong);
-    assert.throws(() => run(wrong, f), (error) => error.code === "SIGN_DEV_ARTIFACT_REFRESH_UNRECOMPUTABLE" && /macos-arm64/.test(error.message), "another architecture token is not rewritten");
+    assert.throws(() => run(wrong, f), (error) => error.code === "SIGN_MAC_FILES_REFRESH_UNRECOMPUTABLE" && /macos-arm64/.test(error.message), "another architecture token is not rewritten");
     assert.ok(!f.state.signed.includes(APP));
   } finally { cleanup(wrong); }
   const p = prepare();
@@ -211,7 +211,7 @@ test("a portable core digest that does not match fails verification instead of b
   const p = prepare({ portableCoreSha256: "0".repeat(64) });
   try {
     const f = fakes(p);
-    assert.throws(() => run(p, f), (error) => error.code === "SIGN_DEV_ARTIFACT_REFRESH_VERIFY_FAILED");
+    assert.throws(() => run(p, f), (error) => error.code === "SIGN_MAC_FILES_REFRESH_VERIFY_FAILED");
     assert.ok(!f.state.signed.includes(APP));
     assert.equal(read(p, "share/legion/release.json").portableCoreSha256, "0".repeat(64));
   } finally { cleanup(p); }
@@ -225,7 +225,7 @@ test("refresh ordering is enforced: a reader may not precede the writer, and an 
     const tree = rest.find((op) => op.compute === "sha256-tree-v1");
     const reordered = [tree, first, second, ...rest.filter((op) => op !== tree)];
     p.writeManifest({ refresh: reordered });
-    assert.throws(() => run(p), (error) => error.code === "SIGN_DEV_ARTIFACT_REFRESH_ORDER");
+    assert.throws(() => run(p), (error) => error.code === "SIGN_MAC_FILES_REFRESH_ORDER");
   } finally { cleanup(p); }
   const q = prepare();
   try {
@@ -238,9 +238,9 @@ test("refresh ordering is enforced: a reader may not precede the writer, and an 
     const entries = [...NAMES.map((name) => ({ file: `${PAYLOAD}/bin/${name}`, identifier: IDENTIFIERS[name] })), { file: APP, identifier: WRAPPER_IDENTIFIER }, { file: "extra/tool", identifier: "com.orthiclabs.legion.tool" }];
     const refresh = [{ file: "share/legion/release.json", pointer: "/runtime/sha256", compute: "sha256-file", of: "../../../../extra/tool" }];
     q.writeManifest({ entries, refresh, refreshRoot: PAYLOAD });
-    assert.throws(() => run(q), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_INVALID", "`..` is refused outright");
+    assert.throws(() => run(q), (error) => error.code === "SIGN_MAC_FILES_PATH_INVALID", "`..` is refused outright");
     q.writeManifest({ entries, refreshRoot: undefined, refresh: [{ file: `${PAYLOAD}/share/legion/release.json`, pointer: "/runtime/sha256", compute: "sha256-file", of: "extra/tool" }] });
-    assert.throws(() => run(q), (error) => error.code === "SIGN_DEV_ARTIFACT_REFRESH_ORDER");
+    assert.throws(() => run(q), (error) => error.code === "SIGN_MAC_FILES_REFRESH_ORDER");
   } finally { cleanup(q); }
 });
 
@@ -248,7 +248,7 @@ test("payload metadata inside a signed bundle is refused: refreshing it after si
   const p = prepare({ metadataInsideWrapper: true });
   try {
     const f = fakes(p);
-    assert.throws(() => run(p, f, { metadataPath: p.metadata }), (error) => error.code === "SIGN_DEV_ARTIFACT_METADATA_IN_SIGNED_ENTRY");
+    assert.throws(() => run(p, f, { metadataPath: p.metadata }), (error) => error.code === "SIGN_MAC_FILES_METADATA_IN_SIGNED_ENTRY");
     assert.equal(f.state.signed.length, 0);
   } finally { cleanup(p); }
 });
@@ -265,16 +265,16 @@ test("refresh paths are contained on disk: a symlink inside the artifact cannot 
     for (const refresh of [[{ ...op, file: "leak/release.json" }], [{ ...op, of: "leak/tool" }]]) {
       p.writeManifest({ refresh });
       const f = fakes(p);
-      assert.throws(() => run(p, f), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_ESCAPE", JSON.stringify(refresh));
+      assert.throws(() => run(p, f), (error) => error.code === "SIGN_MAC_FILES_PATH_ESCAPE", JSON.stringify(refresh));
       assert.equal(f.state.signed.length, 0, "refused before anything is signed");
     }
     assert.equal(readFileSync(path.join(outside, "release.json"), "utf8"), jsonText({ runtime: { sha256: "x" } }), "the file outside the artifact is untouched");
     // refreshRoot cannot point through the link either, nor be the artifact root spelled out.
     p.writeManifest({ refreshRoot: `${PAYLOAD}/leak`, refresh: [{ ...op, file: "release.json", of: "tool" }] });
-    assert.throws(() => run(p), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_ESCAPE");
+    assert.throws(() => run(p), (error) => error.code === "SIGN_MAC_FILES_PATH_ESCAPE");
     for (const refreshRoot of [".", "./", `${PAYLOAD}/..`]) {
       p.writeManifest({ refreshRoot, refresh: [op] });
-      assert.throws(() => run(p), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_INVALID", JSON.stringify(refreshRoot));
+      assert.throws(() => run(p), (error) => error.code === "SIGN_MAC_FILES_PATH_INVALID", JSON.stringify(refreshRoot));
     }
   } finally { cleanup(p); }
 });
@@ -285,7 +285,7 @@ test("refresh refuses an input or file equal to the refresh root", () => {
     const [op] = p.ops();
     for (const refresh of [[{ ...op, of: "." }], [{ ...op, file: "" }], [{ ...op, of: "bin/.", file: "." }]]) {
       p.writeManifest({ refresh });
-      assert.throws(() => run(p), (error) => error.code === "SIGN_DEV_ARTIFACT_PATH_INVALID", JSON.stringify(refresh));
+      assert.throws(() => run(p), (error) => error.code === "SIGN_MAC_FILES_PATH_INVALID", JSON.stringify(refresh));
     }
   } finally { cleanup(p); }
 });
@@ -298,17 +298,17 @@ test("refresh refuses malformed operations, missing pointers and JSON it would h
       assert.throws(() => run(p), (error) => error.code === code, JSON.stringify(refresh));
     };
     const [op] = p.ops();
-    bad([{ ...op, compute: "md5" }], "SIGN_DEV_ARTIFACT_REFRESH_INVALID");
-    bad([{ ...op, extra: true }], "SIGN_DEV_ARTIFACT_REFRESH_INVALID");
-    bad([{ ...op, pointer: "runtimeSha256" }], "SIGN_DEV_ARTIFACT_REFRESH_INVALID");
-    bad([{ ...op, format: "no placeholder" }], "SIGN_DEV_ARTIFACT_REFRESH_INVALID");
-    bad([{ ...op, file: "../outside.json" }], "SIGN_DEV_ARTIFACT_PATH_INVALID");
-    bad([{ ...op, currentMatches: "(" }], "SIGN_DEV_ARTIFACT_REFRESH_INVALID");
+    bad([{ ...op, compute: "md5" }], "SIGN_MAC_FILES_REFRESH_INVALID");
+    bad([{ ...op, extra: true }], "SIGN_MAC_FILES_REFRESH_INVALID");
+    bad([{ ...op, pointer: "runtimeSha256" }], "SIGN_MAC_FILES_REFRESH_INVALID");
+    bad([{ ...op, format: "no placeholder" }], "SIGN_MAC_FILES_REFRESH_INVALID");
+    bad([{ ...op, file: "../outside.json" }], "SIGN_MAC_FILES_PATH_INVALID");
+    bad([{ ...op, currentMatches: "(" }], "SIGN_MAC_FILES_REFRESH_INVALID");
     p.writeManifest({ refresh: [] });
-    assert.throws(() => run(p), (error) => error.code === "SIGN_DEV_ARTIFACT_REFRESH_INVALID");
+    assert.throws(() => run(p), (error) => error.code === "SIGN_MAC_FILES_REFRESH_INVALID");
   } finally { cleanup(p); }
   // These fail while the refresh runs, after the nested binaries are signed, so each starts from a fresh artifact.
-  for (const [pointer, code] of [["/doesNotExist", "SIGN_DEV_ARTIFACT_REFRESH_POINTER_MISSING"], ["/schemaVersion", "SIGN_DEV_ARTIFACT_REFRESH_POINTER_INVALID"]]) {
+  for (const [pointer, code] of [["/doesNotExist", "SIGN_MAC_FILES_REFRESH_POINTER_MISSING"], ["/schemaVersion", "SIGN_MAC_FILES_REFRESH_POINTER_INVALID"]]) {
     const r = prepare();
     try {
       r.writeManifest({ refresh: [{ ...r.ops()[0], pointer }] });
@@ -326,7 +326,7 @@ test("refresh refuses malformed operations, missing pointers and JSON it would h
     // The wrapper tree hash covers the rewritten file too: re-record every entry so only the format check can refuse.
     for (const item of record.files) item.sha256 = fileEvidence(q.at(item.path)).sha256;
     writeFileSync(q.metadata, JSON.stringify(record));
-    assert.throws(() => run(q), (error) => error.code === "SIGN_DEV_ARTIFACT_REFRESH_JSON_FORMAT");
+    assert.throws(() => run(q), (error) => error.code === "SIGN_MAC_FILES_REFRESH_JSON_FORMAT");
   } finally { cleanup(q); }
 });
 
@@ -335,12 +335,12 @@ test("dry run validates the refresh plan and ordering without signing or writing
   try {
     const before = text(p, "share/legion/release.json");
     const f = fakes(p);
-    const result = signDevArtifact({ artifact: p.artifact, manifestPath: p.manifest, dryRun: true, platform: "linux", ...f });
+    const result = signMacFiles({ artifact: p.artifact, manifestPath: p.manifest, dryRun: true, platform: "linux", ...f });
     assert.equal(result.dryRun, true);
     assert.equal(f.state.signed.length, 0);
     assert.equal(text(p, "share/legion/release.json"), before);
     const [first, second, ...rest] = p.ops();
     p.writeManifest({ refresh: [...rest, first, second] });
-    assert.throws(() => signDevArtifact({ artifact: p.artifact, manifestPath: p.manifest, dryRun: true, platform: "linux", ...f }), (error) => error.code === "SIGN_DEV_ARTIFACT_REFRESH_ORDER");
+    assert.throws(() => signMacFiles({ artifact: p.artifact, manifestPath: p.manifest, dryRun: true, platform: "linux", ...f }), (error) => error.code === "SIGN_MAC_FILES_REFRESH_ORDER");
   } finally { cleanup(p); }
 });

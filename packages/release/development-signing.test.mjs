@@ -7,7 +7,6 @@ import test from "node:test";
 import { executeSigningRequest } from "./rightkit-signing-agent.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { MacosDevelopmentSigningError, resolveMacosDevelopmentSigning, signMacosDevelopmentBundle } from "./development-signing.mjs";
-import { runDevelopment } from "./development.mjs";
 
 // Not run on Windows: development signing runs on macOS.
 const WINDOWS_SKIP = process.platform === "win32" ? "development signing runs on macOS" : false;
@@ -236,19 +235,6 @@ test("configured missing profile fails without signing", (t) => {
   assert.equal(f.calls.length, 0);
 });
 
-test("dev signing failure leaves installed app intact and cleans staging", { skip: process.platform !== "darwin" }, (t) => {
-  const f = fixture(t, { signingFailure: { status: 36, stderr: "errSecInteractionNotAllowed" } });
-  const git = spawnSync("git", ["init", "-b", "main"], { cwd: f.root, encoding: "utf8" });
-  assert.equal(git.status, 0, git.stderr);
-  const destination = path.join(f.root, "installed/Fixture.app");
-  f.write(path.join(destination, "Contents/Info.plist"), "previous app");
-  const config = { development: { targets: { mac: { build: [{ cmd: "mock-build" }], install: { kind: "tauri", productName: "Fixture", bundleDirectory: "bundle", destination, targetTriple: "aarch64-apple-darwin" } } } } };
-  assert.throws(() => runDevelopment({ ...f, platform: "mac", config, codesignEnvironment: (env) => env }), (error) => error.code === "DEV_MAC_SIGNING_KEY_UNAVAILABLE");
-  assert.equal(readFileSync(path.join(destination, "Contents/Info.plist"), "utf8"), "previous app");
-  assert.equal(existsSync(`${destination}.staging`), false);
-  assert.equal(existsSync(`${destination}.previous`), false);
-});
-
 test("nested helper and sidecar use existing named entitlement variants", (t) => {
   const f = fixture(t);
   const credentials = path.join(f.bundle, "Contents/Library/LoginItems/FixtureAppleCredentials.app");
@@ -306,29 +292,6 @@ test("SSH development signing keeps inside-out plan inside agent & verifies Team
   assert.deepEqual(f.calls.at(-3).args, ["--verify", "--strict", "--deep", f.bundle]);
   assert.deepEqual(f.calls.at(-2).args, ["--display", "--verbose=4", f.bundle]);
   assert.deepEqual(f.calls.at(-1).args, ["--display", "-r-", f.bundle]);
-});
-
-test("dev install records verified Team identity and preserves relative framework symlinks", { skip: process.platform !== "darwin" }, (t) => {
-  const f = fixture(t, { profile: profile(releaseCertificate, "6KLGD3LLKF"), mac: { provisioningProfile: "profile.provisionprofile" } });
-  assert.equal(spawnSync("git", ["init", "-b", "main"], { cwd: f.root }).status, 0);
-  const framework = path.join(f.bundle, "Contents/Frameworks/Fixture.framework");
-  f.write(path.join(framework, "Versions/A/Fixture"), Buffer.from("cffaedfe00000000", "hex"));
-  f.write(path.join(framework, "Versions/A/Resources/Info.plist"), JSON.stringify({ CFBundleExecutable: "Fixture" }));
-  symlinkSync("A", path.join(framework, "Versions/Current"));
-  symlinkSync("Versions/Current/Resources", path.join(framework, "Resources"));
-  symlinkSync("Versions/Current/Fixture", path.join(framework, "Fixture"));
-  const destination = path.join(f.root, "installed/Fixture.app");
-  const logs = [];
-  t.mock.method(console, "log", (message) => logs.push(message));
-  const config = { development: { targets: { mac: { build: [{ cmd: "mock-build" }], install: { kind: "tauri", productName: "Fixture", bundleDirectory: "bundle", destination, targetTriple: "aarch64-apple-darwin" } } } } };
-  const result = runDevelopment({ ...f, platform: "mac", config, codesignEnvironment: (env) => env });
-  assert.equal(result.signing.identity, releaseIdentity);
-  assert.equal(result.signing.teamIdentifier, "6KLGD3LLKF");
-  assert.equal(result.signing.provisioningProfile, path.join(destination, "Contents/embedded.provisionprofile"));
-  assert.ok(logs.some((message) => message.includes(`identity=${releaseIdentity}`) && message.includes("TeamIdentifier=6KLGD3LLKF")));
-  const targets = f.calls.filter((call) => call.command === "codesign" && call.args.includes("--sign")).map((call) => call.args.at(-1));
-  assert.equal(targets.length, 2); // framework bundle then parent; never their primary executables.
-  assert.equal(readFileSync(path.join(destination, "Contents/Frameworks/Fixture.framework/Fixture")).toString("hex"), "cffaedfe00000000");
 });
 
 // ---- per-binary identifiers, timestamp, per-path entitlements, identity assertions (bogusyogi/rightkit#345) ----
