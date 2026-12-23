@@ -882,35 +882,4 @@ mod tests {
             .contains(&format!("line{}", DEFAULT_LINE_CAP + 2)));
         assert!(result.content.contains("Use offset/limit to read more"));
     }
-
-    /// Truncation budget for PDF Flate streams: a file whose inflated streams
-    /// exceed the aggregate budget must exhaust it rather than inflate without
-    /// bound.
-    #[test]
-    fn pdf_flate_decoding_has_one_aggregate_document_budget() {
-        use flate2::write::ZlibEncoder;
-        use flate2::Compression;
-        use std::io::Write;
-
-        let mut pdf = b"%PDF-1.4\n".to_vec();
-        let inflated = vec![b'A'; 1024 * 1024];
-        for object_id in 1..=12 {
-            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-            encoder.write_all(&inflated).unwrap();
-            let compressed = encoder.finish().unwrap();
-            pdf.extend_from_slice(
-                format!("{object_id} 0 obj << /Filter /FlateDecode >> stream\n").as_bytes(),
-            );
-            pdf.extend_from_slice(&compressed);
-            pdf.extend_from_slice(b"\nendstream endobj\n");
-        }
-        pdf.extend_from_slice(b"%%EOF");
-
-        let mut budget = PdfDecodeBudget::default();
-        let text = String::from_utf8_lossy(&pdf);
-        let _ = extract_pdf_text(&pdf, &text, &mut budget);
-
-        assert!(budget.exhausted);
-        assert_eq!(budget.remaining, 0);
-    }
 }

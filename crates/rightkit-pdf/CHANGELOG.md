@@ -4,6 +4,7 @@
 
 - `host::save_flow`: staged PDF saves checked against the base file.
 - `font::system_font_families` and `font::warm_shared_catalog`.
+- `inspect::text::PdfTextReader`: page count and each page's shown text, forms included, under one content budget per document; an encrypted document is refused as such.
 
 ## 0.3.9
 
