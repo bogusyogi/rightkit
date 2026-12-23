@@ -941,7 +941,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/system-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-system-ui.tgz\"", outputs = ["rightkit-system-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-system-ui.tgz\"", outputs = ["rightkit-system-ui.tgz"] },
