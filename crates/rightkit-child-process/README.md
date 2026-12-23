@@ -190,7 +190,8 @@ in which that could happen. The rule that replaces it:
     `spawn` forks a helper (double fork, so it is never this process's zombie; `setsid`; every inherited
     descriptor closed) that waits in a `kqueue` for `EVFILT_PROC | NOTE_EXIT` on this process and on the child.
     If this process exits first (SIGKILL included) it sends `SIGTERM` to the child's process group, and `SIGKILL`
-    two seconds later if the group's leader is still there; if the child exits first it just exits. The helper
+    two seconds later if any group member is still there; if the child exits first, and this process does not exit
+    within 200 ms of it, the helper exits without signalling, and members left running stay. The helper
     never waits for or reaps any process, so it cannot take another child's status; the only pid this process
     waits on is the helper's short-lived middle process. `spawn` returns only after the helper reported both
     registrations (the child is still this process's unreaped child then, so the registration cannot name a
