@@ -22,7 +22,8 @@
 //! reported as the other's. Absent state defaults BOTH off: nothing is published or consumed until
 //! the user opts in. The file is `{ v, keychain_sync_enabled, pro_resolution_enabled,
 //! suppress_consumption, migrated }`; an older file with the single `sync_enabled` flag is read in
-//! place and migrated into both flags once.
+//! place and migrated into both flags once. A file that already holds both flags but no `migrated`
+//! keeps both as they are.
 //!
 //! `suppress_consumption` is set right before the renderer deactivates this device's licence, so a
 //! launch cannot race the deactivation and re-activate the seat that was just freed. It is cleared
@@ -284,6 +285,12 @@ impl Default for ProBridgeState {
     }
 }
 
+/// Whether the file already holds the Pro-resolution flag, so it must not be derived from the other.
+fn has_own_resolution_flag(file: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(file)
+        .is_ok_and(|state| state.get("pro_resolution_enabled").is_some())
+}
+
 /// The status the renderer reads (`camelCase`). `sync_enabled` is the pre-split field, kept as it
 /// always was: the Keychain toggle.
 #[derive(Debug, Clone, Serialize)]
@@ -325,10 +332,12 @@ impl ProBridge {
         if !path.exists() {
             return ProBridgeState::default();
         }
-        let mut state: ProBridgeState = match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-            Err(_) => ProBridgeState::default(),
-        };
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let mut state: ProBridgeState = serde_json::from_slice(&bytes).unwrap_or_default();
+        if !state.migrated && has_own_resolution_flag(&bytes) {
+            // Written by an app that split the flags before `migrated` existed: both are the user's.
+            state.migrated = true;
+        }
         if !state.migrated {
             // One-time migration from the single `sync_enabled` flag; a failed write just runs the
             // same idempotent migration again on the next read.

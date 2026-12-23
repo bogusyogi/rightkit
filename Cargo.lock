@@ -12479,7 +12479,6 @@ dependencies = [
  "rightkit-browser",
  "rightkit-child-process",
  "rightkit-crash",
- "rightkit-credentials",
  "rightkit-device",
  "rightkit-fs",
  "rightkit-http",

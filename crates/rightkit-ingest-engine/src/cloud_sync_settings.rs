@@ -6,8 +6,7 @@
 //! in [`ENGINE_LEDGER_FILE_NAME`]. This module keeps only what is the app's:
 //!
 //! * `icloud-sync.json` ([`SyncSettings`]) — the on/off consent toggle plus this
-//!   Mac's device identity, unchanged. The shell's `pro_bridge` reads
-//!   [`settings_file_name`] to tell "no local choice yet" from "chose off".
+//!   Mac's device identity, unchanged.
 
 use std::path::Path;
 

@@ -3,14 +3,16 @@
 //! `rightkit-license` owns the licence lifecycle (activate, refresh, deactivate, the revisioned
 //! record in the OS credential store, the anti-rollback clock, signature, app, device and expiry
 //! verification) and `rightkit-tauri-shell`'s `license` feature owns the five `rightkit_license_*`
-//! commands, their caller gate and the `rightkit://license-changed` event. This module supplies
-//! only what those packages cannot know:
+//! commands, their caller gate and the `rightkit://license-changed` event. Its `pro-bridge` feature
+//! owns Pro continuity across a person's Apple devices. This module supplies only what those
+//! packages cannot know:
 //!
 //! * the app key, host, public key, credential namespace and licence directory (shared with the
 //!   headless engine in `rightkit_ingest_protocol::license`),
 //! * the device identity source over the app's credential slot,
 //! * the paid gates of the Rust boundary (`require_pro`, the entitlement snapshot the engine gates
 //!   on), read from the owner's fenced source on every call,
+//! * the names, state file and Pro verdict of the Apple-device bridge (macOS),
 //! * the licence-authorised update check and install.
 //!
 //! No token, key or device id reaches the webview.
@@ -150,6 +152,10 @@ pub fn install_host_services(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(licensing) = licensing {
         services = services.license_client(trust(), licensing.client.clone());
     }
+    #[cfg(target_os = "macos")]
+    {
+        services = services.pro_bridge(trust(), pro_bridge().clone());
+    }
     services
         .build()
         .and_then(|services| services.install(app))
@@ -187,11 +193,47 @@ fn push_changes_to_engine(app: tauri::AppHandle, client: &LicenseClient) {
     });
 }
 
-/// The installed licence client (a cheap handle), or `None` when licensing could not be
-/// configured.
+/// What the shell's Pro bridge asks the app for.
 #[cfg(target_os = "macos")]
-pub(crate) fn client() -> Option<LicenseClient> {
-    licensing().map(|licensing| licensing.client.clone())
+struct BridgeHost;
+
+#[cfg(target_os = "macos")]
+impl rightkit_tauri_shell::host::ProBridgeHost for BridgeHost {
+    fn license_client(&self) -> Option<LicenseClient> {
+        licensing().map(|licensing| licensing.client.clone())
+    }
+
+    fn has_pro(&self) -> bool {
+        pro_granted()
+    }
+
+    fn log(&self, event: &str, detail: &str) {
+        tracing::warn!(target: "rightkit_ingest_tauri::pro_bridge", error = %detail, "{event}");
+    }
+}
+
+/// The app's one Pro bridge. The helper must carry the team's signature in every build.
+#[cfg(target_os = "macos")]
+fn pro_bridge() -> &'static Arc<rightkit_tauri_shell::host::ProBridge> {
+    use rightkit_tauri_shell::host::{ProBridge, ProBridgeConfig};
+    static BRIDGE: OnceLock<Arc<ProBridge>> = OnceLock::new();
+    BRIDGE.get_or_init(|| {
+        let shell = crate::shell_config::config();
+        let config = ProBridgeConfig::new(
+            shell.apple_credential_helper,
+            shell.sync_consent_marker,
+            rightkit_ingest_protocol::app_data_root().join("pro-bridge-state.json"),
+        )
+        .with_helper_team_id(shell.apple_team_id);
+        Arc::new(ProBridge::new(config, Arc::new(BridgeHost)))
+    })
+}
+
+/// Publish or consume the Apple-device bridge once, off the main thread. The engine learns of an
+/// activation through the licence client's change signal ([`install_host_services`]).
+#[cfg(target_os = "macos")]
+pub(crate) fn start_pro_bridge() {
+    tauri::async_runtime::spawn_blocking(|| pro_bridge().run_launch());
 }
 
 /// True when the stored licence verifies right now at the Pro tier: signature, app, device
