@@ -951,10 +951,43 @@ export function runRules({ repo = REPO, ...options }) {
   return runAppRules({ repo, rules: RULES, ...options });
 }
 
+/** The folders of the workspaces a build named (OD-31), or null when that is the whole repository: none named, one unknown, or one at the root. */
+export function namedFolders(names, gateToml) {
+  const ids = String(names ?? "").split(/\s+/).filter(Boolean);
+  if (!ids.length) return null;
+  const folders = [];
+  for (const id of ids) {
+    const body = gateToml.split(`[workspace.${id}]\n`)[1]?.split(/^\[/m)[0];
+    if (body === undefined) return null;
+    const dir = /^dir\s*=\s*"([^"]*)"/m.exec(body)?.[1] ?? `crates/${id}`;
+    if (dir === "." || dir === "") return null;
+    folders.push(dir.replace(/\/+$/, ""));
+  }
+  return folders;
+}
+
+/** True when a failure names packages or crates and none of them is in a named folder: it stops that unit's publish, not this build. */
+export function ofAnotherUnit(failure, folders) {
+  const text = `${failure.file ?? ""} ${failure.problem ?? ""}`;
+  const units = new Set();
+  for (const m of text.matchAll(/@rightkit\/([a-z0-9][a-z0-9-]*)/g)) units.add(`packages/${m[1]}`);
+  for (const m of text.matchAll(/\b(packages|crates)\/([A-Za-z0-9][\w.-]*)/g)) units.add(`${m[1]}/${m[2]}`);
+  for (const m of text.matchAll(/\bci\/consumers\/npm\/([a-z0-9][a-z0-9-]*)/g)) units.add(`packages/${m[1]}`);
+  if (!units.size) return false;
+  return ![...units].some((unit) => folders.some((folder) => unit === folder || unit.startsWith(`${folder}/`) || folder.startsWith(`${unit}/`)));
+}
+
 export function main(argv, io = {}) {
   // RightKit checks itself with every rule: the compile/release tiers (app-check.mjs TIERS) exist for the apps, not for the owner.
   const args = argv.includes("--rule-tier") ? argv : [...argv, "--rule-tier", "release"];
-  const options = { defaultRepo: REPO, rules: RULES, label: "preflight", central: REPO, ...io };
+  const { folders = null, ...rest } = io;
+  const options = { defaultRepo: REPO, rules: RULES, label: "preflight", central: REPO, ...rest };
+  // A build that names its workspaces is stopped only by what is about them or about no unit at all (OD-31). Publish and push name none.
+  let elsewhere = 0;
+  if (folders) {
+    options.rules = options.rules.map((rule) => ({ ...rule, run: (...values) => rule.run(...values).filter((f) => !(ofAnotherUnit(f, folders) && ++elsewhere)) }));
+    process.on("exit", () => { if (elsewhere) console.log(`preflight: ${elsewhere} problem(s) in units this build did not name were left out (${folders.join(", ")} named); they still stop those units' publish`); });
+  }
   // The gate has just passed the compile-tier rules on this exact commit (it names it in RK_PREFLIGHT_COMPILE_TIER_PASSED); running them again
   // here was repeated work (GC-A27 NN01; 95 s twice on RightKit, rightkit#2053). Only a match on the commit this preflight checks skips them.
   const at = args.indexOf("--commit");
