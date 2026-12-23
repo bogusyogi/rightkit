@@ -116,6 +116,10 @@
       "types": "./dist/hooks/useConnectionSwitcher.d.ts",
       "import": "./dist/hooks/useConnectionSwitcher.js"
     },
+    "./hooks/useHarnessStatus": {
+      "types": "./dist/hooks/useHarnessStatus.d.ts",
+      "import": "./dist/hooks/useHarnessStatus.js"
+    },
     "./hooks/useProjectPicker": {
       "types": "./dist/hooks/useProjectPicker.d.ts",
       "import": "./dist/hooks/useProjectPicker.js"

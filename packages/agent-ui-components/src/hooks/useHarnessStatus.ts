@@ -1,0 +1,83 @@
+import { useCallback, useEffect, useState } from "react";
+
+export interface UseHarnessStatusOptions<Config, Provider extends HarnessProvider, Attestation extends { id: string }, ProviderId extends string> {
+  target: ProviderId;
+  config: Config | null;
+  onRefresh?: () => void;
+  listProviders: (config: Config) => Promise<{ providers: Provider[] }>;
+  getAttestation: (config: Config, providerId: ProviderId) => Promise<Attestation | null>;
+  verifyHarness: (config: Config, providerId: ProviderId) => Promise<{ providers: Provider[] }>;
+  loadFailedMessage: string;
+  verifyFailedMessage: string;
+}
+
+export interface HarnessProvider {
+  providerId: string;
+  harness: { attestationId?: string | null };
+}
+
+/** Loads one provider's harness attestation and re-verifies it on request. */
+export function useHarnessStatus<
+  Config,
+  Provider extends HarnessProvider,
+  Attestation extends { id: string },
+  ProviderId extends string,
+>({
+  target,
+  config,
+  onRefresh,
+  listProviders,
+  getAttestation,
+  verifyHarness,
+  loadFailedMessage,
+  verifyFailedMessage,
+}: UseHarnessStatusOptions<Config, Provider, Attestation, ProviderId>) {
+  const [rows, setRows] = useState<(Attestation & { attestationId: string })[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [provider, setProvider] = useState<Provider | null>(null);
+
+  const apply = useCallback(
+    async (current: Provider | null, from: Config) => {
+      setProvider(current);
+      const attestation = current?.harness.attestationId ? await getAttestation(from, target) : null;
+      setRows(attestation ? [{ attestationId: attestation.id, ...attestation }] : []);
+      setError(null);
+    },
+    [getAttestation, target],
+  );
+
+  const refresh = useCallback(async () => {
+    if (!config) return;
+    setLoading(true);
+    try {
+      const snapshot = await listProviders(config);
+      await apply(snapshot.providers.find((item) => item.providerId === target) ?? null, config);
+    } catch (err) {
+      setRows([]);
+      setError(err instanceof Error ? err.message : loadFailedMessage);
+    } finally {
+      setLoading(false);
+    }
+    onRefresh?.();
+  }, [apply, config, listProviders, loadFailedMessage, onRefresh, target]);
+
+  const verify = async () => {
+    if (!config) return;
+    setLoading(true);
+    try {
+      const snapshot = await verifyHarness(config, target);
+      await apply(snapshot.providers.find((item) => item.providerId === target) ?? null, config);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : verifyFailedMessage);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return { rows, error, loading, provider, refresh, verify };
+}
