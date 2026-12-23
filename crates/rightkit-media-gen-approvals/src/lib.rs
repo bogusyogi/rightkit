@@ -182,29 +182,6 @@ pub fn parent_is_app(parent_exe: Option<&str>, engine_exe: &Path) -> bool {
         .file_stem()
         .map(|s| s.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    let denied = [
-        "sh",
-        "bash",
-        "zsh",
-        "fish",
-        "dash",
-        "ash",
-        "ksh",
-        "csh",
-        "tcsh",
-        "busybox",
-        "env",
-        "osascript",
-        "python",
-        "python2",
-        "python3",
-        "node",
-        "powershell",
-        "pwsh",
-        "cmd",
-        "perl",
-        "ruby",
-    ];
     stem_is_app(
         &stem,
         &engine_stem,

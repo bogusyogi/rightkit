@@ -90,6 +90,11 @@ pub fn image_paths_in_prompt(prompt: &str, workspace: Option<&Path>) -> Vec<Stri
 
     let mut found: Vec<String> = Vec::new();
     for (token, mention) in candidates {
+        // Looking at a file on another computer contacts it, and this runs on text that may be pasted.
+        let in_workspace = workspace.is_some_and(|root| Path::new(&token).starts_with(root));
+        if cfg!(windows) && rightkit_agent_policy::names_other_computer(&token) && !in_workspace {
+            continue;
+        }
         let path = Path::new(&token);
         let resolved: PathBuf = if path.is_absolute() {
             path.to_path_buf()

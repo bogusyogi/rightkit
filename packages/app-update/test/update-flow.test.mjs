@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { UPDATE_MESSAGES, createUpdateFlow } from "../dist/native/index.js";
+import { UPDATE_MESSAGES, createNativeAutoUpdateClient, createNativeUpdateClient, createUpdateFlow } from "../dist/native/index.js";
+import { createUpdateSession } from "../dist/session.js";
 
 const checkAvailable = (extra = {}) => ({
   available: true, kind: "patch", version: "0.2.0", eligible: true, refusal: "none", handleId: "h1", checkedAt: 1, fresh: true, ...extra,
@@ -99,6 +100,112 @@ test("a failed relaunch after a completed install still reports installing", asy
   });
   await run(flow);
   assert.equal(await flow.installPendingUpdate(() => {}), "installing");
+});
+
+const restartRequired = () => { throw { code: "busy", message: "restartRequired" }; };
+const installedStatus = { state: "installed", version: "0.3.0", kind: "patch", message: "restartRequired" };
+
+test("a check after an install says restart and installing again relaunches, with and without a stored check", async () => {
+  for (const seeded of [false, true]) {
+    let check = () => checkCurrent;
+    const { flow, t } = harness({
+      rightkit_update_check: () => check(),
+      rightkit_update_status: installedStatus,
+      rightkit_update_release_status: () => releaseStatus(seeded ? null : "0.3.0"),
+      rightkit_update_relaunch: () => undefined,
+    }, { ttl: 0 });
+    if (seeded) assert.equal((await run(flow)).state, "current");
+    check = restartRequired;
+    t.calls.length = 0;
+    const { state, seen } = await run(flow);
+    assert.equal(state, "installing");
+    assert.equal(seen.version, "0.3.0");
+    assert.equal(seen.tier, "patch");
+    assert.equal(flow.hasPendingExternalUpdate(), false);
+    assert.equal(await flow.checkForBackgroundUpdate(), null);
+    assert.equal(await flow.installPendingUpdate(() => {}), "installing");
+    assert.deepEqual(t.calls, ["rightkit_update_check", "rightkit_update_status", "rightkit_update_check", "rightkit_update_relaunch"]);
+  }
+});
+
+test("the native client answers ready, not an error, while an installed update waits for the restart", async () => {
+  const seen = [];
+  const client = createNativeAutoUpdateClient(
+    createNativeUpdateClient(transport({ rightkit_update_check: restartRequired, rightkit_update_status: installedStatus })),
+    { onStatus: (status) => seen.push(status.kind) },
+  );
+  assert.deepEqual(await client.checkOnce(), { kind: "ready", version: "0.3.0", tier: "patch" });
+  assert.deepEqual(seen, ["checking", "ready"]);
+});
+
+test("a refused relaunch is told and the next check asks for the restart, not for a download", async () => {
+  const errors = [];
+  let calls = 0;
+  const { flow } = harness({
+    rightkit_update_check: checkAvailable(),
+    rightkit_update_download: downloaded,
+    rightkit_update_install: installing,
+    rightkit_update_status: installedStatus,
+    rightkit_update_relaunch: () => { calls += 1; throw new Error("refused"); },
+  });
+  await run(flow);
+  assert.equal(await flow.installPendingUpdate(() => {}, (message) => errors.push(message)), "installing");
+  assert.deepEqual(errors, [UPDATE_MESSAGES.restartRequired]);
+  assert.equal((await run(flow)).state, "installing");
+  assert.equal(flow.hasPendingExternalUpdate(), false);
+  await flow.installPendingUpdate(() => {});
+  assert.equal(calls, 2);
+});
+
+test("an install refused because another window installed first restarts instead of failing", async () => {
+  const { flow, t } = harness({
+    rightkit_update_check: checkAvailable(),
+    rightkit_update_download: restartRequired,
+    rightkit_update_relaunch: () => undefined,
+  });
+  await run(flow);
+  assert.equal(await flow.installPendingUpdate(() => {}), "installing");
+  assert.equal(t.calls.at(-1), "rightkit_update_relaunch");
+  assert.equal(flow.hasPendingExternalUpdate(), false);
+});
+
+test("installing again after a refused relaunch restarts through the client and through a session", async () => {
+  for (const withSession of [false, true]) {
+    let relaunches = 0;
+    const relaunch = () => { relaunches += 1; if (relaunches === 1) throw new Error("refused"); };
+    const host = transport({
+      rightkit_update_check: checkAvailable(), rightkit_update_download: downloaded, rightkit_update_install: installing,
+    });
+    const native = createNativeUpdateClient(host);
+    const session = createUpdateSession(
+      (hooks) => createNativeAutoUpdateClient(native, { onStatus: hooks.onStatus, onError: hooks.onError }),
+      { transport: host, relaunch },
+    );
+    const client = createNativeAutoUpdateClient(native, { relaunch, keepReadyOnRelaunchFailure: true });
+    const install = () => (withSession ? session.installAndRelaunch() : client.installAvailable());
+    await (withSession ? session.check() : client.checkOnce());
+    await install().catch(() => undefined);
+    assert.equal(relaunches, 1);
+    assert.equal((await install()).kind, "ready");
+    assert.equal(relaunches, 2);
+    assert.equal(host.calls.filter((c) => c === "rightkit_update_install").length, 1);
+  }
+});
+
+test("the client restarts when another window installed first, found at the download or at the install", async () => {
+  for (const at of ["rightkit_update_download", "rightkit_update_install"]) {
+    let relaunches = 0;
+    const host = transport({
+      rightkit_update_check: checkAvailable(), rightkit_update_download: downloaded, rightkit_update_install: installing,
+      rightkit_update_status: installedStatus, [at]: restartRequired,
+    });
+    const client = createNativeAutoUpdateClient(createNativeUpdateClient(host), { relaunch: () => { relaunches += 1; } });
+    await client.checkOnce();
+    assert.deepEqual(await client.installAvailable(), { kind: "ready", version: "0.3.0", tier: "patch" });
+    assert.equal(relaunches, 1);
+    await client.installAvailable();
+    assert.equal(relaunches, 2);
+  }
 });
 
 test("a licence refusal at check time shows the licence state, not a failure", async () => {

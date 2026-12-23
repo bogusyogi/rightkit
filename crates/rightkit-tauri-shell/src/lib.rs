@@ -1079,6 +1079,35 @@ pub(crate) fn platform_init_script() -> Option<String> {
     platform_init::script()
 }
 
+/// The one startup script of the plugin: the hardening first, then the scripts of the top frame in
+/// their order. Each runs in a function of its own whose error is logged, so one that fails does not
+/// stop the next. With `all_frames` only the hardening runs in child frames.
+fn startup_script(
+    hardening: Option<&str>,
+    all_frames: bool,
+    top_only: &[String],
+) -> Option<String> {
+    let guarded = |script: &str| {
+        format!(
+            "try {{ (function () {{\n{script}\n}})(); }} catch (error) {{ console.error(\"rightkit-tauri-shell startup script\", error); }}\n"
+        )
+    };
+    let top: String = top_only.iter().map(|script| guarded(script)).collect();
+    // WebView2 injects even main-frame-only scripts into child frames, so the body is guarded as
+    // well as asking for native main-frame scope (WKWebView honors that scope).
+    match hardening {
+        Some(hardening) if all_frames => Some(format!(
+            "{}if (window.top === window.self) {{\n{top}}}\n",
+            guarded(hardening)
+        )),
+        None if top.is_empty() => None,
+        hardening => Some(format!(
+            "if (window.top !== window.self) {{ return; }}\n{}{top}",
+            hardening.map(guarded).unwrap_or_default()
+        )),
+    }
+}
+
 /// Build the plugin for `cfg`, honouring `cfg.modules`. Shared by [`Shell::plugin`] and
 /// [`ShellPluginBuilder::build`].
 pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
@@ -1294,26 +1323,22 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             app.manage(clipboard::SecretClipboard::default());
             setup(&app, cfg, nav, opener)
         });
+    // Tauri keeps ONE script per plugin: `js_init_script` and `js_init_script_on_all_frames` replace
+    // whatever was set before, so everything is joined here and set once.
+    let hardening_script = (harden_webviews && !matches!(script_scope, HardeningScript::Off))
+        .then(|| hardening.script_for(&content_labels));
     // Every profile, `lifecycle_only` included: the first render already knows the OS.
-    if let Some(script) = platform_init_script() {
-        plugin = plugin.js_init_script(script);
-    }
+    let mut top_only: Vec<String> = platform_init_script().into_iter().collect();
     // Before Tauri's own drag script sees the press (window capture phase).
     if cfg!(target_os = "macos") {
-        plugin = plugin.js_init_script(include_str!("titlebar_zoom.js").to_string());
+        top_only.push(include_str!("titlebar_zoom.js").to_owned());
     }
-    if harden_webviews {
-        plugin = match script_scope {
-            HardeningScript::AllFrames => {
-                plugin.js_init_script_on_all_frames(hardening.script_for(&content_labels))
-            }
-            // WebView2 injects even main-frame-only scripts into child frames. Guard the body
-            // as well as requesting native main-frame scope (WKWebView honors that scope).
-            HardeningScript::TopFrameOnly => plugin.js_init_script(format!(
-                "if (window.top !== window.self) {{ return; }}\n{}",
-                hardening.script_for(&content_labels)
-            )),
-            HardeningScript::Off => plugin,
+    let all_frames = matches!(script_scope, HardeningScript::AllFrames);
+    if let Some(script) = startup_script(hardening_script.as_deref(), all_frames, &top_only) {
+        plugin = if hardening_script.is_some() && all_frames {
+            plugin.js_init_script_on_all_frames(script)
+        } else {
+            plugin.js_init_script(script)
         };
     }
     #[cfg(feature = "viewer")]
@@ -2169,7 +2194,13 @@ mod tests {
         let script = default.initialization_script_2().unwrap();
         assert!(!script.for_main_frame_only);
         assert!(script.script.contains("root.__rkShell"));
-        assert!(!script.script.contains("window.top !== window.self"));
+        // The hardening is not behind a top-frame guard: it runs in child frames too.
+        let (everywhere, _) = script
+            .script
+            .split_once("if (window.top === window.self) {")
+            .unwrap();
+        assert!(everywhere.contains("root.__rkShell"));
+        assert!(!everywhere.contains("window.top !== window.self"));
 
         let top = Shell::builder("test-shell")
             .hardening_script(HardeningScript::TopFrameOnly)
@@ -2191,6 +2222,49 @@ mod tests {
         assert!(off
             .initialization_script_2()
             .is_none_or(|s| !s.script.contains("root.__rkShell")));
+    }
+
+    #[test]
+    fn every_hardening_scope_carries_each_script_once_and_the_hardening_first() {
+        for scope in [
+            HardeningScript::AllFrames,
+            HardeningScript::TopFrameOnly,
+            HardeningScript::Off,
+        ] {
+            let plugin = Shell::builder("test-shell")
+                .hardening_script(scope)
+                .build()
+                .plugin();
+            let script = plugin
+                .initialization_script_2()
+                .map(|script| script.script)
+                .unwrap_or_default();
+            let mut expected = Vec::new();
+            if scope != HardeningScript::Off {
+                expected.push("root.__rkShell = {".to_owned());
+            }
+            expected.extend(platform_init_script());
+            if cfg!(target_os = "macos") {
+                expected.push(include_str!("titlebar_zoom.js").to_owned());
+            }
+            let places: Vec<usize> = expected
+                .iter()
+                .map(|part| {
+                    assert_eq!(
+                        script.matches(part.as_str()).count(),
+                        1,
+                        "{scope:?}: {part}"
+                    );
+                    script.find(part.as_str()).unwrap()
+                })
+                .collect();
+            assert!(places.is_sorted(), "{scope:?}: {places:?}");
+            // Each script has an error guard of its own.
+            assert_eq!(
+                script.matches("try { (function () {").count(),
+                expected.len()
+            );
+        }
     }
 }
 

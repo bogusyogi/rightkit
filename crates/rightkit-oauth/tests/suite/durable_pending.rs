@@ -38,7 +38,7 @@ fn flow(
     .unwrap()
     .with_clock(clock)
 }
-fn callback(state: &str) -> CallbackQuery {
+pub(crate) fn callback(state: &str) -> CallbackQuery {
     CallbackQuery {
         state: Some(state.into()),
         code: Some("code-secret".into()),

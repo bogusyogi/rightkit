@@ -2,6 +2,7 @@
 //! persistence and the sealing key of the pending-state store.
 #![cfg(all(feature = "server", feature = "secrets"))]
 
+use crate::durable_pending::callback;
 use crate::testing::{loopback_config, MockResponse, MockServer};
 use rightkit_credentials::{
     Backend, Config, GuardMode, Interaction, Namespace, Result as CredResult, Secret as CredSecret,

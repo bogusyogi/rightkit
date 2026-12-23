@@ -354,7 +354,7 @@ features = "project-budgets"
 features = "cli-run,tool-broker"
 
 [workspace.rightkit-tauri-shell]
-features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,qa-probes,quick-fill,resident-attach,update,update-license"
+features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,qa-probes,quick-fill,resident-attach,update,update-license,workspace-tools"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]

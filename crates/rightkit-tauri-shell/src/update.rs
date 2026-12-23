@@ -149,6 +149,8 @@ pub enum UpdateMessage {
     Busy,
     /// An install waits until the app is idle (`UpdateHost::set_busy`). The app supplies the words.
     Deferred,
+    /// An update is installed; nothing else can be checked or installed until the app restarts.
+    RestartRequired,
     Unresolved,
     NetworkUnavailable,
     Revoked,
@@ -172,6 +174,8 @@ pub enum UpdateState {
     Downloading,
     Downloaded,
     Installing,
+    /// The installer finished and the app still runs: a restart finishes the update.
+    Installed,
     Failed,
 }
 
@@ -204,6 +208,11 @@ impl UpdateHostError {
 
     fn busy() -> Self {
         Self::new(UpdateErrorCode::Busy, UpdateMessage::Busy)
+    }
+
+    /// The code stays `busy`: a renderer package older than `restartRequired` knows it.
+    fn restart_required() -> Self {
+        Self::new(UpdateErrorCode::Busy, UpdateMessage::RestartRequired)
     }
 }
 
@@ -921,9 +930,9 @@ struct HostState {
     consumed: VecDeque<String>,
     last_message: Option<UpdateMessage>,
     failed: bool,
-    /// An install ran to completion on the transport (the installer ended the process or the app
-    /// relaunches). Gates `rightkit_update_relaunch` (#1132).
-    installed: bool,
+    /// The version and kind an install put in place on the transport. Gates
+    /// `rightkit_update_relaunch` (#1132); no operation starts until the app restarts.
+    installed: Option<(String, UpdateKind)>,
     /// The app's busy flag (`UpdateHost::set_busy`, #1019).
     app_busy: bool,
 }
@@ -931,6 +940,31 @@ struct HostState {
 impl HostState {
     fn phase(&self) -> Phase {
         self.phase.unwrap_or(Phase::Idle)
+    }
+
+    /// Whether a check, a download or an install may start now.
+    fn admit(&self) -> Result<(), UpdateHostError> {
+        if self.installed.is_some() {
+            return Err(UpdateHostError::restart_required());
+        }
+        if self.phase() != Phase::Idle {
+            return Err(UpdateHostError::busy());
+        }
+        Ok(())
+    }
+}
+
+/// Ends the running phase as failed when the operation panics, so the next check can start.
+struct PanicEndsPhase<'a> {
+    host: &'a UpdateHost,
+    handle_id: Option<&'a str>,
+}
+
+impl Drop for PanicEndsPhase<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.host.fail(self.handle_id, UpdateMessage::UpdateFailed);
+        }
     }
 }
 
@@ -1023,6 +1057,20 @@ impl UpdateHost {
         outcome(&mut state);
     }
 
+    fn fail(&self, handle_id: Option<&str>, message: UpdateMessage) {
+        self.finish(|s| {
+            s.failed = true;
+            s.last_message = Some(message);
+            for h in s
+                .handles
+                .iter_mut()
+                .filter(|h| Some(h.id.as_str()) == handle_id)
+            {
+                h.stage = Stage::Failed;
+            }
+        });
+    }
+
     /// Check for an update. Starts a new generation: every earlier handle becomes stale.
     pub fn check(&self) -> Result<UpdateCheckView, UpdateHostError> {
         // A package manager or store owns the files of a managed install: it updates the app, not us.
@@ -1034,9 +1082,7 @@ impl UpdateHost {
         }
         {
             let mut state = lock(&self.state);
-            if state.phase() != Phase::Idle {
-                return Err(UpdateHostError::busy());
-            }
+            state.admit()?;
             state.phase = Some(Phase::Checking);
             state.generation += 1;
             state.failed = false;
@@ -1044,15 +1090,15 @@ impl UpdateHost {
             // Handles of an older generation can never act again; drop their staged bytes.
             state.handles.clear();
         }
+        let _guard = PanicEndsPhase {
+            host: self,
+            handle_id: None,
+        };
         let result = self.check_inner();
         match &result {
             Ok(_) => self.finish(|_| {}),
             Err(e) => {
-                let message = e.message;
-                self.finish(|s| {
-                    s.failed = true;
-                    s.last_message = Some(message);
-                });
+                self.fail(None, e.message);
             }
         }
         result
@@ -1188,6 +1234,17 @@ impl UpdateHost {
     pub fn status(&self) -> UpdateStatusView {
         let mut state = lock(&self.state);
         self.expire(&mut state, Instant::now());
+        if let Some((version, kind)) = &state.installed {
+            return UpdateStatusView {
+                state: UpdateState::Installed,
+                handle_id: None,
+                version: Some(clip(version)),
+                kind: Some(*kind),
+                received: None,
+                total: None,
+                message: UpdateMessage::RestartRequired,
+            };
+        }
         let phase = state.phase();
         let current = state
             .handles
@@ -1223,10 +1280,9 @@ impl UpdateHost {
         }
     }
 
-    /// Cancel the download of `handle_id`. `cancelled: false` when nothing was downloading it.
     /// Whether an install ran to completion on this host (see `rightkit_update_relaunch`).
     pub fn install_completed(&self) -> bool {
-        lock(&self.state).installed
+        lock(&self.state).installed.is_some()
     }
 
     /// Tell the host the app is busy (`true`) or idle (`false`) (#1019). While busy an install is
@@ -1236,6 +1292,7 @@ impl UpdateHost {
         lock(&self.state).app_busy = busy;
     }
 
+    /// Cancel the download of `handle_id`. `cancelled: false` when nothing was downloading it.
     pub fn cancel(&self, handle_id: &str) -> CancelResult {
         let state = lock(&self.state);
         let active = state.phase() == Phase::Downloading
@@ -1266,9 +1323,7 @@ impl UpdateHost {
         };
         let (release, binding, cancel, generation) = {
             let mut state = lock(&self.state);
-            if state.phase() != Phase::Idle {
-                return Err(UpdateHostError::busy());
-            }
+            state.admit()?;
             self.expire(&mut state, Instant::now());
             let current = state.generation;
             let Some(entry) = state
@@ -1308,6 +1363,10 @@ impl UpdateHost {
             parts
         };
 
+        let _guard = PanicEndsPhase {
+            host: self,
+            handle_id: Some(handle_id),
+        };
         let mut throttle = ProgressThrottle::new(PROGRESS_MIN_INTERVAL);
         let mut on_progress = |received: u64, total: Option<u64>| -> bool {
             if cancel.load(Ordering::Acquire) {
@@ -1407,11 +1466,9 @@ impl UpdateHost {
         };
         // Phase 1, under the lock: find the handle and take its staged bytes. The slow checks
         // below run without the lock, so `status` stays answerable.
-        let (staged, recorded, binding, generation) = {
+        let (staged, recorded, binding, generation, release) = {
             let mut state = lock(&self.state);
-            if state.phase() != Phase::Idle {
-                return Err(UpdateHostError::busy());
-            }
+            state.admit()?;
             self.expire(&mut state, Instant::now());
             if state.consumed.iter().any(|c| c == handle_id) {
                 return Ok(refused(
@@ -1436,6 +1493,7 @@ impl UpdateHost {
                 return Ok(refused(InstallReason::Stale, UpdateMessage::UpdateRefused));
             }
             let binding = entry.binding.clone();
+            let release = (entry.release.version.clone(), entry.release.kind);
             let (staged, recorded) = match &mut entry.stage {
                 Stage::Downloaded { staged, identity } => (staged.take(), identity.clone()),
                 _ => return Ok(refused(InstallReason::Stale, UpdateMessage::UpdateRefused)),
@@ -1444,7 +1502,11 @@ impl UpdateHost {
                 return Ok(refused(InstallReason::Stale, UpdateMessage::UpdateRefused));
             };
             state.phase = Some(Phase::Installing);
-            (staged, recorded, binding, current)
+            (staged, recorded, binding, current, release)
+        };
+        let _guard = PanicEndsPhase {
+            host: self,
+            handle_id: Some(handle_id),
         };
 
         // Phase 2, no lock: the licence the update began with must still hold, right now, and the
@@ -1493,10 +1555,10 @@ impl UpdateHost {
             }
         }
         match self.transport.install(staged) {
-            // The installer is running (the app will exit and relaunch): the phase stays
-            // `Installing` until the process ends.
+            // The new version is in place. The app usually restarts now; while it keeps running,
+            // every answer says that a restart is required.
             Ok(()) => {
-                self.finish(|s| s.installed = true);
+                self.finish(|s| s.installed = Some(release));
                 Ok(UpdateInstallResult {
                     state: InstallState::Installing,
                     reason: None,
@@ -1505,13 +1567,7 @@ impl UpdateHost {
             }
             Err(e) => {
                 let (_, message) = transport_message(e);
-                self.finish(|s| {
-                    s.failed = true;
-                    s.last_message = Some(message);
-                    for h in s.handles.iter_mut().filter(|h| h.id == handle_id) {
-                        h.stage = Stage::Failed;
-                    }
-                });
+                self.fail(Some(handle_id), message);
                 Ok(UpdateInstallResult {
                     state: InstallState::Failed,
                     reason: None,
@@ -2497,12 +2553,46 @@ mod tests {
             (first.state, first.reason),
             (InstallState::Installing, None)
         );
-        assert_eq!(r.host.status().state, UpdateState::Installing);
-        // The installer is running: nothing else may start.
-        assert_eq!(r.host.check().unwrap_err().code, UpdateErrorCode::Busy);
-        let second = r.host.install(&id).unwrap_err();
-        assert_eq!(second.code, UpdateErrorCode::Busy);
+        assert!(r.host.install_completed());
+        // The app keeps running: every operation says that a restart is required, also after the
+        // handle's time is over.
+        for h in &mut lock(&r.host.state).handles {
+            h.created -= r.host.policy.handle_ttl;
+        }
+        let status = r.host.status();
+        assert_eq!(status.state, UpdateState::Installed);
+        assert_eq!(status.version.as_deref(), Some("2.0.0"));
+        assert_eq!(status.kind, Some(UpdateKind::Update));
+        assert_eq!(status.message, UpdateMessage::RestartRequired);
+        for error in [
+            r.host.check().unwrap_err(),
+            r.host.download(&id, &|_| {}).unwrap_err(),
+            r.host.install(&id).unwrap_err(),
+        ] {
+            assert_eq!(error.code, UpdateErrorCode::Busy);
+            assert_eq!(error.message, UpdateMessage::RestartRequired);
+        }
         assert_eq!(r.transport.installed.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn an_install_that_panics_ends_as_failed_and_a_new_check_works() {
+        let r = rig(UpdateKind::Update);
+        let id = downloaded(&r);
+        // A poisoned result makes the transport's own `unwrap` panic inside `install`.
+        let poison = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = r.transport.install_result.lock().unwrap();
+            panic!("poison");
+        }));
+        assert!(poison.is_err());
+        let install =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| r.host.install(&id)));
+        assert!(install.is_err());
+        assert!(!r.host.install_completed());
+        let status = r.host.status();
+        assert_eq!(status.state, UpdateState::Failed);
+        assert_eq!(status.message, UpdateMessage::UpdateFailed);
+        assert!(r.host.check().unwrap().eligible);
     }
 
     #[test]
@@ -2736,10 +2826,15 @@ mod suite_tests {
         let (host, seen) = host(UpdatePolicy::right_suite("viewright").unwrap());
         let view = host.release_status().unwrap();
         assert_eq!(view.patch_version.as_deref(), Some("1.0.0"));
-        assert_eq!(
-            seen.lock().unwrap().as_slice(),
-            ["https://api.orthiclabs.com/v1/apps/viewright/releases/status.json"]
-        );
+        // Without the platform the endpoint answers the latest release of any platform (#1069).
+        let asked = if cfg!(windows) {
+            "https://api.orthiclabs.com/v1/apps/viewright/releases/status.json?platform=windows"
+        } else if cfg!(target_os = "macos") {
+            "https://api.orthiclabs.com/v1/apps/viewright/releases/status.json?platform=darwin"
+        } else {
+            "https://api.orthiclabs.com/v1/apps/viewright/releases/status.json?platform=linux"
+        };
+        assert_eq!(seen.lock().unwrap().as_slice(), [asked]);
         // The answer is closed: exactly the fields `isReleaseStatus` accepts.
         assert_eq!(
             serde_json::to_value(&view).unwrap(),

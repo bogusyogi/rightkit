@@ -23,9 +23,10 @@ use crate::api::DaemonSubagentSupervisor;
 use crate::api::{
     build_subagent_fork, cleanup_subagent_worktree, decorate_user_payload_with_system_reminder,
     dynamic_user_turn_reminder, lock_recover, native_spawn_route, now_iso, now_millis,
-    prepare_subagent_workspace, publish_agent_roster, record_subagent_runtime_span,
-    record_subagent_transcript_artifact, BudgetDecision, DaemonState, LiveSession, RunBudgetLedger,
-    RunSubagentBudget, SubagentIdentity, SubagentSpan, SubagentSpanExecution, SubagentSpanSubject,
+    plain_worktree_refusal, prepare_subagent_workspace, publish_agent_roster,
+    record_subagent_runtime_span, record_subagent_transcript_artifact, BudgetDecision, DaemonState,
+    LiveSession, RunBudgetLedger, RunSubagentBudget, SubagentIdentity, SubagentSpan,
+    SubagentSpanExecution, SubagentSpanSubject,
 };
 use crate::api_stores::update_team_store;
 
@@ -1617,6 +1618,11 @@ impl DaemonState {
             // gets its own worktree by default. Cleanup stays off: the worktree holds the
             // child's work and is reported in the result trailer.
             let mut options = options;
+            let mut shared_because = None;
+            // Set for a child that works in the parent's workspace and started alone: how many
+            // children the parent had started by then.
+            let mut alone_since = None;
+            let mut own_worktree = None;
             if options.worktree.is_none()
                 && subagent_may_write(
                     &role,
@@ -1627,30 +1633,33 @@ impl DaemonState {
                         .and_then(|resolved| resolved.pack.toolset.first().cloned()),
                 )
             {
-                let in_flight = match parent_session.as_ref() {
-                    Some(parent) => parent.run_budget.lock().await.concurrent_in_flight(),
-                    None => 0,
+                let (in_flight, started) = match parent_session.as_ref() {
+                    Some(parent) => {
+                        let ledger = parent.run_budget.lock().await;
+                        (ledger.concurrent_in_flight(), ledger.started())
+                    }
+                    None => (0, 0),
                 };
-                // This child's own slot is already admitted, so more than one means another
-                // child of the same parent is running. A worktree is cut from the parent's HEAD,
-                // so a workspace with no commit yet (or outside git) keeps the shared workspace:
-                // the default must not fail a child the caller never asked to isolate.
-                if in_flight > 1 && workspace_has_head_commit(&parent_workspace).await {
-                    options.worktree = Some(rightkit_agent_coding_tools::SubagentWorktreeOptions {
-                        branch: None,
-                        path: None,
-                        cleanup: false,
-                    });
+                match default_subagent_worktree(&parent_workspace, &role, &sub_id, in_flight).await
+                {
+                    Ok(None) => alone_since = Some(started),
+                    Ok(made) => {
+                        options.worktree = Some(Default::default());
+                        own_worktree = made;
+                    }
+                    Err(reason) => {
+                        tracing::info!(%reason, "sub-agent shares its parent's workspace");
+                        shared_because = Some(reason);
+                    }
                 }
             }
-            let (workspace, cleanup_worktree) = match prepare_subagent_workspace(
-                &parent_workspace,
-                &role,
-                &sub_id,
-                &options,
-            )
-            .await
-            {
+            let prepared = match own_worktree {
+                Some(path) => Ok((path, None)),
+                None => {
+                    prepare_subagent_workspace(&parent_workspace, &role, &sub_id, &options).await
+                }
+            };
+            let (workspace, cleanup_worktree) = match prepared {
                 Ok(prepared) => prepared,
                 Err(e) => {
                     if let Some(parent) = parent_session.as_ref() {
@@ -2258,17 +2267,19 @@ impl DaemonState {
                     }
                 },
             };
-            let result_trailer = format!(
-                "{SUBAGENT_RESULT_TRAILER}{}",
-                serde_json::json!({
-                    "status": outcome_label,
-                    "outcomeDetail": outcome_detail,
-                    "exhausted": outcome_label == "partial_with_limit",
-                    "touchedFiles": touched_files.iter().take(100).collect::<Vec<_>>(),
-                    "costUsd": child_cost_usd,
-                    "worktree": options.worktree.is_some().then(|| workspace.clone()),
-                })
-            );
+            if let (Some(then), Some(parent)) = (alone_since, parent_session.as_ref()) {
+                let now = parent.run_budget.lock().await.started();
+                shared_because = shared_with_a_later_child(&parent_workspace, then, now).await;
+            }
+            let result_trailer = subagent_result_trailer(serde_json::json!({
+                "status": outcome_label,
+                "outcomeDetail": outcome_detail,
+                "exhausted": outcome_label == "partial_with_limit",
+                "touchedFiles": touched_files.iter().take(100).collect::<Vec<_>>(),
+                "costUsd": child_cost_usd,
+                "worktree": options.worktree.is_some().then(|| workspace.clone()),
+                "sharedWorkspace": shared_because.as_deref().map(shared_workspace_note),
+            }));
             if let Some(parent) = state.get_session(&parent_id) {
                 let seq = parent.conduit.next_seq();
                 parent.conduit.publish(ProtocolEvent::SubAgentCompleted {
@@ -2963,6 +2974,65 @@ pub(crate) fn without_subagent_result_trailer(output: &str) -> &str {
     output
         .rfind(SUBAGENT_RESULT_TRAILER)
         .map_or(output, |at| &output[..at])
+}
+
+pub(crate) fn subagent_result_trailer(outcome: serde_json::Value) -> String {
+    format!("{SUBAGENT_RESULT_TRAILER}{outcome}")
+}
+
+/// Tells the parent that a sub-agent got no worktree of its own although others were running.
+pub(crate) fn shared_workspace_note(reason: &str) -> String {
+    format!("This sub-agent worked in the parent's workspace while another one was running, so both may have changed the same files. It got no worktree of its own: {reason}")
+}
+
+/// Why a sub-agent nobody asked to isolate gets no worktree in this workspace, or `None`.
+async fn default_worktree_refusal(parent_workspace: &str) -> Option<String> {
+    let place =
+        std::path::Path::new(parent_workspace).join(rightkit_agent_config::state_dir_name());
+    if let Some(reason) = plain_worktree_refusal(parent_workspace, &place) {
+        return Some(reason);
+    }
+    // A worktree is cut from the parent's HEAD.
+    if !workspace_has_head_commit(parent_workspace).await {
+        return Some("git found no commit in the workspace to make one from".into());
+    }
+    None
+}
+
+/// Makes the worktree of a sub-agent that may write and whose caller asked for none, when others are
+/// running (its slot is already admitted, so `in_flight` counts it). `Err` is why it shares the
+/// workspace all the same: the default must not fail a child nobody asked to isolate.
+pub(crate) async fn default_subagent_worktree(
+    parent_workspace: &str,
+    role: &str,
+    sub_id: &str,
+    in_flight: u32,
+) -> Result<Option<String>, String> {
+    if in_flight <= 1 {
+        return Ok(None);
+    }
+    if let Some(reason) = default_worktree_refusal(parent_workspace).await {
+        return Err(reason);
+    }
+    let options = rightkit_agent_coding_tools::SubagentSpawnOptions {
+        worktree: Some(Default::default()),
+        ..Default::default()
+    };
+    let (path, _) = prepare_subagent_workspace(parent_workspace, role, sub_id, &options).await?;
+    Ok(Some(path))
+}
+
+/// Why a child that started alone in the parent's workspace shared it all the same: the parent
+/// started more children while it ran (`then` and `now` count them), and they get no worktree here.
+pub(crate) async fn shared_with_a_later_child(
+    parent_workspace: &str,
+    then: u32,
+    now: u32,
+) -> Option<String> {
+    if now <= then {
+        return None;
+    }
+    default_worktree_refusal(parent_workspace).await
 }
 
 /// True when `workspace` is a git checkout whose HEAD names a commit, so a worktree can be cut

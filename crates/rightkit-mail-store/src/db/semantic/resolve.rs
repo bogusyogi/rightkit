@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn model_dir_prefers_env_override() {
-        let store = Store::new(scratch_dir("env-store"), &store_app());
+        let store = Store::new(scratch_dir("env-store"), store_app());
         let (dir, source) = locate_model_with(
             &store,
             MODEL_ID,
@@ -166,13 +166,13 @@ mod tests {
 
     #[test]
     fn model_dir_errors_without_install_base_or_override() {
-        let store = Store::new(scratch_dir("none-store"), &store_app());
+        let store = Store::new(scratch_dir("none-store"), store_app());
         assert!(locate_model_with(&store, MODEL_ID, None, None).is_err());
     }
 
     #[test]
     fn empty_bundled_dir_keeps_the_incomplete_bundle_error() {
-        let store = Store::new(scratch_dir("inc-store"), &store_app());
+        let store = Store::new(scratch_dir("inc-store"), store_app());
         let base = scratch_dir("inc-res");
         let err = locate_model_with(&store, MODEL_ID, Some(&base), None).unwrap_err();
         assert!(err.contains("bundled embed model incomplete"), "{err}");
@@ -183,7 +183,7 @@ mod tests {
         let root = scratch_dir("pref-store");
         let src = scratch_dir("pref-src");
         std::fs::write(src.join("a.bin"), b"hello").unwrap();
-        let store = Store::new(&root, &store_app());
+        let store = Store::new(&root, store_app());
         let pins = [PinnedFile {
             path: "a.bin",
             bytes: 5,
@@ -215,7 +215,7 @@ mod tests {
         assert_eq!(dir, store.resolve(MODEL_ID).unwrap().dir);
         assert_ne!(dir, bundled);
         // Without the install the bundled copy is used.
-        let empty = Store::new(scratch_dir("pref-empty"), &store_app());
+        let empty = Store::new(scratch_dir("pref-empty"), store_app());
         let (dir, source) = locate_model_with(&empty, MODEL_ID, Some(&base), None).unwrap();
         assert_eq!(source, ModelSource::Bundled);
         assert_eq!(dir, bundled);

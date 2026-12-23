@@ -1473,7 +1473,7 @@ mod policy_tests {
     }
 }
 
-// Engine host against the real NDJSON fixture child (`examples/shell_engine_fixture`): composition
+// Engine host against the real NDJSON fixture child (`tests/support/shell_engine_fixture.rs`): composition
 // (presence and idle exit, ordered shutdown, snapshot replay and revocation, restart), restart policy,
 // tagged calls, method timeouts and unsolicited events.
 #[cfg(test)]
@@ -1488,23 +1488,38 @@ mod engine_integration_tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    fn spec() -> EngineSpec {
+    /// The newest build of the test target `shell_engine_fixture`. Cargo puts it beside this test program
+    /// (`deps/`) or, where every target has a folder of its own, in `<package>/<hash>/out/`.
+    fn fixture() -> std::path::PathBuf {
         let exe = std::env::current_exe().unwrap();
-        let fixture = exe
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples")
-            .join(if cfg!(windows) {
-                "shell_engine_fixture.exe"
-            } else {
-                "shell_engine_fixture"
-            });
-        assert!(
-            fixture.is_file(),
-            "build fixture with cargo build --features engine --example shell_engine_fixture"
-        );
+        let own = exe.parent().unwrap();
+        let mut folders = vec![own.to_path_buf()];
+        if own.ends_with("out") {
+            let package = own.parent().unwrap().parent().unwrap();
+            folders.extend(
+                std::fs::read_dir(package)
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path().join("out")),
+            );
+        }
+        folders
+            .iter()
+            .filter_map(|folder| std::fs::read_dir(folder).ok())
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_stem()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("shell_engine_fixture-"))
+                    && path.extension() == exe.extension()
+            })
+            .max_by_key(|path| path.metadata().and_then(|data| data.modified()).ok())
+            .expect("cargo test --tests builds the shell_engine_fixture target")
+    }
+    fn spec() -> EngineSpec {
+        let fixture = fixture();
         let mut spec = EngineSpec::new(move || OwnedCommand::new(&fixture));
         spec.hello_timeout = Duration::from_secs(5);
         spec.shutdown_grace = Duration::from_millis(500);
@@ -1812,22 +1827,7 @@ mod engine_integration_tests {
     }
 
     fn policy_host(mode: RestartMode, max_restarts: u32) -> EngineHost {
-        let exe = std::env::current_exe().unwrap();
-        let fixture = exe
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples")
-            .join(if cfg!(windows) {
-                "shell_engine_fixture.exe"
-            } else {
-                "shell_engine_fixture"
-            });
-        assert!(
-            fixture.is_file(),
-            "build fixture with cargo build --features engine --example shell_engine_fixture"
-        );
+        let fixture = fixture();
         let mut spec = EngineSpec::new(move || OwnedCommand::new(&fixture));
         spec.hello_timeout = Duration::from_secs(5);
         spec.shutdown_grace = Duration::from_millis(500);

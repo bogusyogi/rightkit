@@ -313,7 +313,7 @@ impl NavPolicy {
     /// The scheme of a non-web `window.open` target (for example `example-app:` or `ms-settings:`) that an app
     /// with a consent surface may confirm with the person before handing it to the system. `None` for
     /// web schemes and for schemes the shell serves or refuses outright (internal, `file:`, `javascript:`).
-    /// [`NavPolicy::decide_window_open`] returns `Deny` for every such target either way.
+    /// [`NavPolicy::decide_window_open`] answers `ProtocolConsent` for such a scheme and `Deny` for the refused ones.
     pub fn protocol_consent_scheme(&self, url: &Url) -> Option<String> {
         let scheme = url.scheme();
         if EXTERNAL_SCHEMES.contains(&scheme)
@@ -500,7 +500,9 @@ mod tests {
         let app = url("tauri://localhost/");
         assert_eq!(
             p.decide_window_open(&url("zoom:meeting?id=1"), true, Some(&app)),
-            WindowOpenDecision::Deny
+            WindowOpenDecision::ProtocolConsent {
+                scheme: "zoom".into()
+            }
         );
         assert_eq!(
             p.protocol_consent_scheme(&url("zoom:meeting?id=1"))
