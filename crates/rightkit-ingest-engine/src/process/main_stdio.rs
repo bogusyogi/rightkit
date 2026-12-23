@@ -17,8 +17,12 @@ const PARENT_GONE_GRACE: std::time::Duration = std::time::Duration::from_secs(2)
 
 /// The parent (the shell) is gone: end the tools this engine started, so they
 /// do not outlive the app. Jobs they belonged to stay recoverable
-/// (`Shared::finish`).
+/// (`Shared::finish`). A killed app closes stdin and stdout together, so the request loop and
+/// an answering thread can both come here: the later one waits until the tools are gone, and
+/// neither ends the process before that.
 fn terminate_tools_for_parent_gone(engine: Option<&Engine>) {
+    static ENDING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _ending = ENDING.lock();
     // Gate first, so a tool failing because we end it pauses its job instead of failing it.
     if let Some(eng) = engine {
         eng.queue.lock().begin_shutdown();
@@ -37,11 +41,8 @@ fn terminate_tools_for_parent_gone(engine: Option<&Engine>) {
 }
 
 /// The answer to a request could not be written: nobody reads this engine any more. End its
-/// tools, then leave. Answers are written from several threads, so a second one that fails
-/// waits here instead of leaving before the tools are gone.
+/// tools, then leave.
 pub(super) fn leave_unheard(engine: &Engine, error: &io::Error) -> ! {
-    static LEAVING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-    let _leaving = LEAVING.lock();
     terminate_tools_for_parent_gone(Some(engine));
     // Not `eprintln!`: it panics when the shell that read stderr is gone too.
     let _ = writeln!(
