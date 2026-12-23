@@ -44,6 +44,14 @@ import Testing
     #expect(store.load().vocabulary.count == count - 1)
 }
 
+@MainActor @Test func aWordTwiceInOneFileCountsOnce() {
+    let suite = NSTemporaryDirectory() + "rightkit.text-rules.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let controller = UserTextRulesController(store: UserTextRulesStore(defaults: defaults), isPro: { false })
+    #expect(controller.importVocabularyCSV("Zephyr\nzephyr\nOrthic") == .accepted(added: 2, total: 2, skipped: 1))
+}
+
 @MainActor @Test func aFullListRefusesANewRuleAndKeepsTheOldOnes() {
     let suite = NSTemporaryDirectory() + "rightkit.text-rules.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
@@ -74,4 +82,5 @@ import Testing
         "use c++, asp.net and (right kit) not kitten",
         vocabulary: ["C++", ".NET", "Right Kit", "Kit", "Unsaid", "++"])
     #expect(out == "use C++, asp.net and (Right Kit) not kitten")
+    #expect(UserTextRuleApplier.applyVocabularyCasing("οδος", vocabulary: ["ΟΔΟΣ"]) == "ΟΔΟΣ")
 }

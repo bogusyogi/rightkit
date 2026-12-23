@@ -170,7 +170,7 @@ public enum UserTextRuleApplier {
     }
 
     private static func words(in text: String) -> [String] {
-        text.lowercased()
+        text.folding(options: .caseInsensitive, locale: nil)
             .split { !($0.isLetter || $0.isNumber || $0 == "_") }
             .map(String.init)
     }

@@ -52,14 +52,14 @@ public final class UserTextRulesController: ObservableObject {
         let parsed = UserTextRules.parseVocabularyCSV(csv)
         let isPro = self.isPro()
         let cap = isPro ? UserTextRules.proVocabularyCap : UserTextRules.freeVocabularyCap
-        let existing = Set(rules.vocabulary.map {
+        var known = Set(rules.vocabulary.map {
             $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         })
         var fresh: [String] = []
         var skipped = 0
         for term in parsed {
             let key = term.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            if existing.contains(key) { skipped += 1; continue }
+            guard known.insert(key).inserted else { skipped += 1; continue }
             fresh.append(term)
         }
         let headroom = max(0, cap - rules.vocabulary.count)
