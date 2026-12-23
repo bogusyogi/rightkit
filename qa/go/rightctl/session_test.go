@@ -1,0 +1,272 @@
+package rightctl
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// This program also plays right-ctl: started with one of these set, it prints that and ends, well or badly.
+const (
+	answer  = "RIGHTCTL_TEST_ANSWER"
+	failure = "RIGHTCTL_TEST_FAILURE"
+	// calls names the file that gets one line of arguments for each start.
+	calls = "RIGHTCTL_TEST_CALLS"
+)
+
+func TestMain(m *testing.M) {
+	if path := os.Getenv(calls); path != "" {
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Fprintln(file, strings.Join(os.Args[1:], " "))
+		if err := file.Close(); err != nil {
+			panic(err)
+		}
+	}
+	if reply := os.Getenv(answer); reply != "" {
+		fmt.Println(reply)
+		os.Exit(0)
+	}
+	if reply := os.Getenv(failure); reply != "" {
+		fmt.Fprintln(os.Stderr, reply)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+// journey keeps what a journey says and how it ended, instead of ending this test.
+type journey struct {
+	testing.TB
+	said   strings.Builder
+	failed bool
+	atEnd  []func()
+}
+
+func (j *journey) Helper() {}
+
+func (j *journey) Cleanup(end func()) { j.atEnd = append(j.atEnd, end) }
+
+func (j *journey) Logf(format string, args ...any) {
+	fmt.Fprintf(&j.said, format+"\n", args...)
+}
+
+func (j *journey) Errorf(format string, args ...any) {
+	j.failed = true
+	j.Logf(format, args...)
+}
+
+func (j *journey) Fatal(args ...any) {
+	j.Errorf("%s", fmt.Sprint(args...))
+	runtime.Goexit()
+}
+
+func (j *journey) Fatalf(format string, args ...any) {
+	j.Fatal(fmt.Sprintf(format, args...))
+}
+
+// play runs steps as a journey whose every right-ctl order gets reply, through the variable how. It
+// returns the journey and its evidence folder.
+func play(t *testing.T, how, reply string, steps func(*Session)) (*journey, string) {
+	t.Helper()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(how, reply)
+	run, evidence := &journey{TB: t}, t.TempDir()
+	session := &Session{t: run, config: Config{App: "app", RightCtl: program}, evidence: evidence}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		steps(session)
+	}()
+	<-done
+	return run, evidence
+}
+
+// neverTrue is right-ctl's answer to a wait that times out; its picture is a real file.
+func neverTrue(t *testing.T, last string) string {
+	t.Helper()
+	picture := filepath.Join(t.TempDir(), "window.png")
+	if err := os.WriteFile(picture, []byte("picture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf(`[{"ok":true,"result":{"matched":false,"last":%q,"path":%q}}]`, last, picture)
+}
+
+func TestAWaitThatNeverComesTrueFailsTheJourney(t *testing.T) {
+	waits := map[string]func(*Session){
+		"Wait":      func(s *Session) { s.Wait("#never", "visible", time.Millisecond) },
+		"WaitValue": func(s *Session) { s.WaitValue("#never", "text", time.Millisecond) },
+		"WaitFor":   func(s *Session) { s.WaitFor(map[string]any{"selector": "#never"}, time.Millisecond) },
+		"Click":     func(s *Session) { s.Click("#never") },
+		"TypeInto":  func(s *Session) { s.TypeInto("#never", "text") },
+	}
+	never := map[string]string{
+		"timed out": neverTrue(t, ""),
+		"no answer": strings.Replace(neverTrue(t, ""), `"matched":false,`, "", 1),
+		"refused":   `[{"ok":false,"error":{"code":"not_found"}}]`,
+		"twice":     `[{"ok":true,"result":{"matched":true}},{"ok":true,"result":{"matched":true}}]`,
+	}
+	for name, wait := range waits {
+		for why, reply := range never {
+			t.Run(name+"/"+why, func(t *testing.T) {
+				run, _ := play(t, answer, reply, wait)
+				if !run.failed || !strings.Contains(run.said.String(), "#never") {
+					t.Fatalf("failed: %t, said: %s", run.failed, &run.said)
+				}
+			})
+		}
+		t.Run(name+"/came true", func(t *testing.T) {
+			if run, _ := play(t, answer, `[{"ok":true,"result":{"matched":true}}]`, wait); run.failed {
+				t.Fatal(&run.said)
+			}
+		})
+	}
+}
+
+func TestNoErrorShowsTypedTextOrAnAnswer(t *testing.T) {
+	const marker = "correct-horse-battery"
+	answers := map[string][2]string{
+		"timed out":        {answer, neverTrue(t, marker)},
+		"refused":          {answer, `[{"ok":false,"error":{"code":"bad_params","message":"` + marker + `"}}]`},
+		"refused, no code": {answer, `[{"ok":false,"error":"` + marker + `"}]`},
+		"odd code":         {answer, `[{"ok":false,"error":{"code":"no ` + marker + `"}}]`},
+		"not replies":      {answer, `"` + marker + `"`},
+		"two replies":      {answer, `[{"ok":true,"result":"` + marker + `"},{"ok":true}]`},
+		"odd result":       {answer, `[{"ok":true,"result":"` + marker + `"}]`},
+		"not JSON":         {answer, marker},
+		"failed":           {failure, `{"error":{"code":"timeout","message":"` + marker + `"}}`},
+		"crashed":          {failure, "panicked at " + marker},
+	}
+	orders := map[string]func(*Session){
+		"WaitValue": func(s *Session) { s.WaitValue("#field", marker, time.Millisecond) },
+		"WaitFor": func(s *Session) {
+			s.WaitFor(map[string]any{
+				"anyOf": []map[string]any{{"selector": "#field", "equals": marker}, {"text": marker}},
+				"state": "value",
+			}, time.Millisecond)
+		},
+		"Do": func(s *Session) {
+			var reply struct{ Matched bool }
+			s.order("key", map[string]any{"selector": "#field", "key": marker, "keys": []string{marker}}, &reply)
+			if !reply.Matched {
+				s.t.Fatal("#field: not matched")
+			}
+		},
+		"legible error": func(s *Session) {
+			if _, err := s.Do("type", map[string]any{"selector": "#field", "text": marker}); err != nil {
+				s.t.Fatal(err)
+			}
+			s.t.Fatal("#field: the order went through")
+		},
+	}
+	for why, reply := range answers {
+		for name, order := range orders {
+			t.Run(why+"/"+name, func(t *testing.T) {
+				run, _ := play(t, reply[0], reply[1], order)
+				said := run.said.String()
+				if !run.failed || strings.Contains(said, marker) || !strings.Contains(said, "#field") {
+					t.Fatalf("failed: %t, said: %s", run.failed, said)
+				}
+			})
+		}
+	}
+	t.Run("ClickText", func(t *testing.T) {
+		run, _ := play(t, answer, answers["refused"][1], func(s *Session) { s.ClickText(marker) })
+		if said := run.said.String(); !run.failed || strings.Contains(said, marker) || !strings.Contains(said, "bad_params") {
+			t.Fatalf("failed: %t, said: %s", run.failed, said)
+		}
+	})
+}
+
+func TestATimedOutWaitLeavesNoPictureWhileItIsOff(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		run, evidence := play(t, answer, neverTrue(t, ""), func(s *Session) {
+			s.PictureOnTimeout(on)
+			s.Wait("#never", "visible", time.Millisecond)
+		})
+		pictures, err := os.ReadDir(evidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !run.failed || (len(pictures) == 1) != on {
+			t.Fatalf("picture on: %t, failed: %t, files: %v", on, run.failed, pictures)
+		}
+	}
+}
+
+func TestOnlyAVerifiedRestoreIsAGoodClose(t *testing.T) {
+	for name, end := range map[string]struct {
+		how, reply string
+		says       string
+	}{
+		"verified":     {answer, `{"restore":{"verified":true}}`, "closed: "},
+		"not verified": {answer, `{"restore":{"verified":false}}`, "NOT RESTORED: "},
+		"no word":      {answer, `{}`, "NOT RESTORED: "},
+		"not JSON":     {answer, "restored", "NOT RESTORED: "},
+		"failed":       {failure, "no session is open", "NOT RESTORED: "},
+		"refused": {failure, `{"error":{"code":"failed","message":"the restore is not verified: {\"error\":\"still running: app\"}"}}`,
+			"NOT RESTORED: "},
+		"helpers left": {failure, `{"error":{"code":"failed","message":"the restore is verified, but processes the dev app started ` +
+			`are still running: helper (12), worker (13); end them, then close again"}}`,
+			"restored, but still running: helper (12), worker (13); "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run, _ := play(t, end.how, end.reply, func(s *Session) { s.Close() })
+			if run.failed != (name != "verified") || !strings.HasPrefix(run.said.String(), end.says) {
+				t.Fatalf("failed: %t, said: %s", run.failed, &run.said)
+			}
+		})
+	}
+}
+
+func TestTheEndClosesWhatWasOpenedAndNothingElse(t *testing.T) {
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const opened, closed = "qa open --app app --exe ", "qa close --app app\n"
+	for name, open := range map[string]struct {
+		how, reply string
+		closes     int
+	}{
+		"opened":            {answer, `{"restore":{"verified":true}}`, 1},
+		"failed half way":   {failure, "the app did not start", 1},
+		"of someone else":   {failure, "a session is already recorded", 0},
+		"another one opens": {failure, "another qa open is at work", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "calls")
+			t.Setenv(calls, log)
+			t.Setenv(open.how, open.reply)
+			run := &journey{TB: t}
+			config := Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: t.TempDir()}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				Open(run, config, "journey")
+			}()
+			<-done
+			if run.failed != (open.how == failure) {
+				t.Fatalf("failed: %t, said: %s", run.failed, &run.said)
+			}
+			for _, end := range run.atEnd {
+				end()
+			}
+			made, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(made), opened) || strings.Count(string(made), closed) != open.closes {
+				t.Fatalf("right-ctl was started with: %s", made)
+			}
+		})
+	}
+}

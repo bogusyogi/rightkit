@@ -142,3 +142,14 @@ test("a test block inside a platform module passes at its own depth; a raw strin
   const sly = "\n    #[cfg(test)]\n    mod tests {\n        const S: &str = r#\"\n    }\n\"#;\n    }\n";
   assert.deepEqual(judged({ "src/host_identity.rs": host("") }, { "src/host_identity.rs": host(sly) }), ["src/host_identity.rs"]);
 });
+test("a Rust file under the crate's tests/ needs no version unless src or build.rs names it; other files there count as before", () => {
+  const src = (lib, build = "fn main() {}\n") => () => [lib, build];
+  const tried = (files, lib, build) => run({ ...pair("0.4.0", "0.4.0", files, { extra: "" }), read: texts(Object.fromEntries(files.map((f) => [f, "a\n"])), Object.fromEntries(files.map((f) => [f, "b\n"]))), sources: src(lib, build) }).flatMap((p) => p.files);
+  assert.deepEqual(tried(["tests/journey.rs", "tests/common/mod.rs"], LIB), []);
+  assert.deepEqual(tried(["tests/journey.rs", "tests/fixtures/input.json", "src/lib.rs"], LIB), ["src/lib.rs", "tests/fixtures/input.json"]);
+  assert.deepEqual(tried(["tests/shared.rs"], LIB + '#[cfg(test)]\n#[path = "../tests/shared.rs"]\nmod shared;\n'), ["tests/shared.rs"]);
+  assert.deepEqual(tried(["tests/table.rs"], LIB + 'const T: &str = include_str!(\n    "../tests/table.rs"\n);\n'), ["tests/table.rs"]);
+  assert.deepEqual(tried(["tests/gen.rs"], LIB, 'fn main() {\n    include!("tests/gen.rs");\n}\n'), ["tests/gen.rs"]);
+  // No source texts given (an older caller): judged like any other file.
+  assert.deepEqual(run({ ...pair("0.4.0", "0.4.0", ["tests/journey.rs"], { extra: "" }), read: texts({ "tests/journey.rs": "a\n" }, { "tests/journey.rs": "b\n" }) }).flatMap((p) => p.files), ["tests/journey.rs"]);
+});

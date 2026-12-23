@@ -3,6 +3,7 @@
 ## 0.3.17
 
 - **Fixed: a name that resolves to several addresses is judged by the worst of them.** `NetworkPolicy::check` looked at the first address that is not public, so an allowed private address listed first hid a link-local or loopback one. The connection itself tested every address already.
+- **Fixed: two browser profiles never share one attached session.** `Work 1` and `Work-1` got the same private copy, so one opened with the sign-ins of the other. The new `imported_profile_name(root, consent)` ends the folder name in a digest of the exact profile name; a copy made before is still found when its import record names that profile. It also keeps the name of a long profile within the limit of 64 characters, which used to be refused.
 
 ## 0.3.16
 
