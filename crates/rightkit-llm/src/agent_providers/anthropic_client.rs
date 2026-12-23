@@ -2645,10 +2645,14 @@ mod tests {
     #[test]
     fn a_key_in_the_transcript_is_not_in_the_prepared_messages_body() {
         crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
-        let client = AnthropicCompatClient::new("key", "claude-sonnet-4-5", "http://127.0.0.1:9");
+        let client = AnthropicCompatClient::new(
+            "key",
+            "anthropic/claude-sonnet-4.5",
+            "http://127.0.0.1:9",
+        );
         let secret = format!("sk-{}", "FAKE".repeat(8));
         let body = json!({
-            "model": "claude-sonnet-4-5",
+            "model": "anthropic/claude-sonnet-4.5",
             "system": [{"type": "text", "text": "Summarize."}],
             "messages": [
                 {"role": "assistant", "content": [
