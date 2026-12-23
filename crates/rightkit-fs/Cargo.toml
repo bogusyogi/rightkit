@@ -102,6 +102,16 @@ path = "tests/lock_owner.rs"
 required-features = ["json"]
 
 [[test]]
+name = "blake3_verified"
+path = "tests/blake3_verified.rs"
+required-features = ["fs", "blake3"]
+
+[[test]]
+name = "clone"
+path = "tests/clone.rs"
+required-features = ["fs"]
+
+[[test]]
 name = "write_locks"
 path = "tests/write_locks.rs"
 required-features = ["lock"]

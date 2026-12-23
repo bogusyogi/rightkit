@@ -1894,15 +1894,350 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(!marker.exists(), "the program ran");
     }
-}
 
-#[cfg(test)]
-mod tree_listing_tests {
-    use super::listed_or_error;
+    /// A real child at `Idle` or `BelowNormal` runs with a nice value at or above the floor.
+    #[cfg(unix)]
+    #[test]
+    fn lowered_priority_child_runs_at_or_above_the_nice_floor() {
+        use super::{OwnedCommand, ProcessPriority};
+        use std::{io::Read, process::Stdio};
+        for (priority, floor) in [
+            (ProcessPriority::BelowNormal, 10),
+            (ProcessPriority::Idle, 19),
+        ] {
+            let mut command = OwnedCommand::new("/bin/sh");
+            command
+                .command_mut()
+                .args(["-c", "ps -o ni= -p $$"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            command.process_priority(priority);
+            let mut child = command.spawn().expect("spawn sh");
+            let mut text = String::new();
+            child
+                .take_stdout()
+                .expect("piped stdout")
+                .read_to_string(&mut text)
+                .expect("read ps output");
+            let _ = child.wait();
+            let nice: i32 = text.trim().parse().expect("ps printed a nice value");
+            assert!(nice >= floor, "nice {nice} below floor {floor}");
+        }
+    }
+
+    /// A real child at `BelowNormal` reports the class Windows was asked for.
+    #[cfg(windows)]
+    #[test]
+    fn below_normal_child_has_below_normal_priority_class() {
+        use super::{OwnedCommand, ProcessPriority};
+        use std::process::Stdio;
+        use windows::Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{
+                GetPriorityClass, OpenProcess, BELOW_NORMAL_PRIORITY_CLASS,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        };
+        let mut command = OwnedCommand::new("ping");
+        command
+            .command_mut()
+            .args(["-n", "6", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command.process_priority(ProcessPriority::BelowNormal);
+        let mut child = command.spawn().expect("spawn ping");
+        // SAFETY: the handle is opened for this live child, queried once and closed.
+        let class = unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, child.id())
+                .expect("open the child");
+            let class = GetPriorityClass(handle);
+            let _ = CloseHandle(handle);
+            class
+        };
+        let _ = child.terminate_tree();
+        assert_eq!(class, BELOW_NORMAL_PRIORITY_CLASS.0);
+    }
+
+    /// A kill-on-close job standing in for an in-process host's own job object.
+    #[cfg(windows)]
+    fn host_job() -> std::os::windows::io::OwnedHandle {
+        use std::os::windows::io::FromRawHandle;
+        use windows::Win32::System::JobObjects::{
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        let job = unsafe { CreateJobObjectW(None, None) }.unwrap();
+        let job_handle = unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(job.0 as _) };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of_val(&info) as u32,
+            )
+        }
+        .unwrap();
+        job_handle
+    }
+
+    #[cfg(windows)]
+    fn in_job(pid: u32, job: &std::os::windows::io::OwnedHandle) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+            fn IsProcessInJob(
+                process: *mut std::ffi::c_void,
+                job: *mut std::ffi::c_void,
+                result: *mut i32,
+            ) -> i32;
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        unsafe {
+            let process = OpenProcess(0x1000, 0, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+            assert!(!process.is_null());
+            let mut inside = 0;
+            assert_ne!(
+                IsProcessInJob(process, job.as_raw_handle() as _, &mut inside),
+                0
+            );
+            CloseHandle(process);
+            inside != 0
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn children_join_the_callers_job_and_die_when_the_caller_closes_it() {
+        use std::os::windows::io::AsHandle;
+        use std::time::{Duration, Instant};
+        let job = host_job();
+        let sleeper = || {
+            let mut command = super::OwnedCommand::new("powershell.exe");
+            command.command_mut().args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 60",
+            ]);
+            command.windows_job(job.as_handle()).unwrap();
+            command.spawn().unwrap()
+        };
+        // The second child joins a job that already holds a process: binding must happen
+        // before RightKit's own jobs, or Windows refuses it.
+        let (first, second) = (sleeper(), sleeper());
+        let pids = [first.id(), second.id()];
+        assert!(
+            pids.iter().all(|pid| in_job(*pid, &job)),
+            "children must be in the caller's job"
+        );
+
+        // The caller closes its job while the owned children are still alive: they die.
+        drop(job);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for pid in pids {
+            let process = super::AdoptedProcess::new(std::num::NonZeroU32::new(pid).unwrap());
+            while process.is_running().unwrap_or(false) {
+                assert!(
+                    Instant::now() < deadline,
+                    "child {pid} survived its caller's job"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        drop((first, second));
+    }
+
+    /// An owned tree whose root starts a grandchild (left in the root's private job) and
+    /// records its pid; with `wait` the root then waits on it, else the root exits at once.
+    #[cfg(windows)]
+    fn tree_with_grandchild(pid_file: &std::path::Path, wait: bool) -> (super::OwnedChild, u32) {
+        use std::time::{Duration, Instant};
+        let _ = std::fs::remove_file(pid_file);
+        let quoted = pid_file.display().to_string().replace('\'', "''");
+        let tail = if wait {
+            "; Wait-Process -Id $child.Id"
+        } else {
+            ""
+        };
+        let mut command = std::process::Command::new("powershell.exe");
+        command
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!(
+                    "$child = Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 60' -PassThru; Set-Content -LiteralPath '{quoted}' -Value $child.Id{tail}"
+                ),
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let mut command = super::OwnedCommand::from_command(command);
+        command.windows_hide();
+        let owned = command.spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let grandchild = loop {
+            if let Some(pid) = std::fs::read_to_string(pid_file)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "grandchild pid was not recorded");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        (owned, grandchild)
+    }
+
+    /// Processes the child's private job lists now, grandchildren included.
+    #[cfg(windows)]
+    fn job_active(owned: &super::OwnedChild) -> usize {
+        owned
+            .job
+            .as_ref()
+            .expect("an owned child keeps its private job")
+            .process_ids()
+            .expect("list the private job")
+            .len()
+    }
+
+    /// rightkit#1260: `Exited` means the whole private job is empty, not only that the root
+    /// exited. Read with no wait after the call returns.
+    #[cfg(windows)]
+    #[test]
+    fn bounded_reap_reports_exited_only_once_the_job_is_empty() {
+        use std::time::Duration;
+        let pid_file =
+            std::env::temp_dir().join(format!("rightkit-1260-live-{}.pid", std::process::id()));
+        let (mut owned, grandchild) = tree_with_grandchild(&pid_file, true);
+        let grandchild = super::AdoptedProcess::new(std::num::NonZeroU32::new(grandchild).unwrap());
+        assert!(grandchild.is_running().unwrap());
+        assert!(
+            job_active(&owned) >= 2,
+            "root and grandchild are in the job"
+        );
+
+        let outcome = owned
+            .terminate_tree_bounded(Duration::from_secs(10))
+            .unwrap();
+        assert!(
+            matches!(outcome, super::ReapOutcome::Exited(_)),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            job_active(&owned),
+            0,
+            "Exited while the job still held a process"
+        );
+        assert!(
+            !grandchild.is_running().unwrap_or(false),
+            "grandchild outlived Exited"
+        );
+        let _ = std::fs::remove_file(&pid_file);
+    }
+
+    /// rightkit#1260: a root that already exited (and was reaped) still has its descendants
+    /// swept, and `Exited` still waits for the job to empty.
+    #[cfg(windows)]
+    #[test]
+    fn bounded_reap_sweeps_descendants_of_an_already_exited_root() {
+        use std::time::Duration;
+        let pid_file =
+            std::env::temp_dir().join(format!("rightkit-1260-orphan-{}.pid", std::process::id()));
+        let (mut owned, grandchild) = tree_with_grandchild(&pid_file, false);
+        let grandchild = super::AdoptedProcess::new(std::num::NonZeroU32::new(grandchild).unwrap());
+        assert!(
+            owned
+                .wait_timeout(Duration::from_secs(15))
+                .unwrap()
+                .is_some(),
+            "root must exit on its own"
+        );
+        assert!(
+            grandchild.is_running().unwrap(),
+            "grandchild outlives its root"
+        );
+        assert!(
+            job_active(&owned) >= 1,
+            "grandchild stays in the root's job"
+        );
+
+        let outcome = owned
+            .terminate_tree_bounded(Duration::from_secs(10))
+            .unwrap();
+        assert!(
+            matches!(outcome, super::ReapOutcome::Exited(_)),
+            "{outcome:?}"
+        );
+        assert_eq!(job_active(&owned), 0);
+        assert!(
+            !grandchild.is_running().unwrap_or(false),
+            "descendant was not swept"
+        );
+        let _ = std::fs::remove_file(&pid_file);
+    }
+
+    /// rightkit#1260 follow-up: the job can drop a process from its accounting when its last
+    /// thread exits, before the process is signalled and its handles are closed, so a bounded
+    /// reap waits on the members it held before the kill. Once that wait returns, each of them
+    /// is gone, read with no wait.
+    #[cfg(windows)]
+    #[test]
+    fn held_job_members_are_gone_once_their_wait_returns() {
+        use std::time::{Duration, Instant};
+        let pid_file =
+            std::env::temp_dir().join(format!("rightkit-1260-held-{}.pid", std::process::id()));
+        let (mut owned, grandchild) = tree_with_grandchild(&pid_file, true);
+        let job = owned.job.clone().expect("private job");
+        assert!(
+            job.process_ids().unwrap().contains(&grandchild),
+            "the grandchild is in the job"
+        );
+        let members = job.hold_members();
+        let grandchild = super::AdoptedProcess::new(std::num::NonZeroU32::new(grandchild).unwrap());
+        assert!(grandchild.is_running().unwrap());
+        // Everything held is alive, so no exit can be confirmed within a short budget. A held
+        // member that were missing would make this wait return at once and fail the test.
+        let soon = Instant::now() + Duration::from_millis(100);
+        assert!(!members.wait_exited_until(Some(soon)).unwrap());
+
+        owned.terminate_tree().unwrap();
+        let in_time = Instant::now() + Duration::from_secs(10);
+        assert!(members.wait_exited_until(Some(in_time)).unwrap());
+        assert!(
+            !grandchild.is_running().unwrap_or(false),
+            "a held member was still running after its wait returned"
+        );
+        let _ = std::fs::remove_file(&pid_file);
+    }
+
+    /// rightkit#1260 follow-up: a listed pid is held only if that process is in the job, so a pid
+    /// that exited after it was listed and went to an unrelated process is never waited for.
+    #[cfg(windows)]
+    #[test]
+    fn a_process_outside_the_job_is_not_held() {
+        let pid_file =
+            std::env::temp_dir().join(format!("rightkit-1260-outside-{}.pid", std::process::id()));
+        let (owned, _) = tree_with_grandchild(&pid_file, true);
+        let job = owned.job.clone().expect("private job");
+        // Control: the leader is in the job.
+        assert!(job.open_member(owned.id()).is_some());
+        // This test process is not in the child's private job.
+        assert!(job.open_member(std::process::id()).is_none());
+        drop(owned);
+        let _ = std::fs::remove_file(&pid_file);
+    }
 
     #[test]
     fn an_unknown_group_listing_is_an_error_not_an_empty_tree() {
-        let error = listed_or_error(None).expect_err("unknown must not read as empty");
+        let error = super::listed_or_error(None).expect_err("unknown must not read as empty");
         assert!(
             error.to_string().contains("could not be fully listed"),
             "{error}"
@@ -1911,7 +2246,10 @@ mod tree_listing_tests {
 
     #[test]
     fn a_known_listing_passes_through_including_an_empty_one() {
-        assert_eq!(listed_or_error(Some(vec![7, 9])).unwrap(), vec![7, 9]);
-        assert!(listed_or_error(Some(Vec::new())).unwrap().is_empty());
+        assert_eq!(
+            super::listed_or_error(Some(vec![7, 9])).unwrap(),
+            vec![7, 9]
+        );
+        assert!(super::listed_or_error(Some(Vec::new())).unwrap().is_empty());
     }
 }

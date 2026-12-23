@@ -196,3 +196,45 @@ pub fn spawn_record_heartbeat(
             }
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stop::{StopCause, StopSource};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_ticker_ticks_until_stopped_and_then_no_more() {
+        let source = StopSource::new();
+        let count = Arc::new(AtomicU32::new(0));
+        let c = count.clone();
+        let handle = spawn_ticker(Duration::from_millis(5), source.token(), move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while count.load(Ordering::SeqCst) == 0 {
+            assert!(std::time::Instant::now() < deadline, "the ticker never ran");
+            std::thread::yield_now();
+        }
+        source.trigger(StopCause::Requested);
+        handle.join().unwrap();
+        // The thread has ended on join, so no tick can come after it.
+        let at_stop = count.load(Ordering::SeqCst);
+        assert!(at_stop >= 1, "the ticker ran");
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            at_stop,
+            "no tick after the stop"
+        );
+    }
+
+    #[test]
+    fn a_heartbeat_record_has_pid_time_and_state() {
+        let record = heartbeat_record(json!({"phase": "ready"}));
+        assert_eq!(record["pid"], std::process::id());
+        assert_eq!(record["state"]["phase"], "ready");
+        assert!(record["updated_ms"].as_u64().unwrap_or(0) > 0);
+    }
+}
