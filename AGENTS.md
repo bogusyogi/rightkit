@@ -33,8 +33,9 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Sign every locally installed binary with a stable identity (`6KLGD3LLKF` on Mac, `right-release sign-windows` on Windows) & verify its signature; the Windows `<app>-dev` QA executable runs in place unsigned.
 - Build shared capabilities in `rightkit/` while keeping app-specific copy, theme, screens & composition in the app.
 - Execute needed `rightkit/` edits, tool enrollments, PRs & publishes directly by default unless an assigned RightKit coordinator on Pulse serializes concurrent `main` work.
-- Build, test & publish locally on the Mac or Dell, where npm & crates.io logins exist; run CI only when Adrian requests it.
-- Compile locally before any CI run; dispatch CI directly without a local compile only in exceptional cases when the machine is busy with other builds.
+- Build, test & publish apps locally on the Mac or Dell; run CI for an app only when Adrian requests it.
+- Never build, test or publish RightKit through the local Gate queue: use RightKit CI, or a cloud chat that compiles on Linux & publishes via CI (OD-35).
+- Compile an app locally before its CI run; dispatch CI directly without a local compile only in exceptional cases when the machine is busy with other builds.
 - Build, test & publish only the packages named; nothing is built or published unless listed.
 - Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
 - Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code or benchmark outside performance work.
@@ -96,11 +97,11 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Read signing, distribution, & licensing runbooks before publication.
 
 ## Commands
-- Fetch locked dependencies, run preflight, and compile/test locally through the Go `gate` (`gate fetch .`, `gate build . --workspace <crate>`), naming every crate built; CI runs only after that local compile, or directly when the machine is busy with other builds (`docs/CI.md`).
+- Compile & test through RightKit CI, or in a cloud chat that compiles on Linux, naming every crate built; never use the local Gate queue on the Mac or Dell, which is for apps (OD-35, `docs/CI.md`).
 - Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only).
-- Qualify each named package locally before merge or publish: `gate build` for crates, its own pnpm build & tests for each @rightkit package; never hand-format.
+- Qualify each named package in CI before merge or publish; never hand-format.
 - Record a red unit in `ci/known-red.json` with its reason; never publish a unit listed there.
-- Publish each named package directly from the Mac or Dell after its local qualification with `right-release publish-local`, `--package <name> --commit <sha>` (npm, cargo; `docs/CI.md` "Publishing"); a green `main` or CI run is never required.
+- Publish each named package via CI after its own qualification run passes (`docs/CI.md` "Publishing"); a green `main` is never required.
 
 ## Locked invariants
 - Keep shared source only under `rightkit/`.
