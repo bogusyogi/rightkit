@@ -40,18 +40,24 @@ pub mod inject;
 pub mod owner;
 pub mod reference;
 pub mod run;
+#[cfg(feature = "client")]
+pub mod runner;
 pub mod template;
 
 #[cfg(feature = "client")]
-pub use client::{inject_failure, owner_failure, Failure};
+pub use client::{inject_failure, owner_failure, run_failure, Failure};
+#[cfg(feature = "client")]
+pub use runner::{run_cli, Cli};
 pub use completions::{completions, Command, Shell};
 pub use envfile::{Entry, EnvError, Profile, Setting};
 #[cfg(feature = "client")]
 pub use grammar::{parse, Invocation};
 pub use inject::{inject, InjectError, Output};
-pub use owner::{ask, Action, Engine, EngineError, OwnerError, Request, POLL_INTERVAL};
+pub use owner::{
+    ask, pause, read_one, Action, Engine, EngineError, OwnerError, Request, POLL_INTERVAL,
+};
 pub use reference::{Reference, ReferenceError};
-pub use run::run;
+pub use run::{run, run_profile, RunError};
 pub use template::{plan, render, TemplateError};
 
 use std::fs::{File, OpenOptions};
