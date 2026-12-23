@@ -30,6 +30,7 @@ import {
   descendantsMatching,
   extendTree,
   stopKnownTree,
+  stopOwnedTree,
   treeAlive,
 } from '../src/process-tree.ts';
 
@@ -223,6 +224,29 @@ test('captureBrowserTree anchors on named directories or markers and takes their
   assert.deepEqual([...known.keys()].sort((a, b) => a - b), [30, 31, 32]);
   assert.equal(treeAlive(known, rows), true);
   assert.equal(treeAlive(known, rows.filter((row) => row.pid === 33)), false);
+});
+
+test('captureBrowserTree leaves out a child whose command line cannot be read', () => {
+  const rows = [
+    { pid: 40, parentPid: 1, pgid: 40, creationDate: 'a', command: 'chrome --user-data-dir=/run/profile' },
+    { pid: 41, parentPid: 40, pgid: 41, creationDate: 'b', command: '' },
+    { pid: 42, parentPid: 40, pgid: 42, creationDate: 'c', command: 'chrome --type=renderer' },
+  ];
+  const known = new Map();
+  captureBrowserTree(known, rows, { dirs: ['/run/profile'], markers: [] });
+  assert.deepEqual([...known.keys()].sort(), [40, 42]);
+});
+
+test('stopOwnedTree fails when the process list cannot be read, after it has stopped the child', { skip: process.platform === 'win32' }, async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+  const searchPath = process.env.PATH;
+  process.env.PATH = '';
+  try {
+    await assert.rejects(stopOwnedTree({ child }, { reason: 'test', browserDirs: ['/no/such/profile'], browserMarkers: [] }), /ENOENT/);
+  } finally {
+    process.env.PATH = searchPath;
+  }
+  assert.ok(child.exitCode !== null || child.signalCode !== null);
 });
 
 test('descendantsMatching finds only descendants whose command matches, with their PID', () => {

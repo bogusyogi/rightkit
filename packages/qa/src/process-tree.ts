@@ -89,7 +89,8 @@ export function captureBrowserTree(
   const found = rows.filter((row) => /chrom|msedge/i.test(row.command)
     && (anchors.dirs.some((dir) => row.command.includes(dir)) || anchors.markers.some((marker) => row.command.includes(marker))));
   for (const row of found) known.set(row.pid, row);
-  extendTree(rows, found.map((row) => row.pid), known);
+  // A row whose command line could not be read is never taken for a browser child, so it is never stopped.
+  extendTree(rows.filter((row) => row.command), found.map((row) => row.pid), known);
 }
 
 /** True while any captured identity is still present with the same creation date and command. */
@@ -216,7 +217,9 @@ function engineTreeAlive(entry: OwnedTree): boolean {
     let rows: Rows;
     try { rows = processTable(); } catch { return true; }
     if (!entry.known?.size) return rows.some((row) => row.pid === Number(entry.child.pid));
-    return treeAlive(entry.known, rows);
+    // Identity is PID and creation date: a command line that can no longer be read is not an exit.
+    const live = new Map(rows.map((row) => [row.pid, row.creationDate]));
+    return [...entry.known.values()].some((prior) => live.get(prior.pid) === prior.creationDate);
   }
   try { process.kill(-(entry.child.pid as number), 0); return true; } catch (error) {
     return (error as NodeJS.ErrnoException).code !== 'ESRCH';
@@ -263,8 +266,8 @@ export async function stopOwnedTree(
   const browserKnown = entry.browserKnown ?? new Map<number, ProcessRow>();
   entry.browserKnown = browserKnown;
   const readRows = (): Rows | null => { try { return processTable(); } catch { return null; } };
-  const rowsNow = readRows();
-  if (rowsNow) captureBrowserTree(browserKnown, rowsNow, { dirs: options.browserDirs, markers: options.browserMarkers });
+  // Not `readRows`: a stop that cannot see the browsers fails, it never reports them gone.
+  captureBrowserTree(browserKnown, processTable(), { dirs: options.browserDirs, markers: options.browserMarkers });
   const browserGone = await stopKnownTree(browserKnown, readRows);
   return {
     reason: options.reason,
