@@ -2,7 +2,7 @@
 
 The Android bridge for Right Suite apps: one Rust crate plus one Gradle library module. It exists because no other crate may link JNI or UniFFI: apps reach the `JavaVM`, the application `Context`, the Keystore and the generated Kotlin API through here.
 
-**Use it** in any Right Suite Android app (HeardRight first). **Do not use it** for app-specific exports (model loading, PCM sessions): those live in the app's own cdylib, which links this crate.
+**Use it** in any Right Suite Android app (HeardRight first). **Do not use it** for Rust exports beyond the bridge: model loading and PCM sessions are `rightkit-dictation-ffi` (feature `session`), linked into the app's own cdylib beside this crate. The Kotlin `dictation` package here records audio and drives that session.
 
 Status: written without compiling or running anything (design: heardright `docs/plans/2026-10-16-android.md`, section 4). See "Unverified".
 
@@ -20,6 +20,7 @@ Status: written without compiling or running anything (design: heardright `docs/
 | Autofill | `android/.../autofill/` | `FormParser` (the form and page of an `AssistStructure`; visible fields only, https pages only) and `PendingSave` (one save held in memory, taken once, two-minute limit), `AutofillRules` (when to offer or save, and a saved login's title) and `FillController` (list, choose, reveal, with the root key's lifetime; the app implements `FillScreen`). |
 | Items | `android/.../items/` | `ItemIndex`, `ListItem`, `RowKind`: the rows of a fill-items answer and their search. |
 | Provider | `android/.../provider/` | `AssetLinks` (the relying party's assetlinks file: https, no redirect, size cap, no cache), `CallerPreparation` (the early refusal before a prompt), `CallerFacts` and `CallingApp` (the caller and target JSON Rust reads), `NativeCall` (the native answer envelope; anything unreadable is a refusal) and `CredentialListing` (the passkeys and logins a get request may list). |
+| Dictation | `android/.../dictation/` | `PcmRecorder` (16 kHz mono capture), `DictationEngine` and `DictationEngineHolder` (the host adapts its generated `DictationCore`; one engine, model loaded on demand) and `DictationController` (record, then transcribe; the host maps `DictationStatus` to its wording and declares `RECORD_AUDIO`). |
 | Unlock | `android/.../unlock/` | `DeviceUnlockKey` (a biometric Keystore key around a root key; the app supplies alias, blob location and associated data as `DeviceUnlockConfig`), `UnlockController` (lock, unlock and enrolment; the app maps `UnlockNotice` to its wording) and `VerifiedRunner` (prompt, one call with the root key, wipe). `androidx.biometric` brings its own biometric permissions into the app's merged manifest. |
 | Scripts | `scripts/` | Toolchain bootstrap and build, both PowerShell and sh, one pins file. See `TOOLCHAIN.md`. |
 

@@ -1,0 +1,50 @@
+#if os(iOS)
+import Foundation
+import RightKitStore
+import UIKit
+
+/// The system effects a dictation host runs for a finished transcript or a spoken command.
+/// Status wording and telemetry stay with the host.
+@available(iOSApplicationExtension, unavailable)
+@MainActor
+public enum DictationPlatformActions {
+    /// Copies text that stays on this device. The fields carry the character count, session and
+    /// pasteboard readback, never the text.
+    public static func copyPrivately(
+        _ text: String,
+        sessionID: String,
+        extraFields: [String: Any] = [:]
+    ) -> (receipt: PasteboardWriteReceipt, fields: [String: Any]) {
+        let receipt = UIPasteboard.general.setPrivateText(text)
+        var fields = extraFields
+        fields["chars"] = text.count
+        fields["session_id"] = sessionID
+        fields.merge(receipt.traceFields) { current, _ in current }
+        return (receipt, fields)
+    }
+
+    /// `.settings` opens this app's page in Settings; other targets open their URL.
+    public static func open(_ target: IOSOpenTarget, browserURL: URL) {
+        let url: URL
+        if target == .settings, let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+            url = settingsURL
+        } else {
+            url = target.url(browserURL: browserURL)
+        }
+        UIApplication.shared.open(url)
+    }
+
+    /// False when the name cannot form a Shortcuts URL. `completion` reports whether it opened.
+    @discardableResult
+    public static func runShortcut(
+        named name: String,
+        completion: @escaping @MainActor @Sendable (_ opened: Bool) -> Void
+    ) -> Bool {
+        guard let url = IOSVoiceCommandParser.shortcutURL(named: name) else { return false }
+        UIApplication.shared.open(url, options: [:]) { opened in
+            Task { @MainActor in completion(opened) }
+        }
+        return true
+    }
+}
+#endif

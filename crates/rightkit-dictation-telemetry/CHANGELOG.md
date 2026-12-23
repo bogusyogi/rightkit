@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- `diagnostics::settings_projection`: the non-secret dictation settings a report carries. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
+
 ## 0.2.6
 
 - New module `diagnostics` (moved from HeardRight, heardright#349): `Diagnostics` collects, exports, reveals, sends and reads the dictation logs and crash reports as one redacted archive; `TelemetrySink` writes the renderer's records through the telemetry writer. The app gives its name, settings, allow list and wording in `DiagnosticsSpec`. Additive.

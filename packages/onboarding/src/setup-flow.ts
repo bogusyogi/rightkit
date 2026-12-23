@@ -67,3 +67,26 @@ export function previewChordKey(
   if (!chord) return null;
   return format(chord)[0] ?? null;
 }
+
+/** The usual `previewChordKey` map: `KeyboardEvent.key` in lower case to a chord token. */
+export const PREVIEW_CHORD_NAMES: ReadonlyMap<string, string> = new Map([
+  ["control", "ctrl"],
+  ["shift", "shift"],
+  ["alt", "alt"],
+  ["meta", "win"],
+  [" ", "space"],
+  ["spacebar", "space"],
+  ["escape", "esc"],
+]);
+
+export type SetupStatusKind = "none" | "micReady" | "audioDetected" | "other";
+
+/**
+ * What a setup status line says, so a step can hide a line its rows already show. `sentences` are the same
+ * copy values the host gave the permissions and recording hooks, never a second literal.
+ */
+export function setupStatusKind(status: string, sentences: { micReady: string; audioDetected: string }): SetupStatusKind {
+  if (!status) return "none";
+  if (status === sentences.micReady) return "micReady";
+  return status === sentences.audioDetected ? "audioDetected" : "other";
+}

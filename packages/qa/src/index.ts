@@ -15,6 +15,8 @@ export * from './control-client.js';
 export * from './dialog.js';
 export * from './storage.js';
 export * from './visual.js';
+export * from './ios-device.js';
+export * from './screenshot-evidence.js';
 export * from './page.js';
 export { CdpClient, connectCdp, type CdpAnyListener, type CdpListener, type CdpParams } from './cdp.js';
 export * as journeys from './journeys/index.js';

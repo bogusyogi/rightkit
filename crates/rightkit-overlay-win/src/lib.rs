@@ -85,6 +85,7 @@ pub mod lease_banner;
 pub mod raster;
 pub mod response_layout;
 pub mod splash;
+pub mod splash_card;
 pub mod splash_progress;
 
 pub use anim::{Animation, Easing, FrameInfo};

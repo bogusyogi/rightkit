@@ -24,3 +24,5 @@ export * from "./react/colorgrid.js";
 export * from "./react/bootstrap.js";
 export * from "./react/fused-titlebar.js";
 export * from "./react/conversation.js";
+export * from "./react/chip-row.js";
+export { collapseList } from "./collapse-list.js";

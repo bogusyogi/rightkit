@@ -41,6 +41,60 @@ export function useProFlag<L extends { kind: string; isPro: boolean }>(
   return state.kind === 'checking' ? fallback() : state.isPro;
 }
 
+/** Pro as three states: null while the lifecycle is still checking, so a screen paints neither answer. */
+export function proState(state: { kind: string; isPro: boolean }): boolean | null {
+  return state.kind === 'checking' ? null : state.isPro;
+}
+
+export function useProState<L extends { kind: string; isPro: boolean }>(lifecycle: SubscribedValue<L>): boolean | null {
+  return proState(useSubscribedValue(lifecycle));
+}
+
+// ---- display values ------------------------------------------------------------------------------
+
+export type AccountDeviceTone = 'ok' | 'warn' | 'muted' | 'danger';
+export interface AccountDeviceStateLabels {
+  active: string;
+  renewing: string;
+  offlineGrace: string;
+  removed: string;
+  revoked: string;
+  /** A state the service added that sent no name. */
+  unknown: string;
+}
+
+/** The words and tone of a device lease state; an unlisted state shows as itself. */
+export function accountDeviceState(state: string, labels: AccountDeviceStateLabels): { text: string; tone: AccountDeviceTone } {
+  switch (state) {
+    case 'active': return { text: labels.active, tone: 'ok' };
+    case 'renewing': return { text: labels.renewing, tone: 'warn' };
+    case 'offline_grace': return { text: labels.offlineGrace, tone: 'warn' };
+    case 'removed': return { text: labels.removed, tone: 'muted' };
+    case 'revoked': return { text: labels.revoked, tone: 'danger' };
+    default: return { text: state || labels.unknown, tone: 'muted' };
+  }
+}
+
+/** A device's last-seen time (Unix milliseconds) in the user's locale; `never` when there is none. */
+export function formatLastSeen(unixMs: number | null, never: string): string {
+  if (unixMs == null) return never;
+  try {
+    return new Date(unixMs).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  } catch {
+    return never;
+  }
+}
+
+/** A session expiry (Unix seconds, as `AppAccountStatus` carries it) as a date; empty when there is none. */
+export function formatSessionExpiry(unixSeconds: number | null): string {
+  if (!unixSeconds) return '';
+  try {
+    return new Date(unixSeconds * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  } catch {
+    return String(unixSeconds);
+  }
+}
+
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 // ---- licence section -----------------------------------------------------------------------------

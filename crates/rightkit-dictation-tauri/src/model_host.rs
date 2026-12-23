@@ -210,6 +210,26 @@ fn local_row(backend: &str) -> Option<&'static str> {
         .then(|| canonical_local_asr_backend(backend))
 }
 
+/// The engine facts a settings or about UI reads.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EngineInfo {
+    pub mode: String,
+    pub cold_load_s: Option<f64>,
+}
+
+/// The running engine's info: the lock-free snapshot, else read under the runtime lock. Blocking:
+/// run it off the async runtime.
+pub fn engine_info() -> Result<EngineInfo, String> {
+    let info = match crate::runtime::engine_info_lock_free() {
+        Some(info) => info,
+        None => runtime_lock_for_commands()?.engine_info()?,
+    };
+    Ok(EngineInfo {
+        mode: info.mode,
+        cold_load_s: info.cold_load_s,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

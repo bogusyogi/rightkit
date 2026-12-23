@@ -93,6 +93,9 @@ final class TranscriptStoreTests: XCTestCase {
         )
         XCTAssertNil(history.clearAll(visible: [], onHydrating: { _ in }))
         XCTAssertEqual(library.all().count, 1)
+        XCTAssertEqual(history.remove([], onHydrating: { _ in }), .nothing)
+        XCTAssertEqual(history.remove([UUID()], onHydrating: { _ in }), .failed(requested: 1, persisted: 0))
+        XCTAssertEqual(library.all().count, 1)
     }
 
     func testLedgerModelsDecodeExistingDefaultsData() throws {

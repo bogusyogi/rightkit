@@ -6,6 +6,7 @@
 - New opt-in `credentials` package (`-Prightkit.credentials=true`, adds `androidx.credentials` 1.5.0): the provider service and its create, get and unlock activities.
 - New `android/release-gates.gradle.kts`: no accessibility service, no placeholder allowlist.
 - New Rust: `proof` (the one `userProof` that signs, 1) and, with the `vault-jni` feature, `vault_jni`.
+- New Kotlin `dictation` package: `PcmRecorder`, `DictationEngine`, `DictationEngineHolder` and `DictationController`; wording comes from the app. Not compiled or run yet.
 - New Kotlin: `autofill.FillController` and `AutofillRules`, `provider.CallerFacts`, `provider.CredentialListing` and `provider.NativeCall`, and `unlock.VerifiedRunner`. The root key is wiped on every exit, including a rejected worker, a finishing activity and a listing that throws.
 
 ## 0.3.8
