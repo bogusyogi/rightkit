@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.12
+
+Written, not compiled.
+
+- `mcp_server` (feature `mcp-server`, off by default): the ChatGPT gateway as a stdio MCP server, `serve(Server)`: the tool table with its schemas and MCP annotations, the strict argument reading, the refusals for tools not offered, and the bounded calls. A host passes its names, instructions and utility tools. Needs `rightkit-mcp` 0.10.3 and `rightkit-agent-tools` 0.4.10.
+- `domains`: the specialist book and the gates of the health, finance and people tools. A host installs `set_host_names` first; without a state folder every book operation is refused `storage`.
+- `memory::push_call`, `memory::search_call` and `memory::profile_areas`: the gate, the specialist's own scope, and no private scope in any other run's search.
+- `google::run_for_agent`, `google_write::run_for_agent` (ten sends an hour, fifty a day), `web_read::read_for_agent` and `browser_tools::agent_gate`: the door and switch checks of those host tools.
+- `set_host_names`, `protected_store::flag`.
+- `remoteReadOnly` now refuses `memory.push`, `browser.start`, `browser.go`, `browser.do`, `browser.handoff`, `google.mail_draft`, `google.mail_label`, `google.mail_archive`, `google.mail_send` and `google.calendar_add` itself, not only when the host's `HostTools::changes_things` names them.
+
 ## 0.1.11
 
 - Requires `rightkit-agent-gateway` 0.4.0 (bogusyogi/rightkit#2126). This crate uses the gateway without its `sql` registry, so nothing changes for it or for Pulse.

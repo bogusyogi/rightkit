@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-remote-gateway"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail."
@@ -12,6 +12,11 @@ include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LIC
 [lib]
 name = "rightkit_remote_gateway"
 path = "src/lib.rs"
+
+[features]
+default = []
+# The ChatGPT gateway as a stdio MCP server (`mcp_server`).
+mcp-server = ["dep:rightkit-mcp", "dep:rightkit-agent-tools"]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
@@ -37,6 +42,8 @@ rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightk
 rightkit-google-apis = { version = "0.2.3", path = "../rightkit-google-apis" }
 rightkit-google-identity = { version = "0.3.0", path = "../rightkit-google-identity" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
+rightkit-mcp = { version = "0.10.3", default-features = false, path = "../rightkit-mcp", optional = true }
+rightkit-agent-tools = { version = "0.4.10", default-features = false, path = "../rightkit-agent-tools", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
