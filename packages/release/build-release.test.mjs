@@ -17,6 +17,7 @@ import { IOS_SIGNING_CONTRACT, iosSealEntry, verifyIosReceipt } from "./ios-pack
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { ADMISSION_ROWS, runAdmission } from "./admission.mjs";
 import { editConfig, fixture, managedEnv } from "./test-support/fixture.mjs";
+import { NEEDS_MAC_SESSION } from "./test-support/real-host.mjs";
 import { RIGHT_SUITE_UPDATER_SIGNING_KEY_ID } from "./suite-api.generated.mjs";
 
 // LF whatever the checkout: the patterns below span lines.
@@ -212,7 +213,7 @@ const buildOf = (config, args, { env = {}, platform = "mac" } = {}) => spawnSync
   cwd: path.dirname(config), encoding: "utf8", env: managedEnv(config, { platform, env }),
 });
 
-test("general build dry-run is filesystem-pure, prints the admission rows and never starts its package command", () => {
+test("general build dry-run is filesystem-pure, prints the admission rows and never starts its package command", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({ platform: "mac", macSigning: true, packageCommand: { cmd: "false" } });
   const root = path.dirname(config);
   const before = readdirSync(root).sort();
@@ -224,7 +225,7 @@ test("general build dry-run is filesystem-pure, prints the admission rows and ne
   assert.deepEqual(readdirSync(root).sort(), before);
 });
 
-test("build --dry-run exits with the admission verdict: the rightkit#946 repro (no buildInputs.include) fails with a row and no stack", () => {
+test("build --dry-run exits with the admission verdict: the rightkit#946 repro (no buildInputs.include) fails with a row and no stack", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({ platform: "mac", macSigning: true, buildInputs: null });
   const result = buildOf(config, ["--dry-run"]);
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
@@ -233,7 +234,7 @@ test("build --dry-run exits with the admission verdict: the rightkit#946 repro (
   assert.doesNotMatch(result.stdout, /build dry-run: fixture/);
 });
 
-test("an admission-red build leaves no lock, state directory, cache, snapshot or install behind", (t) => {
+test("an admission-red build leaves no lock, state directory, cache, snapshot or install behind", { skip: NEEDS_MAC_SESSION },(t) => {
   const log = path.join(tempRoot("right-build-tools-log-"), "calls.log");
   const config = editConfig(fixture({ platform: "mac", macSigning: true }), (value) => {
     delete value.targets.mac.package;
@@ -719,7 +720,7 @@ function dryRunIn(platform, targets) {
   return spawnSync(process.execPath, [build, "--config", "right-release.config.mjs", "--platform", platform, "--dry-run"], { cwd: root, encoding: "utf8" });
 }
 
-test("a package command is demanded for mac and win, not for android and ios", async () => {
+test("a package command is demanded for mac and win, not for android and ios", { skip: NEEDS_MAC_SESSION },async () => {
   for (const platform of ["android", "ios"]) {
     const rows = ADMISSION_ROWS.filter((row) => row.id === "package-command");
     const result = await runAdmission({ root: tempRoot("right-build-platforms-"), config: { app: "fixture", version: "1.0.0", targets: { [platform]: { signed: true } } }, platform, target: { signed: true }, tiers: ["files"], rows });

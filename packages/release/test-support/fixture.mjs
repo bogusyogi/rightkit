@@ -166,6 +166,8 @@ export function fakeTools({ pnpm = versions.packageManager.split("@")[1], rustc 
   // the credential provider, signtool, the Azure dlib and its metadata (withFakeTools points the Azure variables at the files).
   shim("security", `if (process.argv[2] === "find-identity") console.log('  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Fixture Inc (TEAM123456)"\\n     1 valid identities found');`);
   shim("xcrun", `console.log("{}");`);
+  // The doctor's Windows peer probe (host-dell) asks ssh: no fixture run may reach the owner's Dell.
+  shim("ssh", `process.exit(255);`);
   shim("rightkit-credentials", `console.log("rightkit-credentials 0.2.2");`);
   for (const file of ["signtool.exe", "Azure.CodeSigning.Dlib.dll", "azure-metadata.json"]) writeFileSync(path.join(dir, file), "{}\n");
   shim("rustc", `console.log(process.argv.includes("-vV") ? ${JSON.stringify(`rustc ${rustc} (fixture)\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\nrelease: ${rustc}`)} : "rustc ${rustc} (fixture)");`);

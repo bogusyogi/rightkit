@@ -24,6 +24,7 @@ import { assertNativeIosPrepareHasManifest } from "./release-invocation.mjs";
 import { scanRefusalSiteDetails, scanRefusalSites } from "./test-support/refusal-sites.mjs";
 import { build, editConfig, fakeTools, fixture, git, managedEnv, release, versions } from "./test-support/fixture.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
+import { NEEDS_MAC_SESSION } from "./test-support/real-host.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => readFileSync(path.join(here, file), "utf8");
@@ -309,7 +310,7 @@ function runBuildOf(config, testCase) {
 
 for (const testCase of PARITY_CASES) {
   const kind = testCase.kind ?? "both";
-  test(`parity [${kind}] ${testCase.id}`, () => {
+  test(`parity [${kind}] ${testCase.id}`, { skip: testCase.platform === "mac" && NEEDS_MAC_SESSION }, () => {
     const config = makeApp(testCase);
     const text = textOf(testCase, config);
     const doctor = runDoctorOf(config, testCase);

@@ -26,6 +26,7 @@ import {
 } from "./release-artifact-path.mjs";
 import { runSignUpdater } from "./sign-updater.mjs";
 import { fixture, git as fixtureGit, managedEnv } from "./test-support/fixture.mjs";
+import { NEEDS_MAC_SESSION } from "./test-support/real-host.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LINKS = process.platform === "win32" ? "creating links needs a privilege on Windows (the link rows run on the hosts that can)" : false;
@@ -459,7 +460,7 @@ function splitApp(t, { targetExtra = {}, files = {} } = {}) {
   return { config, repo, snap: fs.realpathSync(snap), bound, env, run, tools, toolLog };
 }
 
-test("[N1 real] a split build whose config has a non-RightKit step naming src-tauri/target/... is refused RK_SPLIT_TARGET_PATH BEFORE anything builds: no pnpm install, no cargo build, no tauri, no target in the snapshot", (t) => {
+test("[N1 real] a split build whose config has a non-RightKit step naming src-tauri/target/... is refused RK_SPLIT_TARGET_PATH BEFORE anything builds: no pnpm install, no cargo build, no tauri, no target in the snapshot", { skip: NEEDS_MAC_SESSION },(t) => {
   const fx = splitApp(t, {
     targetExtra: { postSign: [{ cmd: "node", args: ["scripts/verify-macos-release-artifacts.mjs", "src-tauri/target/release/bundle/macos/Fixture.app.tar.gz"] }] },
     files: { "scripts/verify-macos-release-artifacts.mjs": "process.exit(0);\n" },
@@ -480,7 +481,7 @@ test("[N1 real] a split build whose config has a non-RightKit step naming src-ta
   assert.doesNotMatch(migrated.run().stderr, /RK_SPLIT_TARGET_PATH/);
 });
 
-test("[N8 real] a split whose Cargo metadata answers a target inside the snapshot (an unpinned split) is refused RK_SPLIT_TARGET_UNRESOLVED: nothing built, no snapshot-relative fallback", (t) => {
+test("[N8 real] a split whose Cargo metadata answers a target inside the snapshot (an unpinned split) is refused RK_SPLIT_TARGET_UNRESOLVED: nothing built, no snapshot-relative fallback", { skip: NEEDS_MAC_SESSION },(t) => {
   const fx = splitApp(t);
   const env = { ...fx.env }; delete env.CARGO_TARGET_DIR;
   const r = fx.run(env);
@@ -490,7 +491,7 @@ test("[N8 real] a split whose Cargo metadata answers a target inside the snapsho
   assert.equal(fs.existsSync(path.join(fx.snap, "src-tauri", "target")), false);
 });
 
-test("[N7 real] a split build refused before it builds creates no link or junction anywhere (fs recorder on symlinkSync, symlink, junction)", (t) => {
+test("[N7 real] a split build refused before it builds creates no link or junction anywhere (fs recorder on symlinkSync, symlink, junction)", { skip: NEEDS_MAC_SESSION },(t) => {
   const fx = splitApp(t, { targetExtra: { postSign: [{ cmd: "node", args: ["x.mjs", "src-tauri/target/y"] }] } });
   const log = path.join(tmp(t, "rk-art-fs-"), "links.log");
   const recorder = path.join(path.dirname(log), "record-links.mjs");

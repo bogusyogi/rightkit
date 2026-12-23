@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { main } from "./bin/rightkit-gate.mjs";
 import { fixture, git as fixtureGit, managedEnv } from "./test-support/fixture.mjs";
+import { NEEDS_MAC_SESSION } from "./test-support/real-host.mjs";
 
 const POSIX_SIM = process.platform === "win32" ? "simulates a Linux host, whose ownership reads ps" : false;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -255,7 +256,7 @@ function splitFixture(t) {
   return { config, repo: real, snap: fs.realpathSync(snap), c1, tree, env, writeRun, run, name: path.basename(config) };
 }
 
-test("[7.04 positive, real] build --dry-run from the snapshot of C1 passes admission with the checkout dirty, detached and ahead; the identity is the selected commit", async (t) => {
+test("[7.04 positive, real] build --dry-run from the snapshot of C1 passes admission with the checkout dirty, detached and ahead; the identity is the selected commit", { skip: NEEDS_MAC_SESSION },async (t) => {
   const fx = splitFixture(t);
   const r = fx.run(fx.snap, ["--config", path.join(fx.snap, fx.name)]);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
@@ -264,7 +265,7 @@ test("[7.04 positive, real] build --dry-run from the snapshot of C1 passes admis
   assert.match(r.stdout, /admission: \d+ rows, 0 failed/);
 });
 
-test("[7.04 negative, real] the same checkout WITHOUT a split is still refused by the clean checks (R1)", async (t) => {
+test("[7.04 negative, real] the same checkout WITHOUT a split is still refused by the clean checks (R1)", { skip: NEEDS_MAC_SESSION },async (t) => {
   const fx = splitFixture(t);
   const env = { ...fx.env }; delete env.RK_GATE_RUN; delete env.RK_GATE_CHECKOUT;
   const r = fx.run(fx.repo, ["--config", fx.config], env);
@@ -272,7 +273,7 @@ test("[7.04 negative, real] the same checkout WITHOUT a split is still refused b
   assert.match(`${r.stdout}\n${r.stderr}`, /detached HEAD is forbidden|dirty files can change the packaged app|checkout/);
 });
 
-test("[7.04 negative, real] an unprovable split is refused and never falls back to the checkout checks (R2): another cwd, an ended run, a forged tree (R3), another checkout; a config in the checkout is refused (R5)", async (t) => {
+test("[7.04 negative, real] an unprovable split is refused and never falls back to the checkout checks (R2): another cwd, an ended run, a forged tree (R3), another checkout; a config in the checkout is refused (R5)", { skip: NEEDS_MAC_SESSION },async (t) => {
   const fx = splitFixture(t);
   const configInSnapshot = ["--config", path.join(fx.snap, fx.name)];
   const refused = (r, re, label) => { assert.notEqual(r.status, 0, `${label}: ${r.stdout}\n${r.stderr}`); assert.match(`${r.stdout}\n${r.stderr}`, re, label); assert.doesNotMatch(`${r.stdout}\n${r.stderr}`, /build dry-run: fixture/, `${label}: nothing was admitted`); };

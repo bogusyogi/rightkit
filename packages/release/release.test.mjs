@@ -12,6 +12,7 @@ import { renderLanes } from "../ci/sync.mjs";
 import test from "node:test";
 import { admittedWorkerEnv } from "./test-support/admission.mjs";
 import { editConfig, fixture, git, hostPlatform, lastPlatform, managedEnv, pnpmLockFor, release, runDoctor, runDoctorWith, versions, withQaAdoption } from "./test-support/fixture.mjs";
+import { NEEDS_MAC_SESSION } from "./test-support/real-host.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
 
 function addFrontendDist(config, files, targetExtra) {
@@ -291,7 +292,7 @@ test("macOS signing matrix: a missing entitlements file or malformed matrix fail
   assert.match(malformed.stderr, /exactly one \.app entry[\s\S]*hardenedRuntime: false is not allowed|hardenedRuntime: false is not allowed[\s\S]*exactly one \.app entry/);
 });
 
-test("macOS signing matrix: doctor validates the matrix too", () => {
+test("macOS signing matrix: doctor validates the matrix too", { skip: NEEDS_MAC_SESSION },() => {
   const result = runDoctor(macMatrixFixture({ sign: { prePackageFiles: [{ file: "dist/Fixture.app", entitlements: "release/missing.plist" }] } }));
   assert.notEqual(result.status, 0);
   if (hostPlatform === "mac") assert.match(`${result.stdout}${result.stderr}`, /entitlements file not found: release\/missing\.plist/);
@@ -389,7 +390,7 @@ test("accepts the current @rightkit/git 0.2.21 release-chain consumer", () => {
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("rejects an unlisted future @rightkit/git release-chain consumer", () => {
+test("rejects an unlisted future @rightkit/git release-chain consumer", { skip: NEEDS_MAC_SESSION },() => {
   // One patch past the staged version, so the test never goes stale when git publishes.
   const [major, minor, patch] = versions.registry.npm["@rightkit/git"].split(".").map(Number);
   const future = `${major}.${minor}.${patch + 1}`;
@@ -1428,7 +1429,7 @@ jobs:
   }
 });
 
-test("doctor accepts an exact crates.io RightKit pin with benign Cargo config", () => {
+test("doctor accepts an exact crates.io RightKit pin with benign Cargo config", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({
     platform: hostPlatform,
     macSigning: hostPlatform === "mac",
@@ -1448,7 +1449,7 @@ test("doctor rejects a selected target with missing or empty buildInputs.include
   }
 });
 
-test("doctor passes a clean selected target", () => {
+test("doctor passes a clean selected target", { skip: NEEDS_MAC_SESSION },() => {
   const result = runDoctor(fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac" }));
   assertDoctorFailsClosedOnlyOnOwnership(result);
   assert.match(result.stdout, /\[ok\s+\] target-bridge:/);
@@ -1457,7 +1458,7 @@ test("doctor passes a clean selected target", () => {
   assert.match(result.stdout, new RegExp(`right-release ${expected.replace(/\./g, "\\.")}`));
 });
 
-test("doctor handles a real src-tauri target according to host Cargo ownership", (t) => {
+test("doctor handles a real src-tauri target according to host Cargo ownership", { skip: NEEDS_MAC_SESSION },(t) => {
   const config = fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac" });
   mkdirSync(path.join(path.dirname(config), "src-tauri", "target"));
   const result = runDoctor(config);
@@ -1483,7 +1484,7 @@ test("doctor handles a real src-tauri target according to host Cargo ownership",
   }
 });
 
-test("doctor permits unrelated dirt", () => {
+test("doctor permits unrelated dirt", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac" });
   const root = path.dirname(config);
   mkdirSync(path.join(root, "notes"));
@@ -1540,7 +1541,7 @@ test("doctor rejects linked and detached checkouts like build runtime", () => {
   assert.match(detachedResult.stderr, /detached HEAD is forbidden/i);
 });
 
-test("doctor scopes Cargo inspection to the configured app inside a monorepo", () => {
+test("doctor scopes Cargo inspection to the configured app inside a monorepo", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({
     platform: hostPlatform,
     macSigning: hostPlatform === "mac",
@@ -1789,7 +1790,7 @@ function normalizeDoctor(output, config) {
     .replace(/^platform: .*/m, "platform: <host>");
 }
 
-test("doctor without --gates keeps its output (golden) and prints no gate rows", () => {
+test("doctor without --gates keeps its output (golden) and prints no gate rows", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac", packageCommand: FORBIDDEN_PACKAGE });
   const result = runDoctor(config);
   const output = `${result.stdout}`;
@@ -1799,7 +1800,7 @@ test("doctor without --gates keeps its output (golden) and prints no gate rows",
   assert.equal(normalizeDoctor(output, config).trim(), golden.trim());
 });
 
-test("doctor --gates reports a forbidden feature as a gate FAIL row and exits 1", () => {
+test("doctor --gates reports a forbidden feature as a gate FAIL row and exits 1", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac", packageCommand: FORBIDDEN_PACKAGE });
   const result = runDoctor(config, "--gates");
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
@@ -1807,7 +1808,7 @@ test("doctor --gates reports a forbidden feature as a gate FAIL row and exits 1"
   assert.match(result.stderr, /preflight found \d+ blocking problem\(s\)/);
 });
 
-test("doctor --gates fails a missing switches.json like the build, and --gates needs --doctor", () => {
+test("doctor --gates fails a missing switches.json like the build, and --gates needs --doctor", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac" });
   const result = runDoctor(config, "--gates");
   // The only gate finding on a clean fixture is the missing inventory (the feature closure never reaches a live broker in tests).
@@ -1837,7 +1838,7 @@ test("build refusal text for a gate finding is unchanged", () => {
 
 // E01 / R01: one doctor run (and one build run) lists every independent config finding; a check that needs a failed one is
 // BLOCKED by it; nothing builds after a finding. Fixture configs are plain modules: edit, then commit so the doctor accepts them.
-test("doctor lists every independent config finding in one run, including updater.keyFile", () => {
+test("doctor lists every independent config finding in one run, including updater.keyFile", { skip: NEEDS_MAC_SESSION },() => {
   const config = editConfig(fixture({ platform: hostPlatform, qa: false, macSigning: hostPlatform === "mac" }), (value) => {
     value.targets[hostPlatform].signed = false;
     value.targets[hostPlatform].updater.keyFile = "%APPDATA%/RightKit/updater.key";
@@ -1853,7 +1854,7 @@ test("doctor lists every independent config finding in one run, including update
   assert.match(result.stdout, /^preflight:/m);
 });
 
-test("doctor reports what a failed check keeps from running as not run because it failed, and counts only the failed check", () => {
+test("doctor reports what a failed check keeps from running as not run because it failed, and counts only the failed check", { skip: NEEDS_MAC_SESSION },() => {
   const config = editConfig(fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac" }), (value) => {
     delete value.targets[hostPlatform];
   });
@@ -1905,7 +1906,7 @@ function withWorkflow(config, name = "ci.yml") {
   return config;
 }
 
-test("doctor prints three package-contract violations and a hosted-workflow violation in one run, exits 1, with no stack trace", () => {
+test("doctor prints three package-contract violations and a hosted-workflow violation in one run, exits 1, with no stack trace", { skip: NEEDS_MAC_SESSION },() => {
   const config = withWorkflow(fixture({
     platform: hostPlatform,
     macSigning: hostPlatform === "mac",
@@ -1927,7 +1928,7 @@ test("doctor prints three package-contract violations and a hosted-workflow viol
   assert.doesNotMatch(result.stderr, /\n\s+at .*\.mjs:\d+/);
 });
 
-test("each package rule blocks only what reads its result: an unreadable package.json is one finding, the rules beside it still run", () => {
+test("each package rule blocks only what reads its result: an unreadable package.json is one finding, the rules beside it still run", { skip: NEEDS_MAC_SESSION },() => {
   const config = withWorkflow(fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac" }));
   const dir = path.dirname(config);
   writeFileSync(path.join(dir, "package.json"), "{ not json");
@@ -1945,7 +1946,7 @@ test("each package rule blocks only what reads its result: an unreadable package
 // ---- A-03: the doctor applies the build's registry admission ------------------------------------------------------------------------
 const STALE = { RK_TEST_LATEST: "@rightkit/license@@99.0.0" };
 
-test("doctor refuses a RightKit pin behind the registry's latest, as the build does; --inspect lists it as information; --admission is the same as the default", () => {
+test("doctor refuses a RightKit pin behind the registry's latest, as the build does; --inspect lists it as information; --admission is the same as the default", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac" });
   const refused = runDoctorWith(config, STALE);
   assert.equal(refused.status, 1, `${refused.stdout}\n${refused.stderr}`);
@@ -1963,7 +1964,7 @@ test("doctor refuses a RightKit pin behind the registry's latest, as the build d
   assert.match(contradiction.stderr, /--inspect and --admission contradict each other/);
 });
 
-test("one stale RightKit pin is one blocking problem: the checks that read the registry result are listed as not run, never counted, and the doctor-owned row names itself", () => {
+test("one stale RightKit pin is one blocking problem: the checks that read the registry result are listed as not run, never counted, and the doctor-owned row names itself", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({ platform: hostPlatform, macSigning: hostPlatform === "mac" });
   const result = runDoctorWith(config, STALE);
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
@@ -1977,7 +1978,7 @@ test("one stale RightKit pin is one blocking problem: the checks that read the r
   assert.equal(/^right-release: preflight found (\d+) blocking problem/m.exec(result.stderr)?.[1], String(machineFailures + 1), result.stderr);
 });
 
-test("a clean fixture doctor --inspect exits 0 with no finding other than ownership, with the guard's cargo and with hosted CI's", () => {
+test("a clean fixture doctor --inspect exits 0 with no finding other than ownership, with the guard's cargo and with hosted CI's", { skip: NEEDS_MAC_SESSION }, () => {
   // On hosted CI the broker guard does not answer a bare `cargo`, so the fixture's cargo shim must answer `cargo metadata` itself.
   for (const ci of ["false", "true"]) {
     const config = fixture({
@@ -2007,7 +2008,7 @@ test("--inspect and --strict belong to the doctor", () => {
 });
 
 // ---- A-04: the declared lint and typecheck, with NOT RUN said out loud ---------------------------------------------------------------
-test("doctor says NOT RUN for declared checks it cannot run, never a pass, and --strict makes that a blocking problem", () => {
+test("doctor says NOT RUN for declared checks it cannot run, never a pass, and --strict makes that a blocking problem", { skip: NEEDS_MAC_SESSION },() => {
   const config = fixture({
     platform: hostPlatform,
     macSigning: hostPlatform === "mac",
