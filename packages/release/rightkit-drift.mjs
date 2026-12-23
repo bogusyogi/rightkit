@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
-const CARGO_HEADER = /^\s*\[\s*([^\]]+?)\s*\]\s*(?:#.*)?$/;
+const CARGO_HEADER = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/;
 const CARGO_TARGET = /^target\s*\.\s*(?:'[^']*'|"[^"]*"|[^.'"]+)\s*\./;
 const CARGO_BARE = /^(\s*"?[A-Za-z0-9_-]+"?\s*=\s*")([=^~]?)(\d+\.\d+\.\d+)(")/;
 const CARGO_KEYED = /(\bversion\s*=\s*")([=^~]?)(\d+\.\d+\.\d+)(")/;

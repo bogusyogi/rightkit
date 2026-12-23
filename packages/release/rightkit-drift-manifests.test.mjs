@@ -85,3 +85,8 @@ test("with Windows line ends, a commented header still ends the table before it"
   const cargoToml = '[dependencies.rightkit-x]\r\nversion = "1.0.0"\r\n[dependencies.serde] # json\r\nversion = "1.0.0"\r\n';
   assert.deepEqual(cargoPins(cargoToml).map((p) => [p.name, p.index]), [["rightkit-x", 1]]);
 });
+
+test("an array table such as [[bin]] ends the dependency before it", () => {
+  const cargoToml = '[dependencies.rightkit-x]\nversion = "1.0.0"\n\n[[bin]]\nname = "tool"\npath = "src/tool.rs"\n';
+  assert.deepEqual(cargoPins(cargoToml).map((p) => [p.name, p.index]), [["rightkit-x", 1]]);
+});
