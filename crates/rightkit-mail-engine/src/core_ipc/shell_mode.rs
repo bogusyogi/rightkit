@@ -25,7 +25,7 @@ use rightkit_daemon::supervisor::{
 use rightkit_daemon::{HostExpectation, ERROR_TIMEOUT};
 use serde_json::json;
 
-use super::client::{Endpoint, IpcTransport, Supervision};
+use super::client::{unboxed, Endpoint, IpcTransport, Supervision};
 use super::spawn;
 use super::supervise::{self, CoreStatus, LockMirror};
 use super::{wire, SUBSCRIBE};
@@ -229,7 +229,7 @@ fn subscribe(ep: Arc<Endpoint>, sink: Arc<dyn EventSink>) -> Option<Subscription
     Subscription::spawn(
         config,
         // Each attempt opens a verified connection, so a replaced core is picked up.
-        move || ep.open_unbounded(),
+        unboxed(move || ep.open_unbounded()),
         move |update| match update {
             SubscriptionUpdate::Event(frame) => {
                 sink.emit(wire::event_from_value(frame).unwrap_or(RuntimeEvent::ThreadsInvalidated))
