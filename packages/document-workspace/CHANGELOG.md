@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.23
+
+- PDF forms are filled on the page itself, over the printed fields, as well as in the side list. Fields go by the form's own words. Values are saved by the normal Save or by `Save form`, and closing the panel with unsaved values asks first. Needs `rightkit-pdf` 0.3.9 in the host.
+- Radio buttons without listed options show their choices.
+- The signature pad is white with black ink in every theme and as wide as its dialog.
+- The Fill form, Black out and Pages panels have one title and one Close.
+
 ## 0.3.22
 
 - A refused PDF edit is taken back once. Before, the edit made just before it could be undone too.

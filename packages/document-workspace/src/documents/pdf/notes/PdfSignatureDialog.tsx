@@ -59,9 +59,9 @@ export function PdfSignatureDialog({ onPlace, onClose }: PdfSignatureDialogProps
     }
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     context.clearRect(0, 0, PAD_WIDTH, PAD_HEIGHT);
-    // The pad shows ink in the system text colour so it reads in light and dark themes.
-    context.strokeStyle = "CanvasText";
-    context.fillStyle = "CanvasText";
+    // Black ink on a white pad in both themes, because that is how it lands on the page.
+    context.strokeStyle = "#111";
+    context.fillStyle = "#111";
     context.lineWidth = PAD_LINE_WIDTH;
     context.lineCap = "round";
     context.lineJoin = "round";
@@ -132,7 +132,7 @@ export function PdfSignatureDialog({ onPlace, onClose }: PdfSignatureDialogProps
   };
 
   const buttonClass =
-    "rounded border px-3 py-1.5 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-40";
+    "rounded-lg border px-3 py-1.5 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-40";
 
   return (
     <div
@@ -146,8 +146,8 @@ export function PdfSignatureDialog({ onPlace, onClose }: PdfSignatureDialogProps
       }}
     >
       <div
-        className="flex max-w-[92vw] flex-col gap-3 rounded p-4"
-        style={{ background: "var(--panel)", color: "var(--paper)" }}
+        className="flex max-w-[92vw] flex-col gap-3 rounded-xl p-5 shadow-xl"
+        style={{ background: "var(--panel)", color: "var(--paper)", width: PAD_WIDTH + 40 }}
       >
         <h2 id={titleId} className="text-base font-semibold">
           Place a drawn signature
@@ -159,11 +159,11 @@ export function PdfSignatureDialog({ onPlace, onClose }: PdfSignatureDialogProps
           ref={padRef}
           role="img"
           aria-label="Signature pad. Draw with a mouse, trackpad or pen."
-          className="rounded border"
+          className="rounded-lg border"
           style={{
-            width: PAD_WIDTH,
-            maxWidth: "100%",
-            height: PAD_HEIGHT,
+            width: "100%",
+            aspectRatio: `${PAD_WIDTH} / ${PAD_HEIGHT}`,
+            background: "#fff",
             touchAction: "none",
             borderColor: "var(--muted)",
             cursor: busy ? "default" : "crosshair",

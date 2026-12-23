@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import { describeAreaCount, type RedactArea } from "./pdfRedactModel.js";
 
 // Lists the marked areas and runs the one confirmation. Every area can be removed from this list
@@ -14,7 +14,6 @@ export interface PdfRedactBarProps {
   onRemove: (id: string) => void;
   /** Runs the redaction once the user has confirmed. */
   onConfirm: () => void;
-  onClose: () => void;
 }
 
 export function PdfRedactBar({
@@ -24,25 +23,14 @@ export function PdfRedactBar({
   savedName,
   onRemove,
   onConfirm,
-  onClose,
 }: PdfRedactBarProps) {
   const [confirming, setConfirming] = useState(false);
-  const headingId = useId();
   const count = areas.length;
 
   return (
-    <section aria-labelledby={headingId} style={panelStyle}>
-      <header style={headerStyle}>
-        <h2 id={headingId} style={headingStyle}>
-          Redact
-        </h2>
-        <button type="button" onClick={onClose} className="vr-press vr-focus" style={textButton}>
-          Close
-        </button>
-      </header>
-
+    <div style={panelStyle}>
       <p style={noteStyle} aria-live="polite">
-        {describeAreaCount(count)} Drag on a page to mark an area. Redacting removes the text, images
+        {describeAreaCount(count)} Blacking out removes the text, images
         and drawings under each area from a new copy. The original file is not changed.
       </p>
 
@@ -83,7 +71,7 @@ export function PdfRedactBar({
       {confirming ? (
         <div style={confirmStyle}>
           <p style={errorStyle}>
-            Redact {count} {count === 1 ? "area" : "areas"} and save a copy? The content under the
+            Black out {count} {count === 1 ? "area" : "areas"} and save a copy? The content under the
             marked areas will be gone from the copy.
           </p>
           <div style={footerStyle}>
@@ -106,7 +94,7 @@ export function PdfRedactBar({
               className="vr-press vr-focus"
               style={primaryButton}
             >
-              Save redacted copy…
+              Save blacked-out copy…
             </button>
           </div>
         </div>
@@ -120,11 +108,11 @@ export function PdfRedactBar({
             className="vr-press vr-focus"
             style={primaryButton}
           >
-            {busy ? "Redacting" : "Redact…"}
+            {busy ? "Blacking out" : "Black out…"}
           </button>
         </div>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -132,22 +120,9 @@ const panelStyle = {
   display: "flex",
   flexDirection: "column",
   gap: 12,
-  padding: 16,
-  minWidth: 260,
-  maxWidth: 360,
+  paddingTop: 8,
   color: "var(--paper)",
-  background: "var(--ink)",
-  border: "1px solid var(--muted-2)",
-  borderRadius: 8,
 } as const;
-
-const headerStyle = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-} as const;
-
-const headingStyle = { margin: 0, fontSize: 15, fontWeight: 600 } as const;
 
 const noteStyle = { margin: 0, fontSize: 12, color: "var(--muted)" } as const;
 

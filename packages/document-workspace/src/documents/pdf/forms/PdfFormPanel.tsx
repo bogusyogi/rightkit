@@ -1,131 +1,41 @@
-import { useId, useMemo, useState } from "react";
-import type { PdfFormField, PdfFormFieldInput } from "./pdfFormsBridge.js";
+import { useId } from "react";
+import type { PdfFormField } from "./pdfFormsBridge.js";
+import {
+  fieldLabel,
+  isStateChoice,
+  type PdfFormDraft,
+  type PdfFormDrafts,
+  unsupportedReason,
+} from "./usePdfFormDrafts.js";
 
-// Fills the fields of a PDF form. Only the fields the user changed are sent; a field left as it was
-// is not written. Fields that this version cannot fill (signature, push button, unknown) are shown
-// with the reason and are never edited.
-
-type Draft =
-  | { kind: "text"; text: string }
-  | { kind: "checked"; checked: boolean }
-  | { kind: "choice"; choice: string }
-  | { kind: "choices"; choices: string[] };
-
-const UNSUPPORTED_REASON: Partial<Record<PdfFormField["kind"], string>> = {
-  signature: "Signature fields cannot be filled here.",
-  push_button: "Buttons cannot be filled here.",
-  unknown: "This kind of field cannot be filled here.",
-};
-
-function draftOf(field: PdfFormField): Draft {
-  switch (field.kind) {
-    case "checkbox":
-      return { kind: "checked", checked: field.checked === true };
-    case "radio":
-      return { kind: "choice", choice: field.value ?? "" };
-    case "list":
-      return field.multiSelect
-        ? { kind: "choices", choices: [...field.selected] }
-        : { kind: "choice", choice: field.value ?? "" };
-    case "combo":
-      return field.editableCombo
-        ? { kind: "text", text: field.value ?? "" }
-        : { kind: "choice", choice: field.value ?? "" };
-    default:
-      return { kind: "text", text: field.value ?? "" };
-  }
-}
-
-function sameDraft(a: Draft, b: Draft): boolean {
-  if (a.kind === "text" && b.kind === "text") return a.text === b.text;
-  if (a.kind === "checked" && b.kind === "checked") return a.checked === b.checked;
-  if (a.kind === "choice" && b.kind === "choice") return a.choice === b.choice;
-  if (a.kind === "choices" && b.kind === "choices") {
-    return a.choices.length === b.choices.length && a.choices.every((c, i) => c === b.choices[i]);
-  }
-  return false;
-}
-
-function toInput(field: PdfFormField, draft: Draft): PdfFormFieldInput {
-  switch (draft.kind) {
-    case "text":
-      return { name: field.name, value: { kind: "text", text: draft.text } };
-    case "checked":
-      return { name: field.name, value: { kind: "checked", checked: draft.checked } };
-    case "choice":
-      return { name: field.name, value: { kind: "choice", choice: draft.choice } };
-    case "choices":
-      return { name: field.name, value: { kind: "choices", choices: draft.choices } };
-  }
-}
-
-/** The part of a field name after the last dot, shown as the label. The full name is the title. */
-function shortName(name: string): string {
-  const dot = name.lastIndexOf(".");
-  return dot >= 0 ? name.slice(dot + 1) : name;
-}
+// Lists the fields of a PDF form beside the page. The same fields can be filled on the page itself.
+// Only changed fields are saved. Fields that cannot be filled are shown with the reason.
 
 export interface PdfFormPanelProps {
   fields: readonly PdfFormField[];
+  drafts: PdfFormDrafts;
   busy: boolean;
   /** Set when the last save failed; shown in plain words. */
   error: string | null;
-  /** Called with only the changed fields. Not called when nothing changed. */
-  onSave: (inputs: PdfFormFieldInput[]) => void;
-  onClose: () => void;
+  onSave: () => void;
 }
 
-export function PdfFormPanel({ fields, busy, error, onSave, onClose }: PdfFormPanelProps) {
-  const initial = useMemo(() => {
-    const map = new Map<string, Draft>();
-    for (const field of fields) map.set(field.name, draftOf(field));
-    return map;
-  }, [fields]);
-  const [drafts, setDrafts] = useState<Map<string, Draft>>(() => new Map(initial));
-  const headingId = useId();
-
-  const changed = fields.flatMap((field) => {
-    const draft = drafts.get(field.name);
-    const original = initial.get(field.name);
-    if (!draft || !original || field.readOnly || !isFillable(field)) return [];
-    return sameDraft(draft, original) ? [] : [toInput(field, draft)];
-  });
-
-  const setDraft = (name: string, draft: Draft) => {
-    setDrafts((current) => new Map(current).set(name, draft));
-  };
-
-  const submit = () => {
-    if (changed.length === 0) return;
-    onSave(changed);
-  };
-
+export function PdfFormPanel({ fields, drafts, busy, error, onSave }: PdfFormPanelProps) {
+  const count = drafts.changed.length;
   return (
-    <section aria-labelledby={headingId} className="pdfFormPanel" style={panelStyle}>
-      <header style={headerStyle}>
-        <h2 id={headingId} style={headingStyle}>
-          Fill in form
-        </h2>
-        <button type="button" onClick={onClose} className="vr-press vr-focus" style={textButton}>
-          Close
-        </button>
-      </header>
-
-      {fields.length === 0 ? (
-        <p style={noteStyle}>This document has no fillable form fields.</p>
-      ) : (
-        <div style={listStyle}>
-          {fields.map((field) => (
-            <FieldRow
-              key={field.name}
-              field={field}
-              draft={drafts.get(field.name) ?? initial.get(field.name)}
-              onChange={(draft) => setDraft(field.name, draft)}
-              disabled={busy}
-            />
-          ))}
-        </div>
-      )}
+    <div className="pdfFormPanel" style={panelStyle}>
+      <p style={noteStyle}>Type in the blue boxes on the page, or in this list.</p>
+      <div style={listStyle}>
+        {fields.map((field) => (
+          <FieldRow
+            key={field.name}
+            field={field}
+            draft={drafts.valueOf(field)}
+            onChange={(draft) => drafts.setValue(field, draft)}
+            disabled={busy}
+          />
+        ))}
+      </div>
 
       {error ? (
         <p role="alert" style={errorStyle}>
@@ -135,26 +45,31 @@ export function PdfFormPanel({ fields, busy, error, onSave, onClose }: PdfFormPa
 
       <footer style={footerStyle}>
         <span style={noteStyle} aria-live="polite">
-          {changed.length === 0
-            ? "No values changed."
-            : `${changed.length} ${changed.length === 1 ? "value" : "values"} will be saved.`}
+          {count === 0 ? "Nothing changed yet." : `${count} ${count === 1 ? "value" : "values"} not saved.`}
         </span>
-        <button
-          type="button"
-          onClick={submit}
-          disabled={busy || changed.length === 0}
-          className="vr-press vr-focus"
-          style={primaryButton}
-        >
-          {busy ? "Saving" : "Save form"}
-        </button>
+        <span style={{ display: "flex", gap: 4 }}>
+          <button
+            type="button"
+            onClick={drafts.discard}
+            disabled={busy || count === 0}
+            className="vr-press vr-focus disabled:opacity-40"
+            style={textButton}
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            onClick={onSave}
+            disabled={busy || count === 0}
+            className="vr-press vr-focus disabled:opacity-40"
+            style={primaryButton}
+          >
+            {busy ? "Saving" : "Save form"}
+          </button>
+        </span>
       </footer>
-    </section>
+    </div>
   );
-}
-
-function isFillable(field: PdfFormField): boolean {
-  return UNSUPPORTED_REASON[field.kind] === undefined;
 }
 
 function FieldRow({
@@ -164,18 +79,18 @@ function FieldRow({
   disabled,
 }: {
   field: PdfFormField;
-  draft: Draft | undefined;
-  onChange: (draft: Draft) => void;
+  draft: PdfFormDraft;
+  onChange: (draft: PdfFormDraft) => void;
   disabled: boolean;
 }) {
   const id = useId();
   const label = (
     <span style={labelStyle} title={field.name}>
-      {shortName(field.name)}
+      {fieldLabel(field)}
       {field.required ? <span aria-hidden="true"> *</span> : null}
     </span>
   );
-  const unsupported = UNSUPPORTED_REASON[field.kind];
+  const unsupported = unsupportedReason(field);
   if (unsupported) {
     return (
       <div style={rowStyle}>
@@ -187,7 +102,7 @@ function FieldRow({
   const locked = disabled || field.readOnly;
   const note = field.readOnly ? <span style={noteStyle}>Read only</span> : null;
 
-  if (field.kind === "checkbox" && draft?.kind === "checked") {
+  if (field.kind === "checkbox" && draft.kind === "checked") {
     return (
       <div style={rowStyle}>
         <label htmlFor={id} style={checkLabelStyle}>
@@ -198,20 +113,27 @@ function FieldRow({
             disabled={locked}
             onChange={(event) => onChange({ kind: "checked", checked: event.target.checked })}
           />
-          {shortName(field.name)}
+          {fieldLabel(field)}
         </label>
         {note}
       </div>
     );
   }
 
-  if (field.kind === "radio" && draft?.kind === "choice") {
+  if (isStateChoice(field) && draft.kind === "choice") {
+    // A group of buttons often names its answers only by state.
+    const options = field.options.length
+      ? field.options.filter((option) => field.onStates.includes(option.export))
+      : [];
+    const choices = options.length
+      ? options
+      : field.onStates.map((state) => ({ export: state, label: state }));
     return (
       <fieldset style={fieldsetStyle} disabled={locked}>
         <legend style={labelStyle} title={field.name}>
-          {shortName(field.name)}
+          {fieldLabel(field)}
         </legend>
-        {field.options.map((option) => {
+        {choices.map((option) => {
           const optionId = `${id}-${option.export}`;
           return (
             <label key={option.export} htmlFor={optionId} style={checkLabelStyle}>
@@ -232,11 +154,11 @@ function FieldRow({
     );
   }
 
-  if (field.kind === "combo" && !field.editableCombo && draft?.kind === "choice") {
+  if (field.kind === "combo" && !field.editableCombo && draft.kind === "choice") {
     return (
       <div style={rowStyle}>
         <label htmlFor={id} style={labelStyle} title={field.name}>
-          {shortName(field.name)}
+          {fieldLabel(field)}
         </label>
         <select
           id={id}
@@ -257,12 +179,12 @@ function FieldRow({
     );
   }
 
-  if (field.kind === "list" && draft) {
+  if (field.kind === "list") {
     if (draft.kind === "choices") {
       return (
         <div style={rowStyle}>
           <label htmlFor={id} style={labelStyle} title={field.name}>
-            {shortName(field.name)}
+            {fieldLabel(field)}
           </label>
           <select
             id={id}
@@ -291,7 +213,7 @@ function FieldRow({
       return (
         <div style={rowStyle}>
           <label htmlFor={id} style={labelStyle} title={field.name}>
-            {shortName(field.name)}
+            {fieldLabel(field)}
           </label>
           <select
             id={id}
@@ -314,7 +236,7 @@ function FieldRow({
   }
 
   // Text fields and editable combo boxes.
-  const text = draft?.kind === "text" ? draft.text : "";
+  const text = draft.kind === "text" ? draft.text : "";
   const common = {
     id,
     value: text,
@@ -327,7 +249,7 @@ function FieldRow({
   return (
     <div style={rowStyle}>
       <label htmlFor={id} style={labelStyle} title={field.name}>
-        {shortName(field.name)}
+        {fieldLabel(field)}
         {field.required ? <span aria-hidden="true"> *</span> : null}
       </label>
       {field.multiline ? (
@@ -342,30 +264,19 @@ function FieldRow({
 
 const panelStyle = {
   display: "flex",
+  minHeight: 0,
+  flex: 1,
   flexDirection: "column",
   gap: 12,
-  padding: 16,
-  minWidth: 260,
-  maxWidth: 360,
   color: "var(--paper)",
-  background: "var(--ink)",
-  border: "1px solid var(--muted-2)",
-  borderRadius: 8,
 } as const;
-
-const headerStyle = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-} as const;
-
-const headingStyle = { margin: 0, fontSize: 15, fontWeight: 600 } as const;
 
 const listStyle = {
   display: "flex",
   flexDirection: "column",
   gap: 10,
-  maxHeight: "60vh",
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
 } as const;
 
