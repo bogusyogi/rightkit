@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- New command `rightkit-vault-wasm-build`: the reproducible build of `rightkit-vault-wasm` for a web app. It refuses a crate or `wasm-bindgen` version that differs from the exact pin, and takes the memory ceiling from `WASM_HEAP_CEILING_BYTES`.
 
 - New page controllers: `createItemPane`, `createItemEditor`, `createSyncPass`, `createPrfPanel`, `createRevokedGate`, and the adapters that give `@rightkit/vault-ui` the web worker (`describedGuard`, `generatorVault`, `unlockViewSources`, `searchSource`, `totpReader`, `secretReader`, `itemReader`, `firstCollection`).
 - New `describeVaultError` and `describeEnrollError`: the app gives one sentence per code.
