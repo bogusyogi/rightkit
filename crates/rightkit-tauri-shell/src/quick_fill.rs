@@ -58,12 +58,12 @@ pub fn plugin(config: QuickFillConfig) -> TauriPlugin<Wry> {
             }
             Ok(())
         })
-        .on_event(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                imp::shutdown(app);
-            }
-        })
         .build()
+}
+
+/// Gives the hotkey back. The shell calls it at exit before it stops the engine, so no press asks an engine that is gone.
+pub(crate) fn release(app: &tauri::AppHandle<Wry>) {
+    imp::shutdown(app);
 }
 
 #[cfg(not(windows))]
