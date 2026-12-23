@@ -9,3 +9,9 @@ Use `owner.DefaultGuards()` with hidden launches. A failed snapshot, location or
 On macOS the owner's private token file check reads the file's ACL with `fgetattrlist` through the Go standard library, so the module needs no cgo and builds under gate's `CGO_ENABLED=0`. The check refuses any ACL entry that is not a deny entry, an invalid reply and any unexpected error.
 
 Track shared QA migration in #2320. Existing journeys remain until the Go programs match their observed results on the same signed releases.
+
+## Binary and browser journeys
+
+`e2e` runs a command-line binary and its daemon inside a sandbox, drives its terminal interface, reads its SQLite database, serves model provider stubs and drives a Chromium page. A consumer calls `e2e.Configure` with one `e2e.Product` value before any journey runs: its names, environment variable names, route file, model ids and trust prompt text.
+
+`webdriver` is a WebDriver client for XCUITest journeys. The consumer passes the name of its endpoint variable to `EndpointFromEnvironment`.
