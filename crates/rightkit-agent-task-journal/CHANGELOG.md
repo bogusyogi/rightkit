@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- Additive: `claude_cli::strip_disallow_all` and `only_server_tools_args`, `tool_result::split_image` and `cap_text`, `receipts::shows_no_effect` and `finished_calls`. Not compiled here.
 - Additive, feature `drive-sync`: `Carrier` and `CarrierReport`, the journal records over a `rightkit_sync::Backend` change feed with persisted cursors. Adds optional dependencies `rightkit-sync` and `rightkit-time`. Not compiled here.
 - Additive: `parse_request_params`, `check_request`, `request_result` for the tools-off question task. Not compiled here.
 - Additive: `claude_cli::codex_candidates`, where the Codex CLI is usually installed. Not compiled here.

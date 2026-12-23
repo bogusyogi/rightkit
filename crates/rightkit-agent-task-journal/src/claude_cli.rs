@@ -39,6 +39,63 @@ pub fn tools_are_off_args(all: &[&str]) -> bool {
         && !all.iter().any(|a| forbidden.contains(a))
 }
 
+/// Takes the `--disallowedTools *` pairs out of `args`, for a run that names its allowed tools.
+pub fn strip_disallow_all(args: &mut Vec<String>) {
+    let mut at = 0;
+    while at + 1 < args.len() {
+        if args[at] == "--disallowedTools" && args[at + 1] == "*" {
+            args.drain(at..at + 2);
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// Whether launch arguments give a run exactly the tools of one MCP server: built-in tools off,
+/// MCP strict, the one `--mcp-config` is `config`, the one allow list names only tools of `server`
+/// without wildcards, and nothing adds a directory or a permission bypass. Fails closed.
+pub fn only_server_tools_args(all: &[&str], config: &Path, server: &str) -> bool {
+    let tools_empty = all
+        .iter()
+        .rposition(|a| *a == "--tools")
+        .is_some_and(|i| all.get(i + 1).is_some_and(|next| next.is_empty()));
+    let forbidden = [
+        "--dangerously-skip-permissions",
+        "--permission-mode",
+        "--add-dir",
+        "--allow-dangerously-skip-permissions",
+    ];
+    let prefix = format!("mcp__{server}__");
+    let config_flags = all.iter().filter(|a| **a == "--mcp-config").count();
+    let config_ok = config_flags == 1
+        && all
+            .iter()
+            .position(|a| *a == "--mcp-config")
+            .and_then(|i| all.get(i + 1))
+            .is_some_and(|p| Path::new(p) == config);
+    let allowed_flags = all
+        .iter()
+        .filter(|a| matches!(**a, "--allowedTools" | "--allowed-tools"))
+        .count();
+    let allowed_ok = allowed_flags == 1
+        && all
+            .iter()
+            .position(|a| matches!(*a, "--allowedTools" | "--allowed-tools"))
+            .and_then(|i| all.get(i + 1))
+            .is_some_and(|list| {
+                !list.is_empty()
+                    && list
+                        .split(',')
+                        .all(|t| t.starts_with(&prefix) && !t.contains('*'))
+            });
+    tools_empty
+        && all.contains(&"--strict-mcp-config")
+        && config_ok
+        && allowed_ok
+        && !all.contains(&"--disallowedTools")
+        && !all.iter().any(|a| forbidden.contains(a))
+}
+
 /// The places the Claude Code executable is usually installed, in lookup order, and the file names
 /// to look for on `PATH`. `appdata` is the `APPDATA` folder (used on Windows only).
 pub fn claude_candidates(
