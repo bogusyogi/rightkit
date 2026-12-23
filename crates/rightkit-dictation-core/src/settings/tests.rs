@@ -1,4 +1,5 @@
 use super::*;
+use rightkit_transcript_library::history::HistoryRetention;
 
 const TEST_LEGAL_CONTRACT: &str = r#"{"acceptanceVersion":"heardright-test-1","materialSha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
 

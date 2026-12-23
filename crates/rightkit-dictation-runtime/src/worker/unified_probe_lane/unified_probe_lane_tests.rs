@@ -1241,6 +1241,17 @@ fn multi_piece_word_uses_first_piece_start() {
     assert_eq!(onset, Some((0.5 * SAMPLE_RATE as f32).round() as usize));
 }
 
+/// The voice detector has no model, so only the audio itself decides the cut.
+fn cut_without_a_voice_model(
+    onset: Option<usize>,
+    skip_reason: Option<&'static str>,
+    speech_start: Option<usize>,
+    pcm: &[f32],
+) -> TriggerAudioCut {
+    let mut vad = crate::vad::SpeechVad::with_model_path(None);
+    resolve_trigger_audio_cut(onset, skip_reason, speech_start, pcm, &mut vad)
+}
+
 #[test]
 fn terminal_cut_uses_confident_static15_seam() {
     let onset = 72_000;
@@ -1248,7 +1259,7 @@ fn terminal_cut_uses_confident_static15_seam() {
     let mut pcm = vec![0.4; 80_000];
     pcm[pause.clone()].fill(0.0);
     pcm[onset..].fill(0.9);
-    let cut = resolve_trigger_audio_cut(Some(onset), None, Some(1_000), &pcm);
+    let cut = cut_without_a_voice_model(Some(onset), None, Some(1_000), &pcm);
     let TriggerAudioCut::Cut {
         onset_sample,
         cut_at,
@@ -1273,7 +1284,7 @@ fn terminal_cut_without_a_pause_still_cuts_at_the_kws_onset() {
     let mut pcm = vec![0.3; 80_000];
     pcm[20_000..24_000].fill(0.0);
     assert_eq!(
-        resolve_trigger_audio_cut(Some(onset), None, Some(1_000), &pcm),
+        cut_without_a_voice_model(Some(onset), None, Some(1_000), &pcm),
         TriggerAudioCut::Cut {
             onset_sample: onset,
             cut_at: onset,
@@ -1288,7 +1299,7 @@ fn terminal_cut_without_a_pause_still_cuts_at_the_kws_onset() {
 fn terminal_cut_on_flat_audio_cuts_at_the_kws_onset() {
     let pcm = vec![0.3; 40_000];
     assert_eq!(
-        resolve_trigger_audio_cut(Some(40_000), None, Some(1_000), &pcm),
+        cut_without_a_voice_model(Some(40_000), None, Some(1_000), &pcm),
         TriggerAudioCut::Cut {
             onset_sample: 40_000,
             cut_at: 40_000,
@@ -1303,7 +1314,7 @@ fn terminal_cut_on_flat_audio_cuts_at_the_kws_onset() {
 fn a_command_with_no_dictation_before_it_keeps_the_full_buffer() {
     let pcm = vec![0.3; 40_000];
     assert_eq!(
-        resolve_trigger_audio_cut(Some(1_000), None, Some(1_000), &pcm),
+        cut_without_a_voice_model(Some(1_000), None, Some(1_000), &pcm),
         TriggerAudioCut::FullBuffer {
             reason: "no_precommand_speech"
         }
@@ -1314,19 +1325,19 @@ fn a_command_with_no_dictation_before_it_keeps_the_full_buffer() {
 fn missing_or_implausible_onset_uses_typed_full_buffer_fallback() {
     let pcm = vec![0.0; 30_000];
     assert!(matches!(
-        resolve_trigger_audio_cut(None, None, Some(1_000), &pcm),
+        cut_without_a_voice_model(None, None, Some(1_000), &pcm),
         TriggerAudioCut::FullBuffer {
             reason: "no_timestamps"
         }
     ));
     assert!(matches!(
-        resolve_trigger_audio_cut(Some(40_000), None, Some(1_000), &pcm),
+        cut_without_a_voice_model(Some(40_000), None, Some(1_000), &pcm),
         TriggerAudioCut::FullBuffer {
             reason: "implausible"
         }
     ));
     assert!(matches!(
-        resolve_trigger_audio_cut(Some(0), None, None, &pcm),
+        cut_without_a_voice_model(Some(0), None, None, &pcm),
         TriggerAudioCut::FullBuffer {
             reason: "implausible"
         }
