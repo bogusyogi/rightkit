@@ -75,6 +75,32 @@ fn display_matches(path: &Path, display: &str) -> bool {
     }
 }
 
+/// `path` by its text alone: one kind of slash, the Windows long-form prefix folded away, case
+/// folded where [`display_matches`] folds it.
+fn text_form(path: &str) -> String {
+    let mut text = path.replace('/', "\\");
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
+        {
+            text = format!(r"\\{}", &rest[4..]);
+        // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
+        } else if path.starts_with(r"\\?\") && rest.as_bytes().get(1) == Some(&b':') {
+            text = rest.to_string();
+        }
+    }
+    if cfg!(any(windows, target_os = "macos")) {
+        text = text.to_lowercase();
+    }
+    text
+}
+
+/// Whether a [`text_form`] names a network or device location.
+fn is_network(form: &str) -> bool {
+    form.starts_with(r"\\") || form.starts_with(r"\??\")
+}
+
 pub fn normalize_existing_file(path: impl AsRef<Path>) -> Result<PathBuf, ShellError> {
     let path = path.as_ref();
     let meta = std::fs::metadata(path)?;
@@ -197,8 +223,33 @@ impl PathBroker {
         Ok(self.allowed.lock().map_err(poisoned)?.contains(path))
     }
 
+    /// Looking at `\\server\share` on Windows contacts the server and can send it the login, so a
+    /// renderer's network path must match by text something already granted or written.
+    fn refuse_unopened_network(&self, path: &str) -> Result<(), ShellError> {
+        let wanted = text_form(path);
+        if !is_network(&wanted) {
+            return Ok(());
+        }
+        let same = |p: &PathBuf| text_form(&path_to_string(p)) == wanted;
+        if self.allowed.lock().map_err(poisoned)?.iter().any(same)
+            || self
+                .recent_writes
+                .lock()
+                .map_err(poisoned)?
+                .iter()
+                .any(same)
+        {
+            return Ok(());
+        }
+        Err(ShellError::BrokerDenied(format!(
+            "path is not authorized; open it through {} first",
+            self.app()
+        )))
+    }
+
     /// Canonicalise `path` and require it to be a granted existing file.
     pub fn require_file(&self, path: &str) -> Result<String, ShellError> {
+        self.refuse_unopened_network(path)?;
         let normalized = normalize_existing_file(path)?;
         if self.is_granted_normalized(&normalized)? {
             Ok(path_to_string(&normalized))
@@ -211,6 +262,7 @@ impl PathBroker {
     }
 
     pub fn require_write_target(&self, path: &str) -> Result<String, ShellError> {
+        self.refuse_unopened_network(path)?;
         let normalized = normalize_write_target(path)?;
         if self.is_granted_normalized(&normalized)? {
             Ok(path_to_string(&normalized))
@@ -245,6 +297,7 @@ impl PathBroker {
     /// Re-grant a save-as target that was just written (so the renderer cannot ask for any
     /// existing path to be granted).
     pub fn regrant_saved_target(&self, path: &str) -> Result<String, ShellError> {
+        self.refuse_unopened_network(path)?;
         let normalized = normalize_write_target(path)?;
         if !self.was_recently_written(&normalized)? {
             return Err(ShellError::BrokerDenied(format!(
@@ -309,6 +362,7 @@ impl PathBroker {
     /// Opaque URL id for a granted file. One stable live id per file: re-reading after an atomic
     /// edit overlaps in-flight range requests, and rotating would 403 the URL still loading.
     pub fn grant_stream(&self, path: &str) -> Result<String, ShellError> {
+        self.refuse_unopened_network(path)?;
         let normalized = normalize_existing_file(path)?;
         let allowed = self.allowed.lock().map_err(poisoned)?;
         if !allowed.contains(&normalized) {
@@ -391,5 +445,65 @@ impl PathBroker {
     pub fn revoke_site_root(&self, id: &str) -> Result<(), ShellError> {
         self.site_roots.lock().map_err(poisoned)?.remove(id);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod network_path_tests {
+    use super::*;
+
+    #[test]
+    fn unopened_network_paths_are_refused_by_text() {
+        let broker = PathBroker::new();
+        for path in [
+            r"\\server\share\a.md",
+            "//server/share/a.md",
+            r"\/server/share/a.md",
+            r"/\server\share\a.md",
+            r"\\?\UNC\server\share\a.md",
+            r"\\.\pipe\x",
+            "//?/C:/../UNC/server/share/a.md",
+        ] {
+            // A disk look would answer with a not-found or I/O error instead.
+            for result in [
+                broker.require_file(path),
+                broker.require_write_target(path),
+                broker.regrant_saved_target(path),
+                broker.grant_stream(path),
+            ] {
+                assert!(
+                    matches!(result, Err(ShellError::BrokerDenied(_))),
+                    "{path}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_granted_network_path_passes_the_text_check_and_cannot_be_climbed_from() {
+        let broker = PathBroker::new();
+        broker
+            .grant_normalized(PathBuf::from(r"\\?\UNC\server\share\docs\a.md"))
+            .unwrap();
+        for path in [r"\\server\share\docs\a.md", "//server/share/docs/a.md"] {
+            assert!(broker.refuse_unopened_network(path).is_ok(), "{path}");
+        }
+        for path in [
+            r"\\server\share\docs\..\a.md",
+            r"\\server\share\docs\a.md\..\..\b.md",
+            r"\\server\share\other.md",
+        ] {
+            assert!(broker.refuse_unopened_network(path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_local_path_is_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.md");
+        std::fs::write(&file, "x").unwrap();
+        let broker = PathBroker::new();
+        let granted = broker.grant_file(&file).unwrap();
+        assert_eq!(broker.require_file(&granted).unwrap(), granted);
     }
 }
