@@ -312,8 +312,8 @@ commit on `main`, after that package's own checks; neither waits for a green ci 
 - npm: `gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/<name> -f commit=<sha>`
 - crates: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>" -f commit=<sha>`,
   dependencies first. One job per crate, one at a time: clippy with warnings refused, tests, `cargo package`, a check of the packed
-  archive on each Linux feature row, then the upload and the index readback. macOS and Windows are not compiled here; run `ci.yml` on
-  the commit first for a crate with code for them.
+  archive on each Linux feature row, then the upload and the index readback. It compiles on Linux only: publish crates
+  whose macOS and Windows shards were green in a `ci.yml` run. The workflow does not enforce that (GC-T23b).
 
 `publish.yml` needs a qualification receipt that no command writes for a hosted run any more, so the two routes described further
 down publish nothing today. They and the local route in the next paragraph are kept as history.
