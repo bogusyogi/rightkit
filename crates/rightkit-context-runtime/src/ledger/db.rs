@@ -182,6 +182,10 @@ impl LedgerDb {
         Self::open(crate::cache_root().join(LEDGER_INDEX_FILE_NAME))
     }
 
+    pub fn open_default_reader() -> Result<Self, String> {
+        Self::open_reader(crate::cache_root().join(LEDGER_INDEX_FILE_NAME))
+    }
+
     /// Open a Ledger index at an explicit path. Parent directories are created
     /// for a real file, while `:memory:` remains useful for focused tests.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
