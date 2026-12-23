@@ -268,6 +268,18 @@ fn upload_of(
     fal_storage::Upload::of(ctx, fal_storage::UPLOAD_KIND, &paths).map(Some)
 }
 
+/// Name the request to approve in the refusal: a routed one has a provider its caller left out.
+fn with_request(mut refusal: GenError, input: &Value) -> GenError {
+    let mut request = input.clone();
+    if let Some(fields) = request.as_object_mut() {
+        fields.retain(|key, _| !crate::host::approval::TOKEN_FIELDS.contains(&key.as_str()));
+    }
+    if let Some(details) = &mut refusal.details {
+        details["request"] = request;
+    }
+    refusal
+}
+
 /// For `studio.approvals.challenge` (kind [`fal_storage::UPLOAD_KIND`]): the files `request`, a
 /// `generate` input, would upload now, and the id the user was shown. The engine's refusal names
 /// that id in `details.approval`.
@@ -386,7 +398,9 @@ pub fn generate_routed_with(
     // for the provider, or ledger access.
     let upload = upload_of(ctx, &local_refs, &param_refs)?;
     if let Some(upload) = &upload {
-        upload.require_token(input, &req.provider)?;
+        upload
+            .require_token(input, &req.provider)
+            .map_err(|e| with_request(e, input))?;
         fal_storage::fal_key(ctx)?;
     }
 

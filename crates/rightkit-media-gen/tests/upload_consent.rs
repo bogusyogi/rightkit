@@ -48,6 +48,7 @@ fn no_request_field_uploads_a_local_file() {
     let details = refused.details.unwrap();
     assert_eq!(details["approval"]["kind"], "fal_upload");
     assert_eq!(details["paths"], json!([image.to_string_lossy()]));
+    assert_eq!(details["request"], request);
 
     let token = with(
         request.clone(),

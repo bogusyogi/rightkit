@@ -281,7 +281,7 @@ const ENGINE_APPROVALS: readonly string[] = ['fal_upload', 'character_upload', '
  * `{asset_id}`, with `draftId` the hex of the asset's content hash and `displayedHash` that hash (`sha256:...`) from
  * `studio.eyes.status`. `blender_finish` (the owner's confirmation of a Blender product spec and its finishes) takes
  * `{path}` (the spec file) with `draftId` and `displayedHash` both the `draft_id` from `studio.blender.spec.preflight`; the engine
- * then writes the confirmation into the spec. No other kind takes `params`.
+ * then writes the confirmation into the spec. The kinds of a refused request (`approveRefused`) take that request as `params`.
  */
 export async function approveDraft<T>(kind: ApprovalKind, draftId: string, displayedHash: string, params?: Record<string, unknown>): Promise<T> {
   try {
@@ -299,7 +299,9 @@ export async function approveDraft<T>(kind: ApprovalKind, draftId: string, displ
 export async function approveRefused<T>(refusal: unknown, request: Record<string, unknown>): Promise<T> {
   const asked = errorDetails(refusal)?.approval as { kind?: unknown; id?: unknown } | undefined;
   if (typeof asked?.kind !== 'string' || typeof asked.id !== 'string' || !ENGINE_APPROVALS.includes(asked.kind)) throw refusal;
-  return approveDraft<T>(asked.kind as EngineApprovalKind, asked.id, asked.id, request);
+  // A request without a provider is routed by the engine, which names the one it refused.
+  const refused = errorDetails(refusal)?.request as Record<string, unknown> | undefined;
+  return approveDraft<T>(asked.kind as EngineApprovalKind, asked.id, asked.id, refused ?? request);
 }
 
 /** Call a `studio.<area>.<verb>` engine command (the studio crates: rightkit-prompt-recipes, rightkit-media-gen-models, ...). */

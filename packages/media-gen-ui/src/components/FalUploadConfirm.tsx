@@ -6,7 +6,7 @@ import { useConfirm } from '../lib/confirm.js';
 export const FAL_UPLOAD_CONFIRM_CODE = 'upload_confirmation_required';
 
 
-export const FAL_UPLOAD_CONFIRM_TEXT = 'This uploads this image to your fal storage so NanoBanana can read it.';
+export const FAL_UPLOAD_CONFIRM_TEXT = 'This uploads your local files to your fal storage so that the model can read them.';
 
 export function needsFalUploadConfirmation(error: unknown): boolean {
   return errorCode(error) === FAL_UPLOAD_CONFIRM_CODE;
@@ -41,12 +41,12 @@ export function useFalUploadConfirm(): { confirm: (names?: string[], count?: num
   const confirm = useCallback(
     (names: string[] = [], count?: number) =>
       generic({
-        title: 'Upload this image?',
+        title: 'Upload to your fal storage?',
         paragraphs: [FAL_UPLOAD_CONFIRM_TEXT],
         subject: names.length
           ? names.join(', ')
           : count
-            ? `${count} local image${count === 1 ? '' : 's'}`
+            ? `${count} local file${count === 1 ? '' : 's'}`
             : undefined,
         note: 'It goes to your own fal account under your fal key, nowhere else. This approval covers this run only.',
         confirmLabel: 'Confirm'
