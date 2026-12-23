@@ -58,6 +58,8 @@ mod order;
 mod persist;
 mod reader;
 mod release_queue;
+#[cfg(test)]
+mod server_tests;
 mod snapshot;
 mod time;
 mod types;
