@@ -29,4 +29,7 @@ rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 continuous = false
 continuous_reason = "speech service client driven by the caller; thread-spawn is the single reader thread of one connected SpeechClient (blocked on the socket, ends when the connection closes or the client drops), sleep is bounded back-off waiting for a handoff or a retry inside one transcribe call, and detached-child is start_installed_engine, which launches the installed engine app on the caller's request: that engine is a separate process with its own budget and this crate runs no continuous work of its own. The opt-in dictation feature spawns one capture thread per recording, which ends when the caller stops or cancels or at the ten minute limit"
 
+[dev-dependencies]
+tempfile = "3"
+
 # One Cargo workspace and lock per crate (rightkit#1285).

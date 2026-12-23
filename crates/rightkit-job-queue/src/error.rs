@@ -403,3 +403,211 @@ impl From<std::io::Error> for JobError {
         Self::new("io", format!("io error: {e}"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![cfg(feature = "store")]
+    use super::*;
+    use rightkit_db::{DbError, UnreadableCause};
+
+    #[test]
+    fn an_unreadable_database_keeps_a_typed_code() {
+        let unreadable = DbError::Unreadable {
+            path: std::path::PathBuf::from("/data/jobs.sqlite"),
+            cause: UnreadableCause::PermissionDenied,
+            consecutive_failures: 2,
+            quarantine_after: Some(3),
+            source: Box::new(DbError::InvalidDatabasePath),
+        };
+        let e = JobError::from(unreadable);
+        assert_eq!(e.code, DB_UNREADABLE);
+        assert!(e.message.contains("permission denied"), "{}", e.message);
+        assert!(!e.retryable);
+        // Every other database error keeps the plain `db` code it always had.
+        assert_eq!(JobError::from(DbError::ReadPoolClosed).code, "db");
+    }
+
+    fn sqlite(code: i32) -> DbError {
+        DbError::Sqlite(rightkit_db::rusqlite::Error::SqliteFailure(
+            rightkit_db::rusqlite::ffi::Error::new(code),
+            None,
+        ))
+    }
+
+    #[test]
+    fn database_errors_carry_a_typed_classification() {
+        // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26): the file is not a usable database.
+        assert_eq!(
+            JobError::from(sqlite(11)).open_failure(),
+            Some(OpenFailure::Corrupt)
+        );
+        assert_eq!(
+            JobError::from(sqlite(26)).open_failure(),
+            Some(OpenFailure::Corrupt)
+        );
+        assert_eq!(
+            JobError::from(DbError::Integrity("page 3".into())).open_failure(),
+            Some(OpenFailure::Corrupt)
+        );
+        // SQLITE_BUSY (5), SQLITE_FULL (13), SQLITE_READONLY (8): the storage, not the file.
+        assert_eq!(
+            JobError::from(sqlite(5)).open_failure(),
+            Some(OpenFailure::StorageUnavailable(
+                StorageProblem::LockedOrBusy
+            ))
+        );
+        assert_eq!(
+            JobError::from(sqlite(13)).open_failure(),
+            Some(OpenFailure::StorageUnavailable(StorageProblem::DiskFull))
+        );
+        assert_eq!(
+            JobError::from(sqlite(8)).open_failure(),
+            Some(OpenFailure::StorageUnavailable(
+                StorageProblem::ReadOnlyFilesystem
+            ))
+        );
+        // SQLITE_PERM (3): the file cannot be read by this process.
+        assert_eq!(
+            JobError::from(sqlite(3)).open_failure(),
+            Some(OpenFailure::Unreadable(UnreadableCause::PermissionDenied))
+        );
+        assert_eq!(
+            JobError::from(DbError::ReadPoolClosed).open_failure(),
+            Some(OpenFailure::Other)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_open_error_splits_read_failures_from_storage_problems() {
+        fn unreadable(cause: UnreadableCause) -> DbError {
+            DbError::Unreadable {
+                path: std::path::PathBuf::from("/data/jobs.sqlite"),
+                cause,
+                consecutive_failures: 0,
+                quarantine_after: None,
+                source: Box::new(DbError::InvalidDatabasePath),
+            }
+        }
+        assert_eq!(
+            JobError::from(unreadable(UnreadableCause::IoReadFailure)).open_failure(),
+            Some(OpenFailure::Unreadable(UnreadableCause::IoReadFailure))
+        );
+        assert_eq!(
+            JobError::from(unreadable(UnreadableCause::StorageUnavailable(
+                StorageProblem::DeviceNotReady
+            )))
+            .open_failure(),
+            Some(OpenFailure::StorageUnavailable(
+                StorageProblem::DeviceNotReady
+            ))
+        );
+    }
+
+    #[test]
+    fn errors_that_never_touched_the_database_have_no_classification() {
+        assert_eq!(JobError::new("config", "bad").open_failure(), None);
+        assert_eq!(JobError::bad_input("x").open_failure(), None);
+        // The classification takes no part in equality.
+        let a = JobError::from(sqlite(5));
+        let mut b = a.clone();
+        b.db_failure = None;
+        assert_eq!(a, b);
+    }
+}
+
+/// Every open path classifies a file that is not a database as `Corrupt`, keeps the wire code and
+/// leaves the file where it was unless the recovery policy allows moving it. The file is made up
+/// bytes in a temporary directory.
+#[cfg(test)]
+mod restored_open_failure_tests {
+    #![cfg(feature = "store")]
+    use crate::db::{DbOptions, RecoveryAction, RecoveryPolicy, UnreadablePolicy};
+    use crate::{JobStore, OpenFailure, StoreConfig};
+
+    #[test]
+    fn every_open_classifies_a_corrupt_file_without_reading_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("j.db");
+        // A file that is not a database.
+        let garbage: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8 ^ 0x5a).collect();
+        std::fs::write(&path, &garbage).unwrap();
+        let options = DbOptions::new(path.clone());
+
+        let e = JobStore::open(&path).err().expect("not a database");
+        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
+        assert_eq!(e.code, "db", "the wire code is unchanged");
+
+        let e = JobStore::open_with(&options).err().expect("not a database");
+        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
+
+        let e = JobStore::open_with_config(&options, StoreConfig::new())
+            .err()
+            .expect("not a database");
+        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
+
+        // A recovery policy that does not allow quarantine leaves the file and says why.
+        let e = JobStore::open_recovering(&options, StoreConfig::new(), RecoveryPolicy::default())
+            .err()
+            .expect("not a database");
+        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
+
+        let e = JobStore::open_recovering_unreadable(
+            &options,
+            StoreConfig::new(),
+            RecoveryPolicy::default(),
+            UnreadablePolicy::default(),
+        )
+        .err()
+        .expect("not a database");
+        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
+        assert_eq!(e.code, "db");
+        assert_eq!(std::fs::read(&path).unwrap(), garbage, "nothing was moved");
+    }
+
+    #[test]
+    fn a_corrupt_database_is_set_aside_by_policy_and_kept_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("j.db");
+        let garbage: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8 ^ 0x5a).collect();
+        std::fs::write(&path, &garbage).unwrap();
+        let options = DbOptions::new(path.clone());
+
+        // The default policies move nothing and fail with the plain database code.
+        let e = JobStore::open_recovering_unreadable(
+            &options,
+            StoreConfig::new(),
+            RecoveryPolicy::default(),
+            UnreadablePolicy::default(),
+        )
+        .err()
+        .expect("a corrupt file is not opened");
+        assert_eq!(e.code, "db");
+        assert_eq!(std::fs::read(&path).unwrap(), garbage);
+
+        let policy = RecoveryPolicy {
+            quarantine_corrupt: true,
+            ..RecoveryPolicy::default()
+        };
+        let (store, recovery) = JobStore::open_recovering_unreadable(
+            &options,
+            StoreConfig::new(),
+            policy,
+            UnreadablePolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(recovery.action, RecoveryAction::QuarantinedCorrupt);
+        let moved = recovery.quarantined.expect("the old file was moved aside");
+        assert_eq!(
+            std::fs::read(&moved).unwrap(),
+            garbage,
+            "original bytes kept"
+        );
+        assert!(store
+            .submit(&crate::NewJob {
+                request_id: None,
+                kind: "scan".into(),
+                request: serde_json::json!({}),
+            })
+            .is_ok());
+    }
+}

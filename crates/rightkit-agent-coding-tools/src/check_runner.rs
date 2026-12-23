@@ -126,3 +126,42 @@ pub fn decide(outcomes: &[CheckOutcome]) -> PreGateDecision {
         PreGateDecision::SkipJuryFailed(failed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn oc(id: &str, passed: bool) -> CheckOutcome {
+        CheckOutcome {
+            id: id.into(),
+            passed,
+            exit_code: if passed { 0 } else { 1 },
+            attempts: 1,
+            duration_ms: 1,
+            output_tail: String::new(),
+        }
+    }
+
+    #[test]
+    fn parse_exit_code_reads_marker() {
+        assert_eq!(parse_exit_code("boom\n[exit 2]"), 2);
+        assert_eq!(parse_exit_code("ok"), 0);
+        assert_eq!(parse_exit_code("[exit 137]\nkilled"), 137);
+    }
+
+    #[test]
+    fn decide_all_pass_allows_jury() {
+        assert_eq!(
+            decide(&[oc("a", true), oc("b", true)]),
+            PreGateDecision::AllowJury
+        );
+    }
+
+    #[test]
+    fn decide_any_fail_skips_jury() {
+        match decide(&[oc("a", true), oc("b", false)]) {
+            PreGateDecision::SkipJuryFailed(f) => assert_eq!(f, vec!["b (exit 1)".to_string()]),
+            other => panic!("expected skip, got {other:?}"),
+        }
+    }
+}

@@ -104,6 +104,57 @@ impl Tool for ResearchReportTool {
     }
 }
 
+#[cfg(test)]
+mod research_report_tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use serde_json::json;
+
+    fn ctx() -> ToolContext {
+        ToolContext::new(
+            "s1",
+            std::env::temp_dir(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    #[tokio::test]
+    async fn deduplicates_sources_by_url() {
+        let tool = ResearchReportTool;
+        let r = tool
+            .execute(
+                json!({
+                    "title": "T",
+                    "sections": [],
+                    "sources": [
+                        { "title": "A", "url": "https://x.test" },
+                        { "title": "A again", "url": "https://x.test" },
+                        { "title": "B", "url": "https://y.test" }
+                    ]
+                }),
+                &ctx(),
+            )
+            .await;
+        // Only two unique URLs → numbered 1 and 2, no "3.".
+        assert!(r.content.contains("1. [A](https://x.test)"));
+        assert!(r.content.contains("2. [B](https://y.test)"));
+        assert!(!r.content.contains("3."));
+    }
+
+    #[tokio::test]
+    async fn rejects_empty_title() {
+        let tool = ResearchReportTool;
+        let r = tool
+            .execute(
+                json!({ "title": "  ", "sections": [], "sources": [] }),
+                &ctx(),
+            )
+            .await;
+        assert!(r.is_error);
+    }
+}
+
 fn render(report: &Report) -> String {
     let mut out = format!("# {}\n", report.title.trim());
     if !report.summary.trim().is_empty() {

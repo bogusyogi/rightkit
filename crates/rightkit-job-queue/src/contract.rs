@@ -1282,3 +1282,1110 @@ mod host_entry_tests {
         assert_eq!(ask("", &mut out, &mut usage), None);
     }
 }
+
+/// `serve_report` admits and answers later frames while a long request is still running.
+#[cfg(test)]
+mod serve_reap_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+    impl Write for Buf {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Buf {
+        fn responses(&self) -> Vec<Value> {
+            let bytes = self.0.lock().unwrap().clone();
+            String::from_utf8(bytes)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap())
+                .filter(|v| v["type"] == "response")
+                .collect()
+        }
+        fn response_count(&self) -> usize {
+            self.responses().len()
+        }
+        fn answered(&self, id: u64) -> bool {
+            self.responses().iter().any(|v| v["id"] == id)
+        }
+    }
+
+    /// `fast`, `block` and `boom` are long; `quick` is answered inline. `block` waits for
+    /// `release`; `boom` panics.
+    struct Cmds {
+        release: Arc<AtomicBool>,
+    }
+    impl CommandSet for Cmds {
+        fn methods(&self) -> Vec<String> {
+            ["fast", "block", "boom", "quick"]
+                .map(String::from)
+                .to_vec()
+        }
+        fn is_long(&self, method: &str, _: &Value) -> bool {
+            method != "quick"
+        }
+        fn call(&self, method: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+            match method {
+                "block" => {
+                    let until = Instant::now() + Duration::from_secs(10);
+                    while !self.release.load(Ordering::SeqCst) {
+                        if Instant::now() >= until {
+                            return Err(JobError::new("timeout", "block was never released"));
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Ok(json!({"released": true}))
+                }
+                "boom" => panic!("handler exploded"),
+                _ => Ok(json!({})),
+            }
+        }
+    }
+
+    fn dispatcher() -> (Dispatcher, Arc<AtomicBool>) {
+        let release = Arc::new(AtomicBool::new(false));
+        let d = Dispatcher::new("t", "1").with(Arc::new(Cmds {
+            release: Arc::clone(&release),
+        }));
+        (d, release)
+    }
+
+    /// A reader whose next line comes from a closure run on the serving thread each time the
+    /// loop needs input, so the closure can wait for answers, and end the stream (`None`).
+    struct FnReader {
+        next: Box<dyn FnMut() -> Option<String>>,
+        buf: Vec<u8>,
+        pos: usize,
+        eof: bool,
+    }
+    impl FnReader {
+        fn new(next: impl FnMut() -> Option<String> + 'static) -> Self {
+            Self {
+                next: Box::new(next),
+                buf: Vec::new(),
+                pos: 0,
+                eof: false,
+            }
+        }
+    }
+    impl Read for FnReader {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let chunk = self.fill_buf()?;
+            let n = chunk.len().min(out.len());
+            out[..n].copy_from_slice(&chunk[..n]);
+            self.consume(n);
+            Ok(n)
+        }
+    }
+    impl BufRead for FnReader {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if self.pos >= self.buf.len() && !self.eof {
+                match (self.next)() {
+                    Some(mut line) => {
+                        line.push('\n');
+                        self.buf = line.into_bytes();
+                    }
+                    None => {
+                        self.eof = true;
+                        self.buf.clear();
+                    }
+                }
+                self.pos = 0;
+            }
+            Ok(&self.buf[self.pos..])
+        }
+        fn consume(&mut self, n: usize) {
+            self.pos += n;
+        }
+    }
+
+    fn req(id: u64, method: &str) -> String {
+        json!({"type": "request", "id": id, "method": method}).to_string()
+    }
+
+    fn wait_until(what: &str, cond: impl Fn() -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !cond() {
+            assert!(Instant::now() < until, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn an_unfinished_request_does_not_block_admission_of_later_frames() {
+        const FAST: u64 = 20;
+        let (d, release) = dispatcher();
+        let out = Buf::default();
+        let probe = out.clone();
+        let blocked_unanswered = Arc::new(AtomicBool::new(false));
+        let unanswered_w = Arc::clone(&blocked_unanswered);
+        let release_w = Arc::clone(&release);
+        let mut step = 0u64;
+        let reader = FnReader::new(move || {
+            step += 1;
+            match step {
+                1 => Some(req(1, "block")),
+                // Later frames are admitted and answered while id 1 is still running.
+                s if s <= FAST + 1 => {
+                    wait_until("fast answers", || probe.response_count() as u64 >= s - 2);
+                    Some(req(s, "fast"))
+                }
+                s if s == FAST + 2 => {
+                    wait_until("last fast answer", || probe.response_count() as u64 >= FAST);
+                    unanswered_w.store(!probe.answered(1), Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(150));
+                    Some(req(200, "quick"))
+                }
+                s if s == FAST + 3 => Some(req(201, "quick")),
+                _ => {
+                    release_w.store(true, Ordering::SeqCst);
+                    None
+                }
+            }
+        });
+        let report = serve_report(Arc::new(d), reader, out.clone(), false).unwrap();
+        assert_eq!(report, ServeReport { detached: 0 });
+        assert!(blocked_unanswered.load(Ordering::SeqCst));
+        assert!(out.answered(200) && out.answered(201));
+        // Default drain: serve joined the released request and its answer is there.
+        let r1 = out.responses().into_iter().find(|v| v["id"] == 1).unwrap();
+        assert_eq!(r1["ok"], true);
+        assert_eq!(out.response_count() as u64, FAST + 3);
+    }
+}
+
+#[cfg(test)]
+mod dispatcher_tests {
+    #![cfg(feature = "contract")]
+    // Dispatcher robustness: handler panics always answer, and an app's own
+    // `doctor` takes precedence over the built-in.
+
+    use std::io::{BufReader, Cursor};
+    use std::sync::{Arc, Mutex};
+
+    use crate::*;
+    use serde_json::{json, Value};
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for SharedBuf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn run(d: Dispatcher, lines: &[&str]) -> Vec<Value> {
+        let out = SharedBuf::default();
+        serve(
+            Arc::new(d),
+            BufReader::new(Cursor::new(lines.join("\n"))),
+            out.clone(),
+            false,
+        )
+        .unwrap();
+        let bytes = out.0.lock().unwrap().clone();
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn response(frames: &[Value], id: u64) -> Value {
+        frames
+            .iter()
+            .find(|f| f["type"] == "response" && f["id"] == id)
+            .unwrap_or_else(|| panic!("no response for request {id}: {frames:?}"))
+            .clone()
+    }
+
+    /// `boom` panics inline; `render` panics on a long-request thread.
+    struct Panicky;
+    impl CommandSet for Panicky {
+        fn methods(&self) -> Vec<String> {
+            vec!["boom".into(), "render".into(), "echo".into()]
+        }
+        fn is_long(&self, method: &str, _: &Value) -> bool {
+            method == "render"
+        }
+        fn call(&self, method: &str, p: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+            match method {
+                "boom" => panic!("inline handler exploded"),
+                "render" => panic!("{}", format!("render thread exploded for {}", p["what"])),
+                _ => Ok(p.clone()),
+            }
+        }
+    }
+
+    #[test]
+    fn handler_panics_always_get_an_internal_error_and_serving_continues() {
+        let frames = run(
+            Dispatcher::new("t", "1").with(Arc::new(Panicky)),
+            &[
+                r#"{"type":"request","id":1,"method":"boom"}"#,
+                r#"{"type":"request","id":2,"method":"render","params":{"what":"clip"}}"#,
+                r#"{"type":"request","id":3,"method":"echo","params":{"x":1}}"#,
+                r#"{"type":"request","id":4,"method":"ping"}"#,
+                r#"{"type":"request","id":5,"method":"render","params":{"what":"again"}}"#,
+                r#"{"type":"request","id":6,"method":"shutdown"}"#,
+            ],
+        );
+        let inline = response(&frames, 1);
+        assert_eq!(
+            (inline["ok"].as_bool(), inline["error"]["code"].as_str()),
+            (Some(false), Some("internal"))
+        );
+        assert!(inline["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("inline handler exploded"));
+        for id in [2, 5] {
+            let long = response(&frames, id);
+            assert_eq!(long["error"]["code"], "internal", "{long}");
+            assert!(long["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("render thread exploded"));
+        }
+        assert_eq!(response(&frames, 3)["result"], json!({"x": 1}));
+        assert_eq!(response(&frames, 4)["result"]["pong"], true);
+        assert_eq!(response(&frames, 6)["ok"], true);
+        // Exactly one response per request.
+        assert_eq!(frames.iter().filter(|f| f["type"] == "response").count(), 6);
+
+        // The same holds for direct calls (CLI and rightkit-daemon transports).
+        let d = Dispatcher::new("t", "1").with(Arc::new(Panicky));
+        let sink: Sink = Arc::new(|_| {});
+        assert_eq!(
+            d.call("boom", &json!({}), false, &sink).unwrap_err().code,
+            "internal"
+        );
+        assert_eq!(
+            d.call("echo", &json!({"y": 2}), false, &sink).unwrap()["y"],
+            2
+        );
+    }
+
+    struct AppDoctor;
+    impl CommandSet for AppDoctor {
+        fn methods(&self) -> Vec<String> {
+            vec!["doctor".into(), "spend.status".into()]
+        }
+        fn call(&self, method: &str, _: &Value, dry_run: bool, _: &Sink) -> JobResult<Value> {
+            Ok(match method {
+                "doctor" => {
+                    json!({"app_doctor": true, "capabilities": ["spend"], "dry_run": dry_run})
+                }
+                _ => json!({"cap_usd": 5.0}),
+            })
+        }
+    }
+
+    #[test]
+    fn an_app_doctor_takes_precedence_over_the_builtin() {
+        let sink: Sink = Arc::new(|_| {});
+        let app = Dispatcher::new("t", "1").with(Arc::new(AppDoctor));
+        let v = app.call("doctor", &json!({}), true, &sink).unwrap();
+        assert_eq!(
+            v,
+            json!({"app_doctor": true, "capabilities": ["spend"], "dry_run": true})
+        );
+        let methods = app.methods();
+        assert_eq!(
+            methods.iter().filter(|m| *m == "doctor").count(),
+            1,
+            "{methods:?}"
+        );
+        assert!(
+            methods.contains(&"ping".to_string()) && methods.contains(&"spend.status".to_string())
+        );
+        let frames = run(app, &[r#"{"type":"request","id":1,"method":"doctor"}"#]);
+        assert_eq!(response(&frames, 1)["result"]["app_doctor"], true);
+
+        // Without an app doctor the built-in still answers.
+        let plain = Dispatcher::new("t", "1").with(Arc::new(Panicky));
+        let v = plain.call("doctor", &json!({}), false, &sink).unwrap();
+        assert_eq!(
+            (v["engine"].as_str(), v["contract_version"].as_u64()),
+            (Some("t"), Some(CONTRACT_VERSION as u64))
+        );
+        assert!(v["methods"].as_array().unwrap().contains(&json!("doctor")));
+    }
+}
+
+#[cfg(test)]
+mod event_emitter_tests {
+    #![cfg(feature = "contract")]
+    // `EventEmitter`: unsolicited event frames on the connection `serve` is serving.
+
+    use std::io::{BufReader, Write};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use crate::*;
+    use serde_json::{json, Value};
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+    impl Write for SharedBuf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn frames(out: &SharedBuf) -> Vec<Value> {
+        let bytes = out.0.lock().unwrap().clone();
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("every line is one whole JSON frame"))
+            .collect()
+    }
+
+    fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A served connection whose input the test controls: dropping `input` is EOF.
+    struct Served {
+        input: std::io::PipeWriter,
+        out: SharedBuf,
+        done: std::thread::JoinHandle<()>,
+    }
+
+    fn serve_in_background(d: Dispatcher) -> Served {
+        let (reader, input) = std::io::pipe().unwrap();
+        let out = SharedBuf::default();
+        let done = {
+            let out = out.clone();
+            std::thread::spawn(move || {
+                serve(Arc::new(d), BufReader::new(reader), out, false).unwrap();
+            })
+        };
+        Served { input, out, done }
+    }
+
+    impl Served {
+        fn finish(self) -> Vec<Value> {
+            drop(self.input);
+            self.done.join().unwrap();
+            frames(&self.out)
+        }
+    }
+
+    #[test]
+    fn unbound_emitter_refuses_and_does_not_queue() {
+        let d = Dispatcher::new("t", "1");
+        let emitter = d.event_emitter();
+        assert!(!emitter.is_connected());
+        let err = emitter.emit(json!({"n": 1})).unwrap_err();
+        assert_eq!(err.code, "not_serving");
+    }
+
+    #[test]
+    fn event_follows_hello_has_no_id_and_ends_with_the_connection() {
+        let d = Dispatcher::new("t", "1");
+        let emitter = d.event_emitter();
+        let served = serve_in_background(d);
+        wait_until("the connection to bind", || emitter.is_connected());
+        emitter
+            .emit(json!({"event": "model.ready", "n": 1}))
+            .unwrap();
+        wait_until("the event frame", || frames(&served.out).len() >= 2);
+        let all = served.finish();
+        assert_eq!(all[0]["type"], "hello", "hello stays the first frame");
+        let event = &all[1];
+        assert_eq!(event["type"], "event");
+        assert!(
+            event.get("id").is_none(),
+            "an unsolicited event carries no id"
+        );
+        assert_eq!(event["event"], json!({"event": "model.ready", "n": 1}));
+        assert!(!emitter.is_connected());
+        assert_eq!(
+            emitter.emit(json!({"late": true})).unwrap_err().code,
+            "not_serving"
+        );
+    }
+
+    #[test]
+    fn events_and_responses_interleave_as_whole_frames() {
+        let d = Dispatcher::new("t", "1");
+        let emitter = d.event_emitter();
+        let mut served = serve_in_background(d);
+        wait_until("the connection to bind", || emitter.is_connected());
+        let mut senders = Vec::new();
+        for t in 0..4 {
+            let emitter = emitter.clone();
+            senders.push(std::thread::spawn(move || {
+                for n in 0..50 {
+                    emitter.emit(json!({"t": t, "n": n})).unwrap();
+                }
+            }));
+        }
+        for id in 1..=20u64 {
+            writeln!(
+                served.input,
+                "{}",
+                json!({"type": "request", "id": id, "method": "ping"})
+            )
+            .unwrap();
+        }
+        for s in senders {
+            s.join().unwrap();
+        }
+        wait_until("every response", || {
+            frames(&served.out)
+                .iter()
+                .filter(|f| f["type"] == "response")
+                .count()
+                == 20
+        });
+        let all = served.finish();
+        assert_eq!(all[0]["type"], "hello");
+        let events: Vec<&Value> = all.iter().filter(|f| f["type"] == "event").collect();
+        assert_eq!(events.len(), 200);
+        for t in 0..4 {
+            let seen: Vec<i64> = events
+                .iter()
+                .filter(|f| f["event"]["t"] == t)
+                .map(|f| f["event"]["n"].as_i64().unwrap())
+                .collect();
+            assert_eq!(seen, (0..50).collect::<Vec<_>>(), "per-thread order kept");
+        }
+    }
+
+    #[test]
+    fn an_oversized_event_is_refused_and_writes_nothing() {
+        let d = Dispatcher::new("t", "1").with_frame_limit(1024);
+        let emitter = d.event_emitter();
+        let served = serve_in_background(d);
+        wait_until("the connection to bind", || emitter.is_connected());
+        let err = emitter.emit(json!({"blob": "x".repeat(4096)})).unwrap_err();
+        assert_eq!(err.code, "frame_too_large");
+        emitter.emit(json!({"ok": true})).unwrap();
+        wait_until("the small event", || frames(&served.out).len() >= 2);
+        let all = served.finish();
+        let events: Vec<&Value> = all.iter().filter(|f| f["type"] == "event").collect();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["event"], json!({"ok": true}));
+    }
+
+    #[test]
+    fn the_same_emitter_serves_the_next_connection() {
+        let d = Arc::new(Dispatcher::new("t", "1"));
+        let emitter = d.event_emitter();
+        for round in 0..2 {
+            let (reader, input) = std::io::pipe().unwrap();
+            let out = SharedBuf::default();
+            let done = {
+                let (d, out) = (Arc::clone(&d), out.clone());
+                std::thread::spawn(move || {
+                    serve(d, BufReader::new(reader), out, false).unwrap();
+                })
+            };
+            wait_until("the connection to bind", || emitter.is_connected());
+            emitter.emit(json!({"round": round})).unwrap();
+            wait_until("the event frame", || frames(&out).len() >= 2);
+            drop(input);
+            done.join().unwrap();
+            assert!(!emitter.is_connected(), "round {round}: unbound at the end");
+            let all = frames(&out);
+            assert_eq!(all[1]["event"], json!({"round": round}));
+        }
+    }
+}
+
+/// The window/CLI protocol: a bounded drain after end of input, the frame limit, and one command
+/// table for window frames and the CLI (aliases, method metadata, error details).
+#[cfg(test)]
+mod restored_m4_contract_tests {
+    use std::io::{BufReader, Cursor};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use super::{run_cli, serve, serve_report, CommandSet, Dispatcher, ServeReport, Sink};
+    use crate::{JobError, JobResult, DEFAULT_FRAME_LIMIT, MAX_FRAME_LIMIT};
+    use serde_json::{json, Value};
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for SharedBuf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn frames(out: &SharedBuf) -> Vec<Value> {
+        let bytes = out.0.lock().unwrap().clone();
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// `hold` is a long request that runs until released; it sees disconnect cooperatively. `fast`
+    /// is a long request that answers at once.
+    struct Hold {
+        release: Arc<AtomicBool>,
+        closed: Arc<AtomicUsize>,
+        finished: Arc<AtomicBool>,
+    }
+    impl CommandSet for Hold {
+        fn methods(&self) -> Vec<String> {
+            vec!["hold".into(), "fast".into(), "quick".into()]
+        }
+        fn is_long(&self, method: &str, _: &Value) -> bool {
+            method == "hold" || method == "fast"
+        }
+        fn call(&self, method: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+            if method == "hold" {
+                while !self.release.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                self.finished.store(true, Ordering::SeqCst);
+            }
+            Ok(json!({"done": method}))
+        }
+        fn connection_closed(&self, _conn: u64) {
+            self.closed.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    struct Rig {
+        d: Dispatcher,
+        release: Arc<AtomicBool>,
+        closed: Arc<AtomicUsize>,
+        finished: Arc<AtomicBool>,
+    }
+    fn rig(d: Dispatcher) -> Rig {
+        let release = Arc::new(AtomicBool::new(false));
+        let closed = Arc::new(AtomicUsize::new(0));
+        let finished = Arc::new(AtomicBool::new(false));
+        let set = Hold {
+            release: Arc::clone(&release),
+            closed: Arc::clone(&closed),
+            finished: Arc::clone(&finished),
+        };
+        Rig {
+            d: d.with(Arc::new(set)),
+            release,
+            closed,
+            finished,
+        }
+    }
+
+    const HOLD_THEN_EOF: &str = r#"{"type":"request","id":1,"method":"hold"}"#;
+
+    #[test]
+    fn eof_with_no_drain_timeout_still_waits_for_every_running_request() {
+        let r = rig(Dispatcher::new("t", "1"));
+        let release = Arc::clone(&r.release);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            release.store(true, Ordering::SeqCst);
+        });
+        let out = SharedBuf::default();
+        let started = Instant::now();
+        let report = serve_report(
+            Arc::new(r.d),
+            BufReader::new(Cursor::new(HOLD_THEN_EOF)),
+            out.clone(),
+            false,
+        )
+        .unwrap();
+        assert!(
+            started.elapsed() >= Duration::from_millis(450),
+            "default is unchanged: it waits"
+        );
+        assert_eq!(report, ServeReport { detached: 0 });
+        assert!(r.finished.load(Ordering::SeqCst));
+        assert!(frames(&out)
+            .iter()
+            .any(|f| f["type"] == "response" && f["id"] == 1 && f["ok"] == true));
+    }
+
+    #[test]
+    fn a_drain_timeout_bounds_the_wait_after_eof_and_detaches_what_is_still_running() {
+        let r = rig(Dispatcher::new("t", "1").with_drain_timeout(Duration::from_millis(200)));
+        let out = SharedBuf::default();
+        let started = Instant::now();
+        let report = serve_report(
+            Arc::new(r.d),
+            BufReader::new(Cursor::new(HOLD_THEN_EOF)),
+            out.clone(),
+            false,
+        )
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "serve must return while the request is still running: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(report.detached, 1);
+        // The close hook ran (cancellation is requested) but the work was not stopped by serve.
+        assert_eq!(r.closed.load(Ordering::SeqCst), 1);
+        assert!(!r.finished.load(Ordering::SeqCst));
+        // Let it finish; the detached thread must end cleanly.
+        r.release.store(true, Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(3);
+        while !r.finished.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(r.finished.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_drain_timeout_does_not_detach_requests_that_finish_in_time() {
+        let r = rig(Dispatcher::new("t", "1").with_drain_timeout(Duration::from_secs(5)));
+        let release = Arc::clone(&r.release);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            release.store(true, Ordering::SeqCst);
+        });
+        let out = SharedBuf::default();
+        let report = serve_report(
+            Arc::new(r.d),
+            BufReader::new(Cursor::new(HOLD_THEN_EOF)),
+            out.clone(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(report.detached, 0);
+        assert!(frames(&out)
+            .iter()
+            .any(|f| f["type"] == "response" && f["id"] == 1 && f["ok"] == true));
+    }
+
+    fn input(lines: &[String]) -> BufReader<Cursor<String>> {
+        BufReader::new(Cursor::new(lines.join("\n")))
+    }
+
+    fn long_req(id: u64, method: &str) -> String {
+        json!({"type": "request", "id": id, "method": method}).to_string()
+    }
+
+    fn answered(out: &SharedBuf, id: u64) -> bool {
+        frames(out)
+            .iter()
+            .any(|f| f["type"] == "response" && f["id"] == id && f["ok"] == true)
+    }
+
+    #[test]
+    fn eof_with_no_drain_timeout_joins_many_long_requests_and_loses_no_answer() {
+        // Reaping finished threads while admitting must not change the default: EOF waits for all.
+        let r = rig(Dispatcher::new("t", "1"));
+        let release = Arc::clone(&r.release);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            release.store(true, Ordering::SeqCst);
+        });
+        let mut lines: Vec<String> = (1..=100).map(|i| long_req(i, "fast")).collect();
+        lines.push(long_req(1000, "hold"));
+        lines.extend((101..=150).map(|i| long_req(i, "fast")));
+        let out = SharedBuf::default();
+        let started = Instant::now();
+        let report = serve_report(Arc::new(r.d), input(&lines), out.clone(), false).unwrap();
+        assert!(
+            started.elapsed() >= Duration::from_millis(350),
+            "waits for hold"
+        );
+        assert_eq!(report, ServeReport { detached: 0 });
+        assert!(r.finished.load(Ordering::SeqCst));
+        assert_eq!(r.closed.load(Ordering::SeqCst), 1);
+        for id in (1..=150).chain([1000]) {
+            assert!(answered(&out, id), "no answer for {id}");
+        }
+    }
+
+    #[test]
+    fn shutdown_with_no_drain_timeout_joins_running_and_finished_long_requests() {
+        let r = rig(Dispatcher::new("t", "1"));
+        let release = Arc::clone(&r.release);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            release.store(true, Ordering::SeqCst);
+        });
+        let mut lines: Vec<String> = (1..=40).map(|i| long_req(i, "fast")).collect();
+        lines.push(long_req(1000, "hold"));
+        lines.push(long_req(2000, "shutdown"));
+        // Never read: the loop stopped at shutdown.
+        lines.push(long_req(3000, "fast"));
+        let out = SharedBuf::default();
+        let started = Instant::now();
+        let report = serve_report(Arc::new(r.d), input(&lines), out.clone(), false).unwrap();
+        assert!(
+            started.elapsed() >= Duration::from_millis(350),
+            "waits for hold"
+        );
+        assert_eq!(report, ServeReport { detached: 0 });
+        assert!(r.finished.load(Ordering::SeqCst));
+        assert_eq!(r.closed.load(Ordering::SeqCst), 1);
+        for id in (1..=40).chain([1000, 2000]) {
+            assert!(answered(&out, id), "no answer for {id}");
+        }
+        assert!(!frames(&out).iter().any(|f| f["id"] == 3000));
+    }
+
+    #[test]
+    fn a_bounded_drain_counts_only_running_requests_among_many_finished_ones() {
+        // The drain is long enough for 120 cold thread spawns on a loaded host to finish, so only
+        // the stuck request can still be running when it passes.
+        let r = rig(Dispatcher::new("t", "1").with_drain_timeout(Duration::from_secs(3)));
+        let mut lines: Vec<String> = (1..=60).map(|i| long_req(i, "fast")).collect();
+        lines.push(long_req(1000, "hold"));
+        lines.extend((61..=120).map(|i| long_req(i, "fast")));
+        let out = SharedBuf::default();
+        let started = Instant::now();
+        let report = serve_report(Arc::new(r.d), input(&lines), out.clone(), false).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "serve must return by the deadline with a stuck request: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(report.detached, 1);
+        assert_eq!(r.closed.load(Ordering::SeqCst), 1);
+        assert!(!r.finished.load(Ordering::SeqCst));
+        assert!(!answered(&out, 1000));
+        for id in 1..=120 {
+            assert!(answered(&out, id), "no answer for {id}");
+        }
+        // The detached request is only detached: released, it finishes and answers cleanly.
+        r.release.store(true, Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(3);
+        while !r.finished.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(r.finished.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_dispatcher_frame_limit_is_bounded_and_a_finite_one_is_kept() {
+        assert_eq!(Dispatcher::new("t", "1").frame_limit(), DEFAULT_FRAME_LIMIT);
+        assert_eq!(
+            Dispatcher::new("t", "1")
+                .with_frame_limit(usize::MAX)
+                .frame_limit(),
+            MAX_FRAME_LIMIT
+        );
+        assert_eq!(
+            Dispatcher::new("t", "1")
+                .with_frame_limit(4096)
+                .frame_limit(),
+            4096
+        );
+    }
+
+    /// One command table: `search.files` is the method; `find` is an alias; `meta.doc` is metadata.
+    struct Table;
+    impl CommandSet for Table {
+        fn methods(&self) -> Vec<String> {
+            vec!["search.files".into(), "slow.thing".into()]
+        }
+        fn is_long(&self, method: &str, _: &Value) -> bool {
+            method == "slow.thing"
+        }
+        fn call(&self, method: &str, p: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+            Ok(json!({"method": method, "params": p}))
+        }
+    }
+
+    fn table() -> Dispatcher {
+        Dispatcher::new("t", "1")
+            .with(Arc::new(Table))
+            .with_alias("find", "search.files")
+            .with_alias("slow", "slow.thing")
+            .with_alias("exit", "shutdown")
+            .with_alias("ping", "search.files")
+            .with_alias("ghost", "no.such.method")
+            .with_method_meta(
+                "search.files",
+                json!({"help": "find files", "group": "search"}),
+            )
+    }
+
+    fn window(d: Dispatcher, lines: &[&str]) -> Vec<Value> {
+        let out = SharedBuf::default();
+        serve(
+            Arc::new(d),
+            BufReader::new(Cursor::new(lines.join("\n"))),
+            out.clone(),
+            false,
+        )
+        .unwrap();
+        frames(&out)
+    }
+
+    fn cli(d: &Dispatcher, words: &[&str]) -> (i32, String) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_cli(
+            d,
+            words.iter().map(|w| w.to_string()),
+            &mut std::io::empty(),
+            &mut out,
+            &mut err,
+        );
+        (code, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn an_alias_reaches_the_same_handler_from_window_frames_and_the_cli() {
+        let frames = window(
+            table(),
+            &[
+                r#"{"type":"request","id":1,"method":"find","params":{"q":"a"}}"#,
+                r#"{"type":"request","id":2,"method":"search.files","params":{"q":"a"}}"#,
+            ],
+        );
+        let by_alias = &frames.iter().find(|f| f["id"] == 1).unwrap()["result"];
+        let direct = &frames.iter().find(|f| f["id"] == 2).unwrap()["result"];
+        assert_eq!(
+            by_alias["method"], "search.files",
+            "the handler sees the canonical name"
+        );
+        assert_eq!(by_alias, direct);
+        let (code, text) = cli(&table(), &["find", "--input", r#"{"q":"a"}"#]);
+        assert_eq!(code, 0, "{text}");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["method"], "search.files");
+        assert_eq!(v["params"]["q"], "a");
+    }
+
+    #[test]
+    fn an_alias_keeps_the_target_methods_long_and_shutdown_semantics() {
+        // `exit` is `shutdown`: the loop stops, so the request after it is never read.
+        let frames = window(
+            table(),
+            &[
+                r#"{"type":"request","id":1,"method":"exit"}"#,
+                r#"{"type":"request","id":2,"method":"search.files"}"#,
+            ],
+        );
+        assert!(frames.iter().any(|f| f["id"] == 1 && f["ok"] == true));
+        assert!(!frames.iter().any(|f| f["id"] == 2), "{frames:?}");
+        // `slow` is a long request: answered from its own thread, still exactly once.
+        let frames = window(
+            table(),
+            &[
+                r#"{"type":"request","id":1,"method":"slow"}"#,
+                r#"{"type":"request","id":2,"method":"shutdown"}"#,
+            ],
+        );
+        assert_eq!(
+            frames
+                .iter()
+                .filter(|f| f["type"] == "response" && f["id"] == 1)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_alias_never_shadows_a_served_name_and_a_dangling_alias_is_unknown() {
+        // `ping` is a built-in: the alias to `search.files` does not take it over.
+        let frames = window(table(), &[r#"{"type":"request","id":1,"method":"ping"}"#]);
+        assert_eq!(
+            frames.iter().find(|f| f["id"] == 1).unwrap()["result"]["pong"],
+            true
+        );
+        // An alias whose target is not served answers like any unknown method, on both transports.
+        let frames = window(table(), &[r#"{"type":"request","id":1,"method":"ghost"}"#]);
+        assert_eq!(
+            frames.iter().find(|f| f["id"] == 1).unwrap()["error"]["code"],
+            "unknown_method"
+        );
+        assert_eq!(cli(&table(), &["ghost"]).0, 2);
+        // Aliases are not methods.
+        assert!(!table().methods().iter().any(|m| m == "find"));
+    }
+
+    struct Failing;
+    impl CommandSet for Failing {
+        fn methods(&self) -> Vec<String> {
+            vec!["auth".into(), "plain".into()]
+        }
+        fn call(&self, method: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+            if method == "auth" {
+                Err(JobError::new("needs_auth", "sign in")
+                    .with_details(json!({"platform": "x", "nested": {"a": [1, 2]}})))
+            } else {
+                Err(JobError::new("plain_err", "nope"))
+            }
+        }
+    }
+
+    #[test]
+    fn error_details_travel_through_dispatcher_frames_and_job_error_json() {
+        let plain = JobError::new("needs_auth", "sign in");
+        assert!(plain.details().is_none());
+        assert!(plain.to_json().get("details").is_none());
+        let e = plain.clone().with_details(json!({"platform": "x"}));
+        assert_eq!(e.to_json()["details"]["platform"], "x");
+        assert_eq!(e.to_json_with(false)["details"]["platform"], "x");
+        assert_ne!(e.details(), plain.details());
+        assert!(e.clone().with_details(Value::Null).details().is_none());
+
+        let d = Dispatcher::new("t", "1").with(Arc::new(Failing));
+        let frames = window(
+            d,
+            &[
+                r#"{"type":"request","id":1,"method":"auth"}"#,
+                r#"{"type":"request","id":2,"method":"plain"}"#,
+            ],
+        );
+        let auth = &frames.iter().find(|f| f["id"] == 1).unwrap()["error"];
+        assert_eq!(auth["details"]["platform"], "x");
+        assert_eq!(auth["details"]["nested"]["a"], json!([1, 2]));
+        let plain = &frames.iter().find(|f| f["id"] == 2).unwrap()["error"];
+        assert!(plain.get("details").is_none(), "{plain}");
+    }
+
+    #[test]
+    fn method_metadata_is_served_in_doctor_and_readable_and_absent_when_unset() {
+        let sink: Sink = Arc::new(|_| {});
+        let doctor = table().call("doctor", &json!({}), false, &sink).unwrap();
+        assert_eq!(doctor["method_meta"]["search.files"]["group"], "search");
+        assert_eq!(
+            table().method_meta("search.files").unwrap()["help"],
+            "find files"
+        );
+        assert!(table().method_meta("slow.thing").is_none());
+        let plain = Dispatcher::new("t", "1")
+            .call("doctor", &json!({}), false, &sink)
+            .unwrap();
+        assert!(plain.get("method_meta").is_none());
+    }
+}
+
+/// 0.2.1: the dispatcher's error frame carries `retryable` only when it is configured to.
+#[cfg(test)]
+mod restored_dispatcher_retryable_tests {
+    use std::io::{BufReader, Cursor};
+    use std::sync::{Arc, Mutex};
+
+    use crate::{serve, CommandSet, Dispatcher, JobError, JobResult, Sink};
+    use serde_json::Value;
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for SharedBuf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Fails;
+    impl CommandSet for Fails {
+        fn methods(&self) -> Vec<String> {
+            vec!["fail".into()]
+        }
+        fn call(&self, _: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+            Err(JobError::retryable("later", "try again"))
+        }
+    }
+
+    #[test]
+    fn dispatcher_error_retryable_is_optional() {
+        for include in [true, false] {
+            let d = Dispatcher::new("t", "1")
+                .with(Arc::new(Fails))
+                .with_error_retryable(include);
+            let out = SharedBuf::default();
+            serve(
+                Arc::new(d),
+                BufReader::new(Cursor::new(
+                    r#"{"type":"request","id":1,"method":"fail","params":{}}"#,
+                )),
+                out.clone(),
+                false,
+            )
+            .unwrap();
+            let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+            let resp: Value = text
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap())
+                .find(|f| f["type"] == "response")
+                .unwrap();
+            assert_eq!(resp["error"].get("retryable").is_some(), include, "{resp}");
+            assert_eq!(resp["error"]["code"], "later");
+        }
+    }
+}
+
+#[cfg(test)]
+mod exit_code_tests {
+    use super::exit_code_for;
+
+    const REFUSALS: &[&str] = &["bad_input", "not_found", "unsupported", "locked"];
+    const UNKNOWN: &[&str] = &["unreachable", "unknown"];
+
+    fn exit(runner: i32, printed: &str) -> i32 {
+        exit_code_for(runner, printed.as_bytes(), REFUSALS, UNKNOWN)
+    }
+
+    #[test]
+    fn refusal_codes_exit_2() {
+        for code in REFUSALS {
+            let printed = format!(r#"{{"error":{{"code":"{code}","message":"m"}}}}"#);
+            assert_eq!(exit(1, &printed), 2, "code {code}");
+        }
+    }
+
+    #[test]
+    fn unknown_codes_exit_3() {
+        assert_eq!(
+            exit(1, r#"{"error":{"code":"unreachable","message":"m"}}"#),
+            3
+        );
+        assert_eq!(exit(1, r#"{"error":{"code":"unknown","message":"m"}}"#), 3);
+    }
+
+    #[test]
+    fn other_or_missing_codes_stay_1() {
+        assert_eq!(exit(1, r#"{"error":{"code":"internal","message":"m"}}"#), 1);
+        assert_eq!(exit(1, r#"{"error":{"message":"no code"}}"#), 1);
+        assert_eq!(exit(1, "not json"), 1);
+        assert_eq!(exit(1, ""), 1);
+    }
+
+    #[test]
+    fn other_runner_codes_pass_through() {
+        assert_eq!(
+            exit(0, r#"{"error":{"code":"bad_input","message":"m"}}"#),
+            0
+        );
+        assert_eq!(exit(2, "not json"), 2);
+        assert_eq!(exit(3, "not json"), 3);
+    }
+}

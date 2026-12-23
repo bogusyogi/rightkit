@@ -5275,3 +5275,523 @@ fn select_token(
         .map(|(idx, _)| idx as i32)
         .ok_or_else(|| Qwen3TtsError::InvalidInput("failed to sample token".into()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixture::TestGguf;
+
+    #[test]
+    fn select_token_prefers_best_logit() {
+        let token = select_token(&[0.1, 2.0, 1.0], 1.0, 0.0, 0, 1.0, &[]).unwrap();
+        assert_eq!(token, 1);
+    }
+
+    #[test]
+    fn select_token_applies_repetition_penalty() {
+        let token = select_token(&[5.0, 4.0], 2.0, 0.0, 0, 1.0, &[0]).unwrap();
+        assert_eq!(token, 1);
+    }
+
+    #[test]
+    fn top_one_uses_greedy_tie_break_after_repetition_penalty() {
+        let logits = [4.0, 2.0, f32::NEG_INFINITY];
+        let expected = select_token(&logits, 2.0, 0.0, 0, 1.0, &[0]).unwrap();
+        assert_eq!(expected, 1);
+        for _ in 0..64 {
+            assert_eq!(
+                select_token(&logits, 2.0, 1.0, 1, 1.0, &[0]).unwrap(),
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn top_one_rejects_non_finite_maximum() {
+        assert!(select_token(&[f32::NAN, 1.0], 1.0, 1.0, 1, 1.0, &[]).is_err());
+        assert!(select_token(&[f32::INFINITY, 1.0], 1.0, 1.0, 1, 1.0, &[]).is_err());
+    }
+    fn tiny_model(predictor_width: usize, projection: bool) -> TestGguf {
+        let mut tensors = vec![
+            (
+                "talker.text_embd.weight".to_owned(),
+                vec![4, 12],
+                vec![0.25; 48],
+            ),
+            (
+                "talker.text_proj.fc1.weight".into(),
+                vec![4, 4],
+                vec![0.1; 16],
+            ),
+            ("talker.text_proj.fc1.bias".into(), vec![4], vec![0.0; 4]),
+            (
+                "talker.text_proj.fc2.weight".into(),
+                vec![4, 4],
+                vec![0.1; 16],
+            ),
+            ("talker.text_proj.fc2.bias".into(), vec![4], vec![0.0; 4]),
+            (
+                "talker.codec_embd.weight".into(),
+                vec![4, 6],
+                (0..24).map(|i| i as f32 / 10.0).collect(),
+            ),
+            ("talker.output_norm.weight".into(), vec![4], vec![1.0; 4]),
+            ("talker.codec_head.weight".into(), vec![4, 6], vec![0.1; 24]),
+            (
+                "code_pred.output_norm.weight".into(),
+                vec![predictor_width as i64],
+                vec![1.0; predictor_width],
+            ),
+        ];
+        for cb in 0..2 {
+            tensors.push((
+                format!("code_pred.codec_embd.{cb}.weight"),
+                vec![4, 3],
+                (0..12).map(|i| (i + cb) as f32 / 10.0).collect(),
+            ));
+            tensors.push((
+                format!("code_pred.lm_head.{cb}.weight"),
+                vec![predictor_width as i64, 3],
+                (0..predictor_width * 3)
+                    .map(|i| (i + 1) as f32 / 10.0)
+                    .collect(),
+            ));
+        }
+        for suffix in ["attn_norm.weight", "ffn_norm.weight"] {
+            tensors.push((
+                format!("code_pred.blk.0.{suffix}"),
+                vec![predictor_width as i64],
+                vec![1.0; predictor_width],
+            ));
+        }
+        for suffix in [
+            "attn_q.weight",
+            "attn_k.weight",
+            "attn_v.weight",
+            "attn_output.weight",
+        ] {
+            tensors.push((
+                format!("code_pred.blk.0.{suffix}"),
+                vec![predictor_width as i64, predictor_width as i64],
+                (0..predictor_width * predictor_width)
+                    .map(|i| {
+                        if i / predictor_width == i % predictor_width {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect(),
+            ));
+        }
+        for suffix in ["ffn_gate.weight", "ffn_up.weight"] {
+            tensors.push((
+                format!("code_pred.blk.0.{suffix}"),
+                vec![predictor_width as i64, 3],
+                vec![0.1; predictor_width * 3],
+            ));
+        }
+        tensors.push((
+            "code_pred.blk.0.ffn_down.weight".into(),
+            vec![3, predictor_width as i64],
+            vec![0.1; predictor_width * 3],
+        ));
+        if projection {
+            tensors.push((
+                "code_pred.small_to_mtp_projection.weight".into(),
+                vec![4, 2],
+                vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            ));
+            tensors.push((
+                "code_pred.small_to_mtp_projection.bias".into(),
+                vec![2],
+                vec![10.0, 20.0],
+            ));
+        }
+        let specs = tensors
+            .iter()
+            .map(|(name, dims, values)| (name.as_str(), dims.as_slice(), values.as_slice()))
+            .collect::<Vec<_>>();
+        TestGguf::write(
+            &[
+                ("qwen3-tts.talker.embedding_length", 4),
+                ("qwen3-tts.talker.block_count", 0),
+                ("qwen3-tts.talker.attention.head_count", 2),
+                ("qwen3-tts.talker.attention.head_count_kv", 2),
+                ("qwen3-tts.talker.attention.key_length", 2),
+                ("qwen3-tts.talker.codec_vocab_size", 6),
+                ("qwen3-tts.text.vocab_size", 12),
+                ("qwen3-tts.text.embedding_dim", 4),
+                ("qwen3-tts.talker.num_codebooks", 3),
+                ("qwen3-tts.code_pred.layer_count", 1),
+                (
+                    "qwen3-tts.code_pred.embedding_length",
+                    predictor_width as u32,
+                ),
+                (
+                    "qwen3-tts.code_pred.attention.key_length",
+                    predictor_width as u32,
+                ),
+                ("qwen3-tts.code_pred.attention.head_count", 1),
+                ("qwen3-tts.code_pred.attention.head_count_kv", 1),
+                ("qwen3-tts.code_pred.vocab_size", 3),
+                ("qwen3-tts.code_pred.feed_forward_length", 3),
+                ("qwen3-tts.tts_bos_token_id", 0),
+                ("qwen3-tts.tts_eos_token_id", 1),
+                ("qwen3-tts.tts_pad_token_id", 2),
+                ("qwen3-tts.codec.pad_id", 0),
+                ("qwen3-tts.codec.bos_id", 1),
+                ("qwen3-tts.codec.think_id", 2),
+                ("qwen3-tts.codec.think_bos_id", 3),
+                ("qwen3-tts.codec.think_eos_id", 4),
+                ("qwen3-tts.talker.spk_id.vivian", 4),
+                ("qwen3-tts.talker.spk_id.ryan", 5),
+                ("qwen3-tts.talker.codec_language_id.chinese", 2),
+                ("qwen3-tts.talker.codec_language_id.cantonese", 3),
+            ],
+            &[("qwen3-tts.talker.spk_is_dialect.ryan", "cantonese")],
+            &specs,
+        )
+    }
+
+    #[test]
+    fn projected_talker_masks_eos_for_only_first_two_generated_tokens() {
+        for projection in [false, true] {
+            let fixture = tiny_model(if projection { 2 } else { 4 }, projection);
+            let file = GgufFile::open(&fixture.0).unwrap();
+            let mut model = TtsTransformer::load_from_gguf(&file).unwrap();
+            model.config.codec_eos_id = 5;
+            for generated in 0..4 {
+                let mut logits = [0.0f32; 6];
+                logits[5] = 10.0;
+                model.mask_early_projected_eos(&mut logits, generated);
+                assert_eq!(
+                    logits[5],
+                    if projection && generated < 2 {
+                        f32::NEG_INFINITY
+                    } else {
+                        10.0
+                    },
+                );
+                assert_eq!(&logits[..5], &[0.0; 5]);
+            }
+        }
+    }
+
+    #[test]
+    fn predictor_cached_and_recompute_match_with_split_or_equal_widths() {
+        for (width, projection) in [(2, true), (4, false)] {
+            let fixture = tiny_model(width, projection);
+            let file = GgufFile::open(&fixture.0).unwrap();
+            let model = TtsTransformer::load_from_gguf(&file).unwrap();
+            assert_eq!(model.code_pred.projection.is_some(), projection);
+            let cache = CodePredKvCache::new(
+                &model.code_pred_config,
+                3,
+                model.code_pred._backends.clone(),
+            )
+            .unwrap();
+            let hidden = [0.2, 0.3, 0.4, 0.5];
+            let recompute = model
+                .forward_code_pred_sequence_recompute(&hidden, 1, &[], 1)
+                .unwrap();
+            let cached = model
+                .forward_code_pred_prefill_cached(&hidden, 1, 1, &cache)
+                .unwrap()
+                .logits;
+            assert_eq!(cached.len(), 3);
+            for (a, b) in recompute.iter().zip(cached) {
+                assert!((a - b).abs() < 0.01);
+            }
+            let recompute = model
+                .forward_code_pred_sequence_recompute(&hidden, 1, &[1], 1)
+                .unwrap();
+            let cached = model
+                .forward_code_pred_step_cached(1, 2, 1, 1, &cache)
+                .unwrap()
+                .logits;
+            for (a, b) in recompute.iter().zip(cached) {
+                assert!((a - b).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn projection_shape_errors_fail_before_graph_construction() {
+        assert!(validate_projection_shapes(4, 4, None, None).is_ok());
+        assert!(validate_projection_shapes(4, 2, Some(&[4, 2]), Some(&[2])).is_ok());
+        for (weight, bias) in [
+            (None, None),
+            (Some(&[2, 4][..]), Some(&[2][..])),
+            (Some(&[4, 2][..]), None),
+            (None, Some(&[2][..])),
+            (Some(&[4, 2][..]), Some(&[4][..])),
+        ] {
+            assert!(validate_projection_shapes(4, 2, weight, bias).is_err());
+        }
+        let fixture = tiny_model(2, false);
+        let file = GgufFile::open(&fixture.0).unwrap();
+        assert!(TtsTransformer::load_from_gguf(&file).is_err());
+    }
+
+    #[test]
+    fn predictor_tensor_fallback_reads_independent_geometry() {
+        let fixture = TestGguf::write(
+            &[],
+            &[],
+            &[
+                ("code_pred.output_norm.weight", &[2], &[1.0; 2]),
+                ("code_pred.blk.0.attn_q.weight", &[2, 4], &[0.0; 8]),
+                ("code_pred.blk.0.attn_k.weight", &[2, 2], &[0.0; 4]),
+                ("code_pred.blk.0.ffn_gate.weight", &[2, 3], &[0.0; 6]),
+            ],
+        );
+        let file = GgufFile::open(&fixture.0).unwrap();
+        let cfg = predictor_config(
+            &file,
+            &TtsTransformerConfig {
+                hidden_size: 4,
+                head_dim: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                cfg.hidden_size,
+                cfg.n_attention_heads,
+                cfg.n_key_value_heads,
+                cfg.intermediate_size
+            ),
+            (2, 2, 1, 3)
+        );
+    }
+
+    #[test]
+    fn legacy_base_predictor_keeps_0_1_1_geometry_without_projection() {
+        let fixture = TestGguf::write(
+            &[
+                ("qwen3-tts.code_pred.embedding_length", 1024),
+                ("qwen3-tts.code_pred.attention.key_length", 256),
+                ("qwen3-tts.code_pred.attention.head_count", 8),
+                ("qwen3-tts.code_pred.attention.head_count_kv", 4),
+                ("qwen3-tts.code_pred.feed_forward_length", 4096),
+                ("qwen3-tts.code_pred.block_count", 3),
+            ],
+            &[],
+            &[("code_pred.output_norm.weight", &[1024], &[1.0; 1024])],
+        );
+        let file = GgufFile::open(&fixture.0).unwrap();
+        let talker = TtsTransformerConfig::default();
+        let cfg = predictor_config(&file, &talker).unwrap();
+        assert_eq!(cfg.hidden_size, talker.hidden_size);
+        assert_eq!(cfg.n_layers, talker.code_pred_layers);
+        assert_eq!(cfg.n_attention_heads, talker.n_attention_heads);
+        assert_eq!(cfg.n_key_value_heads, talker.n_key_value_heads);
+        assert_eq!(cfg.intermediate_size, talker.intermediate_size);
+        assert_eq!(cfg.head_dim, talker.head_dim);
+        assert_eq!(cfg.rms_norm_eps.to_bits(), talker.rms_norm_eps.to_bits());
+        assert_eq!(cfg.rope_theta.to_bits(), talker.rope_theta.to_bits());
+        assert_eq!(cfg.vocab_size, talker.code_pred_vocab_size);
+    }
+
+    #[test]
+    fn presets_use_metadata_ids_and_dialect_language() {
+        let fixture = tiny_model(2, true);
+        let file = GgufFile::open(&fixture.0).unwrap();
+        let model = TtsTransformer::load_from_gguf(&file).unwrap();
+        assert_eq!(model.preset_speaker_id(PresetSpeaker::Vivian).unwrap(), 4);
+        assert_eq!(model.preset_speaker_id(PresetSpeaker::Ryan).unwrap(), 5);
+        assert!(model.preset_speaker_id(PresetSpeaker::Sohee).is_err());
+        assert_eq!(
+            model
+                .preset_speaker_embedding(PresetSpeaker::Ryan, 1)
+                .unwrap(),
+            vec![2.0, 2.1, 2.2, 2.3]
+        );
+        assert_eq!(model.preset_language_id(PresetSpeaker::Ryan, -1), 3);
+        assert_eq!(model.preset_language_id(PresetSpeaker::Ryan, 2), 3);
+        assert_eq!(model.preset_language_id(PresetSpeaker::Ryan, 1), 1);
+    }
+
+    #[test]
+    fn codec_dump_keeps_first_32_complete_frames_and_survives_later_failure() {
+        let fixture = tiny_model(4, false);
+        let path = fixture.0.with_extension("codes.json");
+        std::fs::write(&path, "stale capture").unwrap();
+        let mut dump = CodecCodeDump::new(Some(path.clone())).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]\n");
+        for frame in 0..32 {
+            let codes = (0..16).map(|cb| frame * 100 + cb).collect::<Vec<i32>>();
+            dump.record(&codes).unwrap();
+        }
+        assert_eq!(dump.frames.len(), 32);
+        assert_eq!(dump.frames[0], (0..16).collect::<Vec<i32>>());
+        assert_eq!(dump.frames[31], (3100..3116).collect::<Vec<i32>>());
+        let captured = std::fs::read(&path).unwrap();
+        assert!(captured.starts_with(b"[[0, 1, 2, 3,"));
+        assert!(captured.ends_with(b"3114, 3115]]\n"));
+        dump.record(&[9999; 16]).unwrap();
+        drop(dump); // No finalization is needed to retain a failed rollout's prefix.
+        assert_eq!(std::fs::read(&path).unwrap(), captured);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn codec_dump_disabled_retains_nothing_and_invalid_path_reports_io_error() {
+        let mut dump = CodecCodeDump::new(None).unwrap();
+        dump.record(&[1, 2, 3]).unwrap();
+        assert!(dump.frames.is_empty());
+        let fixture = tiny_model(4, false);
+        // Existing file cannot serve as a parent directory.
+        assert!(matches!(
+            CodecCodeDump::new(Some(fixture.0.join("codes.json"))),
+            Err(Qwen3TtsError::Io(_))
+        ));
+    }
+
+    #[test]
+    fn non_streaming_prefill_contains_full_text_eos_and_padded_codec_bos() {
+        for (width, projection) in [(2, true), (4, false)] {
+            let fixture = tiny_model(width, projection);
+            let file = GgufFile::open(&fixture.0).unwrap();
+            let model = TtsTransformer::load_from_gguf(&file).unwrap();
+            // Distinct text rows detect missing, reordered, or duplicated content/EOS.
+            let text_table = (0..48).map(|i| i as f32 / 10.0).collect::<Vec<_>>();
+            unsafe {
+                sys::ggml_backend_tensor_set(
+                    model.talker.text_embd.as_ptr(),
+                    text_table.as_ptr().cast(),
+                    0,
+                    std::mem::size_of_val(text_table.as_slice()),
+                );
+            }
+            let text_tokens = [1, 3, 4, 5, 6, 7, 8, 9, 10, 2, 4];
+            let speaker = model
+                .preset_speaker_embedding(PresetSpeaker::Vivian, 1)
+                .unwrap();
+            for speaker_embd in [None, Some(speaker.as_slice())] {
+                let conditioning = PrefillConditioning {
+                    text_tokens: &text_tokens,
+                    speaker_embd,
+                    ref_codebook_0: &[],
+                    language_id: 1,
+                };
+                let incremental = model.build_prefill_inputs(conditioning, 1).unwrap();
+                let full = model
+                    .build_non_streaming_prefill_inputs(conditioning, 1)
+                    .unwrap();
+                let prefix_len = incremental.prefill_embd.len() - 4;
+                let codec_tail = model.lookup_codec_embedding_rows(&[0, 1], 1).unwrap();
+                // Explicit upstream layout: content tokens, TTS EOS, then TTS PAD + codec BOS.
+                let projected = model.project_text_tokens(&[5, 6, 7, 1, 2], 1).unwrap();
+                let mut expected = incremental.prefill_embd[..prefix_len].to_vec();
+                for row in projected[..16].as_chunks::<4>().0 {
+                    expected.extend(row.iter().zip(&codec_tail[..4]).map(|(a, b)| a + b));
+                }
+                expected.extend(
+                    projected[16..]
+                        .iter()
+                        .zip(&codec_tail[4..])
+                        .map(|(a, b)| a + b),
+                );
+                assert_eq!(full.prefill_embd, expected);
+                assert_eq!(full.trailing_text_hidden, full.tts_pad_embed);
+                assert_eq!(full.tts_pad_embed, incremental.tts_pad_embed);
+                assert_eq!(incremental.trailing_text_hidden, projected[4..16]);
+                let mut with_instruction = full.clone();
+                model
+                    .prepend_instruction(&mut with_instruction, &[1, 7, 4], 1)
+                    .unwrap();
+                assert_eq!(&with_instruction.prefill_embd[12..], full.prefill_embd);
+                assert_eq!(with_instruction.trailing_text_hidden, full.tts_pad_embed);
+            }
+        }
+    }
+
+    #[test]
+    fn instruction_prefill_precedes_assistant_and_design_omits_speaker() {
+        let fixture = tiny_model(2, true);
+        let file = GgufFile::open(&fixture.0).unwrap();
+        let model = TtsTransformer::load_from_gguf(&file).unwrap();
+        let text_tokens = [1, 3, 4, 5, 6, 2, 4, 1, 3, 4];
+        let speaker = model
+            .preset_speaker_embedding(PresetSpeaker::Vivian, 1)
+            .unwrap();
+        let build = |speaker_embd| {
+            model
+                .build_prefill_inputs(
+                    PrefillConditioning {
+                        text_tokens: &text_tokens,
+                        speaker_embd,
+                        ref_codebook_0: &[],
+                        language_id: 1,
+                    },
+                    1,
+                )
+                .unwrap()
+        };
+        let mut design = build(None);
+        let custom = build(Some(speaker.as_slice()));
+        assert_eq!(custom.prefill_embd.len(), design.prefill_embd.len() + 4);
+        let original = design.clone();
+        let instruction = [1, 7, 4, 5, 6, 2, 4];
+        let expected_prefix = model.project_text_tokens(&instruction, 1).unwrap();
+        model
+            .prepend_instruction(&mut design, &instruction, 1)
+            .unwrap();
+        assert_eq!(&design.prefill_embd[..28], expected_prefix);
+        assert_eq!(&design.prefill_embd[28..], original.prefill_embd);
+        assert_eq!(design.trailing_text_hidden, original.trailing_text_hidden);
+        assert_eq!(design.tts_pad_embed, original.tts_pad_embed);
+    }
+    #[test]
+    fn one_seven_b_predictor_metadata_is_not_talker_geometry() {
+        let fixture = TestGguf::write(
+            &[
+                ("qwen3-tts.code_predictor.embedding_length", 1024),
+                ("qwen3-tts.code_predictor.attention.head_count", 16),
+                ("qwen3-tts.code_predictor.attention.head_count_kv", 8),
+                ("qwen3-tts.code_predictor.attention.key_length", 128),
+                ("qwen3-tts.code_predictor.feed_forward_length", 3072),
+            ],
+            &[],
+            &[],
+        );
+        let file = GgufFile::open(&fixture.0).unwrap();
+        let talker = TtsTransformerConfig {
+            hidden_size: 2048,
+            intermediate_size: 6144,
+            ..Default::default()
+        };
+        let cfg = predictor_config(&file, &talker).unwrap();
+        assert_eq!((talker.hidden_size, cfg.hidden_size), (2048, 1024));
+        assert_eq!(
+            (talker.intermediate_size, cfg.intermediate_size),
+            (6144, 3072)
+        );
+        assert!(validate_projection_shapes(2048, 1024, Some(&[2048, 1024]), Some(&[1024])).is_ok());
+    }
+
+    #[test]
+    fn separate_ggufs_read_predictor_config_and_projection_from_either_file() {
+        for projection_in_talker in [false, true] {
+            let talker_fixture = tiny_model(
+                if projection_in_talker { 2 } else { 4 },
+                projection_in_talker,
+            );
+            let predictor_fixture = tiny_model(2, !projection_in_talker);
+            let talker = GgufFile::open(&talker_fixture.0).unwrap();
+            let predictor = GgufFile::open(&predictor_fixture.0).unwrap();
+            let model = TtsTransformer::load_from_ggufs(&talker, &predictor).unwrap();
+            assert_eq!(
+                (
+                    model.config().hidden_size,
+                    model.code_predictor_config().hidden_size
+                ),
+                (4, 2)
+            );
+            assert!(model.code_pred.projection.is_some());
+        }
+    }
+}

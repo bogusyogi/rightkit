@@ -43,3 +43,23 @@ pub fn ensure_host(suite_root: &Path, role: HostRole, launch: &HostLaunch) -> St
         Err(e) => Stance::Unavailable(format!("the speech host did not start: {e}")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_program_is_unavailable() {
+        let dir = std::env::temp_dir().join(format!("speech-host-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let launch = HostLaunch {
+            engine_path: dir.join("absent"),
+            args: Vec::new(),
+        };
+        assert!(matches!(
+            ensure_host(&dir, HostRole::Neutral, &launch),
+            Stance::Unavailable(_) | Stance::Yielded
+        ));
+        std::fs::remove_dir_all(&dir).expect("remove");
+    }
+}

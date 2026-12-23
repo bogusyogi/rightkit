@@ -59,3 +59,36 @@ pub(crate) fn det_net_size(orig_w: u32, orig_h: u32) -> (u32, u32) {
     let round32 = |v: u32| cap(v).div_ceil(32) * 32;
     (round32(orig_w), round32(orig_h))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn det_net_size_basics() {
+        // Native resolution now (no 960 downscale): round each side up to ×32.
+        // 1248 is already 39×32; 561 → 576.
+        let (w, h) = det_net_size(1248, 561);
+        assert_eq!(w, 1248, "width kept at native (rounded ×32)");
+        assert_eq!(h, 576, "height rounded up to ×32");
+        assert_eq!(w % 32, 0, "width must be ×32");
+        assert_eq!(h % 32, 0, "height must be ×32");
+    }
+
+    #[test]
+    fn det_net_size_small() {
+        // Small images are NOT upscaled — kept native, rounded to ×32.
+        let (w, h) = det_net_size(320, 240);
+        assert_eq!(w, 320);
+        assert_eq!(h, 256);
+        assert_eq!(w % 32, 0);
+        assert_eq!(h % 32, 0);
+    }
+
+    #[test]
+    fn det_net_size_caps_huge() {
+        // A dimension above the hard cap is clamped to DET_MAX_SIDE (2048).
+        let (w, _h) = det_net_size(5000, 100);
+        assert_eq!(w, 2048, "huge width clamped to DET_MAX_SIDE");
+    }
+}

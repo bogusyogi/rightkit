@@ -119,3 +119,73 @@ impl SpeechScorer {
         Ok(scores_to_spans(&scores, cfg, duration_ms(samples.len())))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Error, ExecutionProvider};
+
+    const MISSING: &str = "/nonexistent/silero.onnx";
+
+    fn tone() -> Vec<f32> {
+        (0..16_000)
+            .map(|i| ((i as f32) * 0.05).sin() * 0.3)
+            .collect()
+    }
+
+    #[test]
+    fn missing_model_is_an_error_without_fallback() {
+        let err = match SpeechScorer::from_path(MISSING, SileroOptions::default()) {
+            Ok(_) => panic!("a missing model must not load"),
+            Err(err) => err,
+        };
+        assert!(matches!(err, Error::Model(_)), "{err}");
+    }
+
+    #[test]
+    fn missing_model_falls_back_to_energy_with_reason() {
+        let options = SileroOptions {
+            energy_fallback: true,
+            ..SileroOptions::default()
+        };
+        let (mut scorer, report) = SpeechScorer::from_path(MISSING, options).unwrap();
+        assert_eq!(report.backend, Backend::Energy);
+        assert_eq!(scorer.backend(), Backend::Energy);
+        let reason = report
+            .fallback_reason
+            .expect("a fallback records its reason");
+        assert!(reason.contains("model not found"), "{reason}");
+        let samples = tone();
+        assert_eq!(scorer.scores(&samples).unwrap(), energy_scores(&samples));
+    }
+
+    #[test]
+    fn unsupported_provider_is_refused_before_any_load() {
+        // Windows hosts DirectML but not CoreML; every other host lacks DirectML.
+        let other = if cfg!(target_os = "windows") {
+            ExecutionProvider::CoreMl
+        } else {
+            ExecutionProvider::DirectMl
+        };
+        let strict = SileroOptions {
+            execution_provider: other,
+            ..SileroOptions::default()
+        };
+        let err = match SpeechScorer::from_path(MISSING, strict) {
+            Ok(_) => panic!("an unavailable provider must be refused"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("not available"), "{err}");
+
+        let lenient = SileroOptions {
+            energy_fallback: true,
+            ..strict
+        };
+        let (_, report) = SpeechScorer::from_path(MISSING, lenient).unwrap();
+        assert_eq!(report.backend, Backend::Energy);
+        assert!(report
+            .fallback_reason
+            .expect("reason")
+            .contains("not available"));
+    }
+}

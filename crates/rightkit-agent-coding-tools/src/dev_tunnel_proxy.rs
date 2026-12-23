@@ -355,3 +355,155 @@ impl DevTunnelProxyTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tunnel::{
+        configure_tunnel_credential, TunnelHandle, TunnelProvider, TunnelProviderConfig,
+        TunnelStatus,
+    };
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+
+    struct StubTunnelProvider {
+        starts: AtomicU32,
+        start_error: Option<&'static str>,
+    }
+
+    impl StubTunnelProvider {
+        fn working() -> Self {
+            Self {
+                starts: AtomicU32::new(0),
+                start_error: None,
+            }
+        }
+
+        fn failing() -> Self {
+            Self {
+                starts: AtomicU32::new(0),
+                start_error: Some("stub provider: no live account"),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl TunnelProvider for StubTunnelProvider {
+        fn name(&self) -> &'static str {
+            "stub"
+        }
+
+        fn description(&self) -> &'static str {
+            "In-memory provider for dev tunnel proxy tests."
+        }
+
+        async fn start(
+            &self,
+            config: &TunnelProviderConfig,
+            request: &TunnelStartRequest,
+        ) -> Result<TunnelHandle, String> {
+            if let Some(error) = self.start_error {
+                return Err(error.to_string());
+            }
+            assert_eq!(config.token, "test-token");
+            self.starts.fetch_add(1, Ordering::SeqCst);
+            Ok(TunnelHandle {
+                provider: self.name().to_string(),
+                external_id: format!("dev-{}", request.local_port),
+                public_hostname: Some("dev.example.test".to_string()),
+                connector_token: None,
+            })
+        }
+
+        async fn stop(
+            &self,
+            _config: &TunnelProviderConfig,
+            _handle: &TunnelHandle,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        async fn status(
+            &self,
+            _config: &TunnelProviderConfig,
+            _handle: &TunnelHandle,
+        ) -> Result<TunnelStatus, String> {
+            Ok(TunnelStatus::Active)
+        }
+    }
+
+    fn context(session_id: &str) -> ToolContext {
+        ToolContext::new(
+            session_id,
+            ".",
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    fn tool(provider: Arc<StubTunnelProvider>) -> DevTunnelProxyTool {
+        let mut registry = TunnelRegistry::new();
+        registry.register(provider);
+        DevTunnelProxyTool::with_registry(registry)
+    }
+
+    fn configure(session_id: &str) {
+        configure_tunnel_credential(
+            session_id,
+            "stub",
+            TunnelProviderConfig {
+                token: "test-token".to_string(),
+                account_id: None,
+            },
+        );
+    }
+
+    fn loopback_listener() -> TcpListener {
+        TcpListener::bind("127.0.0.1:0").expect("bind loopback test listener")
+    }
+
+    #[tokio::test]
+    async fn provider_error_is_returned_unchanged() {
+        let provider = Arc::new(StubTunnelProvider::failing());
+        let proxy = tool(provider);
+        let session_id = "dev-tunnel-proxy-provider-error";
+        configure(session_id);
+        let listener = loopback_listener();
+        let port = listener.local_addr().expect("listener address").port();
+        let result = proxy
+            .execute(
+                json!({"action": "start", "provider": "stub", "local_port": port}),
+                &context(session_id),
+            )
+            .await;
+
+        assert!(result.is_error);
+        assert_eq!(result.content, "stub provider: no live account");
+        crate::tunnel::retire_tunnel_session(session_id);
+    }
+
+    #[tokio::test]
+    async fn start_refuses_non_loopback_target_before_calling_provider() {
+        let provider = Arc::new(StubTunnelProvider::working());
+        let proxy = tool(provider.clone());
+        let session_id = "dev-tunnel-proxy-non-loopback";
+        configure(session_id);
+        let result = proxy
+            .execute(
+                json!({
+                    "action": "start",
+                    "provider": "stub",
+                    "local_host": "10.0.0.2",
+                    "local_port": 4173
+                }),
+                &context(session_id),
+            )
+            .await;
+
+        assert!(result.is_error);
+        assert_eq!(provider.starts.load(Ordering::SeqCst), 0);
+        crate::tunnel::retire_tunnel_session(session_id);
+    }
+}

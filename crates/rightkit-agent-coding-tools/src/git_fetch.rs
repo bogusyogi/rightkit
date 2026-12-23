@@ -172,3 +172,72 @@ fn fetch(
         "totalObjects": stats.total_objects()
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::WorkspaceTrust;
+
+    fn init_repo_with_remote(remote_path: &std::path::Path) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        repo.remote("origin", &format!("file://{}", remote_path.display()))
+            .unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn fetch_never_touches_working_tree() {
+        let source = tempfile::tempdir().unwrap();
+        let source_repo = Repository::init(source.path()).unwrap();
+        let sig = git2::Signature::now("Origin", "origin@example.invalid").unwrap();
+        let tree_id = {
+            let mut index = source_repo.index().unwrap();
+            index.write_tree().unwrap()
+        };
+        let tree = source_repo.find_tree(tree_id).unwrap();
+        source_repo
+            .commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+
+        let clone_dir = init_repo_with_remote(source.path());
+        std::fs::write(clone_dir.path().join("untouched.txt"), "keep me\n").unwrap();
+
+        // The fetch outcome is not asserted: the working tree must be untouched
+        // whether or not the linked libgit2 transport accepts the file:// remote.
+        let _ = GitFetchTool
+            .execute(
+                json!({}),
+                &ToolContext::new(
+                    "git-fetch-test",
+                    clone_dir.path(),
+                    PermissionMode::Bypass,
+                    WorkspaceTrust::Trusted,
+                ),
+            )
+            .await;
+        assert_eq!(
+            std::fs::read_to_string(clone_dir.path().join("untouched.txt")).unwrap(),
+            "keep me\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_requires_approval_outside_bypass() {
+        let workspace = tempfile::tempdir().unwrap();
+        Repository::init(workspace.path()).unwrap();
+        let result = GitFetchTool
+            .execute(
+                json!({}),
+                &ToolContext::new(
+                    "s",
+                    workspace.path(),
+                    PermissionMode::AutoSafe,
+                    WorkspaceTrust::Trusted,
+                ),
+            )
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("requires approval"));
+    }
+}

@@ -459,3 +459,46 @@ pub fn webhook_channel_descriptor(channel: &str) -> RemoteChannelDescriptor {
         ],
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telegram_descriptor_sets_policy_without_secrets() {
+        let row = telegram_channel_descriptor(TelegramChannelDescriptorInput {
+            configured: true,
+            allowed_user_count: 1,
+            long_poll_requested: true,
+            binding_count: 2,
+            active_target_count: 1,
+            last_success_at: Some("unix:3".to_string()),
+            last_error_at: None,
+            last_error: None,
+        });
+
+        assert_eq!(row.id, "telegram");
+        assert_eq!(row.profile.toolset, "telegram-remote");
+        assert_eq!(row.profile.delivery_policy, "approval-required");
+        assert_eq!(row.profile.trust, "remoteAgentUntrusted");
+        assert_eq!(row.status.state, "ready");
+        assert_eq!(row.status.binding_count, 2);
+        assert_eq!(row.status.active_target_count, 1);
+    }
+
+    #[test]
+    fn webhook_descriptor_reports_validated_outbound_policy() {
+        let row = webhook_channel_descriptor("webhook");
+
+        assert_eq!(row.id, "webhook");
+        assert_eq!(row.kind, "webhook");
+        assert_eq!(row.profile.toolset, "outbound-notification");
+        assert_eq!(row.profile.delivery_policy, "target-validated");
+        assert_eq!(row.profile.trust, "remoteAgentUntrusted");
+        assert_eq!(row.status.state, "ready");
+        assert!(row
+            .notes
+            .iter()
+            .any(|note| note.contains("allowPrivateNetwork")));
+    }
+}
