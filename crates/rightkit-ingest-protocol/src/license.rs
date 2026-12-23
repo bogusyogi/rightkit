@@ -23,3 +23,18 @@ pub fn credential_store() -> Result<rightkit_credentials::Store, String> {
             .guard_when(isolated, rightkit_credentials::GuardMode::Deny),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_licence_directory_sits_under_the_app_data_root() {
+        crate::tests::install_for_tests();
+        assert!(license_dir().starts_with(crate::app_data_root()));
+        assert_eq!(
+            license_dir().file_name().and_then(|n| n.to_str()),
+            Some("license")
+        );
+    }
+}

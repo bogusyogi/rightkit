@@ -2698,8 +2698,7 @@ mod family_renderer_tests {
             json!({"ref_kind": "motion_control", "motion_control": {"start_frame_url": "https://example.com/a.png"}})
         );
         let err = resolve_refs(&json!({"start_frame_url": "https://example.com/a.png", "end_frame_url": "https://example.com/b.png"}), &route)
-            .err()
-            .expect("end frame refused");
+            .expect_err("end frame refused");
         assert_eq!(err.code, "invalid_input");
     }
 
@@ -2717,8 +2716,7 @@ mod family_renderer_tests {
         );
         assert_eq!(refs["ref_kind"], "motion_control");
         let err = resolve_refs(&json!({"start_frame_url": "https://example.com/a.png", "end_frame_url": "https://example.com/b.png"}), &route)
-            .err()
-            .expect("end frame refused");
+            .expect_err("end frame refused");
         assert_eq!(err.code, "invalid_input");
     }
 

@@ -251,3 +251,6 @@ pub(crate) fn apply_enabled(
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;

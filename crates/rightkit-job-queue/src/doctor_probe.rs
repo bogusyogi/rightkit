@@ -312,9 +312,8 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix, feature = "doctor"))]
 mod doctor_probe_tests {
-    #![cfg(all(unix, feature = "doctor"))]
     // Actual executable probes on Unix; parser & registry unit tests are platform independent.
 
     use crate::{run_doctor, DoctorOptions, DoctorProbe, ErrorOrigin};

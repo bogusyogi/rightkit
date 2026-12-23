@@ -273,3 +273,204 @@ pub fn eyes_record_bound(decision: &Value, current: Option<&str>) -> bool {
         && text("approved_at").is_some()
         && matches!((text("legacy_hash"), current), (Some(bound), Some(now)) if bound == now)
 }
+
+// ---------------------------------------------------------------------------
+// Consent to one action: a flag in a request approves nothing, only the app's token does
+// ---------------------------------------------------------------------------
+
+/// Checks the token in `request` against the challenge issued for `(kind, id, inputs)` and uses it
+/// up. `rightkit_media_gen_approvals::install_consent_check` installs the one hosts use.
+pub type ConsentCheck = fn(
+    ctx: &crate::Context,
+    kind: &str,
+    id: &str,
+    inputs: &Value,
+    request: &Value,
+) -> crate::GenResult<()>;
+
+static CONSENT_CHECK: std::sync::OnceLock<ConsentCheck> = std::sync::OnceLock::new();
+
+/// Install the host's check once at startup. Without one, every action that needs consent is
+/// refused. Returns the rejected check when one is already installed.
+pub fn set_consent_check(check: ConsentCheck) -> Result<(), ConsentCheck> {
+    CONSENT_CHECK.set(check)
+}
+
+/// The request fields that carry the app's token. They are never stored with a job.
+pub const TOKEN_FIELDS: [&str; 2] = ["approval_token", "approval_nonce"];
+
+/// An action the user must approve in the app, bound to what they were shown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Consent {
+    pub kind: &'static str,
+    /// The hash of `inputs`: the draft id and displayed hash of the approval.
+    pub id: String,
+    pub inputs: Value,
+}
+
+impl Consent {
+    pub fn new(kind: &'static str, inputs: Value) -> Self {
+        let id = input_hash(&inputs);
+        Self { kind, id, inputs }
+    }
+
+    /// The approval inputs and displayed hash for `studio.approvals.challenge`, refused when
+    /// `draft_id` is not what the user was shown.
+    pub fn for_challenge(self, draft_id: &str) -> crate::GenResult<(Value, String)> {
+        if self.id != draft_id {
+            return Err(crate::GenError::new(
+                "draft_changed",
+                "What was shown for approval has changed; ask again.",
+            ));
+        }
+        Ok((self.inputs, self.id))
+    }
+
+    /// Whether `request` brings a token this app can check. Pure, so an action is refused before
+    /// anything else happens; only [`Consent::take`] checks and uses the token.
+    pub fn is_presented(&self, request: &Value) -> bool {
+        let given = |key: &&str| request[*key].as_str().is_some_and(|s| !s.trim().is_empty());
+        CONSENT_CHECK.get().is_some() && TOKEN_FIELDS.iter().all(|k| given(&k))
+    }
+
+    /// Check the token and use it up. Call it directly before the action.
+    pub fn take(&self, ctx: &crate::Context, request: &Value) -> crate::GenResult<()> {
+        let check = CONSENT_CHECK.get().ok_or_else(|| {
+            crate::GenError::new(
+                "approval_requires_app",
+                "This action needs an approval that only the app can give.",
+            )
+        })?;
+        check(ctx, self.kind, &self.id, &self.inputs, request)
+    }
+
+    /// `details` of a refusal: what the app passes to its approve command.
+    pub fn details(&self) -> Value {
+        json!({"kind": self.kind, "id": self.id})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_binds_every_field() {
+        let secret = "s".repeat(MIN_SECRET_LEN);
+        let t = mint_token(&secret, "recipes", "d1", "h1", "n1");
+        assert!(token_matches(&secret, "recipes", "d1", "h1", "n1", &t));
+        for (k, d, h, n) in [
+            ("video", "d1", "h1", "n1"),
+            ("recipes", "d2", "h1", "n1"),
+            ("recipes", "d1", "h2", "n1"),
+            ("recipes", "d1", "h1", "n2"),
+        ] {
+            assert!(!token_matches(&secret, k, d, h, n, &t));
+        }
+        assert!(!token_matches(
+            &"o".repeat(MIN_SECRET_LEN),
+            "recipes",
+            "d1",
+            "h1",
+            "n1",
+            &t
+        ));
+        assert!(t.starts_with("v1."));
+        let expired = rk::mint(
+            secret.as_bytes(),
+            &purpose("recipes"),
+            &subject("d1", "h1", "n1"),
+            1,
+            10,
+        );
+        assert!(
+            !token_matches(&secret, "recipes", "d1", "h1", "n1", &expired),
+            "an expired token is refused"
+        );
+    }
+
+    fn temp(label: &str) -> PathBuf {
+        let dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-approval-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn spec() -> Value {
+        json!({"schema": 1, "owner": "adrian", "product_id": "p", "variant": "v",
+               "parts": {"body": {"slots": {"main": "matte"}}},
+               "finishes": {"matte": {"version": "1"}}})
+    }
+
+    #[test]
+    fn spec_view_ignores_what_the_approval_sets_and_binds_the_rest() {
+        let plain = blender_draft_id(&spec());
+        let mut flagged = spec();
+        flagged["confirmed"] = json!(true);
+        flagged["confirmed_by"] = json!("adrian");
+        flagged["finishes"]["matte"]["approved"] = json!(true);
+        flagged["finishes"]["matte"]["approved_by"] = json!("adrian");
+        assert_eq!(
+            blender_draft_id(&flagged),
+            plain,
+            "caller-set flags are not part of the inputs"
+        );
+        let mut edited = spec();
+        edited["finishes"]["matte"]["version"] = json!("2");
+        assert_ne!(
+            blender_draft_id(&edited),
+            plain,
+            "a changed finish changes the draft id"
+        );
+    }
+
+    #[test]
+    fn receipt_needs_an_issued_and_consumed_challenge_for_these_inputs() {
+        let dir = temp("receipt");
+        let draft = blender_draft_id(&spec());
+        let nonce = "ab".repeat(16);
+        let record = json!({"kind": BLENDER_KIND, "nonce": nonce, "input_hash": draft, "channel": "sidecar_secret", "approved_at": "t"});
+        assert!(
+            !receipt_valid(&dir, BLENDER_KIND, &draft, &draft, &record),
+            "a bare record has no challenge"
+        );
+        let file = challenge_file(&dir, BLENDER_KIND, &draft, &nonce).unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            json!({"nonce": nonce, "input_hash": draft}).to_string(),
+        )
+        .unwrap();
+        assert!(
+            !receipt_valid(&dir, BLENDER_KIND, &draft, &draft, &record),
+            "an unconsumed challenge approves nothing"
+        );
+        std::fs::write(format!("{}.used", file.display()), "t").unwrap();
+        assert!(receipt_valid(&dir, BLENDER_KIND, &draft, &draft, &record));
+        let other = "c".repeat(64);
+        assert!(
+            !receipt_valid(&dir, BLENDER_KIND, &other, &other, &record),
+            "another draft"
+        );
+        let mut wrong_hash = record.clone();
+        wrong_hash["input_hash"] = json!(other);
+        assert!(
+            !receipt_valid(&dir, BLENDER_KIND, &draft, &draft, &wrong_hash),
+            "another hash"
+        );
+        let mut wrong_nonce = record.clone();
+        wrong_nonce["nonce"] = json!("../x");
+        assert!(
+            !receipt_valid(&dir, BLENDER_KIND, &draft, &draft, &wrong_nonce),
+            "an unsafe nonce"
+        );
+        let mut wrong_kind = record.clone();
+        wrong_kind["kind"] = json!("eyes");
+        assert!(
+            !receipt_valid(&dir, BLENDER_KIND, &draft, &draft, &wrong_kind),
+            "another kind"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

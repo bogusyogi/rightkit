@@ -104,6 +104,40 @@ impl Tool for ResearchReportTool {
     }
 }
 
+fn render(report: &Report) -> String {
+    let mut out = format!("# {}\n", report.title.trim());
+    if !report.summary.trim().is_empty() {
+        out.push_str(&format!("\n{}\n", report.summary.trim()));
+    }
+    for s in &report.sections {
+        out.push_str(&format!("\n## {}\n\n{}\n", s.heading.trim(), s.body.trim()));
+    }
+    if !report.sources.is_empty() {
+        // Deduplicate sources by URL while preserving first-seen order, so the
+        // numbering an agent used in [n] markers stays stable for unique URLs.
+        let mut seen = std::collections::HashSet::new();
+        out.push_str("\n## Sources\n\n");
+        let mut n = 0;
+        for src in &report.sources {
+            if !seen.insert(src.url.trim().to_string()) {
+                continue;
+            }
+            n += 1;
+            let title = if src.title.trim().is_empty() {
+                src.url.trim()
+            } else {
+                src.title.trim()
+            };
+            out.push_str(&format!("{n}. [{title}]({})", src.url.trim()));
+            if !src.note.trim().is_empty() {
+                out.push_str(&format!(" — {}", src.note.trim()));
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod research_report_tests {
     use super::*;
@@ -153,38 +187,4 @@ mod research_report_tests {
             .await;
         assert!(r.is_error);
     }
-}
-
-fn render(report: &Report) -> String {
-    let mut out = format!("# {}\n", report.title.trim());
-    if !report.summary.trim().is_empty() {
-        out.push_str(&format!("\n{}\n", report.summary.trim()));
-    }
-    for s in &report.sections {
-        out.push_str(&format!("\n## {}\n\n{}\n", s.heading.trim(), s.body.trim()));
-    }
-    if !report.sources.is_empty() {
-        // Deduplicate sources by URL while preserving first-seen order, so the
-        // numbering an agent used in [n] markers stays stable for unique URLs.
-        let mut seen = std::collections::HashSet::new();
-        out.push_str("\n## Sources\n\n");
-        let mut n = 0;
-        for src in &report.sources {
-            if !seen.insert(src.url.trim().to_string()) {
-                continue;
-            }
-            n += 1;
-            let title = if src.title.trim().is_empty() {
-                src.url.trim()
-            } else {
-                src.title.trim()
-            };
-            out.push_str(&format!("{n}. [{title}]({})", src.url.trim()));
-            if !src.note.trim().is_empty() {
-                out.push_str(&format!(" — {}", src.note.trim()));
-            }
-            out.push('\n');
-        }
-    }
-    out
 }

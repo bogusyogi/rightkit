@@ -1723,3 +1723,6 @@ fn create_dir_owner_only(path: &Path) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod verify_tests;

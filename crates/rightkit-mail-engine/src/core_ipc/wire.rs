@@ -104,3 +104,6 @@ fn static_service(name: &str) -> &'static str {
         _ => "service",
     }
 }
+
+#[cfg(test)]
+mod wire_tests;

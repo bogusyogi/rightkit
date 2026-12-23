@@ -1293,9 +1293,8 @@ mod exit_record_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "contract"))]
 mod engine_contract_tests {
-    #![cfg(feature = "contract")]
     use std::io::{BufReader, Cursor};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};

@@ -167,3 +167,48 @@ pub fn check_order(ids: &[&str], gauges: &[Gauge]) -> Result<(), BadOrder> {
 pub fn leading(gauges: &[Gauge], count: usize) -> Vec<String> {
     gauges.iter().take(count).map(|g| g.id.clone()).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn answered(status: &str) -> Handed {
+        Handed::Answered {
+            status: status.into(),
+            reason: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_answered_change_the_snapshot_does_not_show_is_stale_or_adjusted() {
+        let old = json!(1);
+        let stale = settle_value(&answered("ok"), &old, || false, || json!(1));
+        assert_eq!(stale, ChangeOutcome::Stale(json!(1)));
+        let adjusted = settle_value(&answered("ok"), &old, || false, || json!(2));
+        assert_eq!(adjusted, ChangeOutcome::Adjusted(json!(2)));
+        let silent = settle_value(&Handed::Unanswered, &old, || false, || json!(2));
+        assert_eq!(silent, ChangeOutcome::Unconfirmed);
+    }
+
+    #[test]
+    fn a_refusal_is_not_waited_for() {
+        let outcome = settle_value(&answered("rejected"), &json!(1), || true, || json!(1));
+        assert!(matches!(outcome, ChangeOutcome::Refused { .. }));
+    }
+
+    #[test]
+    fn an_order_names_each_gauge_once() {
+        let state = json!({"gauges": [{"id": "a", "connected": true}]});
+        let gauges = published_gauges(&state).unwrap_or_default();
+        assert_eq!(check_order(&["a"], &gauges), Ok(()));
+        assert_eq!(
+            check_order(&["a", "a"], &gauges),
+            Err(BadOrder::Twice("a".into()))
+        );
+        assert_eq!(
+            check_order(&["b"], &gauges),
+            Err(BadOrder::Unknown("b".into()))
+        );
+    }
+}

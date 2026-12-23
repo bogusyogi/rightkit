@@ -986,3 +986,6 @@ pub fn spawn_streaming_with_priority(
     command.windows_hide();
     command.spawn().map_err(RunError::Spawn)
 }
+
+#[cfg(test)]
+mod tests;

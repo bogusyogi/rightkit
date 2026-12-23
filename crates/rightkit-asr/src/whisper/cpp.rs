@@ -722,3 +722,17 @@ impl Drop for WhisperCpp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::cs_to_sample;
+
+    #[test]
+    fn centiseconds_map_to_exact_samples_and_clamp() {
+        assert_eq!(cs_to_sample(0, 1_000_000), 0);
+        assert_eq!(cs_to_sample(1, 1_000_000), 160);
+        assert_eq!(cs_to_sample(57, 1_000_000), 9_120);
+        assert_eq!(cs_to_sample(-5, 1_000_000), 0);
+        assert_eq!(cs_to_sample(100_000, 480_000), 480_000);
+    }
+}

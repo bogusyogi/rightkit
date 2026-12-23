@@ -2276,9 +2276,8 @@ mod exec_grant_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod network_context_tests {
-    #![cfg(target_os = "linux")]
     #[test]
     fn network_required_uses_filesystem_only_tier() {
         let root = std::path::Path::new("/tmp/rightkit-agent-network-context");

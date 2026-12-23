@@ -565,3 +565,35 @@ fn unsnooze_thread(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError>
     record(OP_UNSNOOZE_THREAD, started);
     finish(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_bulk_action_has_a_spec_and_a_local_change() {
+        for action in [
+            "archive",
+            "unarchive",
+            "trash",
+            "untrash",
+            "read",
+            "unread",
+            "star",
+            "unstar",
+            "spam",
+            "unspam",
+        ] {
+            assert!(action_spec(action).is_some(), "{action}");
+        }
+        assert!(action_spec("delete_forever").is_none());
+    }
+
+    #[test]
+    fn archive_removes_inbox_and_is_reversible() {
+        let (class, add, remove) = action_spec("archive").unwrap();
+        assert_eq!(class, MutationClass::ReversibleMutation);
+        assert!(add.is_empty());
+        assert_eq!(remove, ["INBOX"]);
+    }
+}

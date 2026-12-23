@@ -63,3 +63,29 @@ pub(crate) fn report_if_slow(op: &'static str, conn: DbConn, lock_wait: Duration
         crate::write_perf_diag(&slow_call_line(op, conn, lock_wait, run));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(v: u64) -> Duration {
+        Duration::from_millis(v)
+    }
+
+    #[test]
+    fn only_a_wait_or_run_strictly_over_its_threshold_emits() {
+        assert!(!is_slow(ms(0), ms(0), DEFAULT_THRESHOLDS));
+        // Exactly at the threshold is not "over".
+        assert!(!is_slow(ms(50), ms(100), DEFAULT_THRESHOLDS));
+        assert!(is_slow(ms(51), ms(1), DEFAULT_THRESHOLDS));
+        assert!(is_slow(ms(1), ms(101), DEFAULT_THRESHOLDS));
+    }
+
+    #[test]
+    fn line_carries_only_label_connection_and_timings() {
+        assert_eq!(
+            slow_call_line("load_threads", DbConn::Reader, ms(60), ms(3)),
+            "RTM warn db_slow op=load_threads conn=reader lock_wait_ms=60 run_ms=3"
+        );
+    }
+}

@@ -164,3 +164,102 @@ pub const TASK_COMPLETION_TOKENS: u32 = 2_000;
 pub fn projected_task_cost(model: &str) -> f64 {
     estimate_cost(model, TASK_PROMPT_TOKENS, TASK_COMPLETION_TOKENS)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_model_priced_from_table() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        // deepseek-v4-pro: 0.435 + 0.87 per 1M tokens (see model-metadata.toml).
+        let c = estimate_cost("deepseek/deepseek-v4-pro", 1_000_000, 1_000_000);
+        assert!((c - 1.305).abs() < 1e-9, "got {c}");
+    }
+
+    #[test]
+    fn unknown_model_uses_default() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let c = estimate_cost("acme/mystery", 1_000_000, 0);
+        assert!((c - DEFAULT_PROMPT_PER_M).abs() < 1e-9);
+    }
+
+    #[test]
+    fn is_priced_model_distinguishes_known_from_default_fallback() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        assert!(is_priced_model("deepseek/deepseek-v4-pro"));
+        assert!(!is_priced_model("acme/mystery"));
+    }
+
+    #[test]
+    fn expensive_model_costs_more_than_cheap() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let pricey = projected_task_cost("qwen/qwen3.7-max");
+        let cheap = projected_task_cost("deepseek/deepseek-v4-flash");
+        assert!(pricey > cheap);
+    }
+
+    #[test]
+    fn price_per_1k_scales_from_per_m() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let (p, _) = price_per_1k("deepseek/deepseek-v4-pro");
+        assert!((p - 0.000435).abs() < 1e-12);
+    }
+
+    #[test]
+    fn grok_build_uses_curated_openrouter_pricing_and_window() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let c = estimate_cost("x-ai/grok-build-0.1", 1_000_000, 1_000_000);
+        assert!((c - 3.0).abs() < 1e-9);
+        assert_eq!(context_window_tokens("x-ai/grok-build-0.1"), 256_000);
+    }
+
+    #[test]
+    fn final_roster_models_have_curated_prices() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let models = [
+            "z-ai/glm-5.2",
+            "moonshotai/kimi-k2.6",
+            "moonshotai/kimi-k2.5",
+            "minimax/minimax-m3",
+            "xiaomi/mimo-v2.5",
+            "xiaomi/mimo-v2.5-pro",
+            "qwen/qwen3.7-max",
+            "qwen/qwen3.7-plus",
+            "qwen/qwen3-vl-235b-a22b-instruct",
+            "deepseek/deepseek-v4-pro",
+            "deepseek/deepseek-v4-flash",
+            "z-ai/glm-4.7",
+        ];
+
+        for model in models {
+            assert_ne!(
+                price_of(model),
+                (DEFAULT_PROMPT_PER_M, DEFAULT_COMPLETION_PER_M),
+                "{model} should not fall back to the default price"
+            );
+            assert_ne!(
+                context_window_tokens(model),
+                DEFAULT_CONTEXT_WINDOW_TOKENS,
+                "{model} should not fall back to the default window"
+            );
+        }
+    }
+
+    /// Onboarding surfaces these slugs on the model-selection step, so they
+    /// must be priced rather than silently defaulted.
+    #[test]
+    fn onboarding_surfaced_models_have_curated_prices() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let models = [
+            "anthropic/claude-sonnet-4.5",
+            "openai/gpt-5.1",
+            "google/gemini-3-pro",
+            "deepseek/deepseek-v4",
+        ];
+
+        for model in models {
+            assert!(is_priced_model(model), "{model} must have a metadata entry");
+        }
+    }
+}

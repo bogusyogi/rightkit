@@ -101,7 +101,7 @@ pub fn commands() -> Vec<&'static str> {
     all
 }
 
-/// Register this crate's approval kinds (`recipes`, `recipe_templates`, `video_templates`) with
+/// Register this crate's approval kinds (`recipes`, `recipe_templates`, `video_templates`, `character_upload`) with
 /// `rightkit-media-gen-approvals`, so `studio.approvals.challenge {kind, draft_id}` resolves a
 /// stored draft's approval inputs. Call it once at host startup; calling it again is harmless.
 #[cfg(feature = "commands")]
@@ -115,6 +115,9 @@ pub fn register_approval_kinds() {
     });
     register_kind("video_templates", |ctx, id, _params| {
         video_templates::approval_inputs(ctx, id).map_err(Into::into)
+    });
+    register_kind(characters::UPLOAD_KIND, |ctx, id, params| {
+        characters::upload_approval_inputs(ctx, params, id).map_err(Into::into)
     });
 }
 

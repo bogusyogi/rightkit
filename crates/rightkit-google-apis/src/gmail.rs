@@ -420,3 +420,6 @@ pub async fn batch_delete(
         .await
         .map_err(String::from)
 }
+
+#[cfg(test)]
+mod tests;

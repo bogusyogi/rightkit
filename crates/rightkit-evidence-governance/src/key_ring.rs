@@ -491,3 +491,6 @@ fn derive_key(root: &[u8], mac_domain: &str) -> Vec<u8> {
     mac.update(mac_domain.as_bytes());
     mac.finalize().into_bytes().to_vec()
 }
+
+#[cfg(test)]
+mod tests;

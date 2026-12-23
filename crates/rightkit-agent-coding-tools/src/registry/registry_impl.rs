@@ -1611,7 +1611,6 @@ mod mobile_capability_gate_tests {
 #[cfg(test)]
 mod resource_selector_tests {
     use super::*;
-    use crate::tool_trait::Tool;
 
     #[test]
     fn spawn_subagent_only_requires_process_for_authenticated_cli_runtime() {

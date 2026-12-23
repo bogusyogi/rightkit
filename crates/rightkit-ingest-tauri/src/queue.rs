@@ -342,3 +342,45 @@ impl Queue {
         self.supervisor.shutdown();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{duplicate_notice_text, engine_error_text, rejected_job_error_text};
+    use rightkit_ingest_protocol::EngineError;
+
+    #[test]
+    fn engine_error_text_carries_code_and_message() {
+        let down = EngineError::new("down", "engine is down");
+        assert_eq!(engine_error_text(&down), "[down] engine is down");
+    }
+
+    #[test]
+    fn engine_error_text_is_not_debug_dump() {
+        let timeout = EngineError::new("timeout", "rpc timed out after 30s");
+        let text = engine_error_text(&timeout);
+        assert!(!text.contains("EngineError {"), "debug dump leaked: {text}");
+        assert!(text.starts_with("[timeout]"));
+    }
+
+    #[test]
+    fn engine_error_text_handles_empty_message() {
+        let bare = EngineError::new("decode", "   ");
+        assert_eq!(engine_error_text(&bare), "[decode] engine request failed");
+    }
+
+    #[test]
+    fn duplicate_notice_names_the_input() {
+        assert_eq!(
+            duplicate_notice_text(" https://example.com/a "),
+            "Already queued: https://example.com/a"
+        );
+    }
+
+    #[test]
+    fn rejected_job_reason_is_typed_and_trimmed() {
+        assert_eq!(
+            rejected_job_error_text(" worker died "),
+            "[rejected] engine rejected job: worker died"
+        );
+    }
+}

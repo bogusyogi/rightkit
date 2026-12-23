@@ -295,3 +295,6 @@ pub fn resolve_lexical(path: &Path) -> PathBuf {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

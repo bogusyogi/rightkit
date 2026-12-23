@@ -1174,9 +1174,8 @@ impl JobTable {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_table_tests {
-    #![cfg(feature = "store")]
     //! `JobTable` on a caller's connection or transaction: a caller-named table with extra unique
     //! constraints, the due-time query and the revision compare-and-swap.
 
@@ -1681,9 +1680,8 @@ mod restored_table_tests {
 /// `JobTable::delete_terminal`: a terminal job and its crate-owned side rows go together on the
 /// caller's connection; anything not terminal is refused; the caller's rollback restores it all;
 /// no file is touched. Databases and files live in a temporary directory.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_table_delete_tests {
-    #![cfg(feature = "store")]
     use std::path::{Path, PathBuf};
 
     use crate::rusqlite::Connection;

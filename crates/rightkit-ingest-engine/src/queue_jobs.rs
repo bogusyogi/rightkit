@@ -1900,3 +1900,397 @@ impl EventSink for JobSink {
             .emit_if_live(&self.uuid, || self.shared.sink.job_kind(id, kind));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Triggers that fail every write to `jobs` with a `db` error while the gate row says so:
+    /// storage that is briefly unavailable, as a busy or failing database would be.
+    const GATE_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS gate (fail INTEGER NOT NULL);
+INSERT INTO gate SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM gate);
+CREATE TRIGGER IF NOT EXISTS gate_insert BEFORE INSERT ON jobs
+  WHEN (SELECT fail FROM gate) = 1
+  BEGIN SELECT RAISE(ABORT, 'database is locked (injected)'); END;
+CREATE TRIGGER IF NOT EXISTS gate_update BEFORE UPDATE ON jobs
+  WHEN (SELECT fail FROM gate) = 1
+  BEGIN SELECT RAISE(ABORT, 'database is locked (injected)'); END;
+CREATE TRIGGER IF NOT EXISTS gate_delete BEFORE DELETE ON jobs
+  WHEN (SELECT fail FROM gate) = 1
+  BEGIN SELECT RAISE(ABORT, 'database is locked (injected)'); END;
+";
+
+    fn running_job(id: &str) -> JobInfo {
+        JobInfo {
+            id: id.to_string(),
+            input: "https://example.com/a".to_string(),
+            kind: Kind::Reel,
+            stage: Stage::Transcribing,
+            pct: 55,
+            title: None,
+            error: None,
+            error_kind: None,
+            needs_auth: None,
+            media: None,
+            attach_to: None,
+            prepared: None,
+        }
+    }
+
+    fn queued_job(id: &str) -> JobInfo {
+        JobInfo {
+            stage: Stage::Queued,
+            pct: 0,
+            ..running_job(id)
+        }
+    }
+
+    /// One row for `job`, as a submit would leave it.
+    fn seed(store: &JobStore, job: &JobInfo) -> String {
+        store
+            .submit_with(&new_job(job), &ext_of(job), &SubmitOptions::new())
+            .expect("seed")
+            .record
+            .job
+            .job_id
+    }
+
+    fn prepared_in(work: &Path) -> PreparedArtifact {
+        PreparedArtifact {
+            path: work.join("a.wav").to_string_lossy().into_owned(),
+            bytes: 1,
+            sha256: String::new(),
+            work_dir: work.to_string_lossy().into_owned(),
+            media_path: None,
+            media_meta: None,
+            media_action: None,
+            title: None,
+            duration_s: None,
+        }
+    }
+
+    /// A store whose writes can be failed on demand.
+    fn gated_store(dir: &Path) -> Arc<JobStore> {
+        let cfg = StoreConfig::new()
+            .column(ExtColumn::json(INFO))
+            .app_schema(GATE_SCHEMA);
+        Arc::new(JobStore::open_configured(dir.join("gated.db"), cfg).expect("store"))
+    }
+
+    fn gate(store: &JobStore, fail: bool) {
+        store
+            .write(|c| {
+                c.execute("UPDATE gate SET fail=?1", [fail as i64])?;
+                Ok(())
+            })
+            .expect("gate");
+    }
+
+    struct NullSink;
+    impl EventSink for NullSink {
+        fn job_update(&self, _ev: JobEvent) {}
+        fn job_kind(&self, _id: &str, _kind: Kind) {}
+    }
+
+    fn shared_on(store: Arc<JobStore>) -> Arc<Shared> {
+        Shared::open(
+            store,
+            HashSet::new(),
+            Arc::new(NullSink),
+            Arc::new(Mutex::new(Settings::default())),
+            Arc::new(Mutex::new(AuthStateSnapshot::default())),
+            Arc::new(Mutex::new(
+                rightkit_ingest_protocol::entitlements_snapshot_for_tier(
+                    rightkit_ingest_protocol::LicenseTier::Free,
+                ),
+            )),
+        )
+        .expect("shared")
+    }
+
+    // A second process must not reset a row whose runner holds the job lock.
+    #[test]
+    fn recovery_skips_a_job_claimed_by_a_live_runner() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (store, _) = open_store(&dir.path().join("queue.db"), None).expect("store");
+        let id = seed(&store, &running_job("claimed"));
+        let ids = store.non_terminal_ids().expect("ids");
+        assert_eq!(ids, vec![id.clone()]);
+        let locks = JobLocks::new(dir.path().join("queue.locks"));
+        let runner_claim = locks.try_lock(&id).expect("lock").expect("free");
+
+        recover_rows(&store, &HashSet::new(), &locks).expect("recover");
+        let info = job_info(&store.record(&id).expect("record")).expect("info");
+        assert_eq!(info.stage, Stage::Transcribing, "live job was reset");
+        assert_eq!(info.pct, 55);
+
+        drop(runner_claim);
+        recover_rows(&store, &HashSet::new(), &locks).expect("recover");
+        let info = job_info(&store.record(&id).expect("record")).expect("info");
+        assert_eq!(info.stage, Stage::Queued, "orphaned job is recovered");
+    }
+
+    // #244: a terminal Error releases the prepared scratch like Cancelled does,
+    // so a failed guard removal cannot leave the dir claimed by an errored row.
+    #[test]
+    fn terminal_error_deletes_prepared_scratch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let work = dir.path().join("_work").join("req-1");
+        std::fs::create_dir_all(&work).expect("work dir");
+        std::fs::write(work.join("a.wav"), b"x").expect("wav");
+        let mut job = running_job("errored");
+        job.stage = Stage::Fetched;
+        job.prepared = Some(prepared_in(&work));
+        let (store, _) = open_store(&dir.path().join("queue.db"), None).expect("store");
+        seed(&store, &job);
+        let shared = shared_on(Arc::new(store));
+        let uuid = shared.recoverable().pop().expect("uuid");
+        let info = shared.info(&uuid).expect("info");
+        let proposed = errored(info, "boom".into(), ErrorKind::Other, None);
+        let outcome = shared.conclude(&uuid, proposed, true).expect("outcome");
+        assert_eq!(outcome.stage, Stage::Error);
+        assert!(!work.exists(), "errored job kept its prepared scratch");
+    }
+
+    // The store owns the work directory: deleting the job deletes `<work root>/<request id>`
+    // with the row, whether or not a prepared artifact was ever recorded.
+    #[test]
+    fn removing_a_job_deletes_its_work_directory_with_the_row() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("_work");
+        let work = root.join("req-1");
+        std::fs::create_dir_all(&work).expect("work dir");
+        std::fs::write(work.join("a.wav"), b"x").expect("wav");
+        let (store, _) =
+            open_store(&dir.path().join("queue.db"), Some(root.clone())).expect("store");
+        let store = Arc::new(store);
+        seed(&store, &queued_job("req-1"));
+        let shared = shared_on(store.clone());
+        shared.remove_job("req-1");
+        assert!(!work.exists(), "the work directory outlived the job");
+        assert!(
+            store.get_by_request("req-1").is_err(),
+            "the row outlived the job"
+        );
+        assert!(shared.snapshot().is_empty());
+    }
+
+    // The output folder can change while the queue runs; a prepared directory under the old
+    // one is outside the store's work root and still goes with the job.
+    #[test]
+    fn removing_a_job_deletes_a_prepared_directory_outside_the_work_root() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let work = dir.path().join("elsewhere").join("_work").join("req-2");
+        std::fs::create_dir_all(&work).expect("work dir");
+        let mut job = queued_job("req-2");
+        job.stage = Stage::Fetched;
+        job.prepared = Some(prepared_in(&work));
+        let (store, _) = open_store(&dir.path().join("queue.db"), Some(dir.path().join("_work")))
+            .expect("store");
+        seed(&store, &job);
+        let shared = shared_on(Arc::new(store));
+        shared.remove_job("req-2");
+        assert!(
+            !work.exists(),
+            "a prepared directory outside the root was kept"
+        );
+    }
+
+    // The startup sweep keeps what the store claims by request id (finished rows included)
+    // and removes the rest of the work root.
+    #[test]
+    fn the_store_claims_work_directories_by_request_id() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("_work");
+        let (store, _) =
+            open_store(&dir.path().join("queue.db"), Some(root.clone())).expect("store");
+        seed(&store, &queued_job("live"));
+        let done = seed(&store, &queued_job("done"));
+        store
+            .transition(
+                &done,
+                &terminal_transition(&ended(queued_job("done"), Stage::Done)),
+            )
+            .expect("finish");
+        let claimed = store
+            .claimed_paths_with(rightkit_job_queue::ClaimScope::All)
+            .expect("claims");
+        assert!(claimed.contains(&root.join("live")));
+        assert!(claimed.contains(&root.join("done")));
+        assert!(!claimed.contains(&root.join("orphan")));
+    }
+
+    // Storage unavailable at submit: the crate holds the job, the registry shows it, and a
+    // cancel withdraws it so it never lands.
+    #[test]
+    fn a_cancelled_held_submission_never_lands() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = gated_store(dir.path());
+        let shared = shared_on(store.clone());
+        gate(&store, true);
+        let admission = shared.submit(&queued_job("held")).expect("submit");
+        assert!(
+            matches!(admission, Admission::Held),
+            "the crate holds the job"
+        );
+        assert_eq!(shared.snapshot().len(), 1, "a held job is visible");
+        assert_eq!(store.provisional_jobs().len(), 1);
+
+        shared.cancel_job("held");
+        assert_eq!(shared.snapshot()[0].stage, Stage::Cancelled);
+        assert!(
+            store.provisional_jobs().is_empty(),
+            "the held job was withdrawn"
+        );
+        gate(&store, false);
+        store.flush_deferred();
+        assert!(
+            store.get_by_request("held").is_err(),
+            "a cancelled job landed"
+        );
+    }
+
+    // A removed held submission is withdrawn too, so it cannot come back as a row.
+    #[test]
+    fn a_removed_held_submission_never_lands() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = gated_store(dir.path());
+        let shared = shared_on(store.clone());
+        gate(&store, true);
+        shared.submit(&queued_job("held-rm")).expect("submit");
+        shared.remove_job("held-rm");
+        assert!(shared.snapshot().is_empty());
+        gate(&store, false);
+        store.flush_deferred();
+        assert!(
+            store.get_by_request("held-rm").is_err(),
+            "a removed job landed"
+        );
+    }
+
+    // Storage returns: the held submission is stored and handed to the pool. This test runs
+    // no pool, so the hand-off fails visibly instead of leaving the job queued forever.
+    #[test]
+    fn a_held_submission_is_handed_to_the_pool_once_it_lands() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = gated_store(dir.path());
+        let shared = shared_on(store.clone());
+        gate(&store, true);
+        shared.submit(&queued_job("held-ok")).expect("submit");
+        assert!(
+            store.get_by_request("held-ok").is_err(),
+            "not stored while storage is down"
+        );
+
+        gate(&store, false);
+        shared.retry_pending();
+        assert!(
+            store.get_by_request("held-ok").is_ok(),
+            "the held job never landed"
+        );
+        assert!(lock(&shared.pending).provisional.is_empty());
+        let job = shared.snapshot().pop().expect("job");
+        assert_eq!(job.stage, Stage::Error, "no pool to hand it to");
+        assert_eq!(job.error.as_deref(), Some("queue worker is not running"));
+    }
+
+    // A checkpoint and then the outcome while storage is down: the outcome is what lands, not
+    // the older checkpoint the crate also holds.
+    #[test]
+    fn a_held_checkpoint_never_overwrites_the_outcome() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = gated_store(dir.path());
+        let shared = shared_on(store.clone());
+        let Admission::Stored(uuid) = shared.submit(&queued_job("late")).expect("submit") else {
+            panic!("storage is up: the job is stored");
+        };
+        gate(&store, true);
+        shared.apply_progress(&uuid, Stage::Transcribing, 50);
+        let info = shared.info(&uuid).expect("info");
+        shared
+            .conclude(&uuid, ended(info, Stage::Done), true)
+            .expect("outcome");
+        shared.persist_outcome(&uuid);
+
+        gate(&store, false);
+        for _ in 0..3 {
+            shared.retry_pending();
+        }
+        let rec = store.record(&uuid).expect("record");
+        assert_eq!(rec.job.status, COMPLETE, "the outcome never landed");
+        let stored = job_info(&rec).expect("info");
+        assert_eq!(
+            stored.stage,
+            Stage::Done,
+            "an older checkpoint overwrote the outcome"
+        );
+    }
+
+    // A removal storage refuses is held and lands later; the job does not come back.
+    #[test]
+    fn a_removal_refused_by_storage_lands_later() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = gated_store(dir.path());
+        seed(&store, &queued_job("gone"));
+        let shared = shared_on(store.clone());
+        gate(&store, true);
+        shared.remove_job("gone");
+        assert!(shared.snapshot().is_empty());
+        assert!(
+            store.get_by_request("gone").is_ok(),
+            "storage was down: the row is still there"
+        );
+        gate(&store, false);
+        shared.retry_pending();
+        assert!(
+            store.get_by_request("gone").is_err(),
+            "the held delete never landed"
+        );
+    }
+
+    // The engine is going down and its tools were just killed: a tool failure is the shutdown,
+    // not the job's. Nothing terminal is recorded and the runner pauses the job (retryable
+    // handoff, no attempt spent) for the next start.
+    #[test]
+    fn a_tool_failure_during_shutdown_keeps_the_job_recoverable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (store, _) = open_store(&dir.path().join("queue.db"), None).expect("store");
+        let shared = shared_on(Arc::new(store));
+        let Admission::Stored(uuid) = shared.submit(&queued_job("stop")).expect("submit") else {
+            panic!("storage is up: the job is stored");
+        };
+        shared.gate.request_handoff();
+        let failed = shared.finish(
+            &uuid,
+            Err(ExtractionError::other("tool killed".to_string())),
+        );
+        let Err(err) = failed else {
+            panic!("a shutdown failure must not settle the job");
+        };
+        assert_eq!(err.code, rightkit_job_queue::HOST_HANDOFF);
+        assert!(err.retryable);
+        assert_eq!(
+            shared.info(&uuid).expect("info").stage,
+            Stage::Queued,
+            "nothing terminal was recorded"
+        );
+    }
+
+    // A user cancel still ends Cancelled while the engine is shutting down.
+    #[test]
+    fn a_cancel_during_shutdown_is_still_a_cancel() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (store, _) = open_store(&dir.path().join("queue.db"), None).expect("store");
+        let shared = shared_on(Arc::new(store));
+        let Admission::Stored(uuid) = shared.submit(&queued_job("stop-cancel")).expect("submit")
+        else {
+            panic!("storage is up: the job is stored");
+        };
+        shared.cancel_job("stop-cancel");
+        shared.gate.request_handoff();
+        let settled = shared.finish(&uuid, Err(ExtractionError::cancelled()));
+        assert!(settled.is_ok(), "a cancel settles even during shutdown");
+        assert_eq!(shared.info(&uuid).expect("info").stage, Stage::Cancelled);
+    }
+}
