@@ -1557,7 +1557,8 @@ impl JobStore {
 
     /// Record a non-fatal error without changing status (paused, recoverable).
     pub fn record_error(&self, job_id: &str, error: &JobError) -> JobResult<()> {
-        self.record_error_in(job_id, None, error)
+        self.record_error_in(job_id, None, error, false)?;
+        Ok(())
     }
 
     /// [`JobStore::record_error`] for the attempt holding `generation` (fenced).
@@ -1567,13 +1568,35 @@ impl JobStore {
         generation: i64,
         error: &JobError,
     ) -> JobResult<()> {
-        self.record_error_in(job_id, Some(generation), error)
+        self.record_error_in(job_id, Some(generation), error, false)?;
+        Ok(())
     }
 
-    fn record_error_in(&self, job_id: &str, fence: Option<i64>, error: &JobError) -> JobResult<()> {
+    /// The error of a run about to pause: like [`JobStore::record_error_fenced`], but a job that
+    /// is already terminal (cancelled meanwhile) is left as it is, decided in the same
+    /// transaction as the write. `false` when nothing was written for that reason.
+    pub(crate) fn record_pause_error(
+        &self,
+        job_id: &str,
+        generation: i64,
+        error: &JobError,
+    ) -> JobResult<bool> {
+        self.record_error_in(job_id, Some(generation), error, true)
+    }
+
+    fn record_error_in(
+        &self,
+        job_id: &str,
+        fence: Option<i64>,
+        error: &JobError,
+        unless_terminal: bool,
+    ) -> JobResult<bool> {
         let mut conn = self.c();
         let tx = write_txn(&mut conn)?;
         check_fence(self.jt(), &tx, job_id, fence)?;
+        if unless_terminal && self.load(&tx, job_id)?.job.is_terminal() {
+            return Ok(false);
+        }
         self.flush_pending_in(&tx, job_id)?;
         tx.execute(
             &format!(
@@ -1592,7 +1615,7 @@ impl JobStore {
         tx.commit()?;
         drop(conn);
         self.after_write();
-        Ok(())
+        Ok(true)
     }
 
     pub fn fail(&self, job_id: &str, error: &JobError) -> JobResult<bool> {
@@ -1904,7 +1927,8 @@ impl JobStore {
         Ok(v)
     }
 
-    /// A consumer confirms it has taken a completed job's result.
+    /// A consumer confirms it has taken a completed job's result. The first consumer wins: a
+    /// later or concurrent call changes nothing, and the returned `acked_by` names the winner.
     pub fn ack(&self, job_id: &str, consumer: &str) -> JobResult<Job> {
         let j = self.get(job_id)?;
         if j.status != COMPLETE {
@@ -1919,7 +1943,8 @@ impl JobStore {
         if j.acked_by.is_none() {
             self.c().execute(
                 &format!(
-                    "UPDATE {} SET acked_by=?2, acked_at=?3, updated_at=?3{} WHERE job_id=?1",
+                    "UPDATE {} SET acked_by=?2, acked_at=?3, updated_at=?3{} \
+                     WHERE job_id=?1 AND acked_by IS NULL",
                     self.jt(),
                     self.table.rev_bump()
                 ),
@@ -4974,5 +4999,56 @@ mod restored_progress_policy_tests {
             "coalesced to the first and latest tick, got {work}"
         );
         assert_eq!(synchronous(&store), FULL);
+    }
+}
+
+#[cfg(all(test, feature = "store"))]
+mod ack_race_tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    use crate::rusqlite::Connection;
+    use crate::{JobStore, NewJob, StoreConfig};
+    use serde_json::json;
+
+    /// The first consumer's ack lands after the second call has read the row as unacknowledged and
+    /// before it writes: `ack` asks the store's clock for `acked_at` exactly there.
+    #[test]
+    fn a_concurrent_ack_does_not_overwrite_the_winner() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jobs.db");
+        let armed = Arc::new(AtomicBool::new(false));
+        let clock = {
+            let (armed, path) = (armed.clone(), path.clone());
+            move || {
+                if armed.swap(false, Ordering::SeqCst) {
+                    let first = Connection::open(&path).unwrap();
+                    let won = first
+                        .execute(
+                            "UPDATE jobs SET acked_by='first', acked_at='first-time' \
+                             WHERE acked_by IS NULL",
+                            [],
+                        )
+                        .unwrap();
+                    assert_eq!(won, 1);
+                }
+                "2026-01-01T00:00:00Z".to_string()
+            }
+        };
+        let store = JobStore::open_configured(&path, StoreConfig::default().clock(clock)).unwrap();
+        let new = NewJob {
+            request_id: None,
+            kind: "scan".into(),
+            request: json!({}),
+        };
+        let id = store.submit(&new).unwrap().0.job_id;
+        store.complete(&id, &json!({})).unwrap();
+
+        armed.store(true, Ordering::SeqCst);
+        let loser = store.ack(&id, "second").unwrap();
+
+        assert!(!armed.load(Ordering::SeqCst), "the first ack never ran");
+        assert_eq!(loser.acked_by.as_deref(), Some("first"));
+        assert_eq!(loser.acked_at.as_deref(), Some("first-time"));
     }
 }

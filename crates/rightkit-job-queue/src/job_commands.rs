@@ -370,22 +370,42 @@ impl JobCommands {
                         None => v,
                     })
                 });
-                let mut out = Vec::new();
-                for id in self.runner.recoverable_ids()? {
-                    let o = self.runner.run_with(&id, Some(sink.clone()))?;
-                    out.push(self.outcome_value(&o)?);
+                let mut jobs = Vec::new();
+                let mut errors = Vec::new();
+                for (id, scanned) in self.runner.recoverable_ids_each()? {
+                    // One job's error is reported apart from the jobs; the later jobs still run.
+                    let one = scanned
+                        .and_then(|()| self.runner.run_with(&id, Some(sink.clone())))
+                        .and_then(|o| self.outcome_value(&o));
+                    match one {
+                        Ok(job) => jobs.push(job),
+                        Err(e) => {
+                            let e = match &self.mapper {
+                                Some(m) => m.error(method, e),
+                                None => e,
+                            };
+                            errors.push(json!({"job_id": id, "error": e.to_json()}));
+                        }
+                    }
                 }
-                Ok(json!({"jobs": out}))
+                Ok(json!({"jobs": jobs, "errors": errors}))
             }
             "job.wait" => {
                 let mut j = self.target(p)?;
+                // Checked before anything runs: a negative or huge value would panic below.
+                let seconds = p["wait_timeout_s"].as_f64().unwrap_or(30.0);
+                let wait = Duration::try_from_secs_f64(seconds)
+                    .ok()
+                    .filter(|d| Instant::now().checked_add(*d).is_some())
+                    .ok_or_else(|| {
+                        JobError::bad_input("wait_timeout_s is negative or too large")
+                    })?;
                 if p["resume"] == true && !j.is_terminal() {
                     if let RunOutcome::Finished(done) = self.runner.run_with(&j.job_id, None)? {
                         j = done;
                     }
                 }
-                let deadline = Instant::now()
-                    + Duration::from_secs_f64(p["wait_timeout_s"].as_f64().unwrap_or(30.0));
+                let deadline = Instant::now() + wait;
                 while !j.is_terminal() && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(50));
                     j = store.get(&j.job_id)?;
@@ -409,6 +429,109 @@ impl JobCommands {
                 "unknown_method",
                 format!("unknown method: {other}"),
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::{json, Value};
+
+    use super::JobCommands;
+    use crate::contract::{CommandSet, Sink};
+    use crate::rusqlite::Connection;
+    use crate::{
+        Job, JobControl, JobError, JobHandler, JobLocks, JobRecord, JobResult, JobStore, NewJob,
+        Runner, StoreConfig, StoreHook,
+    };
+
+    /// Refuses, as storage would, every attempt at a job of kind `bad`.
+    struct RefuseBad;
+
+    impl StoreHook for RefuseBad {
+        fn on_attempt(&self, _c: &Connection, job: &JobRecord, _n: i64) -> JobResult<()> {
+            if job.job.kind == "bad" {
+                return Err(JobError::new("db", "database is locked (injected)"));
+            }
+            Ok(())
+        }
+    }
+
+    struct Succeed;
+
+    impl JobHandler for Succeed {
+        fn run(&self, _job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            Ok(json!({}))
+        }
+    }
+
+    fn commands(dir: &std::path::Path) -> (Arc<JobStore>, JobCommands, Sink) {
+        let cfg = StoreConfig::new().hook(Arc::new(RefuseBad));
+        let store = Arc::new(JobStore::open_configured(dir.join("jobs.db"), cfg).unwrap());
+        let locks = JobLocks::new(dir.join("locks"));
+        let runner = Runner::new(store.clone(), locks, Arc::new(Succeed));
+        let sink: Sink = Arc::new(|_| {});
+        (store, JobCommands::new(Arc::new(runner)), sink)
+    }
+
+    fn submit(store: &JobStore, kind: &str) -> String {
+        let new = NewJob {
+            request_id: None,
+            kind: kind.into(),
+            request: json!({}),
+        };
+        store.submit(&new).unwrap().0.job_id
+    }
+
+    #[test]
+    fn recover_reports_one_jobs_error_and_runs_the_later_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, cmds, sink) = commands(dir.path());
+        let bad = submit(&store, "bad");
+        // Oldest first: keep the second job's creation time later than the first's.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let good = submit(&store, "good");
+        let out = cmds.call("job.recover", &json!({}), false, &sink).unwrap();
+        assert_one_job_one_error(&out, &good, &bad);
+        assert_eq!(out["errors"][0]["error"]["code"], "db");
+    }
+
+    /// `jobs` holds jobs only; the failed one is in `errors`.
+    fn assert_one_job_one_error(out: &Value, job: &str, failed: &str) {
+        let jobs = out["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), 1, "{out}");
+        assert_eq!(jobs[0]["job_id"], job);
+        assert_eq!(jobs[0]["status"], "complete");
+        let errors = out["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{out}");
+        assert_eq!(errors[0]["job_id"], failed);
+    }
+
+    #[test]
+    fn recover_reports_a_job_that_cannot_be_examined_and_runs_the_later_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, cmds, sink) = commands(dir.path());
+        let stuck = submit(&store, "good");
+        // A directory where the lock file belongs: locking this job is an I/O error.
+        std::fs::create_dir_all(dir.path().join("locks").join(format!("{stuck}.lock"))).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let good = submit(&store, "good");
+        let out = cmds.call("job.recover", &json!({}), false, &sink).unwrap();
+        assert_one_job_one_error(&out, &good, &stuck);
+        assert!(out["errors"][0]["error"]["code"].is_string());
+    }
+
+    #[test]
+    fn wait_refuses_a_timeout_that_is_negative_or_huge() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, cmds, sink) = commands(dir.path());
+        let id = submit(&store, "good");
+        for bad in [-1.0, 1e300] {
+            let p = json!({"job_id": id, "wait_timeout_s": bad});
+            let err = cmds.call("job.wait", &p, false, &sink).unwrap_err();
+            assert_eq!(err.code, "bad_input", "{bad}");
         }
     }
 }

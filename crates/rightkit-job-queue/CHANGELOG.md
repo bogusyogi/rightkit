@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.6.5
+- Fix: a job whose settlement journal file cannot be read is no longer run again; it counts as unsettled until the file reads, is set aside or is gone (`UnsettledRecovery::Rerun` still runs it). Recovery reads the file again; no reopen is needed.
+- Fix: a job cancelled around a retryable error ends cancelled, not paused, and the pause error is not written onto it; the write checks the row in its own transaction and the outcome is read after it.
+- Fix: `set_ext_later` reports what became of the held extension write it merged into: `Written`, its error when given up, or `Deferred` while still held, even if another flush gives it up right afterwards. A refused held delete of the same job does not count.
+- Fix: `job.recover` goes on to the later jobs when one job fails, including while being examined. It replies `{"jobs": [...], "errors": [{"job_id", "error"}]}`: `jobs` holds jobs only; `errors` is new and empty when nothing failed.
+- Fix: `job.wait` returns `bad_input` for a negative or huge `wait_timeout_s` instead of panicking.
+- Fix: of two concurrent `ack` calls, the first stays in `acked_by`; the second no longer overwrites it.
 - Additive, from Prana. Feature `service` also gives `read_worker`: a read-only worker over `rightkit-daemon` that runs one operation at a time in a child killed at its deadline, holds responses under a byte cap, and serves and requests with idle exit (`ReadWorker`, `serve`, `request`, `exec_op`). The app passes its names and operations. The feature now needs `rightkit-child-process`.
 
 - `exit_code_for`: the process exit code for a `JobError`.
