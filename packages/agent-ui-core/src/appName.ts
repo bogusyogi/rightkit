@@ -30,6 +30,10 @@ export interface HostOptions {
   sandboxTierEnv: string;
   /** Imported VS Code themes also retint `--color-brand-red` / `--color-brand-red-2`; false leaves both variables untouched (neither set nor cleared). */
   importedThemeRetintsBrandRed: boolean;
+  /** Name of the app that supplies dictation, in dictation failure texts. */
+  dictationAppName: string;
+  /** Address of the release status document; empty turns the paid-update check off. */
+  releaseStatusUrl: string;
 }
 
 const DEFAULT_HOST_OPTIONS: Readonly<HostOptions> = {
@@ -40,6 +44,8 @@ const DEFAULT_HOST_OPTIONS: Readonly<HostOptions> = {
   newSessionOptionsPanel: false,
   sandboxTierEnv: "RIGHTKIT_SANDBOX_TIER",
   importedThemeRetintsBrandRed: true,
+  dictationAppName: "the dictation app",
+  releaseStatusUrl: "",
 };
 
 let options: HostOptions = { ...DEFAULT_HOST_OPTIONS };

@@ -1,8 +1,5 @@
-// BrowserWorkspace daemon client — owned by the D15 shared-browser lease
-// surface. Thin HTTP wrapper over `/sessions/:id/browser/workspace/*`. Lives next to
-// `lib/daemon/*.ts` so the desktop shell can call it from BrowserPane the
-// same way it calls `memright.ts` etc. The router
-// already authenticates; this client does not re-handshake.
+// BrowserWorkspace daemon client: a thin HTTP wrapper over `/sessions/:id/browser/workspace/*`.
+// The router already authenticates; this client does not re-handshake.
 
 import type {
   AnnotationSent,

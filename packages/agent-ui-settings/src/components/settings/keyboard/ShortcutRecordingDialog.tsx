@@ -36,18 +36,17 @@ export default function ShortcutRecordingDialog({ action, overrides, onSave, onO
       autoFocus={false}
       width={400}
     >
-      <div
-        ref={recordingRef}
-        role="application"
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: recorder is intentional keyboard capture target.
+      <button
+        type="button"
         tabIndex={0}
-        className="mt-4 flex min-h-28 items-center justify-center rounded-lg border border-line bg-panel-2 px-4 py-5 text-center outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        ref={recordingRef}
+        className="mt-4 flex min-h-28 w-full items-center justify-center rounded-lg border border-line bg-panel-2 px-4 py-5 text-center outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
         onKeyDown={(event) => handleRecordingEvent(event, "keydown")}
         onKeyUp={(event) => handleRecordingEvent(event, "keyup")}
         onBlur={clearLivePreview}
         aria-label="Shortcut recorder"
       >
-        <div className="flex flex-wrap items-center justify-center gap-2">
+        <span className="flex flex-wrap items-center justify-center gap-2">
           {recording.chords.map((chord, index) => (
             <kbd
               // biome-ignore lint/suspicious/noArrayIndexKey: repeated chords have no stable identity.
@@ -63,8 +62,8 @@ export default function ShortcutRecordingDialog({ action, overrides, onSave, onO
             </kbd>
           ) : null}
           {recording.chords.length === 0 && !recording.livePreview ? <span className="text-[12px] text-text-3">Waiting for a key…</span> : null}
-        </div>
-      </div>
+        </span>
+      </button>
 
       {recording.settled && protectedConflict ? <p className="mt-3 text-[12px] text-danger">This shortcut is reserved by {protectedConflict.action.id}.</p> : null}
       {recording.settled && prefixConflict ? <p className="mt-3 text-[12px] text-danger">This shortcut conflicts with {prefixConflict.action.id}.</p> : null}

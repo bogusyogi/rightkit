@@ -5,7 +5,7 @@ Browser client for a coding-agent daemon: transcript, input bar, diff, model and
 | Item | Value |
 |---|---|
 | Where it runs | App webview UI (React) |
-| Version | 0.1.0 |
+| Version | 0.1.1 |
 | License | MIT OR Apache-2.0 |
 
 ## Entry points
@@ -13,8 +13,10 @@ Browser client for a coding-agent daemon: transcript, input bar, diff, model and
 | Import | Contents |
 |---|---|
 | `@rightkit/agent-ui-web` | Every module whose exported names do not collide (generated barrel). |
-| `@rightkit/agent-ui-web/<path>` | Any module under `src/` by path without extension, e.g. `@rightkit/agent-ui-web/App`. |
-| `@rightkit/agent-ui-web/<path>.css` | Stylesheets shipped next to their components. |
+| `@rightkit/agent-ui-web/App` | The client. Props: `daemonUrl`, `token`. |
+| `@rightkit/agent-ui-web/appName` | `setHostAppName`, `hostAppName`. |
+| `@rightkit/agent-ui-web/App.css`, `/Markdown.css` | Component styles, for hosts that bring their own theme. |
+| `@rightkit/agent-ui-web/styles.css` | Component styles and the default theme. |
 
 ## Peer dependencies
 

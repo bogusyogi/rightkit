@@ -14,6 +14,12 @@ import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/referenc
 // Identity is `ReferenceObject.id` — the MarkdownText registry keys on it
 // so the same rendered text never collapses two distinct references into one.
 
+const defaultClassNames = {
+  unsafe: "inline-flex items-center gap-1 rounded-md border border-danger/40 bg-danger/10 px-1 py-0.5 font-mono text-[0.92em] text-danger",
+  link: "inline-flex items-center gap-1 rounded-md border border-line bg-panel px-1.5 py-0.5 text-[0.92em] text-text-2 hover:bg-panel-2 hover:text-text",
+  inert: "inline-flex items-center gap-1 rounded-md border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[0.92em] text-text-3",
+};
+
 export interface ReferenceLinkProps {
   reference: ReferenceObject;
   /** Optional display label override; defaults to the filename / destination. */
@@ -21,9 +27,11 @@ export interface ReferenceLinkProps {
   /** Optional action handler; when absent, external_link defaults to
    * `openExternal` via `secureStore`, while non-link kinds render inert. */
   onAction?: (id: string, action: "open" | "reveal" | "copy_path" | "preview") => void;
+  classNames?: Partial<typeof defaultClassNames>;
 }
 
-function ReferenceLinkImpl({ reference, label, onAction }: ReferenceLinkProps) {
+function ReferenceLinkImpl({ reference, label, onAction, classNames }: ReferenceLinkProps) {
+  const look = { ...defaultClassNames, ...classNames };
   const display = label ?? reference.filename ?? reference.destination;
   const unsafe = !isSafeLinkDestination(reference);
 
@@ -33,7 +41,7 @@ function ReferenceLinkImpl({ reference, label, onAction }: ReferenceLinkProps) {
         data-reference-link="true"
         data-reference-id={reference.id}
         data-reference-error="true"
-        className="inline-flex items-center gap-1 rounded-md border border-danger/40 bg-danger/10 px-1 py-0.5 font-mono text-[0.92em] text-danger"
+        className={look.unsafe}
         title={reference.error}
       >
         <Icon name="flag" size={11} />
@@ -48,7 +56,7 @@ function ReferenceLinkImpl({ reference, label, onAction }: ReferenceLinkProps) {
         data-reference-link="true"
         data-reference-id={reference.id}
         data-reference-unsafe="true"
-        className="inline-flex items-center gap-1 rounded-md border border-danger/40 bg-danger/10 px-1 py-0.5 font-mono text-[0.92em] text-danger"
+        className={look.unsafe}
         title={`Unsafe scheme blocked: ${reference.destination}`}
       >
         <Icon name="flag" size={11} />
@@ -114,7 +122,7 @@ function ReferenceLinkImpl({ reference, label, onAction }: ReferenceLinkProps) {
         data-reference-id={reference.id}
         data-reference-kind={reference.kind}
         onClick={() => onAction(reference.id, action)}
-        className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-1.5 py-0.5 text-[0.92em] text-text-2 hover:bg-panel-2 hover:text-text"
+        className={look.link}
       >
         <Icon name={referenceIconName(reference.kind)} size={11} />
         {display}
@@ -128,7 +136,7 @@ function ReferenceLinkImpl({ reference, label, onAction }: ReferenceLinkProps) {
       data-reference-link="true"
       data-reference-id={reference.id}
       data-reference-kind={reference.kind}
-      className="inline-flex items-center gap-1 rounded-md border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[0.92em] text-text-3"
+      className={look.inert}
       title={reference.destination}
     >
       <Icon name={referenceIconName(reference.kind)} size={11} />

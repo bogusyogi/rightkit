@@ -111,5 +111,6 @@ export function useSearchPanel({ config, workspaceRoot }: { config: DaemonConfig
     isSearching,
     toggleCollapse,
     retry,
+    resultLimit: SEARCH_LIMIT,
   };
 }

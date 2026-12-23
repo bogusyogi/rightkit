@@ -13,6 +13,7 @@ include = [
     "src/**",
     "scripts/**",
     "android/**",
+    "android-agent-client/**",
     "uniffi.toml",
     "README.md",
     "TOOLCHAIN.md",

@@ -13,7 +13,7 @@ export interface RichComposerEditorProps {
   value: string;
   onChange: (change: ComposerChange) => void;
   onSelectionChange?: (selection: ComposerSelection) => void;
-  /** Return true to consume the key, as in OpenChamber's editor contract. */
+  /** Return true to consume the key. */
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean | undefined;
   onFocus?: () => void;
   onBlur?: () => void;
@@ -32,8 +32,8 @@ export interface RichComposerEditorProps {
 }
 
 /**
- * the host app native-textarea adaptation of OpenChamber's ComposerEditor.
- * Plain text remains the wire format; this atom adds the donor's caret API,
+ * Native-textarea composer editor.
+ * Plain text remains the wire format; this atom adds a caret API,
  * IME-safe controlled writeback, and grow-then-scroll behavior without taking
  * ownership of submission, mentions, or daemon state.
  */

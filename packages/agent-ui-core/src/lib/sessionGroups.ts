@@ -1,5 +1,5 @@
 import type { SessionRow } from "./types.js";
-import { displayPath, projectName } from "./utils.js";
+import { displayPath, foldWindowsPathCase, projectName } from "./utils.js";
 
 export interface SessionGroup {
   key: string;
@@ -45,7 +45,7 @@ export function groupSessionsByFolder(
   };
   const add = (row: SessionRow) => {
     const path = displayPath(row.workspaceRoot);
-    const key = path.toLowerCase();
+    const key = foldWindowsPathCase(path);
     let group = groups.get(key);
     if (!group) {
       group = { key, name: projectName(path) || noFolderLabel, path, rows: [] };

@@ -1,11 +1,13 @@
 import { listen, type UnlistenFn } from "@rightkit/agent-ui-core/host/tauriHost";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  HEARDRIGHT_NEEDED_TEXT,
   voiceFailureText,
   type DictationAvailability,
 } from "@rightkit/agent-ui-core/lib/voice/dictation";
 import { commands } from "@rightkit/agent-ui-core/host/commands";
+
+const DEFAULT_UNAVAILABLE_TEXT =
+  "Dictation is not available. Install and open the dictation app, then try again.";
 
 export type DictationPhase = "idle" | "recording" | "transcribing" | "queued";
 
@@ -17,6 +19,8 @@ export interface DictationQueue {
 export interface DictationOptions {
   onText: (text: string) => void;
   disabled?: boolean;
+  /** Notice shown when the dictation app is missing; the host names it. */
+  unavailableText?: string;
 }
 
 export interface DictationController {
@@ -46,7 +50,11 @@ async function readAvailability(): Promise<DictationAvailability> {
   }
 }
 
-export function useDictation({ onText, disabled = false }: DictationOptions): DictationController {
+export function useDictation({
+  onText,
+  disabled = false,
+  unavailableText = DEFAULT_UNAVAILABLE_TEXT,
+}: DictationOptions): DictationController {
   const [availability, setAvailability] = useState<DictationAvailability>("hidden");
   const [phase, setPhase] = useState<DictationPhase>("idle");
   const [queue, setQueue] = useState<DictationQueue | null>(null);
@@ -152,12 +160,12 @@ export function useDictation({ onText, disabled = false }: DictationOptions): Di
       void readAvailability().then((value) => {
         setAvailability(value);
         if (value === "ready") void start();
-        else setNotice(HEARDRIGHT_NEEDED_TEXT);
+        else setNotice(unavailableText);
       });
       return;
     }
     void start();
-  }, [availability, start, stop]);
+  }, [availability, start, stop, unavailableText]);
 
   useEffect(() => {
     if (disabled) cancel();

@@ -98,3 +98,17 @@ export function useSidebarSessions({
     confirmDelete,
   };
 }
+
+export function executionBackendSelection<W extends { backendId: string }>(
+  registry: { defaultBackend?: string | null } | null | undefined,
+  requested: string | null | undefined,
+  workspaces: readonly W[],
+) {
+  const defaultBackend = registry?.defaultBackend ?? "local";
+  const selectedBackend = requested || defaultBackend;
+  return {
+    defaultBackend,
+    selectedBackend,
+    matchingExecutionWorkspaces: workspaces.filter((workspace) => workspace.backendId === selectedBackend),
+  };
+}

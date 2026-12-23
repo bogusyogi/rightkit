@@ -1,3 +1,4 @@
+import { hostAppSlug } from "../appSlug.js";
 import type { ToolCall, TranscriptMessage, UserQuestion } from "./types.js";
 import type { TranscriptDensity } from "./types.js";
 
@@ -168,7 +169,7 @@ function isHiddenInternalName(name: string) {
     !normalized ||
     normalized.startsWith("__") ||
     normalized.startsWith("internal") ||
-    normalized.startsWith("coderight_internal") ||
+    normalized.startsWith(`${hostAppSlug()}_internal`) ||
     normalized.startsWith("system_")
   );
 }

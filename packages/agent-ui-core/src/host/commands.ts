@@ -2,6 +2,7 @@ import { defineTauriCommands } from "@rightkit/tauri";
 import { invoke } from "./tauriHost.js";
 import type { CliAccountProfileView } from "../lib/daemon/config-host.js";
 import type { WorkspaceMention } from "../lib/daemon/workspace-health.js";
+import type { DictationAvailability } from "../lib/voice/dictation.js";
 import type { LicenseView } from "../state/license.js";
 
 export interface DaemonLaunchInfo {
@@ -55,6 +56,12 @@ export interface AppCommands {
     code: string;
     deviceLabel: string | null;
   }): Promise<LicenseView>;
+  voice_availability(): Promise<DictationAvailability>;
+  voice_dictation_start(): Promise<void>;
+  /** Resolves to the transcribed text. */
+  voice_dictation_stop(): Promise<string>;
+  voice_dictation_cancel(): Promise<void>;
+  voice_open_mic_settings(): Promise<void>;
 }
 
 export const commands = defineTauriCommands<AppCommands>({
@@ -75,5 +82,10 @@ export const commands = defineTauriCommands<AppCommands>({
     pro_bridge_suppress_consumption: true,
     pro_bridge_after_activation: true,
     license_windows_link_redeem: "rightkit_license_link_redeem",
+    voice_availability: true,
+    voice_dictation_start: true,
+    voice_dictation_stop: true,
+    voice_dictation_cancel: true,
+    voice_open_mic_settings: true,
   },
 });

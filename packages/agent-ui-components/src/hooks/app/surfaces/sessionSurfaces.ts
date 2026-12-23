@@ -1,7 +1,9 @@
 // Session surfaces — workbench, onboarding, agent-progress, and composer assembly.
 // Pure forwarding into the lib/appSurfaceProps builders; no effects.
 
-import { QA_BUILD } from "@rightkit/agent-ui-core/qaBuild";
+import { shouldShowOnboardingPanel } from "../../../lib/onboardingGate.js";
+export { shouldShowOnboardingPanel };
+import type { QuestionAnswers } from "@rightkit/agent-ui-core/lib/questionAnswers";
 import { useStreamingStore } from "@rightkit/agent-ui-core/state/streamingStore";
 
 import {
@@ -13,29 +15,6 @@ import type { BackgroundTasksSurfaceProps as AgentRailProps } from "@rightkit/ag
 import { conductorSupportsThinkingLevels } from "@rightkit/agent-ui-core/lib/conductorModels";
 import type { PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 import type { AppSurfaceInputs } from "./types.js";
-
-// A normal engine boot with a known workspace is not an onboarding moment:
-// flashing the start-point chooser (with a Retry button) during the first
-// seconds of every launch reads as a failure and swaps layouts once the
-// engine arrives. The chooser is only for "no workspace yet" or "engine failed".
-//
-// It must NOT key off a "starting/connecting" allowlist: the real boot status
-// is often a session-level string like "Ready in <workspace>" that matches no
-// such word, so an allowlist wrongly treats a healthy boot as a failure and
-// flashes the chooser. Instead, with a known workspace, stay quiet through the
-// entire boot and surface the chooser only on an explicit engine-failure status.
-const ENGINE_FAILURE =
-  /unavailable|unreachable|failed|refused|\berror\b|stopped|disconnect|offline/i;
-
-export function shouldShowOnboardingPanel(args: {
-  engineReady: boolean;
-  status: string;
-  workspaceRoot: string;
-}): boolean {
-  if (args.engineReady) return false;
-  if (args.workspaceRoot.trim() === "") return true;
-  return ENGINE_FAILURE.test(args.status);
-}
 
 export interface SessionSurfaces {
   workbenchProps: ReturnType<typeof buildWorkbenchProps>;
@@ -276,9 +255,10 @@ export function buildSessionSurfaces(a: AppSurfaceInputs): SessionSurfaces {
       useStreamingStore.getState().setReasoningExpanded((v) => !v);
     },
     onApprove: () => void decideApproval(true),
+    onApproveRemember: (scope) => void decideApproval(true, scope),
     onDeny: () => void decideApproval(false),
     onStageHunk: (hunk, decision) => stageApprovalHunk(hunk, decision),
-    submitQuestionAnswers: (answers: Record<string, string | string[]>) =>
+    submitQuestionAnswers: (answers: QuestionAnswers) =>
       void submitQuestionAnswers(answers),
     submitPlanDecision: (approved: boolean) => void submitPlanDecision(approved),
     exportSessionJson: () => void exportSessionJson(),
@@ -368,15 +348,8 @@ export function buildSessionSurfaces(a: AppSurfaceInputs): SessionSurfaces {
     scheduleSelectedRecipe: () => runtime.scheduleSelectedRecipe(),
   });
 
-  const qaAgentScenario =
-    QA_BUILD &&
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("qa") === "1" &&
-    new URLSearchParams(window.location.search).get("scenario") === "agents";
   const showOnboardingPanel =
-    shouldShowOnboardingPanel({ engineReady, status, workspaceRoot }) &&
-    pane === "session" &&
-    !qaAgentScenario;
+    shouldShowOnboardingPanel({ engineReady, status, workspaceRoot }) && pane === "session";
   const onboardingPanelProps = buildOnboardingPanelProps({
     status,
     workspaceRoot,

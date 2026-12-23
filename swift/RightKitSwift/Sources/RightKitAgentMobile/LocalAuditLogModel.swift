@@ -1,0 +1,26 @@
+import Foundation
+import Observation
+
+/// One session's audit log, each event numbered by its position. A failed read keeps what was shown.
+@MainActor
+@Observable
+public final class LocalAuditLogModel {
+    public private(set) var events: [LocalAuditEvent] = []
+    public private(set) var didLoad = false
+    public private(set) var loadError: String?
+
+    public init() {}
+
+    public func load(storageDir: String, sessionId: String) async {
+        do {
+            var decoded = try await LocalRuntimeBridge.shared.readAuditLog(
+                storageDir: storageDir, sessionId: sessionId)
+            for position in decoded.indices { decoded[position].index = position }
+            events = decoded
+            loadError = nil
+        } catch {
+            loadError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        didLoad = true
+    }
+}

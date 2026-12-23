@@ -16,7 +16,7 @@ const roomTransport: ReviewRoomTransport = {
 };
 
 export default function ReviewRoomPanel() {
-  const { joinLink, setJoinLink, snapshot, draft, setDraft, pending, error, dispositionById, join, say } =
+  const { joinLink, setJoinLink, snapshot, draft, setDraft, pending, error, dispositionById, join, say, refresh } =
     useReviewRoom(roomTransport);
 
   if (!snapshot) {

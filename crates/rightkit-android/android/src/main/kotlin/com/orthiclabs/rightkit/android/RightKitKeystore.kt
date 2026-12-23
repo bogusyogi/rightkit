@@ -26,9 +26,9 @@ internal object RightKitKeystore {
     const val CODE_FAILED = 100
 
     private const val PROVIDER = "AndroidKeyStore"
-    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    internal const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val IV_BYTES = 12
-    private const val TAG_BITS = 128
+    internal const val TAG_BITS = 128
 
     private val lock = Any()
 
@@ -37,7 +37,7 @@ internal object RightKitKeystore {
     private fun existingKey(alias: String): SecretKey? =
         keyStore().getKey(alias, null) as? SecretKey
 
-    private fun getOrCreateKey(alias: String): SecretKey = synchronized(lock) {
+    internal fun getOrCreateKey(alias: String): SecretKey = synchronized(lock) {
         existingKey(alias) ?: run {
             val spec = KeyGenParameterSpec.Builder(
                 alias,

@@ -79,7 +79,7 @@ function stopCommand(text: string): boolean {
 const DEFAULT_SPEECH_ADAPTER = defaultSpeechAdapter();
 
 /**
- * Hermes' hands-free loop, adapted to the renderer seam: recording and VAD
+ * The hands-free voice loop: recording and VAD
  * stay in useMicRecorder, speech output is an injected adapter, and daemon/STT
  * ownership stays with the caller through onTranscribeAudio/onSubmit.
  */
@@ -390,8 +390,7 @@ export function useVoiceConversation({
   useEffect(() => {
     if (!enabled || muted) return;
     if (awaitingResponseRef.current && status !== "speaking") {
-      // Keep the mic live during generation too. Hermes calls this the
-      // full-duplex window: a spoken interruption must reach the same Stop
+      // Keep the mic live during generation too: a spoken interruption must reach the same Stop
       // seam before a reply is available, not only after playback begins.
       if (status === "thinking" && busy && !bargeCapturePendingRef.current) {
         void ensureBargeMonitor();

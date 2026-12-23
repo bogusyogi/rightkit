@@ -7,7 +7,19 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./lib/sessionLinks": {
+      "types": "./dist/lib/sessionLinks.d.ts",
+      "import": "./dist/lib/sessionLinks.js"
+    },
     "./daemon-contract": "./scripts/daemon-contract/index.mjs",
+    "./extensions/extensionRegistry": {
+      "types": "./dist/extensions/extensionRegistry.d.ts",
+      "import": "./dist/extensions/extensionRegistry.js"
+    },
+    "./extensions/ExtensionRegistryProvider": {
+      "types": "./dist/extensions/ExtensionRegistryProvider.d.ts",
+      "import": "./dist/extensions/ExtensionRegistryProvider.js"
+    },
     "./daemon-openapi-source": "./src/lib/generated/daemon-openapi.ts",
     ".": {
       "types": "./dist/index.d.ts",
@@ -176,10 +188,6 @@
     "./lib/daemon/marketplaces": {
       "types": "./dist/lib/daemon/marketplaces.d.ts",
       "import": "./dist/lib/daemon/marketplaces.js"
-    },
-    "./lib/daemon/memright": {
-      "types": "./dist/lib/daemon/memright.d.ts",
-      "import": "./dist/lib/daemon/memright.js"
     },
     "./lib/daemon/streamReconcile": {
       "types": "./dist/lib/daemon/streamReconcile.d.ts",

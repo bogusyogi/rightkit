@@ -1,7 +1,7 @@
 /**
  * One renderer door for opening a stored session.
  *
- * This is a direct port of Hermes Agent's intent contract. the host app does not
+ * This is a direct port of Hermes Agent's intent contract. The host app does not
  * own tab/window state here: the host supplies those renderer callbacks, while
  * the daemon remains the owner of session state and transcript data.
  */

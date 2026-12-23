@@ -16,7 +16,7 @@ function iconFor(attachment: StagedAttachment): string {
 }
 
 /**
- * Port of Hermes' attachment-pill presentation. It is metadata-first: image
+ * Attachment pills. Metadata-first: image
  * bytes are shown only while available, upload/error/lost states stay
  * actionable, and remove is owned by the composer integration.
  */

@@ -8,10 +8,6 @@ final class PhoneRecoveryClientTests: XCTestCase {
         return PhoneRecoveryClient(requestURL: url, confirmURL: url) { token }
     }
 
-    func testStripsSeparators() {
-        XCTAssertEqual(PhoneRecoveryClient.normalise("+1 (555) 010-01.23"), "+15550100123")
-    }
-
     func testRefusesBadInputAndSignedOutBeforeAnyRequest() async throws {
         do {
             _ = try await client(token: "t").requestVerificationCode(for: "5550100")

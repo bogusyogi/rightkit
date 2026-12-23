@@ -9,7 +9,7 @@ import {
 import type { DaemonConfig, OrchestrationSettings } from "@rightkit/agent-ui-core/lib/types";
 import type { CliProviderMutation } from "@rightkit/agent-ui-core/lib/daemon/cli-providers";
 import { providerCardAction, useProvidersTab } from "../../../hooks/useProvidersTab.js";
-import ChildProviderPolicy from "./ChildProviderPolicy.js";
+import ChildProviderPolicy from "./ChildProviderPolicyPanel.js";
 import ApiKeyAccounts from "./ApiKeyAccounts.js";
 import { hostAppName } from "../../../appName.js";
 
@@ -105,7 +105,7 @@ export default function ProvidersTab({
     unconfiguredCount,
   } = useProvidersTab({ config, sessionId, settings, onLoginCliProvider });
   const { connections, catalogGroups, load, addConnection, probeConnection, deleteConnection } =
-    useDirectConnections({ config, onError: setError, withCatalog: true });
+    useDirectConnections({ config: config ?? null, onError: setError, withCatalog: true });
 
   const summaryParts = [`${configuredCount} of ${snapshots.length} launch-ready`];
   if (detectedCount > 0)

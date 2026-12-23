@@ -8,7 +8,7 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 0.
+Flagged mismatches: 1.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
@@ -300,7 +300,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/agent-ui-core` | npm | 0.2.0 | 0.1.4 | 0.2.0 | staged, not yet published |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
 | `@rightkit/agent-ui-hooks` | npm | 0.2.0 | 0.1.1 | 0.2.0 | staged, not yet published |  | agent-ui-hooks | React hooks for coding-agent UIs: sessions, composer, workspace files, approvals and runtime. |
 | `@rightkit/agent-ui-settings` | npm | 0.2.0 | 0.1.1 | 0.2.0 | staged, not yet published |  | agent-ui-settings | Settings panes for coding-agent UIs. |
-| `@rightkit/agent-ui-web` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | agent-ui-web | Browser client for a coding-agent daemon: transcript, input bar, diff, model and usage panels. |
+| `@rightkit/agent-ui-web` | npm | 0.1.1 | 0.1.0 | 0.1.0 | **MISMATCH staged 0.1.0 != source 0.1.1** |  | agent-ui-web | Browser client for a coding-agent daemon: transcript, input bar, diff, model and usage panels. |
 | `@rightkit/agent-ui-workbench` | npm | 0.2.0 | 0.1.1 | 0.2.0 | staged, not yet published |  | agent-ui-workbench | Workbench and runtime panels for coding-agent UIs. |
 | `@rightkit/app-update` | npm | 0.4.12 | 0.4.10 | 0.4.12 | staged, not yet published |  | update-policy | Shared runtime update policy helper for Right Suite Tauri apps. |
 | `@rightkit/blender-worker` | npm | 0.1.2 | 0.1.1 | 0.1.2 | staged, not yet published |  | blender-render-worker | Blender render worker (Python): job protocol, scene authoring, product review and look development, shipped as source for a host to install. |

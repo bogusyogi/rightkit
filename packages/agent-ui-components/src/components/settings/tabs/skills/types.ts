@@ -101,3 +101,13 @@ export interface SkillTrainingRunStats {
 }
 
 export type SkillTrainingGateKind = BenchmarkGateKind;
+
+export interface SkillProposalRunActionsProps
+  extends Omit<SkillProposalActionsProps, "onMarkBenchmark"> {
+  onRunBenchmark: () => void;
+}
+
+export interface SkillGovernanceRunPanelProps
+  extends Omit<SkillGovernancePanelProps, "onMarkBenchmark"> {
+  onRunBenchmark: () => void;
+}

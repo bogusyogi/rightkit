@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import DiffView from "@rightkit/agent-ui-hooks/components/workbench/DiffView";
 import EditedFilesSummary, { type EditedFileEntry } from "./EditedFilesSummary.js";
+import { countDiffStats } from "./transcriptParsing.js";
 import { resolveToolApproval } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig, ProtocolEvent, TranscriptDensity } from "@rightkit/agent-ui-core/lib/types";
 import { normalizeTranscriptDensity } from "@rightkit/agent-ui-core/lib/transcriptGroups";
@@ -21,17 +22,6 @@ function parseEditedFilePath(argumentsJson: string): string | null {
   } catch {
     return null;
   }
-}
-
-function countDiffStats(diffText: string): { additions: number; deletions: number } {
-  let additions = 0;
-  let deletions = 0;
-  for (const line of diffText.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
-    if (line.startsWith("+")) additions += 1;
-    else if (line.startsWith("-")) deletions += 1;
-  }
-  return { additions, deletions };
 }
 
 const STDOUT_TRUNCATE_LIMIT = 2000;

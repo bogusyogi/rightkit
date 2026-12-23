@@ -1,9 +1,8 @@
 import type { Pane } from "../../components/WorkbenchContent.js";
-import type AppShellHeader from "@rightkit/agent-ui-core/components/app/AppShellHeader";
-import { isTauriHost } from "@rightkit/agent-ui-core/lib/daemon";
+import type { AppShellHeaderProps } from "@rightkit/agent-ui-core/components/app/types";
 import type { HealthResponse } from "@rightkit/agent-ui-core/lib/types";
 
-export type AppShellHeaderProps = Parameters<typeof AppShellHeader>[0];
+export type { AppShellHeaderProps };
 
 export type BuildHeaderPropsParams = {
   pane: Pane;
@@ -67,13 +66,6 @@ export function buildHeaderProps(params: BuildHeaderPropsParams): AppShellHeader
 }
 
 export function buildConnectionLabel(config: { url: string } | null): string {
-  if (
-    !isTauriHost() &&
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("qa") === "1"
-  ) {
-    return "Preview mode";
-  }
   if (!config) return "disconnected";
   const host = config.url.replace(/^https?:\/\//, "").split(":")[0];
   if (host === "127.0.0.1" || host === "localhost") return "local engine";

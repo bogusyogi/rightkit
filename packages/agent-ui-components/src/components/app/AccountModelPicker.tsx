@@ -13,7 +13,26 @@ export interface AccountModelPickerProps {
 }
 
 /** provider > account > models. The account is a per-chat choice; nothing switches automatically. */
+export interface AccountModelPickerClassNames {
+  empty: string;
+  heading: string;
+  group: string;
+  row: string;
+  rowActive: string;
+  rowIdle: string;
+}
+
+const DEFAULT_CLASS_NAMES: AccountModelPickerClassNames = {
+  empty: "text-[12px] text-text-3",
+  heading: "px-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-text-3",
+  group: "m-0 mb-2 rounded-lg border border-line p-1",
+  row: "flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-[12px] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
+  rowActive: "border-accent bg-panel-2",
+  rowIdle: "border-transparent hover:border-line hover:bg-panel-2",
+};
+
 export default function AccountModelPicker({
+  classNames = DEFAULT_CLASS_NAMES,
   accounts,
   models,
   selectedAccountId,
@@ -21,16 +40,16 @@ export default function AccountModelPicker({
   projectDefaultAccountId = null,
   onSelect,
   onSetProjectDefault,
-}: AccountModelPickerProps) {
+}: AccountModelPickerProps & { classNames?: AccountModelPickerClassNames }) {
   const groups = groupPickerAccounts(accounts, models);
   if (groups.length === 0) {
-    return <p className="text-[12px] text-text-3">No accounts connected. Add one in Settings.</p>;
+    return <p className={classNames.empty}>No accounts connected. Add one in Settings.</p>;
   }
   return (
     <div className="flex flex-col gap-3" data-testid="account-model-picker">
       {groups.map((provider) => (
         <section key={provider.provider} aria-label={provider.providerLabel}>
-          <h3 className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-text-3">
+          <h3 className={classNames.heading}>
             {provider.providerLabel}
           </h3>
           {provider.accounts.map(({ account, heading, models: accountModels }) => {
@@ -39,7 +58,7 @@ export default function AccountModelPicker({
               <fieldset
                 key={account.id}
                 aria-label={`Account ${heading}`}
-                className="m-0 mb-2 rounded-lg border border-line p-1"
+                className={classNames.group}
               >
                 <div className="flex items-center justify-between gap-2 px-2 py-1">
                   <strong className="truncate text-[12px] text-text">{heading}</strong>
@@ -64,7 +83,7 @@ export default function AccountModelPicker({
                           aria-label={`${model.label} on ${account.label}`}
                           aria-pressed={active}
                           onClick={() => onSelect(account.id, model.id)}
-                          className={`flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-[12px] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${active ? "border-accent bg-panel-2" : "border-transparent hover:border-line hover:bg-panel-2"}`}
+                          className={`${classNames.row} ${active ? classNames.rowActive : classNames.rowIdle}`}
                         >
                           <span className="min-w-0 flex-1 truncate text-text">{model.label}</span>
                           {active ? (

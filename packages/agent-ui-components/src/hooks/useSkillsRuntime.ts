@@ -375,7 +375,7 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
           gateMode: "hard",
           scoreContinuous: passed ? 1 : 0,
           passed,
-          reason: passed ? "operator recorded fixture pass" : "operator recorded fixture failure",
+          reason: passed ? "operator recorded a pass" : "operator recorded a failure",
         });
         await loadSkillGovernance();
         onStatus(

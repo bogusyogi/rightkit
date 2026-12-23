@@ -1,6 +1,9 @@
+import { hostAppSlug } from "../../appSlug.js";
 import { reportFailure } from "../failures.js";
 
-export const ANALYTICS_STORAGE_KEY = "coderight.analytics.enabled";
+export function analyticsStorageKey(): string {
+  return `${hostAppSlug()}.analytics.enabled`;
+}
 export const ANALYTICS_QUEUE_CAPACITY = 128;
 
 export type AnalyticsEvent =
@@ -66,7 +69,7 @@ export interface AnalyticsSink {
 
 export function readAnalyticsConsent(storage: Storage | undefined = globalThis.localStorage): boolean {
   try {
-    const value = storage?.getItem(ANALYTICS_STORAGE_KEY);
+    const value = storage?.getItem(analyticsStorageKey());
     if (value === null || value === undefined) return false;
     return !["0", "false", "off", "no"].includes(value.trim().toLowerCase());
   } catch {
@@ -79,7 +82,7 @@ export function writeAnalyticsConsent(
   storage: Storage | undefined = globalThis.localStorage,
 ): void {
   try {
-    storage?.setItem(ANALYTICS_STORAGE_KEY, enabled ? "1" : "0");
+    storage?.setItem(analyticsStorageKey(), enabled ? "1" : "0");
   } catch {
   }
 }

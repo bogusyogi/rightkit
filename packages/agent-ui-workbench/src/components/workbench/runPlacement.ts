@@ -15,3 +15,12 @@ export function placeRunsOnMessages<
   }
   return map;
 }
+
+export function placeLatestRun<
+  Run extends { prompt: string; laterSamePrompts: number; latest: boolean },
+>(runs: readonly Run[], messages: ReadonlyArray<{ id: string; $kind: string; content?: unknown }>) {
+  const byMessageId = placeRunsOnMessages<Run>(runs, messages);
+  const latest = runs.find((run) => run.latest) ?? null;
+  const unplaced = latest && ![...byMessageId.values()].includes(latest) ? latest : null;
+  return { byMessageId, latest, unplaced };
+}

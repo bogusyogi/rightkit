@@ -186,7 +186,7 @@ fn chat_shown(record_file: &str, since_ms: f64) -> bool {
     }
     std::fs::read(record_file)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|record| record["lastFocusedAt"].as_f64())
         .is_some_and(|focused| focused >= since_ms)
 }

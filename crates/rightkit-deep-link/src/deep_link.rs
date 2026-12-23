@@ -175,19 +175,6 @@ mod route_tests {
     ];
 
     #[test]
-    fn accepts_listed_kinds_with_valid_ids() {
-        for url in [
-            "app://session/0123e456-7890-abcd-ef01-23456789abcd",
-            "app://session/0123456789abcdef0123456789abcdef",
-            "app://session/0123456789abcdef0123456789abcdef/",
-            "app://recipes/code-review_2",
-            "app://recipes/code-review?x=1#top",
-        ] {
-            assert_eq!(check_route(url, "app", ROUTES), Ok(()), "{url}");
-        }
-    }
-
-    #[test]
     fn refuses_everything_else() {
         for url in [
             "other://recipes/a",

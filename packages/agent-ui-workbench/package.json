@@ -351,6 +351,26 @@
     "./components/runtime/reviewRoom": {
       "types": "./dist/components/runtime/reviewRoom.d.ts",
       "import": "./dist/components/runtime/reviewRoom.js"
+    },
+    "./components/workbench/useDriverLifecycleStrip": {
+      "types": "./dist/components/workbench/useDriverLifecycleStrip.d.ts",
+      "import": "./dist/components/workbench/useDriverLifecycleStrip.js"
+    },
+    "./components/runtime/recipeVerdictClass": {
+      "types": "./dist/components/runtime/recipeVerdictClass.d.ts",
+      "import": "./dist/components/runtime/recipeVerdictClass.js"
+    },
+    "./components/runtime/MessagesRuntimePanel": {
+      "types": "./dist/components/runtime/MessagesRuntimePanel.d.ts",
+      "import": "./dist/components/runtime/MessagesRuntimePanel.js"
+    },
+    "./components/workbench/references/ReferenceLink": {
+      "types": "./dist/components/workbench/references/ReferenceLink.d.ts",
+      "import": "./dist/components/workbench/references/ReferenceLink.js"
+    },
+    "./components/workbench/useTranscriptFollow": {
+      "types": "./dist/components/workbench/useTranscriptFollow.d.ts",
+      "import": "./dist/components/workbench/useTranscriptFollow.js"
     }
   },
   "files": [

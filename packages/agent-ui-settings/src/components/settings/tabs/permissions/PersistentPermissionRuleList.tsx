@@ -8,15 +8,19 @@ export default function PersistentPermissionRuleList({
   rules,
   pendingId,
   onRemove,
+  frameClassName = "flex flex-col border border-line rounded-xl overflow-hidden min-w-0",
+  removeClassName = "inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-transparent text-text-2 cursor-pointer hover:bg-panel hover:text-danger disabled:opacity-40",
 }: {
   title: string;
   rules: PersistentPermissionRuleRow[];
   pendingId: string | null;
   onRemove: (rule: PersistentPermissionRuleRow) => void;
+  frameClassName?: string;
+  removeClassName?: string;
 }) {
   const [pendingRemove, setPendingRemove] = useState<PersistentPermissionRuleRow | null>(null);
   return (
-    <div className="flex flex-col border border-line rounded-xl overflow-hidden min-w-0">
+    <div className={frameClassName}>
       <div className="px-4 py-2 border-b border-line bg-panel">
         <h5 className="text-[12px] font-semibold text-text">{title}</h5>
       </div>
@@ -41,7 +45,7 @@ export default function PersistentPermissionRuleList({
                 <code className="text-[11px] font-mono text-accent-2">{rule.effect}</code>
                 <button
                   type="button"
-                  className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-transparent text-text-2 cursor-pointer hover:bg-panel hover:text-danger disabled:opacity-40"
+                  className={removeClassName}
                   disabled={pendingId === key}
                   onClick={() => setPendingRemove(rule)}
                   title="Remove durable rule"

@@ -3,6 +3,12 @@
 ## 0.2.0 (unpublished)
 
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API.
+- Fixes: `useReviewRoom` returns `refresh`; plan steps separated by blank lines stay steps; diff counts keep changed lines starting `---`/`+++`; coverage totals no longer count partial rows as covered. Hosts name their own exploration tools with `setHostExploreTools`; the duplicate `recipeVerdictClass` in `runtimeUtils` is gone.
+- `WorkbenchContentProps` takes the desktop app's contract: `onApproveRemember`, `onOpenRunDetails`, `isWorking`, declined question answers, and a runtime-tab type parameter.
+- New `components/workbench/useTranscriptFollow`, `calendarDay.calendarDayLabel` and `runPlacement.placeLatestRun`; `useWorkspaceFileViewer` returns `statusLabel`.
+- Add `components/workbench/useDriverLifecycleStrip`: what the driver strip says and does; the strip uses it and reads the host app name at render time.
+- `DispatchBadge`, `ReasoningBlock`, `ImageGallery`, `ReferenceLink` and `MessagesRuntimePanel` take optional `classNames`.
+- New entry points `components/runtime/recipeVerdictClass`, `components/runtime/MessagesRuntimePanel` and `components/workbench/references/ReferenceLink`.
 - The benchmark, team, plan, announcer and bubble components use their shared hooks.
 - Add `components/useBlindCompare` (moved from `@rightkit/agent-ui-components`); `ComparePanel` uses it.
 - Add `components/runtime/recipeRules`, schedule row state and delete confirmation, webhook delivery rows, spec coverage totals, submit rules and evidence state; the panels use them.

@@ -12,18 +12,18 @@ export interface DaemonContextValue extends DaemonConfig {
   setSession: (session: string) => void
 }
 
-function readConfig(): DaemonConfig {
+/** What the host's build supplies; `?base=` in the page address overrides `daemonUrl`. */
+export interface DaemonDefaults {
+  daemonUrl?: string
+  /** Bearer token. Hosts pass one only in a development build. */
+  token?: string
+}
+
+function readConfig({ daemonUrl, token }: DaemonDefaults): DaemonConfig {
   const p = new URLSearchParams(window.location.search)
-  const env = (import.meta.env ?? {}) as ImportMetaEnv & {
-    VITE_RIGHTKIT_DAEMON_URL?: string
-    VITE_RIGHTKIT_DAEMON_TOKEN?: string
-  }
-  const runtimeWindow = window as Window & { __CR_TOKEN?: string }
-  const envBase = env.VITE_RIGHTKIT_DAEMON_URL
-  const envToken = env.VITE_RIGHTKIT_DAEMON_TOKEN
   return {
-    base: p.get('base') || envBase || window.location.origin,
-    token: envToken || runtimeWindow.__CR_TOKEN || '',
+    base: p.get('base') || daemonUrl || window.location.origin,
+    token: token ?? '',
     session: p.get('session') || 'default',
     workspaceRoot: p.get('workspace') || '',
   }
@@ -33,6 +33,19 @@ export function daemonHeaders(token: string): Record<string, string> {
   const h: Record<string, string> = { 'Content-Type': 'application/json' }
   if (token) h['Authorization'] = `Bearer ${token}`
   return h
+}
+
+export const DAEMON_CALL_TIMEOUT_MS = 30_000
+
+export function daemonFetch(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs: number = DAEMON_CALL_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  init.signal?.addEventListener('abort', () => controller.abort())
+  return fetch(input, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer))
 }
 
 export function eventStreamUrl(base: string, session: string, after: number): string {
@@ -49,8 +62,8 @@ const DaemonContext = createContext<DaemonContextValue>({
   setSession: () => {},
 })
 
-export function DaemonProvider({ children }: { children: React.ReactNode }) {
-  const [cfg, setCfg] = useState(readConfig)
+export function DaemonProvider({ children, daemonUrl, token }: DaemonDefaults & { children: React.ReactNode }) {
+  const [cfg, setCfg] = useState(() => readConfig({ daemonUrl, token }))
   const setSession = (session: string) => {
     const nextSession = session.trim()
     if (!nextSession) return

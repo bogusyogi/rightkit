@@ -20,10 +20,8 @@ import {
 } from "@rightkit/agent-ui-core/lib/types/inference";
 import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
 import { permissionLabel } from "@rightkit/agent-ui-core/lib/utils";
-import {
-  useComposerStore,
-  type ComposerMode,
-} from "@rightkit/agent-ui-core/state/composerStore";
+import { useComposerModeStore, type ComposerMode } from "@rightkit/agent-ui-core/state/composerModeStore";
+import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useEnvironmentsStore } from "@rightkit/agent-ui-core/state/environmentsStore";
 import ReferenceChipStrip from "@rightkit/agent-ui-workbench/components/workbench/references/ReferenceChipStrip";
 // Composer-specific helpers are kept in this component's existing utility import.
@@ -55,13 +53,11 @@ import { useComposerSubmit } from "../../hooks/composer/useComposerSubmit.js";
 import { downloadJson, useTemplateLibrary } from "../../hooks/useTemplateLibrary.js";
 import { formatElapsed, formatTokens } from "./composerIsland/format.js";
 import { hostAppName } from "../../appName.js";
+import { hostAppSlug } from "../../appSlug.js";
 
-// ComposerIsland — the sole composer surface for the host app (see docs/UI-PARITY-SPEC.md §4.2).
-// Phase 4 rewrite: auto-size textarea (1 → 7 lines), bottom-pinned footer with
-// Read/Edit/Plan mode pills (Edit default), token estimate, Attach, and Send.
-// Mode pills are a visual Phase 4 affordance; the daemon-side session.mode
-// enforcement that disables write tools in Read mode is a Phase 4.5 follow-up
-// (see setMode comment).
+// ComposerIsland — the composer surface: auto-size textarea (1 → 7 lines) and a bottom-pinned footer with
+// Read/Edit/Plan mode pills (Edit default), token estimate, Attach and Send.
+// The mode pills are visual: the daemon does not enforce the chosen mode.
 
 const MODE_PILLS: readonly ComposerMode[] = ["read", "edit", "plan"];
 const AUTO_SIZE_MAX_ROWS = 7;
@@ -207,7 +203,7 @@ export interface ComposerIslandProps {
   onOpenModelSettings: () => void;
   onOpenProviderSettings: () => void;
   onOpenWorkspace: () => void;
-  /** Vendor accounts for the model menu (issue #34). Omit to hide the account section. */
+  /** Vendor accounts for the model menu. Omit to hide the account section. */
   accountPicker?: {
     accounts: Account[];
     selectedAccountId: string | null;
@@ -236,10 +232,7 @@ function ModePill({
       type="button"
       aria-pressed={pressed}
       data-mode={mode}
-      onClick={() => {
-        // Phase 4.5: wire to daemon session.mode for actual enforcement.
-        onSelect(mode);
-      }}
+      onClick={() => onSelect(mode)}
       className={`inline-flex h-6 items-center gap-1 rounded-full border px-2.5 font-body text-[12px] leading-none transition-colors [transition-duration:var(--motion-duration-base)] [transition-timing-function:var(--ease-out)] ${
         pressed
           ? "border-[color-mix(in_srgb,var(--color-accent)_55%,transparent)] bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-text"
@@ -252,7 +245,7 @@ function ModePill({
 }
 
 export default function ComposerIsland(props: ComposerIslandProps) {
-  // FM-158 live region text is set via state but rendered once here for AT.
+  // Live region text is set via state but rendered once here for AT.
   const {
     composerRef: composerRefProp,
     commands,
@@ -322,8 +315,8 @@ export default function ComposerIsland(props: ComposerIslandProps) {
   // and removes the old composerState prop-drill in App.tsx.
   const composer = useComposerStore((s) => s.composer);
   const changeComposer = useComposerStore((s) => s.changeComposer);
-  const mode = useComposerStore((s) => s.mode);
-  const setMode = useComposerStore((s) => s.setMode);
+  const mode = useComposerModeStore((s) => s.mode);
+  const setMode = useComposerModeStore((s) => s.setMode);
   const effort = useComposerStore((s) => s.effort);
   const setEffort = useComposerStore((s) => s.setEffort);
   const selectedEnvironmentLabel = useEnvironmentsStore((state) => {
@@ -816,17 +809,16 @@ export default function ComposerIsland(props: ComposerIslandProps) {
             onTogglePin={toggleTemplatePin}
             onExportTemplate={(template) => downloadJson(`${template.id}.json`, template)}
             onImportBundle={() => templateInputRef.current?.click()}
-            onExportAll={() => downloadJson("coderight-templates.json", userTemplates)}
+            onExportAll={() => downloadJson(`${hostAppSlug()}-templates.json`, userTemplates)}
             templateGroups={templateGroups}
             onCreateGroup={createTemplateGroup}
             onRenameGroup={renameTemplateGroup}
             onDeleteGroup={deleteTemplateGroup}
             onMoveToGroup={moveTemplateToGroup}
           />
-          {/* Compact moved out of the title bar (Adrian, 2026-08-04): it acts on
-              the conversation, not the window, and it discards detail — so it
-              sits with the other composer controls and asks first. `/compact`
-              does the same thing from the keyboard. */}
+          {/* Compact acts on the conversation, not the window, and it discards
+              detail — so it sits with the other composer controls and asks
+              first. `/compact` does the same thing from the keyboard. */}
           {onCompact && canCompact ? (
             <button
               type="button"
@@ -961,9 +953,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                                 type="button"
                                 role="menuitem"
                                 tabIndex={-1}
-                                // Stable selector for conductor choice (installed QA and
-                                // tests). It moved here from the retired start-point
-                                // chooser; dropping it silently breaks selectRootConductor.
+                                // Stable selector for the conductor choice.
                                 data-driver-kind={option.kind}
                                 aria-disabled={!option.available}
                                 disabled={!option.available}
@@ -1025,7 +1015,7 @@ export default function ComposerIsland(props: ComposerIslandProps) {
                         className="m-0 border-0 border-t border-line p-0 pt-1"
                       >
                         {/* Native is not a separate row above this list — choosing one
-                      of these models IS choosing Native the host app. */}
+                      of these models is choosing the native conductor. */}
                         <p className="px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wide text-text-3">
                           Native {hostAppName()}
                         </p>

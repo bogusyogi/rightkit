@@ -20,7 +20,6 @@ export function formatResultCount(total: number, fileCount: number): string {
   return `${total} ${resultWord} in ${fileCount} ${fileWord}`;
 }
 
-// Ported from Hermes IDE's SearchPanel testable debounce helper.
 export default function SearchPanel({
   config,
   workspaceRoot,
@@ -40,6 +39,7 @@ export default function SearchPanel({
     isSearching,
     toggleCollapse,
     retry,
+    resultLimit,
   } = useSearchPanel({ config, workspaceRoot });
 
   const statusMessage = !config
@@ -159,7 +159,7 @@ export default function SearchPanel({
       ) : null}
       {hasQuery && search.status === "ready" && search.truncated ? (
         <div className="mx-3 mt-2 rounded-md border border-line/70 bg-panel-2/60 p-2 text-[11px] text-text-2">
-          Results capped at {SEARCH_LIMIT}. Narrow your search.
+          Results capped at {resultLimit}. Narrow your search.
         </div>
       ) : null}
 

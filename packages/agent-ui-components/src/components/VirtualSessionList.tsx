@@ -45,7 +45,7 @@ export interface VirtualSessionListProps {
   density?: "comfortable" | "compact";
 }
 
-// These estimates match the Hermes donor's measured-list contract: dividers are
+// Estimates until a row is measured: dividers are
 // short, normal rows are compact, and inbox cards reserve space for a preview.
 const CARD_ROW_ESTIMATE_PX = 66;
 const COMPACT_ROW_ESTIMATE_PX = 34;
@@ -60,9 +60,8 @@ interface VirtualItem {
 }
 
 /**
- * A dependency-free port of Hermes' measured absolute-row virtual list.
- * TanStack's adapter is not a the host app dependency, so the browser-facing
- * mechanics live here while the daemon remains the source of session state.
+ * A dependency-free virtual list of measured, absolutely placed rows. The
+ * browser-facing mechanics live here while the daemon remains the source of session state.
  */
 export function VirtualSessionList({
   activeSessionId,

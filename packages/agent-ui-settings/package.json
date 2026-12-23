@@ -7,6 +7,26 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/settings/tabs/execution/RemoteStatusCard": {
+      "types": "./dist/components/settings/tabs/execution/RemoteStatusCard.d.ts",
+      "import": "./dist/components/settings/tabs/execution/RemoteStatusCard.js"
+    },
+    "./components/settings/tabs/remote/RemoteStatusCard": {
+      "types": "./dist/components/settings/tabs/remote/RemoteStatusCard.d.ts",
+      "import": "./dist/components/settings/tabs/remote/RemoteStatusCard.js"
+    },
+    "./components/settings/tabs/execution/ExecutionNetworkProfilesPanel": {
+      "types": "./dist/components/settings/tabs/execution/ExecutionNetworkProfilesPanel.d.ts",
+      "import": "./dist/components/settings/tabs/execution/ExecutionNetworkProfilesPanel.js"
+    },
+    "./components/settings/tabs/execution/ExecutionBackendLimitsForm": {
+      "types": "./dist/components/settings/tabs/execution/ExecutionBackendLimitsForm.d.ts",
+      "import": "./dist/components/settings/tabs/execution/ExecutionBackendLimitsForm.js"
+    },
+    "./components/settings/tabs/execution/ExecutionBackendList": {
+      "types": "./dist/components/settings/tabs/execution/ExecutionBackendList.d.ts",
+      "import": "./dist/components/settings/tabs/execution/ExecutionBackendList.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

@@ -13,7 +13,7 @@ export function licenseBridgeOptions(onActivationFailure: () => void = () => und
     // Suppress bridge consumption before the seat is freed, so a launch cannot re-activate this device.
     beforeDeactivate: () => suppressProBridgeConsumption(true),
     // Best effort: a bridge failure never affects the licence.
-    onChange: (view: LicenseView) => {
+    onChange: (view: LicenseView | null) => {
       if (isLicensed(view)) void notifyProBridgeAfterActivation().catch(() => onActivationFailure());
     },
   };

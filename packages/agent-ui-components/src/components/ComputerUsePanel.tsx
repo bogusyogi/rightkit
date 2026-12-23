@@ -93,8 +93,8 @@ function PermissionRow({ granted, label, hint }: { granted: boolean | null; labe
 }
 
 /**
- * Cross-platform computer-use readiness and permission panel. Like Hermes'
- * source panel, this keeps the slow grant flow out of render and polls the
+ * Cross-platform computer-use readiness and permission panel. It
+ * keeps the slow grant flow out of render and polls the
  * host action until the operator returns from system settings.
  */
 export function ComputerUsePanel({

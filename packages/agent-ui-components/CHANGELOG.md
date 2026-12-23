@@ -3,6 +3,14 @@
 ## 0.2.0 (unpublished)
 
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. `SkillEffectsText` is gone; use `skillEffectsText` in `@rightkit/agent-ui-settings`.
+- QA scenarios, the `?qa=1` branches and the licence-gate QA bypass are gone; the opened-urls event, stored conductor model key, skill metadata key and template export name follow `setHostAppName()`; `AppBody` draws the current `AppShellHeader` and takes `onOpenPalette` and `banner`; `readReply` reads `90`, `90%` and `9/10`, and `activityFileChangeStats` counts changed lines that start with `--` or `++`; the memory pane and `RecoverableFileOperationToast` are removed (their daemon routes are gone).
+- New `hooks/app/surfaces/sessionActions` (rename, archive, fork, delete and continue-on-account; archiving clears the selection only when the archived session is selected) and `lib/onboardingGate`.
+- Desktop app contracts: `AppSurfaceInputs` takes runtime-tab and settings-tab type parameters and `usageNote`; `PermissionsSelectTabProps`, `SkillGovernanceRunPanelProps` and `SkillProposalRunActionsProps` carry select-mode and run-benchmark callbacks; `buildWorkbenchProps` forwards `onApproveRemember` and `isWorking`. `components/settings/types`, the settings tab prop contracts, `hooks/app/surfaces/types` and `lib/appSurfaceProps/buildSessionSurfaceProps` are exported.
+- Added: optional class name props and an `Offline` slot on the skill list, skill detail and provenance review panels, with entry points for them. Defaults keep the present look.
+- `components/run/runFacts` gains `sendBackText`.
+- `useBrowserPane` exports `screenshotPointLocator`; `BrowserPane` uses it.
+- `LastTurnUsageBreakdown` takes `classNames` and has its own entry point.
+- `AccountModelPicker` takes `classNames` and has its own entry point.
 - Composer rules now exported: `getMediaPreviewKind`, `formatAttachmentSize`, `routeComposerPaste`, `filterWorkspaces`, `commandTitle`, `skillSourceLabel`, `pickPopoverItem`, `agentOutcome`; `useActivityStack` returns `elapsedMinutes` and `contextUsage` returns `totalTokens`.
 - New entry points `hooks/composer/useComposerSelection`, `useComposerMenus`, `useComposerPicking` and `useComposerSubmit`. `ComposerIsland` uses them and the shared attachment, template and elapsed-time code; only image files now join the byte attachments, every picked file still gets a reference.
 - `ConnectionSwitcher`, `HarnessStatus` and `BackgroundTasksPanel` use the hooks of the same name instead of private copies.

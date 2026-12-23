@@ -4,10 +4,7 @@ import { useRunChangesState } from "./useRunChangesState.js";
 /**
  * One quiet line in the transcript noting what the run edited.
  *
- * Replaces the bordered card that used to be pinned under every transcript with
- * heading, +/- counts and two buttons — including on turns that edited nothing
- * (Adrian, 2026-08-04). Claude states what it touched as a line of text, not a
- * panel; the browsable list lives in the sidebar, and Review opens the same
+ * A line of text, not a panel: the browsable list lives in the sidebar, and Review opens the same
  * durable inventory this reads.
  *
  * Renders nothing when the run changed no files.

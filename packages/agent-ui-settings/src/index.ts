@@ -13,7 +13,7 @@ export * from "./components/settings/keyboard/ShortcutRecordingDialog.js";
 export * from "./components/settings/marketplace/McpDiscoverPanel.js";
 export * from "./components/settings/marketplace/SkillMarketplace.js";
 export * from "./components/settings/tabs/AppleSyncPanel.js";
-export * from "./components/settings/tabs/ChildProviderPolicy.js";
+export * from "./components/settings/tabs/ChildProviderPolicyPanel.js";
 export * from "./components/settings/tabs/ConductorsTab.js";
 export * from "./components/settings/tabs/LicenseTab.js";
 export * from "./components/settings/tabs/RepairTab.js";

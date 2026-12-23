@@ -813,7 +813,7 @@
       "pkId": "PK51",
       "id": "ci/consumers/npm/agent-ui-approvals/consumer.mjs",
       "recipeId": "agent-ui-approvals-root-export-consumer",
-      "scenarios": 3,
+      "scenarios": 2,
       "surface": [
         ".",
         "./approvals/lib/toolApproval",
@@ -845,13 +845,12 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/agent-ui-approvals/README.md": "fb05ab529f902579850d82b24a98c74160772b8eae22ac0b288ab5c51b8487c7",
-        "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "e87afb9658d508fba3a11eeb7b1785613f099f381214787e2edc848de8e48e23",
+        "ci/consumers/npm/agent-ui-approvals/README.md": "15deb712f0d8e43aa43fa2f5ccb7bfd398a64b362ce89e35506e66fdf58330b1",
+        "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "b25074ae6c49fc357d7b73808c5e25077871825fabd2f5b56c16f49896b3b3a5",
         "ci/consumers/npm/agent-ui-approvals/entries.mjs": "9193e6a84667f90cf918f31947d270cebc528de09685bee3a69878431665bb69",
         "ci/consumers/npm/agent-ui-approvals/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-approvals/package.json": "6d147216df403fbfb002686ac992453c028c40e54db554419545b1e4c19e0469",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "ci/consumers/npm/agent-ui-approvals/rules.mjs": "66f1d2ac307d73a9a4691d53730f1e3eff34cba747411714ca85811eb8424e90",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
     },
@@ -859,12 +858,14 @@
       "pkId": "PK52",
       "id": "ci/consumers/npm/agent-ui-components/consumer.mjs",
       "recipeId": "agent-ui-components-root-export-consumer",
-      "scenarios": 3,
+      "scenarios": 2,
       "surface": [
         ".",
         "./components/activityLabelProjection",
+        "./components/app/AccountModelPicker",
         "./components/app/TitleBarSlotPortal",
         "./components/app/composerBarHelpers",
+        "./components/app/composerIsland/LastTurnUsageBreakdown",
         "./components/app/composerIsland/MentionPopover",
         "./components/app/composerIsland/format",
         "./components/app/composerIsland/useActivityStack",
@@ -899,10 +900,19 @@
         "./components/run/useRunStrip",
         "./components/sessionListRows",
         "./components/sessionRowState",
+        "./components/settings/tabs/ModelsTabProps",
+        "./components/settings/tabs/PermissionsTabProps",
+        "./components/settings/tabs/skills/SkillDetailPanel",
+        "./components/settings/tabs/skills/SkillListPanel",
+        "./components/settings/tabs/skills/SkillProvenanceReviewPanel",
+        "./components/settings/tabs/skills/types",
+        "./components/settings/types",
         "./components/useSessionListRows",
         "./components/useSidebarSessions",
         "./components/useSkillsPicker",
         "./components/useVirtualRows",
+        "./hooks/app/surfaces/sessionActions",
+        "./hooks/app/surfaces/types",
         "./hooks/app/useAppAdminActions",
         "./hooks/app/useAppEffects",
         "./hooks/app/useCliAccountProfiles",
@@ -935,7 +945,9 @@
         "./hooks/useSkillsRuntime",
         "./hooks/useTemplateLibrary",
         "./hooks/useTemplatePicker",
+        "./lib/appSurfaceProps/buildSessionSurfaceProps",
         "./lib/composer/attachmentFiles",
+        "./lib/onboardingGate",
         "./lib/shellLayout",
         "./package.json",
         "./state/mcpStore",
@@ -976,13 +988,12 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/agent-ui-components/README.md": "57f6fba57cf4b48f07e4e03fd0e7a1357cae05b47b5a13f72938331521587664",
-        "ci/consumers/npm/agent-ui-components/consumer.mjs": "aba51122b0fa0e2a7de33d61a80289abd6a0d11bb045b4c45aef72dc6186849c",
-        "ci/consumers/npm/agent-ui-components/entries.mjs": "6f5e3b2f8093468ce9fdf229c0cc79a96c7d984be21a77ce57bb5d5dff4755e8",
+        "ci/consumers/npm/agent-ui-components/README.md": "1bde10ae98a511ee26bda91f39b0c772d9e4cb0b63d7864b677e65dd3673f3c0",
+        "ci/consumers/npm/agent-ui-components/consumer.mjs": "c6bd63327acffd627bece40ece86561bb3f07797c44986b76091e306ff67366c",
+        "ci/consumers/npm/agent-ui-components/entries.mjs": "c7d0230f55c382c27f232b13b8d0d6b49a04f329bb3a90f26c5418a80274b1fe",
         "ci/consumers/npm/agent-ui-components/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-components/package.json": "4c915dcec6cde8bb77771441c29066e0a49f7eb97f72f32e8bc098c5213ad8e5",
         "ci/consumers/npm/agent-ui-components/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "ci/consumers/npm/agent-ui-components/rules.mjs": "b3b0b9975f2a30c36e0f8963c90c77eca77f34b5c5cd006752c477bcfbd5cadf",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
     },
@@ -990,7 +1001,7 @@
       "pkId": "PK53",
       "id": "ci/consumers/npm/agent-ui-core/consumer.mjs",
       "recipeId": "agent-ui-core-root-export-consumer",
-      "scenarios": 3,
+      "scenarios": 2,
       "surface": [
         ".",
         "./appName",
@@ -1003,7 +1014,9 @@
         "./components/app/types",
         "./daemon-contract",
         "./daemon-openapi-source",
+        "./extensions/ExtensionRegistryProvider",
         "./extensions/ExtensionSlot",
+        "./extensions/extensionRegistry",
         "./hooks/palette/usePaletteRecents",
         "./hooks/runtime/useSchedulesRuntime",
         "./hooks/runtime/useWebhookTriggersRuntime",
@@ -1042,7 +1055,6 @@
         "./lib/daemon/drivers",
         "./lib/daemon/inference",
         "./lib/daemon/marketplaces",
-        "./lib/daemon/memright",
         "./lib/daemon/streamReconcile",
         "./lib/daemon/transport",
         "./lib/daemon/workflows",
@@ -1071,6 +1083,7 @@
         "./lib/runRoles",
         "./lib/secureStore",
         "./lib/sessionGroups",
+        "./lib/sessionLinks",
         "./lib/sessionShareCode",
         "./lib/sessionTitle",
         "./lib/settingsModelSelection",
@@ -1189,15 +1202,12 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/agent-ui-core/README.md": "b44edea408fc7a85b320b4f4f3489f8b306bc75c595c36413f6d66b7b33ed575",
-        "ci/consumers/npm/agent-ui-core/consumer.mjs": "56d957819448e43fca0f5477f9b817609154d6a79cd35307af9cd62d1fd30ecd",
-        "ci/consumers/npm/agent-ui-core/entries.mjs": "7176c079bf51548b2798da50005af765693606b279d2e56b0103a12f25012843",
+        "ci/consumers/npm/agent-ui-core/README.md": "fc0e5c2e662c7e76a9c0adfe76b04a29217e296da4522ed78cc020ee69f2f362",
+        "ci/consumers/npm/agent-ui-core/consumer.mjs": "a846f88bb80ce740a39a787a39be8a9fc372a29244015089ae53d26bc87e59c7",
+        "ci/consumers/npm/agent-ui-core/entries.mjs": "f56099ff6308555e3e026246dacd0cccb940821b57895812bb0daf49f6b13e01",
         "ci/consumers/npm/agent-ui-core/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-core/package.json": "5f2fb0e4aa7f0208d2f3eefcacf6bcd076991698e73a8c17b63462f03599b129",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "ci/consumers/npm/agent-ui-core/rules-a.mjs": "e119a3f8481579cdffa154827d490b197eb45e26e58071e1decdb4b062edea7c",
-        "ci/consumers/npm/agent-ui-core/rules-b.mjs": "d9e70912e6723ca94e8a4066cc6c0bd69ab959d1a09b057a2a906652674c089b",
-        "ci/consumers/npm/agent-ui-core/rules.mjs": "137a28f8c506ca57dffe3370d7c4011ca3b7ebbe2072ad621fdafcccf49242ca",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
     },
@@ -1205,7 +1215,7 @@
       "pkId": "PK54",
       "id": "ci/consumers/npm/agent-ui-hooks/consumer.mjs",
       "recipeId": "agent-ui-hooks-root-export-consumer",
-      "scenarios": 3,
+      "scenarios": 2,
       "surface": [
         ".",
         "./components/app/sessionExport",
@@ -1284,13 +1294,12 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/agent-ui-hooks/README.md": "fc810e2cf36c3a90b13a2fe2d2576efd0b1f1e5fba9b0fd459fcf48e74500816",
-        "ci/consumers/npm/agent-ui-hooks/consumer.mjs": "bffbc946a4c4ce57efbe4bb99b92b19cf33b76234fa408b62b1b0df162689854",
-        "ci/consumers/npm/agent-ui-hooks/entries.mjs": "f43e47897868551d04e3e15bfc528a50e09c2515aebbd1f042e401fbfd6f0932",
+        "ci/consumers/npm/agent-ui-hooks/README.md": "aa9f2a57f96de24cb82889a5d7b2caa5ac3a20f41cc5d4e88fc8621c0cd3d8b6",
+        "ci/consumers/npm/agent-ui-hooks/consumer.mjs": "6c4e10486c901ac090f16a7254606f1abe510a744317a6ec7901b217d035a0f8",
+        "ci/consumers/npm/agent-ui-hooks/entries.mjs": "347e0092c0fae3b7ad514b98c6d6a7450c642b35fe5885f4aae700a7b30a8cc4",
         "ci/consumers/npm/agent-ui-hooks/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-hooks/package.json": "c74727c4124471866e438867e1744dc36498c7bf6301e0742ea0243073bc68b1",
         "ci/consumers/npm/agent-ui-hooks/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "ci/consumers/npm/agent-ui-hooks/rules.mjs": "21629ffa1d8b196e4b649ede9c1c868a5c804eaa12d99337ef40fa9afae080b0",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
     },
@@ -1298,7 +1307,7 @@
       "pkId": "PK55",
       "id": "ci/consumers/npm/agent-ui-settings/consumer.mjs",
       "recipeId": "agent-ui-settings-root-export-consumer",
-      "scenarios": 3,
+      "scenarios": 2,
       "surface": [
         ".",
         "./components/PluginContributionHost",
@@ -1330,6 +1339,10 @@
         "./components/settings/tabs/RuntimeMiddlewareTab",
         "./components/settings/tabs/WorkspaceTab",
         "./components/settings/tabs/childProviderPolicy",
+        "./components/settings/tabs/execution/ExecutionBackendLimitsForm",
+        "./components/settings/tabs/execution/ExecutionBackendList",
+        "./components/settings/tabs/execution/ExecutionNetworkProfilesPanel",
+        "./components/settings/tabs/execution/RemoteStatusCard",
         "./components/settings/tabs/execution/drafts",
         "./components/settings/tabs/execution/types",
         "./components/settings/tabs/execution/useExecutionDrafts",
@@ -1340,6 +1353,7 @@
         "./components/settings/tabs/plugins/InstalledPluginsList",
         "./components/settings/tabs/plugins/pluginFacts",
         "./components/settings/tabs/remote/RemoteChannelsPanel",
+        "./components/settings/tabs/remote/RemoteStatusCard",
         "./components/settings/tabs/remote/TelegramStatusPanel",
         "./components/settings/tabs/remote/channelRules",
         "./components/settings/tabs/remote/telegramRules",
@@ -1393,13 +1407,12 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/agent-ui-settings/README.md": "136267535b7385532bd6d82ece787267114a670f6bd04ae35a691f420cc08c0c",
-        "ci/consumers/npm/agent-ui-settings/consumer.mjs": "71408d832716b0d5e54ae99f324dad18d240416675f668054255f9337132840a",
-        "ci/consumers/npm/agent-ui-settings/entries.mjs": "cc8e543fdf21b067b2deeb3a313ccca9dea27ca9ce90395419f71ede4f26aa19",
+        "ci/consumers/npm/agent-ui-settings/README.md": "26aa80301a672100c3fa9ba405aafc075ef29900b7202f8099e87c5aa0a2a9c4",
+        "ci/consumers/npm/agent-ui-settings/consumer.mjs": "17acb8c44538e8e92a0bcf8c29c53cfc2156158d8658dd27b6ed5e05c7fe7f81",
+        "ci/consumers/npm/agent-ui-settings/entries.mjs": "347f4b971c08de85417b97022bddc7a4edbbdd179d67cd14f1b81184b9910e53",
         "ci/consumers/npm/agent-ui-settings/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-settings/package.json": "c0215484ecd312f0c7251c20b9cad7b0e4b2f918de0a26e1acc5dc771f83425d",
         "ci/consumers/npm/agent-ui-settings/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "ci/consumers/npm/agent-ui-settings/rules.mjs": "bd9a3af2059e980e488c6148eceadc69c2818022447799c4fe89d0bf0ea5ef11",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
     },
@@ -1432,7 +1445,7 @@
       "pkId": "PK57",
       "id": "ci/consumers/npm/agent-ui-workbench/consumer.mjs",
       "recipeId": "agent-ui-workbench-root-export-consumer",
-      "scenarios": 3,
+      "scenarios": 2,
       "surface": [
         ".",
         "./components/RuntimePane",
@@ -1440,6 +1453,7 @@
         "./components/runtime/ArtifactRowsPanel",
         "./components/runtime/MarkdownArtifactView",
         "./components/runtime/MemoryRuntimePanel",
+        "./components/runtime/MessagesRuntimePanel",
         "./components/runtime/RecipeScheduleDialog",
         "./components/runtime/RecipesRuntimePanelProps",
         "./components/runtime/SchedulesRuntimePanel",
@@ -1451,6 +1465,7 @@
         "./components/runtime/markdownArtifact",
         "./components/runtime/observationCounts",
         "./components/runtime/recipeRules",
+        "./components/runtime/recipeVerdictClass",
         "./components/runtime/reviewRoom",
         "./components/runtime/runtimePaneTypes",
         "./components/runtime/runtimeTabs",
@@ -1495,6 +1510,7 @@
         "./components/workbench/references/ImageGallery",
         "./components/workbench/references/ImageZoomViewer",
         "./components/workbench/references/ReferenceChipStrip",
+        "./components/workbench/references/ReferenceLink",
         "./components/workbench/references/ReferenceStoreBootstrap",
         "./components/workbench/references/referenceActions",
         "./components/workbench/references/referencePresentation",
@@ -1514,12 +1530,14 @@
         "./components/workbench/useConversationFind",
         "./components/workbench/useCopyState",
         "./components/workbench/useDriverLifecycle",
+        "./components/workbench/useDriverLifecycleStrip",
         "./components/workbench/usePlanDraft",
         "./components/workbench/useQuestionCardKeys",
         "./components/workbench/useQuestionSelections",
         "./components/workbench/useResultSummary",
         "./components/workbench/useRunAnnouncement",
         "./components/workbench/useToolApproval",
+        "./components/workbench/useTranscriptFollow",
         "./package.json"
       ],
       "closure": {
@@ -1549,13 +1567,12 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/agent-ui-workbench/README.md": "d4af26eb44bbfb5f6b5c3745cc18a036944515496d91f2fb15dbb9a8a94b6929",
-        "ci/consumers/npm/agent-ui-workbench/consumer.mjs": "db2751f074a7ba114250f10946d6e487ba5d4b5b6298c062e0953c5aa3fec28c",
-        "ci/consumers/npm/agent-ui-workbench/entries.mjs": "0b1015ce5bfa9f0c4c19d15e4b29ee9ff871e57e280f02f0053c68e0f5e70ab8",
+        "ci/consumers/npm/agent-ui-workbench/README.md": "3fc96db2e1a394f29039d0e1bdc80b54b5d0402b87f8ba4ee8b9f4b75158eec0",
+        "ci/consumers/npm/agent-ui-workbench/consumer.mjs": "334fca0c7df65b6335e2bb0ac404b3e58aafe743997abbc6715f8da6f376eb20",
+        "ci/consumers/npm/agent-ui-workbench/entries.mjs": "d884e6c2045b9c590cfc04b32c6afab370dd30aad2b73270dc4e6a652f0f3ea5",
         "ci/consumers/npm/agent-ui-workbench/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-workbench/package.json": "3d1e6105da87b2aa44dfa04c2917ce3b42f8980913f684ae173dacd0a6ffb91b",
         "ci/consumers/npm/agent-ui-workbench/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "ci/consumers/npm/agent-ui-workbench/rules.mjs": "dbf0cf09b1b102c09c3785941a4a37906b0495b5e34311dbc7d595db152db3d8",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
     },

@@ -1,6 +1,6 @@
 // Renderer-owned editor buffer registry.
 //
-// This is the the host app seam for the Aethon editor buffer contract. The
+// This is the host app seam for the Aethon editor buffer contract. The
 // daemon remains authoritative for file contents; this registry keeps the
 // in-memory draft, baseline, view state, and external-change warning alive
 // while an editor surface unmounts or the active file changes.

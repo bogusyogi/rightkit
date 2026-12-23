@@ -11,6 +11,7 @@ import {
   createNativeAutoUpdateClient,
   createNativeUpdateClient,
 } from "@rightkit/app-update/native";
+import { hostOption } from "../appName.js";
 import { beginBootProbation } from "../lib/bootProbation.js";
 import { releasePlatform } from "./platform.js";
 
@@ -29,10 +30,8 @@ export function appVersion(): Promise<string> {
   appVersionCache ??= getAppVersion();
   return appVersionCache;
 }
-export const RELEASE_STATUS_URL = "https://api.coderight.cc/releases/status.json";
-
 export function releaseStatusUrl(platform: "darwin" | "windows"): string {
-  return `${RELEASE_STATUS_URL}?platform=${platform}`;
+  return `${hostOption("releaseStatusUrl")}?platform=${platform}`;
 }
 
 let updateStatus: AutoUpdateStatus = { kind: "idle" };
@@ -61,7 +60,7 @@ export function dismissUpdateStatus(): void {
 async function proUpdateVersion(): Promise<string | null> {
   try {
     const platform = releasePlatform();
-    if (!platform) return null;
+    if (!platform || !hostOption("releaseStatusUrl")) return null;
     const status = await fetchReleaseStatus(releaseStatusUrl(platform));
     return status.updateVersion && isNewerVersion(status.updateVersion, await appVersion())
       ? status.updateVersion

@@ -33,10 +33,25 @@ export type ProtocolEvent =
   | (BaseProtocolEvent & { $kind: 'sessionContextFolded'; subtaskId: string; startMarker: string; endMarker: string; fold: TranscriptLikeMessage })
   | (BaseProtocolEvent & { $kind: 'selfReviewProposalReceived'; proposal: { id: string; kind: string; summary: string; evidence: string } })
   | (BaseProtocolEvent & { $kind: 'assistantDelta'; text: string; isReasoning: boolean })
-  | (BaseProtocolEvent & { $kind: 'assistantMessageCompleted'; message?: TranscriptLikeMessage })
+  | (BaseProtocolEvent & { $kind: 'assistantMessageCompleted'; message?: TranscriptLikeMessage; phase?: 'interim' | 'final' })
   | (BaseProtocolEvent & { $kind: 'toolCallStarted'; call: ToolCall })
   | (BaseProtocolEvent & { $kind: 'toolApprovalRequested'; call: ToolCall; riskLabel: string; proposedChange?: string })
-  | (BaseProtocolEvent & { $kind: 'toolApprovalResolved'; toolCallId: string; approved: boolean })
+  | (BaseProtocolEvent & { $kind: 'toolApprovalResolved'; toolCallId: string; approved: boolean; reason?: 'unattended' | 'detached' | 'cancelled' | 'user' })
+  | (BaseProtocolEvent & { $kind: 'toolApprovalReviewed'; toolCallId: string; toolName: string; correlationId: string; verdict: string; reason: string; reviewerConfigured: boolean })
+  | (BaseProtocolEvent & { $kind: 'credentialRequested'; toolCallId: string; provider: string })
+  | (BaseProtocolEvent & { $kind: 'credentialResolved'; toolCallId: string; outcome: string })
+  | (BaseProtocolEvent & { $kind: 'mcpElicitationRequested'; request: unknown })
+  | (BaseProtocolEvent & { $kind: 'promptCacheBreak'; reason: string; expected: boolean; tokensLost: number; turn: number; detail?: string })
+  | (BaseProtocolEvent & { $kind: 'providerRetrying'; provider: string; reason: string; attempt: number; maxAttempts: number; delayMs: number })
+  | (BaseProtocolEvent & { $kind: 'sessionCompactionStarted'; trigger?: string; commandId?: string })
+  | (BaseProtocolEvent & { $kind: 'toolOutputDelta'; callId: string; stream: string; text: string })
+  | (BaseProtocolEvent & { $kind: 'turnUsage'; inputTokens: number; cachedInputTokens: number; outputTokens: number; contextWindow?: number; contextUsedTokens?: number; contextUsedPct?: number })
+  | (BaseProtocolEvent & { $kind: 'accountRateLimited'; provider?: string; account?: string; status?: string; rateLimitType?: string; resetsAt?: number; utilization?: number })
+  | (BaseProtocolEvent & { $kind: 'accountUsageReported'; provider?: string; account?: string; totalCostUsd?: number; inputTokens?: number; outputTokens?: number })
+  | (BaseProtocolEvent & { $kind: 'backgroundShellExited'; shellId: string; command?: string; status: unknown; outputBytes?: number })
+  | (BaseProtocolEvent & { $kind: 'persistenceFailed'; reason: string })
+  | (BaseProtocolEvent & { $kind: 'hookError'; hookEvent: string; hook?: string; toolCallId?: string; error: string })
+  | (BaseProtocolEvent & { $kind: 'toolPolicyEvent'; toolCallId: string; policySource: string; kind: 'grant_installed' | 'hook_block' | 'sandbox_refusal'; cause: string })
   | (BaseProtocolEvent & { $kind: 'toolResultAdded'; result: TranscriptLikeMessage })
   | (BaseProtocolEvent & { $kind: 'sessionTurnFinished'; turnId: string; status: string })
   | (BaseProtocolEvent & { $kind: 'streamResyncRequired'; afterSeq: number; oldestAvailableSeq: number; highWaterMark: number })
@@ -86,9 +101,25 @@ export function protocolEventKinds(): string[] {
     'selfReviewProposalReceived',
     'assistantDelta',
     'assistantMessageCompleted',
+    'toolArgumentsPartial',
     'toolCallStarted',
     'toolApprovalRequested',
     'toolApprovalResolved',
+    'toolPolicyEvent',
+    'toolApprovalReviewed',
+    'credentialRequested',
+    'credentialResolved',
+    'mcpElicitationRequested',
+    'promptCacheBreak',
+    'providerRetrying',
+    'sessionCompactionStarted',
+    'toolOutputDelta',
+    'turnUsage',
+    'accountRateLimited',
+    'accountUsageReported',
+    'backgroundShellExited',
+    'persistenceFailed',
+    'hookError',
     'toolResultAdded',
     'sessionTurnFinished',
     'streamResyncRequired',
@@ -111,6 +142,7 @@ export function protocolEventKinds(): string[] {
     'agentQueryIssued',
     'agentQueryResponded',
     'humanSteeringInjected',
+    'subAgentOutput',
     'subAgentSpawned',
     'subAgentCompleted',
     'subAgentCancelled',
@@ -154,10 +186,42 @@ export function messageFromProtocolEvent(ev: ProtocolEvent): DisplayEventMessage
         text: `${ev.approved ? 'Approved' : 'Skipped'} tool call ${ev.toolCallId}`,
         toolCallId: ev.toolCallId,
       }
+    case 'toolApprovalReviewed':
+    case 'mcpElicitationRequested':
+    case 'promptCacheBreak':
+    case 'sessionCompactionStarted':
+    case 'toolOutputDelta':
+    case 'turnUsage':
+    case 'accountUsageReported':
+      return null
+    case 'credentialRequested':
+      return { role: 'approval', text: `Credential requested for ${ev.provider}`, toolCallId: ev.toolCallId }
+    case 'credentialResolved':
+      return { role: 'tool', text: `Credential request ${ev.outcome}`, toolCallId: ev.toolCallId }
+    case 'providerRetrying':
+      return { role: 'tool', text: `Retrying ${ev.provider} (${ev.attempt}/${ev.maxAttempts}): ${ev.reason}` }
+    case 'accountRateLimited':
+      return { role: 'error', text: `Rate limited${ev.provider ? ` (${ev.provider})` : ''}${ev.status ? `: ${ev.status}` : ''}` }
+    case 'backgroundShellExited':
+      return { role: 'tool', text: `Background shell ${ev.shellId} exited`, toolCallId: ev.shellId }
+    case 'persistenceFailed':
+      return { role: 'error', text: `Session persistence failed: ${ev.reason}` }
+    case 'hookError':
+      return {
+        role: 'error',
+        text: ev.error.trim() ? `Hook error (the turn went on): ${ev.error.trim()}` : `${ev.hookEvent} hook failed; the turn went on.`,
+        toolCallId: ev.toolCallId,
+      }
+    case 'toolPolicyEvent':
+      return {
+        role: 'tool',
+        text: `Policy ${ev.kind.replace('_', ' ')} for tool call ${ev.toolCallId} (${ev.policySource}): ${ev.cause}`,
+        toolCallId: ev.toolCallId,
+      }
     case 'toolResultAdded':
       return { role: 'tool', text: ev.result.content ?? ev.result.summary ?? 'Tool result' }
     case 'sessionTurnFinished':
-      return { role: 'tool', text: `Turn ${ev.turnId} ${ev.status}` }
+      return null
     case 'streamResyncRequired':
       return { role: 'error', text: `Stream resync required: events after ${ev.afterSeq} are no longer available (oldest ${ev.oldestAvailableSeq}, high water ${ev.highWaterMark})` }
     case 'overloaded':

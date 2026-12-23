@@ -3,6 +3,8 @@
 ## 0.2.0 (unpublished)
 
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. `isPlaceholderSessionTitle` moved to `@rightkit/agent-ui-core/lib/sessionTitle`.
+- Storage keys, stream event names and session export names follow `setHostAppName()`; `ONBOARDING_MODEL_KEY`/`CONDUCTOR_MODEL_KEY` become `onboardingModelKey()`/`conductorModelKey()`, `HERMES_PATHS_MIME` becomes `WORKSPACE_PATHS_MIME`, `useDictation` takes `unavailableText`, and `useRecoverableFileOperations` (daemon routes gone) is removed.
+- `hooks/useSessionRail` adds `useProcessStop` and `projectSessionRail` (goal line, checks, spend, change totals).
 - New app-shell hooks under `hooks/app/`: `useSessionAttentionSync`, `useSessionUsageCounters`, `useTerminalPanelState`, `useAwaySummaryState`, `useSessionSpecBinding`, `useWorkspaceRoot`, `useProviderKeyMissing`, `restoreQueuedMessage`, `useConductorSelection`.
 - New entry points `hooks/useSessionBranching`, `hooks/useAttentionNotifications`, `hooks/useConductorDiscovery` and `hooks/useDriverConductor`.
 - New `hooks/useSessionRail`: running-process, agent-roster and delivery-push polling, done rows, elapsed time and engine host.

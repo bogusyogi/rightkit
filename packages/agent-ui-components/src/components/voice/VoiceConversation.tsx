@@ -46,7 +46,7 @@ function actionLabel(status: ReturnType<typeof useVoiceConversation>["status"]):
 }
 
 /**
- * Compact composer control for Hermes-style dictation and hands-free voice.
+ * Compact composer control for dictation and hands-free voice.
  * The component intentionally does not know daemon routes: transcription and
  * submission are supplied by the orchestrator through the hook boundary.
  */

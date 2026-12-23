@@ -10,9 +10,11 @@ export function SkillProposalStat({ label, value }: { label: string; value: numb
   );
 }
 
-export function SkillProposalMeta({ label, value }: { label: string; value: string }) {
+export function SkillProposalMeta({ label, value, className = "rounded-lg border border-line bg-panel p-3" }: { label: string; value: string
+  className?: string;
+}) {
   return (
-    <div className="min-w-0 rounded-lg border border-line bg-panel p-3">
+    <div className={`min-w-0 ${className}`}>
       <span className="block text-[10px] uppercase text-text-3">{label}</span>
       <strong className="mt-1 block truncate text-[12px] text-text">{value}</strong>
     </div>

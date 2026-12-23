@@ -30,6 +30,32 @@ export interface SessionRowEstimates {
   divider: number;
 }
 
+/** What a session row says. */
+export interface SessionRowView {
+  session: VirtualSessionEntryRow["session"];
+  title: string;
+  isSelected: boolean;
+  isPinned: boolean;
+  isUnread: boolean;
+  markKind: ReturnType<typeof rowMarkKind>;
+  caption: ReturnType<typeof rowCaption>;
+  time: string;
+  reorderable: boolean;
+  model: string;
+}
+
+interface RowPlacement {
+  index: number;
+  style: CSSProperties;
+  ref: (element: HTMLDivElement | null) => void;
+}
+
+/** One visible row: where it sits and what it holds. */
+export type SessionListItem =
+  | (RowPlacement & { kind: "session"; row: VirtualSessionEntryRow; view: SessionRowView })
+  | (RowPlacement & { kind: "more"; row: VirtualSessionMoreRow })
+  | (RowPlacement & { kind: "divider"; row: VirtualSessionDividerRow });
+
 /**
  * A virtualised session list: the scroller, each visible row's placement and what a session row says.
  * The host draws the rows. Keep `estimates` stable.
@@ -77,7 +103,7 @@ export function useSessionListRows({
     overscan,
   );
 
-  const sessionView = (row: VirtualSessionEntryRow) => {
+  const sessionView = (row: VirtualSessionEntryRow): SessionRowView => {
     const session = row.session;
     const isSelected = session.id === activeSessionId;
     const attention = attentionStateForSession(session.id, session.status, attentionBySessionId);
@@ -102,7 +128,7 @@ export function useSessionListRows({
     };
   };
 
-  const items = virtualItems.flatMap((virtualItem) => {
+  const items = virtualItems.flatMap((virtualItem): SessionListItem[] => {
     const row = rows[virtualItem.index];
     if (!row) return [];
     const style: CSSProperties = {
@@ -112,18 +138,18 @@ export function useSessionListRows({
       transform: `translateY(${virtualItem.start}px)`,
       width: "100%",
     };
-    const placement = {
+    const placement: RowPlacement = {
       index: virtualItem.index,
       style,
       ref: (element: HTMLDivElement | null) => measureElement(element, sessionListRowKey(row)),
     };
     if (row.kind === "session") {
-      return [{ ...placement, kind: "session" as const, row, view: sessionView(row) }];
+      return [{ ...placement, kind: "session", row, view: sessionView(row) }];
     }
     if (row.kind === "more") {
-      return [{ ...placement, kind: "more" as const, row: row as VirtualSessionMoreRow }];
+      return [{ ...placement, kind: "more", row }];
     }
-    return [{ ...placement, kind: "divider" as const, row: row as VirtualSessionDividerRow }];
+    return [{ ...placement, kind: "divider", row }];
   });
 
   return { scrollerRef, totalSize, items };
