@@ -136,9 +136,9 @@ pub mod stream;
 pub mod surface;
 pub mod tray;
 pub mod tray_state;
-pub mod url_queue;
 #[cfg(feature = "update")]
 pub mod update;
+pub mod url_queue;
 pub mod wallpaper;
 pub mod watchdog;
 pub mod watchdog_log;
