@@ -81,7 +81,8 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
           cache: "no-store",
         });
         if (response.status === 401) {
-          (sink.ended || sink.reconnecting)(new Error("event stream: HTTP 401"));
+          const error = new Error("event stream: HTTP 401");
+          if (sink.ended) sink.ended(error); else sink.reconnecting(error);
           return;
         }
         if (response.status === 404 && attempt === 0) {

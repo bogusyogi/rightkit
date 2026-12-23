@@ -9,7 +9,8 @@
 //!   (`POST /web/credential`), and is random, never derived from the daemon token;
 //! * is short-lived: [`TTL`] from its mint or last renewal, never past [`MAX_LIFETIME`] from its
 //!   mint, and gone when the daemon exits (the table is in memory). An answer still open when it
-//!   ends, an event stream included, ends with it (`auth::until_ended`);
+//!   ends, an event stream included, ends with it (`auth::until_ended`). Its time stands still
+//!   while the computer sleeps, so the owner's open page still works after the lid was closed;
 //! * is scoped ([`allows`]): the session routes, the two workspace read routes the page uses,
 //!   `GET /guest/whoami`, `GET /health` and its own renewal. It cannot mint a credential, read or
 //!   change provider accounts, configuration, permissions rules, shares, clients or the daemon's

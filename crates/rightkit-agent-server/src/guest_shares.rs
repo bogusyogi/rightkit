@@ -34,6 +34,9 @@ struct Share {
     token_hash: String,
     can_approve: bool,
     deadline: tokio::sync::watch::Sender<Instant>,
+    /// The same moment on the computer's clock. `deadline` stands still while the computer sleeps;
+    /// this one does not, and it can be set back. The first of the two ends the share.
+    ends: SystemTime,
     expires_at: String,
     created_at: String,
 }
@@ -46,6 +49,7 @@ pub(crate) struct GuestContext {
     pub(crate) can_approve: bool,
     pub(crate) expires_at: String,
     pub(crate) life: crate::auth::CredentialLife,
+    pub(crate) ends: SystemTime,
 }
 
 /// Marks a request that arrived on the LAN listener (`serve --lan`).
@@ -70,10 +74,10 @@ fn random_hex(bytes: usize) -> Result<String, String> {
     Ok(rightkit_crypto::hex_encode(&buf))
 }
 
-fn iso_after(ttl: Duration) -> String {
-    let secs = SystemTime::now()
-        .checked_add(ttl)
-        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+fn iso(at: SystemTime) -> String {
+    let secs = at
+        .duration_since(UNIX_EPOCH)
+        .ok()
         .map(|d| d.as_secs())
         .unwrap_or(0);
     i64::try_from(secs)
@@ -84,8 +88,8 @@ fn iso_after(ttl: Duration) -> String {
 }
 
 fn prune(list: &mut Vec<Share>) {
-    let now = Instant::now();
-    list.retain(|share| *share.deadline.borrow() > now);
+    let (now, clock) = (Instant::now(), SystemTime::now());
+    list.retain(|share| *share.deadline.borrow() > now && share.ends > clock);
 }
 
 /// Mint a share; returns (share id, token, expiry). The token is shown once.
@@ -107,7 +111,8 @@ pub(crate) fn mint_for(
     // A `g_` prefix tells a guest token from the owner token in logs and UIs.
     let token = format!("g_{}", random_hex(32)?);
     let id = format!("share-{}", random_hex(6)?);
-    let expires_at = iso_after(ttl);
+    let ends = SystemTime::now() + ttl;
+    let expires_at = iso(ends);
     let mut list = shares();
     prune(&mut list);
     list.push(Share {
@@ -116,6 +121,7 @@ pub(crate) fn mint_for(
         token_hash: hash(&token),
         can_approve,
         deadline: tokio::sync::watch::Sender::new(Instant::now() + ttl),
+        ends,
         expires_at: expires_at.clone(),
         created_at: rightkit_agent_engine_protocol::now_iso(),
     });
@@ -139,6 +145,7 @@ pub(crate) fn resolve(token: &str) -> Option<GuestContext> {
             can_approve: share.can_approve,
             expires_at: share.expires_at.clone(),
             life: share.deadline.subscribe(),
+            ends: share.ends,
         })
 }
 
@@ -337,6 +344,7 @@ mod guest_pending_tests {
             can_approve,
             expires_at: String::new(),
             life: tokio::sync::watch::channel(Instant::now()).1,
+            ends: SystemTime::now(),
         }
     }
 
@@ -416,6 +424,15 @@ mod guest_pending_tests {
         assert!(revoke(&id));
         assert!(resolve(&token).is_none());
         assert!(!revoke(&id));
+    }
+
+    #[test]
+    fn a_share_whose_time_ran_out_while_the_computer_slept_is_over() {
+        let (id, token, _) = mint("sess-slept", 3600, false).expect("mint");
+        for share in shares().iter_mut().filter(|share| share.id == id) {
+            share.ends = SystemTime::now() - Duration::from_secs(1);
+        }
+        assert!(resolve(&token).is_none());
     }
 
     #[test]

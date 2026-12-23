@@ -15,7 +15,10 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
+use std::time::{Duration, SystemTime};
 
 // The exact set of GET routes that open an `EventSource`/SSE stream and
 // therefore cannot set an `Authorization` header. This is the ONLY route
@@ -83,12 +86,23 @@ pub(crate) fn authenticated_header() -> Option<axum::http::HeaderName> {
 /// or replaced.
 pub(crate) type CredentialLife = tokio::sync::watch::Receiver<std::time::Instant>;
 
-/// Resolves when the credential is over.
-async fn ended(mut life: CredentialLife) {
+/// Resolves when the credential is over: its entry is gone, its deadline is reached, or the
+/// computer's clock reaches `ends`. A deadline alone stands still while the computer sleeps, so
+/// `ends` is looked at every few seconds.
+async fn ended(mut life: CredentialLife, ends: Option<SystemTime>) {
+    const LOOK: Duration = Duration::from_secs(5);
     loop {
-        let deadline = *life.borrow_and_update();
+        let deadline = tokio::time::Instant::from_std(*life.borrow_and_update());
+        let now = tokio::time::Instant::now();
+        if now >= deadline || ends.is_some_and(|ends| SystemTime::now() >= ends) {
+            return;
+        }
+        let next = match ends {
+            Some(_) => deadline.min(now + LOOK),
+            None => deadline,
+        };
         tokio::select! {
-            () = tokio::time::sleep_until(deadline.into()) => return,
+            () = tokio::time::sleep_until(next) => {}
             renewed = life.changed() => {
                 if renewed.is_err() {
                     return;
@@ -100,11 +114,27 @@ async fn ended(mut life: CredentialLife) {
 
 /// Ends the response body with the credential that asked for it. The credential is read once,
 /// when the request arrives, and an event stream stays open long after that. Here and not in the
-/// stream's handler, so every answer is covered, with the events it had already queued. An
-/// upgraded connection would not be: no route offers one.
-fn until_ended(response: Response, life: CredentialLife) -> Response {
+/// stream's handler, so every answer is covered, with the events it had already queued. An event
+/// stream just ends; any other answer ends in an error, so that a part is not taken for the whole.
+/// An upgraded connection would not be covered: no route offers one.
+fn until_ended(response: Response, life: CredentialLife, ends: Option<SystemTime>) -> Response {
     let (parts, body) = response.into_parts();
-    let body = body.into_data_stream().take_until(Box::pin(ended(life)));
+    let event_stream = parts
+        .headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"text/event-stream"));
+    let mut data = body.into_data_stream();
+    let mut over = Some(Box::pin(ended(life, ends)));
+    let body = futures_util::stream::poll_fn(move |cx| {
+        let Some(end) = over.as_mut() else {
+            return Poll::Ready(None);
+        };
+        if end.as_mut().poll(cx).is_pending() {
+            return data.poll_next_unpin(cx);
+        }
+        over = None;
+        Poll::Ready((!event_stream).then(|| Err(axum::Error::new("the credential has ended"))))
+    });
     Response::from_parts(parts, Body::from_stream(body))
 }
 
@@ -241,7 +271,7 @@ pub(crate) async fn require_token(
             let Some(life) = crate::web_credentials::life(&token) else {
                 return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
             };
-            until_ended(next.run(req).await, life)
+            until_ended(next.run(req).await, life, None)
         }
         // Guest links: one session, read and (if granted) approve, nothing else.
         Some((token, _)) => match crate::guest_shares::resolve(&token) {
@@ -249,9 +279,9 @@ pub(crate) async fn require_token(
                 if !crate::guest_shares::guest_allows(req.method(), req.uri().path(), &guest) {
                     return (StatusCode::FORBIDDEN, "a guest link cannot do this").into_response();
                 }
-                let life = guest.life.clone();
+                let (life, ends) = (guest.life.clone(), guest.ends);
                 req.extensions_mut().insert(guest);
-                until_ended(next.run(req).await, life)
+                until_ended(next.run(req).await, life, Some(ends))
             }
             None => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
         },
@@ -515,21 +545,23 @@ mod ended_credential_tests {
     async fn received_after(token: &str, end: impl Future<Output = ()>) -> String {
         let (events, source) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(8);
         let source = Arc::new(Mutex::new(Some(source)));
-        let app =
-            Router::new()
-                .route(
-                    "/sessions/{id}/events",
-                    get(move || {
-                        let source = source.lock().unwrap().take().expect("one request");
-                        async move {
-                            Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(source))
-                        }
-                    }),
-                )
-                .layer(middleware::from_fn_with_state(
-                    "owner-token".to_string(),
-                    require_token,
-                ));
+        let app = Router::new()
+            .route(
+                "/sessions/{id}/events",
+                get(move || {
+                    let source = source.lock().unwrap().take().expect("one request");
+                    async move {
+                        (
+                            [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                            Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(source)),
+                        )
+                    }
+                }),
+            )
+            .layer(middleware::from_fn_with_state(
+                "owner-token".to_string(),
+                require_token,
+            ));
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .unwrap();
@@ -578,7 +610,7 @@ mod ended_credential_tests {
 
     #[tokio::test]
     async fn an_expired_guest_link_ends_its_open_stream() {
-        let life = Duration::from_secs(3);
+        let life = Duration::from_secs(10);
         let (_, token, _) = crate::guest_shares::mint_for("a", life, false).expect("mint");
         let rest = received_after(&token, tokio::time::sleep(life)).await;
         assert!(!rest.contains("later event"), "{rest}");
@@ -608,7 +640,7 @@ mod ended_credential_tests {
         let minutes = |count: u64| (start + Duration::from_secs(60 * count)).into_std();
         let (deadline, life) = tokio::sync::watch::channel(minutes(1));
         let end = tokio::spawn(async move {
-            ended(life).await;
+            ended(life, None).await;
             tokio::time::Instant::now()
         });
         tokio::task::yield_now().await;
@@ -617,5 +649,42 @@ mod ended_credential_tests {
         assert!(lived >= Duration::from_secs(120), "{lived:?}");
         assert!(lived < Duration::from_secs(121), "{lived:?}");
         drop(deadline);
+    }
+
+    #[tokio::test]
+    async fn the_computers_clock_ends_a_credential_whose_deadline_stood_still() {
+        let later = std::time::Instant::now() + Duration::from_secs(3600);
+        let (_deadline, life) = tokio::sync::watch::channel(later);
+        let past = std::time::SystemTime::now() - Duration::from_secs(1);
+        tokio::time::timeout(WAIT, ended(life, Some(past)))
+            .await
+            .expect("over");
+    }
+
+    #[tokio::test]
+    async fn an_answer_cut_by_its_credentials_end_is_not_taken_for_whole() {
+        use tower::ServiceExt;
+        let (id, token, _) = crate::guest_shares::mint("a", 3600, false).expect("mint");
+        let app = Router::new()
+            .route(
+                "/sessions/{id}/events/history",
+                get(move || async move {
+                    assert!(crate::guest_shares::revoke(&id));
+                    "the history"
+                }),
+            )
+            .layer(middleware::from_fn_with_state(
+                "owner-token".to_string(),
+                require_token,
+            ));
+        let request = axum::extract::Request::builder()
+            .uri("/sessions/a/events/history")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let answer = app.oneshot(request).await.unwrap();
+        assert!(axum::body::to_bytes(answer.into_body(), 1024)
+            .await
+            .is_err());
     }
 }
