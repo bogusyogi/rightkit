@@ -6,3 +6,4 @@
 - Add `fixture` (installed stand-in programs, line and frame JSON-RPC).
 - Add to `e2e`: cell width, process signals, PTY resize, account-owned file writes and restore, Python-style JSON, and mock-server helpers (SSE, chat chunks, session event stream).
 - Add `dogfood` (mutation journal, redacted case receipts and run record, provider tool witness).
+- Add to `owner`: `EnsurePass` (mints the Linux pass from a named key variable), `ErrNoPass` and the Linux virtual display session (`SharedXSession`).
