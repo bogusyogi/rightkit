@@ -36,7 +36,7 @@ impl Gmail {
             }
         });
         Gmail {
-            client: Google::for_loopback(&address, "stand-in-token").unwrap(),
+            client: Google::for_loopback(&address).unwrap(),
             seen,
         }
     }
