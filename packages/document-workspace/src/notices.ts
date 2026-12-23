@@ -31,6 +31,9 @@ export interface WorkspaceNotices {
   setupBlockEditNotPreserved: string;
   setupPreserveFailed: (error: string) => string;
   setupRestoreFailed: (error: string) => string;
+  setupUnsavedPdf: (fileName: string) => string;
+  setupNotPreserved: (fileName: string) => string;
+  setupRecoveryDataMissing: (fileName: string) => string;
   sessionFilesMissing: (count: number) => string;
 
   closeAllCancelled: (fileName: string) => string;

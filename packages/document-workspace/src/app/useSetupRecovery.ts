@@ -119,11 +119,11 @@ export function useSetupRecovery({
         const document = { ...entry.document } as LoadedDocument;
         if (entry.document.format === "docx") {
           if (!entry.binary?.base64)
-            throw new Error(`Recovery data is missing for ${entry.document.displayName}.`);
+            throw new Error(notices().setupRecoveryDataMissing(entry.document.displayName));
           document.content = entry.binary.base64;
         } else if (entry.document.format === "image") {
           if (!entry.binary?.base64 || !entry.binary.mime)
-            throw new Error(`Recovery data is missing for ${entry.document.displayName}.`);
+            throw new Error(notices().setupRecoveryDataMissing(entry.document.displayName));
           document.content = `data:${entry.binary.mime};base64,${entry.binary.base64}`;
         }
         return { entry, document };
