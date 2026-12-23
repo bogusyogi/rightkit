@@ -7,6 +7,7 @@
  * so heading levels, list markers, column alignment and spacing stay as the author wrote them.
  */
 import type { RootContent } from "mdast";
+import { escapeTableCell } from "../../editors/tableModel.js";
 import { parseToTree } from "../../parseMarkdown.js";
 import {
   buildBlocks,
@@ -48,12 +49,12 @@ const QUESTION = /#{1,6}[ \t]+Q[:.)][ \t]*/iy;
 const NEXT_QUESTION = /[ \t]*\n(?:[ \t]*\n)*#{1,6}[ \t]+Q[:.)][ \t]*/iy;
 const ANSWER = /[ \t]*\n(?:[ \t]*\n)*/y;
 const END = /\s*$/y;
-const FIRST_CELL = /[ \t]*\|?[ \t]*/y;
+// Every row has its outer bars: without them an emptied first or last cell would be no cell.
 const NEXT_CELL = /[ \t]*\|[ \t]*/y;
-const FIRST_ROW = /[ \t]*\|?[ \t]*\n[ \t:|-]+\n[ \t]*\|?[ \t]*/y;
-const NEXT_ROW = /[ \t]*\|?[ \t]*\n[ \t]*\|?[ \t]*/y;
-const TABLE_END = /[ \t]*\|?\s*$/y;
-const EMPTY_TABLE_END = /[ \t]*\|?[ \t]*\n[ \t:|-]+\s*$/y;
+const FIRST_ROW = /[ \t]*\|[ \t]*\n[ \t:|-]+\n[ \t]*\|[ \t]*/y;
+const NEXT_ROW = /[ \t]*\|[ \t]*\n[ \t]*\|[ \t]*/y;
+const TABLE_END = /[ \t]*\|\s*$/y;
+const EMPTY_TABLE_END = /[ \t]*\|[ \t]*\n[ \t:|-]+\s*$/y;
 
 /** The source before each value and after the last, or null when anything else stands there. */
 function syntaxAround(
@@ -182,16 +183,12 @@ export function comparisonForm(source: string): BlockForm<ComparisonForm> | null
   });
 }
 
-/** A bar inside a cell is escaped; a trailing backslash must not escape the bar that ends the cell. */
-const cellText = (text: string): string =>
-  text.replace(/\\?\|/g, "\\|").replace(/[\r\n]+/g, " ").replace(/\\$/, "\\ ");
-
 export function tableForm(source: string): BlockForm<TableForm> | null {
   const data = dataOf<RichTableData>(source, "richTable");
   if (!data) return null;
   const { headers, rows } = data;
   const parts = [
-    ...headers.map((value, index) => ({ before: index === 0 ? FIRST_CELL : NEXT_CELL, value })),
+    ...headers.map((value) => ({ before: NEXT_CELL, value })),
     ...rows.flatMap((row, rowIndex) =>
       row.map((value, index) => ({
         before: index > 0 ? NEXT_CELL : rowIndex === 0 ? FIRST_ROW : NEXT_ROW,
@@ -203,6 +200,6 @@ export function tableForm(source: string): BlockForm<TableForm> | null {
   if (!around) return null;
   return checked(source, {
     value: { headers, rows },
-    write: (next) => fill(around, [...next.headers, ...next.rows.flat()].map(cellText)),
+    write: (next) => fill(around, [...next.headers, ...next.rows.flat()].map(escapeTableCell)),
   });
 }

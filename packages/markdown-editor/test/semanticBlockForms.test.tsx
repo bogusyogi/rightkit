@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { BlockDraftProvider } from "@rightkit/document-core/app/BlockDraftContext";
+import { createBlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProtectedBlockHost } from "../src/documents/markdown/blockEditing/ProtectedBlockHost.js";
 import {
@@ -31,14 +33,17 @@ describe("a form writes the block back as it was, but for the edited value", () 
     );
   });
 
-  it("reads a table without outer bars, with empty cells or without rows", () => {
-    for (const source of [
-      "a | b\n--- | ---\n1 | 2\n3 | 4",
-      "| a |  |\n|---|---|\n|  | 2 |\n| 3 |  |",
-    ]) {
-      const form = tableForm(source);
-      expect(form?.write(form.value)).toBe(source);
-    }
+  it("keeps every cell of a row when one is empty or emptied", () => {
+    const source = "| a |  |\n|---|---|\n|  | 2 |\n| 3 |  |";
+    const form = tableForm(source);
+    expect(form?.write(form.value)).toBe(source);
+    const rows = [
+      ["", ""],
+      ["3", "c\\"],
+    ];
+    expect(form?.write({ headers: ["", ""], rows })).toBe(
+      "|  |  |\n|---|---|\n|  |  |\n| 3 |  c\\ |",
+    );
   });
 
   it("keeps a list's heading level and numbers", () => {
@@ -73,6 +78,7 @@ describe("a block that holds more than its form can write is edited as source", 
     ["a link", "| Item | Price |\n| --- | --- |\n| [Tea](https://example.com) | 3 |\n| Milk | 2 |"],
     ["bold", "| Item | Price |\n| --- | --- |\n| **Tea** | 3 |\n| Milk | 2 |"],
     ["code", "| Item | Price |\n| --- | --- |\n| `Tea` | 3 |\n| Milk | 2 |"],
+    ["no outer bars", "a | b\n--- | ---\n1 | 2\n3 | 4"],
     ["an escaped bar", "| Item | Price |\n| --- | --- |\n| a\\|b | 3 |\n| Milk | 2 |"],
   ])("table with %s", (_what, source) => {
     expect(tableForm(source)).toBeNull();
@@ -98,18 +104,20 @@ describe("a block that holds more than its form can write is edited as source", 
 });
 
 describe("the block editor", () => {
-  function open(kind: BlockKind, block: string) {
-    const before = "Intro.\n\n";
-    const core = MarkdownDocumentCore.create({
+  function open(
+    kind: BlockKind,
+    block: string,
+    registry = createBlockDraftRegistry(),
+    core = MarkdownDocumentCore.create({
       documentId: "/notes.md",
-      initialLogicalSource: `${before}${block}\n\nEnd.\n`,
-    });
+      initialLogicalSource: `Intro.\n\n${block}\n\nEnd.\n`,
+    }),
+  ) {
+    const from = "Intro.\n\n".length;
     render(
-      <ProtectedBlockHost
-        core={core}
-        kind={kind}
-        range={{ from: before.length, to: before.length + block.length }}
-      />,
+      <BlockDraftProvider registry={registry}>
+        <ProtectedBlockHost core={core} kind={kind} range={{ from, to: from + block.length }} />
+      </BlockDraftProvider>,
     );
     return core;
   }
@@ -122,6 +130,29 @@ describe("the block editor", () => {
     expect(core.snapshot().logicalSource).toBe(
       `Intro.\n\n${TABLE.replace("| 3 |", "| 5 |")}\n\nEnd.\n`,
     );
+  });
+
+  it("table grid keeps escaped bars, and shows the source of a table it cannot write back", async () => {
+    const core = open("table", "| K | V |\n| --- | :---: |\n| <kbd>A</kbd> | x\\|y |\n| B | 2 |");
+    fireEvent.change(screen.getByDisplayValue("2"), { target: { value: "3|4" } });
+    await done();
+    expect(core.snapshot().logicalSource).toContain(
+      "| K | V |\n| --- | :---: |\n| <kbd>A</kbd> | x\\|y |\n| B | 3\\|4 |",
+    );
+    cleanup();
+
+    const mixed = "| K | V |\n| --- | --- |\nA | 1";
+    open("table", mixed);
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(mixed);
+  });
+
+  it("opens an edited draft again with the edit", () => {
+    const registry = createBlockDraftRegistry();
+    const core = open("richTable", TABLE, registry);
+    fireEvent.change(screen.getByDisplayValue("3"), { target: { value: "5" } });
+    cleanup();
+    open("richTable", TABLE, registry, core);
+    expect(screen.queryByDisplayValue("5")).not.toBeNull();
   });
 
   it("shows the source of a task list and keeps its boxes", async () => {

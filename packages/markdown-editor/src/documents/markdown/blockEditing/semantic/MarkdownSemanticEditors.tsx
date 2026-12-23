@@ -12,7 +12,7 @@ import {
   type StepperForm,
   type TableForm,
 } from "./semanticBlockForms.js";
-import { useMarkdownBlockDraft } from "../useMarkdownBlockDraft.js";
+import { useBlockTextAtOpen, useMarkdownBlockDraft } from "../useMarkdownBlockDraft.js";
 import { MarkdownBlockDraftStatus } from "../MarkdownBlockDraftStatus.js";
 
 interface SemanticEditorProps {
@@ -31,11 +31,8 @@ function formOrSource<T>(
   Form: ComponentType<FormProps<T>>,
 ) {
   return function SemanticBlockEditor({ core, range, onClose }: SemanticEditorProps): ReactNode {
-    // Read when the editor opens: a later change of the document must not swap an editor in use.
-    const form = useMemo(
-      () => read(core.snapshot().logicalSource.slice(range.from, range.to)),
-      [core, range.from, range.to],
-    );
+    const text = useBlockTextAtOpen(core, range);
+    const form = useMemo(() => read(text), [text]);
     return form ? (
       <Form core={core} range={range} onClose={onClose} form={form} />
     ) : (
