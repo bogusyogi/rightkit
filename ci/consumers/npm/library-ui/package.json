@@ -9,7 +9,7 @@
   "dependencies": {
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@rightkit/doc-render": "0.2.2",
+    "@rightkit/doc-render": "0.2.3",
     "@rightkit/media-ui": "0.3.13",
     "@rightkit/platform-ui": "0.4.7",
     "@rightkit/react-shell": "0.9.4",

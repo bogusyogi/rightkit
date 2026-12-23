@@ -74,6 +74,12 @@ kind = "node"
 cmd = "node --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs"
 reads = ["packages/release", "scripts/ci", ".gate.toml"]
 
+[[check]]
+id = "mesh-ffi-header"
+kind = "node"
+cmd = "node scripts/mesh-ffi-header.mjs"
+reads = ["scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "swift/RightKitSwift"]
+
 [workspace.host-tools]
 dir = "."
 kind = "cargo"
@@ -277,7 +283,7 @@ package = [
 dir = "."
 kind = "node"
 systems = ["macos"]
-extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/ci/publish-swift.mjs", "scripts/swift-root-manifest.mjs"]
+extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/ci/publish-swift.mjs", "scripts/swift-root-manifest.mjs", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include"]
 timeout_s = 3600
 tests = ["node scripts/ci/publish-swift.mjs qualify"]
 
