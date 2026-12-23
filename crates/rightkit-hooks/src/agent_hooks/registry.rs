@@ -457,3 +457,363 @@ fn hook_exit_outcome(
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_hooks::chain::HookSpec;
+    use rightkit_sandbox::execution::{
+        CommandLaunchSpec, EffectExecutionError, ManagedChild, ProcessLaunchAdapter,
+        ProcessLaunchContext,
+    };
+    use std::pin::Pin;
+    use std::process::Stdio;
+
+    /// Runs each hook command through the host shell as a real child process (`sh -c`, or
+    /// `cmd /C` on Windows), the way the host launcher does.
+    struct ShellAdapter;
+
+    struct ShellChild(tokio::process::Child);
+
+    fn launch_error(error: std::io::Error) -> EffectExecutionError {
+        EffectExecutionError::InvalidRequest {
+            field: "program".into(),
+            reason: error.to_string(),
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ProcessLaunchAdapter for ShellAdapter {
+        async fn spawn(
+            &self,
+            spec: CommandLaunchSpec,
+        ) -> Result<Box<dyn ManagedChild>, EffectExecutionError> {
+            let child = tokio::process::Command::new(&spec.program)
+                .args(&spec.argv)
+                .current_dir(&spec.cwd)
+                .envs(spec.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(launch_error)?;
+            Ok(Box::new(ShellChild(child)))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ManagedChild for ShellChild {
+        fn pid(&self) -> Option<u32> {
+            self.0.id()
+        }
+
+        fn take_stdin(&mut self) -> Option<Pin<Box<dyn tokio::io::AsyncWrite + Send>>> {
+            let pipe = self.0.stdin.take()?;
+            Some(Box::pin(pipe))
+        }
+
+        fn take_stdout(&mut self) -> Option<Pin<Box<dyn tokio::io::AsyncRead + Send>>> {
+            let pipe = self.0.stdout.take()?;
+            Some(Box::pin(pipe))
+        }
+
+        fn take_stderr(&mut self) -> Option<Pin<Box<dyn tokio::io::AsyncRead + Send>>> {
+            let pipe = self.0.stderr.take()?;
+            Some(Box::pin(pipe))
+        }
+
+        async fn wait(&mut self) -> Result<i32, EffectExecutionError> {
+            let status = self.0.wait().await.map_err(launch_error)?;
+            Ok(status.code().unwrap_or(-1))
+        }
+
+        async fn cancel(&mut self) -> Result<(), EffectExecutionError> {
+            let _ = self.0.start_kill();
+            Ok(())
+        }
+    }
+
+    fn context() -> ProcessLaunchContext {
+        ProcessLaunchContext {
+            workspace_root: std::env::temp_dir().display().to_string(),
+            sandbox_profile: None,
+            sandbox_required: false,
+            network_required: false,
+        }
+    }
+
+    /// One configured `Notification` hook whose id is `Notification#0`.
+    fn notification_hook(command: &str) -> IdentifiedHook {
+        IdentifiedHook {
+            id: "Notification#0".into(),
+            event: "Notification".into(),
+            origin: "configured",
+            spec: HookSpec::new(command),
+        }
+    }
+
+    fn cmd(unix: &str, windows: &str) -> String {
+        if cfg!(windows) {
+            windows.into()
+        } else {
+            unix.into()
+        }
+    }
+
+    #[test]
+    fn scoped_registration_unloads_and_advances_generation() {
+        let registry = HookRegistry::new();
+        assert!(registry.register_scoped("plugin:alpha", "Notification#0"));
+        assert!(!registry.register_scoped("plugin:alpha", "Notification#0"));
+        assert_eq!(
+            registry.scope_snapshot("plugin:alpha"),
+            vec!["Notification#0"]
+        );
+        let registered_generation = registry.generation();
+        assert_eq!(registry.unload_scope("plugin:alpha"), 1);
+        assert!(registry.generation() > registered_generation);
+        assert!(registry.scope_snapshot("plugin:alpha").is_empty());
+        assert_eq!(registry.unload_scope("plugin:alpha"), 0);
+    }
+
+    #[test]
+    fn registry_revoke_is_idempotent() {
+        let reg = HookRegistry::new();
+        assert!(reg.revoke("Notification#0"));
+        assert!(reg.is_revoked("Notification#0"));
+        assert!(!reg.revoke("Notification#0"));
+        assert!(reg.unrevoke("Notification#0"));
+        assert!(!reg.is_revoked("Notification#0"));
+        assert!(!reg.unrevoke("Notification#0"));
+    }
+
+    #[test]
+    fn registry_snapshot_is_sorted() {
+        let reg = HookRegistry::new();
+        reg.revoke("PreToolUse#0");
+        reg.revoke("Notification#0");
+        assert_eq!(
+            reg.snapshot(),
+            vec![
+                "Notification#0".to_string(),
+                "PreToolUse#0".to_string(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn dry_run_unknown_event_returns_no_match() {
+        let reg = HookRegistry::new();
+        let hooks = vec![notification_hook("exit 0")];
+        let report = dry_run_hook_with_adapter(
+            "UnknownEvent",
+            None,
+            Some(&reg),
+            &hooks,
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(!report.ran);
+        assert_eq!(report.outcome, HookOutcome::Proceed);
+        assert!(report.no_match);
+        assert!(report.invoked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dry_run_with_no_hooks_returns_no_match() {
+        let reg = HookRegistry::new();
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            Some(&reg),
+            &[],
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(!report.ran);
+        assert!(report.no_match);
+        assert!(report.invoked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dry_run_revoked_hook_skips_invocation() {
+        let reg = HookRegistry::new();
+        reg.revoke("Notification#0");
+        let hooks = vec![notification_hook("exit 0")];
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            Some(&reg),
+            &hooks,
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(!report.ran);
+        assert_eq!(report.outcome, HookOutcome::Proceed);
+        assert_eq!(report.revoked, vec!["Notification#0".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn dry_run_exit_zero_returns_proceed() {
+        let reg = HookRegistry::new();
+        let hooks = vec![notification_hook("exit 0")];
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            Some(&reg),
+            &hooks,
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(report.ran);
+        assert_eq!(report.outcome, HookOutcome::Proceed);
+        assert_eq!(report.invoked, vec!["Notification#0".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn dry_run_exit_two_returns_deny_with_message() {
+        let reg = HookRegistry::new();
+        // `;` is not a cmd separator on Windows; use its chaining operator.
+        let hooks = vec![notification_hook(&cmd(
+            "echo blocked; exit 2",
+            "echo blocked& exit 2",
+        ))];
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            Some(&reg),
+            &hooks,
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(report.ran);
+        match report.outcome {
+            HookOutcome::Deny(msg) => assert_eq!(msg, "blocked"),
+            other => panic!("expected Deny, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn dry_run_exit_one_returns_error_with_message() {
+        let reg = HookRegistry::new();
+        let hooks = vec![notification_hook(&cmd(
+            "echo failed; exit 1",
+            "echo failed& exit 1",
+        ))];
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            Some(&reg),
+            &hooks,
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(report.ran);
+        match report.outcome {
+            HookOutcome::Error(msg) => assert_eq!(msg, "failed"),
+            other => panic!("expected Error, got {other:?}"),
+        }
+    }
+
+    /// Negative control for H8 admission: an event that fires with NO real
+    /// host execution behind it must be REJECTED, never `Admitted`. A hook or
+    /// serialization event alone must never manufacture evidence. If
+    /// `HookDryRunReport::decide_admission` (or the `ran` signal it trusts)
+    /// ever regresses to admitting an unexecuted event, this test fails.
+    #[test]
+    fn admission_rejects_hook_event_with_no_real_execution() {
+        let report = HookDryRunReport {
+            ran: false,
+            outcome: HookOutcome::Proceed,
+            invoked: Vec::new(),
+            revoked: Vec::new(),
+            no_match: false,
+        };
+        let admission = report.decide_admission();
+        assert_eq!(
+            admission,
+            HookAdmissionV1::Rejected {
+                reason: HookRejectionReasonV1::NoRealExecution
+            }
+        );
+        assert!(!admission.is_admitted());
+    }
+
+    /// Positive control paired with the negative control above: a report where
+    /// a host command genuinely ran is admitted, and carries forward exactly the
+    /// hook ids that were invoked.
+    #[tokio::test]
+    async fn admission_admits_report_with_confirmed_execution() {
+        let reg = HookRegistry::new();
+        let hooks = vec![notification_hook("exit 0")];
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            Some(&reg),
+            &hooks,
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(report.ran);
+        let admission = report.decide_admission();
+        assert_eq!(
+            admission,
+            HookAdmissionV1::Admitted {
+                invoked: vec!["Notification#0".to_string()]
+            }
+        );
+        assert!(admission.is_admitted());
+    }
+
+    /// A revoked hook is rejected with the `Revoked` reason, distinct from
+    /// `NoRealExecution`, so an operator-suppressed hook can be told apart from
+    /// one that never fired at all.
+    #[tokio::test]
+    async fn admission_rejects_revoked_hook_with_revoked_reason() {
+        let reg = HookRegistry::new();
+        reg.revoke("Notification#0");
+        let hooks = vec![notification_hook("exit 0")];
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            Some(&reg),
+            &hooks,
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(!report.ran);
+        assert_eq!(
+            report.decide_admission(),
+            HookAdmissionV1::Rejected {
+                reason: HookRejectionReasonV1::Revoked
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn dry_run_matcher_filters_by_tool_name() {
+        let reg = HookRegistry::new();
+        let mut hook = notification_hook("exit 0");
+        hook.spec = HookSpec::new("exit 0").with_matcher("shell");
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            Some("read_file"),
+            Some(&reg),
+            &[hook],
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(report.no_match);
+        assert!(!report.ran);
+    }
+}

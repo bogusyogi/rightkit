@@ -17,6 +17,9 @@ path = "src/lib.rs"
 rightkit-transcript = { path = "../rightkit-transcript" }
 serde = { version = "1.0.229", features = ["derive"] }
 
+[dev-dependencies]
+serde_json = "1.0.154"
+
 [package.metadata.rightkit]
 continuous = false
 continuous_reason = "pure computation: script-to-ASR word alignment over caller-provided data; no thread-spawn, task-spawn, sleep, timer, listener or watcher in non-test src (checked by runtime-budgets.mjs)"

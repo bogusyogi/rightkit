@@ -144,3 +144,70 @@ fn a_proof_replayed_from_another_link_is_refused() {
         Err(ApplyError::Refused(AdmitRefusal::OtherGuestKey))
     ));
 }
+
+#[test]
+fn malformed_calls_change_nothing() {
+    let f = fixture();
+    let mut params = open(1);
+    params["pairingId"] = json!("../x");
+    assert!(matches!(
+        f.apply(&f.minter, &params, NOW),
+        Err(ApplyError::BadPairingId)
+    ));
+    let mut params = open(1);
+    params["op"] = json!("drop");
+    assert!(matches!(
+        f.apply(&f.minter, &params, NOW),
+        Err(ApplyError::BadOp)
+    ));
+    assert!(f.state().is_empty());
+}
+
+#[test]
+fn an_expired_link_is_refused_and_dropped() {
+    let f = fixture();
+    assert!(matches!(
+        f.apply(&f.minter, &open(1), NOW + 900),
+        Err(ApplyError::Refused(AdmitRefusal::OutOfRange))
+    ));
+    f.apply(&f.minter, &open(1), NOW).unwrap();
+    let list = f.dir.join("admit");
+    f.file().publish(&f.link, &list, NOW + 500);
+    assert!(f.state().is_empty());
+    assert!(!std::fs::read_to_string(list).unwrap().contains(&boot(1)));
+}
+
+#[test]
+fn a_revoked_key_is_not_admitted_as_a_guest() {
+    let f = fixture();
+    let params = guest(&f, 1, &f.removed, 1);
+    assert!(matches!(
+        f.apply(&f.minter, &params, NOW),
+        Err(ApplyError::Refused(AdmitRefusal::Revoked))
+    ));
+    assert!(f.state().is_empty());
+}
+
+#[test]
+fn the_published_list_holds_live_keys_and_no_revoked_one() {
+    let f = fixture();
+    f.apply(&f.minter, &open(1), NOW).unwrap();
+    let list = f.dir.join("admit");
+    let published = f.file().publish(&f.link, &list, NOW);
+    assert!(matches!(published.list, Ok(Some((_, 1)))));
+    let text = std::fs::read_to_string(&list).unwrap();
+    assert!(text.contains(&boot(1)));
+    assert!(!text.contains(&f.removed.public_key_hex()));
+    assert!(matches!(
+        f.file().publish(&f.link, &list, NOW).list,
+        Ok(None)
+    ));
+
+    f.link
+        .revoke_local(&f.minter.device.device_id, NOW)
+        .unwrap();
+    f.file().publish(&f.link, &list, NOW);
+    let text = std::fs::read_to_string(&list).unwrap();
+    assert!(!text.contains(&boot(1)));
+    assert!(!text.contains(&f.minter.public_key));
+}

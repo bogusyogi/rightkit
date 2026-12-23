@@ -165,4 +165,10 @@ mod tests {
         taken.read_exact(&mut next).unwrap();
         assert_eq!(&next, b"x");
     }
+
+    #[test]
+    fn no_client_ends_the_wait() {
+        let ended = accept_with_token(&listener(), "good", Duration::ZERO, std::thread::sleep);
+        assert_eq!(ended.err(), Some(AcceptFailure::NotConnected));
+    }
 }

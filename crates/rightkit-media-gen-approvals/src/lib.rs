@@ -889,3 +889,378 @@ pub fn approval_fields(record: &Value) -> Map<String, Value> {
     }
     map
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    const ROLE: &str = "RIGHTKIT_ARM_TEST_ROLE";
+    const ENGINE: &str = "RIGHTKIT_ARM_TEST_ENGINE";
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-media-gen-approvals-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn lossy(path: PathBuf) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn only_the_app_beside_the_engine_may_arm_it() {
+        let dir = temp_dir("parent");
+        let engine = dir.join("demo-engine.exe");
+        assert!(
+            parent_is_app(Some(&lossy(dir.join("demo.exe"))), &engine),
+            "the app next to its sidecar"
+        );
+        assert!(
+            !parent_is_app(None, &engine),
+            "an unreadable parent is not the app"
+        );
+        assert!(!parent_is_app(Some(""), &engine));
+        assert!(!parent_is_app(Some("   "), &engine));
+        for name in [
+            "sh",
+            "bash",
+            "zsh",
+            "fish",
+            "dash",
+            "python",
+            "python3",
+            "python3.12",
+            "node.exe",
+            "powershell.exe",
+            "pwsh.exe",
+            "cmd.exe",
+            "perl",
+            "ruby",
+            "BASH",
+            "Cmd.EXE",
+            "demo-engine.exe",
+            "demo-engine-helper",
+            "Demo-Engine",
+            "other-engine",
+        ] {
+            assert!(
+                !parent_is_app(Some(&lossy(dir.join(name))), &engine),
+                "{name} beside the engine is still not the app"
+            );
+        }
+        let nested = dir.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        for folder in [nested, dir.join("..")] {
+            assert!(
+                !parent_is_app(Some(&lossy(folder.join("demo.exe"))), &engine),
+                "a same-named program in another folder: {}",
+                folder.display()
+            );
+        }
+        // The engine's own path unreadable (`arm` passes an empty path then).
+        assert!(!parent_is_app(
+            Some(&lossy(dir.join("demo.exe"))),
+            Path::new("")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The child processes of the tests below; does nothing in a normal run.
+    #[test]
+    fn arm_role() {
+        let Ok(role) = std::env::var(ROLE) else {
+            return;
+        };
+        match role.as_str() {
+            "launcher" => {
+                let status = Command::new(std::env::var_os(ENGINE).unwrap())
+                    .args(["--exact", "tests::arm_role", "--nocapture"])
+                    .env(ROLE, "engine")
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+            }
+            "engine" => {
+                let first = "a".repeat(proto::MIN_SECRET_LEN);
+                let got = arm(&first);
+                println!("arm={got:?}");
+                if got == Arm::Armed {
+                    let second = "b".repeat(proto::MIN_SECRET_LEN);
+                    assert_eq!(arm(&second), Arm::AlreadyArmed);
+                    assert_eq!(arm("short"), Arm::TooShort);
+                    let (secret, channel, _) = active_secret().unwrap();
+                    assert_eq!(secret, first, "a later arm changes nothing");
+                    assert_eq!(channel, CHANNEL_SIDECAR);
+                } else {
+                    assert!(active_secret().is_none(), "a refused secret is not kept");
+                    let input = json!({"approval_token": "t", "approval_nonce": "n"});
+                    assert!(matches!(gate(&input), Err(e) if e.code == "approval_requires_app"));
+                }
+            }
+            "prefix" => {
+                let dir = temp_dir("prefix");
+                let engine = dir.join("genright-engine");
+                assert!(set_engine_stem_prefix("  ").is_err());
+                set_engine_stem_prefix("GenRight-Engine").unwrap();
+                assert!(set_engine_stem_prefix("x").is_err(), "set once only");
+                let is_app = |name: &str| parent_is_app(Some(&lossy(dir.join(name))), &engine);
+                assert!(!is_app("genright-engine"));
+                assert!(!is_app("GenRight-Engine-beta"));
+                assert!(!is_app("bash"), "interpreters stay refused");
+                assert!(is_app("genright"));
+                assert!(is_app("other-engine"), "not this host's engine name");
+                println!("prefix=checked");
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+            other => panic!("unknown role {other}"),
+        }
+    }
+
+    /// Real processes: a copy of this test binary as the engine, started by copies under other
+    /// names, so `arm` reads a real parent from the OS.
+    #[test]
+    fn a_running_engine_is_armed_only_by_the_app_beside_it() {
+        let root = temp_dir("arm");
+        let install = root.join("install");
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let me = std::env::current_exe().unwrap();
+        let copy = |dir: &Path, name: &str| {
+            let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            std::fs::copy(&me, &path).unwrap();
+            path
+        };
+        let engine = copy(&install, "demo-engine");
+        for (launcher, expected) in [
+            (copy(&install, "demo"), "arm=Armed"),
+            (copy(&install, "bash"), "arm=ParentRefused"),
+            (copy(&elsewhere, "demo"), "arm=ParentRefused"),
+        ] {
+            let output = Command::new(&launcher)
+                .args(["--exact", "tests::arm_role", "--nocapture"])
+                .env(ROLE, "launcher")
+                .env(ENGINE, &engine)
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{}: {out}", launcher.display());
+            assert!(out.contains(expected), "{}: {out}", launcher.display());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_host_engine_prefix_still_refuses_engines_and_interpreters() {
+        // A separate process: the prefix is set once per process and would change other tests.
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::arm_role", "--nocapture"])
+            .env(ROLE, "prefix")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{out}");
+        assert!(out.contains("prefix=checked"), "{out}");
+    }
+
+    #[test]
+    fn a_secret_is_refused_when_short_or_when_the_parent_is_not_the_app() {
+        assert_eq!(arm(""), Arm::TooShort);
+        assert_eq!(arm(&"s".repeat(proto::MIN_SECRET_LEN - 1)), Arm::TooShort);
+        // The test runner is not an executable beside this test binary.
+        assert_eq!(arm(&"s".repeat(proto::MIN_SECRET_LEN)), Arm::ParentRefused);
+        assert!(active_secret().is_none());
+    }
+
+    #[test]
+    fn folder_comparison_resolves_dotdot_symlinks_and_refuses_unresolvable() {
+        let base = temp_dir("folder");
+        let real = base.join("real");
+        let other = base.join("other");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+
+        assert!(folder_is_or_may_be_real(&real, &real), "same path");
+        assert!(
+            folder_is_or_may_be_real(&other.join("..").join("real"), &real),
+            "a `..` spelling of the real folder is the real folder"
+        );
+        assert!(
+            !folder_is_or_may_be_real(&other, &real),
+            "a different folder is not"
+        );
+        assert!(
+            folder_is_or_may_be_real(&base.join("missing"), &real),
+            "an explicit folder that cannot be canonicalised is refused"
+        );
+        assert!(folder_is_or_may_be_real(Path::new(""), &real));
+        // The real folder not existing yet: resolved through its nearest existing ancestor.
+        let future = base.join("not-yet").join("DemoApp");
+        assert!(!folder_is_or_may_be_real(&other, &future));
+        // A real folder that cannot be resolved at all never reads as "different".
+        assert!(folder_is_or_may_be_real(
+            &other,
+            Path::new("rightkit-no-such-folder/DemoApp")
+        ));
+        assert!(folder_is_or_may_be_real(
+            &other,
+            &base.join("missing").join("..")
+        ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            let link = base.join("link");
+            symlink(&real, &link).unwrap();
+            assert!(
+                folder_is_or_may_be_real(&link, &real),
+                "a symlink to the real folder is the real folder"
+            );
+            let dangling = base.join("dangling");
+            symlink(base.join("gone"), &dangling).unwrap();
+            assert!(folder_is_or_may_be_real(&dangling, &real));
+
+            let locked = base.join("locked");
+            let inside = locked.join("inside");
+            std::fs::create_dir_all(&inside).unwrap();
+            let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
+            mode(0o000).unwrap();
+            // Root reads it anyway; then there is no unreadable state to check.
+            let unreadable = std::fs::canonicalize(&inside).is_err();
+            let answer = folder_is_or_may_be_real(&inside, &real);
+            mode(0o700).unwrap();
+            assert!(!unreadable || answer, "an unreadable folder is refused");
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            let upper = PathBuf::from(real.to_string_lossy().to_uppercase());
+            // Case-insensitive file systems resolve the upper-cased spelling to the same folder; the
+            // comparison itself is case-insensitive either way.
+            if std::fs::canonicalize(&upper).is_ok() {
+                assert!(
+                    folder_is_or_may_be_real(&upper, &real),
+                    "case-insensitive on macOS and Windows"
+                );
+            }
+            assert!(same_path(&real, &upper), "comparison ignores case here");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // --- Blender finish approval: issue, consume, replay, tamper ---
+
+    fn blender_ctx(label: &str) -> (Context, PathBuf) {
+        let dir = temp_dir(&format!("blender-{label}"));
+        (Context::new(dir.clone()), dir)
+    }
+
+    fn write_spec(dir: &Path) -> PathBuf {
+        let path = dir.join("spec.json");
+        let spec = json!({"schema": 1, "owner": "tester", "product_id": "p", "variant": "v",
+            "confirmed": true, "confirmed_by": "tester",
+            "parts": {"body": {"slots": {"main": "matte"}}},
+            "finishes": {"matte": {"version": "1", "approved": true, "approved_by": "tester"}}});
+        std::fs::write(&path, spec.to_string()).unwrap();
+        path
+    }
+
+    fn test_gate(nonce: &str, secret: &str, draft: &str, hash: &str) -> Gate {
+        Gate {
+            secret: secret.to_string(),
+            channel: CHANNEL_SIDECAR,
+            origin: Origin::default(),
+            token: proto::mint_token(secret, proto::BLENDER_KIND, draft, hash, nonce),
+            nonce: nonce.to_string(),
+        }
+    }
+
+    #[test]
+    fn blender_issue_and_consume_write_a_receipt_the_provider_check_accepts() {
+        let (ctx, dir) = blender_ctx("ok");
+        let path = write_spec(&dir);
+        let secret = "s".repeat(proto::MIN_SECRET_LEN);
+        let (_, view, hash) = blender_inputs(&json!({"path": path.to_string_lossy()}), "").unwrap();
+        let challenge = issue_labeled(&ctx, proto::BLENDER_KIND, &hash, &view, &hash).unwrap();
+        let nonce = challenge["nonce"].as_str().unwrap().to_string();
+        let ch_hash = challenge["input_hash"].as_str().unwrap().to_string();
+        let gate = test_gate(&nonce, &secret, &hash, &ch_hash);
+        let record = consume(&ctx, &gate, proto::BLENDER_KIND, &hash, &view, &hash).unwrap();
+        let mut spec: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        stamp_blender_approval(&mut spec, &record);
+        // The stamped spec keeps the same draft id, and both records validate against it.
+        assert_eq!(proto::blender_draft_id(&spec), hash);
+        assert!(proto::receipt_valid(
+            &ctx.data_dir,
+            proto::BLENDER_KIND,
+            &hash,
+            &ch_hash,
+            &spec["confirmation"]
+        ));
+        assert!(proto::receipt_valid(
+            &ctx.data_dir,
+            proto::BLENDER_KIND,
+            &hash,
+            &ch_hash,
+            &spec["finishes"]["matte"]["approval"]
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blender_token_replay_and_tampering_are_refused() {
+        let (ctx, dir) = blender_ctx("tamper");
+        let path = write_spec(&dir);
+        let secret = "s".repeat(proto::MIN_SECRET_LEN);
+        let (_, view, hash) = blender_inputs(&json!({"path": path.to_string_lossy()}), "").unwrap();
+        let challenge = issue_labeled(&ctx, proto::BLENDER_KIND, &hash, &view, &hash).unwrap();
+        let nonce = challenge["nonce"].as_str().unwrap().to_string();
+        let ch_hash = challenge["input_hash"].as_str().unwrap().to_string();
+
+        // A token minted with another secret does not verify.
+        let other_secret = test_gate(&nonce, &"x".repeat(proto::MIN_SECRET_LEN), &hash, &ch_hash);
+        let forged = Gate {
+            secret: secret.clone(),
+            ..other_secret
+        };
+        assert_eq!(
+            consume(&ctx, &forged, proto::BLENDER_KIND, &hash, &view, &hash)
+                .unwrap_err()
+                .code,
+            "approval_token_invalid"
+        );
+
+        // The spec edited after the challenge: refused, and the challenge is not spent.
+        let mut edited = view.clone();
+        edited["spec"]["finishes"]["matte"]["version"] = json!("2");
+        let good = test_gate(&nonce, &secret, &hash, &ch_hash);
+        assert_eq!(
+            consume(&ctx, &good, proto::BLENDER_KIND, &hash, &edited, &hash)
+                .unwrap_err()
+                .code,
+            "approval_input_changed"
+        );
+
+        // A token for another draft id does not approve this one.
+        let other_draft = test_gate(&nonce, &secret, &"d".repeat(64), &ch_hash);
+        assert!(consume(&ctx, &other_draft, proto::BLENDER_KIND, &hash, &view, &hash).is_err());
+
+        // The right inputs consume once; the replay is refused.
+        consume(&ctx, &good, proto::BLENDER_KIND, &hash, &view, &hash).unwrap();
+        assert_eq!(
+            consume(&ctx, &good, proto::BLENDER_KIND, &hash, &view, &hash)
+                .unwrap_err()
+                .code,
+            "approval_token_used"
+        );
+
+        // A caller with no token cannot reach the writer: `operator_approved` approves nothing.
+        let input =
+            json!({"path": path.to_string_lossy(), "draft_id": hash, "operator_approved": true});
+        assert!(matches!(gate(&input), Err(e) if e.code == "approval_requires_app"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

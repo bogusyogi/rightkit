@@ -139,3 +139,42 @@ pub fn parse_filter_list(listing: &str) -> BTreeSet<String> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codec_and_filter_listings_parse_names_only() {
+        let encoders = "Encoders:\n V..... = Video\n A..... = Audio\n ------\n V....D mpeg4                MPEG-4 part 2\n A....D libmp3lame           libmp3lame MP3 (MPEG audio layer 3) (codec mp3)\n A....D aac                  AAC (Advanced Audio Coding)\n";
+        let set = parse_codec_list(encoders);
+        assert_eq!(
+            set.into_iter().collect::<Vec<_>>(),
+            vec!["aac", "libmp3lame", "mpeg4"]
+        );
+        let filters = "Filters:\n  T.. = Timeline support\n  A = Audio input/output\n  | = Source or sink filter\n TSC acompressor        A->A       Audio compressor.\n ... ass               V->V       Render ASS subtitles.\n ..C ebur128           A->N       EBU R128 scanner.\n ... anullsrc          |->A       Null audio source.\n";
+        assert_eq!(
+            parse_filter_list(filters).into_iter().collect::<Vec<_>>(),
+            vec!["acompressor", "anullsrc", "ass", "ebur128"]
+        );
+    }
+
+    #[test]
+    fn configuration_licence_flags_gpl_builds() {
+        let gpl = Capabilities::from_parts(
+            "ffmpeg version 8.1\nconfiguration: --enable-gpl --enable-libx264\n",
+            BTreeSet::new(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+        );
+        assert_eq!(gpl.license, ConfigLicense::GplOrNonfree);
+        let lgpl = Capabilities::from_parts(
+            "ffmpeg version 7.1.5\nconfiguration: --disable-gpl --disable-nonfree\n",
+            BTreeSet::new(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+        );
+        assert_eq!(lgpl.license, ConfigLicense::Lgpl);
+        assert_eq!(lgpl.version_line, "ffmpeg version 7.1.5");
+    }
+}

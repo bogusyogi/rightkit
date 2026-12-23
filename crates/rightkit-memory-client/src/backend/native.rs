@@ -1203,3 +1203,74 @@ mod stamp_tests {
         let _ = std::fs::remove_dir_all(&second_dir);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(scope: Option<&str>, tier: &str) -> MemoryItem {
+        MemoryItem {
+            id: "m1".into(),
+            tier: tier.into(),
+            chars: Some(4),
+            access: serde_json::json!(3),
+            inject: serde_json::json!(true),
+            scope: scope.map(str::to_owned),
+            score: Some(0.5),
+            content: Some("text".into()),
+        }
+    }
+
+    #[test]
+    fn repository_scope_matches_the_old_membrane_slug() {
+        assert_eq!(
+            canonical_repository_scope(Path::new(r"\\?\d:\Claude\myapp")),
+            "D--Claude-myapp"
+        );
+        assert_eq!(
+            canonical_repository_scope(Path::new("/Users/a/b")),
+            "Users-a-b"
+        );
+        assert_eq!(canonical_repository_scope(Path::new("/")), "global");
+    }
+
+    #[test]
+    fn item_maps_without_losing_content_or_tier() {
+        let entry = entry_from_item(&item(Some("d--Claude"), "Episodic"));
+        assert_eq!(entry.content, "text");
+        assert_eq!(entry.tier, MemoryTier::Episodic);
+        assert_eq!(entry.scope_id, "D--Claude");
+        assert_eq!(entry.access_count, 3);
+        assert_eq!(
+            entry_from_item(&item(None, "durable")).tier,
+            MemoryTier::Semantic
+        );
+    }
+
+    #[test]
+    fn scope_filter_keeps_global_and_unscoped() {
+        let scopes = vec!["D--Claude".to_owned()];
+        assert!(in_scopes(&item(None, "x"), &scopes));
+        assert!(in_scopes(&item(Some("global"), "x"), &scopes));
+        assert!(in_scopes(&item(Some("d--Claude"), "x"), &scopes));
+        assert!(!in_scopes(&item(Some("D--Other"), "x"), &scopes));
+    }
+
+    #[test]
+    fn unknown_mutation_outcomes_are_commit_unknown() {
+        let timeout = MembraneError::Timeout(std::time::Duration::from_secs(1));
+        assert_eq!(
+            map_error(timeout, true).kind(),
+            MemoryBackendErrorKind::CommitUnknown
+        );
+        let timeout = MembraneError::Timeout(std::time::Duration::from_secs(1));
+        assert_eq!(
+            map_error(timeout, false).kind(),
+            MemoryBackendErrorKind::Timeout
+        );
+        assert_eq!(
+            map_error(MembraneError::Unavailable("x".into()), true).kind(),
+            MemoryBackendErrorKind::BackendUnavailable
+        );
+    }
+}

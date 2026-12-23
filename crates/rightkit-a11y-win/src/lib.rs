@@ -201,3 +201,35 @@ pub(crate) fn snapshot(window: isize) -> Option<Arc<Snapshot>> {
         Some((Instant::now(), window, built.clone()));
     Some(built)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_lists_attributes_on_one_line_each() {
+        let element = Element::new("a", Kind::Text, [0; 4])
+            .attr("k", "one\ntwo")
+            .attr("n", 3);
+        assert_eq!(element.help(), "k=one two\nn=3");
+    }
+
+    #[test]
+    fn children_follow_the_parent_index() {
+        let mut tree = Tree::new();
+        let top = tree.add(None, Element::new("top", Kind::Group, [0; 4]));
+        tree.add(Some(top), Element::new("leaf", Kind::Text, [0; 4]));
+        let snap = Snapshot {
+            root: Element::new("root", Kind::Pane, [0; 4]),
+            items: tree.items,
+        };
+        assert_eq!(snap.children(None), vec![0]);
+        assert_eq!(snap.children(Some(top)), vec![1]);
+    }
+
+    #[test]
+    fn bounds_are_offset_by_the_origin() {
+        assert_eq!(square((10.0, 10.0), 5.0, (100, 200)), [105, 205, 115, 215]);
+        assert_eq!(shifted((1.0, 2.0, 3.0, 4.0), (10, 20)), [11, 22, 14, 26]);
+    }
+}

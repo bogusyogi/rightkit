@@ -1703,4 +1703,13 @@ mod tests {
         assert!(params.get("verdict_ms").is_none());
         assert!(params["envelope"].is_string());
     }
+
+    #[test]
+    fn base64_round_trips() {
+        for text in ["", "a", "ab", "abc", "hello world", "ünïcödé ✓"] {
+            let encoded = rightkit_crypto::base64_encode(text.as_bytes());
+            assert_eq!(unb64(&encoded).unwrap(), text.as_bytes(), "{text}");
+        }
+        assert!(unb64("!!").is_none());
+    }
 }

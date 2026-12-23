@@ -658,6 +658,24 @@ mod said_tests {
         })
     }
 
+    /// The positive control: an admitted desktop gets past the refusal and reaches the transcript
+    /// reader, which answers that there is no such chat here.
+    #[test]
+    fn chat_said_answers_an_admitted_desktop() {
+        use rightkit_device_link_types::registry::MemberRole;
+        let desktop = record(true);
+        // A record that holds `admit` and no stored role reads as a computer (ac9aae784).
+        assert_eq!(desktop.member_role(), MemberRole::Computer);
+        let me = super::super::local_identity(&store("said"))
+            .map(|me| me.alias)
+            .unwrap_or_default();
+        assert_eq!(
+            said(&desktop, true),
+            Ok(json!({"ok": false, "refused": true,
+                      "error": format!("no claude transcript for chat {CHAT} on {me}")}))
+        );
+    }
+
     #[test]
     fn chat_said_refuses_a_guest() {
         let mut guest = record(true);

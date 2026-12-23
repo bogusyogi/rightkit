@@ -1608,3 +1608,66 @@ impl Drop for PutWriter {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The maintained eviction order and pinned total must equal what a full scan of the entries
+    /// gives. The old code computed both by sorting or summing the whole index on every write.
+    fn assert_consistent(index: &Index) {
+        let mut expected: Vec<(u128, String)> = index
+            .entries
+            .iter()
+            .filter(|(_, m)| !m.pinned)
+            .map(|(n, m)| (m.used, n.clone()))
+            .collect();
+        expected.sort();
+        let actual: Vec<(u128, String)> = index.recency.iter().cloned().collect();
+        assert_eq!(actual, expected, "eviction order drifted from a full sort");
+        let pinned: u64 = index
+            .entries
+            .values()
+            .filter(|m| m.pinned)
+            .map(|m| m.len)
+            .sum();
+        assert_eq!(index.pinned_bytes, pinned, "pinned total drifted");
+    }
+
+    #[test]
+    fn index_order_matches_a_full_sort_under_random_operations() {
+        let mut index = Index::default();
+        // Fixed-seed LCG: deterministic and dependency-free. Small `used` and name ranges force
+        // many ties, so the base-name tie-break is exercised.
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move |bound: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % bound
+        };
+        for _ in 0..5_000 {
+            let name = format!("n{:02}", next(24));
+            match next(4) {
+                0 => {
+                    let meta = Meta {
+                        len: next(100) + 1,
+                        used: u128::from(next(8)),
+                        ext: None,
+                        pinned: next(5) == 0,
+                    };
+                    index.insert(name, meta);
+                }
+                1 => {
+                    index.remove(&name);
+                }
+                2 => index.touch(&name, u128::from(next(8))),
+                _ => {
+                    let pinned = next(2) == 0;
+                    index.set_pinned(&name, pinned);
+                }
+            }
+            assert_consistent(&index);
+        }
+    }
+}

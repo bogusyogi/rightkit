@@ -66,3 +66,18 @@ pub(super) fn build_tags(enrichment: &Enrichment) -> String {
 
     tags.join(",")
 }
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn domain_drops_www_port_and_requires_a_dot() {
+        assert_eq!(
+            extract_domain("https://www.Example.com:8443/a"),
+            Some("example.com".into())
+        );
+        assert_eq!(extract_domain("https://localhost/a"), None);
+        assert_eq!(extract_domain("ftp://example.com/"), None);
+    }
+}

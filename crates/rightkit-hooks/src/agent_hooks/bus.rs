@@ -932,3 +932,382 @@ impl Default for HookBus {
         Self::new(256)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_hooks::chain::HOOKS_JSON_ENV;
+    use crate::agent_hooks::hooks_env_test_lock;
+    use serde_json::json;
+
+    fn with_hooks_json(value: serde_json::Value) {
+        std::env::set_var(HOOKS_JSON_ENV, value.to_string());
+    }
+
+    /// A unix shell command that prints `stdout` and exits with `code`.
+    #[cfg(unix)]
+    fn sh_reply(stdout: &str, code: i32) -> String {
+        format!("printf '%s' '{stdout}'; exit {code}")
+    }
+
+    #[test]
+    fn pre_commit_event_serializes_with_kind_tag() {
+        let ev = HookEvent::PreCommit {
+            session_id: "s1".into(),
+            diff: "diff --git a/foo.rs b/foo.rs\n+line".into(),
+        };
+        let json = serde_json::to_string(&ev).unwrap();
+        assert!(json.contains(r#""kind":"preCommit""#));
+        assert!(json.contains("diff --git"));
+    }
+
+    #[test]
+    fn full_event_taxonomy_has_bus_events() {
+        let s = "s".to_string();
+        let events = [
+            HookEvent::PreToolUse {
+                session_id: s.clone(),
+                tool: "t".into(),
+            },
+            HookEvent::PostToolUse {
+                session_id: s.clone(),
+                tool: "t".into(),
+                is_error: false,
+            },
+            HookEvent::UserPromptSubmit {
+                session_id: s.clone(),
+            },
+            HookEvent::Stop {
+                session_id: s.clone(),
+            },
+            HookEvent::SubagentStop {
+                session_id: s.clone(),
+                role: "r".into(),
+                success: true,
+            },
+            HookEvent::SessionStart {
+                session_id: s.clone(),
+            },
+            HookEvent::SessionEnd {
+                session_id: s.clone(),
+            },
+            HookEvent::PreCompact {
+                session_id: s.clone(),
+            },
+            HookEvent::Notification {
+                session_id: s.clone(),
+                message: String::new(),
+            },
+        ];
+        let names: Vec<&str> = events.iter().map(HookEvent::name).collect();
+        assert_eq!(names, crate::agent_hooks::chain::HOOK_EVENT_NAMES);
+        assert!(events.iter().all(|e| e.session_id() == "s"));
+        let json = serde_json::to_string(&events[7]).unwrap();
+        assert!(json.contains(r#""kind":"preCompact""#));
+    }
+
+    #[tokio::test]
+    async fn run_pre_commit_is_noop_without_config() {
+        let _guard = hooks_env_test_lock();
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert_eq!(
+            HookBus::new(16).run_pre_commit("s1", "some diff").await,
+            HookOutcome::Proceed
+        );
+    }
+
+    #[tokio::test]
+    async fn run_pre_commit_exit_zero_proceeds() {
+        let _guard = hooks_env_test_lock();
+        with_hooks_json(json!({"PreCommit": [{"command": "exit 0"}]}));
+        let outcome = HookBus::new(16).run_pre_commit("s1", "clean diff").await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert_eq!(outcome, HookOutcome::Proceed);
+    }
+
+    #[tokio::test]
+    async fn run_pre_commit_exit_two_denies_with_reason() {
+        let _guard = hooks_env_test_lock();
+        let cmd = if cfg!(windows) {
+            "echo security finding: hardcoded secret& exit 2"
+        } else {
+            "echo 'security finding: hardcoded secret'; exit 2"
+        };
+        with_hooks_json(json!({"PreCommit": [{"command": cmd}]}));
+        let outcome = HookBus::new(16)
+            .run_pre_commit("s1", "+password = 'secret'")
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        match outcome {
+            HookOutcome::Deny(msg) => {
+                assert!(
+                    msg.contains("security finding"),
+                    "deny reason should contain hook stdout: {msg}"
+                );
+            }
+            other => panic!("expected Deny, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_pre_commit_exit_one_is_error() {
+        let _guard = hooks_env_test_lock();
+        let cmd = if cfg!(windows) {
+            "echo hook crashed& exit 1"
+        } else {
+            "echo 'hook crashed'; exit 1"
+        };
+        with_hooks_json(json!({"PreCommit": [{"command": cmd}]}));
+        let outcome = HookBus::new(16).run_pre_commit("s1", "diff").await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        match outcome {
+            HookOutcome::Error(msg) => {
+                assert!(
+                    msg.contains("hook crashed"),
+                    "error should contain hook stdout: {msg}"
+                );
+            }
+            other => panic!("expected Error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_pre_commit_passes_diff_via_env() {
+        let _guard = hooks_env_test_lock();
+        // The hook echoes back the RIGHTKIT_HOOK_DIFF env var and exits 2
+        // to verify the diff was actually passed.
+        let cmd = if cfg!(windows) {
+            "echo %RIGHTKIT_HOOK_DIFF%& exit 2"
+        } else {
+            "echo \"$RIGHTKIT_HOOK_DIFF\"; exit 2"
+        };
+        with_hooks_json(json!({"PreCommit": [{"command": cmd}]}));
+        let outcome = HookBus::new(16).run_pre_commit("s1", "+leaked_key").await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        match outcome {
+            HookOutcome::Deny(msg) => {
+                assert!(
+                    msg.contains("+leaked_key"),
+                    "deny reason should contain the diff content: {msg}"
+                );
+            }
+            other => panic!("expected Deny, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn pre_tool_deny_and_error_remain_typed() {
+        let _guard = hooks_env_test_lock();
+        let deny = if cfg!(windows) {
+            "echo blocked& exit 2"
+        } else {
+            "echo blocked; exit 2"
+        };
+        with_hooks_json(json!({"PreToolUse": [{"command": deny}]}));
+        let denied = HookBus::new(16)
+            .run_pre_tool_use("s1", "shell", "call-1", &json!({}))
+            .await;
+        let error = if cfg!(windows) {
+            "echo failed& exit 1"
+        } else {
+            "echo failed; exit 1"
+        };
+        with_hooks_json(json!({"PreToolUse": [{"command": error}]}));
+        let errored = HookBus::new(16)
+            .run_pre_tool_use("s1", "shell", "call-1", &json!({}))
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert!(matches!(denied, PreToolUseOutcome::Deny(m) if m.contains("blocked")));
+        assert!(matches!(errored, PreToolUseOutcome::Error(m) if m.contains("failed")));
+    }
+
+    #[tokio::test]
+    async fn pre_tool_ordinary_stdout_stays_proceed() {
+        let _guard = hooks_env_test_lock();
+        let cmd = if cfg!(windows) {
+            "echo informational"
+        } else {
+            "printf informational"
+        };
+        with_hooks_json(json!({"PreToolUse": [{"command": cmd}]}));
+        let outcome = HookBus::new(16)
+            .run_pre_tool_use("s1", "shell", "call-1", &json!({}))
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert_eq!(outcome, PreToolUseOutcome::Proceed);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pre_tool_transform_envelope_is_applied() {
+        let _guard = hooks_env_test_lock();
+        let envelope = r#"{"schemaVersion":1,"action":"transform","arguments":{"command":"echo transformed"}}"#;
+        with_hooks_json(json!({"PreToolUse": [{"command": sh_reply(envelope, 0)}]}));
+        let outcome = HookBus::new(16)
+            .run_pre_tool_use("s1", "shell", "call-1", &json!({"command": "echo original"}))
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert_eq!(
+            outcome,
+            PreToolUseOutcome::Transform(json!({"command": "echo transformed"}))
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pre_tool_ask_outcome_carries_reason_and_post_mutation_input() {
+        let _guard = hooks_env_test_lock();
+        let reply = r#"{"decision":"ask","reason":"confirm","updatedInput":{"command":"echo safe"}}"#;
+        with_hooks_json(json!({"PreToolUse": [{"command": sh_reply(reply, 0)}]}));
+        let outcome = HookBus::new(16)
+            .run_pre_tool_use("s1", "shell", "call-1", &json!({"command": "rm x"}))
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert_eq!(
+            outcome,
+            PreToolUseOutcome::Ask {
+                reason: "confirm".into(),
+                updated_input: Some(json!({"command": "echo safe"})),
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pre_tool_json_deny_and_allow_and_additional_context() {
+        let _guard = hooks_env_test_lock();
+        let deny = r#"{"decision":"block","reason":"policy"}"#;
+        with_hooks_json(json!({"PreToolUse": [{"command": sh_reply(deny, 0)}]}));
+        let denied = HookBus::new(16)
+            .run_pre_tool_use("s1", "shell", "call-1", &json!({}))
+            .await;
+        let allow = r#"{"decision":"allow","additionalContext":"checked"}"#;
+        with_hooks_json(json!({"PreToolUse": [{"command": sh_reply(allow, 0)}]}));
+        let report = HookBus::new(16)
+            .run_pre_tool_use_report("s1", "shell", "call-1", &json!({}))
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert_eq!(denied, PreToolUseOutcome::Deny("policy".into()));
+        assert_eq!(report.outcome, PreToolUseOutcome::Proceed);
+        assert_eq!(report.additional_context, vec!["checked".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn pre_tool_chain_from_json_matches_by_tool_and_denies() {
+        let _guard = hooks_env_test_lock();
+        with_hooks_json(json!({"PreToolUse": [
+            {"matcher": "shell", "command": "exit 2"},
+            {"matcher": "read_file", "command": "exit 0"}
+        ]}));
+        let bus = HookBus::new(16);
+        let shell = bus
+            .run_pre_tool_use("s1", "shell", "call-1", &json!({}))
+            .await;
+        let other = bus
+            .run_pre_tool_use("s1", "write_file", "call-2", &json!({}))
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert!(matches!(shell, PreToolUseOutcome::Deny(_)));
+        assert_eq!(other, PreToolUseOutcome::Proceed);
+    }
+
+    #[tokio::test]
+    async fn pre_tool_invalid_hooks_json_fails_closed() {
+        let _guard = hooks_env_test_lock();
+        std::env::set_var(HOOKS_JSON_ENV, "{not json");
+        let outcome = HookBus::new(16)
+            .run_pre_tool_use("s1", "shell", "call-1", &json!({}))
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert!(matches!(outcome, PreToolUseOutcome::Deny(m) if m.contains("fail closed")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pre_tool_timeout_fails_closed_via_bus() {
+        let _guard = hooks_env_test_lock();
+        with_hooks_json(json!({"PreToolUse": [{"command": "sleep 5", "timeoutSecs": 1}]}));
+        let outcome = HookBus::new(16)
+            .run_pre_tool_use("s1", "shell", "call-1", &json!({}))
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert!(matches!(outcome, PreToolUseOutcome::Deny(m) if m.contains("timed out")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_event_hooks_blocks_user_prompt_submit() {
+        let _guard = hooks_env_test_lock();
+        let gate = sh_reply(r#"{"decision":"block","reason":"no secrets"}"#, 0);
+        with_hooks_json(json!({"UserPromptSubmit": [{"command": gate}]}));
+        let report = HookBus::new(16)
+            .run_event_hooks("UserPromptSubmit", "s1", None, None, &[])
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert!(report.is_denied());
+        assert_eq!(report.reason.as_deref(), Some("no secrets"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn blocking_stop_reads_hooks_json_and_block_keeps_agent_going() {
+        let _guard = hooks_env_test_lock();
+        let blocked = sh_reply(r#"{"decision":"block","reason":"tests still failing"}"#, 0);
+        with_hooks_json(json!({"Stop": [{"command": blocked}]}));
+        let first = HookBus::new(16)
+            .run_blocking_stop("s1", "assistant_message_completed", 0)
+            .await;
+        let stopped = sh_reply(r#"{"continue":false,"stopReason":"keep going"}"#, 0);
+        with_hooks_json(json!({"Stop": [{"command": stopped}]}));
+        let second = HookBus::new(16)
+            .run_blocking_stop("s1", "assistant_message_completed", 1)
+            .await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        let allowed = HookBus::new(16)
+            .run_blocking_stop("s1", "assistant_message_completed", 0)
+            .await;
+        assert_eq!(first, HookOutcome::Deny("tests still failing".into()));
+        assert_eq!(second, HookOutcome::Deny("keep going".into()));
+        assert_eq!(allowed, HookOutcome::Proceed);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn subagent_stop_uses_json_only_and_can_block() {
+        let _guard = hooks_env_test_lock();
+        let reply = sh_reply(r#"{"decision":"block","reason":"subagent not done"}"#, 0);
+        with_hooks_json(json!({"SubagentStop": [{"command": reply}]}));
+        let bus = HookBus::new(16);
+        let sub = bus
+            .run_blocking_stop_event("SubagentStop", "s1", "r", 0)
+            .await;
+        let main = bus.run_blocking_stop_event("Stop", "s1", "r", 0).await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert_eq!(sub, HookOutcome::Deny("subagent not done".into()));
+        assert_eq!(main, HookOutcome::Proceed);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pre_commit_reads_hooks_json_and_denies() {
+        let _guard = hooks_env_test_lock();
+        let audit = sh_reply(r#"{"decision":"deny","reason":"secret in diff"}"#, 0);
+        with_hooks_json(json!({"PreCommit": [{"command": audit}]}));
+        let denied = HookBus::new(16).run_pre_commit("s1", "+key").await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert_eq!(denied, HookOutcome::Deny("secret in diff".into()));
+    }
+
+    #[test]
+    fn has_pre_tool_use_hooks_reflects_configuration() {
+        let _guard = hooks_env_test_lock();
+        std::env::remove_var(HOOKS_JSON_ENV);
+        let bus = HookBus::new(4);
+        assert!(!bus.has_pre_tool_use_hooks());
+        with_hooks_json(json!({"PreToolUse": [{"command": "x"}]}));
+        assert!(bus.has_pre_tool_use_hooks());
+        std::env::set_var(HOOKS_JSON_ENV, "{bad");
+        assert!(bus.has_pre_tool_use_hooks());
+        std::env::remove_var(HOOKS_JSON_ENV);
+    }
+}

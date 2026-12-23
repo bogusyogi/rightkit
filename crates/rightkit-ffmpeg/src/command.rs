@@ -259,3 +259,93 @@ pub fn extract_args(input: &Path, output: &Path, options: &ExtractOptions) -> Ve
     args.push(output.as_os_str().to_owned());
     args
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(cmd: &FfmpegCommand) -> Vec<String> {
+        cmd.to_os_args()
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn stdin_piping_removes_nostdin_and_only_that_token() {
+        let mut cmd = FfmpegCommand::base("error");
+        assert!(texts(&cmd).contains(&"-nostdin".to_string()));
+        assert!(!cmd.stdin_is_piped());
+        cmd.stdin_piped(true).texts(["-i", "pipe:0"]);
+        let args = texts(&cmd);
+        assert!(!args.contains(&"-nostdin".to_string()));
+        assert_eq!(args.first().map(String::as_str), Some("-hide_banner"));
+        assert!(args.contains(&"-y".to_string()));
+        assert!(cmd.stdin_is_piped());
+        cmd.stdin_piped(false);
+        assert!(!cmd.stdin_is_piped());
+    }
+
+    #[test]
+    fn raw_args_are_taken_verbatim_in_order() {
+        let cmd = FfmpegCommand::raw_args(vec!["-i".into(), "a b.wav".into(), "-nostdin".into()]);
+        assert_eq!(texts(&cmd), ["-i", "a b.wav", "-nostdin"]);
+        assert!(!cmd.stdin_is_piped());
+        let mut piped = cmd.clone();
+        piped.stdin_piped(true);
+        assert_eq!(texts(&piped), ["-i", "a b.wav"]);
+    }
+
+    fn lossy(args: &[OsString]) -> Vec<String> {
+        args.iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn extract_args_orders_seek_input_duration_mode_extra_then_output() {
+        let options = ExtractOptions {
+            start: Some(Duration::from_secs(1)),
+            duration: Some(Duration::from_millis(3_500)),
+            mode: Some(ExtractMode::AudioOnly),
+            extra: vec![OsString::from("-ar"), OsString::from("16000")],
+        };
+        let args = extract_args(Path::new("in clip.mp4"), Path::new("out.m4a"), &options);
+        assert_eq!(
+            lossy(&args),
+            [
+                "-y",
+                "-ss",
+                "1.000000",
+                "-i",
+                "in clip.mp4",
+                "-t",
+                "3.500000",
+                "-vn",
+                "-ar",
+                "16000",
+                "out.m4a"
+            ]
+        );
+    }
+
+    #[test]
+    fn extract_args_copy_and_defaults_carry_no_mode_flag_when_unset() {
+        let copy = ExtractOptions {
+            mode: Some(ExtractMode::Copy),
+            ..ExtractOptions::default()
+        };
+        assert_eq!(
+            lossy(&extract_args(Path::new("a.mkv"), Path::new("b.mkv"), &copy)),
+            ["-y", "-i", "a.mkv", "-c", "copy", "b.mkv"]
+        );
+        assert_eq!(
+            lossy(&extract_args(
+                Path::new("a.mkv"),
+                Path::new("b.mkv"),
+                &ExtractOptions::default()
+            )),
+            ["-y", "-i", "a.mkv", "b.mkv"]
+        );
+    }
+}

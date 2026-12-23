@@ -61,3 +61,35 @@ impl RepeatGate {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeat_is_held_and_counted_until_the_interval_passes() {
+        let gate = RepeatGate::new(Duration::from_secs(10));
+        let start = Instant::now();
+        assert_eq!(gate.due_at(1, "covered", start), Some(0));
+        assert_eq!(
+            gate.due_at(1, "covered", start + Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(
+            gate.due_at(1, "cloaked", start + Duration::from_secs(1)),
+            Some(0)
+        );
+        assert_eq!(
+            gate.due_at(1, "covered", start + Duration::from_secs(11)),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn the_budget_runs_out_within_a_minute() {
+        let gate = Mutex::new((None, 0));
+        assert!(within_budget(&gate, 2));
+        assert!(within_budget(&gate, 2));
+        assert!(!within_budget(&gate, 2));
+    }
+}
