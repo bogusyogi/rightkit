@@ -26,6 +26,7 @@ minimum deployment targets of iOS 17 and macOS 14.
 | `RightKitOverlay` | Overlay state, hit testing, and the non-activating overlay panel model (the panel is macOS only), with per-rectangle click-through (`setClickThrough`, `hitRegions`, `updateClickThrough(forMouseAt:)`). |
 | `RightKitTranscriptContent` | Transcript export to Markdown and JSON with an iOS share menu, session package import, terminal escape stripping and message link normalizing. |
 | `RightKitFileBrowser` | File browser data: listing, search, read and contained write under a workspace root, with tree, chunk and revision caches. |
+| `RightKitApprovals` | Approval binding read from a pending card, user-presence signed proof and decision body. |
 | `RightKitActionChannel` | macOS Unix socket action delivery with peer code-signature validation and optional cold-start delivery. |
 | `RightKitMenuBarHelper` | macOS menu bar helper lifecycle, state notifications, actions, and parent monitoring. Hosts supply icons, labels, and actions. |
 | `RightKitDictationPill` | macOS dictation overlay lifecycle, state, clipboard, splash, and transitions. Hosts supply views, copy, motion, and callbacks. |

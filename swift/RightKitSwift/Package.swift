@@ -55,6 +55,7 @@ let package = Package(
         .library(name: "RightKitDaemonClient", targets: ["RightKitDaemonClient"]),
         .library(name: "RightKitTranscriptContent", targets: ["RightKitTranscriptContent"]),
         .library(name: "RightKitFileBrowser", targets: ["RightKitFileBrowser"]),
+        .library(name: "RightKitApprovals", targets: ["RightKitApprovals"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
@@ -177,6 +178,9 @@ let package = Package(
         // File browser data: listing, search, read, contained write and revision caches under a workspace root.
         .target(name: "RightKitFileBrowser"),
         .testTarget(name: "RightKitFileBrowserTests", dependencies: ["RightKitFileBrowser"]),
+        // Approval binding, signed proof and decision body; the device key is a RightKitCredentials OwnerKey.
+        .target(name: "RightKitApprovals", dependencies: ["RightKitCredentials"]),
+        .testTarget(name: "RightKitApprovalsTests", dependencies: ["RightKitApprovals"]),
         .target(name: "RightKitTranscriptContent"),
         .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"]),
     ],
