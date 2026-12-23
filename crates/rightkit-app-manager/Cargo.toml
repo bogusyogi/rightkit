@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-app-manager"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Installed-app management: inventory, icons, usage, updates, safe uninstall with leftovers to the Trash, and app quit/force-quit with system and self protection."
@@ -23,3 +23,6 @@ libc = { version = "0.2" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 sysinfo = { version = "0.40" }
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
+

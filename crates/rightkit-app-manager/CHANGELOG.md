@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- New module `apps_windows::pinned_update`: downloads a release's installer and checks size, SHA-256, the host's publisher check on a write-denying handle and the signed version resource before it may run. Moved from Pulse's `windows/src/update.rs`. Adds the `windows` crate (`Win32_Storage_FileSystem`). Not compiled.
+
 ## 0.2.5
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.
