@@ -436,32 +436,36 @@ export function useDocumentSaver({
         wasDirty
           ? getImageEditSnapshot(doc.path)?.edit === exportedEdit
           : !hasOpenEdits(doc.path);
-      const shown = fingerprints.current.get(target);
-      let saved: string | null = null;
+      let keepShownVersion = () => {};
       try {
         const payload = await imageSaver.current?.(output);
         if (!payload) return null;
         const digest = await saveAsDigest(target);
         if (targetHasOtherEdits(doc, target)) return null;
+        const shown = fingerprints.current.get(target);
+        // A second tab of the target that stays still shows the version from before the write.
+        if (target !== doc.path)
+          keepShownVersion = () => {
+            if (shown) fingerprints.current.set(target, shown);
+            else fingerprints.current.delete(target);
+          };
         await writeImagePayload(target, payload, isLatest, digest);
         incDiskWrites(1);
-        saved = await finishSaveAsSwap(doc, target, {
+        return await finishSaveAsSwap(doc, target, {
           isLatest,
           // Stored by writeImagePayload.
           sourceSha256: fingerprints.current.get(target)?.sourceSha256,
-          clearDirty: () => clearImageDirty(doc.path),
+          clearDirty: () => {
+            keepShownVersion = () => {}; // The tab shows the new version now.
+            clearImageDirty(doc.path);
+          },
         });
-        return saved;
       } catch (e) {
         if (isWriteConflict(e)) setConflict?.(target);
         else setError(saveErrorMessage(e));
         return null;
       } finally {
-        // A second tab of the target that stays still shows the version from before the write.
-        if (!saved && target !== doc.path) {
-          if (shown) fingerprints.current.set(target, shown);
-          else fingerprints.current.delete(target);
-        }
+        keepShownVersion();
       }
     },
     [
@@ -850,6 +854,7 @@ export function useDocumentSaver({
           encoding: written,
           sourceSha256: result.sourceSha256,
         };
+        const typedSince = (editsRef.current[doc.path] ?? text) !== text;
         replaceTab(doc, target, newDoc);
         setViews((v) => ({ ...v, [target]: v[doc.path] ?? "preview" }));
         writeEdits((e) => {
@@ -864,8 +869,14 @@ export function useDocumentSaver({
         setActivePath(target);
         await recordRecent(newDoc);
         await refreshLibrary();
-        toast(notices().saved(baseName(target)), "success");
-        return target;
+        toast(
+          typedSince
+            ? notices().savedNewerEditsRemain(baseName(target))
+            : notices().saved(baseName(target)),
+          "success",
+        );
+        // Null keeps Close All from closing a tab that holds newer text.
+        return typedSince ? null : target;
       } catch (e) {
         setError(saveErrorMessage(e));
         return null;

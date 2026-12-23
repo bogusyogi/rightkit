@@ -135,6 +135,7 @@ function useHarness() {
     setOpenDocs,
     openEdits,
     writeImagePayload,
+    editsRef,
     activePath,
     views,
     error,
@@ -416,6 +417,25 @@ describe("useDocumentSaver", () => {
 
     expect(saved).toBeNull();
     expect(result.current.activePath).toBeNull();
+  });
+
+  it("moves text typed while the copy is written to the new file as unsaved", async () => {
+    const { result } = renderHook(() => useHarness());
+    const target = "D:\\docs\\copy.txt";
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(target);
+    vi.mocked(writeDocument).mockImplementationOnce(async () => {
+      result.current.editsRef.current = { [FILE]: "hello again" };
+      return { encoding: "UTF-8" };
+    });
+
+    let saved: string | null = "unset";
+    await act(async () => {
+      saved = await result.current.saver.onSaveAs(result.current.openDocs[0]);
+    });
+
+    expect(saved).toBeNull();
+    expect(result.current.openDocs[0]).toMatchObject({ path: target, content: "hello" });
+    expect(result.current.editsRef.current[target]).toBe("hello again");
   });
 
   it("keeps both tabs when the other one is edited while the copy is written", async () => {
