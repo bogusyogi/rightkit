@@ -942,7 +942,6 @@ fn selecting_one_page_of_many_does_not_materialize_a_copy_per_page() {
 #[test]
 #[should_panic(expected = "inspection panicked")]
 fn the_guard_reports_a_worker_panic() {
-    guarded("selftest_panic", || {
-        let _ = std::hint::black_box(u32::MAX) + std::hint::black_box(1u32);
-    });
+    // An explicit panic: a release build does not check for overflow.
+    guarded("selftest_panic", || panic!("self-test"));
 }
