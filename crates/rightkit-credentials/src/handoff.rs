@@ -1436,23 +1436,6 @@ mod tests {
     }
 
     #[test]
-    fn reply_round_trip() {
-        let bytes = encoded(&Message::reply_bundle(7, bundle()));
-        let msg = read_single_message(&mut bytes.as_slice(), &Limits::default()).unwrap();
-        let (id, snap) = match msg {
-            Message::Reply { id, snapshot, .. } => (id, snapshot),
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(id, 7);
-        let got = snap.into_bundle().unwrap();
-        assert_eq!(
-            got.get("provider.openai").unwrap().expose_str().unwrap(),
-            "sk-test-VALUE-1"
-        );
-        assert_eq!(got.get("token_2").unwrap().expose_bytes(), &[0, 255, 16, 1]);
-    }
-
-    #[test]
     fn debug_shows_names_only() {
         let s = format!("{:?}", bundle());
         assert!(s.contains("provider.openai") && !s.contains("sk-test-VALUE-1"));

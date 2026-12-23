@@ -346,3 +346,168 @@ pub fn from_route_and_capability(
         freshness,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_route() -> ModelRoute {
+        ModelRoute::new(
+            "anthropic/claude-opus-4-8",
+            "anthropic",
+            "https://api.anthropic.com/v1",
+            "claude-opus-4-8-20251101",
+            0,
+        )
+    }
+
+    fn sample_capability() -> ModelCapability {
+        ModelCapability {
+            slug: "anthropic/claude-opus-4-8".to_string(),
+            prompt_per_m: 15.0,
+            completion_per_m: 75.0,
+            context_window_tokens: 200_000,
+            compaction_trigger_percent: 70,
+            compaction_reserve_tokens: 32_768,
+            compaction_max_output_tokens: 20_000,
+            tier: ModelTier::Capable,
+            reasoning: 3,
+            supported_efforts: None,
+            tool_schema_class: "anthropic".to_string(),
+            vision: true,
+            long_context_threshold_tokens: None,
+            long_prompt_per_m: None,
+            long_completion_per_m: None,
+        }
+    }
+
+    fn sample_entry() -> RegistryMetaEntry {
+        from_route_and_capability(
+            &sample_route(),
+            &sample_capability(),
+            vec![AuthMode::OAuth, AuthMode::ApiKey],
+            SubscriptionEligibility::Supported,
+            AvailabilityReason::Available,
+            true,
+            true,
+            true,
+            true,
+            CatalogSourceKind::Embedded,
+            CatalogFreshness::default(),
+        )
+    }
+
+    #[test]
+    fn composes_routing_and_capability_fields_without_duplicating_storage() {
+        let entry = sample_entry();
+        assert_eq!(entry.slug, "anthropic/claude-opus-4-8");
+        assert_eq!(entry.provider, "anthropic");
+        assert_eq!(entry.model_id, "claude-opus-4-8-20251101");
+        assert_eq!(entry.context_window_tokens, 200_000);
+        assert_eq!(entry.reasoning, 3);
+        assert!(entry.vision);
+        assert_eq!(entry.tier, ModelTier::Capable);
+    }
+
+    #[test]
+    fn eligibility_and_availability_stay_independent_fields() {
+        // Eligible for subscription billing but unavailable for an unrelated
+        // reason: eligibility is not API availability.
+        let mut entry = sample_entry();
+        entry.availability = AvailabilityReason::NoCredential;
+        assert_eq!(
+            entry.subscription_eligibility,
+            SubscriptionEligibility::Supported
+        );
+        assert!(!entry.availability.is_available());
+    }
+
+    #[test]
+    fn registry_register_and_get_round_trip() {
+        let mut registry = RegistryMeta::new();
+        assert!(registry.is_empty());
+        registry.register(sample_entry());
+        assert_eq!(registry.len(), 1);
+        let got = registry.get("anthropic/claude-opus-4-8").expect("entry");
+        assert_eq!(got.provider, "anthropic");
+    }
+
+    #[test]
+    fn register_overwrites_existing_slug() {
+        let mut registry = RegistryMeta::new();
+        registry.register(sample_entry());
+        let mut updated = sample_entry();
+        updated.availability = AvailabilityReason::DisabledByPolicy {
+            detail: "org policy".to_string(),
+        };
+        registry.register(updated);
+        assert_eq!(registry.len(), 1);
+        assert!(!registry
+            .get("anthropic/claude-opus-4-8")
+            .unwrap()
+            .availability
+            .is_available());
+    }
+
+    #[test]
+    fn subscription_enabled_filters_to_only_the_supported_gate() {
+        let mut registry = RegistryMeta::new();
+        registry.register(sample_entry());
+
+        let mut unsupported = sample_entry();
+        unsupported.slug = "other/unsupported-model".to_string();
+        unsupported.subscription_eligibility = SubscriptionEligibility::Unsupported;
+        registry.register(unsupported);
+
+        let mut unknown = sample_entry();
+        unknown.slug = "other/unknown-model".to_string();
+        unknown.subscription_eligibility = SubscriptionEligibility::Unknown;
+        registry.register(unknown);
+
+        let enabled = registry.subscription_enabled();
+        assert_eq!(enabled.len(), 1);
+        assert_eq!(enabled[0].slug, "anthropic/claude-opus-4-8");
+    }
+
+    #[test]
+    fn available_filters_out_non_available_reasons() {
+        let mut registry = RegistryMeta::new();
+        registry.register(sample_entry());
+        let mut unavailable = sample_entry();
+        unavailable.slug = "anthropic/other-model".to_string();
+        unavailable.availability = AvailabilityReason::Refused {
+            detail: "plan mismatch".to_string(),
+        };
+        registry.register(unavailable);
+
+        let available = registry.available();
+        assert_eq!(available.len(), 1);
+        assert_eq!(available[0].slug, "anthropic/claude-opus-4-8");
+    }
+
+    #[test]
+    fn catalog_source_kind_maps_from_model_metadata_catalog_source() {
+        use crate::agent_providers::model_metadata::CatalogSource;
+        assert_eq!(
+            CatalogSourceKind::from(CatalogSource::Embedded),
+            CatalogSourceKind::Embedded
+        );
+        assert_eq!(
+            CatalogSourceKind::from(CatalogSource::SignedRefresh),
+            CatalogSourceKind::SignedRefresh
+        );
+        assert_eq!(
+            CatalogSourceKind::from(CatalogSource::LastKnownGood),
+            CatalogSourceKind::LastKnownGood
+        );
+    }
+
+    #[test]
+    fn remove_drops_an_entry() {
+        let mut registry = RegistryMeta::new();
+        registry.register(sample_entry());
+        let removed = registry.remove("anthropic/claude-opus-4-8");
+        assert!(removed.is_some());
+        assert!(registry.is_empty());
+    }
+}

@@ -851,6 +851,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlink_targets_may_not_leave_their_top_level_folder() {
         let link = Path::new("chrome-mac-arm64/App/Frameworks/Current");

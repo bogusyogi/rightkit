@@ -266,3 +266,47 @@ pub fn follow_job(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn a_lost_wait_withdraws_and_a_refused_one_does_not() {
+        for (failure, calls) in [
+            (Failure::Unknown("x".into()), 2),
+            (
+                Failure::Refused {
+                    code: "denied".into(),
+                    message: "no".into(),
+                },
+                1,
+            ),
+        ] {
+            let seen = RefCell::new(Vec::new());
+            let ended = await_answer(
+                "r1",
+                Duration::from_secs(60),
+                Failure::Unknown("late".into()),
+                |_| true,
+                |params| {
+                    seen.borrow_mut().push(params["op"].clone());
+                    Err(failure.clone())
+                },
+            );
+            assert!(ended.is_err());
+            assert_eq!(seen.borrow().len(), calls);
+        }
+    }
+
+    #[test]
+    fn a_pending_answer_times_out_and_a_settled_one_returns() {
+        let pending = || Ok::<_, ()>(json!({ "state": "pending" }));
+        let ended = poll_pending(Duration::ZERO, Duration::ZERO, false, pending);
+        assert!(matches!(ended, Ok(Polled::TimedOut)));
+        let done = || Ok::<_, ()>(json!({ "state": "approved" }));
+        let ended = poll_pending(Duration::ZERO, Duration::ZERO, false, done);
+        assert!(matches!(ended, Ok(Polled::Settled(Some(s), _)) if s == "approved"));
+    }
+}

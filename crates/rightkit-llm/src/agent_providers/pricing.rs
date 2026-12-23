@@ -200,4 +200,58 @@ mod tests {
         let (p, _) = price_per_1k("deepseek/deepseek-v4-pro");
         assert!((p - 0.000435).abs() < 1e-12);
     }
+
+    #[test]
+    fn grok_build_uses_curated_openrouter_pricing_and_window() {
+        let c = estimate_cost("x-ai/grok-build-0.1", 1_000_000, 1_000_000);
+        assert!((c - 3.0).abs() < 1e-9);
+        assert_eq!(context_window_tokens("x-ai/grok-build-0.1"), 256_000);
+    }
+
+    #[test]
+    fn final_roster_models_have_curated_prices() {
+        let models = [
+            "z-ai/glm-5.2",
+            "moonshotai/kimi-k2.6",
+            "moonshotai/kimi-k2.5",
+            "minimax/minimax-m3",
+            "xiaomi/mimo-v2.5",
+            "xiaomi/mimo-v2.5-pro",
+            "qwen/qwen3.7-max",
+            "qwen/qwen3.7-plus",
+            "qwen/qwen3-vl-235b-a22b-instruct",
+            "deepseek/deepseek-v4-pro",
+            "deepseek/deepseek-v4-flash",
+            "z-ai/glm-4.7",
+        ];
+
+        for model in models {
+            assert_ne!(
+                price_of(model),
+                (DEFAULT_PROMPT_PER_M, DEFAULT_COMPLETION_PER_M),
+                "{model} should not fall back to the default price"
+            );
+            assert_ne!(
+                context_window_tokens(model),
+                DEFAULT_CONTEXT_WINDOW_TOKENS,
+                "{model} should not fall back to the default window"
+            );
+        }
+    }
+
+    /// Onboarding surfaces these slugs on the model-selection step, so they
+    /// must be priced rather than silently defaulted.
+    #[test]
+    fn onboarding_surfaced_models_have_curated_prices() {
+        let models = [
+            "anthropic/claude-sonnet-4.5",
+            "openai/gpt-5.1",
+            "google/gemini-3-pro",
+            "deepseek/deepseek-v4",
+        ];
+
+        for model in models {
+            assert!(is_priced_model(model), "{model} must have a metadata entry");
+        }
+    }
 }

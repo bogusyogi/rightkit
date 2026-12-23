@@ -474,3 +474,7 @@ pub fn triage_with_health(
         sig,
     ))
 }
+
+#[cfg(test)]
+#[path = "triage_tests.rs"]
+mod tests;

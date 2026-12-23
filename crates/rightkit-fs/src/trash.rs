@@ -1231,3 +1231,145 @@ mod sys {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record_v2(path: &str, filetime: u64, size: u64) -> Vec<u8> {
+        let units: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        let mut out = Vec::new();
+        out.extend_from_slice(&2u64.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&filetime.to_le_bytes());
+        out.extend_from_slice(&(units.len() as u32).to_le_bytes());
+        for unit in units {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        out
+    }
+
+    fn record_v1(path: &str, filetime: u64, size: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&1u64.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&filetime.to_le_bytes());
+        let mut field = vec![0u8; 520];
+        for (i, unit) in path.encode_utf16().enumerate() {
+            field[i * 2..i * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        out.extend_from_slice(&field);
+        out
+    }
+
+    /// 2026-01-01T00:00:00Z as a FILETIME.
+    const FILETIME_2026: u64 = (1_767_225_600_000 + 11_644_473_600_000) * 10_000;
+
+    #[test]
+    fn filetime_converts_to_unix_milliseconds() {
+        assert_eq!(filetime_to_unix_ms(FILETIME_2026), 1_767_225_600_000);
+        assert_eq!(filetime_to_unix_ms(116_444_736_000_000_000), 0);
+        assert_eq!(filetime_to_unix_ms(0), 0, "before 1970 saturates");
+        assert_eq!(
+            filetime_to_unix_ms(u64::MAX),
+            u64::MAX / 10_000 - 11_644_473_600_000
+        );
+    }
+
+    #[test]
+    fn a_version_2_record_parses() {
+        let bytes = record_v2(r"C:\Users\me\Documents\report.docx", FILETIME_2026, 4096);
+        let info = parse_recycle_info(&bytes).unwrap();
+        assert_eq!(info.original, r"C:\Users\me\Documents\report.docx");
+        assert_eq!(info.size, 4096);
+        assert_eq!(info.deleted_unix_ms, 1_767_225_600_000);
+    }
+
+    #[test]
+    fn a_version_1_record_parses_with_its_fixed_field() {
+        let path = "D:\\data\\caf\u{e9}.txt";
+        let bytes = record_v1(path, FILETIME_2026, 7);
+        assert_eq!(bytes.len(), 544);
+        let info = parse_recycle_info(&bytes).unwrap();
+        assert_eq!(info.original, path);
+        assert_eq!(info.size, 7);
+    }
+
+    #[test]
+    fn non_ascii_paths_round_trip() {
+        let path = "C:\\Users\\\u{e9}l\u{e8}ve\\\u{4e2d}\u{6587}.txt";
+        let info = parse_recycle_info(&record_v2(path, FILETIME_2026, 1)).unwrap();
+        assert_eq!(info.original, path);
+    }
+
+    #[test]
+    fn malformed_records_are_none() {
+        let good = record_v2(r"C:\x", FILETIME_2026, 1);
+        assert!(parse_recycle_info(&good).is_some());
+        // Truncated at every length shorter than the header or the path.
+        for len in 0..good.len() {
+            assert!(parse_recycle_info(&good[..len]).is_none(), "len {len}");
+        }
+        // Unknown version.
+        let mut bad = good.clone();
+        bad[0] = 3;
+        assert!(parse_recycle_info(&bad).is_none());
+        // A length field larger than the data, zero, and absurd.
+        for chars in [0u32, 1000, u32::MAX, 40_000] {
+            let mut bad = good.clone();
+            bad[24..28].copy_from_slice(&chars.to_le_bytes());
+            assert!(parse_recycle_info(&bad).is_none(), "chars {chars}");
+        }
+        // An empty path and a lone surrogate.
+        assert!(parse_recycle_info(&record_v2("", FILETIME_2026, 1)).is_none());
+        let mut lone = Vec::new();
+        lone.extend_from_slice(&2u64.to_le_bytes());
+        lone.extend_from_slice(&0u64.to_le_bytes());
+        lone.extend_from_slice(&FILETIME_2026.to_le_bytes());
+        lone.extend_from_slice(&2u32.to_le_bytes());
+        lone.extend_from_slice(&0xD800u16.to_le_bytes());
+        lone.extend_from_slice(&0u16.to_le_bytes());
+        assert!(parse_recycle_info(&lone).is_none());
+    }
+
+    #[test]
+    fn the_entry_time_window_rejects_an_older_entry_that_reused_an_inode() {
+        let trashed = 10_000_000;
+        assert!(entry_time_matches(trashed, trashed));
+        assert!(entry_time_matches(trashed - WINDOW_MS, trashed));
+        assert!(!entry_time_matches(trashed - WINDOW_MS - 1, trashed));
+        assert!(
+            entry_time_matches(trashed + 5_000_000, trashed),
+            "touched later"
+        );
+        assert!(!entry_time_matches(0, trashed));
+    }
+
+    // Only platforms with no trash implementation: elsewhere this would move a real file.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    #[test]
+    fn other_platforms_report_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(matches!(move_to_trash(&file), Err(FsError::Unavailable(_))));
+        assert!(file.exists(), "nothing was removed");
+        assert!(matches!(list(), Err(FsError::Unavailable(_))));
+    }
+
+    #[test]
+    fn a_path_with_a_nul_byte_is_refused_before_anything_happens() {
+        let err = move_to_trash(Path::new("/tmp/a\0b")).unwrap_err();
+        assert!(matches!(err, FsError::BadName(_)), "{err:?}");
+    }
+
+    #[test]
+    fn a_missing_path_is_a_not_found_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = move_to_trash(&dir.path().join("absent")).unwrap_err();
+        assert!(
+            err.is_not_found() || matches!(err, FsError::Unavailable(_)),
+            "{err:?}"
+        );
+    }
+}

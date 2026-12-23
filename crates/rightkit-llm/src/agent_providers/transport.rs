@@ -730,6 +730,162 @@ mod tests {
     use super::*;
 
     #[test]
+    fn provider_context_fingerprint_has_the_exact_hmac_output() {
+        // HMAC-SHA256(key, PROVIDER_CONTEXT_DOMAIN || bytes), lower-case hex.
+        assert_eq!(
+            provider_context_fingerprint(br#"{"model":"m"}"#, b"fixture-key"),
+            "hmac-sha256:053856d722804bc4ab96807c83088f6f758334672cb71f0bb448a12aac11a73f"
+        );
+        // A key longer than the 64-byte block is hashed first by the MAC.
+        assert_eq!(
+            provider_context_fingerprint(br#"{"model":"m"}"#, &[b'k'; 100]),
+            "hmac-sha256:daf2135f89e4a28d43fa3af47e9d2fea8e9a93c0920ddb83288fb271f81a8ae9"
+        );
+    }
+
+    fn admitted_fixture() -> crate::agent_providers::client::PreparedProviderRequestV1 {
+        let mut prepared = crate::agent_providers::client::PreparedProviderRequestV1::new(
+            br#"{"model":"model","context":"federated"}"#.to_vec(),
+            "application/json",
+            "route",
+            "model",
+            1,
+            Some(3),
+            crate::agent_providers::client::PreparedModalityV1::TextOnly,
+        );
+        prepared.request_identity =
+            Some(crate::agent_providers::client::ProviderRequestIdentityV1 {
+                session_id: "session".into(),
+                task_id: "task".into(),
+                request_id: "request".into(),
+                generation: 2,
+            });
+        prepared.authorization_id = Some("opaque-authorization".into());
+        prepared.authority_state =
+            crate::agent_providers::client::RequestAuthorityStateV1::Authorized;
+        prepared.measured_tokens = Some(
+            crate::agent_providers::client::capacity::measure_o200k_base(
+                std::str::from_utf8(&prepared.bytes).unwrap(),
+            ),
+        );
+        prepared
+    }
+
+    #[test]
+    fn request_authority_errors_remain_public_typed_nonretryable_failures() {
+        use crate::agent_providers::client::RequestAuthorityErrorV1;
+        for failure in [
+            RequestAuthorityErrorV1::Unavailable {
+                reason: "no binding".into(),
+            },
+            RequestAuthorityErrorV1::Denied {
+                reason: "stale context".into(),
+            },
+            RequestAuthorityErrorV1::ContinuationReauthorizationRequired,
+            RequestAuthorityErrorV1::InvalidResponse {
+                reason: "missing authorization".into(),
+            },
+        ] {
+            let error = ProviderError::from(failure.clone());
+            assert_eq!(classify_provider_error(&error), FailureClass::Other);
+            assert_eq!(retry_after_hint(&error), None);
+            assert!(matches!(error, ProviderError::Authority(actual) if actual == failure));
+        }
+    }
+
+    /// One physical attempt for a status answer: a paid POST that got an HTTP answer is never
+    /// re-sent (published attempt-delivery semantics). Returns the typed error, how many requests
+    /// the server saw, and the observations.
+    async fn one_answer(
+        status_line: &'static str,
+    ) -> (ProviderError, usize, Vec<ProviderSubmissionObservation>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut served = 0usize;
+            // Serve every connection that arrives within a short window; a replay would show here.
+            while let Ok(Ok((mut socket, _))) =
+                tokio::time::timeout(std::time::Duration::from_millis(600), listener.accept()).await
+            {
+                let mut request = vec![0u8; 8192];
+                let _ = socket.read(&mut request).await;
+                served += 1;
+                let _ = socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status_line}\r\nContent-Length: 0\r\nRetry-After: 7\r\nConnection: close\r\n\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            }
+            served
+        });
+        let prepared = admitted_fixture();
+        let observations = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = observations.clone();
+        let observer: SubmissionObserver =
+            Arc::new(move |observation| sink.lock().unwrap().push(observation));
+        let http = crate::agent_providers::http::provider_client(
+            &endpoint,
+            crate::agent_providers::http::Route::Ambient,
+        );
+        let error = send_observed_stream_request_with_retry(
+            &http,
+            || {
+                rightkit_http::Request::post(endpoint.clone())
+                    .header("content-type", prepared.content_type)
+                    .body(prepared.bytes.clone())
+            },
+            &prepared,
+            &observer,
+            &rightkit_agent_engine_protocol::RetryNotifier::default(),
+            "test.local",
+        )
+        .await
+        .unwrap_err();
+        let served = server.await.unwrap();
+        let observed = std::mem::take(&mut *observations.lock().unwrap());
+        (error, served, observed)
+    }
+
+    #[tokio::test]
+    async fn observed_stream_request_never_replays_after_a_429() {
+        let (error, served, observations) = one_answer("429 Too Many Requests").await;
+        assert!(
+            matches!(
+                error,
+                ProviderError::RateLimited {
+                    retry_after_secs: 7
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            served, 1,
+            "a paid POST that was answered must not be re-sent"
+        );
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].state, SubmissionState::Rejected);
+    }
+
+    #[tokio::test]
+    async fn observed_stream_request_never_replays_after_a_5xx() {
+        let (error, served, observations) = one_answer("503 Service Unavailable").await;
+        assert!(
+            matches!(error, ProviderError::Http { status: 503, .. }),
+            "{error:?}"
+        );
+        assert_eq!(
+            served, 1,
+            "a 5xx may have executed and billed; it is never replayed"
+        );
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].state, SubmissionState::SubmissionUnknown);
+    }
+
+    #[test]
     fn provider_error_rate_limited_display() {
         let err = ProviderError::RateLimited {
             retry_after_secs: 30,

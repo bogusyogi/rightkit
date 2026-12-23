@@ -1400,3 +1400,88 @@ fn lock_file(settings: &Path) -> Result<FileGuard, Error> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn preservation_copies_are_owner_only_under_a_permissive_parent() {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let source = dir.path().join("settings.json");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&source)
+            .unwrap();
+        file.write_all(b"private settings").unwrap();
+        drop(file);
+        let staged = dir.path().join(".settings.json.bak.test.tmp");
+        let empty_stage = create_preservation_file(&staged).unwrap();
+        assert_eq!(
+            empty_stage.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(empty_stage.metadata().unwrap().len(), 0);
+        drop(empty_stage);
+        fs::remove_file(staged).unwrap();
+        let backup = dir.path().join("settings.json.bak");
+        backup_atomic(&source, &backup).unwrap();
+        let corrupt = dir.path().join("settings.json.corrupt");
+        copy_file_new(&source, &corrupt).unwrap();
+        for path in [&source, &backup, &corrupt] {
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(fs::read(path).unwrap(), b"private settings");
+        }
+        assert!(fs::read_dir(dir.path()).unwrap().all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")));
+    }
+
+    #[test]
+    fn a_bounded_read_accepts_exactly_the_cap_and_refuses_one_more_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        fs::write(&p, b"0123456789").unwrap();
+        assert_eq!(
+            read_bytes_capped(&p, Some(10)).unwrap().unwrap(),
+            b"0123456789"
+        );
+        let over = read_bytes_capped(&p, Some(9));
+        assert!(matches!(over, Err(Error::Invalid(m)) if m.contains("byte limit")));
+        assert_eq!(read_bytes_capped(&p, None).unwrap().unwrap().len(), 10);
+        let missing = dir.path().join("missing.json");
+        assert!(read_bytes_capped(&missing, Some(9)).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_backup_read_is_bounded_by_the_cap_like_the_main_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        // `{"n":7}` is exactly 7 bytes; the main file is missing, so the backup is read.
+        fs::write(bak_path(&p), br#"{"n":7}"#).unwrap();
+        let at_cap = FileBackend::new(&p, FileFormat::Flat).max_bytes(7);
+        let stored = at_cap.load().unwrap().unwrap();
+        assert_eq!(stored.values.get("n").and_then(Value::as_u64), Some(7));
+        let under = FileBackend::new(&p, FileFormat::Flat).max_bytes(6);
+        assert!(under.load().is_err());
+        let values = read_values_only(&p, FileFormat::Flat, true, false, Some(6));
+        assert!(values.is_err());
+        let values = read_values_only(&p, FileFormat::Flat, true, false, Some(7)).unwrap();
+        assert_eq!(values.unwrap().get("n").and_then(Value::as_u64), Some(7));
+    }
+}
