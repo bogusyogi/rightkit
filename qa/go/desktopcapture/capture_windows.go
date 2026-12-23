@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -35,8 +36,7 @@ func PointerPosition() (float64, float64, bool) {
 
 // MovePointer moves the real cursor, then lets hover handling see it.
 func MovePointer(x, y float64) error {
-	desktopwin.MoveTo(int(x), int(y))
-	return nil
+	return desktopwin.MoveTo(int(x), int(y))
 }
 
 // With -Single 1 the script writes -Out and exits; otherwise it captures every -IntervalMs into
@@ -96,7 +96,10 @@ func Sequence(g *Grabber, dir string, preMs, postMs uint64, fps uint32, trigger 
 		return nil, fmt.Errorf("%s: %w", dir, err)
 	}
 	for _, stale := range []string{"ready.txt", "stop.txt", "frames.csv"} {
-		_ = os.Remove(filepath.Join(dir, stale))
+		// A file left from an earlier run would be read as this run's.
+		if err := os.Remove(filepath.Join(dir, stale)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("remove stale %s: %w", stale, err)
+		}
 	}
 	interval := 1000 / max(fps, 1)
 	// -Out is a placeholder, never empty: Windows PowerShell 5.1 can drop an empty argument.
@@ -106,25 +109,29 @@ func Sequence(g *Grabber, dir string, preMs, postMs uint64, fps uint32, trigger 
 		return nil, err
 	}
 	stop := filepath.Join(dir, "stop.txt")
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
-	waitOrKill := func(bound time.Duration) {
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	// waitOrKill returns the script's exit error, or an error when it had to be killed.
+	waitOrKill := func(bound time.Duration) error {
 		select {
-		case <-exited:
+		case err := <-exited:
+			return err
 		case <-time.After(bound):
-			_ = cmd.Process.Kill()
-			<-exited
+			killErr := cmd.Process.Kill()
+			waitErr := <-exited
+			return fmt.Errorf("the capture script did not stop within %v (kill: %v, exit: %v)", bound, killErr, waitErr)
 		}
 	}
 	stopped := false
-	// Also runs when trigger panics or ends the test.
+	// Cleanup when trigger panics or ends the test, or the script never became ready.
 	defer func() {
 		if !stopped {
-			_ = os.WriteFile(stop, []byte("stop"), 0o644)
-			waitOrKill(5 * time.Second)
+			if err := os.WriteFile(stop, []byte("stop"), 0o644); err != nil {
+				fmt.Fprintf(os.Stderr, "stop file: %v\n", err)
+			}
+			if err := waitOrKill(5 * time.Second); err != nil {
+				fmt.Fprintf(os.Stderr, "capture script: %v\n", err)
+			}
 		}
 	}()
 	// PowerShell compiles its helper before the first frame; start the clock once it is ready.
@@ -146,11 +153,15 @@ func Sequence(g *Grabber, dir string, preMs, postMs uint64, fps uint32, trigger 
 	time.Sleep(time.Duration(postMs)*time.Millisecond - time.Since(sent))
 	stopped = true
 	if err := os.WriteFile(stop, []byte("stop"), 0o644); err != nil {
-		waitOrKill(0)
-		return nil, fmt.Errorf("stop file: %w", err)
+		return nil, fmt.Errorf("stop file: %w (%v)", err, waitOrKill(0))
 	}
-	waitOrKill(15 * time.Second)
-	csv, _ := os.ReadFile(filepath.Join(dir, "frames.csv"))
+	if err := waitOrKill(15 * time.Second); err != nil {
+		return nil, fmt.Errorf("capture script: %w", err)
+	}
+	csv, err := os.ReadFile(filepath.Join(dir, "frames.csv"))
+	if err != nil {
+		return nil, fmt.Errorf("frames.csv: %w", err)
+	}
 	frames := []FrameRec{}
 	for _, line := range strings.Split(string(csv), "\n") {
 		parts := strings.Split(strings.TrimSpace(line), ",")

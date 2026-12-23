@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/bogusyogi/rightkit/qa/go/daemon"
@@ -18,7 +17,7 @@ import (
 
 // LiveHarness is owner.TestHarness under the app's key. When config.KeepEvidenceEnv is set to 1 the
 // evidence goes to a folder of its own, which the end of a passing test does not remove.
-func LiveHarness(t testing.TB, config owner.LiveAppConfig) owner.Harness {
+func LiveHarness(t owner.TestTB, config owner.LiveAppConfig) owner.Harness {
 	t.Helper()
 	h := owner.TestHarness(t, config, config.App+"-qa-")
 	if config.KeepEvidenceEnv != "" && os.Getenv(config.KeepEvidenceEnv) == "1" {
@@ -34,12 +33,12 @@ func LiveHarness(t testing.TB, config owner.LiveAppConfig) owner.Harness {
 
 // LiveDataRoot is the installed app's flat, machine-local data folder, from the account and never
 // from the environment.
-func LiveDataRoot(config owner.LiveAppConfig) string {
+func LiveDataRoot(dataAppName string) string {
 	base, err := localDataBase()
 	if err != nil {
 		panic("resolve the installed app-data root: " + err.Error())
 	}
-	return filepath.Join(base, config.DataAppName)
+	return filepath.Join(base, dataAppName)
 }
 
 // RealSuiteRoot is the per-user suite root the installed app really uses.
@@ -88,9 +87,9 @@ func PackageVersion(appRoot string) (string, error) {
 	if err := json.Unmarshal(text, &value); err != nil {
 		return "", errors.New("package.json json: " + err.Error())
 	}
-	object, _ := value.(map[string]any)
+	object, isObject := value.(map[string]any)
 	version, ok := object["version"].(string)
-	if !ok {
+	if !isObject || !ok {
 		return "", errors.New("package.json has no version")
 	}
 	return version, nil
@@ -98,7 +97,7 @@ func PackageVersion(appRoot string) (string, error) {
 
 // ReadableCopy copies source into dir under the same name, for an app that may not read the
 // original. It fails the test when it cannot.
-func ReadableCopy(t testing.TB, source, dir string) string {
+func ReadableCopy(t owner.TB, source, dir string) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("create %s: %v", dir, err)
@@ -119,18 +118,18 @@ func writeAtomic(path string, body []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(temp.Name())
 	_, err = temp.Write(body)
 	if err == nil {
 		err = temp.Sync()
 	}
-	if closeErr := temp.Close(); err == nil {
-		err = closeErr
+	err = errors.Join(err, temp.Close())
+	if err == nil {
+		err = os.Rename(temp.Name(), path)
 	}
 	if err != nil {
-		return err
+		return errors.Join(err, os.Remove(temp.Name()))
 	}
-	return os.Rename(temp.Name(), path)
+	return nil
 }
 
 // Norm collapses every run of whitespace, newlines and non-breaking spaces too, to one space.
@@ -144,7 +143,7 @@ func HasText(haystack, needle string) bool {
 
 // WaitUntil polls probe every 120 ms until it returns true, and fails the test with what and the
 // last error at the deadline. A probe that errors is retried.
-func WaitUntil[T any](t testing.TB, what string, timeout time.Duration, probe func() (T, bool, error)) T {
+func WaitUntil[T any](t owner.TB, what string, timeout time.Duration, probe func() (T, bool, error)) T {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	last := "no reading"

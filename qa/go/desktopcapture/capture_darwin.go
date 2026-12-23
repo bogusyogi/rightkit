@@ -34,7 +34,11 @@ func jxa(script string) (stdout, stderr string, err error) {
 }
 
 // ObserveWindows is the native overlay windows of process pid now, as filter keeps them.
+// The zero filter means DefaultWindowFilter; taken literally it would keep no window.
 func ObserveWindows(pid uint32, filter WindowFilter) ([]Obs, error) {
+	if filter == (WindowFilter{}) {
+		filter = DefaultWindowFilter()
+	}
 	out, stderr, err := jxa(strings.ReplaceAll(windowsJXA, "__PID__", strconv.FormatUint(uint64(pid), 10)))
 	if err != nil {
 		return nil, fmt.Errorf("window list failed: %v: %s", err, stderr)
@@ -44,7 +48,11 @@ func ObserveWindows(pid uint32, filter WindowFilter) ([]Obs, error) {
 
 // PointerPosition is the pointer in points, origin top-left of the primary display.
 func PointerPosition() (float64, float64, bool) {
-	out, _, _ := jxa("ObjC.import('AppKit'); const l = $.NSEvent.mouseLocation; const h = $.NSScreen.screens.objectAtIndex(0).frame.size.height; JSON.stringify([l.x, h - l.y]);")
+	out, stderr, err := jxa("ObjC.import('AppKit'); const l = $.NSEvent.mouseLocation; const h = $.NSScreen.screens.objectAtIndex(0).frame.size.height; JSON.stringify([l.x, h - l.y]);")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pointer position: %v: %s\n", err, stderr)
+		return 0, 0, false
+	}
 	var v []float64
 	if json.Unmarshal([]byte(strings.TrimSpace(out)), &v) != nil || len(v) < 2 {
 		return 0, 0, false

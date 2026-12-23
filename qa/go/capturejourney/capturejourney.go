@@ -22,12 +22,13 @@ import (
 
 // Settle waits until accept holds for streak consecutive polls with an unchanged signature, and
 // (with a non-nil from) the signature differs from it. observe reads the overlay windows now.
-// Panics at timeout, naming the last observation.
-func Settle(what string, from *capture.Sig, accept func([]capture.Obs) bool, streak int,
+// Fails the test at timeout, naming the last observation.
+func Settle(t owner.TB, what string, from *capture.Sig, accept func([]capture.Obs) bool, streak int,
 	timeout time.Duration, observe func() ([]capture.Obs, error)) []capture.Obs {
+	t.Helper()
 	var last *capture.Sig
 	run := 0
-	return liveapp.WaitUntil(what, timeout, func() ([]capture.Obs, bool, error) {
+	return liveapp.WaitUntil(t, what, timeout, func() ([]capture.Obs, bool, error) {
 		obs, err := observe()
 		if err != nil {
 			return nil, false, err
@@ -129,7 +130,10 @@ func (j *CaptureJourney) Still(caseName, state string, obs []capture.Obs, expect
 	}
 	windows := runtime.GOOS == "windows"
 	for k, file := range files {
-		data, _ := os.ReadFile(file)
+		data, err := os.ReadFile(file)
+		if err != nil {
+			j.Problem(fmt.Sprintf("%s %s: %v", caseName, state, err))
+		}
 		hash := capture.Fnv64(data)
 		label := name
 		if k > 0 {
@@ -221,8 +225,11 @@ func (j *CaptureJourney) Transition(id, title string, preMs, postMs uint64, trig
 	}
 	manifest["window_rects_before_trigger_points"] = rects
 	manifestPath := filepath.Join(dir, "manifest.json")
-	writeJSON(manifestPath, manifest, "write sequence manifest")
-	j.Sc.Keep(osName+"-"+name+"-manifest", manifestPath)
+	if err := writeJSON(manifestPath, manifest); err != nil {
+		j.Problem(fmt.Sprintf("%s: write sequence manifest: %v", name, err))
+	} else {
+		j.Sc.Keep(osName+"-"+name+"-manifest", manifestPath)
+	}
 	for _, file := range summary.Files {
 		j.Sc.Keep(osName+"-"+name+"-"+filepath.Base(file), file)
 	}
@@ -266,9 +273,10 @@ func (j *CaptureJourney) CheckDistinctHashes() {
 }
 
 // Finish writes <os>-<stem>-index.json (os, target_fps, stills, sequences, problems, plus every
-// key of extra), keeps it in the evidence, and panics listing the problems when there are any.
-// Returns the index path.
-func (j *CaptureJourney) Finish(stem, scenario string, extra map[string]any) string {
+// key of extra), keeps it in the evidence, and fails the test listing the problems when there are
+// any. Returns the index path.
+func (j *CaptureJourney) Finish(t owner.TB, stem, scenario string, extra map[string]any) string {
+	t.Helper()
 	osName := pageaudit.OsName()
 	index := map[string]any{
 		"os":         osName,
@@ -282,20 +290,20 @@ func (j *CaptureJourney) Finish(stem, scenario string, extra map[string]any) str
 		index[k] = v
 	}
 	path := filepath.Join(j.Root, osName+"-"+stem+"-index.json")
-	writeJSON(path, index, "write capture index")
+	if err := writeJSON(path, index); err != nil {
+		t.Fatalf("write capture index: %v", err)
+	}
 	j.Sc.Keep(osName+"-"+stem+"-index", path)
 	if len(j.Problems) > 0 {
-		panic("capture problems:\n" + strings.Join(j.Problems, "\n"))
+		t.Fatalf("capture problems:\n%s", strings.Join(j.Problems, "\n"))
 	}
 	return path
 }
 
-func writeJSON(path string, value any, what string) {
+func writeJSON(path string, value any) error {
 	text, err := json.MarshalIndent(value, "", "  ")
-	if err == nil {
-		err = os.WriteFile(path, text, 0o644)
-	}
 	if err != nil {
-		panic(fmt.Sprintf("%s: %v", what, err))
+		return err
 	}
+	return os.WriteFile(path, text, 0o644)
 }

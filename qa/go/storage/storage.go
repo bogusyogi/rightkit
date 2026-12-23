@@ -12,23 +12,24 @@ import (
 type RunKind string
 
 const (
-	Functional RunKind = "functional"
-	Visual     RunKind = "visual"
+	RunKindFunctional RunKind = "functional"
+	RunKindVisual     RunKind = "visual"
 )
 
 // WithRunKind returns h with kind bound into its evidence. A visual run's evidence goes to a folder
 // of its own, which the end of a passing test does not remove.
-func WithRunKind(h owner.Harness, kind RunKind) owner.Harness {
+func WithRunKind(t owner.TB, h owner.Harness, kind RunKind) owner.Harness {
+	t.Helper()
 	identity := map[string]any{}
 	for key, value := range h.Identity {
 		identity[key] = value
 	}
 	identity["run_kind"] = string(kind)
 	h.Identity = identity
-	if kind == Visual {
+	if kind == RunKindVisual {
 		dir, err := os.MkdirTemp("", h.App+"-qa-visual-")
 		if err != nil {
-			panic("cannot record QA run kind: " + err.Error())
+			t.Fatalf("cannot record QA run kind: %v", err)
 		}
 		h.EvidenceRoot = dir
 	}

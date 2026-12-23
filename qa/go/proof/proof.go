@@ -7,7 +7,6 @@ package proof
 import (
 	"fmt"
 	"strings"
-	"testing"
 
 	"github.com/bogusyogi/rightkit/qa/go/liveapp"
 	"github.com/bogusyogi/rightkit/qa/go/owner"
@@ -15,13 +14,13 @@ import (
 
 // Proof is an assertion log bound to one scenario's evidence notes.
 type Proof struct {
-	t      testing.TB
+	t      owner.TB
 	sc     *owner.Scenario
 	checks int
 }
 
 // New is a log that writes its notes into sc.
-func New(t testing.TB, sc *owner.Scenario) *Proof { return &Proof{t: t, sc: sc} }
+func New(t owner.TB, sc *owner.Scenario) *Proof { return &Proof{t: t, sc: sc} }
 
 // Checks is the number of assertions that held so far.
 func (p *Proof) Checks() int { return p.checks }

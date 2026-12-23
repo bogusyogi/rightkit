@@ -128,15 +128,20 @@ type PasteTarget struct {
 	script, out, ready string
 }
 
-// OpenPasteTarget opens the window titled title; its temp files start with filePrefix. It panics
-// unless the window becomes the foreground window. Call `defer target.Close()`.
-func OpenPasteTarget(sc *owner.Scenario, title, filePrefix, label string) *PasteTarget {
+// OpenPasteTarget opens the window titled title; its temp files start with filePrefix. It fails the
+// test unless the window becomes the foreground window. Call `defer target.Close()`.
+func OpenPasteTarget(t owner.TB, sc *owner.Scenario, title, filePrefix, label string) *PasteTarget {
+	t.Helper()
 	base := filepath.Join(os.TempDir(), fmt.Sprintf("%s-paste-%d-%s", filePrefix, os.Getpid(), label))
 	target := &PasteTarget{script: base + ".ps1", out: base + ".txt", ready: base + ".txt.ready"}
-	removeIfPresent(target.out)
-	removeIfPresent(target.ready)
+	// A ready or text file left from an earlier run would pass for this window's.
+	for _, path := range []string{target.out, target.ready} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("remove stale %s: %v", path, err)
+		}
+	}
 	if err := os.WriteFile(target.script, pasteTargetScript, 0o600); err != nil {
-		panic(fmt.Sprintf("write %s: %v", target.script, err))
+		t.Fatalf("write %s: %v", target.script, err)
 	}
 	opened := false
 	defer func() {
@@ -146,10 +151,10 @@ func OpenPasteTarget(sc *owner.Scenario, title, filePrefix, label string) *Paste
 	}()
 	window := powershell(target.script, "-Out", target.out, "-Title", title)
 	if err := window.Start(); err != nil {
-		panic(fmt.Sprintf("start the paste target window: %v", err))
+		t.Fatalf("start the paste target window: %v", err)
 	}
 	target.window = window
-	foreground := liveapp.WaitUntil("the paste target window did not open within 30 s", 30*time.Second,
+	foreground := liveapp.WaitUntil(t, "the paste target window did not open within 30 s", 30*time.Second,
 		func() (string, bool, error) {
 			text, err := os.ReadFile(target.ready)
 			if err != nil || strings.TrimSpace(string(text)) == "" {
@@ -159,17 +164,22 @@ func OpenPasteTarget(sc *owner.Scenario, title, filePrefix, label string) *Paste
 		})
 	sc.Note(fmt.Sprintf("%s: paste target foreground %s", label, foreground))
 	if foreground != "True" {
-		panic(fmt.Sprintf("the paste target window did not become the foreground window: %q", foreground))
+		t.Fatalf("the paste target window did not become the foreground window: %q", foreground)
 	}
 	opened = true
 	return target
 }
 
 // WaitPasted waits for at least floor words containing word in the text box.
-func (p *PasteTarget) WaitPasted(floor int, word string) string {
-	pasted := liveapp.WaitUntil("the pasted transcript in the paste target's text box", 10*time.Second,
+func (p *PasteTarget) WaitPasted(t owner.TB, floor int, word string) string {
+	t.Helper()
+	pasted := liveapp.WaitUntil(t, "the pasted transcript in the paste target's text box", 10*time.Second,
 		func() (string, bool, error) {
-			raw, _ := os.ReadFile(p.out)
+			raw, err := os.ReadFile(p.out)
+			// No file yet is an empty text box.
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return "", false, err
+			}
 			text := string(raw)
 			if len(strings.Fields(text)) >= floor && strings.Contains(strings.ToLower(text), word) {
 				return text, true, nil

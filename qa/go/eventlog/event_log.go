@@ -10,15 +10,15 @@ import (
 	"io/fs"
 	"os"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/bogusyogi/rightkit/qa/go/liveapp"
+	"github.com/bogusyogi/rightkit/qa/go/owner"
 )
 
 // Since is the text after offset; the whole file when it is now shorter (rotated), empty when
 // missing.
-func Since(path string, offset uint64) (string, error) {
+func Since(path string, offset uint64) (log string, err error) {
 	file, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
@@ -26,7 +26,7 @@ func Since(path string, offset uint64) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open %s: %w", path, err)
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	meta, err := file.Stat()
 	if err != nil {
 		return "", fmt.Errorf("stat %s: %w", path, err)
@@ -46,7 +46,7 @@ func Since(path string, offset uint64) (string, error) {
 }
 
 // ReadSince is Since, failing the test on a read error.
-func ReadSince(t testing.TB, path string, offset uint64) string {
+func ReadSince(t owner.TB, path string, offset uint64) string {
 	t.Helper()
 	log, err := Since(path, offset)
 	if err != nil {
@@ -56,7 +56,7 @@ func ReadSince(t testing.TB, path string, offset uint64) string {
 }
 
 // Len is the current length, 0 when missing; any other error fails the test.
-func Len(t testing.TB, path string) uint64 {
+func Len(t owner.TB, path string) uint64 {
 	t.Helper()
 	meta, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -68,12 +68,12 @@ func Len(t testing.TB, path string) uint64 {
 	return uint64(meta.Size())
 }
 
-// Events is the lines of log that are JSON, in order.
-func Events(log string) []any {
-	var out []any
+// Events is the lines of log that are JSON objects, in order.
+func Events(log string) []map[string]any {
+	var out []map[string]any
 	for _, line := range strings.Split(log, "\n") {
-		var value any
-		if json.Unmarshal([]byte(line), &value) == nil {
+		var value map[string]any
+		if json.Unmarshal([]byte(line), &value) == nil && value != nil {
 			out = append(out, value)
 		}
 	}
@@ -94,7 +94,7 @@ func LinesWith(log, needle string) string {
 
 // WaitForAny waits until the text after offset holds any of needles and returns it; it fails the
 // test with what.
-func WaitForAny(t testing.TB, path, what string, timeout time.Duration, offset uint64, needles []string) string {
+func WaitForAny(t owner.TB, path, what string, timeout time.Duration, offset uint64, needles []string) string {
 	t.Helper()
 	return liveapp.WaitUntil(t, what, timeout, func() (string, bool, error) {
 		log, err := Since(path, offset)

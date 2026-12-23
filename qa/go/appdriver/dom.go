@@ -123,7 +123,7 @@ func BodyHas(app *owner.App, read ReadText, needle string) bool {
 	return err == nil && liveapp.HasText(body, needle)
 }
 
-func waitBody(t testing.TB, app *owner.App, read ReadText, needle string, want bool, what string, within time.Duration) {
+func waitBody(t owner.TB, app *owner.App, read ReadText, needle string, want bool, what string, within time.Duration) {
 	t.Helper()
 	liveapp.WaitUntil(t, what, within, func() (struct{}, bool, error) {
 		text, err := read(app)
@@ -132,13 +132,13 @@ func waitBody(t testing.TB, app *owner.App, read ReadText, needle string, want b
 }
 
 // WaitBodyHas fails the test when the page text does not show needle in time.
-func WaitBodyHas(t testing.TB, app *owner.App, read ReadText, needle string, within time.Duration) {
+func WaitBodyHas(t owner.TB, app *owner.App, read ReadText, needle string, within time.Duration) {
 	t.Helper()
 	waitBody(t, app, read, needle, true, fmt.Sprintf("the page shows %q", needle), within)
 }
 
 // WaitBodyLacks fails the test when the page text still shows needle at the deadline.
-func WaitBodyLacks(t testing.TB, app *owner.App, read ReadText, needle string, within time.Duration) {
+func WaitBodyLacks(t owner.TB, app *owner.App, read ReadText, needle string, within time.Duration) {
 	t.Helper()
 	waitBody(t, app, read, needle, false, fmt.Sprintf("the page text no longer shows %q", needle), within)
 }
@@ -306,20 +306,23 @@ func ActivatePaletteCommand(app *owner.App, input, query, selected, palette stri
 }
 
 // WindowMentions says whether any accessibility node of the window label mentions needle, ignoring
-// case. A window that cannot be read mentions nothing.
-func WindowMentions(app *owner.App, label, needle string) bool {
+// case. A window that cannot be read is an error, so an absence check cannot pass unread.
+func WindowMentions(app *owner.App, label, needle string) (bool, error) {
 	reply, err := app.Ax(label, "")
 	if err != nil {
-		return false
+		return false, fmt.Errorf("ax %s: %w", label, err)
 	}
 	needle = strings.ToLower(needle)
 	for _, node := range reply.Nodes {
 		text, err := encodeJSON(node, "")
-		if err == nil && strings.Contains(strings.ToLower(string(text)), needle) {
-			return true
+		if err != nil {
+			return false, fmt.Errorf("ax %s: %w", label, err)
+		}
+		if strings.Contains(strings.ToLower(string(text)), needle) {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // IsChosen says whether the one element at locator reads as checked, pressed or selected.
@@ -389,7 +392,7 @@ func WaitAttribute(app *owner.App, css, name, value string, within time.Duration
 }
 
 // WaitTrimmedText fails the test unless the trimmed text of the one element at css becomes want.
-func WaitTrimmedText(t testing.TB, app *owner.App, css, want, what string, within time.Duration) {
+func WaitTrimmedText(t owner.TB, app *owner.App, css, want, what string, within time.Duration) {
 	t.Helper()
 	liveapp.WaitUntil(t, what, within, func() (struct{}, bool, error) {
 		found, err := app.DomOne(owner.Css(css), "")
@@ -406,8 +409,8 @@ func OutsideWidth(app *owner.App, css string, width uint32) ([]string, error) {
 	number := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 	out := []string{}
 	for _, found := range matches {
-		bounds, ok := Rect(found)
-		if !found.Visible || !ok || bounds.WithinWidth(width) {
+		bounds := Rect(found)
+		if !found.Visible || bounds == nil || bounds.WithinWidth(width) {
 			continue
 		}
 		name, labelled := found.Attr("aria-label")
@@ -491,7 +494,7 @@ func KeepReport(sc *owner.Scenario, name string, body any) error {
 
 // AssertCaptures fails the test unless every <name>.png in the scenario directory has bytes; it
 // returns their index rows.
-func AssertCaptures(t testing.TB, sc *owner.Scenario, names []string) []map[string]any {
+func AssertCaptures(t owner.TB, sc *owner.Scenario, names []string) []map[string]any {
 	t.Helper()
 	captures := make([]map[string]any, 0, len(names))
 	for _, name := range names {
@@ -509,10 +512,13 @@ func AssertCaptures(t testing.TB, sc *owner.Scenario, names []string) []map[stri
 	return captures
 }
 
-// Rect is the box of a DOM match.
-func Rect(found owner.DomMatch) (desktopcapture.Rect, bool) {
+// Rect is the box of a DOM match; nil when it has none.
+func Rect(found owner.DomMatch) *desktopcapture.Rect {
 	x, y, w, h, ok := found.Rect()
-	return desktopcapture.Rect{X: x, Y: y, W: w, H: h}, ok
+	if !ok {
+		return nil
+	}
+	return &desktopcapture.Rect{X: x, Y: y, W: w, H: h}
 }
 
 // Control is a control with its accessible label, tooltip text and box.
@@ -534,17 +540,15 @@ func Controls(app *owner.App, css, tipAttribute string) ([]Control, error) {
 			continue
 		}
 		control := Control{Aria: found.AttrOr("aria-label", ""), Tip: found.AttrOr(tipAttribute, "")}
-		if bounds, ok := Rect(found); ok {
-			control.Rect = &bounds
-		}
+		control.Rect = Rect(found)
 		out = append(out, control)
 	}
 	return out, nil
 }
 
 // AssertControlsClean fails the test when the area has no control, a control leaves the window or
-// two overlap.
-func AssertControlsClean(t testing.TB, controls []Control, width, height uint32, context, area string) error {
+// two overlap; a control without a box is an error.
+func AssertControlsClean(t owner.TB, controls []Control, width, height uint32, context, area string) error {
 	t.Helper()
 	if len(controls) == 0 {
 		t.Fatalf("%s: the %s shows no rows", context, area)
@@ -569,7 +573,7 @@ func AssertControlsClean(t testing.TB, controls []Control, width, height uint32,
 
 // AssertTooltipClear checks that the visible tooltip reads tip, stays inside the window and covers
 // none of controls, and returns its text and box.
-func AssertTooltipClear(t testing.TB, app *owner.App, controls []Control, tip string, width, height uint32, context, area string, within time.Duration) (map[string]any, error) {
+func AssertTooltipClear(t owner.TB, app *owner.App, controls []Control, tip string, width, height uint32, context, area string, within time.Duration) (map[string]any, error) {
 	t.Helper()
 	tooltip := owner.Role("tooltip", nil)
 	if _, err := app.WaitFor(owner.WaitVisible(tooltip).WithTimeout(within), ""); err != nil {
@@ -582,16 +586,16 @@ func AssertTooltipClear(t testing.TB, app *owner.App, controls []Control, tip st
 	if !liveapp.HasText(shown.Text, tip) {
 		t.Fatalf("%s: the tooltip reads %q, wanted %q", context, shown.Text, tip)
 	}
-	found, ok := Rect(shown)
-	if !ok {
+	found := Rect(shown)
+	if found == nil {
 		return nil, errors.New(context + ": the " + tip + " tooltip has no box")
 	}
 	if !found.Inside(width, height) {
-		t.Fatalf("%s: the %s tooltip leaves the window: %+v", context, tip, found)
+		t.Fatalf("%s: the %s tooltip leaves the window: %+v", context, tip, *found)
 	}
 	var covered []string
 	for _, control := range controls {
-		if control.Rect != nil && control.Rect.Overlaps(found) {
+		if control.Rect != nil && control.Rect.Overlaps(*found) {
 			covered = append(covered, control.Tip)
 		}
 	}
@@ -610,12 +614,15 @@ func WindowFrame(app *owner.App, label string) (*desktopcapture.Rect, error) {
 	if reply.Visible == nil || !*reply.Visible {
 		return nil, nil
 	}
-	frame, ok := Rect(owner.DomMatch{Bounds: reply.Frame})
-	if !ok {
-		shown, _ := encodeJSON(reply.Frame, "")
+	frame := Rect(owner.DomMatch{Bounds: reply.Frame})
+	if frame == nil {
+		shown, err := encodeJSON(reply.Frame, "")
+		if err != nil {
+			shown = []byte(fmt.Sprint(reply.Frame))
+		}
 		return nil, fmt.Errorf("ax %s returned a frame that is not a rectangle: %s", label, shown)
 	}
-	return &frame, nil
+	return frame, nil
 }
 
 // FrameScale is the backing scale the app reports for label; 1 when it reports none.
@@ -633,7 +640,7 @@ func FrameScale(app *owner.App, label string) float64 {
 }
 
 // WaitWindowVisible fails the test unless the window label shows in time.
-func WaitWindowVisible(t testing.TB, app *owner.App, label string, timeout time.Duration) desktopcapture.Rect {
+func WaitWindowVisible(t owner.TB, app *owner.App, label string, timeout time.Duration) desktopcapture.Rect {
 	t.Helper()
 	return liveapp.WaitUntil(t, "the "+label+" window is visible", timeout, func() (desktopcapture.Rect, bool, error) {
 		frame, err := WindowFrame(app, label)
@@ -645,7 +652,7 @@ func WaitWindowVisible(t testing.TB, app *owner.App, label string, timeout time.
 }
 
 // WaitWindowHidden fails the test unless the window label hides in time.
-func WaitWindowHidden(t testing.TB, app *owner.App, label string, timeout time.Duration) {
+func WaitWindowHidden(t owner.TB, app *owner.App, label string, timeout time.Duration) {
 	t.Helper()
 	liveapp.WaitUntil(t, "the "+label+" window is hidden", timeout, func() (struct{}, bool, error) {
 		frame, err := WindowFrame(app, label)

@@ -9,24 +9,26 @@ import (
 	"runtime"
 )
 
-// PointerRestorer puts the real pointer back where it was. Defer Close, so it also runs when the
+// PointerRestore puts the real pointer back where it was. Defer Close, so it also runs when the
 // journey fails.
-type PointerRestorer struct {
+type PointerRestore struct {
 	x, y  float64
 	known bool
 }
 
 // RememberPointer is PointerRestore::remember.
-func RememberPointer() *PointerRestorer {
+func RememberPointer() *PointerRestore {
 	x, y, known := PointerPosition()
-	return &PointerRestorer{x, y, known}
+	return &PointerRestore{x, y, known}
 }
 
 // Close moves the pointer back, once.
-func (p *PointerRestorer) Close() {
+func (p *PointerRestore) Close() {
 	if p.known {
 		p.known = false
-		_ = MovePointer(p.x, p.y)
+		if err := MovePointer(p.x, p.y); err != nil {
+			fmt.Fprintf(os.Stderr, "restore the pointer: %v\n", err)
+		}
 	}
 }
 
@@ -184,6 +186,6 @@ func Summarise(name, dir string, result *SeqResult, targetFps uint32, preMs, pos
 // Fnv64 is FNV-1a 64, to tell whether two captures are byte-identical.
 func Fnv64(data []byte) uint64 {
 	h := fnv.New64a()
-	_, _ = h.Write(data)
+	h.Write(data) // hash.Hash: Write never returns an error
 	return h.Sum64()
 }
