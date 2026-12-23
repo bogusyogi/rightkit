@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Moved from a host app, additive: RightKitTranscriptContent gains `MessageSemanticExtractor` and its snapshot, `CodeHighlighting`/`CodeToken` (the host picks colours) and `RenderCache`; RightKitAgentClient gains `TranscriptExporter`, `TranscriptExportFormat`, `TranscriptExportDocument`, `TranscriptExportIdentity` (the host supplies its names) and the `Codable` conformances of `TranscriptMessage` and `MessageRole`. Written, not compiled.
 - RightKitFileBrowser, moved from a host app: `FileViewerDocument` and `FileBrowserListing` (protocols carrying the viewer, save-conflict, tree and search rules over the host state), `FileSaveConflict`, `makeSimpleDiff`, `filePreviewResult`, `FilePreviewFileSystem.recordLoaded`/`recordSaved` and `UnimplementedFilePreviewFileSystem`. Written, not compiled. Additive.
 - New target and product `RightKitFileProvider` (tests `RightKitFileProviderTests`), moved from a host app: `FileProviderContainment`, `FileProviderItem`, `FileProviderEnumerator` and `WorkspaceFileProviderExtension` (iOS). The host subclasses the extension and names the folder. Written, not compiled. Additive.
 - RightKitAgentClient, moved from a host app: `CredentialRequestState`, `SecretString`, `CredentialRequestAction`, and `ToolInteractions` (tool call and approval values, command risk rules and `ApprovalReducer` with `ApprovalMessages`). The host words the labels. Written, not compiled. Additive.
