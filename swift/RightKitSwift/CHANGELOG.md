@@ -26,6 +26,7 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - New product `RightKitWindowControl` (macOS): `RightKitWindowAction` with its groups, `RightKitWindowGeometry`, `RightKitWindowActions` (apply to the focused window, remember and restore frames) and `RightKitZoomButtonMaximizer`. Titles and default key bindings stay with the host. Additive.
 - RightKitHotkeys (macOS): `RightKitHotkeyBoard` (hot keys that can all be registered again), `RightKitKeyedHotkeys`, `RightKitHotkeyBindingSet` with its failures, `RightKitHotkeyText.symbolText`, `RightKitHotkeyHolders`, `RightKitChordTap`, `RightKitPriorityChord` and `RightKitFnCommandRemap`. Wording, logging and the list of known apps stay with the host. The target now depends on RightKitAccessibility. Additive.
 - RightKitUpdate (macOS): `MacSwapInstaller`, a journalled atomic-swap install that keeps the replaced copy as the previous one, with `MacSwapFailure` and `MacSwapNote` for the host to word. Additive.
+- New product `RightKitTextExpansion` (macOS): `RightKitTextExpander`. The host supplies the keywords, the text for each, its event marker and its bundle prefix. Additive.
 
 ## 0.12.0 - 2026-12-22
 

@@ -38,6 +38,7 @@ let package = Package(
         .library(name: "RightKitCredentials", targets: ["RightKitCredentials"]),
         .library(name: "RightKitAccessibility", targets: ["RightKitAccessibility"]),
         .library(name: "RightKitWindowControl", targets: ["RightKitWindowControl"]),
+        .library(name: "RightKitTextExpansion", targets: ["RightKitTextExpansion"]),
         .library(name: "RightKitHotkeys", targets: ["RightKitHotkeys"]),
         .library(name: "RightKitAudio", targets: ["RightKitAudio"]),
         .library(name: "RightKitTTS", targets: ["RightKitTTS"]),
@@ -147,6 +148,9 @@ let package = Package(
         // Window placement commands, geometry and the zoom-button maximizer (macOS; the geometry is portable).
         .target(name: "RightKitWindowControl", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitWindowControlTests", dependencies: ["RightKitWindowControl"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        // Typed-keyword text expansion through an event tap (macOS only; empty elsewhere).
+        .target(name: "RightKitTextExpansion", dependencies: ["RightKitAccessibility", "RightKitHotkeys"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitTextExpansionTests", dependencies: ["RightKitTextExpansion"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitAudio"),
         .testTarget(name: "RightKitAudioTests", dependencies: ["RightKitAudio"]),
         .target(name: "RightKitTTS", dependencies: ["RightKitAudio"]),
