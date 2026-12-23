@@ -39,7 +39,7 @@
     "@rightkit/license": "0.3.6",
     "@rightkit/lint": "0.2.3",
     "@rightkit/logs": "0.1.9",
-    "@rightkit/mail-ui": "0.4.5",
+    "@rightkit/mail-ui": "0.4.6",
     "@rightkit/markdown-editor": "0.4.3",
     "@rightkit/media-gen-ui": "0.2.1",
     "@rightkit/media-ui": "0.3.13",
@@ -293,7 +293,8 @@
       "0.4.1",
       "0.4.2",
       "0.4.3",
-      "0.4.4"
+      "0.4.4",
+      "0.4.5"
     ],
     "@rightkit/markdown-editor": [
       "0.2.0",
@@ -868,7 +869,7 @@
     "rightkit-logs": "0.4.7",
     "rightkit-mail": "0.1.4",
     "rightkit-mail-agent-cli": "0.1.0",
-    "rightkit-mail-engine": "0.1.1",
+    "rightkit-mail-engine": "0.1.2",
     "rightkit-mail-gateway": "0.2.0",
     "rightkit-mail-store": "0.3.4",
     "rightkit-mail-tauri": "0.2.1",
@@ -2720,7 +2721,8 @@
       "0.1.0"
     ],
     "rightkit-mail-engine": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ]
   }
 }

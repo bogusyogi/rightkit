@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Fix: the semantic index status says whether the model is on the computer while meaning search is off, and reports the progress of a running install. A second install request joins the first instead of failing as busy. (bogusyogi/mailright#61)
+
 ## 0.1.1
 - Fix: `accounts.sync_all` stores a new account's 50 newest inbox messages and returns; the background loop runs the full sync. It used to wait for several hundred messages.
 - Fix: the archive download starts after an account's first full sync, and starts again after a later full sync to fetch the bodies that sync leaves out.
