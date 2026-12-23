@@ -226,6 +226,9 @@ features = "page"
 [workspace.rightkit-onnx]
 features = "provision"
 
+[workspace.rightkit-media-pipeline]
+features = "motion"
+
 [workspace.rightkit-pdf]
 features = "host"
 
