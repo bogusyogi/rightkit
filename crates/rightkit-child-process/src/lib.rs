@@ -117,3 +117,7 @@ pub use usage_pid::{
 };
 #[cfg(windows)]
 pub use windows_job::{ExitReason, WindowsJob, WindowsJobBuilder, DEFAULT_ACTIVE_PROCESS_LIMIT};
+#[cfg(windows)]
+mod job_keeper;
+#[cfg(windows)]
+pub use job_keeper::JobKeeper;

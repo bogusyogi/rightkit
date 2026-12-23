@@ -2,6 +2,7 @@
 
 ## 0.4.7
 
+- Additive, moved from a host. `StatePublisher`, the writing side of a published state file, and `needs_confirmation`, which says whether a change loosens a setting. Not compiled or run.
 - Additive, moved from a host: `settle_value` and `settle_shown` (what became of a change handed to the owner), `handed_from_reply`, `published_gauges`, `check_order` and `leading`. Not compiled.
 - Additive: `fields`, strict reading of a host's settings document into its own types (`Bounds`, `Fields`, `ParseError`), `FileStoreError` for a settings file checked before use, `is_reparse_attributes` and the list and keyed-value rules setters share. Moved from Pulse's `windows/src/settings.rs`. Not compiled here.
 - Additive, moved from a host. The owner side of the command folder: `CommandFolder::pending` and `CommandFolder::answer`, `is_command_stamp` and `command_stamp_is_fresh`. Not compiled or run.

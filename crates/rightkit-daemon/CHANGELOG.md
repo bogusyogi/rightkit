@@ -4,6 +4,8 @@
 - Additive, moved from a host. `tool_handover`: `Ownership`, `wait_while` and `last_plain_line`, for a tool only one copy may own; `tool_copies::beside_program`, the copy shipped with the program. Written, not compiled.
 
 ## 0.9.10
+- `owner_pipe::OwnerPipe::open` refuses a document in which any object repeats a field, read in the same single parse that the signed text and its signature are taken from. Not compiled or run.
+- Additive, moved from a host. `event_follow::EventFollow`: a client's cursor, retried frame delivery and seen ids. Not compiled or run.
 - Additive, moved from a host. `crash_latch::{Pause, read_pause}`: the pending restart a reader of the record shows. Not compiled or run.
 - Additive, moved from a host. `resident_supervisor::ResidentSupervisor`: the desktop host's supervision of one resident engine (start as an owned child, adopt the claim holder, restart, crash pause, stop). The host implements `ResidentHost` and passes `ResidentConfig` (timings and file names). Not compiled or run.
 - Additive, moved from a host. `thread_window::thread_window`: the rates and busiest threads between two thread snapshots. Not compiled or run.

@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.1.0 (unpublished)
+## 0.1.1
+
+- Additive, moved from a host. `positional::{fill, argument_in}`: templates with positional arguments. Not compiled or run.
+
+## 0.1.0
+
 
 Issue #416 (Pulse Windows port: the native notch needed a Rust runtime for the `@rightkit/i18n` catalogs; `windows/src/i18n.rs` held its own copy).
 

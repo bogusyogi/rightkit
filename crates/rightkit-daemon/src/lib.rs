@@ -54,6 +54,7 @@ mod discovery;
 #[cfg(feature = "engine-cli")]
 pub mod engine_cli;
 mod error;
+pub mod event_follow;
 pub mod event_log;
 mod fail_limit;
 pub mod hang_dump;
@@ -75,6 +76,7 @@ pub mod lifecycle;
 #[cfg(feature = "remote-loopback")]
 pub mod loopback;
 pub mod metrics;
+pub mod owner_pipe;
 mod peer;
 pub mod peer_image;
 mod peer_signature;
@@ -99,6 +101,8 @@ pub mod ticker;
 pub mod tool_copies;
 pub mod tool_handover;
 mod transport;
+#[cfg(windows)]
+pub mod ui_supervisor;
 pub mod wake;
 
 pub use attach::{attach_or_fallback, Attached};

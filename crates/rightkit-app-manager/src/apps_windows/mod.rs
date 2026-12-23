@@ -24,6 +24,7 @@ pub mod appx;
 pub mod icons;
 /// Installing a downloaded MSI/MSIX: staging, signature and package facts, install and undo.
 pub mod installer;
+pub mod installer_flow;
 /// Leftover folders, registry keys and startup entries of an installed app.
 pub mod leftovers;
 /// Uninstalling an app and ending its processes.
