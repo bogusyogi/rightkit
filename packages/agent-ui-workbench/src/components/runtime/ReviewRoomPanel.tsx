@@ -1,80 +1,23 @@
 import { invoke } from "@rightkit/agent-ui-core/host/tauriHost";
-import { listen } from "@rightkit/agent-ui-core/host/tauriHost";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useReviewRoom, type ReviewRoomTransport } from "./useReviewRoom.js";
 import {
   FINDING_GROUPS,
   isCouncilJoinLink,
   isTerminalFinding,
   receiptAnchor,
   type RoomDisposition,
-  type RoomEvent,
   type RoomSnapshot,
 } from "./reviewRoom.js";
 
+const roomTransport: ReviewRoomTransport = {
+  status: () => invoke<RoomSnapshot>("agent_room_status"),
+  join: (joinUrl) => invoke<RoomSnapshot>("agent_room_join", { joinUrl }),
+  say: (body) => invoke("agent_room_say", { body }),
+};
+
 export default function ReviewRoomPanel() {
-  const [joinLink, setJoinLink] = useState("");
-  const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
-  const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(async () => {
-    setSnapshot(await invoke<RoomSnapshot>("agent_room_status"));
-  }, []);
-
-  useEffect(() => {
-    let disposed = false;
-    let stopEvent: (() => void) | undefined;
-    let stopDisconnect: (() => void) | undefined;
-    void listen<RoomEvent>("agent-room-event", () => {
-      if (!disposed) void refresh().catch((reason) => setError(String(reason)));
-    }).then((stop) => {
-      stopEvent = stop;
-    });
-    void listen<string>("agent-room-disconnected", (event) => {
-      if (!disposed) setError(event.payload);
-    }).then((stop) => {
-      stopDisconnect = stop;
-    });
-    return () => {
-      disposed = true;
-      stopEvent?.();
-      stopDisconnect?.();
-    };
-  }, [refresh]);
-
-  const dispositionById = useMemo(
-    () => new Map((snapshot?.dispositions || []).map((item) => [item.disposition_id, item])),
-    [snapshot?.dispositions],
-  );
-
-  async function join() {
-    setPending(true);
-    setError(null);
-    try {
-      setSnapshot(await invoke<RoomSnapshot>("agent_room_join", { joinUrl: joinLink }));
-      setJoinLink("");
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function say() {
-    const body = draft.trim();
-    if (!body) return;
-    setPending(true);
-    setError(null);
-    try {
-      await invoke("agent_room_say", { body });
-      setDraft("");
-      await refresh();
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setPending(false);
-    }
-  }
+  const { joinLink, setJoinLink, snapshot, draft, setDraft, pending, error, dispositionById, join, say } =
+    useReviewRoom(roomTransport);
 
   if (!snapshot) {
     return (

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Add `useReviewRoom`: review room join, live refresh and speaking over a host transport.
 - Add `useWebhookTriggers`, `scheduleDraft` and `specs/coverage`: webhook panel state, schedule draft rules and spec coverage rows.
 - Add `useWorkspaceFileViewer`, `useMarkdownArtifact`, `useImageGallery`, `useDocumentPreview` and `referencePresentation`: the logic behind the file, Markdown and reference viewers.
 

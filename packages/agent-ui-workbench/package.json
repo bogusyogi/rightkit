@@ -196,6 +196,10 @@
       "types": "./dist/components/runtime/specs/coverage.d.ts",
       "import": "./dist/components/runtime/specs/coverage.js"
     },
+    "./components/runtime/useReviewRoom": {
+      "types": "./dist/components/runtime/useReviewRoom.d.ts",
+      "import": "./dist/components/runtime/useReviewRoom.js"
+    },
     "./components/runtime/specs/types": {
       "types": "./dist/components/runtime/specs/types.d.ts",
       "import": "./dist/components/runtime/specs/types.js"
