@@ -7,7 +7,7 @@ Adrian's rulings that shape this revision (2026-11-03):
 
 > "dev mode, is mine. im the fucking owner, my data. no dummy data, no fucking made up shit. real data. snapshot and restore."
 > "End to end tests ONLY."
-> "My decision was no unit tests. Only e2e. Unit tests are allowed only where e2e cannot cover something ... strictly with my written approval"
+> 2026-12-23, replacing "My decision was no unit tests" of 2026-11-03: "Write the regression test at the lowest layer that can genuinely reproduce the bug." (the rule he pasted and ordered as "the new rule"; orthic OD-44)
 > "no debug assertions"
 
 What follows from them, and what this standard no longer contains: there are **no throwaway worlds**, **no redirected `HOME`, `APPDATA`, `XDG_*`, temp or data-directory variables**, **no generated or seeded data**, **no dummy accounts or fixtures standing in for the owner's data**, **no test-mode build features** and **no `debug_assertions` switches**. A journey runs on the installed dev app and the owner's real data. What makes that safe is a snapshot taken before anything launches and a verified restore when the run ends.
@@ -163,7 +163,13 @@ An adapter refuses to report `start` with no snapshot id: a process not started 
 
 **D6. CI versus local.** Public repos: CI runs journeys with `surface` engine, cli, web on Linux/Windows/macOS runners. A CI runner is a disposable machine with no owner data; the snapshot and restore run there as everywhere, and cover whatever the runner holds. Native-UI journeys need an interactive session, so they run locally per host (private apps: Dell and Mac, broker-built dev profile, one build per app per host) on the owner's real data, and the receipt is the artifact the gate checks. A platform with no receipt is `unknown`, not pass. A journey runs against the installed dev app, never a release; the installed-app stage is explicit.
 
-**D7. Unit tests: none by default.** Adrian's ruling (2026-11-03): only end-to-end tests. A unit or integration test exists only where an end-to-end journey cannot cover the behavior, and only with Adrian's written approval, which the test names. The census (D8) keeps counting tests so each one can be classified and removed once a journey covers it. A bug fix for user-visible behavior adds or extends a journey first. Reviewers reject: any new unit test without the written approval; tests of private helpers; tests asserting call sequences or mocks; snapshot/golden tests with no named behavior; and any test that builds a fake world, a fake account or dummy data. `debug_assert!` and `cfg(debug_assertions)` switches are not used for QA or anything else.
+**D7. Each test sits at the lowest layer that can reproduce the bug** (Adrian, 2026-12-23, orthic OD-44; replaces "none by default" of 2026-11-03).
+
+- **Unit: does the rule work?** Parsing, calculations, validation and state transitions, with their edge cases, without launching the app. It stands beside the code it tests, in that code's language.
+- **Integration: do the pieces agree?** Command payloads between the interface and the backend, real database migrations against temporary databases, and whether a denied or failed operation leaves state unchanged.
+- **In-app journey: can someone actually use it?** A handful of critical journeys through the real app: first launch, the core job, close and reopen, verify the result; signed install and upgrade where packaging or OS behavior matters. Input edge cases do not go through the interface.
+
+Run the focused test first on the warm local cache. Add a journey when the bug depends on wiring, packaging, OS behavior or what the user sees. Made-up data is fine in unit and integration tests; everything this standard says about real data, snapshots and no dummy accounts binds journeys. Unit tests alone never prove that a feature works in the app. Reviewers reject tests of mocks or of implementation details, tests asserting call sequences, and golden files with no named behavior. No approval is needed to add a test. `debug_assert!` and `cfg(debug_assertions)` switches are not used for QA or anything else.
 
 **D8. Census, then gate (advisory before blocking); the behavior map; coverage ownership.**
 `rightkit-qa journeys census` counts tests (Rust `#[test]`, JS `it/test`), journeys, and the ratio, and diffs against a base ref. It reports; it never classifies a change as user-visible (test counts cannot).
@@ -184,7 +190,7 @@ paths = ["Cargo.lock", "pnpm-lock.yaml", "rust-toolchain.toml", "rightkit-qa.tom
 ```
 Classification: a changed product-source file that matches a `behavior` is user-visible and requires its journeys; a file matching `exempt` is not; a product-source file matching neither is `unmapped` and fails the gate until the map is amended. Shrinking a mapping is a coverage change and takes the approval below.
 
-**Phase 1 (pilot):** census and an advisory `journeys gate` (always exit 0, prints what phase 2 would fail). **Phase 2** (separate decision) fails a diff when: a changed product file is `unmapped`; a user-visible behavior's mapped journeys lack a valid receipt; a coverage change lacks approval; release signoff lacks valid receipts; or a test is added without Adrian's written approval (D7).
+**Phase 1 (pilot):** census and an advisory `journeys gate` (always exit 0, prints what phase 2 would fail). **Phase 2** (separate decision) fails a diff when: a changed product file is `unmapped`; a user-visible behavior's mapped journeys lack a valid receipt; a coverage change lacks approval; or release signoff lacks valid receipts.
 
 **Fresh matching receipts instead of mandatory journey edits.** A behavior change does not require editing a journey when an existing journey already covers it: it requires that every mapped journey has a valid receipt (D5) for the claimed tree on each declared platform. A receipt for an older tree may be carried forward for a journey only if `git diff --name-only <receipt.source.tree> <claimed tree>` touches no path of any behavior mapping that journey, no `global` path, no file of the journey's `entry`, and no adapter source; otherwise it is stale and the journey reruns.
 
@@ -200,7 +206,7 @@ risk_accepted = false
 ```
 The comment must be authored by a login in the baseline `coverage_owners` and contain the line `rk-coverage-approve <id> <kind> <before_after_sha256>`; the gate fetches it, checks author and line, and checks the replacement journey has a valid receipt. A flaky journey is fixed or goes through this path; it is never silently demoted or retried to green. Until phase 2 this check is advisory.
 
-**D9. Migration of existing small tests.** Nothing is deleted without the owner's validation. Per app, in order: (1) author the journey list from product behavior; (2) run the census and classify every existing test as `keep` (Adrian-approved in writing, D7), `consolidate` (several tests exercise one journey path), or `delete-candidate`; (3) a candidate may be deleted only when a passing journey covers its asserted behavior, the app owner chat validates the list in writing, and the deletion lands in a commit separate from the journey addition; (4) Oracle reviews the delete commit against the candidate list. No bulk deletion by count.
+**D9. Deleting and restoring tests.** Delete a test only if it protects no distinct behavior, never because a broader test also exercises the feature; the commit names the test and the reason. Tests deleted under the ruling of 2026-11-03 that covered real behavior or a past bug come back where their code still exists; tests of mocks or implementation details do not. No deletion or restoration by count.
 
 **D10. Pilot and order.** ADR-0001 sets PostRight as the runner pilot. Then mailright (replace the mocked-IPC web journeys with native or declare them `web`), then heardright (the only live app, so after the gate is proven), then the remaining apps; each is its own issue linked from the RightKit issue.
 
@@ -215,7 +221,7 @@ The launcher passes the `RIGHTKIT_JOURNEYS_*` variables explicitly; the runner r
 
 Proposed single line for `docs/agent-rules/workspace.md`, under "Scope & completion":
 
-> Prove each app by its `journeys.toml`: end-to-end user journeys run on the installed dev app and the owner's real data, under a snapshot and restore (`[snapshot]` in `rightkit-qa.toml`, mandatory), through `rightkit-qa journeys`; no worlds, no redirected data, no dummy data, no unit tests without Adrian's written approval (`rightkit/docs/E2E-TESTING-STANDARD.md`).
+> Prove each app by its `journeys.toml`: end-to-end user journeys run on the installed dev app and the owner's real data, under a snapshot and restore (`[snapshot]` in `rightkit-qa.toml`, mandatory), through `rightkit-qa journeys`; no worlds, no redirected data, no dummy data (`rightkit/docs/E2E-TESTING-STANDARD.md`).
 
 ## 5. Acceptance criteria
 
@@ -251,7 +257,7 @@ ADR-0001 (`docs/design/ADR-0001-shared-e2e-runner.md`, chosen option C-1) makes 
 | D4 runner and adapter contract | Changed: adapter protocol 2 (`start.snapshot_id`); the step-plugin protocol (ADR item 4) carries the app's steps; the worker has no world. The no-alteration rule is kept. |
 | D5 receipt and verdict rules | Receipt `/2`: `snapshot` replaces `isolation`; only `passed` counts, no retry to green. |
 | D6 CI versus local | Kept. |
-| D7 unit-test classes | Replaced: no unit tests without Adrian's written approval (2026-11-03). |
+| D7 test layers | Replaced on 2026-12-23: the lowest layer that can reproduce the bug (orthic OD-44). |
 | D8 census, gate, behavior map, coverage owners | Kept as reports. |
 | D9 migration of existing tests | Kept; the equivalence run and owner sign-off gate every deletion. |
 | D10 pilot and order | PostRight first (ADR-0001). |
