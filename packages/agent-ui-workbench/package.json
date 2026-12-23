@@ -187,6 +187,10 @@
     "./components/workbench/references/ImageZoomViewer": {
       "types": "./dist/components/workbench/references/ImageZoomViewer.d.ts",
       "import": "./dist/components/workbench/references/ImageZoomViewer.js"
+    },
+    "./components/workbench/stepBuckets": {
+      "types": "./dist/components/workbench/stepBuckets.d.ts",
+      "import": "./dist/components/workbench/stepBuckets.js"
     }
   },
   "files": [
