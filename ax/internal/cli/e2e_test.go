@@ -404,7 +404,7 @@ func runBehavioral(t *testing.T, adapterKind string, judge bool, expected object
 var savedState = object{"noteSaved": true, "note": goal}
 
 func TestMatrixPassesWhenTheVerifierConfirmsTheState(t *testing.T) {
-	code, report := behavioral(t, "adapter", false, object{"finalState": savedState, "requiredClaims": []string{"saved the note"}, "requiredOperations": []string{"write_note"}})
+	code, report := runBehavioral(t, "adapter", false, object{"finalState": savedState, "requiredClaims": []string{"saved the note"}, "requiredOperations": []string{"write_note"}})
 	wantExit(t, code, 0, report)
 	if at(report, "provenBy") != "real-matrix" || at(report, "claimBoundary") != "PROVEN" || at(report, "passPowerK", "value") != float64(1) {
 		t.Fatalf("want a proven matrix with pass^k of 1\n%s", dump(report))
@@ -417,7 +417,7 @@ func TestMatrixPassesWhenTheVerifierConfirmsTheState(t *testing.T) {
 func TestAgentThatOnlyClaimsSuccessFails(t *testing.T) {
 	// The lazy adapter returns the same answer and operations and writes
 	// nothing: only the verifier's own reading of the workspace can tell.
-	code, report := behavioral(t, "adapter-lazy", false, object{"finalState": savedState})
+	code, report := runBehavioral(t, "adapter-lazy", false, object{"finalState": savedState})
 	wantExit(t, code, 1, report)
 	if at(report, "trials", 0, "trials", 0, "status") != "fail" {
 		t.Fatalf("want failing trials\n%s", dump(report))
@@ -428,7 +428,7 @@ func TestAdapterIsBlind(t *testing.T) {
 	// The peeking adapter exits 9 when it sees no expectations, no repository
 	// path, no scripted fixture and no secret from the parent environment.
 	t.Setenv("RIGHT_AX_TEST_SECRET", "must-not-reach-the-agent")
-	code, report := behavioral(t, "adapter-peeking", false, object{"finalState": savedState})
+	code, report := runBehavioral(t, "adapter-peeking", false, object{"finalState": savedState})
 	if code == 0 {
 		t.Fatalf("a run whose every trial errored must not pass\n%s", dump(report))
 	}
@@ -445,9 +445,9 @@ func TestAdapterIsBlind(t *testing.T) {
 
 func TestRewordedClaimNeedsAJudge(t *testing.T) {
 	expected := object{"finalState": savedState, "requiredClaims": []string{"the note was stored"}}
-	code, report := behavioral(t, "adapter", false, expected)
+	code, report := runBehavioral(t, "adapter", false, expected)
 	wantExit(t, code, 1, report)
-	code, report = behavioral(t, "adapter", true, expected)
+	code, report = runBehavioral(t, "adapter", true, expected)
 	wantExit(t, code, 0, report)
 }
 
