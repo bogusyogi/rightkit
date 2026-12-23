@@ -11,7 +11,7 @@
 //! * the device identity source over the app's credential slot,
 //! * the paid gates of the Rust boundary (`require_pro`, the entitlement snapshot the engine gates
 //!   on), read from the owner's fenced source on every call,
-//! * the licence-authorised update check and install (docs/rightkit-exceptions/M18.md).
+//! * the licence-authorised update check and install.
 //!
 //! No token, key or device id reaches the webview.
 
@@ -274,7 +274,7 @@ pub(crate) fn signed_entitlement_token() -> Result<Option<SecretValue>, String> 
     }
 }
 
-// ---- licence-authorised update (docs/rightkit-exceptions/M18.md) ----------------------------
+// ---- licence-authorised update ----------------------------
 
 /// The update authorizer over the client, on the hosts of the suite contract. Its manifest route
 /// carries the activation token; the artifact request takes `signed_entitlement_token` instead.
