@@ -1331,12 +1331,10 @@ mod llmlingua_tests {
     }
 
     #[test]
+    #[ignore = "needs the LLMLingua model.onnx and tokenizer.json; run explicitly with --ignored where they are"]
     fn compress_matches_python_jaccard() {
-        if llmlingua_asset_paths().is_err() {
-            stderr_line!(
-                "compress_matches_python_jaccard: assets not present at default path, skipping (CI without model.onnx + tokenizer.json)"
-            );
-            return;
+        if let Err(missing) = llmlingua_asset_paths() {
+            panic!("this test needs the LLMLingua model and tokenizer: {missing}");
         }
 
         // The 5 fixtures are embedded to keep the test self-contained —

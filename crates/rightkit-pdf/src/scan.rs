@@ -449,7 +449,6 @@ pub fn scanned_pages(bytes: &[u8]) -> Result<Vec<u32>, RasterError> {
 mod tests {
     use super::*;
     use crate::test_fixtures::{gray_2x2, one_page_pdf, scan_doc, PageFixture};
-    use lopdf::{dictionary, Stream};
 
     #[test]
     fn an_image_only_page_is_scanned() {

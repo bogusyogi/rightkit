@@ -9,7 +9,7 @@
 //   - substring match on the workspace-relative path (case-insensitive)
 
 import { ModalShell } from "@rightkit/react-shell/react";
-import { useQuickOpen } from "./useFilePalettes";
+import { useQuickOpen } from "./useFilePalettes.js";
 import type { WorkspaceEntry } from "@rightkit/agent-ui-core/lib/types/workspace-files";
 
 export interface WorkspaceQuickOpenProps {

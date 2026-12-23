@@ -9,7 +9,7 @@
 // row cursor is RightKit's useListNavigation.
 
 import { ModalShell } from "@rightkit/react-shell/react";
-import { useRecentFiles } from "./useFilePalettes";
+import { useRecentFiles } from "./useFilePalettes.js";
 
 export interface WorkspaceRecentMenuProps {
   workspaceRoot: string;
