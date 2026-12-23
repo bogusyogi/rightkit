@@ -3410,7 +3410,7 @@
       "pkId": "PK18",
       "id": "ci/consumers/rightkit-tts-qwen/src/main.rs",
       "files": {
-        "Cargo.toml": "3ed36f52d4c2e275e512b801627a0f885b4ad27aad72cf52ddc15419d8faa8ad",
+        "Cargo.toml": "f90c694bad411760964a408a07705fe94493f45bf6f878a2bf451b70a0969659",
         "README.md": "d5b89a3a12dce46567cab153f645e83a3ba0125a0d119efd66fcdc42550d11d0",
         "src/main.rs": "a518a1c6f2653cd5235593826fe01fa68e79494a5ed00cf8de9c2ec3ee2ba414"
       }
@@ -3891,7 +3891,7 @@
       "pkId": "PK103",
       "id": "ci/consumers/rightkit-local-gen/src/main.rs",
       "files": {
-        "Cargo.toml": "562e8f34e43b14dccb26c8c7ce2e51e5cc9bae8238130c41370cd550af2737e5",
+        "Cargo.toml": "2258a54cd36700001fbc3885f841cb4e91430d4779686682f8a0b7c00ef6261d",
         "README.md": "1a976dff54c0f1bab675a9d9146eddd4d66e0d02bf7d3753c9688410c166e8bd",
         "src/main.rs": "f2985637d3f0ba0caa91b380b4dc7c56e40d00507500c73e811e26c7ba22dde3"
       }
@@ -3999,7 +3999,7 @@
       "pkId": "PK115",
       "id": "ci/consumers/rightkit-research/src/main.rs",
       "files": {
-        "Cargo.toml": "ae2249616c9a457b679e774d1b7eee02e1d9abf677c24bbbaff2b7004a0c788e",
+        "Cargo.toml": "77e81948ae1cc304b4f75fd2c427280c384a515c507a5155bb7ab20694f3a093",
         "README.md": "84f14f983221ac8a69d08f8d85c7c70595c9acc7685b2f9fe3c36e60a6c0f0eb",
         "src/main.rs": "bb6c7a2bc3d27791db206f7149bd663c6b19a696e65bdabcd2daf198139e0fa8"
       }
@@ -4134,7 +4134,7 @@
       "pkId": "PK132",
       "id": "ci/consumers/rightkit-apple-ops/src/main.rs",
       "files": {
-        "Cargo.toml": "73ab4f5d32bc73ddbdbbe8b8a2edab7c427f0ddbf2542ad84195b514afa9fadf",
+        "Cargo.toml": "aa4ed40c3a033bd414044488ed3159987e806f655df7c1ab569a732d5d883c76",
         "README.md": "de512e7535ea6f04093c5e08086aa3266ec4e86d4e24d30f34399da06f60bdd6",
         "src/main.rs": "04b5de04df4724769a506ad2876962cddefd2eb5294cd03701dc2eabc8144dc1"
       }

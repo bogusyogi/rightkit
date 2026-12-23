@@ -40,9 +40,11 @@ impl PluginLoader {
                         .map_err(|e| PluginError::Io(e.to_string()))?;
                     match PluginManifest::from_json(&json_str) {
                         Ok(manifest) => self.loaded.push(manifest),
-                        Err(_e) => {
-                            // Skip manifests that fail to parse
-                        }
+                        // One bad manifest does not hide the other plugins.
+                        Err(error) => eprintln!(
+                            "plugin skipped, {} is not a valid manifest: {error}",
+                            manifest_path.display()
+                        ),
                     }
                 }
             }

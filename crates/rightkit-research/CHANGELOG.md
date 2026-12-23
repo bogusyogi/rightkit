@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- `atomic_write_text` and `atomic_write_json` use `rightkit-fs`'s atomic replace (new dependency): two writers of one file no longer share a temp name, and a failed write leaves no temp file.
+
 ## 0.1.2 (unpublished)
 
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.
