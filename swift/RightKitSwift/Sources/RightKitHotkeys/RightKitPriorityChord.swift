@@ -83,7 +83,7 @@ public enum RightKitHotkeyHolders {
 
 /// One chord taken at the hardware tap, ahead of whichever app registered it.
 public final class RightKitChordTap: @unchecked Sendable {
-    private static let modifiers = CGEventFlags([.maskAlternate, .maskCommand, .maskControl, .maskShift])
+    private static var modifiers: CGEventFlags { [.maskAlternate, .maskCommand, .maskControl, .maskShift] }
 
     private let stopQueue: DispatchQueue
     private let onNotice: @Sendable (RightKitEventTapNotice) -> Void
