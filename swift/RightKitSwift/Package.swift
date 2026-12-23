@@ -88,6 +88,7 @@ let package = Package(
         .library(name: "RightKitMonitorClient", targets: ["RightKitMonitorClient"]),
         .library(name: "RightKitMemoryClient", targets: ["RightKitMemoryClient"]),
         .library(name: "RightKitInboxClient", targets: ["RightKitInboxClient"]),
+        .library(name: "RightKitActivityClient", targets: ["RightKitActivityClient"]),
         .library(name: "RightKitAppsClient", targets: ["RightKitAppsClient"]),
         .library(name: "RightKitSettingsModel", targets: ["RightKitSettingsModel"]),
         .library(name: "RightKitMeshClient", targets: ["RightKitMeshClient"]),
@@ -251,7 +252,7 @@ let package = Package(
         .executableTarget(name: "rightkit-cloudkit-helper", dependencies: ["RightKitCloudSync"]),
         .testTarget(name: "RightKitCloudKitHelperTests", dependencies: ["rightkit-cloudkit-helper", "RightKitCloudSync"]),
         // Bonjour discovery and certificate-pinned TLS for peer-to-peer send (rightkit#762).
-        .target(name: "RightKitSend"),
+        .target(name: "RightKitSend", dependencies: ["RightKitEngineClient"]),
         .testTarget(name: "RightKitSendTests", dependencies: ["RightKitSend"]),
         // Durable FIFO job queue on one atomically written file (rightkit#762).
         .target(name: "RightKitJobQueue"),
@@ -294,11 +295,12 @@ let package = Package(
         .target(name: "RightKitMonitorClient", dependencies: ["RightKitEngineClient"]),
         .target(name: "RightKitMemoryClient", dependencies: ["RightKitEngineClient"]),
         .target(name: "RightKitInboxClient", dependencies: ["RightKitEngineClient"]),
+        .target(name: "RightKitActivityClient", dependencies: ["RightKitEngineClient", "RightKitSystem"]),
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient"]),
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM"]),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals"]),
-        .target(name: "RightKitAssistantClient"),
-        .target(name: "RightKitAgentLoop"),
+        .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient"]),
+        .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"]),
         .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"]),
     ],
 )
