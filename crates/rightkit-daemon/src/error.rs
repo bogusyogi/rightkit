@@ -24,6 +24,11 @@ pub const ERROR_REQUEST_TOO_LARGE: &str = "request_too_large";
 /// A chunk frame (`rk.upload`, `rk.fetch`) was malformed, out of order, repeated or for an upload
 /// or result that is gone. Not retryable as sent: start the whole transfer again.
 pub const ERROR_BAD_CHUNK: &str = "bad_chunk";
+/// The host ran the method and announced its result in pieces, and the client could not fetch or
+/// assemble them (a handoff, a lost connection, a deadline). Not retryable, whatever
+/// [`RetryPolicy::idempotent`](crate::RetryPolicy::idempotent) says: the method already completed.
+/// The client raises it; `details.cause` holds the error that stopped the delivery.
+pub const ERROR_RESULT_UNDELIVERED: &str = "result_undelivered";
 /// The connection dropped before a response arrived. Retryable.
 pub const ERROR_CONNECTION_CLOSED: &str = "connection_closed";
 /// The per-request deadline (connect + write + read) expired and the

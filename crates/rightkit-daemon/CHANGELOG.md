@@ -1,6 +1,13 @@
 # Changelog
 
 ## 0.9.11
+- macOS: a host reads its start time from the system instead of starting `ps` and `date`. A program started while another thread opens a listener could hold that port for a moment after the host had shut down.
+- A call whose result was announced in pieces and then could not be fetched (handoff, lost connection, deadline) returns the new non-retryable `result_undelivered` (`ERROR_RESULT_UNDELIVERED`, the cause in `details.cause`). `ClientPool` and the retrying calls no longer send the completed method again, idempotent or not. A request refused before dispatch is still resent. Not compiled or run.
+- A client returns `bad_response` for a reply that is valid JSON but not a response, `ready` or `event` envelope, and the host's own error for an error that answers no request (`id` 0), and closes the connection in both cases instead of waiting. Not compiled or run.
+- Unix: `spawn_detached` waits for its child on a background thread, so a host that exits is not left as a zombie that still reads as alive. Not compiled or run.
+- A client returns `bad_response` and closes the connection when a reply line cannot be parsed, instead of waiting for the deadline. A line cut off by the end of the stream is still the retryable `connection_closed`. Not compiled or run.
+- Windows: the console handler of `stop_on_signals` holds its return for up to 5 s on close, logoff and shutdown, so the ordered stop can run. Not compiled or run.
+- A host taking no more work waits for admitted replies to be written before it releases, and refuses a request whose secret arrives after the takeover was accepted. Not compiled or run.
 - Additive, moved from a host, not compiled: `discovery_bearer`. (bogusyogi/coderight#567)
 - Additive, moved from a host, not compiled: `host_call`, a call to the sibling daemon.
 - Additive, moved from a host. `tool_handover`: `Ownership`, `wait_while` and `last_plain_line`, for a tool only one copy may own; `tool_copies::beside_program`, the copy shipped with the program. Written, not compiled.
