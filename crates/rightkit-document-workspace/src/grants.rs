@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::path_text::read_text;
+
 /// Path grants as the host's broker exposes them. Every error is the broker's user-facing
 /// message; the workspace maps it with [`crate::broker_error`].
 pub trait PathGrants {
@@ -41,9 +43,19 @@ pub trait PathGrants {
     fn granted_at_or_above_by_text(&self, path: &str) -> bool;
 }
 
+/// Refuse, by text alone, a network path that nothing granted lies at or below: canonicalizing it
+/// would already contact its server.
+pub(crate) fn require_granted_by_text(path: &str, grants: &dyn PathGrants) -> Result<(), String> {
+    if read_text(path).0 && !grants.granted_at_or_above_by_text(path) {
+        return Err("path is not authorized; open it through the app first".into());
+    }
+    Ok(())
+}
+
 /// Authorize an existing file for reading: canonicalize it, require a live grant, and answer its
-/// display path.
+/// display path. A network path that was not granted is refused before the disk is asked.
 pub fn authorize_existing_for_read(path: &str, grants: &dyn PathGrants) -> Result<String, String> {
+    require_granted_by_text(path, grants)?;
     let normalized = grants.normalize_existing_file(path)?;
     grants.require_granted_normalized(&normalized, "path")?;
     Ok(grants.path_to_string(&normalized))

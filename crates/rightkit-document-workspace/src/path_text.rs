@@ -28,16 +28,27 @@ pub(crate) fn climbs(component: &str) -> bool {
     component.trim_end_matches(' ') == ".."
 }
 
+/// Whether two [`read_text`] components name the same entry, folding case where the system does.
+fn same_component((a, b): (&String, &String)) -> bool {
+    let fold = cfg!(any(windows, target_os = "macos"));
+    a == b || fold && a.to_lowercase() == b.to_lowercase()
+}
+
+/// Whether two paths spell the same folder, by text only.
+pub(crate) fn same_folder(a: &str, b: &str) -> bool {
+    let (_, a) = read_text(a);
+    let (_, b) = read_text(b);
+    a.len() == b.len() && a.iter().zip(&b).all(same_component)
+}
+
 /// What follows the folder `root` in `path`, by text only; `None` when `path` is elsewhere or
 /// holds a `..` that could climb back out.
 pub(crate) fn text_below(root: &str, path: &str) -> Option<String> {
     let (_, root) = read_text(root);
     let (_, path) = read_text(path);
-    let fold = cfg!(any(windows, target_os = "macos"));
-    let same = |(a, b): (&String, &String)| a == b || fold && a.to_lowercase() == b.to_lowercase();
     if path.len() <= root.len()
         || path.iter().any(|c| climbs(c))
-        || !root.iter().zip(&path).all(same)
+        || !root.iter().zip(&path).all(same_component)
     {
         return None;
     }

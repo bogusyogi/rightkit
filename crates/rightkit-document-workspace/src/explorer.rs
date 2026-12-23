@@ -14,10 +14,10 @@
 //! NETWORK PATHS: looking at `\\server\share` on Windows contacts the server and can send it the
 //! user's login, so a network or device path from the page is checked by its text before the disk
 //! is touched. A folder is listed or watched only when it is at or above a granted file; a file is
-//! opened or revealed only when it lies directly in such a folder; a `..` is refused. The user's
-//! Desktop, Documents and Downloads, which an organisation may keep on a share, pass with all they
-//! hold. Pinned folders do not count: the page can pin any path. Local paths are not restricted,
-//! and what lies on a mapped drive keeps its drive spelling.
+//! opened or revealed only when it lies directly in such a folder; a `..` is refused. A pinned
+//! folder (as the [`Db`] stores it) and the user's home, Desktop, Documents, Downloads and
+//! OneDrive folders, which an organisation may keep on a share, pass with all they hold. Local
+//! paths are not restricted, and what lies on a mapped drive keeps its drive spelling.
 
 use std::path::{Path, PathBuf};
 
@@ -27,11 +27,17 @@ use crate::document_io::natural_cmp;
 use crate::documents::DocumentBackend;
 use crate::error::{broker_error, WorkspaceError};
 use crate::grants::PathGrants;
-use crate::path_text::{climbs, read_text, text_below};
+use crate::path_text::{climbs, read_text, same_folder, text_below};
+use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
 
-/// Refuse, by text alone, a network folder the user has not opened a file in or below.
-fn require_opened_folder(grants: &dyn PathGrants, dir: &str) -> Result<(), WorkspaceError> {
+/// Refuse, by text alone, a network folder the user has not opened a file in or below, pinned, or
+/// got from the system as their own.
+pub(crate) fn require_opened_folder(
+    db: &Db,
+    grants: &dyn PathGrants,
+    dir: &str,
+) -> Result<(), WorkspaceError> {
     let (network, parts) = read_text(dir);
     if !network {
         return Ok(());
@@ -40,7 +46,9 @@ fn require_opened_folder(grants: &dyn PathGrants, dir: &str) -> Result<(), Works
     let named = parts.get(2).is_some_and(|server| !server.is_empty());
     if named
         && !parts.iter().any(|c| climbs(c))
-        && (grants.granted_at_or_above_by_text(dir) || within(&user_folders(), dir))
+        && (grants.granted_at_or_above_by_text(dir)
+            || within(&user_folders(), dir)
+            || within(&pinned_folders(db), dir))
     {
         return Ok(());
     }
@@ -50,13 +58,17 @@ fn require_opened_folder(grants: &dyn PathGrants, dir: &str) -> Result<(), Works
 /// The user's own folders as the system names them, never as the page does.
 fn user_folders() -> Vec<String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    let folders = [
+    let known = [
         dirs::desktop_dir(),
         dirs::document_dir(),
         dirs::download_dir(),
     ];
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let folders: [Option<PathBuf>; 0] = [];
+    let known: [Option<PathBuf>; 0] = [];
+    let mut folders = vec![dirs::home_dir()];
+    folders.extend(known);
+    #[cfg(target_os = "windows")]
+    folders.push(one_drive());
     folders
         .iter()
         .flatten()
@@ -64,11 +76,28 @@ fn user_folders() -> Vec<String> {
         .collect()
 }
 
-/// Whether `dir` is one of `folders` or lies below one, by text alone.
+#[cfg(target_os = "windows")]
+fn one_drive() -> Option<PathBuf> {
+    std::env::var_os("OneDrive").map(PathBuf::from)
+}
+
+/// The folders the user pinned, from the store. An unreadable store pins nothing.
+fn pinned_folders(db: &Db) -> Vec<String> {
+    db.list_pins()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|pin| pin.kind == "dir")
+        .map(|pin| pin.path)
+        .collect()
+}
+
+/// Whether `dir` is one of the network `folders` or lies below one, by text alone. A local folder
+/// never counts: `/` would otherwise hold every network path.
 fn within(folders: &[String], dir: &str) -> bool {
     folders
         .iter()
-        .any(|folder| text_below(folder, dir).is_some() || read_text(folder).1 == read_text(dir).1)
+        .filter(|folder| read_text(folder).0)
+        .any(|folder| same_folder(folder, dir) || text_below(folder, dir).is_some())
 }
 
 /// The spelling an entry of `dir` is handed out in: its real path, but on a mapped drive, whose real
@@ -82,16 +111,20 @@ fn entry_path(dir: &str, name: &str, real: String) -> String {
 
 /// Refuse, by text alone, a network item that is neither a folder that [`require_opened_folder`]
 /// accepts nor lies directly in one.
-fn require_in_opened_folder(grants: &dyn PathGrants, path: &str) -> Result<(), WorkspaceError> {
+fn require_in_opened_folder(
+    db: &Db,
+    grants: &dyn PathGrants,
+    path: &str,
+) -> Result<(), WorkspaceError> {
     let (network, parts) = read_text(path);
-    if !network || require_opened_folder(grants, path).is_ok() {
+    if !network || require_opened_folder(db, grants, path).is_ok() {
         return Ok(());
     }
     // Two empty components, the server, then the item: a server alone lies in no folder.
     if parts.len() < 4 || parts.iter().any(|c| climbs(c)) {
         return Err(not_opened());
     }
-    require_opened_folder(grants, &parts[..parts.len() - 1].join("\\"))
+    require_opened_folder(db, grants, &parts[..parts.len() - 1].join("\\"))
 }
 
 fn not_opened() -> WorkspaceError {
@@ -309,7 +342,7 @@ fn collect_locations(location: &HomeLocation) -> Vec<ExplorerLocation> {
 
     #[cfg(target_os = "windows")]
     {
-        if let Some(one) = std::env::var_os("OneDrive").map(PathBuf::from) {
+        if let Some(one) = one_drive() {
             push_location(&mut out, "onedrive".into(), "OneDrive", "onedrive", one);
         }
         // GetLogicalDrives bitmask + GetDriveTypeW avoid probing every letter with
@@ -505,13 +538,14 @@ fn finish_listing(
 /// duration) so the host can log it.
 pub fn explorer_list_dir(
     app_name: &str,
+    db: &Db,
     grants: &dyn PathGrants,
     docs: &dyn DocumentBackend,
     dir: &str,
     keep: Option<&str>,
     on_timing: &dyn Fn(&str),
 ) -> Result<ExplorerListing, WorkspaceError> {
-    require_opened_folder(grants, dir)?;
+    require_opened_folder(db, grants, dir)?;
     let started = std::time::Instant::now();
     let (raws, truncated) = scan_dir_keeping(app_name, dir, LIST_DIR_CAP, child_name(keep))?;
     let listing = finish_listing(dir, raws, truncated, docs);
@@ -532,11 +566,12 @@ pub fn explorer_list_dir(
 /// covers the same real file the listing showed.
 pub fn explorer_open_file(
     app_name: &str,
+    db: &Db,
     grants: &dyn PathGrants,
     docs: &dyn DocumentBackend,
     path: &str,
 ) -> Result<String, WorkspaceError> {
-    require_in_opened_folder(grants, path)?;
+    require_in_opened_folder(db, grants, path)?;
     let canon = std::fs::canonicalize(path).map_err(|e| fs_io_error(app_name, path, e))?;
     if !canon.is_file() {
         return Err(WorkspaceError::FileNotFound(format!("not a file: {path}")));
@@ -554,11 +589,12 @@ pub fn explorer_open_file(
 /// watches.
 pub fn explorer_watch_dir(
     app_name: &str,
+    db: &Db,
     grants: &dyn PathGrants,
     watcher: &dyn WorkspaceWatcher,
     dir: &str,
 ) -> Result<(), WorkspaceError> {
-    require_opened_folder(grants, dir)?;
+    require_opened_folder(db, grants, dir)?;
     let canon = std::fs::canonicalize(dir).map_err(|e| fs_io_error(app_name, dir, e))?;
     if !canon.is_dir() {
         return Err(WorkspaceError::FileNotFound(format!("not a folder: {dir}")));
@@ -570,12 +606,17 @@ pub fn explorer_watch_dir(
 
 /// Stop watching a folder. Idempotent: unwatching an unwatched (or deleted) folder is a no-op, so
 /// the frontend can fire this on collapse without tracking state.
-pub fn explorer_unwatch_dir(grants: &dyn PathGrants, watcher: &dyn WorkspaceWatcher, dir: &str) {
+pub fn explorer_unwatch_dir(
+    db: &Db,
+    grants: &dyn PathGrants,
+    watcher: &dyn WorkspaceWatcher,
+    dir: &str,
+) {
     // The watch is keyed by the canonical dir string, but the folder may have been deleted since
     // it was armed: pass the raw string too so the entry is found either way. A network folder
     // that is not open (any more) is never looked at; its raw string still stops the watch.
     let mut keys = vec![dir.to_string()];
-    if require_opened_folder(grants, dir).is_ok() {
+    if require_opened_folder(db, grants, dir).is_ok() {
         if let Ok(canon) = std::fs::canonicalize(dir) {
             keys.insert(0, path_to_string(&canon));
         }
@@ -589,10 +630,11 @@ pub fn explorer_unwatch_dir(grants: &dyn PathGrants, watcher: &dyn WorkspaceWatc
 /// folder (see the module doc).
 pub fn explorer_reveal(
     app_name: &str,
+    db: &Db,
     grants: &dyn PathGrants,
     path: &str,
 ) -> Result<(), WorkspaceError> {
-    require_in_opened_folder(grants, path)?;
+    require_in_opened_folder(db, grants, path)?;
     let canon = std::fs::canonicalize(path).map_err(|e| fs_io_error(app_name, path, e))?;
     // Selects the item in its parent window (a folder too); the scope is the one path.
     let scope = rightkit_child_process::reveal::PathScope::new([&canon])
@@ -605,6 +647,9 @@ pub fn explorer_reveal(
 mod network_folder_tests {
     use super::*;
     use crate::documents::{FileFingerprint, RawDocument, WriteDocumentResult};
+    use crate::folder_search::{run_folder_search, FolderSearchRequest};
+    use crate::grants::authorize_existing_for_read;
+    use crate::library::toggle_pin_dir;
     use crate::path_text::text_below;
     use std::cell::RefCell;
 
@@ -714,10 +759,55 @@ mod network_folder_tests {
         matches!(result, Err(WorkspaceError::BrokerDenied(_)))
     }
 
+    fn store() -> (tempfile::TempDir, Db) {
+        let temp = tempfile::tempdir().unwrap();
+        let (db, _) = Db::open_path(&temp.path().join("w.db")).unwrap();
+        (temp, db)
+    }
+
+    #[test]
+    fn a_pinned_network_folder_opens_what_is_below_it_and_unpins_by_text() {
+        let (_temp, db) = store();
+        let grants = Grants(&[]);
+        let pin = |path| toggle_pin_dir(&db, &grants, "App", path, "docs");
+        assert!(denied(pin(r"\\gone\share\docs")));
+        db.toggle_pin_dir(r"\\gone\share\docs", "docs").unwrap();
+        let below = r"\\gone\share\docs\sub";
+        assert!(require_opened_folder(&db, &grants, below).is_ok());
+        let beside = r"\\gone\share\docs2";
+        assert!(denied(require_opened_folder(&db, &grants, beside)));
+        assert!(!pin("//gone/share/docs/").unwrap());
+        assert!(denied(require_opened_folder(&db, &grants, below)));
+    }
+
+    #[test]
+    fn a_search_of_an_unopened_network_folder_is_refused_before_the_disk() {
+        let (_temp, db) = store();
+        let request = FolderSearchRequest {
+            root: r"\\evil\share".into(),
+            query: "x".into(),
+            match_case: false,
+            whole_word: false,
+            pattern: false,
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let searched = run_folder_search(&request, &db, &Grants(&[]), &cancel, &mut |_| true);
+        assert!(denied(searched));
+    }
+
+    #[test]
+    fn an_unopened_network_file_is_not_authorized_for_reading_before_the_disk() {
+        // `Grants::normalize_existing_file` panics, so reaching the disk step fails the test.
+        let error = authorize_existing_for_read(r"\\evil\share\a.md", &Grants(&[GRANTED]))
+            .expect_err("refused");
+        assert!(error.contains("not authorized"), "{error}");
+    }
+
     #[test]
     fn unopened_network_paths_are_refused_before_the_disk() {
         let grants = Grants(&[GRANTED]);
         let watcher = Watcher::default();
+        let (_temp, db) = store();
         for dir in [
             r"\\evil\share",
             "//evil/share",
@@ -735,17 +825,17 @@ mod network_folder_tests {
             r"\\",
         ] {
             let file = format!(r"{dir}\b.md");
-            let listed = explorer_list_dir("App", &grants, &Docs, dir, None, &|_| {});
+            let listed = explorer_list_dir("App", &db, &grants, &Docs, dir, None, &|_| {});
             assert!(denied(listed), "list {dir}");
-            let watched = explorer_watch_dir("App", &grants, &watcher, dir);
+            let watched = explorer_watch_dir("App", &db, &grants, &watcher, dir);
             assert!(denied(watched), "watch {dir}");
-            let opened = explorer_open_file("App", &grants, &Docs, &file);
+            let opened = explorer_open_file("App", &db, &grants, &Docs, &file);
             assert!(denied(opened), "open {file}");
             assert!(
-                denied(explorer_reveal("App", &grants, &file)),
+                denied(explorer_reveal("App", &db, &grants, &file)),
                 "reveal {file}"
             );
-            explorer_unwatch_dir(&grants, &watcher, dir);
+            explorer_unwatch_dir(&db, &grants, &watcher, dir);
             assert_eq!(watcher.unwatched.take(), [dir], "unwatch {dir}");
         }
         assert!(watcher.watched.borrow().is_empty());
@@ -754,20 +844,24 @@ mod network_folder_tests {
     #[test]
     fn the_folders_of_a_granted_network_file_pass_the_text_check() {
         let grants = Grants(&[GRANTED]);
+        let (_temp, db) = store();
         for dir in [
             r"\\server\share\docs",
             "//server/share/docs/",
             r"\\?\UNC\server\share\docs",
             r"\\server\share",
         ] {
-            assert!(require_opened_folder(&grants, dir).is_ok(), "{dir}");
+            assert!(require_opened_folder(&db, &grants, dir).is_ok(), "{dir}");
         }
         for item in [
             GRANTED,
             r"\\server\share\docs\b.md",
             r"\\server\share\other.md",
         ] {
-            assert!(require_in_opened_folder(&grants, item).is_ok(), "{item}");
+            assert!(
+                require_in_opened_folder(&db, &grants, item).is_ok(),
+                "{item}"
+            );
         }
     }
 
@@ -800,7 +894,9 @@ mod network_folder_tests {
         std::fs::write(temp.path().join("a.md"), "x").unwrap();
         std::fs::write(temp.path().join("b.bin"), "x").unwrap();
         let dir = temp.path().to_string_lossy().into_owned();
-        let listing = explorer_list_dir("App", &Grants(&[]), &Docs, &dir, None, &|_| {}).unwrap();
+        let (_store, db) = store();
+        let grants = Grants(&[]);
+        let listing = explorer_list_dir("App", &db, &grants, &Docs, &dir, None, &|_| {}).unwrap();
         let rows: Vec<(&str, &str)> = listing
             .entries
             .iter()
