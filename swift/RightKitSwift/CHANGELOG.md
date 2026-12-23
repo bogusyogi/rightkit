@@ -6,7 +6,7 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 
 - RightKitCredentials: `AppLockCoordinator.approve(reason:)` passes only for an owner verified now, through `OwnerAuthenticating.authenticateFresh` (biometric reuse zero; an authenticator without it approves nothing). `SystemOwnerAuthentication(passesWhenPasscodeVanishes:)`.
 - RightKitHotkeys: `RightKitWatchedEventTap` (the tap is created again after wake, session return and unlock; handler latency is reported) and `RightKitSystemReturn`.
-- RightKitSystem: `RightKitProcesses.isVerifiedAlive`, which trusts no pid it cannot match by start time or working directory.
+- RightKitSystem: `RightKitProcesses.isVerifiedAlive`, which trusts no pid it cannot match by start time or working directory. `startTime` falls back to the kernel process table when `proc_pidinfo` is refused.
 - RightKitUpdate: `GitHubReleaseFeed(endpoint:)`, `MacDiskImage.withMounted` and `MacBundleIntegrity`.
 - RightKitVaultProvider: `VaultCopyBackend`, `VaultCopyIdentitySource` and `VaultWriter`, generic over `VaultCopyLibrary`, the small protocol an app's own C functions satisfy. They own the order (refuse, verify, open, run, close, zero), the answer parsing and the login filter. A field with a NUL byte is refused before any prompt. Prompt text stays with the app.
 - RightKitOverlay and RightKitAudio (rightkit#413): `RightKitOverlayPanelConfiguration.excludesFromCapture` (default off) and `RightKitOneShotSound.play(contentsOf:)`. Additive.

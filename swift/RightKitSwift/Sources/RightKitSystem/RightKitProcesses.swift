@@ -148,7 +148,16 @@ public enum RightKitProcesses {
     }
 
     /// When `pid` started, or nil when it cannot be read.
-    public static func startTime(pid: pid_t) -> Date? { bsdInfo(pid).map(startDate) }
+    public static func startTime(pid: pid_t) -> Date? { bsdInfo(pid).map(startDate) ?? kernelStartTime(pid) }
+
+    private static func kernelStartTime(_ pid: pid_t) -> Date? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let started = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
+    }
 
     /// `kill(pid, 0)`: true for a live process, including one owned by someone else (EPERM).
     public static func exists(pid: pid_t) -> Bool {
