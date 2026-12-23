@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rightkit.dev/schemas/rightax-manifest-v3.json",
+  "title": "RightAxManifestV3",
+  "description": "Per-repo .rightax.json contract. schemaVersion pins the shape so a breaking change is explicit, never silent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "surfaces", "ax"],
+  "$defs": {
+    "envNames": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" } },
+    "identity": { "type": "string", "pattern": "^[\\x21-\\x7E]([\\x20-\\x7E]*[\\x21-\\x7E])?$" },
+    "severity": { "enum": ["hard", "report-only"] },
+    "program": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "args"],
+      "properties": {
+        "command": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "passEnv": { "$ref": "#/$defs/envNames" }
+      }
+    }
+  },
+  "properties": {
+    "schemaVersion": { "const": 3 },
+    "surfaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mcp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command", "args", "cwd"],
+          "properties": {
+            "command": { "type": "string", "minLength": 1 },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "cwd": { "const": "${ARTIFACT_ROOT}" },
+            "tools": { "type": "integer", "minimum": 0 },
+            "passEnv": { "$ref": "#/$defs/envNames" },
+            "probeTools": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "cli": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command"],
+          "properties": {
+            "command": { "type": "string", "minLength": 1 },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "passEnv": { "$ref": "#/$defs/envNames" },
+            "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 600000 },
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["args"],
+                "properties": {
+                  "args": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+                  "json": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "skills": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ax": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scenariosDir", "gates"],
+      "properties": {
+        "scenariosDir": { "type": "string", "minLength": 1 },
+        "generatedPaths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "matrix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["adapters", "trialsPerAgent", "limits", "verifier"],
+          "properties": {
+            "adapters": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "model", "version", "command", "args"],
+                "properties": {
+                  "id": { "$ref": "#/$defs/identity" },
+                  "model": { "$ref": "#/$defs/identity" },
+                  "version": { "$ref": "#/$defs/identity" },
+                  "command": { "type": "string", "minLength": 1 },
+                  "args": { "type": "array", "items": { "type": "string" } },
+                  "passEnv": { "$ref": "#/$defs/envNames" }
+                }
+              }
+            },
+            "trialsPerAgent": { "type": "integer", "minimum": 5 },
+            "limits": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["timeoutMs", "maxToolCalls", "maxTokens", "maxCostUsd"],
+              "properties": {
+                "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 3600000 },
+                "maxToolCalls": { "type": "integer", "minimum": 0 },
+                "maxTokens": { "type": "integer", "minimum": 0 },
+                "maxCostUsd": { "type": "number", "minimum": 0 }
+              }
+            },
+            "verifier": { "$ref": "#/$defs/program" },
+            "judge": { "$ref": "#/$defs/program" }
+          }
+        },
+        "adversarial": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["casesDir", "gate"],
+          "properties": { "casesDir": { "type": "string", "minLength": 1 }, "gate": { "$ref": "#/$defs/severity" } }
+        },
+        "conformanceExamples": {
+          "type": "object",
+          "propertyNames": { "type": "string", "minLength": 1 },
+          "additionalProperties": { "type": "object" }
+        },
+        "gates": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "static": { "$ref": "#/$defs/severity" },
+            "conformance": { "$ref": "#/$defs/severity" },
+            "behavioral": { "$ref": "#/$defs/severity" },
+            "adversarial": { "$ref": "#/$defs/severity" }
+          }
+        },
+        "claimBoundaryRequired": { "type": "boolean" }
+      }
+    }
+  }
+}

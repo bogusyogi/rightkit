@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { entries } from './entries.mjs';
+import { checkRules } from './rules.mjs';
+import { moduleExports } from './exports.mjs';
 
 const recipeId = 'agent-ui-core-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./appName", "./components/CommandPalette", "./components/Icon", "./components/PaneErrorBoundary", "./components/PaneLoading", "./components/app/AppShellHeader", "./components/app/WorkspaceTrustGate", "./components/app/types", "./extensions/ExtensionSlot", "./hooks/palette/usePaletteRecents", "./hooks/runtime/useSchedulesRuntime", "./hooks/runtime/useWebhookTriggersRuntime", "./hooks/useConfirmationDialog", "./hooks/useGoalManagement", "./hooks/useLicenseState", "./hooks/useLspSettings", "./hooks/useSubAgents", "./host/tauriHost", "./lib/accounts/accounts", "./lib/analytics/analyticsProjection", "./lib/api-contract", "./lib/appSurfaceProps/backgroundTasksTypes", "./lib/claudeModels", "./lib/cliProviders", "./lib/cliUpdate/updateProjection", "./lib/composer/completionRanking", "./lib/composer/editorProjection", "./lib/concurrency/runtimeGuards", "./lib/conductorModels", "./lib/conductorOptions", "./lib/connection/connectionAttemptState", "./lib/connection/connectionErrorProjection", "./lib/connection/recovery/recoveryPolicy", "./lib/daemon", "./lib/daemon/browserWorkspace", "./lib/daemon/cli-providers", "./lib/daemon/config-host", "./lib/daemon/delivery-environments-attention", "./lib/daemon/drivers", "./lib/daemon/inference", "./lib/daemon/marketplaces", "./lib/daemon/memright", "./lib/daemon/streamReconcile", "./lib/daemon/transport", "./lib/daemon/workflows", "./lib/daemon/workspace-files", "./lib/git/gitIndexMutationQueue", "./lib/messageNotices", "./lib/notifications", "./lib/orchestrationNotices", "./lib/performance/longTranscriptRender", "./lib/pluginContributionProjection", "./lib/pluginContributionTypes", "./lib/promptTemplates/compilePrompt", "./lib/promptTemplates/roles", "./lib/promptTemplates/styles", "./lib/promptTemplates/templates", "./lib/providerPresets", "./lib/remote/remoteClient", "./lib/secureStore", "./lib/sessionShareCode", "./lib/sessionTitle", "./lib/shellWindow", "./lib/shortcuts/bindings", "./lib/shortcuts/dispatcher", "./lib/shortcuts/schema", "./lib/statusToast", "./lib/streamDeltaBatcher", "./lib/terminal/suggest/ghostText", "./lib/terminal/suggest/suggestionEngine", "./lib/tools/managedToolHealth", "./lib/tools/useManagedToolHealth", "./lib/transcriptGroups", "./lib/transcriptMessages", "./lib/transcriptSearch", "./lib/types", "./lib/types/cliProviders", "./lib/types/inference", "./lib/types/references", "./lib/types/settings-plugins", "./lib/types/workspace-files", "./lib/usage/turnUsageProjection", "./lib/usage/usageProjection", "./lib/utils", "./lib/visibleInterval", "./lib/worktrees/worktreeProjectionManager", "./package.json", "./qaBuild", "./state/accountSelectionStore", "./state/attentionStore", "./state/browserStore", "./state/composerModeStore", "./state/composerScopeStore", "./state/composerStore", "./state/connectionProfiles", "./state/deliveryStore", "./state/diagnosticsStore", "./state/editorBufferStore", "./state/environmentsStore", "./state/executionStore", "./state/goalsStore", "./state/importedThemeStore", "./state/layoutStore", "./state/legal", "./state/license", "./state/localModelStore", "./state/paletteStore", "./state/platform", "./state/proBridge", "./state/projectRecentsStore", "./state/rateLimitStore", "./state/referenceStore", "./state/rightPanelStore", "./state/sessionAttentionStore", "./state/sidePanelStore", "./state/streamingStore", "./state/subagentsStore", "./state/telegramStore", "./state/themeStore", "./state/updates", "./state/workspaceStore", "./types/browserWorkspace"];
+const surface = Object.keys(entries).sort();
 const expected = ["setHostAppName", "hostAppName", "TaskIndicator"];
 
 try {
@@ -39,7 +43,26 @@ try {
     return { checked: expected, exportKeys: surface.length };
   });
 
-  assert.equal(result.scenarios.length, 1);
+  await run('every-entry-point-resolves-and-exports-its-reviewed-names', async () => {
+    const base = '@rightkit/agent-ui-core';
+    let names = 0;
+    for (const [subpath, reviewed] of Object.entries(entries)) {
+      const file = fileURLToPath(import.meta.resolve(subpath === '.' ? base : base + subpath.slice(1)));
+      const source = readFileSync(file, 'utf8');
+      if (reviewed.file) { assert.ok(source.length > 0, `${subpath} is empty`); continue; }
+      const { values, open } = moduleExports(file);
+      if (open) for (const name of reviewed.values) assert.ok(values.includes(name), `${subpath} lacks ${name}`);
+      else assert.deepEqual(values, reviewed.values, `${subpath} exports differ from the reviewed names`);
+      const types = reviewed.types?.length ? readFileSync(file.replace(/\.js$/, '.d.ts'), 'utf8') : '';
+      for (const name of reviewed.types ?? []) assert.match(types, new RegExp(`\\b${name}\\b`), `${subpath} lacks type ${name}`);
+      names += reviewed.values.length + (reviewed.types?.length ?? 0);
+    }
+    return { entryPoints: surface.length, names };
+  });
+
+  await run('pure-rules-give-their-reviewed-results', () => checkRules(subpath => import(subpath === '.' ? '@rightkit/agent-ui-core' : '@rightkit/agent-ui-core' + subpath.slice(1))));
+
+  assert.equal(result.scenarios.length, 3);
   result.ok = true;
 } catch (error) {
   result.errors.push(failure(error));

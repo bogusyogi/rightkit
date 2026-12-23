@@ -2,6 +2,7 @@
 
 ## 0.2.7 (unpublished)
 - `./queue`: `allowedVideoQuality`, `isSignedIn`, `sourceRowLine`, `canRetryJob`, `retryJob`, `transcriptViewState`, `userFacingError`, `hasUrlScheme`, and `linkCount` from `usePasteBarController`: rules a host's own screens repeated. Additive.
+- `useQueueController`: `transcribeSaved` (new `QueueClient.transcribeSavedMedia`) starts a transcription of a saved download, ignores a second call while one is being submitted, and replaces that download's failed attempts. The queue store owns the attempts, so Remove, Clear and retry-all work on them; `retryJob` and retry-all retry on the download. `useWorkspaceController` takes `transcribeSaved`; a finished download can be transcribed while it is still listed as a queue job, a finished attempt gets no row of its own, and a history reload keeps the pages that were loaded. `transcriptViewState` gives `canTranscribe`, false for saved images.
 - `./delivery`: the delivery row rules without the screens, `plainAppName`, date ranges, day groups, export text and `useDeliveryHistory` for a host that draws its own history. Moved from an app. Additive.
 
 - `./queue`: `useHistoryLibrary`, history paging and filter helpers, `buildDesktopSourceGroups`. Additive.

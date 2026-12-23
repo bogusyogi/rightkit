@@ -2,7 +2,7 @@
 
 One Go module, `plugin-install`, registers a product's agent plugin with every coding harness on a computer, reads back what each harness recorded, and removes the product's own earlier registrations. It was cut out of Legion's updater, where macOS and Windows installs had used it. Go products import the package. Other products build `cmd/right-plugin` and run it.
 
-The product ships its plugin: a payload folder with the marketplace files, and the plugin in it. `@rightkit/ax` creates and checks those files. This module never rewrites a hook file, so `args`, `if` filters and `commandWindows` reach the harness as shipped.
+The product ships its plugin: a payload folder with the marketplace files, and the plugin in it. `right-ax` (the Go module in `ax/`) creates and checks those files. This module never rewrites a hook file, so `args`, `if` filters and `commandWindows` reach the harness as shipped.
 
 ## Product description
 

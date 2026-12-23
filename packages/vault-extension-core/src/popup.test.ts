@@ -62,6 +62,19 @@ test("popup: two clicks send one fill, which closes the popup", async () => {
   assert.equal(f.closed(), 1);
 });
 
+test("popup: a fill goes out while a save still waits, and a second save does not", async () => {
+  const f = fake(OPEN, { [POPUP_MESSAGES.save]: new Promise(() => {}) });
+  await f.start();
+  const view = f.views[0];
+  assert.ok(view?.kind === "ready");
+  view.pending?.save();
+  view.pending?.save();
+  view.logins[0]?.fill();
+  await settle();
+  assert.deepEqual(f.sent.slice(1).map((m) => m.type), [POPUP_MESSAGES.save, POPUP_MESSAGES.fill]);
+  assert.deepEqual([f.views.at(-1), f.closed()], [{ kind: "waiting" }, 1]);
+});
+
 test("popup: a card carries the code choice, an address its address, and a save says it was sent", async () => {
   const card = fake(OPEN);
   await card.start();

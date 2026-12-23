@@ -89,7 +89,8 @@ interface Summary {
 }
 
 export async function startPopup(api: PopupBrowser, options: PopupOptions): Promise<void> {
-  let running = false;
+  // One fill at a time and one answer to the capture at a time; a fill still goes out while a save waits for the app.
+  const running = { fill: false, capture: false };
 
   async function send(message: Record<string, unknown>): Promise<Record<string, unknown>> {
     const reply = (await api.runtime.sendMessage(message)) as PopupReply | undefined;
@@ -103,21 +104,21 @@ export async function startPopup(api: PopupBrowser, options: PopupOptions): Prom
     options.onView({ kind: "refused", code, back: () => void render(tabId) });
   }
 
-  async function once(tabId: number, work: () => Promise<void>): Promise<void> {
-    if (running) return;
-    running = true;
+  async function once(action: keyof typeof running, tabId: number, work: () => Promise<void>): Promise<void> {
+    if (running[action]) return;
+    running[action] = true;
     try {
       await work();
     } catch (error) {
       refuse(error, tabId);
     } finally {
-      running = false;
+      running[action] = false;
     }
   }
 
   // While the background works (a card waits for the owner in the app) the page says so, and a success closes the popup.
   const fill = (tabId: number, message: Record<string, unknown>): void =>
-    void once(tabId, async () => {
+    void once("fill", tabId, async () => {
       options.onView({ kind: "waiting" });
       await send(message);
       options.close();
@@ -142,12 +143,12 @@ export async function startPopup(api: PopupBrowser, options: PopupOptions): Prom
           update: waiting.updateId !== null,
           updateTitle: waiting.updateTitle ?? "",
           save: () =>
-            void once(tabId, async () => {
+            void once("capture", tabId, async () => {
               await send({ type: POPUP_MESSAGES.save, tabId, updateId: waiting.updateId });
               options.onView({ kind: "sent" });
             }),
           dismiss: () =>
-            void once(tabId, async () => {
+            void once("capture", tabId, async () => {
               await send({ type: POPUP_MESSAGES.dismiss, tabId }).catch(() => {});
               await render(tabId);
             }),

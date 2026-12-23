@@ -71,7 +71,7 @@
       "publicUrl": "https://rke2e.example/legal/notices/",
       "treatment": "notice",
       "material": false,
-      "sha256": "b97d2d8332c32df6e4f115443a75b8d3c1705f97c966ee3db116d1b6385970f4"
+      "sha256": "e43d45f70e2d370a321c260150d0296eba5d7ffe79c4173936746bf9f6410b21"
     }
   ],
   "appendices": [
@@ -79,7 +79,7 @@
       "id": "npm",
       "title": "RkE2E npm third-party licenses",
       "path": "THIRD_PARTY_NPM_LICENSES.html",
-      "sha256": "60727bb27cf7061f43a43d11c267a2b9bd147e9b2beed93905a1ee5f2aa89701"
+      "sha256": "4bb2b7f2e32d8bafc60067cd5eb120be47311a4fa085f500e08ce7c123b914fb"
     }
   ]
 }
