@@ -56,6 +56,7 @@ export * from "./lib/searchPaging.js";
 export * from "./lib/searchRouting.js";
 export * from "./lib/searchUtils.js";
 export * from "./lib/semanticStatus.js";
+export { useSemanticModelDownload } from "./lib/semanticModelDownload.js";
 export * from "./lib/settingsWriteQueue.js";
 export * from "./lib/shortcuts.js";
 export * from "./lib/sound.js";

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.6
+- Add `useSemanticModelDownload(enabled)` and `semanticModelStatus`, moved from MailRight: the meaning-search model is fetched in the background when it is missing, with an hourly retry. An install that somebody else started counts as open and is looked at again, and there is never more than one waiting retry. (bogusyogi/mailright#81)
 
 - Fix: a search with a clock time (`10:30`) or a reply prefix (`Re:invoice`) is read by meaning search too; it was taken for an operator. Add `hasSearchOperator` and `SEARCH_TEXT_PREFIXES`. (bogusyogi/mailright#81)
 - Add `diagnosticsLogs`, the Settings diagnostics logs client: the telemetry writer, with the support bundle collected after its queue is flushed.

@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.37
+- Added `templates/nsis-own-scheme.nsh`: `RK_REMOVE_OWN_SCHEME` removes a URL scheme the app registered at run time, on uninstall and only while it still opens that install. Moved from MailRight (bogusyogi/mailright#81). An installer build with it: not run.
 - Moved from an app (bogusyogi/heardright#349). `stage-xcframework --config <file>` builds a Rust static library into an XCFramework, writes a receipt of its sources inside it, and `--check` says whether the committed one is stale; the check needs no Rust and no Xcode. Building with it: not run.
 - Added `right-release model preflight r2|worker` with the `modelDelivery` section: the model objects, the public routes and the grant route answer as the app expects. Not run against a live service.
 - Added `upload --platform ios --marketing-version <v> --build-number <n> [--internal-only|--make-internal-only]`: assigns an existing TestFlight build to the configured groups. `iosPackage.projectRoot` lets the Xcode project sit elsewhere in the same repository; `iosPackage.buildSettingsFromEnv` passes build settings from the environment, fails when one is missing and never prints a value. Changed: `distribution.refusedEnv` replaces app-specific variable names. Not run against Apple.

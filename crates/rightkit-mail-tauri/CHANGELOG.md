@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- **Breaking:** the shell plugin and its policy (webview hardening, suspend delay, close to tray, quit drain, stall and idle log lines, menu clicks) and the list of preference keys belong to this crate, moved from MailRight. `ShellConfig` has `app_name`, `tray` and `menu` (`MenuConfig`) instead of `shell_plugin`, `SettingsConfig` has no `keys`, and `PreferenceKey`, `PreferenceKind`, `hold_external_links` and `reveal_on_menu` are no longer public. (bogusyogi/mailright#81)
 
 - Security: `scan_file` refuses a network or device path from its text, before the disk is asked, unless it is written below a Downloads folder that is itself on a share.
 - **Breaking:** requires `rightkit-mail-engine` 0.2; the host registers itself on that crate, so it must use the same version.
