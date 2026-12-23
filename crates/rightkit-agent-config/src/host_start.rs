@@ -74,22 +74,25 @@ pub fn remove_inherited_env(shared: &[&str], host: &[&str]) {
 }
 
 /// The variables through which RightKit crates take a debugging or recording hook, by suffix.
-const PROVIDER_HOOKS: [&str; 6] = [
+const PROVIDER_HOOKS: [&str; 7] = [
     "OAUTH_CALLBACK_HOST",
     "RECORD_REPLAY",
     "DISABLE_DEFAULT_MCP",
     "REPLAY_CORPUS_DIR",
+    "DUMP_REQUEST_DIR",
     "CONTEXT_INSPECTION_PATH",
     "CONTEXT_INSPECTION_KEY",
 ];
 
-/// How many of [`PROVIDER_HOOKS`] also go under the host's own prefix: the context inspection pair,
-/// last in the list, stays there, where the person who runs the host turns it on.
+/// How many of [`PROVIDER_HOOKS`] also go under the host's own prefix. The request dump folder and
+/// the context inspection pair, last in the list, stay there: the person who runs the host turns
+/// them on by that name.
 const HOST_PREFIXED_HOOKS: usize = 4;
 
 /// Drop the inherited provider hooks, so a variable left in the environment that starts the host
-/// cannot redirect a sign-in, record traffic or turn off the default MCP servers. Call at start-up,
-/// before any other thread exists.
+/// cannot redirect a sign-in, replay traffic or turn off the default MCP servers. What stays is
+/// `<PREFIX>_DUMP_REQUEST_DIR`, which writes whole request bodies, and the context inspection pair.
+/// Call at start-up, before any other thread exists.
 pub fn remove_inherited_provider_hooks() {
     remove_inherited_env(&PROVIDER_HOOKS, &PROVIDER_HOOKS[..HOST_PREFIXED_HOOKS]);
 }
@@ -119,10 +122,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_context_inspection_pair_stays_under_the_host_prefix() {
+    fn only_the_owner_switches_stay_under_the_host_prefix() {
         assert_eq!(
             PROVIDER_HOOKS[HOST_PREFIXED_HOOKS..],
-            ["CONTEXT_INSPECTION_PATH", "CONTEXT_INSPECTION_KEY"]
+            ["DUMP_REQUEST_DIR", "CONTEXT_INSPECTION_PATH", "CONTEXT_INSPECTION_KEY"]
         );
     }
 }
