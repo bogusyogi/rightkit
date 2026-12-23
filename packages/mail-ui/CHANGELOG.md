@@ -2,6 +2,11 @@
 
 ## 0.4.6
 
+- Add `diagnosticsLogs`, the Settings diagnostics logs client: the telemetry writer, with the support bundle collected after its queue is flushed.
+- Add `useAccountSettings().sync` (`failed` with `error` and `shortError`, `synced` with `lastSync`, or `never`), `emptyState` (`none`, `no-accounts`, `needs-credentials`, `needs-install`) and `credentialsRow`; the option `keysPage` (default false) selects the empty state.
+- Add `usePrivacySettings().appLock.tone`, `images.tone`, `trackers.tone` and `databaseTone` (`ok`, `warn` or `idle`, typed `StatusTone`).
+- Add `useLocalDataSettings().archive.state` (`complete`, `downloading` or `paused`) and `archive.action` (`pause`, `resume` or null).
+- Add `useComposeSettingsModel().outboxRows` with `state` (`scheduled` with `sendAt`, or `status`) and `givenUp`.
 - Fix: the semantic model page shows download progress, and shows the model as installed while meaning search is off. The reason meaning search could not be switched on stays on screen. (bogusyogi/mailright#61)
 
 ## 0.4.5

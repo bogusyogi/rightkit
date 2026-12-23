@@ -61,6 +61,7 @@ export * from "./lib/shortcuts.js";
 export * from "./lib/sound.js";
 export * from "./lib/syncReloadGate.js";
 export * from "./lib/telemetry.js";
+export * from "./lib/diagnosticsLogs.js";
 export { configureMailAppearance } from "./lib/theme.js";
 export type { MailAppearanceConfig } from "./lib/theme.js";
 export * from "./lib/threadLoadGate.js";
@@ -149,13 +150,14 @@ export { useMailtoSetting } from "./models/useMailtoSetting.js";
 export { useMailSidebar } from "./models/useMailSidebar.js";
 export type { MailSidebarOptions } from "./models/useMailSidebar.js";
 export { useAccountSettings } from "./models/useAccountSettings.js";
-export type { AccountSettingsOptions } from "./models/useAccountSettings.js";
+export type { AccountSettingsOptions, AccountSyncState, AccountsEmptyState } from "./models/useAccountSettings.js";
 export {
   usePrivacySettings,
   useLocalDataSettings,
   useSemanticSettings,
   useRuntimeHealth,
 } from "./models/usePrivacySettings.js";
+export type { StatusTone, ArchiveState, ArchiveAction } from "./models/usePrivacySettings.js";
 export {
   useLabelVisibility,
   useForwardingSettings,
