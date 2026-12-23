@@ -13,6 +13,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use rightkit_fs::{fold_path_text, is_network_text, links_allowed};
+
 use crate::error::ShellError;
 
 /// Upper bound on live recent-file ids. Old ones are disposable (the renderer re-lists).
@@ -78,30 +80,44 @@ fn display_matches(path: &Path, display: &str) -> bool {
 /// `path` by its text alone: one kind of slash, the Windows long-form prefix folded away, case
 /// folded where [`display_matches`] folds it.
 fn text_form(path: &str) -> String {
-    let mut text = path.replace('/', "\\");
-    if let Some(rest) = text.strip_prefix(r"\\?\") {
-        if rest
-            .get(..4)
-            .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
-        {
-            text = format!(r"\\{}", &rest[4..]);
-        // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
-        // A letter before the colon: `\\?\::{GUID}` names a shell place, not a drive.
-        } else if path.starts_with(r"\\?\")
-            && matches!(rest.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
-        {
-            text = rest.to_string();
-        }
-    }
+    let text = fold_path_text(path);
     if cfg!(any(windows, target_os = "macos")) {
-        text = text.to_lowercase();
+        text.to_lowercase()
+    } else {
+        text
     }
-    text
 }
 
-/// Whether a [`text_form`] names a network or device location.
-fn is_network(form: &str) -> bool {
-    form.starts_with(r"\\") || form.starts_with(r"\??\")
+/// Whether `path`, by its text alone, is `folder` or lies below it. A part that is only dots and
+/// spaces refuses the whole path: Windows reads `.. ` as `..`. Nothing lies below a bare `\\`.
+fn text_at_or_below(folder: &str, path: &str) -> bool {
+    let climbs = |part: &str| !part.is_empty() && part.trim_matches(['.', ' ']).is_empty();
+    let path = text_form(path);
+    let folder = text_form(folder);
+    let folder = folder.trim_end_matches('\\');
+    !folder.is_empty()
+        && !path.split('\\').any(climbs)
+        && path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+}
+
+/// Whether no link on the way to `path` leads to a network place outside `root`. Ask it before
+/// `path` is resolved: on Windows that already contacts the server.
+pub(crate) fn links_stay_in(root: &Path, path: &Path) -> bool {
+    let root = path_to_string(root);
+    links_allowed(path, &|target| text_at_or_below(&root, target))
+}
+
+/// For a path stored when it was opened, resolved and so free of links: refuse it when a link on it
+/// now leads to another computer. Following the link would already contact that computer.
+pub fn refuse_new_network_link(path: impl AsRef<Path>) -> Result<(), ShellError> {
+    if links_allowed(path.as_ref(), &|_| false) {
+        return Ok(());
+    }
+    Err(ShellError::BrokerDenied(
+        "a link on the stored path leads to another computer".into(),
+    ))
 }
 
 pub fn normalize_existing_file(path: impl AsRef<Path>) -> Result<PathBuf, ShellError> {
@@ -190,19 +206,10 @@ impl PathBroker {
     /// is only dots and spaces refuses the whole path: Windows reads `.. ` as `..`. It never looks at
     /// the disk.
     pub(crate) fn below_granted_network_folder(&self, path: &str) -> bool {
-        let wanted = text_form(path);
-        let climbs = |part: &str| !part.is_empty() && part.trim_matches(['.', ' ']).is_empty();
-        if wanted.split('\\').any(climbs) {
-            return false;
-        }
         self.allowed.lock().is_ok_and(|allowed| {
             allowed.iter().any(|granted| {
-                let granted = text_form(&path_to_string(granted));
-                let granted = granted.trim_end_matches('\\');
-                is_network(granted)
-                    && wanted
-                        .strip_prefix(granted)
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+                let granted = path_to_string(granted);
+                is_network_text(&text_form(&granted)) && text_at_or_below(&granted, path)
             })
         })
     }
@@ -262,27 +269,40 @@ impl PathBroker {
     }
 
     /// Looking at `\\server\share` on Windows contacts the server and can send it the login, so a
-    /// renderer's network path must match by text something already granted or written.
+    /// renderer's network path must match by text something already granted or written, and so must
+    /// the network place a link on a local path leads to.
     pub(crate) fn refuse_unopened_network(&self, path: &str) -> Result<(), ShellError> {
-        let wanted = text_form(path);
-        if !is_network(&wanted) {
-            return Ok(());
-        }
-        let same = |p: &PathBuf| text_form(&path_to_string(p)) == wanted;
-        if self.allowed.lock().map_err(poisoned)?.iter().any(same)
-            || self
-                .recent_writes
-                .lock()
-                .map_err(poisoned)?
-                .iter()
-                .any(same)
-        {
+        let opened = !is_network_text(&text_form(path)) || self.granted_or_written_by_text(path)?;
+        if opened && self.links_opened(path) {
             return Ok(());
         }
         Err(ShellError::BrokerDenied(format!(
             "path is not authorized; open it through {} first",
             self.app()
         )))
+    }
+
+    /// Whether every link on the way to `path` stays on this computer or leads to a network place the
+    /// user opened. It reads the links and follows none.
+    pub(crate) fn links_opened(&self, path: &str) -> bool {
+        links_allowed(Path::new(path), &|target| {
+            self.granted_at_or_above_by_text(target)
+                || self.below_granted_network_folder(target)
+                || self.granted_or_written_by_text(target).unwrap_or(false)
+        })
+    }
+
+    /// Whether `path`, by its text alone, is a granted or just written file.
+    fn granted_or_written_by_text(&self, path: &str) -> Result<bool, ShellError> {
+        let wanted = text_form(path);
+        let same = |p: &PathBuf| text_form(&path_to_string(p)) == wanted;
+        Ok(self.allowed.lock().map_err(poisoned)?.iter().any(same)
+            || self
+                .recent_writes
+                .lock()
+                .map_err(poisoned)?
+                .iter()
+                .any(same))
     }
 
     /// Canonicalise `path` and require it to be a granted existing file.
@@ -348,7 +368,9 @@ impl PathBroker {
 
     /// Mint a one-shot recent-file id for a stored path (re-canonicalised: older rows or platform
     /// spelling differences must not grant something later checks reject).
+    /// A stored path held no link: one on it now that leads to another computer is refused unread.
     pub fn register_known_path(&self, path: &str) -> Result<String, ShellError> {
+        refuse_new_network_link(path)?;
         let normalized = normalize_existing_file(path)?;
         let mut known = self.known.lock().map_err(poisoned)?;
         let id = mint_unique(&known.map, "known:")?;
@@ -471,7 +493,13 @@ impl PathBroker {
                 "path escapes the site root".into(),
             ));
         }
-        let full = std::fs::canonicalize(root.join(rel))?;
+        let full = root.join(rel);
+        if !links_stay_in(&root, &full) {
+            return Err(ShellError::BrokerDenied(
+                "path escapes the site root".into(),
+            ));
+        }
+        let full = std::fs::canonicalize(full)?;
         if !full.starts_with(&root) {
             return Err(ShellError::BrokerDenied(
                 "path escapes the site root".into(),
@@ -731,6 +759,38 @@ mod network_path_tests {
         ] {
             assert!(broker.refuse_unopened_network(path).is_err(), "{path}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_an_unopened_share_is_refused_before_it_is_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        // A link to a share is told apart by its text on every system.
+        std::os::unix::fs::symlink("//evil/share", dir.path().join("x")).unwrap();
+        let path = dir.path().join("x/a.md");
+        let path = path.to_str().unwrap();
+        let broker = PathBroker::new();
+        let token = broker.grant_site_root(dir.path()).unwrap();
+        // Following the link would answer with a not-found error instead.
+        for result in [
+            broker.require_file(path),
+            broker.require_write_target(path),
+            broker.regrant_saved_target(path),
+            broker.grant_stream(path),
+            broker.register_known_path(path),
+            broker
+                .resolve_in_site_root(&token, "x/a.md")
+                .map(|p| path_to_string(&p)),
+        ] {
+            assert!(
+                matches!(result, Err(ShellError::BrokerDenied(_))),
+                "{result:?}"
+            );
+        }
+        broker
+            .grant_normalized(PathBuf::from("//evil/share/a.md"))
+            .unwrap();
+        assert!(broker.refuse_unopened_network(path).is_ok());
     }
 
     #[test]

@@ -8,10 +8,10 @@ use serde_json::Value;
 use crate::documents::{DocumentBackend, FileFingerprint, RawDocument, WriteDocumentResult};
 use crate::error::{broker_error, WorkspaceError};
 use crate::grants::{authorize_existing_for_read, granted_file, granted_write_target, PathGrants};
-use crate::links::links_allowed;
 use crate::path_text::{read_text, recorded_form, text_below};
 use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
+use rightkit_fs::links_allowed;
 
 /// Read a granted document, attach a stream token for binary formats and restore the stored view
 /// state.

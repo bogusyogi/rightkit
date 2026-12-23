@@ -53,7 +53,7 @@ pub fn index_markdown_folder(
         .max_depth(if recursive { MAX_DEPTH } else { 1 })
         .follow_links(false)
         .into_iter()
-        .filter_entry(|e| !is_skipped_dir(e.path()));
+        .filter_entry(|e| !(e.file_type().is_dir() && is_skipped_dir(e.path())));
 
     for entry in walker {
         let entry =
@@ -115,10 +115,9 @@ pub fn index_consented_markdown_folder(
     index_markdown_folder(Path::new(&document), recursive)
 }
 
+/// Whether a folder of this name is left out. The caller knows it is a folder from the listing:
+/// asking the disk would follow a link.
 fn is_skipped_dir(path: &Path) -> bool {
-    if !path.is_dir() {
-        return false;
-    }
     let name = match path.file_name().and_then(|n| n.to_str()) {
         Some(n) => n,
         None => return false,

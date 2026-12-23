@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::links::links_allowed;
 use crate::path_text::read_text;
+use rightkit_fs::links_allowed;
 
 /// Path grants as the host's broker exposes them. Every error is the broker's user-facing
 /// message; the workspace maps it with [`crate::broker_error`].

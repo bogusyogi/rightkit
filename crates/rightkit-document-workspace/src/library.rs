@@ -78,12 +78,16 @@ pub fn toggle_pin(
 /// All pins (files AND directories) in stored pin order. File rows are returned with a live read
 /// grant, so the row is directly openable the way an explorer row is. Directory pins hold no
 /// grant (grants cover file content only). Rows whose target vanished since pinning are skipped.
-/// Looking at a stored folder pin is all right: only the user's own pins are stored, a network one
-/// only for a folder that was already open (see [`toggle_pin_dir`]).
+/// Looking at a stored pin is all right: only the user's own pins are stored, a network one only for
+/// a place that was already open (see [`toggle_pin_dir`]). It was stored without links, so one on it
+/// now that leads to another computer is not followed.
 pub fn list_pins(db: &Db, grants: &dyn PathGrants) -> Result<Vec<PinEntry>, WorkspaceError> {
     let rows = db.list_pins()?;
     let mut out = Vec::with_capacity(rows.len());
     for entry in rows {
+        if !rightkit_fs::links_allowed(std::path::Path::new(&entry.path), &|_| false) {
+            continue;
+        }
         if entry.kind == "dir" {
             if std::path::Path::new(&entry.path).is_dir() {
                 out.push(entry);

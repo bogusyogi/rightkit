@@ -29,10 +29,10 @@ use crate::document_io::natural_cmp;
 use crate::documents::DocumentBackend;
 use crate::error::{broker_error, WorkspaceError};
 use crate::grants::PathGrants;
-use crate::links::links_allowed;
 use crate::path_text::{climbs, read_text, same_folder, text_below};
 use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
+use rightkit_fs::links_allowed;
 
 /// Refuse, by text alone, a network folder the user has not opened a file in or below, pinned, or
 /// got from the system as their own.
@@ -706,7 +706,7 @@ mod network_folder_tests {
     use crate::documents::{FileFingerprint, RawDocument, WriteDocumentResult};
     use crate::folder_search::{run_folder_search, FolderSearchRequest};
     use crate::grants::authorize_existing_for_read;
-    use crate::library::toggle_pin_dir;
+    use crate::library::{list_pins, toggle_pin_dir};
     use crate::path_text::text_below;
     use std::cell::RefCell;
 
@@ -835,6 +835,24 @@ mod network_folder_tests {
         assert!(denied(require_opened_folder(&db, &grants, beside)));
         assert!(!pin("//gone/share/docs/").unwrap());
         assert!(denied(require_opened_folder(&db, &grants, below)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pin_behind_a_new_link_to_another_computer_is_left_out() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (_store, db) = store();
+        let (kept, link) = (root.join("kept"), root.join("link"));
+        std::fs::create_dir(&kept).unwrap();
+        // By its text the link names a share; here it leads to the folder, so following it would work.
+        std::os::unix::fs::symlink(format!("/{}", kept.display()), &link).unwrap();
+        for dir in [&kept, &link] {
+            db.toggle_pin_dir(dir.to_str().unwrap(), "docs").unwrap();
+        }
+        let pins = list_pins(&db, &Grants(&[])).unwrap();
+        let paths: Vec<&str> = pins.iter().map(|pin| pin.path.as_str()).collect();
+        assert_eq!(paths, [kept.to_str().unwrap()]);
     }
 
     #[test]

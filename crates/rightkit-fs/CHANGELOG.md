@@ -2,6 +2,7 @@
 
 ## 0.5.6
 
+- Add `links_allowed`, `fold_path_text` and `is_network_text` (module `links`, no feature, std only): whether a path, or a link on the way to it, names a network place, judged by text before anything resolves it. On Windows, resolving such a path contacts the server. Moved from `rightkit-document-workspace`. Additive.
 - Fixed: `JsonlJournal` repair stopped scanning at an over-long line and cut the valid records after it; it now reports `Corrupt` and leaves the file.
 - Fixed (hosts that are neither Unix nor Windows): `StateDir` refuses a path component it cannot inspect instead of treating it as not a link.
 - Add `app_dirs::user_dirs::host_home` (feature `app-dirs`): the home the host process was given (`HOME`, on Windows then `USERPROFILE`), falling back to `user_dirs::home`. `account_home` is unchanged. Additive. (rightkit#1849)

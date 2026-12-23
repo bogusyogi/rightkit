@@ -32,6 +32,8 @@
 //! - [`contain`](mod@contain): [`is_within`], [`contain()`](contain::contain), [`contain_lenient`] and [`Roots`], path containment that
 //!   follows links but refuses to leave a root; with feature `fs`, [`open_confined`] / [`Roots::open_confined`], a no-follow
 //!   open that stays inside the approved folders.
+//! - [`links`]: [`links_allowed`], whether a path's links lead onto the network, read by their text so
+//!   that no server is contacted; [`fold_path_text`] and [`is_network_text`] judge a path's own text.
 //! - [`handle`] (feature `fs`): [`final_path`] and [`link_count`] of an open file, and [`open_read_nofollow`].
 //! - [`names`]: [`sanitize_file_name`] for names that come from outside, [`numbered_candidates`], and with feature `fs`
 //!   [`create_unique_file`] / [`create_download_file`].
@@ -83,6 +85,7 @@ pub mod identity;
 pub mod journal;
 #[cfg(feature = "fs")]
 pub mod lease;
+pub mod links;
 #[cfg(feature = "lock")]
 pub mod lock;
 #[cfg(feature = "fs")]
@@ -187,6 +190,7 @@ pub use identity::{Resolution, SearchLimits, StableId, Tracked};
 pub use journal::{JsonlJournal, OpenReport};
 #[cfg(feature = "fs")]
 pub use lease::{Acquire, Lease, LeaseInfo, LeaseOptions, Staleness};
+pub use links::{fold_path_text, is_network_text, links_allowed};
 #[cfg(feature = "lock")]
 pub use lock::{probe_owner, with_lock, FileLock, LockKind, LockOptions, LockOwner};
 #[cfg(feature = "fs")]
