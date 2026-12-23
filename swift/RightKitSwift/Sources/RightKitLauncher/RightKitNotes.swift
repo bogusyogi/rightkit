@@ -150,7 +150,7 @@ public final class RightKitNotes {
         let index = indexURL
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let stamp = Self.stamp(of: folder, index: index)
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if self.loaded, self.lastStamp == stamp { return }
