@@ -257,6 +257,52 @@ mod tests {
         assert!(r.content.contains("Database: Postgres"));
     }
 
+    /// Nobody is attached: the host declines at once, and the model must not ask again.
+    #[tokio::test]
+    async fn an_unattended_decline_tells_the_model_that_nobody_can_answer() {
+        let dir = tempdir().unwrap();
+        let c = ctx(dir.path()).with_questioner(Arc::new(StubQuestioner(
+            json!({ "declined": true, "reason": "unattended" }),
+        )));
+
+        let r = AskUserTool.execute(one_question(), &c).await;
+
+        assert!(!r.is_error, "{}", r.content);
+        assert!(r.content.contains("no human is attached"), "{}", r.content);
+        assert!(r.content.contains("Do not ask again"), "{}", r.content);
+    }
+
+    /// The wait ended without an answer (cancelled turn, detached client, the host's own limit).
+    #[tokio::test]
+    async fn a_wait_that_ends_without_an_answer_is_an_error_with_its_reason() {
+        struct Ended;
+        impl UserQuestioner for Ended {
+            fn ask(
+                &self,
+                _questions: Value,
+            ) -> Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send>>
+            {
+                Box::pin(async { Err("question was cancelled".to_string()) })
+            }
+        }
+        let dir = tempdir().unwrap();
+        let c = ctx(dir.path()).with_questioner(Arc::new(Ended));
+
+        let r = AskUserTool.execute(one_question(), &c).await;
+
+        assert!(r.is_error);
+        assert!(
+            r.content.contains("question was cancelled"),
+            "{}",
+            r.content
+        );
+        assert!(
+            r.content.contains("Proceed with a sensible default"),
+            "{}",
+            r.content
+        );
+    }
+
     #[tokio::test]
     async fn rejects_too_few_options() {
         let dir = tempdir().unwrap();

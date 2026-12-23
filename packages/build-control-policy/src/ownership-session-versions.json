@@ -933,7 +933,7 @@
     "rightkit-local-gen": "0.1.4",
     "rightkit-logs": "0.4.8",
     "rightkit-mail": "0.1.4",
-    "rightkit-mail-agent-cli": "0.1.0",
+    "rightkit-mail-agent-cli": "0.1.1",
     "rightkit-mail-engine": "0.2.0",
     "rightkit-mail-gateway": "0.2.1",
     "rightkit-mail-store": "0.4.0",
@@ -2962,6 +2962,9 @@
     ],
     "rightkit-context-client": [
       "0.2.0"
+    ],
+    "rightkit-mail-agent-cli": [
+      "0.1.0"
     ]
   }
 }

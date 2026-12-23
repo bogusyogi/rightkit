@@ -1023,8 +1023,12 @@ mod delete_tests {
             "grandchild",
             "unrelated",
         ] {
-            s.append_event(sid, "userMessageSubmitted", &format!(r#"{{"text":"alpha {sid}"}}"#))
-                .unwrap();
+            s.append_event(
+                sid,
+                "userMessageSubmitted",
+                &format!(r#"{{"text":"alpha {sid}"}}"#),
+            )
+            .unwrap();
             s.upsert_task(sid, &task_node(&format!("t-{sid}"))).unwrap();
             s.upsert_artifact(sid, &artifact(&format!("a-{sid}"), "/p"))
                 .unwrap();
@@ -1345,7 +1349,8 @@ mod delete_tests {
     fn delete_session_tree_is_idempotent() {
         let mut s = Storage::open_in_memory().unwrap();
         s.create_session(&row("a", None)).unwrap();
-        s.append_event("a", "userMessageSubmitted", r#"{"text":"hello"}"#).unwrap();
+        s.append_event("a", "userMessageSubmitted", r#"{"text":"hello"}"#)
+            .unwrap();
 
         let first = s.delete_session_tree("a").unwrap();
         assert_eq!(first.deleted_sessions, 1);
@@ -1511,8 +1516,12 @@ mod delete_tests {
         s.create_session(&row("a", None)).unwrap();
         s.create_session(&row("unrelated", None)).unwrap();
         for sid in ["a", "unrelated"] {
-            s.append_event(sid, "userMessageSubmitted", &format!(r#"{{"text":"seed {sid}"}}"#))
-                .unwrap();
+            s.append_event(
+                sid,
+                "userMessageSubmitted",
+                &format!(r#"{{"text":"seed {sid}"}}"#),
+            )
+            .unwrap();
         }
         assert_eq!(s.events_fts_count().unwrap(), 2);
 
@@ -1621,8 +1630,12 @@ mod delete_tests {
             r#"{"text":"こんにちは世界 — multilingual résumé"}"#,
         )
         .unwrap();
-        s.append_event("emoji", "userMessageSubmitted", r#"{"text":"deploy 🚀 shipped — v1.0 🎉"}"#)
-            .unwrap();
+        s.append_event(
+            "emoji",
+            "userMessageSubmitted",
+            r#"{"text":"deploy 🚀 shipped — v1.0 🎉"}"#,
+        )
+        .unwrap();
 
         // CJK text is indexed as a complete unicode61 token (there is no
         // whitespace boundary inside this phrase), while the diacritic term
