@@ -1,4 +1,4 @@
-//! `right-ctl qa open|do|restart|close`: one agent session on an app's private dev entry point
+//! `right-ctl qa open|do|probe|restart|close`: one agent session on an app's private dev entry point
 //! (docs/design/SUITE-QA-ARCHITECTURE.md section 6). It is eyes and hands: it starts the dev app,
 //! passes orders to it and closes it. It judges nothing, and it reads no result as pass or fail.
 //!
@@ -82,6 +82,7 @@ struct Request {
     app: String,
     exe: Option<PathBuf>,
     visible: bool,
+    auth: Option<String>,
 }
 
 fn bad(message: impl Into<String>) -> ToolError {
@@ -96,6 +97,7 @@ fn request(args: &[String]) -> Result<Request, ToolError> {
     let mut app = None;
     let mut exe = None;
     let mut visible = false;
+    let mut auth = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let mut value = || {
@@ -106,6 +108,7 @@ fn request(args: &[String]) -> Result<Request, ToolError> {
             "--app" => app = Some(value()?.clone()),
             "--exe" => exe = Some(PathBuf::from(value()?)),
             "--visible" => visible = true,
+            "--auth" => auth = Some(value()?.clone()),
             other => return Err(bad(format!("unknown option {other}"))),
         }
     }
@@ -119,7 +122,12 @@ fn request(args: &[String]) -> Result<Request, ToolError> {
             "--app is the app's lowercase control name, such as heardright",
         ));
     }
-    Ok(Request { app, exe, visible })
+    Ok(Request {
+        app,
+        exe,
+        visible,
+        auth,
+    })
 }
 
 fn door(app: &str) -> String {
@@ -503,6 +511,26 @@ fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     )
 }
 
+/// Sends one `health` order with a wrong token or with none, to show that the door refuses it. The
+/// door admits no caller but this program, so a tester cannot send it itself. The session's token is
+/// neither read into the order nor printed.
+fn probe(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
+    let params = match req.auth.as_deref() {
+        Some("none") => json!({}),
+        Some("wrong") => json!({ TOKEN_PARAM: mint()? }),
+        _ => return Err(bad("probe needs --auth wrong or --auth none")),
+    };
+    let dir = session_dir(suite, &req.app)?;
+    let session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
+    if !session.door_is_open(suite, &req.app) {
+        return Err(failed("the dev app of this session is not running"));
+    }
+    Ok(match connect(suite, &req.app)?.call("health", params) {
+        Ok(_) => json!({"refused": false}),
+        Err(e) => json!({"refused": true, "code": e.code, "message": e.message}),
+    })
+}
+
 fn last_json(text: &str) -> Option<Value> {
     text.lines()
         .rev()
@@ -554,18 +582,19 @@ pub fn run(
 ) -> Result<Value, ToolError> {
     let (verb, rest) = args
         .split_first()
-        .ok_or_else(|| bad("qa needs open, do, restart or close"))?;
+        .ok_or_else(|| bad("qa needs open, do, probe, restart or close"))?;
     let req = request(rest)?;
     match verb.as_str() {
         "open" => open(suite, &req),
         "restart" => restart(suite, &req),
         "close" => close(suite, &req),
+        "probe" => probe(suite, &req),
         "do" => match steps() {
             Some(Value::Array(steps)) => drive(suite, &req, &steps),
             _ => Err(bad("qa do reads a JSON array of {method, params} on stdin")),
         },
         other => Err(bad(format!(
-            "unknown qa verb {other}; use open, do, restart or close"
+            "unknown qa verb {other}; use open, do, probe, restart or close"
         ))),
     }
 }

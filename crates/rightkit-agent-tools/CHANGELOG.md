@@ -1,4 +1,6 @@
 # Changelog
+## Unreleased
+- Added to the `right-ctl` CLI: `qa probe --app <name> --auth wrong|none` sends one `health` order with a wrong token or none and answers the refusal's code and message.
 
 ## 0.4.11
 

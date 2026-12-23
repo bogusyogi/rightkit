@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add to `rightctl`: `Config.Fresh`, a first run on a throwaway folder (the dev app needs a `rightkit-qa-host` with `use_throwaway_data`; a program without it is not started), and `Session.Refused`, the code of an order with a wrong token or none (needs a `right-ctl` with `qa probe`).
 - Add `installed`: checks of an installed app's engine from outside: signature and quarantine, a staged copy, the delivery receipt, the engine's requests over its pipes, snapshots of folders, and a stop that proves nothing is left running. It replaces `@rightkit/qa`'s `installed-harness` and `process-tree`.
 - Add to `proc`: `OwnedCommand.Start` for a program that is no test, `Child.EndSignal`, and `ProcessEntry.Created`.
 - Fix `proc` on macOS: `TerminateTree` no longer fails for a child that already left and was not collected.

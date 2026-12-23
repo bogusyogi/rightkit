@@ -1,4 +1,6 @@
 # Changelog
+## Unreleased
+- First run: with `RIGHTKIT_QA_FIRST_RUN=<new folder>` the session creates that folder and a credential scope and calls the new `QaApp::use_throwaway_data` instead of `use_production_data`. The default refuses. Data roots must answer inside the folder. No snapshot, guard or restore; the close deletes only that folder, and keeps it in doubt. No restart.
 
 ## 0.1.1
 

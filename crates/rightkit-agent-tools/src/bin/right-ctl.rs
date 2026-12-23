@@ -50,7 +50,7 @@ use std::sync::Arc;
 mod qa;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: right-ctl [--suite-root DIR] [--journal FILE] (--list | <app> --tools | <app> <command> [args] | run | qa open|do|restart|close --app <name>)");
+    eprintln!("usage: right-ctl [--suite-root DIR] [--journal FILE] (--list | <app> --tools | <app> <command> [args] | run | qa open|do|probe|restart|close --app <name>)");
     ExitCode::from(2)
 }
 

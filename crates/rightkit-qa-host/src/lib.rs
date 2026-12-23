@@ -5,6 +5,7 @@
 //! [`enter`] carries the marker `@rightkit/release` refuses at notarization, signing and upload.
 
 pub mod app_data;
+mod first_run;
 pub mod isolated;
 mod recovery;
 mod session;
@@ -44,6 +45,14 @@ pub trait QaApp: 'static {
         Ok(())
     }
     fn hold_single_instance() -> Result<Self::Instance, String>;
+    /// A first run calls this instead of [`QaApp::use_production_data`], before anything else of the
+    /// app. It points everything the app and its helpers read or write at `folder`, and every
+    /// credential at names under `credential_scope`; afterwards [`QaApp::data_roots`] answers inside
+    /// `folder`, and nothing may point back, the app's own start included. The session checks only
+    /// the data roots, so an app that cannot redirect every other place must keep this default.
+    fn use_throwaway_data(_folder: &Path, _credential_scope: &str) -> Result<(), String> {
+        Err("this app cannot start on another folder".to_string())
+    }
 }
 
 /// How this launch of the dev program continues.
@@ -58,6 +67,10 @@ pub enum Launch {
 /// Exits with 3 when a session or a plain start is refused.
 pub fn enter<A: QaApp>() -> Launch {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Before every other command: with this set, nothing below may run.
+    if let Some(folder) = std::env::var_os(first_run::ENV) {
+        return first_run::enter::<A>(&args, Path::new(&folder));
+    }
     let guard = |run: fn(u32) -> i32| -> ! {
         let app = args.get(1).and_then(|pid| pid.parse().ok());
         std::process::exit(app.map_or(2, run))

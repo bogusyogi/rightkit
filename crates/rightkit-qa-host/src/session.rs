@@ -20,7 +20,7 @@ fn recovery<A: QaApp>() -> Recovery {
     Recovery::new(A::recovery_folder())
 }
 
-fn processes(program: &str) -> Result<Vec<AdoptedIdentity>, String> {
+pub(crate) fn processes(program: &str) -> Result<Vec<AdoptedIdentity>, String> {
     let name = format!("{program}{}", std::env::consts::EXE_SUFFIX);
     find_processes(&ProcessQuery::new().exe_name_ignore_case(name))
         .map(|found| found.iter().map(|one| one.identity().clone()).collect())
@@ -38,7 +38,7 @@ fn live_app_runs<A: QaApp>() -> Result<bool, String> {
     }))
 }
 
-fn refuse_if_running<A: QaApp>() -> Result<(), String> {
+pub(crate) fn refuse_if_running<A: QaApp>() -> Result<(), String> {
     let own = [A::LIVE_PROGRAM, A::DEV_PROGRAM];
     for program in own.iter().chain(A::HELPERS) {
         if !processes(program)?.is_empty() {

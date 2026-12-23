@@ -42,6 +42,12 @@ type Config struct {
 	EvidenceRoot string
 	// Visible shows the app's window. Without it the app runs hidden.
 	Visible bool
+	// Fresh is a first run: the app starts on a new, empty folder under the journey's evidence folder
+	// and a new credential scope, and the owner's data is not touched. An app whose dev program cannot
+	// redirect everything is refused. Close deletes the folder. A first run cannot restart.
+	Fresh bool
+
+	firstRun string
 }
 
 // Session is one tester session. A failed step ends the test.
@@ -59,13 +65,15 @@ type Session struct {
 const longestOrder = 50 * time.Second
 
 func qa(config Config, verb string, extra []string, steps any) (json.RawMessage, error) {
-	return rightCtl(config.RightCtl, append([]string{"qa", verb, "--app", config.App}, extra...), steps)
+	args := append([]string{"qa", verb, "--app", config.App}, extra...)
+	return rightCtl(config.RightCtl, args, steps, config.firstRun)
 }
 
-func rightCtl(program string, args []string, steps any) (json.RawMessage, error) {
+func rightCtl(program string, args []string, steps any, firstRun string) (json.RawMessage, error) {
 	what := "right-ctl " + strings.Join(args[:min(2, len(args))], " ")
 	cmd := exec.Command(program, args...)
 	cmd.SysProcAttr = proc.PlainSysProcAttr()
+	cmd.Env = firstRunEnviron(os.Environ(), firstRun)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if steps != nil {
@@ -110,6 +118,13 @@ func Open(t testing.TB, config Config, journey string) *Session {
 	if err := os.MkdirAll(s.evidence, 0o755); err != nil {
 		t.Fatalf("evidence folder: %v", err)
 	}
+	if config.Fresh {
+		folder, err := firstRunFolder(config.AppExe, s.evidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.config.firstRun, config.firstRun = folder, folder
+	}
 	args := []string{"--exe", config.AppExe}
 	if config.Visible {
 		args = append(args, "--visible")
@@ -136,6 +151,9 @@ func Open(t testing.TB, config Config, journey string) *Session {
 		t.Fatalf("read the report of qa open: %v", err)
 	}
 	s.log = report.Log
+	if config.Fresh && !strings.Contains(s.Log(), firstRunMarker) {
+		t.Fatal("the dev app did not report a first run")
+	}
 	return s
 }
 
@@ -196,7 +214,7 @@ func (s *Session) Close() json.RawMessage {
 // Command runs a product command of the app under test, `right-ctl <app> <args>`, such as
 // Command("open", path), and returns what it printed.
 func (s *Session) Command(args ...string) (json.RawMessage, error) {
-	return rightCtl(s.config.RightCtl, append([]string{s.config.App}, args...), nil)
+	return rightCtl(s.config.RightCtl, append([]string{s.config.App}, args...), nil, s.config.firstRun)
 }
 
 // harmless are the parameters whose values an error may show.
