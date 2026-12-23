@@ -50,6 +50,7 @@ import { PdfSignatureDialog } from "./notes/PdfSignatureDialog.js";
 import { PdfMarkupOverlay } from "./notes/PdfMarkupOverlay.js";
 import { buildSelectionMarkups, queueMarkupCommands } from "./notes/textMarkup.js";
 import { PdfPageOrganizer } from "./pages/PdfPageOrganizer.js";
+import { labelFormFields } from "./forms/pdfFormLabels.js";
 import { PdfFormOverlay } from "./forms/PdfFormOverlay.js";
 import { PdfFormPanel } from "./forms/PdfFormPanel.js";
 import { usePdfFormDrafts } from "./forms/usePdfFormDrafts.js";
@@ -208,6 +209,8 @@ function islandEditRoom(island: PdfTextIsland, graph: PdfPageGraph): PdfRect {
 }
 
 /** Screen box of a black-out area on this page, in CSS pixels relative to the page slot. */
+/** About 6 cm, the width of a signature on paper. */
+const SIGNATURE_WIDTH_PT = 170;
 const FORM_NOT_SAVED = "Save or discard the form values first.";
 
 function redactCssBox(area: RedactArea, viewport: PageViewport): CssBox {
@@ -322,6 +325,7 @@ export function PdfViewer({
   // graph (cached per page so repeated clicks on an already-inspected page skip the round trip),
   // and the in-memory candidate document/pages committed-but-unsaved edits render from.
   const viewportsRef = useRef<Map<number, PageViewport>>(new Map());
+  const [, setViewportRevision] = useState(0);
   const pageGraphsRef = useRef<Map<number, PdfPageGraph>>(new Map());
   // Bumped wherever pageGraphsRef is cleared, so an inspection requested before that clear cannot
   // write a pre-save/pre-switch graph back into the cache or into a draft (handlePageClick).
@@ -927,8 +931,8 @@ export function PdfViewer({
   useEffect(() => {
     let live = true;
     setFormFields([]);
-    if (readOnly) return;
-    listPdfFormFields(documentPath).then(
+    if (readOnly || !pdfDoc) return;
+    listPdfFormFields(documentPath).then((fields) => labelFormFields(fields, pdfDoc)).then(
       (fields) => {
         if (live) setFormFields(fields);
       },
@@ -939,7 +943,7 @@ export function PdfViewer({
     return () => {
       live = false;
     };
-  }, [documentPath, readOnly, notesRevision]);
+  }, [documentPath, pdfDoc, readOnly, notesRevision]);
 
   // Reload the saved revision from disk after one of this viewer's own saves (see usePdfSavePlan).
   const reloadAfterOwnSave = async (result: PdfCommitResult): Promise<void> => {
@@ -1184,7 +1188,7 @@ export function PdfViewer({
       case "stamp":
         // A cold editor may still be rendering this page when its image picker completes.
         void pdfEditor
-          .addImageStamp(initialEditingAction.file, 15000)
+          .addImageStamp(initialEditingAction.file, { layerWaitMs: 15000 })
           .then((added) => {
             if (!added) {
               const message =
@@ -1477,7 +1481,12 @@ export function PdfViewer({
         }
         const pageRotation = viewportRotation(page.rotate, rotation);
         const viewport = page.getViewport({ scale, rotation: pageRotation });
+        const known = viewportsRef.current.get(n);
         viewportsRef.current.set(n, viewport);
+        // Boxes drawn over the page are placed with this viewport, so they follow a zoom or a turn.
+        if (known?.scale !== viewport.scale || known.rotation !== viewport.rotation) {
+          setViewportRevision((revision) => revision + 1);
+        }
         slot.style.width = `${viewport.width}px`;
         slot.style.height = `${viewport.height}px`;
         slot.style.setProperty("--scale-factor", String(scale));
@@ -2256,7 +2265,7 @@ export function PdfViewer({
 
         {signatureOpen && (
           <PdfSignatureDialog
-            onPlace={(file) => pdfEditor.addImageStamp(file)}
+            onPlace={(file) => pdfEditor.addImageStamp(file, { width: SIGNATURE_WIDTH_PT })}
             onClose={() => setSignatureOpen(false)}
           />
         )}

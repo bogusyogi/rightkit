@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.24
+
+- Form boxes and black-out marks follow the page when its size on screen changes. Before, a mark drawn right after the panel opened could land beside the place that was dragged.
+- A form field without a name of its own is called by the words printed beside it.
+- A placed signature is about as wide as one on paper, not three quarters of the page.
+- The Pages panel keeps `Save changes` in view and sets each page's buttons beside its picture.
+- The delete button of a selected highlight or picture can be seen.
+
 ## 0.3.23
 
 - PDF forms are filled on the page itself, over the printed fields, as well as in the side list. Fields go by the form's own words. Values are saved by the normal Save or by `Save form`, and closing the panel with unsaved values asks first. Needs `rightkit-pdf` 0.3.9 in the host.

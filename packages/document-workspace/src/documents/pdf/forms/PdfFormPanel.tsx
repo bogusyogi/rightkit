@@ -109,6 +109,7 @@ function FieldRow({
           <input
             id={id}
             type="checkbox"
+            style={{ width: 16, height: 16, flexShrink: 0 }}
             checked={draft.checked}
             disabled={locked}
             onChange={(event) => onChange({ kind: "checked", checked: event.target.checked })}
