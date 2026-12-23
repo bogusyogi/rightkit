@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn migration_is_idempotent_on_disk() {
-        let dir = std::env::temp_dir().join(format!("cr-evo-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("evo-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("evolution.db");
         let _ = std::fs::remove_file(&path);

@@ -224,5 +224,4 @@ mod tests {
         assert!(!NavigationOutcome::Unresolvable.is_trusted());
         assert!(NavigationOutcome::Inside.is_trusted());
     }
-
 }

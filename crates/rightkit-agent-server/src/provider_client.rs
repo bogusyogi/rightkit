@@ -5654,7 +5654,6 @@ mod tests {
         .expect("live catalog qualification must finish within 30 seconds");
     }
 
-
     // ── P0-C 2c/2d: cache-prefix linkage + telemetry ────────────────────
     //
     // `complete_with_metadata` computes and observes the combined cache
@@ -5962,7 +5961,9 @@ mod tests {
                 let attempt_index = calls.fetch_add(1, Ordering::AcqRel);
                 async move {
                     if attempt_index == 0 {
-                        Err(Box::new(ProviderError::NotDelivered("connection refused".into())))
+                        Err(Box::new(ProviderError::NotDelivered(
+                            "connection refused".into(),
+                        )))
                     } else {
                         Ok(attempt_index)
                     }

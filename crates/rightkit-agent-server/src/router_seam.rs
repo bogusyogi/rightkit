@@ -792,5 +792,4 @@ mod tests {
         assert_eq!(cache_scope("coder", ""), "coder|unclassified");
         assert_eq!(cache_scope("coder", "edit"), "coder|edit");
     }
-
 }

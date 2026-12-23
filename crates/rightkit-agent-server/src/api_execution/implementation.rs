@@ -19,3 +19,4 @@ include!("tests_workspaces.rs");
 include!("tests_process_lifecycle_a.rs");
 include!("tests_process_lifecycle_b.rs");
 include!("tests_process_logs_stdin.rs");
+include!("tests_process_contract.rs");

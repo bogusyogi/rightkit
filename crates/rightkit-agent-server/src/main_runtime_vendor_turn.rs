@@ -1593,8 +1593,10 @@ mod vendor_turn_tests {
             assert_eq!(flags, [expected], "{mode:?}");
             assert!(!spec.args.iter().any(|arg| arg == "bypassPermissions"));
             let prompt_tool = format!("mcp__{}__permission_prompt", crate::host_identity::app());
-            assert!(spec.args.windows(2).any(|pair| pair[0] == "--permission-prompt-tool"
-                && pair[1] == prompt_tool));
+            assert!(spec
+                .args
+                .windows(2)
+                .any(|pair| pair[0] == "--permission-prompt-tool" && pair[1] == prompt_tool));
         }
     }
 
@@ -1683,7 +1685,6 @@ mod vendor_turn_tests {
             .any(|pair| pair == ["-p", "fix the typo"]));
         assert!(stdin_frame.is_none());
     }
-
 }
 
 #[cfg(test)]
@@ -1755,7 +1756,7 @@ mod account_launch_tests {
             Some("api_key/claude/team")
         );
         let dir = tempfile::tempdir().unwrap();
-        let store = rightkit_app_settings::agent_config::accounts::AccountStore::at(
+        let store = rightkit_agent_config::accounts::AccountStore::at(
             dir.path().join("accounts.json"),
         );
         let entry = store.add_api_key_account("Team", "claude").unwrap();

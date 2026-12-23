@@ -247,8 +247,12 @@ verify tests passed
 
     #[test]
     fn conductor_falls_back_to_configured_model_when_live_model_is_not_allowed() {
-        let model =
-            resolve_conductor_runtime_model(None, "openai/gpt-5", "z-ai/glm-5.2", Some("fallback/model"));
+        let model = resolve_conductor_runtime_model(
+            None,
+            "openai/gpt-5",
+            "z-ai/glm-5.2",
+            Some("fallback/model"),
+        );
         assert_eq!(model, "z-ai/glm-5.2");
     }
 

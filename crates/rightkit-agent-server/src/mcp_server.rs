@@ -703,9 +703,7 @@ mod tests {
         let live = state.list_sessions().into_iter().next().unwrap();
         crate::api_permissions::apply_live_permission_mode(&state, &live, PermissionMode::Ask)
             .unwrap();
-        let mut server = McpStdioServer::for_vendor(inline)
-            .await
-            .unwrap();
+        let mut server = McpStdioServer::for_vendor(inline).await.unwrap();
         server
             .handle_request(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}))
             .await;

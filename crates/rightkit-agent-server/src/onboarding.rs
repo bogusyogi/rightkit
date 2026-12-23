@@ -807,8 +807,8 @@ async fn run_onboarding_with_native_auth<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::VecDeque;
     use rightkit_llm::agent_providers::{read_key, InMemoryKeyStore};
+    use std::collections::VecDeque;
 
     struct FakeNativeAuth {
         result: Result<(), String>,
@@ -1235,5 +1235,4 @@ mod tests {
             baseline
         );
     }
-
 }

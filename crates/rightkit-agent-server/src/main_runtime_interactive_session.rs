@@ -9669,4 +9669,10 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
                 .any(|row| row.model == "unreported-account-model"));
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        include!("main_runtime_interactive_session_tests.rs");
+    }
 }

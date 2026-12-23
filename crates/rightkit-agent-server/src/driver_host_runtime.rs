@@ -1707,3 +1707,158 @@ fn spawn_exit_monitor(
         }
     });
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+    use tempfile::tempdir;
+
+    fn runtime() -> DriverHostRuntime {
+        // `new()` builds the governed adapter, which needs the process authority.
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
+        DriverHostRuntime::new().with_process_launch(Arc::new(
+            rightkit_agent_coding_tools::process_launch::UnconfinedProcessLaunchAdapter,
+        ))
+    }
+
+    fn shell_spec(cwd: &std::path::Path, script: &str) -> LaunchSpec {
+        LaunchSpec {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            env: BTreeMap::new(),
+            env_remove: BTreeSet::new(),
+            cwd: cwd.into(),
+        }
+    }
+
+    async fn next_stderr(events: &mut DriverEventReceiver) -> String {
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let DriverRuntimeEvent::Diagnostic {
+                stream: DiagnosticStream::Stderr,
+                message,
+            } = event
+            {
+                return message;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn stderr_diagnostics_redact_launch_environment_values() {
+        let dir = tempdir().unwrap();
+        let mut spec = shell_spec(
+            dir.path(),
+            r#"printf '%s\n' "$DRIVER_SECRET" >&2; sleep 10"#,
+        );
+        spec.env
+            .insert("DRIVER_SECRET".into(), "do-not-print-me".into());
+        let runtime = runtime();
+        let mut started = runtime
+            .start_with_spec_for_account(
+                "redact",
+                DriverKind::Claude,
+                spec,
+                DriverCursor::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(next_stderr(&mut started.events).await, "[redacted]");
+        runtime.shutdown("redact").await.unwrap();
+        assert!(!runtime.contains("redact").await);
+    }
+
+    #[tokio::test]
+    async fn env_remove_strips_ambient_inheritance() {
+        // Without the `env_remove` pinning this ambient variable would reach the child, as a
+        // daemon token or provider key would from the daemon's own environment.
+        let ambient = "AGENT_TEST_AMBIENT_SECRET_ENV_REMOVE";
+        std::env::set_var(ambient, "leaked-if-inherited");
+        let dir = tempdir().unwrap();
+        let mut spec = shell_spec(
+            dir.path(),
+            r#"if [ -n "$AGENT_TEST_AMBIENT_SECRET_ENV_REMOVE" ]; then echo leaked >&2; else echo clean >&2; fi; sleep 10"#,
+        );
+        spec.env_remove.insert(ambient.to_string());
+        let runtime = runtime();
+        let mut started = runtime
+            .start_with_spec_for_account(
+                "env-remove",
+                DriverKind::Claude,
+                spec,
+                DriverCursor::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        let seen = next_stderr(&mut started.events).await;
+        std::env::remove_var(ambient);
+        runtime.shutdown("env-remove").await.unwrap();
+        assert_eq!(seen, "clean");
+    }
+
+    #[tokio::test]
+    async fn duplicate_binding_is_rejected() {
+        let dir = tempdir().unwrap();
+        let runtime = runtime();
+        let _started = runtime
+            .start_with_spec_for_account(
+                "same",
+                DriverKind::Claude,
+                shell_spec(dir.path(), "sleep 10"),
+                DriverCursor::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        let second = runtime
+            .start_with_spec_for_account(
+                "same",
+                DriverKind::Claude,
+                shell_spec(dir.path(), "sleep 10"),
+                DriverCursor::default(),
+                None,
+            )
+            .await;
+        assert!(matches!(second, Err(DriverRuntimeError::AlreadyRunning(id)) if id == "same"));
+        runtime.shutdown("same").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unknown_required_event_fails_closed() {
+        let dir = tempdir().unwrap();
+        let script = r#"read initialize
+printf '%s\n' '{"type":"workspace_mutated_unknown","params":{}}'
+sleep 10
+"#;
+        let runtime = runtime();
+        let mut started = runtime
+            .start_with_spec_for_account(
+                "bad",
+                DriverKind::Claude,
+                shell_spec(dir.path(), script),
+                DriverCursor::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        let diagnostic = next_stderr(&mut started.events).await;
+        assert!(
+            diagnostic.contains("workspace_mutated_unknown") && !diagnostic.contains("params"),
+            "{diagnostic}"
+        );
+        let event = tokio::time::timeout(Duration::from_secs(5), started.events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(event, DriverRuntimeEvent::ProtocolError { .. }));
+        let _ = runtime.shutdown("bad").await;
+    }
+}

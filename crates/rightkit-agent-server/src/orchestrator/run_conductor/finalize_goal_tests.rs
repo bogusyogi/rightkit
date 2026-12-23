@@ -4,8 +4,7 @@
 mod finalize_goal_tests {
     use rightkit_agent_orchestration::coding::completion::{CompletionInput, CompletionState};
     use rightkit_agent_orchestration::coding::run_governance::{
-        GovernedArbiter, GovernedCompletionInput, RunDomain, RunGovernancePolicy,
-        UnbackedVerdict,
+        GovernedArbiter, GovernedCompletionInput, RunDomain, RunGovernancePolicy, UnbackedVerdict,
     };
 
     fn unbacked_input(run_id: &str, with_claim: bool) -> GovernedCompletionInput {

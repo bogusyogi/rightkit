@@ -3568,3 +3568,7 @@ impl SnakeCaseExt for String {
 #[cfg(test)]
 #[path = "api_run_changes/tests/mod.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "api_run_changes/contract_tests.rs"]
+mod contract_tests;

@@ -445,4 +445,66 @@ mod tests {
             HashSet::from([("client-2".to_string(), "watch-packed-refs".to_string())])
         );
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_real_change_is_polled_once_as_sorted_absolute_paths_until_unwatch() {
+        let temp_dir = tempfile::tempdir().expect("temp dir");
+        let dir = temp_dir.path().canonicalize().expect("canonical dir");
+        let manager = FsWatchManager::default();
+        for client in ["client-a", "client-b"] {
+            manager
+                .watch(
+                    client.to_string(),
+                    FsWatchRequest {
+                        watch_id: "w1".to_string(),
+                        path: dir.clone(),
+                        recursive: true,
+                    },
+                )
+                .await
+                .expect("watch ids are scoped per client");
+        }
+
+        async fn wait_for(manager: &FsWatchManager, client: &str, name: &str) -> Vec<PathBuf> {
+            for _ in 0..400 {
+                for event in manager
+                    .poll(client.to_string(), "w1".to_string())
+                    .await
+                    .events
+                {
+                    assert_eq!(event.watch_id, "w1");
+                    if event.changed_paths.iter().any(|p| p.ends_with(name)) {
+                        return event.changed_paths;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("no change for {name} reached {client}");
+        }
+
+        std::fs::write(dir.join("created.txt"), "hello").expect("write");
+        let paths = wait_for(&manager, "client-a", "created.txt").await;
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(paths, sorted);
+        assert!(paths.iter().all(|p| p.is_absolute()), "{paths:?}");
+        assert!(manager
+            .poll("client-z".to_string(), "w1".to_string())
+            .await
+            .events
+            .is_empty());
+
+        manager
+            .unwatch("client-a".to_string(), "w1".to_string())
+            .await
+            .expect("unwatch");
+        std::fs::write(dir.join("after-unwatch.txt"), "late").expect("write");
+        // The other client's watch on the same folder still sees it.
+        wait_for(&manager, "client-b", "after-unwatch.txt").await;
+        assert!(manager
+            .poll("client-a".to_string(), "w1".to_string())
+            .await
+            .events
+            .is_empty());
+    }
 }
