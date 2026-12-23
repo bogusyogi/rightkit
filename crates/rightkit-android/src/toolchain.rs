@@ -25,3 +25,16 @@ pub fn parse_versions(text: &str) -> BTreeMap<String, String> {
 pub fn pinned(key: &str) -> Option<String> {
     parse_versions(VERSIONS_FILE).remove(key)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parser_skips_comments_and_splits_on_first_equals() {
+        let m = parse_versions("# c\n\nA=1\n B = x=y \n");
+        assert_eq!(m.get("A").map(String::as_str), Some("1"));
+        assert_eq!(m.get("B").map(String::as_str), Some("x=y"));
+        assert_eq!(m.len(), 2);
+    }
+}

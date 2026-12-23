@@ -11,6 +11,32 @@ use std::sync::Arc;
 #[cfg(feature = "host")]
 use tokio::io::AsyncReadExt;
 
+/// Why git must not be given `path` as a worktree folder, if so. A worktree may lie outside the
+/// workspace, so there is no root to contain it in; the text alone decides, because git asking the
+/// disk about a network path already connects Windows to that server.
+fn refused_worktree_path(path: &str) -> Option<&'static str> {
+    refused_path(path, cfg!(windows))
+}
+
+fn refused_path(path: &str, windows: bool) -> Option<&'static str> {
+    let text = path.trim();
+    let slash = |c: Option<char>| matches!(c, Some('/' | '\\'));
+    let mut chars = text.chars();
+    let (first, second) = (chars.next(), chars.next());
+    if first.is_none() {
+        Some("the path is empty")
+    } else if first == Some('-') {
+        Some("the path must not start with '-'")
+    } else if slash(first) && slash(second) {
+        Some("network paths are not allowed")
+    } else if windows && slash(first) {
+        // `\??\UNC\server` reaches a server too, with one leading backslash.
+        Some("use a path with a drive letter, or a relative path")
+    } else {
+        None
+    }
+}
+
 pub struct EnterWorktreeTool;
 pub struct ExitWorktreeTool;
 
@@ -65,9 +91,17 @@ impl Tool for EnterWorktreeTool {
             Some(b) => b,
             None => return ToolResult::error("worktree_enter: 'branch' is required"),
         };
+        if branch.starts_with('-') {
+            return ToolResult::error("worktree_enter: the branch must not start with '-'");
+        }
 
         let worktree_path = match args["path"].as_str() {
-            Some(p) => p.to_string(),
+            Some(p) => {
+                if let Some(reason) = refused_worktree_path(p) {
+                    return ToolResult::error(format!("worktree_enter: {reason}"));
+                }
+                p.to_string()
+            }
             None => {
                 let tmp = std::env::temp_dir();
                 let safe: String = branch
@@ -143,6 +177,9 @@ impl Tool for ExitWorktreeTool {
             Some(p) => p,
             None => return ToolResult::error("worktree_exit: 'path' is required"),
         };
+        if let Some(reason) = refused_worktree_path(path) {
+            return ToolResult::error(format!("worktree_exit: {reason}"));
+        }
 
         let output = run_git(ctx, "worktree_exit", vec!["worktree", "remove", path]).await;
 
@@ -270,3 +307,173 @@ struct ManagedGitOutput {
 // OUTSIDE the workspace root by design (sibling directories for parallel
 // branches — this very audit lane runs from one), so rejecting out-of-root
 // paths would break the intended usage.
+
+#[cfg(test)]
+mod worktree_boundary_tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+
+    // Both tools declare GitWrite explicitly, so classification never depends
+    // on the name-inference table falling through to Unknown.
+    #[test]
+    fn worktree_tools_declare_gitwrite_capability_class() {
+        assert_eq!(
+            EnterWorktreeTool.capability_class(),
+            Some(CapabilityClass::GitWrite)
+        );
+        assert_eq!(
+            ExitWorktreeTool.capability_class(),
+            Some(CapabilityClass::GitWrite)
+        );
+    }
+
+    // GitWrite is treated as a file write, so in AutoSafe mode a worktree
+    // operation goes through the same gate as a file write (deny-glob backstop
+    // applies) instead of being invisible to policy via Unknown.
+    #[test]
+    fn autosafe_mode_gates_worktree_gitwrite_like_a_file_write() {
+        let engine = rightkit_agent_policy::PermissionEngine::new();
+        let cls = EnterWorktreeTool.capability_class().unwrap();
+        assert!(rightkit_agent_policy::is_file_write(cls));
+
+        let verdict = engine.evaluate(
+            cls,
+            PermissionMode::AutoSafe,
+            WorkspaceTrust::Trusted,
+            Some("../../outside-the-workspace"),
+            false,
+        );
+        // Worktrees outside the root are the intended use case, so this
+        // specific path is still Allow.
+        assert_eq!(
+            verdict.decision,
+            rightkit_agent_policy::PermissionDecision::Allow
+        );
+    }
+}
+
+#[cfg(test)]
+mod worktree_outside_path_tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use std::path::Path;
+
+    /// The real path of the temporary folder. Git compares its ceiling with the real path, so a
+    /// temporary folder reached through a symlink (macOS `/var`) is resolved first.
+    fn ceiling() -> std::path::PathBuf {
+        let temp = std::env::temp_dir();
+        std::fs::canonicalize(&temp).unwrap_or(temp)
+    }
+
+    /// The null device for git's config files, so no user or system config reaches a test.
+    fn null_device() -> &'static str {
+        if cfg!(windows) {
+            "NUL"
+        } else {
+            "/dev/null"
+        }
+    }
+
+    /// Runs git in a temporary repository with the author set by `-c`.
+    fn git_in(dir: &Path, args: &[&str]) {
+        let output = rightkit_child_process::command_std("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", null_device())
+            .env("GIT_CONFIG_SYSTEM", null_device())
+            .env("GIT_CEILING_DIRECTORIES", ceiling())
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    // The tool has no workspace-boundary check of its own: an absolute path outside the
+    // workspace reaches `git worktree add` unchanged, because worktrees outside the root are the
+    // intended use. Whether the call may run at all is decided by the policy layer.
+    #[tokio::test]
+    async fn an_absolute_path_outside_the_workspace_is_handed_to_git() {
+        let repo = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("escaped-worktree");
+        git_in(repo.path(), &["init", "-q"]);
+        std::fs::write(repo.path().join("a.txt"), "x").unwrap();
+        git_in(repo.path(), &["add", "a.txt"]);
+        git_in(repo.path(), &["commit", "-q", "-m", "init"]);
+
+        let ctx = ToolContext::new(
+            "s1",
+            repo.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let result = EnterWorktreeTool
+            .execute(
+                json!({"branch": "HEAD", "path": target.to_string_lossy()}),
+                &ctx,
+            )
+            .await;
+        assert!(!result.is_error, "{}", result.content);
+        assert!(target.join(".git").is_file());
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn a_network_path_or_an_option_never_reaches_git() {
+        for path in [
+            r"\\server\share\wt",
+            r"\/server/share/wt",
+            "//server/share/wt",
+            r" \\server\share\wt",
+            r"\\?\UNC\server\share\wt",
+            "--force",
+            "",
+        ] {
+            assert!(refused_path(path, false).is_some(), "{path}");
+            assert!(refused_path(path, true).is_some(), "{path}");
+        }
+        assert!(refused_path(r"\??\UNC\server\share\wt", true).is_some());
+        assert!(refused_path(r"C:\work\wt", true).is_none());
+        assert!(refused_path("../wt", true).is_none());
+        assert!(refused_path("/work/wt", false).is_none());
+    }
+
+    #[tokio::test]
+    async fn both_tools_refuse_before_git_runs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = ToolContext::new(
+            "worktree-paths",
+            dir.path(),
+            rightkit_agent_policy::PermissionMode::Bypass,
+            rightkit_agent_policy::WorkspaceTrust::Trusted,
+        );
+        let path = "//server/share/wt";
+        let entered = EnterWorktreeTool
+            .execute(json!({"branch": "main", "path": path}), &ctx)
+            .await;
+        let left = ExitWorktreeTool.execute(json!({"path": path}), &ctx).await;
+        for result in [entered, left] {
+            assert!(result.is_error);
+            assert!(
+                result.content.contains("network paths are not allowed"),
+                "{}",
+                result.content
+            );
+        }
+    }
+}

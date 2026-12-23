@@ -1284,3 +1284,908 @@ impl Provider for WaveSpeed {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Debug)]
+    struct Seen {
+        path: String,
+        headers: String,
+        body: String,
+    }
+
+    /// Minimal HTTP/1.1 mock. `handler(method, path, body) -> (status, content_type, body)`.
+    fn mock<F>(handler: F) -> (String, Arc<Mutex<Vec<Seen>>>)
+    where
+        F: Fn(&str, &str, &str, &str) -> (u16, &'static str, Vec<u8>) + Send + 'static,
+    {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        let b2 = base.clone();
+        std::thread::spawn(move || {
+            for stream in l.incoming() {
+                let Ok(mut st) = stream else { continue };
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let hend = loop {
+                    let n = st.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break None;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break Some(p + 4);
+                    }
+                };
+                let Some(hend) = hend else { continue };
+                let head = String::from_utf8_lossy(&buf[..hend]).to_string();
+                let cl = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                while buf.len() < hend + cl {
+                    let n = st.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let body = String::from_utf8_lossy(&buf[hend..]).to_string();
+                let mut first = head.lines().next().unwrap_or("").split(' ');
+                let method = first.next().unwrap_or("").to_string();
+                let path = first.next().unwrap_or("").to_string();
+                s2.lock().unwrap().push(Seen {
+                    path: path.clone(),
+                    headers: head.clone(),
+                    body: body.clone(),
+                });
+                let (code, ct, out) = handler(&b2, &method, &path, &body);
+                let h = format!("HTTP/1.1 {code} X\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", out.len());
+                let _ = st.write_all(h.as_bytes());
+                let _ = st.write_all(&out);
+            }
+        });
+        (base, seen)
+    }
+
+    fn req(kind: Kind, model: &str, params: Value) -> GenRequest {
+        GenRequest {
+            kind,
+            provider: "wavespeed".into(),
+            model: model.into(),
+            prompt: "a red fox".into(),
+            params,
+        }
+    }
+
+    const KEY: &str = concat!("ws", "-secret-KEY-123");
+
+    fn json_resp(v: Value) -> (u16, &'static str, Vec<u8>) {
+        (200, "application/json", v.to_string().into_bytes())
+    }
+
+    fn accept(id: &str) -> (u16, &'static str, Vec<u8>) {
+        json_resp(
+            json!({"code": 200, "message": "success", "data": {"id": id, "status": "created"}}),
+        )
+    }
+
+    fn body_of(seen: &Arc<Mutex<Vec<Seen>>>, i: usize) -> Value {
+        serde_json::from_str(&seen.lock().unwrap()[i].body).unwrap()
+    }
+
+    #[test]
+    fn video_happy_path_submit_poll_fetch() {
+        let polls = Arc::new(Mutex::new(0));
+        let p2 = polls.clone();
+        let (base, seen) = mock(move |base, m, path, _| match (m, path) {
+            ("POST", "/api/v3/kwaivgi/kling-v3.0-pro/text-to-video") => accept("job-1"),
+            ("GET", "/api/v3/predictions/job-1/result") => {
+                let mut n = p2.lock().unwrap();
+                *n += 1;
+                if *n == 1 {
+                    json_resp(json!({"code": 200, "data": {"status": "processing"}}))
+                } else {
+                    json_resp(
+                        json!({"code": 200, "data": {"status": "completed", "outputs": [format!("{base}/cdn/c.mp4")]}}),
+                    )
+                }
+            }
+            ("GET", "/cdn/c.mp4") => (200, "application/octet-stream", vec![7; 3]),
+            _ => (404, "text/plain", b"nope".to_vec()),
+        });
+        let ws = WaveSpeed::new(&base);
+        let r = req(
+            Kind::Video,
+            "kling-3-pro",
+            json!({"duration": 5, "aspect": "9:16"}),
+        );
+        let SubmitOutcome::Accepted { provider_job_id } = ws.submit(&r, KEY).unwrap() else {
+            panic!()
+        };
+        assert_eq!(provider_job_id, "job-1");
+        assert_eq!(
+            ws.poll(&r, &provider_job_id, KEY).unwrap(),
+            PollOutcome::Running
+        );
+        let PollOutcome::Completed { outputs } = ws.poll(&r, &provider_job_id, KEY).unwrap() else {
+            panic!()
+        };
+        let (bytes, mime) = ws.fetch(&outputs[0]).unwrap();
+        assert_eq!((bytes, mime.as_str()), (vec![7; 3], "video/mp4"));
+        let b = body_of(&seen, 0);
+        assert_eq!(
+            (
+                b["duration"].as_u64(),
+                b["aspect_ratio"].as_str(),
+                b["sound"].as_bool()
+            ),
+            (Some(5), Some("9:16"), Some(false))
+        );
+        assert!(b.get("image").is_none());
+        let s = seen.lock().unwrap();
+        assert!(s[0]
+            .headers
+            .to_ascii_lowercase()
+            .contains(&format!("authorization: bearer {KEY}").to_ascii_lowercase()));
+        assert!(s[1]
+            .headers
+            .to_ascii_lowercase()
+            .contains("authorization: bearer"));
+        let cdn = s.iter().find(|x| x.path == "/cdn/c.mp4").unwrap();
+        assert!(!cdn.headers.contains(KEY));
+    }
+
+    #[test]
+    fn first_last_frame_params() {
+        let (base, seen) = mock(|_, _, _, _| accept("j"));
+        let ws = WaveSpeed::new(&base);
+        let p = json!({"image_url": "https://x/a.png", "end_image_url": "https://x/b.png", "duration": 4});
+        ws.submit(&req(Kind::Video, "kling-3-pro", p.clone()), KEY)
+            .unwrap();
+        let mut sp = p.clone();
+        sp["resolution"] = json!("720p");
+        ws.submit(&req(Kind::Video, "seedance-2-fast", sp), KEY)
+            .unwrap();
+        ws.submit(
+            &req(
+                Kind::Video,
+                "wan-hd",
+                json!({"image_url": "https://x/a.png"}),
+            ),
+            KEY,
+        )
+        .unwrap();
+        let s = seen.lock().unwrap();
+        assert_eq!(s[0].path, "/api/v3/kwaivgi/kling-v3.0-pro/image-to-video");
+        assert_eq!(
+            s[1].path,
+            "/api/v3/bytedance/seedance-2.0-fast/image-to-video"
+        );
+        assert_eq!(
+            s[2].path,
+            "/api/v3/wavespeed-ai/wan-2.2/i2v-720p-ultra-fast"
+        );
+        drop(s);
+        let k = body_of(&seen, 0);
+        assert_eq!(
+            (k["image"].as_str(), k["end_image"].as_str()),
+            (Some("https://x/a.png"), Some("https://x/b.png"))
+        );
+        assert!(k.get("aspect_ratio").is_none());
+        let sd = body_of(&seen, 1);
+        assert_eq!(
+            (
+                sd["image"].as_str(),
+                sd["last_image"].as_str(),
+                sd["resolution"].as_str(),
+                sd["generate_audio"].as_bool()
+            ),
+            (
+                Some("https://x/a.png"),
+                Some("https://x/b.png"),
+                Some("720p"),
+                Some(false)
+            )
+        );
+        let w = body_of(&seen, 2);
+        assert_eq!(
+            (w["image"].as_str(), w["duration"].as_u64()),
+            (Some("https://x/a.png"), Some(5))
+        );
+        assert!(w.get("last_image").is_none());
+    }
+
+    #[test]
+    fn strict_validation_never_reaches_network() {
+        let (base, seen) = mock(|_, _, _, _| accept("j"));
+        let ws = WaveSpeed::new(&base);
+        let cases = [
+            ("kling-3-pro", json!({"duration": 2})),
+            ("kling-3-pro", json!({"duration": 16})),
+            ("kling-3-pro", json!({"duration": "abc"})),
+            ("seedance-2-fast", json!({"duration": 5})), // no resolution
+            (
+                "seedance-2-fast",
+                json!({"duration": 3, "resolution": "720p"}),
+            ),
+            ("seedance-2-fast", json!({"resolution": "4k"})),
+            ("wan-ultra", json!({"duration": 6})),
+            ("wan-ultra", json!({"resolution": "720p"})),
+            ("wan-ultra", json!({"image_url": "u", "end_image_url": "v"})),
+            ("kling-3-pro", json!({"end_image_url": "v"})),
+            ("nope", json!({})),
+        ];
+        for (m, p) in cases {
+            let e = ws.submit(&req(Kind::Video, m, p.clone()), KEY).unwrap_err();
+            assert_eq!(e.code, "invalid_request", "{m} {p}");
+            assert_eq!(
+                ws.estimate_usd(&req(Kind::Video, m, p)).unwrap_err().code,
+                "invalid_request"
+            );
+        }
+        assert_eq!(
+            ws.submit(&req(Kind::Image, "kling-3-pro", json!({})), KEY)
+                .unwrap_err()
+                .code,
+            "invalid_request"
+        );
+        assert_eq!(
+            ws.submit(
+                &req(Kind::Image, "qwen-image", json!({"num_images": 2})),
+                KEY
+            )
+            .unwrap_err()
+            .code,
+            "invalid_request"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn image_models() {
+        let (base, seen) = mock(|base, m, path, _| match (m, path) {
+            ("POST", _) => accept("img1"),
+            ("GET", "/api/v3/predictions/img1/result") => json_resp(
+                json!({"code": 200, "data": {"status": "completed", "outputs": [format!("{base}/o/a.png")]}}),
+            ),
+            _ => (404, "text/plain", vec![]),
+        });
+        let ws = WaveSpeed::new(&base);
+        ws.submit(
+            &req(
+                Kind::Image,
+                "qwen-image",
+                json!({"aspect": "16:9", "seed": 4}),
+            ),
+            KEY,
+        )
+        .unwrap();
+        ws.submit(&req(Kind::Image, "recraft-v4", json!({})), KEY)
+            .unwrap();
+        let s = seen.lock().unwrap();
+        assert_eq!(s[0].path, "/api/v3/wavespeed-ai/qwen-image/text-to-image");
+        assert_eq!(s[1].path, "/api/v3/recraft-ai/recraft-v4/text-to-image");
+        drop(s);
+        let q = body_of(&seen, 0);
+        assert_eq!(
+            (
+                q["size"].as_str(),
+                q["output_format"].as_str(),
+                q["seed"].as_i64()
+            ),
+            (Some("1280*720"), Some("png"), Some(4))
+        );
+        let rc = body_of(&seen, 1);
+        assert!(rc.get("output_format").is_none() && rc["size"] == "1024*1024");
+        let r = req(Kind::Image, "qwen-image", json!({}));
+        let PollOutcome::Completed { outputs } = ws.poll(&r, "img1", KEY).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            outputs,
+            vec![Output::Url {
+                url: format!("{base}/o/a.png"),
+                mime: Some("image/png".into())
+            }]
+        );
+    }
+
+    #[test]
+    fn tts_happy_path_body_checked() {
+        let (base, seen) = mock(|base, m, path, _| match (m, path) {
+            ("POST", "/api/v3/minimax/speech-02-hd") => accept("tts-1"),
+            ("POST", "/api/v3/elevenlabs/turbo-v2.5") => accept("tts-2"),
+            ("GET", "/api/v3/predictions/tts-1/result") => json_resp(
+                json!({"code": 200, "data": {"status": "completed", "outputs": [format!("{base}/cdn/v.mp3")]}}),
+            ),
+            ("GET", "/cdn/v.mp3") => (200, "application/octet-stream", vec![9; 4]),
+            _ => (404, "text/plain", b"nope".to_vec()),
+        });
+        let ws = WaveSpeed::new(&base);
+        let mut r = req(
+            Kind::Voice,
+            "minimax-speech-02-hd",
+            json!({"voice": "Deep_Voice_Man", "speed": 1.1, "emotion": "happy"}),
+        );
+        r.prompt = "Hello there".into();
+        let SubmitOutcome::Accepted { provider_job_id } = ws.submit(&r, KEY).unwrap() else {
+            panic!()
+        };
+        let PollOutcome::Completed { outputs } = ws.poll(&r, &provider_job_id, KEY).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            outputs,
+            vec![Output::Url {
+                url: format!("{base}/cdn/v.mp3"),
+                mime: Some("audio/mpeg".into())
+            }]
+        );
+        let (bytes, mime) = ws.fetch(&outputs[0]).unwrap();
+        assert_eq!((bytes, mime.as_str()), (vec![9; 4], "audio/mpeg"));
+        let b = body_of(&seen, 0);
+        assert_eq!(b["text"], "Hello there");
+        assert_eq!(b["voice_id"], "Deep_Voice_Man");
+        assert_eq!(
+            (b["speed"].as_f64(), b["emotion"].as_str()),
+            (Some(1.1), Some("happy"))
+        );
+        assert!(b.get("prompt").is_none());
+        // ElevenLabs: default voice, its own fields, no speed.
+        let mut e = req(
+            Kind::Voice,
+            "elevenlabs-turbo-v2.5",
+            json!({"stability": 0.5, "speed": 2}),
+        );
+        assert_eq!(ws.submit(&e, KEY).unwrap_err().code, "invalid_request");
+        e.params = json!({"stability": 0.5, "similarity": 0.8});
+        ws.submit(&e, KEY).unwrap();
+        assert_eq!(
+            seen.lock().unwrap()[3].path,
+            "/api/v3/elevenlabs/turbo-v2.5"
+        );
+        let b = body_of(&seen, 3);
+        assert_eq!(
+            (
+                b["voice_id"].as_str(),
+                b["stability"].as_f64(),
+                b["similarity"].as_f64()
+            ),
+            (Some("Alicia"), Some(0.5), Some(0.8))
+        );
+        // Empty text never reaches the network.
+        e.prompt = "  ".into();
+        assert_eq!(ws.submit(&e, KEY).unwrap_err().code, "invalid_request");
+        assert_eq!(seen.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn infinitetalk_happy_path() {
+        let (base, seen) = mock(|base, m, path, _| match (m, path) {
+            ("POST", "/api/v3/wavespeed-ai/infinitetalk") => accept("av-1"),
+            ("GET", "/api/v3/predictions/av-1/result") => json_resp(
+                json!({"code": 200, "data": {"status": "completed", "outputs": [format!("{base}/cdn/a.mp4")]}}),
+            ),
+            ("GET", "/cdn/a.mp4") => (200, "video/mp4", vec![1; 2]),
+            _ => (404, "text/plain", b"nope".to_vec()),
+        });
+        let ws = WaveSpeed::new(&base);
+        let mut r = req(
+            Kind::Avatar,
+            "infinitetalk",
+            json!({"image_url": "https://x/f.png", "audio_url": "https://x/a.mp3", "resolution": "720p"}),
+        );
+        r.prompt = String::new();
+        let SubmitOutcome::Accepted { provider_job_id } = ws.submit(&r, KEY).unwrap() else {
+            panic!()
+        };
+        let PollOutcome::Completed { outputs } = ws.poll(&r, &provider_job_id, KEY).unwrap() else {
+            panic!()
+        };
+        let (bytes, mime) = ws.fetch(&outputs[0]).unwrap();
+        assert_eq!((bytes, mime.as_str()), (vec![1; 2], "video/mp4"));
+        let b = body_of(&seen, 0);
+        assert_eq!(
+            (
+                b["image"].as_str(),
+                b["audio"].as_str(),
+                b["resolution"].as_str()
+            ),
+            (
+                Some("https://x/f.png"),
+                Some("https://x/a.mp3"),
+                Some("720p")
+            )
+        );
+        assert!(b.get("prompt").is_none());
+        // object-shaped outputs are tolerated
+        assert_eq!(
+            outputs_of(json!({"video": "https://c/v.mp4"})),
+            vec![Output::Url {
+                url: "https://c/v.mp4".into(),
+                mime: Some("video/mp4".into())
+            }]
+        );
+    }
+
+    fn outputs_of(o: Value) -> Vec<Output> {
+        outputs(&json!({ "outputs": o }))
+    }
+
+    #[test]
+    fn infinitetalk_missing_inputs_never_reach_network() {
+        let (base, seen) = mock(|_, _, _, _| accept("j"));
+        let ws = WaveSpeed::new(&base);
+        let cases = [
+            json!({}),
+            json!({"image_url": "https://x/f.png"}),
+            json!({"audio_url": "https://x/a.mp3"}),
+            json!({"image_url": "http://x/f.png", "audio_url": "https://x/a.mp3"}),
+            json!({"image_url": "https://x/f.png", "audio_url": "file:///a.mp3"}),
+            json!({"image_url": "https://x/f.png", "audio_url": "https://x/a.mp3", "resolution": "1080p"}),
+            json!({"image_url": "https://x/f.png", "audio_url": "https://x/a.mp3", "duration_secs": 0}),
+        ];
+        for p in cases {
+            let r = req(Kind::Avatar, "infinitetalk", p.clone());
+            assert_eq!(
+                ws.submit(&r, KEY).unwrap_err().code,
+                "invalid_request",
+                "{p}"
+            );
+            assert_eq!(
+                ws.estimate_usd(&r).unwrap_err().code,
+                "invalid_request",
+                "{p}"
+            );
+        }
+        assert_eq!(
+            ws.submit(&req(Kind::Video, "infinitetalk", json!({})), KEY)
+                .unwrap_err()
+                .code,
+            "invalid_request"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn scribe_v2_submits_audio_and_returns_transcript_json() {
+        let (base, seen) = mock(|_, m, path, _| match (m, path) {
+            ("POST", "/api/v3/elevenlabs/scribe-v2") => accept("tr-1"),
+            ("GET", "/api/v3/predictions/tr-1/result") => json_resp(
+                json!({"code": 200, "data": {"status": "completed", "outputs": {
+                    "language_code": "eng",
+                    "language_probability": 1,
+                    "text": "Hi there.",
+                    "words": [
+                        {"text": "Hi", "start": 0.1, "end": 0.3, "type": "word", "speaker_id": null},
+                        {"text": " ", "start": 0.3, "end": 0.3, "type": "spacing", "speaker_id": null},
+                        {"text": "there.", "start": 0.3, "end": 0.8, "type": "word", "speaker_id": null}
+                    ]
+                }}}),
+            ),
+            _ => (404, "text/plain", b"nope".to_vec()),
+        });
+        let ws = WaveSpeed::new(&base);
+        let r = req(
+            Kind::Transcribe,
+            "scribe-v2",
+            json!({"audio_url": "https://x/a.mp3", "diarize": false, "duration_seconds": 30}),
+        );
+        let SubmitOutcome::Accepted { provider_job_id } = ws.submit(&r, KEY).unwrap() else {
+            panic!()
+        };
+        assert_eq!(provider_job_id, "tr-1");
+        let PollOutcome::Completed { outputs } = ws.poll(&r, &provider_job_id, KEY).unwrap() else {
+            panic!()
+        };
+        let (bytes, mime) = ws.fetch(&outputs[0]).unwrap();
+        assert_eq!(mime, "application/json");
+        let t: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(t["text"], "Hi there.");
+        assert_eq!(t["language_code"], "eng");
+        assert_eq!(
+            t["segments"],
+            json!([{"start": 0.1, "end": 0.8, "text": "Hi there.", "speaker": null}])
+        );
+        let b = body_of(&seen, 0);
+        assert_eq!(b["audio"], "https://x/a.mp3");
+        assert_eq!(b["diarize"], false);
+        assert!(b.get("prompt").is_none());
+        // 30 s = 0.5 min at $0.01/min; keyterms make it $0.012/min.
+        assert!((ws.estimate_usd(&r).unwrap() - 0.005).abs() < 1e-9);
+        let kt = req(
+            Kind::Transcribe,
+            "scribe-v2",
+            json!({"audio_url": "https://x/a.mp3", "keyterms": ["wavespeed"], "duration_seconds": 60}),
+        );
+        assert!((ws.estimate_usd(&kt).unwrap() - 0.012).abs() < 1e-9);
+        let capped = req(
+            Kind::Transcribe,
+            "scribe-v2",
+            json!({"audio_url": "https://x/a.mp3", "duration_seconds": 7200}),
+        );
+        assert!((ws.estimate_usd(&capped).unwrap() - 0.6).abs() < 1e-9);
+        let bad = req(Kind::Transcribe, "scribe-v2", json!({}));
+        assert_eq!(ws.submit(&bad, KEY).unwrap_err().code, "invalid_request");
+        let http_audio = req(
+            Kind::Transcribe,
+            "scribe-v2",
+            json!({"audio_url": "http://x/a.mp3"}),
+        );
+        assert_eq!(
+            ws.submit(&http_audio, KEY).unwrap_err().code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
+    fn lipsync_happy_path_and_validation() {
+        let (base, seen) = mock(|base, m, path, _| match (m, path) {
+            ("POST", "/api/v3/sync/lipsync-3") => accept("ls-1"),
+            ("GET", "/api/v3/predictions/ls-1/result") => json_resp(
+                json!({"code": 200, "data": {"status": "completed", "outputs": [format!("{base}/cdn/synced.mp4")]}}),
+            ),
+            ("GET", "/cdn/synced.mp4") => (200, "video/mp4", vec![3; 2]),
+            _ => (404, "text/plain", b"nope".to_vec()),
+        });
+        let ws = WaveSpeed::new(&base);
+        let r = req(
+            Kind::Lipsync,
+            "lipsync-3",
+            json!({"video_url": "https://x/v.mp4", "audio_url": "https://x/a.mp3", "sync_mode": "cut_off"}),
+        );
+        let SubmitOutcome::Accepted { provider_job_id } = ws.submit(&r, KEY).unwrap() else {
+            panic!()
+        };
+        assert_eq!(provider_job_id, "ls-1");
+        let PollOutcome::Completed { outputs } = ws.poll(&r, &provider_job_id, KEY).unwrap() else {
+            panic!()
+        };
+        let (bytes, mime) = ws.fetch(&outputs[0]).unwrap();
+        assert_eq!((bytes, mime.as_str()), (vec![3; 2], "video/mp4"));
+        let b = body_of(&seen, 0);
+        assert_eq!(
+            (
+                b["video"].as_str(),
+                b["audio"].as_str(),
+                b["sync_mode"].as_str()
+            ),
+            (
+                Some("https://x/v.mp4"),
+                Some("https://x/a.mp3"),
+                Some("cut_off")
+            )
+        );
+        assert!((ws.estimate_usd(&r).unwrap() - 0.05).abs() < 1e-9);
+
+        let (base, seen) = mock(|_, _, _, _| accept("j"));
+        let ws = WaveSpeed::new(&base);
+        for p in [
+            json!({}),
+            json!({"video_url": "https://x/v.mp4"}),
+            json!({"audio_url": "https://x/a.mp3"}),
+            json!({"video_url": "http://x/v.mp4", "audio_url": "https://x/a.mp3"}),
+            json!({"video_url": "https://x/v.mp4", "audio_url": "https://x/a.mp3", "sync_mode": "nope"}),
+        ] {
+            assert_eq!(
+                ws.submit(&req(Kind::Lipsync, "lipsync-3", p.clone()), KEY)
+                    .unwrap_err()
+                    .code,
+                "invalid_request",
+                "{p}"
+            );
+        }
+        // a lipsync model under a different kind is rejected
+        assert_eq!(
+            ws.submit(
+                &req(
+                    Kind::Video,
+                    "lipsync-3",
+                    json!({"video_url": "https://x/v.mp4", "audio_url": "https://x/a.mp3"})
+                ),
+                KEY
+            )
+            .unwrap_err()
+            .code,
+            "invalid_request"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 0);
+        let _ = base;
+    }
+
+    #[test]
+    fn voice_and_avatar_estimates() {
+        let ws = WaveSpeed::new("http://x");
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+        let mut v = req(Kind::Voice, "elevenlabs-turbo-v2.5", json!({}));
+        v.prompt = "x".repeat(1000);
+        close(ws.estimate_usd(&v).unwrap(), 0.10);
+        v.model = "minimax-speech-02-hd".into();
+        v.prompt = "x".repeat(250);
+        close(ws.estimate_usd(&v).unwrap(), 0.025);
+        v.prompt = "x".repeat(10_001);
+        assert_eq!(ws.estimate_usd(&v).unwrap_err().code, "invalid_request");
+        let av = |p: Value| {
+            ws.estimate_usd(&req(Kind::Avatar, "infinitetalk", p))
+                .unwrap()
+        };
+        let base = json!({"image_url": "https://x/f.png", "audio_url": "https://x/a.mp3"});
+        let with = |k: &str, v: Value| {
+            let mut b = base.clone();
+            b[k] = v;
+            b
+        };
+        // The remote audio cannot be measured, so the provider's 600 s cap is reserved at the tier's rate
+        // (it was 10 s: 0.30 at 480p, 0.60 at 720p), and a stated duration_secs cannot lower it.
+        close(av(base.clone()), 600.0 * 0.03);
+        close(av(with("resolution", json!("720p"))), 600.0 * 0.06);
+        close(av(with("duration_secs", json!(20))), 600.0 * 0.03); // was 0.60
+        close(av(with("duration_secs", json!(1))), 600.0 * 0.03); // was 0.09 (3 s minimum)
+        close(av(with("duration_secs", json!(600))), 600.0 * 0.03);
+        assert!(ws
+            .models()
+            .iter()
+            .any(|m| m.model == "infinitetalk" && m.kind == Kind::Avatar));
+    }
+
+    #[test]
+    fn failure_states() {
+        let (base, _) = mock(|_, _, path, _| match path {
+            "/api/v3/predictions/f1/result" => json_resp(
+                json!({"code": 200, "data": {"status": "failed", "error": "content policy"}}),
+            ),
+            "/api/v3/predictions/f2/result" => {
+                json_resp(json!({"code": 200, "data": {"status": "completed", "outputs": []}}))
+            }
+            _ => (404, "text/plain", vec![]),
+        });
+        let ws = WaveSpeed::new(&base);
+        let r = req(Kind::Video, "kling-3-pro", json!({}));
+        // old: a completed job with no media was `Failed` (released, resubmitted); new: `Unknown`
+        // with completed=true, held with the reservation settled.
+        match ws.poll(&r, "f1", KEY).unwrap() {
+            PollOutcome::Failed { message } => {
+                assert!(message.contains("content policy"), "{message}")
+            }
+            o => panic!("{o:?}"),
+        }
+        match ws.poll(&r, "f2", KEY).unwrap() {
+            PollOutcome::Unknown {
+                status, completed, ..
+            } => assert_eq!(
+                (status.as_str(), completed),
+                ("completed, no usable media", true)
+            ),
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(
+            ws.poll(&r, "../x", KEY).unwrap_err().code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
+    fn error_mapping_and_no_key_leak() {
+        let leak = format!(r#"{{"code":0,"message":"bad {KEY}"}}"#);
+        for (status, code, retry) in [
+            (401, "auth", false),
+            (403, "auth", false),
+            (402, "billing", false),
+            (429, "rate_limited", true),
+            (503, "unavailable", true),
+            (400, "invalid_request", false),
+        ] {
+            let l = leak.clone();
+            let (base, _) =
+                mock(move |_, _, _, _| (status, "application/json", l.clone().into_bytes()));
+            let e = WaveSpeed::new(&base)
+                .submit(&req(Kind::Image, "qwen-image", json!({})), KEY)
+                .unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), e.retryable),
+                (code, retry),
+                "status {status}"
+            );
+            assert!(!e.message.contains(KEY), "{}", e.message);
+        }
+        // balance text on a 400 is billing
+        let (base, _) = mock(|_, _, _, _| {
+            (
+                400,
+                "application/json",
+                br#"{"message":"Insufficient balance"}"#.to_vec(),
+            )
+        });
+        assert_eq!(
+            WaveSpeed::new(&base)
+                .submit(&req(Kind::Image, "qwen-image", json!({})), KEY)
+                .unwrap_err()
+                .code,
+            "billing"
+        );
+        // HTTP 200 with a failing envelope code
+        let (base, _) =
+            mock(|_, _, _, _| json_resp(json!({"code": 401, "message": "invalid api key"})));
+        assert_eq!(
+            WaveSpeed::new(&base)
+                .submit(&req(Kind::Image, "qwen-image", json!({})), KEY)
+                .unwrap_err()
+                .code,
+            "auth"
+        );
+        let e = WaveSpeed::new("http://127.0.0.1:1")
+            .submit(&req(Kind::Image, "qwen-image", json!({})), KEY)
+            .unwrap_err();
+        assert!(e.retryable && e.code == "transport" && !e.message.contains(KEY));
+    }
+
+    #[test]
+    fn key_check_and_estimates() {
+        let (base, seen) = mock(|_, _, _, _| {
+            json_resp(json!({"code": 200, "message": "success", "data": {"balance": 12.5}}))
+        });
+        WaveSpeed::new(&base).test_key(KEY).unwrap();
+        assert_eq!(seen.lock().unwrap()[0].path, "/api/v3/balance");
+        let (base, _) = mock(|_, _, _, _| (401, "application/json", b"{}".to_vec()));
+        assert_eq!(
+            WaveSpeed::new(&base).test_key(KEY).unwrap_err().code,
+            "auth"
+        );
+
+        let ws = WaveSpeed::new("http://x");
+        let est = |m: &str, k: Kind, p: Value| ws.estimate_usd(&req(k, m, p)).unwrap();
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+        close(
+            est("kling-3-pro", Kind::Video, json!({"duration": 5})),
+            0.56,
+        );
+        close(
+            est(
+                "kling-3-pro",
+                Kind::Video,
+                json!({"duration": 10, "sound": true}),
+            ),
+            1.68,
+        );
+        close(
+            est(
+                "seedance-2-fast",
+                Kind::Video,
+                json!({"duration": 4, "resolution": "480p"}),
+            ),
+            0.40,
+        );
+        close(
+            est(
+                "seedance-2-fast",
+                Kind::Video,
+                json!({"duration": 8, "resolution": "720p"}),
+            ),
+            1.44,
+        );
+        close(
+            est(
+                "seedance-2-fast",
+                Kind::Video,
+                json!({"duration": 5, "resolution": "1080p"}),
+            ),
+            2.50,
+        );
+        close(est("wan-ultra", Kind::Video, json!({"duration": 8})), 0.08);
+        close(est("wan-hd", Kind::Video, json!({})), 0.10);
+        close(est("qwen-image", Kind::Image, json!({})), 0.02);
+        close(est("seedream-v4", Kind::Image, json!({})), 0.027);
+        assert!(SPECS
+            .iter()
+            .all(|s| ws.models().iter().any(|m| m.model == s.id)));
+    }
+
+    #[test]
+    fn happy_horse_i2v_params_price_and_validation() {
+        let (base, seen) = mock(|_, _, _, _| accept("hh"));
+        let ws = WaveSpeed::new(&base);
+        let p = json!({"image_url": "https://x/a.png", "duration": 6, "resolution": "1080p", "seed": 7, "aspect": "9:16", "negative_prompt": "blur"});
+        let r = req(Kind::Video, "happy-horse", p);
+        assert!((ws.estimate_usd(&r).unwrap() - 6.0 * 0.28).abs() < 1e-9);
+        ws.submit(&r, KEY).unwrap();
+        let s = seen.lock().unwrap();
+        assert_eq!(s[0].path, "/api/v3/alibaba/happyhorse-1.0/image-to-video");
+        drop(s);
+        let b = body_of(&seen, 0);
+        assert_eq!(
+            (
+                b["image"].as_str(),
+                b["duration"].as_u64(),
+                b["resolution"].as_str(),
+                b["seed"].as_i64()
+            ),
+            (Some("https://x/a.png"), Some(6), Some("1080p"), Some(7))
+        );
+        assert!(b.get("aspect_ratio").is_none() && b.get("negative_prompt").is_none());
+        let r720 = req(
+            Kind::Video,
+            "happy-horse",
+            json!({"image_url": "https://x/a.png", "resolution": "720p"}),
+        );
+        assert!((ws.estimate_usd(&r720).unwrap() - 5.0 * 0.14).abs() < 1e-9);
+        for p in [
+            json!({"resolution": "720p"}),
+            json!({"image_url": "https://x/a.png"}),
+            json!({"image_url": "https://x/a.png", "resolution": "480p"}),
+            json!({"image_url": "https://x/a.png", "resolution": "720p", "duration": 2}),
+            json!({"image_url": "https://x/a.png", "resolution": "720p", "duration": 16}),
+            json!({"image_url": "https://x/a.png", "end_image_url": "https://x/b.png", "resolution": "720p"}),
+        ] {
+            assert!(
+                ws.estimate_usd(&req(Kind::Video, "happy-horse", p.clone()))
+                    .is_err(),
+                "{p}"
+            );
+        }
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let m = ws
+            .models()
+            .iter()
+            .find(|m| m.model == "happy-horse")
+            .unwrap();
+        assert_eq!(
+            (m.durations.min_duration_s, m.durations.max_duration_s),
+            (Some(3), Some(15))
+        );
+    }
+
+    #[test]
+    fn imagen_standard_and_ultra() {
+        let (base, seen) = mock(|_, _, _, _| accept("im"));
+        let ws = WaveSpeed::new(&base);
+        let p = json!({"aspect": "2:3", "negative_prompt": "text", "seed": 3});
+        let std = req(Kind::Image, "imagen-4-standard", p.clone());
+        let ultra = req(Kind::Image, "imagen-4-ultra", json!({"aspect": "16:9"}));
+        assert_eq!(
+            (
+                ws.estimate_usd(&std).unwrap(),
+                ws.estimate_usd(&ultra).unwrap()
+            ),
+            (0.04, 0.05)
+        );
+        ws.submit(&std, KEY).unwrap();
+        ws.submit(&ultra, KEY).unwrap();
+        let s = seen.lock().unwrap();
+        assert_eq!(s[0].path, "/api/v3/google/imagen4");
+        assert_eq!(s[1].path, "/api/v3/google/imagen4-ultra");
+        drop(s);
+        let a = body_of(&seen, 0);
+        assert_eq!(
+            (
+                a["aspect_ratio"].as_str(),
+                a["negative_prompt"].as_str(),
+                a["seed"].as_i64()
+            ),
+            (Some("3:4"), Some("text"), Some(3))
+        );
+        assert!(a.get("size").is_none() && a.get("output_format").is_none());
+        assert_eq!(body_of(&seen, 1)["aspect_ratio"], "16:9");
+        assert!(ws
+            .estimate_usd(&req(Kind::Video, "imagen-4-ultra", json!({})))
+            .is_err());
+        assert!(ws
+            .estimate_usd(&req(
+                Kind::Image,
+                "imagen-4-ultra",
+                json!({"num_images": 2})
+            ))
+            .is_err());
+    }
+}

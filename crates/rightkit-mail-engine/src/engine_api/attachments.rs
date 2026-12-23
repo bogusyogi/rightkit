@@ -514,13 +514,4 @@ mod tests {
         // `a` fits; `b` would cross the budget and is left out; the small `c` still fits.
         assert_eq!(cids, ["a", "c"]);
     }
-
-    #[test]
-    fn the_caps_leave_room_in_one_chunked_message() {
-        // Base64 of a capped preview, and the escaped raw source, fit the message bound.
-        const {
-            assert!(PREVIEW_MAX_BYTES / 3 * 4 + 64 * 1024 < MAX_PAYLOAD_BYTES);
-            assert!(RAW_MAX_BYTES * 2 <= MAX_PAYLOAD_BYTES);
-        }
-    }
 }

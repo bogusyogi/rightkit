@@ -25,3 +25,5 @@ pub mod queue;
 pub mod runtime_paths;
 pub mod shell_config;
 pub mod startup;
+#[cfg(test)]
+mod test_support;

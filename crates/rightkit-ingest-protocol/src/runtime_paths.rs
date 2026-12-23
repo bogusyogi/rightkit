@@ -99,3 +99,43 @@ pub fn default_settings(root: &Path, ort_dylib_path: Option<String>) -> Settings
         model_idle_minutes: DEFAULT_MODEL_IDLE_MINUTES,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tls_client_name_carries_one_version_and_a_platform_suffix() {
+        let name = tls_client_library_name();
+        assert!(name.starts_with("tls-client-"), "{name}");
+        assert!(name.contains("-1.15.1."), "{name}");
+        assert!(
+            name.ends_with(".dll") || name.ends_with(".dylib") || name.ends_with(".so"),
+            "{name}"
+        );
+    }
+
+    #[test]
+    fn platform_file_names_match_the_target() {
+        assert_eq!(ffmpeg_binary_name(), exe_name("ffmpeg"));
+        assert_eq!(ytdlp_binary_name(), exe_name("yt-dlp"));
+        assert_eq!(deno_binary_name(), exe_name("deno"));
+        assert_eq!(exe_name("x").ends_with(".exe"), cfg!(windows));
+        assert!(pdfium_library_name().contains("pdfium"));
+    }
+
+    #[test]
+    fn default_settings_use_the_root_and_carry_no_override() {
+        let root = Path::new("data-root");
+        let settings = default_settings(root, Some("ort.dll".into()));
+        assert_eq!(
+            Path::new(&settings.output_dir),
+            root.join("transcripts").as_path()
+        );
+        assert_eq!(settings.ort_dylib_path.as_deref(), Some("ort.dll"));
+        assert!(settings.keep_media && settings.article_fit_copy);
+        assert_eq!(settings.model_idle_minutes, DEFAULT_MODEL_IDLE_MINUTES);
+        assert!(settings.model_dir.is_none() && settings.cookies_path.is_none());
+        assert!(settings.downloads_dir.is_none());
+    }
+}

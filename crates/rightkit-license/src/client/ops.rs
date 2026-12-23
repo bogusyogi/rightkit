@@ -1052,18 +1052,7 @@ impl Core {
         let pending_release = if queued {
             match &record {
                 Some(record) => {
-                    let lease_id = record
-                        .lease
-                        .as_ref()
-                        .map(|lease| lease.lease_id.as_str())
-                        .filter(|id| !id.trim().is_empty())
-                        .or_else(|| {
-                            record
-                                .binding_lease_id
-                                .as_deref()
-                                .filter(|id| !id.trim().is_empty())
-                        });
-                    if let Some(lease_id) = lease_id {
+                    if let Some(lease_id) = held_lease_id(record) {
                         Some(PendingLicenseRelease::Lease {
                             lease_id: lease_id.to_owned(),
                             device_id_hash: self
@@ -1102,8 +1091,8 @@ impl Core {
         }
         // What the server call below needs, taken before the record goes.
         let release = match &record {
-            Some(record) => match &record.lease {
-                Some(lease) => Release::Lease(lease.lease_id.clone()),
+            Some(record) => match held_lease_id(record) {
+                Some(lease_id) => Release::Lease(lease_id.to_owned()),
                 None => record
                     .activation_token()
                     .map(|token| Release::Activation(Zeroizing::new(token.to_owned())))
@@ -1651,6 +1640,16 @@ fn selected_lease_id(record: &StoredRecord) -> Option<&str> {
         .or(record.binding_lease_id.as_deref())
 }
 
+/// The lease whose seat a removal frees: the stored one, or the id an imported record kept without its
+/// lease. Every removal uses this, so the direct release and the queued one name the same seat.
+fn held_lease_id(record: &StoredRecord) -> Option<&str> {
+    let stored = record.lease.as_ref().map(|lease| lease.lease_id.as_str());
+    [stored, record.binding_lease_id.as_deref()]
+        .into_iter()
+        .flatten()
+        .find(|id| !id.trim().is_empty())
+}
+
 /// The record after the server said the licence is no longer active: no token of any kind.
 fn revoked_record(record: &StoredRecord) -> StoredRecord {
     let mut next = record.clone();
@@ -1669,4 +1668,48 @@ pub(crate) fn plausible_email(email: &str) -> bool {
         && !email.starts_with('@')
         && !email.ends_with('@')
         && !email.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FileClockStoreError;
+
+    #[test]
+    fn plausible_emails_are_filtered_before_any_network() {
+        assert!(plausible_email("a@b.co"));
+        for bad in ["", "ab", "@b.co", "a@", "a b@c.d", "a@b.co\n"] {
+            assert!(!plausible_email(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn clock_errors_map_to_busy_or_a_fixed_clock_refusal() {
+        assert_eq!(clock_error(ClockError::Contended), LicenseError::Busy);
+        assert_eq!(
+            clock_error(ClockError::Storage(ClientClockError::File(
+                FileClockStoreError::Io(std::io::Error::from(std::io::ErrorKind::WouldBlock))
+            ))),
+            LicenseError::Busy
+        );
+        assert_eq!(
+            clock_error(ClockError::Missing),
+            LicenseError::Clock(ClockRefusal::Missing)
+        );
+        assert!(matches!(
+            clock_error(ClockError::ReplayedAnchor {
+                last_server_iat: 5,
+                got: 4
+            }),
+            LicenseError::Clock(ClockRefusal::Rollback { highest_seen: 5 })
+        ));
+        // A storage failure carries no storage text.
+        let text = match clock_error(ClockError::Storage(ClientClockError::File(
+            FileClockStoreError::Io(std::io::Error::other("C:\\secret\\path")),
+        ))) {
+            LicenseError::Clock(ClockRefusal::Storage(text)) => text,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(text, "ledger");
+    }
 }

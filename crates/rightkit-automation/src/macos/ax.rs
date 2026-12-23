@@ -1031,3 +1031,118 @@ pub(super) fn native_write_capable(el: &El) -> bool {
 pub(super) fn native_write(el: &El, text: &str) -> Result<()> {
     el.set_str("AXSelectedText", text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_constructors_refuse_null() {
+        unsafe {
+            assert!(El::retain_raw(std::ptr::null()).is_none());
+            assert!(El::retain_raw_with(std::ptr::null(), &AxOptions::default()).is_none());
+            assert!(El::from_raw(std::ptr::null()).is_none());
+        }
+    }
+
+    #[test]
+    fn timeout_converts_to_f32_seconds_without_overflow() {
+        assert_eq!(timeout_secs(Duration::from_millis(150)), 0.15_f32);
+        assert_eq!(timeout_secs(Duration::ZERO), 0.0);
+        // Duration::MAX is u64::MAX seconds (about 1.8e19), which is inside f32 range, so it is
+        // not clamped: it converts to the nearest f32 and stays finite.
+        assert!(timeout_secs(Duration::MAX).is_finite());
+        assert_eq!(
+            timeout_secs(Duration::MAX),
+            Duration::MAX.as_secs_f64() as f32
+        );
+        assert_eq!(
+            AxOptions::with_timeout(Duration::from_secs(3)).timeout,
+            Duration::from_secs(3)
+        );
+    }
+
+    #[test]
+    fn hit_test_codes_map_to_found_nothing_or_error() {
+        assert!(matches!(hit_test_outcome(0), Ok(true)));
+        // kAXErrorNoValue: nothing accessible at that point is not a failure.
+        assert!(matches!(hit_test_outcome(-25212), Ok(false)));
+        assert!(matches!(
+            hit_test_outcome(-25211),
+            Err(Error::PermissionDenied(_))
+        ));
+        // kAXErrorCannotComplete (hung or slow app) must surface, not read as "nothing".
+        assert!(matches!(
+            hit_test_outcome(-25204),
+            Err(Error::Platform(-25204, _))
+        ));
+        assert!(matches!(hit_test_outcome(-25202), Err(Error::Platform(..))));
+    }
+}
+
+#[cfg(test)]
+mod ax_value_tests {
+    use super::*;
+
+    /// `set_point` / `set_size` build their `AXValue` with these type codes and structs; check
+    /// they read back as the same values (no app or Accessibility grant needed).
+    #[test]
+    fn ax_point_and_size_values_round_trip() {
+        let pt = CGPoint { x: 12.5, y: -3.0 };
+        let v = Cf::new(unsafe { AXValueCreate(1, &pt as *const _ as *const c_void) })
+            .expect("point value");
+        let mut back = CGPoint { x: 0.0, y: 0.0 };
+        assert!(unsafe { AXValueGetValue(v.0, 1, &mut back as *mut _ as *mut c_void) } != 0);
+        assert_eq!((back.x, back.y), (12.5, -3.0));
+
+        let sz = CGSize { w: 800.0, h: 600.0 };
+        let v = Cf::new(unsafe { AXValueCreate(2, &sz as *const _ as *const c_void) })
+            .expect("size value");
+        let mut back = CGSize { w: 0.0, h: 0.0 };
+        assert!(unsafe { AXValueGetValue(v.0, 2, &mut back as *mut _ as *mut c_void) } != 0);
+        assert_eq!((back.w, back.h), (800.0, 600.0));
+    }
+}
+
+#[cfg(test)]
+mod attr_query_tests {
+    use super::*;
+
+    #[test]
+    fn ax_value_type_codes_map() {
+        assert_eq!(ax_value_kind(1), AxValueKind::Point);
+        assert_eq!(ax_value_kind(2), AxValueKind::Size);
+        assert_eq!(ax_value_kind(3), AxValueKind::Rect);
+        assert_eq!(ax_value_kind(4), AxValueKind::Range);
+        assert_eq!(ax_value_kind(0), AxValueKind::Unknown(0));
+        assert_eq!(ax_value_kind(5), AxValueKind::Unknown(5));
+    }
+
+    #[test]
+    fn query_outcome_separates_no_value_from_errors() {
+        assert!(matches!(attr_query_has_value(0, "q"), Ok(true)));
+        assert!(matches!(attr_query_has_value(-25212, "q"), Ok(false)));
+        assert!(matches!(
+            attr_query_has_value(-25205, "q"),
+            Err(Error::Unsupported("q"))
+        ));
+        assert!(matches!(
+            attr_query_has_value(-25211, "q"),
+            Err(Error::PermissionDenied("Accessibility"))
+        ));
+        assert!(matches!(
+            attr_query_has_value(-25204, "q"),
+            Err(Error::Platform(-25204, "q"))
+        ));
+    }
+
+    #[test]
+    fn point_value_converts_to_attr_value() {
+        let pt = CGPoint { x: 4.0, y: 9.5 };
+        let v = Cf::new(unsafe { AXValueCreate(1, &pt as *const _ as *const c_void) }).expect("v");
+        assert!(matches!(
+            attr_value_from_cf(&v),
+            AttrValue::Point { x, y } if x == 4.0 && y == 9.5
+        ));
+    }
+}

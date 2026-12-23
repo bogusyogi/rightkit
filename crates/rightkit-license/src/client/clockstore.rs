@@ -304,3 +304,50 @@ impl ClockStore for ClientClockStore {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(mark: i64, iat: i64) -> ClockState {
+        ClockState {
+            highest_seen: mark,
+            trusted_process: "p".into(),
+            last_server_iat: iat,
+        }
+    }
+
+    #[test]
+    fn it_reads_and_writes_the_same_file_as_a_file_clock_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clock.json");
+        let polled = PolledClockStore::new(&path);
+        assert_eq!(polled.load().unwrap(), None);
+        assert!(polled.compare_and_save(None, &state(10, 5)).unwrap());
+        assert!(!polled.compare_and_save(None, &state(11, 6)).unwrap());
+        let plain = FileClockStore::new(&path);
+        assert_eq!(plain.load().unwrap(), Some(state(10, 5)));
+        plain.save(&state(20, 7)).unwrap();
+        assert_eq!(polled.load().unwrap(), Some(state(20, 7)));
+    }
+
+    #[test]
+    fn a_held_ledger_lock_is_would_block_after_the_wait_not_a_hang() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clock.json");
+        let polled = PolledClockStore {
+            wait: Duration::from_millis(40),
+            ..PolledClockStore::new(&path)
+        };
+        let held = CrossProcessLock::try_acquire(FileClockStore::new(&path).lock_path())
+            .unwrap()
+            .unwrap();
+        let started = Instant::now();
+        let error = polled.load().unwrap_err();
+        assert!(is_lock_held(&error), "{error}");
+        assert!(polled.save(&state(1, 1)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(held);
+        assert!(polled.save(&state(1, 1)).is_ok());
+    }
+}

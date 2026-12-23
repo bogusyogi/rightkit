@@ -80,9 +80,11 @@ public final class MemoryPanelStore {
         return MemoryPanelStore(labels: labels, loader: { throw MemoryStorageFailure(message) })
     }
 
-    public static func local(storageDir storage: String, labels: MemoryPanelLabels) -> MemoryPanelStore {
+    public static func local(
+        storageDir storage: String, runtime: LocalRuntimeBridge, labels: MemoryPanelLabels
+    ) -> MemoryPanelStore {
         return MemoryPanelStore(labels: labels, loader: {
-            let rows = try await LocalRuntimeBridge.shared.listMemories(storageDir: storage, scope: "project")
+            let rows = try await runtime.listMemories(storageDir: storage, scope: "project")
             return try rows.map { value in
                 guard let row = value as? [String: Any], let id = row["id"] as? String,
                       let content = row["content"] as? String else { throw MemoryStorageFailure(labels.unavailable) }
@@ -91,11 +93,11 @@ public final class MemoryPanelStore {
                     pinned: row["pinned"] as? Bool ?? false)
             }
         }, deleter: { id in
-            _ = try await LocalRuntimeBridge.shared.deleteMemory(storageDir: storage, id: id)
+            _ = try await runtime.deleteMemory(storageDir: storage, id: id)
         }, pinner: { id, pinned in
-            try await LocalRuntimeBridge.shared.pinMemory(storageDir: storage, id: id, pinned: pinned)
+            try await runtime.pinMemory(storageDir: storage, id: id, pinned: pinned)
         }, writer: { content in
-            try await LocalRuntimeBridge.shared.writeMemory(storageDir: storage, id: UUID().uuidString,
+            try await runtime.writeMemory(storageDir: storage, id: UUID().uuidString,
                 content: content, createdAt: ISO8601DateFormatter().string(from: Date()))
         })
     }

@@ -304,3 +304,57 @@ pub(super) fn reveal_path_in_shell(p: &Path) -> Result<(), String> {
     let scope = launch_scope(p)?;
     reveal::reveal(p, &scope).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ingest-files-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn canonical_transcript_path_accepts_a_file_and_returns_it_without_verbatim_prefix() {
+        let dir = temp_dir("canonical-file");
+        let file = dir.join("transcript.txt");
+        fs::write(&file, b"hello").expect("write fixture");
+        let got = canonical_transcript_path(&file.to_string_lossy()).expect("file resolves");
+        assert!(got.is_absolute());
+        assert!(got.is_file());
+        assert!(!got.to_string_lossy().starts_with(r"\\?\C:"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn canonical_transcript_path_refuses_a_directory_and_a_missing_path() {
+        let dir = temp_dir("canonical-dir");
+        let err = canonical_transcript_path(&dir.to_string_lossy()).unwrap_err();
+        assert!(err.starts_with("transcript path is not a file: "), "{err}");
+        let missing = dir.join("no-such-transcript.txt");
+        let err = canonical_transcript_path(&missing.to_string_lossy()).unwrap_err();
+        assert!(err.starts_with("transcript file not found: "), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launch_scope_is_the_file_folder_and_admits_the_file() {
+        let dir = temp_dir("scope");
+        let file = dir.join("notes.md");
+        fs::write(&file, b"x").expect("write fixture");
+        let canonical = canonical_transcript_path(&file.to_string_lossy()).expect("resolves");
+        let scope = launch_scope(&canonical).expect("scope builds");
+        assert!(scope.resolve(&canonical).is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launch_scope_refuses_a_path_with_no_parent() {
+        // A filesystem root has no parent folder on every platform.
+        let err = launch_scope(Path::new(std::path::MAIN_SEPARATOR_STR)).unwrap_err();
+        assert!(!err.is_empty());
+    }
+}

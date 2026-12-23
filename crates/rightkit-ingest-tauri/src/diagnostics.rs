@@ -210,3 +210,226 @@ pub async fn clear_diagnostic_logs(queue: tauri::State<'_, Queue>) -> Result<(),
         .map_err(|error| error.to_string());
     shell.and(clear_engine_logs(&queue))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell_config::config;
+    use crate::test_support::install_for_tests;
+    use std::fs;
+    use tracing_subscriber::Registry;
+
+    fn temp_logs_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("ingest-diagnostics-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp logs dir");
+        dir
+    }
+
+    fn write_line(path: &Path, event: &str) {
+        let line = json!({"schema_version": 1, "ts_ms": 1, "level": "info", "event": event});
+        fs::write(path, format!("{line}\n")).expect("write fixture");
+    }
+
+    #[test]
+    fn bundle_reads_the_newest_two_daily_files_per_family_and_the_renderer_log() {
+        install_for_tests();
+        let dir = temp_logs_dir("bundle");
+        let shell = config().log_family;
+        let engine = rightkit_ingest_protocol::host::host().engine_name;
+        write_line(&dir.join(format!("{shell}.2026-10-13.jsonl")), "old");
+        write_line(&dir.join(format!("{shell}.2026-10-14.jsonl")), "mid");
+        write_line(&dir.join(format!("{shell}.2026-10-15.jsonl")), "new");
+        write_line(&dir.join(format!("{engine}.2026-10-15.jsonl")), "engine");
+        write_line(&dir.join(RENDERER_LOG_FILE), "renderer");
+
+        let bundle = collect_for_logs_dir(&dir);
+        let names: Vec<&str> = bundle.sources.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["shell-0", "shell-1", "engine-0", "renderer"]);
+        assert_eq!(
+            bundle.sources[1].file_name,
+            format!("{shell}.2026-10-15.jsonl"),
+            "the newest shell file is last"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shell_writer_clear_removes_inactive_shell_days_and_leaves_the_engine_family_alone() {
+        let dir = temp_logs_dir("clear");
+        write_line(&dir.join("ingest-clear.2026-10-13.jsonl"), "a");
+        write_line(&dir.join("ingest-clear.2026-10-14.jsonl"), "b");
+        write_line(&dir.join("ingest-clear-engine.2026-10-15.jsonl"), "d");
+        fs::write(dir.join("keep-me.txt"), b"x").expect("write unrelated file");
+
+        let config = TracingFileConfig::new(dir.clone(), "ingest-clear");
+        let (_layer, guard) =
+            rightkit_logs::tracing_layer_checked::<Registry>(config).expect("file layer");
+        guard.clear().expect("clear succeeds");
+
+        assert!(!dir.join("ingest-clear.2026-10-13.jsonl").exists());
+        assert!(!dir.join("ingest-clear.2026-10-14.jsonl").exists());
+        assert!(dir.join("ingest-clear-engine.2026-10-15.jsonl").exists());
+        assert!(dir.join("keep-me.txt").exists());
+        drop(guard);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renderer_clear_removes_the_renderer_log_and_keeps_other_files() {
+        let dir = temp_logs_dir("renderer");
+        write_line(&dir.join(RENDERER_LOG_FILE), "e");
+        fs::write(dir.join("keep-me.txt"), b"x").expect("write unrelated file");
+
+        clear_renderer_log(&dir).expect("clear succeeds");
+
+        assert!(!dir.join(RENDERER_LOG_FILE).exists());
+        assert!(dir.join("keep-me.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renderer_clear_on_a_missing_folder_is_not_an_error() {
+        let dir =
+            std::env::temp_dir().join(format!("ingest-diagnostics-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(clear_renderer_log(&dir).is_ok());
+    }
+
+    #[test]
+    fn a_batch_over_the_cap_writes_a_drop_marker_then_the_newest_events() {
+        let dir = temp_logs_dir("batch");
+        let path = dir.join(RENDERER_LOG_FILE);
+        let events: Vec<Value> = (0..DEFAULT_BATCH_CAP + 3)
+            .map(|i| json!({"schema_version": 1, "ts_ms": i, "level": "info", "event": format!("e{i}")}))
+            .collect();
+        write_for_path(&path, events).expect("batch writes");
+
+        let text = fs::read_to_string(&path).expect("log readable");
+        let lines: Vec<&str> = text.lines().collect();
+        // The cap counts its drop marker toward the limit, so the newest
+        // `DEFAULT_BATCH_CAP - 1` events follow it (3 + 1 oldest are dropped).
+        assert_eq!(lines.len(), DEFAULT_BATCH_CAP);
+        assert!(lines[0].contains(LOGS_DROPPED_EVENT), "{}", lines[0]);
+        assert!(lines[1].contains("\"e4\""), "{}", lines[1]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_malformed_event_is_dropped_and_counted_and_the_batch_still_writes() {
+        let dir = temp_logs_dir("malformed");
+        let path = dir.join(RENDERER_LOG_FILE);
+        let good = |i: i64| json!({"schema_version": 1, "ts_ms": i, "level": "info", "event": format!("g{i}")});
+        let events = vec![good(1), json!({"not": "an event"}), json!(42), good(2)];
+        write_for_path(&path, events).expect("a bad event does not fail the batch");
+        let text = fs::read_to_string(&path).expect("log readable");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert!(
+            lines[0].contains(LOGS_DROPPED_EVENT) && lines[0].contains("\"dropped\":2"),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].contains("\"g1\"") && lines[2].contains("\"g2\""),
+            "{text}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn events_dropped_by_the_cap_are_never_parsed_or_redacted() {
+        // The oldest events are not even valid: they would fail a parse-everything
+        // pass, but they fall to the cap untouched.
+        let mut events: Vec<Value> = (0..3).map(|i| json!({"junk": i})).collect();
+        events.extend((0..DEFAULT_BATCH_CAP - 1).map(|i| {
+            json!({"schema_version": 1, "ts_ms": i as i64, "level": "info", "event": format!("k{i}")})
+        }));
+        let records = batch_records(events);
+        assert_eq!(records.len(), DEFAULT_BATCH_CAP);
+        assert_eq!(records[0].event, LOGS_DROPPED_EVENT);
+        assert_eq!(
+            records[0].fields.get("dropped").and_then(Value::as_u64),
+            Some(3)
+        );
+        assert_eq!(records[1].event, "k0");
+    }
+
+    #[test]
+    fn dropped_by_the_cap_and_malformed_share_one_marker_within_the_cap() {
+        let mut events: Vec<Value> = (0..DEFAULT_BATCH_CAP + 5)
+            .map(|i| json!({"schema_version": 1, "ts_ms": i as i64, "level": "info", "event": format!("m{i}")}))
+            .collect();
+        // One malformed event among the newest kept ones.
+        let last = events.len() - 1;
+        events[last] = json!("not an object");
+        let records = batch_records(events);
+        assert!(
+            records.len() <= DEFAULT_BATCH_CAP,
+            "the marker counts toward the cap: {}",
+            records.len()
+        );
+        assert_eq!(records[0].event, LOGS_DROPPED_EVENT);
+        // Dropped by the cap: total - (cap - 1) = 6, plus the one malformed kept event.
+        assert_eq!(
+            records[0].fields.get("dropped").and_then(Value::as_u64),
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn on_an_all_valid_batch_the_output_is_identical_to_the_owners_cap_batch() {
+        use rightkit_logs::cap_batch;
+        // The raw-first cap is only an ordering change: for valid events it must emit
+        // exactly what the owner's cap_batch emits.
+        for count in [
+            0usize,
+            1,
+            DEFAULT_BATCH_CAP - 1,
+            DEFAULT_BATCH_CAP,
+            DEFAULT_BATCH_CAP + 1,
+            DEFAULT_BATCH_CAP * 2 + 7,
+        ] {
+            let parsed: Vec<EventRecord> = (0..count)
+                .map(|n| {
+                    EventRecord::new(n as i64, Level::Info, format!("e{n}"))
+                        .with_field("n", json!(n as u64))
+                })
+                .collect();
+            let raw: Vec<Value> = parsed
+                .iter()
+                .map(|record| serde_json::to_value(record).unwrap())
+                .collect();
+            assert_eq!(
+                batch_records(raw),
+                cap_batch(parsed, DEFAULT_BATCH_CAP),
+                "count {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_clean_batch_has_no_marker() {
+        let events: Vec<Value> = (0..3)
+            .map(|i| json!({"schema_version": 1, "ts_ms": i, "level": "info", "event": "ok"}))
+            .collect();
+        let records = batch_records(events);
+        assert_eq!(records.len(), 3);
+        assert!(records.iter().all(|record| record.event == "ok"));
+    }
+
+    #[test]
+    fn a_batch_event_with_a_secret_key_is_redacted_before_it_is_written() {
+        let dir = temp_logs_dir("redact");
+        let path = dir.join(RENDERER_LOG_FILE);
+        let event = json!({
+            "schema_version": 1, "ts_ms": 1, "level": "warn", "event": "login",
+            "password": "hunter2-not-for-disk"
+        });
+        write_for_path(&path, vec![event]).expect("batch writes");
+        let text = fs::read_to_string(&path).expect("log readable");
+        assert!(!text.contains("hunter2-not-for-disk"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

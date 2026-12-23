@@ -78,7 +78,8 @@ impl CoreHandler {
     /// still pending (one created while no subscriber was listening would
     /// otherwise be lost), then every event in order until the shell hangs up,
     /// a handoff is requested or the core is stopping.
-    fn subscribe(&self, cx: &CallContext, emit: &Emit) -> Result<Value, ServiceError> {
+    /// The error is boxed: `ServiceError` is large (clippy result_large_err); `call` unboxes it.
+    fn subscribe(&self, cx: &CallContext, emit: &Emit) -> Result<Value, Box<ServiceError>> {
         let rx = self.hub.subscribe();
         serve_subscription(
             cx,
@@ -92,6 +93,7 @@ impl CoreHandler {
                 Received::Lagged { .. } => None,
             },
         )
+        .map_err(Box::new)
     }
 }
 
@@ -134,7 +136,7 @@ impl Handler for CoreHandler {
             return Err(unauthenticated());
         }
         match method {
-            SUBSCRIBE => self.subscribe(cx, emit),
+            SUBSCRIBE => self.subscribe(cx, emit).map_err(|e| *e),
             SHUTDOWN => {
                 self.source.trigger(StopCause::Requested);
                 Ok(json!({"ok": true}))

@@ -143,3 +143,40 @@ pub trait Platform: Send + Sync + 'static {
         Err(Error::Unsupported("no owned-process kill on this platform"))
     }
 }
+
+/// True for a path Windows reads as a network or device path: it starts with two slashes, in any mix
+/// (`\\server\share`, `//server/share`, `\/server`, `\\?\UNC\..`, `\\.\..`). Merely looking at such a file
+/// contacts that server and can send it the user's login, so the text decides before the disk is asked.
+pub(crate) fn network_or_device_path(spec: &str) -> bool {
+    let slash = |c: char| c == '/' || c == '\\';
+    spec.chars().take_while(|c| slash(*c)).count() > 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::network_or_device_path;
+
+    #[test]
+    fn a_network_or_device_path_is_known_in_every_slash_form() {
+        for path in [
+            r"\\server\share\notepad.exe",
+            "//server/share/notepad.exe",
+            r"\/server\share\notepad.exe",
+            r"/\server\share\notepad.exe",
+            r"\\?\UNC\server\share\notepad.exe",
+            r"\/?\UNC\server\share\notepad.exe",
+            r"\\.\C:\Windows\notepad.exe",
+        ] {
+            assert!(network_or_device_path(path), "{path}");
+        }
+        for path in [
+            r"C:\Windows\notepad.exe",
+            "C:/Windows/notepad.exe",
+            "notepad.exe",
+            "com.apple.TextEdit",
+            "/Applications/TextEdit.app",
+        ] {
+            assert!(!network_or_device_path(path), "{path}");
+        }
+    }
+}

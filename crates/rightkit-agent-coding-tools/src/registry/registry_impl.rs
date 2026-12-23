@@ -1368,3 +1368,542 @@ mod apply_patch_catalog_tests {
         assert!(row.1.contains("Example:\n*** src/greet.py"));
     }
 }
+
+#[cfg(test)]
+mod mobile_capability_gate_tests {
+    use super::*;
+
+    fn allowed_with_gated_names() -> Vec<String> {
+        vec![
+            "ask_user".to_string(),
+            "exit_plan_mode".to_string(),
+            "spawn_subagent".to_string(),
+            "list_mcp_tools".to_string(),
+            "mcp_call".to_string(),
+            "list_mcp_resources".to_string(),
+            "read_mcp_resource".to_string(),
+            "wasm_compute".to_string(),
+            "image_generate".to_string(),
+            "tunnel".to_string(),
+            "async_inbox".to_string(),
+        ]
+    }
+
+    fn has(reg: &ToolRegistry, name: &str) -> bool {
+        reg.get(name).is_some()
+    }
+
+    #[test]
+    fn mobile_registry_withholds_gated_tools_by_default() {
+        let reg = ToolRegistry::build_for_allowed_mobile(
+            &allowed_with_gated_names(),
+            MobileToolCapabilities::default(),
+        );
+        assert!(!has(&reg, "ask_user"));
+        assert!(!has(&reg, "exit_plan_mode"));
+        assert!(!has(&reg, "spawn_subagent"));
+        assert!(!has(&reg, "list_mcp_tools"));
+        assert!(!has(&reg, "mcp_call"));
+        assert!(!has(&reg, "list_mcp_resources"));
+        assert!(!has(&reg, "read_mcp_resource"));
+        assert!(!has(&reg, "wasm_compute"));
+        assert!(!has(&reg, "image_generate"));
+        assert!(!has(&reg, "tunnel"));
+        assert!(!has(&reg, "async_inbox"));
+        assert!(!has(&reg, "sftp_workspace"));
+        assert!(!has(&reg, "tts"));
+    }
+
+    #[test]
+    fn ask_user_flag_alone_only_admits_ask_user() {
+        let caps = MobileToolCapabilities {
+            allow_ask_user_mobile: true,
+            ..MobileToolCapabilities::default()
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        assert!(has(&reg, "ask_user"));
+        assert!(!has(&reg, "exit_plan_mode"));
+        assert!(!has(&reg, "spawn_subagent"));
+        assert!(!has(&reg, "mcp_call"));
+    }
+
+    #[test]
+    fn plan_review_flag_alone_only_admits_exit_plan_mode() {
+        let caps = MobileToolCapabilities {
+            allow_plan_review_mobile: true,
+            ..MobileToolCapabilities::default()
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        assert!(has(&reg, "exit_plan_mode"));
+        assert!(!has(&reg, "ask_user"));
+        assert!(!has(&reg, "spawn_subagent"));
+        assert!(!has(&reg, "mcp_call"));
+    }
+
+    #[test]
+    fn subagents_flag_alone_only_admits_spawn_subagent() {
+        let caps = MobileToolCapabilities {
+            allow_subagents_mobile: true,
+            ..MobileToolCapabilities::default()
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        assert!(has(&reg, "spawn_subagent"));
+        assert!(!has(&reg, "ask_user"));
+        assert!(!has(&reg, "exit_plan_mode"));
+        assert!(!has(&reg, "mcp_call"));
+    }
+
+    #[test]
+    fn mcp_flag_admits_the_full_mcp_quartet_only() {
+        let caps = MobileToolCapabilities {
+            allow_mcp_mobile: true,
+            ..MobileToolCapabilities::default()
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        assert!(has(&reg, "list_mcp_tools"));
+        assert!(has(&reg, "mcp_call"));
+        assert!(has(&reg, "list_mcp_resources"));
+        assert!(has(&reg, "read_mcp_resource"));
+        assert!(!has(&reg, "ask_user"));
+        assert!(!has(&reg, "exit_plan_mode"));
+        assert!(!has(&reg, "spawn_subagent"));
+    }
+
+    #[test]
+    fn all_flags_on_admits_every_gated_tool() {
+        let caps = MobileToolCapabilities {
+            allow_ask_user_mobile: true,
+            allow_plan_review_mobile: true,
+            allow_subagents_mobile: true,
+            allow_mcp_mobile: true,
+            allow_wasm_compute_mobile: true,
+            allow_image_generation_mobile: true,
+            allow_tunnel_mobile: true,
+            allow_async_inbox_mobile: true,
+            fetched_resource_packs: Vec::new(),
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        for name in [
+            "ask_user",
+            "exit_plan_mode",
+            "spawn_subagent",
+            "list_mcp_tools",
+            "mcp_call",
+            "list_mcp_resources",
+            "read_mcp_resource",
+            "image_generate",
+            "tunnel",
+            "async_inbox",
+        ] {
+            assert!(
+                has(&reg, name),
+                "{name} should be present when its flag is on"
+            );
+        }
+        // The wasm flag admits the name into the permitted set, but the
+        // availability probe still withholds it — no WASM runtime is packaged.
+        assert!(
+            !has(&reg, "wasm_compute"),
+            "admitted-but-unconfigured WASM stays unregistered"
+        );
+    }
+
+    #[test]
+    fn wasm_compute_flag_admits_name_but_unconfigured_runtime_withholds_registration() {
+        // The capability flag admits wasm_compute into the permitted set, but
+        // registration additionally requires a configured WASM runtime — with
+        // none packaged, the tool is withheld rather than advertised.
+        let caps = MobileToolCapabilities {
+            allow_wasm_compute_mobile: true,
+            ..MobileToolCapabilities::default()
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        assert!(!has(&reg, "wasm_compute"), "no WASM runtime is packaged");
+        assert!(!has(&reg, "image_generate"));
+        assert!(!has(&reg, "tunnel"));
+        assert!(!has(&reg, "async_inbox"));
+        assert!(!has(&reg, "sftp_workspace"));
+    }
+
+    #[test]
+    fn image_generation_flag_alone_only_admits_image_generate() {
+        let caps = MobileToolCapabilities {
+            allow_image_generation_mobile: true,
+            ..MobileToolCapabilities::default()
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        assert!(has(&reg, "image_generate"));
+        assert!(!has(&reg, "wasm_compute"));
+        assert!(!has(&reg, "tunnel"));
+        assert!(!has(&reg, "async_inbox"));
+        assert!(!has(&reg, "sftp_workspace"));
+    }
+
+    #[test]
+    fn tunnel_flag_alone_only_admits_tunnel() {
+        let caps = MobileToolCapabilities {
+            allow_tunnel_mobile: true,
+            ..MobileToolCapabilities::default()
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        assert!(has(&reg, "tunnel"));
+        assert!(!has(&reg, "wasm_compute"));
+        assert!(!has(&reg, "image_generate"));
+        assert!(!has(&reg, "async_inbox"));
+        assert!(!has(&reg, "sftp_workspace"));
+    }
+
+    #[test]
+    fn async_inbox_flag_alone_only_admits_async_inbox() {
+        let caps = MobileToolCapabilities {
+            allow_async_inbox_mobile: true,
+            ..MobileToolCapabilities::default()
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        assert!(has(&reg, "async_inbox"));
+        assert!(!has(&reg, "wasm_compute"));
+        assert!(!has(&reg, "image_generate"));
+        assert!(!has(&reg, "tunnel"));
+        assert!(!has(&reg, "sftp_workspace"));
+    }
+
+    #[test]
+    fn sftp_workspace_and_tts_are_never_registered() {
+        let caps = MobileToolCapabilities::default();
+        let reg = ToolRegistry::build_for_allowed_mobile(&allowed_with_gated_names(), caps);
+        assert!(!has(&reg, "sftp_workspace"));
+        assert!(!has(&reg, "tts"));
+        assert!(!has(&reg, "wasm_compute"));
+        assert!(!has(&reg, "image_generate"));
+        assert!(!has(&reg, "tunnel"));
+        assert!(!has(&reg, "async_inbox"));
+    }
+
+    #[test]
+    fn flags_cannot_resurrect_tools_absent_from_allowed_list() {
+        let caps = MobileToolCapabilities {
+            allow_ask_user_mobile: true,
+            allow_plan_review_mobile: true,
+            allow_subagents_mobile: true,
+            allow_mcp_mobile: true,
+            allow_wasm_compute_mobile: true,
+            allow_image_generation_mobile: true,
+            allow_tunnel_mobile: true,
+            allow_async_inbox_mobile: true,
+            fetched_resource_packs: Vec::new(),
+        };
+        let reg = ToolRegistry::build_for_allowed_mobile(&["read_file".to_string()], caps);
+        assert!(!has(&reg, "spawn_subagent"));
+        for always_on in ["ask_user", "exit_plan_mode", "mcp_call"] {
+            assert!(has(&reg, always_on));
+        }
+    }
+
+    #[test]
+    fn non_gated_tools_still_follow_desktop_allow_list_rules() {
+        let caps = MobileToolCapabilities::default();
+        let reg = ToolRegistry::build_for_allowed_mobile(&["read_file".to_string()], caps);
+        assert!(has(&reg, "read_file"));
+        assert!(!has(&reg, "write_file"));
+    }
+}
+
+#[cfg(test)]
+mod resource_selector_tests {
+    use super::*;
+
+    #[test]
+    fn spawn_subagent_only_requires_process_for_authenticated_cli_runtime() {
+        let registry = ToolRegistry::build_default();
+        let tool = registry
+            .get("spawn_subagent")
+            .expect("spawn_subagent must be registered");
+
+        assert_eq!(tool.process_resource_kind_for(&serde_json::json!({})), None);
+        assert_eq!(
+            tool.process_resource_kind_for(&serde_json::json!({
+                "runtime": {"kind": "rightkit_native", "modelId": "m"}
+            })),
+            None
+        );
+        assert_eq!(
+            tool.process_resource_kind_for(&serde_json::json!({
+                "runtime": {
+                    "kind": "authenticated_cli",
+                    "providerId": "codex",
+                    "accountProfileId": "codex/default"
+                }
+            })),
+            Some(rightkit_agent_engine_runtime_resources::ResourceKind::ChildProcess)
+        );
+    }
+
+    // Needs the `host` feature: `lsp` is registered only under it.
+    #[cfg(feature = "host")]
+    #[test]
+    fn default_registry_preserves_lsp_process_requirement() {
+        let registry = ToolRegistry::build_default();
+        let tool = registry.get("lsp").expect("lsp must be registered");
+
+        assert_eq!(
+            tool.process_resource_kind_for(&serde_json::json!({
+                "operation": "diagnostics",
+                "path": "src/lib.rs"
+            })),
+            Some(rightkit_agent_engine_runtime_resources::ResourceKind::Lsp)
+        );
+    }
+}
+
+#[cfg(test)]
+mod scoped_registration_tests {
+    use super::*;
+    use crate::context::ToolContext;
+    use crate::registry::ToolCatalogGenerationTracker;
+    use crate::tool_trait::{Tool, ToolResult};
+    use serde_json::{json, Value};
+
+    struct ScopedFixtureTool {
+        name: String,
+        description: String,
+    }
+
+    impl ScopedFixtureTool {
+        fn boxed(name: &str, description: &str) -> Box<dyn Tool> {
+            Box::new(Self {
+                name: name.to_string(),
+                description: description.to_string(),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for ScopedFixtureTool {
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        fn description(&self) -> &str {
+            &self.description
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object", "properties": {}})
+        }
+
+        async fn execute(&self, _args: Value, _ctx: &ToolContext) -> ToolResult {
+            ToolResult::ok("scoped-fixture")
+        }
+    }
+
+    /// Provider-visible schema projection, in the same shape the production
+    /// provider client observes through `ToolCatalogGenerationTracker`.
+    fn definitions(registry: &ToolRegistry) -> Vec<Value> {
+        let mut defs = registry
+            .all()
+            .iter()
+            .map(|tool| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": tool.name(),
+                        "description": tool.description(),
+                        "parameters": tool.input_schema(),
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        // Deterministic order so generation reflects membership, not iteration luck.
+        defs.sort_by(|a, b| {
+            a["function"]["name"]
+                .as_str()
+                .cmp(&b["function"]["name"].as_str())
+        });
+        defs
+    }
+
+    #[test]
+    fn scope_unload_during_active_request_advances_only_future_generations() {
+        let mut registry = ToolRegistry::new();
+        let mut tracker = ToolCatalogGenerationTracker::default();
+        let scope_a = RegistrationScopeId::new("mcp:scope-a");
+
+        // register scope A
+        registry
+            .register_scoped(&scope_a, ScopedFixtureTool::boxed("alpha_one", "first"))
+            .expect("register alpha_one");
+        registry
+            .register_scoped(&scope_a, ScopedFixtureTool::boxed("alpha_two", "second"))
+            .expect("register alpha_two");
+        assert_eq!(
+            registry.scope_registrations(&scope_a),
+            vec!["alpha_one".to_string(), "alpha_two".to_string()]
+        );
+
+        // provider request A snapshots generation N over an immutable schema set
+        let request_a = tracker.observe(&definitions(&registry)).unwrap();
+        let request_a_bytes = serde_json::to_vec(&definitions(&registry)).unwrap();
+        let generation_n = request_a.generation;
+
+        // unload scope A *while request A is in flight*
+        let removed = registry.unload_scope(&scope_a);
+        assert_eq!(removed, 2, "unload must remove every registration it owns");
+
+        // request A is unaffected: its snapshot is by value, immutable.
+        assert_eq!(request_a.generation, generation_n);
+        assert_eq!(
+            request_a_bytes,
+            serde_json::to_vec(&vec![
+                json!({"type":"function","function":{"name":"alpha_one","description":"first","parameters":{"type":"object","properties":{}}}}),
+                json!({"type":"function","function":{"name":"alpha_two","description":"second","parameters":{"type":"object","properties":{}}}}),
+            ])
+            .unwrap(),
+            "in-flight request bytes must stay byte-identical after unload"
+        );
+
+        // no stale tools survive the unload
+        assert!(registry.get("alpha_one").is_none());
+        assert!(registry.get("alpha_two").is_none());
+        assert!(registry.scope_registrations(&scope_a).is_empty());
+        assert!(registry.live_scopes().is_empty());
+
+        // a future request sees a NEW generation
+        let request_b = tracker.observe(&definitions(&registry)).unwrap();
+        assert_eq!(
+            request_b.generation,
+            generation_n + 1,
+            "unload must advance the catalog generation for future requests"
+        );
+        assert_ne!(request_a.digest_hex, request_b.digest_hex);
+    }
+
+    #[test]
+    fn reconnect_produces_exactly_one_live_registration() {
+        let mut registry = ToolRegistry::new();
+        let scope = RegistrationScopeId::new("mcp:flaky-server");
+
+        for attempt in 0..5 {
+            // A reconnect re-registers the same names; it must not accumulate.
+            registry
+                .register_scoped(&scope, ScopedFixtureTool::boxed("svc_tool", "v"))
+                .expect("re-register on reconnect");
+            assert_eq!(
+                registry
+                    .all()
+                    .iter()
+                    .filter(|tool| tool.name() == "svc_tool")
+                    .count(),
+                1,
+                "attempt {attempt} produced a duplicate registration"
+            );
+            assert_eq!(registry.scope_registrations(&scope), vec!["svc_tool"]);
+        }
+
+        // A disconnect removes it entirely.
+        assert_eq!(registry.unload_scope(&scope), 1);
+        assert!(registry.get("svc_tool").is_none());
+        // Unloading twice is idempotent, not an error.
+        assert_eq!(registry.unload_scope(&scope), 0);
+    }
+
+    #[test]
+    fn scopes_cannot_steal_names_from_each_other_or_from_builtins() {
+        let mut registry = ToolRegistry::new();
+        let scope_a = RegistrationScopeId::new("ext:a");
+        let scope_b = RegistrationScopeId::new("ext:b");
+
+        registry
+            .register_scoped(&scope_a, ScopedFixtureTool::boxed("shared_name", "a"))
+            .expect("first owner registers");
+
+        // Ownership is unambiguous: B cannot silently take A's name, because that
+        // would break unload_scope(A)'s total-removal guarantee.
+        let conflict = registry
+            .register_scoped(&scope_b, ScopedFixtureTool::boxed("shared_name", "b"))
+            .expect_err("second scope must be refused");
+        assert_eq!(
+            conflict,
+            ScopedRegistrationError::OwnedByAnotherScope {
+                tool: "shared_name".into(),
+                owner: scope_a.clone(),
+            }
+        );
+
+        // A built-in (unscoped) registration cannot be shadowed by a scope either.
+        registry.register(ScopedFixtureTool::boxed("builtin_like", "builtin"));
+        let shadow = registry
+            .register_scoped(&scope_b, ScopedFixtureTool::boxed("builtin_like", "b"))
+            .expect_err("shadowing a builtin must be refused");
+        assert_eq!(
+            shadow,
+            ScopedRegistrationError::ShadowsBuiltin {
+                tool: "builtin_like".into()
+            }
+        );
+
+        // Unloading A leaves the builtin untouched.
+        assert_eq!(registry.unload_scope(&scope_a), 1);
+        assert!(registry.get("builtin_like").is_some());
+    }
+
+    // Needs the `host` feature: plugin loading (`build_default_with_plugins`)
+    // exists only under it.
+    #[cfg(feature = "host")]
+    #[test]
+    fn plugin_tools_are_scope_owned_and_fully_unloadable() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let plugins_root = dir.path().join("plugins");
+        for (id, tools) in [
+            ("alpha", vec!["alpha_one", "alpha_two"]),
+            ("beta", vec!["beta_one"]),
+        ] {
+            let plugin_dir = plugins_root.join(id);
+            std::fs::create_dir_all(&plugin_dir).unwrap();
+            std::fs::write(plugin_dir.join("plugin.py"), "").unwrap();
+            std::fs::write(
+                plugin_dir.join("plugin.json"),
+                serde_json::json!({
+                    "id": id,
+                    "name": id,
+                    "version": "1.0.0",
+                    "description": "fixture plugin",
+                    "entry": "plugin.py",
+                    "provides_tools": tools,
+                    "provides_commands": [],
+                    "enabled": true
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+
+        let mut registry = ToolRegistry::build_default_with_plugins(&plugins_root);
+        // Ownership is attributable through the real registration path.
+        assert_eq!(
+            registry.owning_scope("alpha_one"),
+            Some(&ToolRegistry::plugin_scope("alpha"))
+        );
+        assert_eq!(
+            registry.scope_registrations(&ToolRegistry::plugin_scope("alpha")),
+            vec!["alpha_one".to_string(), "alpha_two".to_string()]
+        );
+        assert!(registry.get("beta_one").is_some());
+
+        // Unloading one plugin removes ALL of its tools and none of the other's.
+        assert_eq!(registry.unload_plugin("alpha"), 2);
+        assert!(registry.get("alpha_one").is_none());
+        assert!(registry.get("alpha_two").is_none());
+        assert!(
+            registry.get("beta_one").is_some(),
+            "unloading one plugin must not disturb another"
+        );
+        // Built-ins survive an unload.
+        assert!(registry.get("read_file").is_some());
+        // Idempotent.
+        assert_eq!(registry.unload_plugin("alpha"), 0);
+
+        // The session-disable entry point used by the daemon.
+        assert_eq!(registry.unload_disabled_plugins(&["beta".to_string()]), 1);
+        assert!(registry.get("beta_one").is_none());
+    }
+}

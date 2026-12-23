@@ -7,6 +7,13 @@ use crate::test_support::engine_ctx;
 use rightkit_app_lock::AppLockRuntime;
 use serde_json::json;
 
+const NAMES: [&str; 4] = [
+    approvals::PENDING,
+    approvals::CARD,
+    approvals::APPROVE,
+    approvals::DENY,
+];
+
 fn engine(lock: AppLockRuntime) -> InProcess {
     InProcess::shared(Arc::new(engine_ctx(lock, None)))
 }
@@ -22,11 +29,11 @@ fn params(method: &str) -> serde_json::Value {
 #[test]
 fn the_four_methods_are_registered_once() {
     let table = method_table();
-    for name in approvals::NAMES {
+    for name in NAMES {
         assert!(table.contains_key(name), "{name} missing");
     }
     assert_eq!(
-        approvals::NAMES,
+        NAMES,
         [
             "approvals.pending",
             "approvals.card",
@@ -39,7 +46,7 @@ fn the_four_methods_are_registered_once() {
 #[test]
 fn a_locked_app_refuses_every_decision_with_the_gate_message() {
     let e = engine(AppLockRuntime::locked(None));
-    for name in approvals::NAMES {
+    for name in NAMES {
         let err = e.call(name, params(name)).unwrap_err();
         assert_eq!(err, EngineError::Failed(LOCKED_MESSAGE.into()), "{name}");
     }

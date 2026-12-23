@@ -1288,3 +1288,9 @@ fn unix_timestamp_seconds() -> u64 {
         .map(|duration| duration.as_secs())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod config_tests;
+
+#[cfg(test)]
+mod config_trust_gate_tests;

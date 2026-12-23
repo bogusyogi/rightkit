@@ -42,9 +42,21 @@ mod approval_tests;
 #[cfg(test)]
 mod attach_path_tests;
 #[cfg(test)]
+mod attachment_tests;
+#[cfg(test)]
+mod content_tests;
+#[cfg(test)]
 mod delete_tests;
 #[cfg(test)]
 mod draft_attach_tests;
+#[cfg(test)]
+mod draft_open_tests;
+#[cfg(test)]
+mod draft_tests;
+#[cfg(test)]
+mod draft_view_tests;
+#[cfg(test)]
+mod export_tests;
 #[cfg(test)]
 mod forward_tests;
 #[cfg(test)]
@@ -52,11 +64,17 @@ mod gate_tests;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
+mod import_tests;
+#[cfg(test)]
+mod kind_limit_tests;
+#[cfg(test)]
 mod mutate_race_tests;
 #[cfg(test)]
 mod mutate_tests;
 #[cfg(test)]
 mod pairing_tests;
+#[cfg(test)]
+mod registry_tests;
 #[cfg(test)]
 mod send_limit_tests;
 #[cfg(test)]
@@ -782,6 +800,19 @@ pub(super) fn sender() -> Sw {
 }
 
 impl Sw {
+    /// No stand-in was reached: not the sender or the trash of an approval, nor the only one an agent's
+    /// own call is given (drafts, label changes, forwards).
+    pub fn nothing_left(&self) {
+        assert!(self.mailer.sent().is_empty(), "sent");
+        assert!(self.trasher.trashed().is_empty(), "trashed");
+        assert!(self.creator.calls.lock().unwrap().is_empty(), "drafted");
+        assert!(self.creator.mods.lock().unwrap().is_empty(), "changed");
+        assert!(
+            self.creator.forwards.lock().unwrap().is_empty(),
+            "forwarded"
+        );
+    }
+
     /// Record `draft_id` as created by the paired agent in `ALLOWED`.
     pub fn own_draft(&self, draft_id: &str) {
         self.w.acc.raw(|c| {

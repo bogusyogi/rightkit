@@ -14,11 +14,13 @@ exclude = [
   "spikes",
 ]
 env = [
+  "ANDROID_HOME",
   "BLA_VENDOR",
   "CMAKE",
   "CMAKE_GENERATOR",
   "GGML_BLAS_VENDOR",
   "GGML_SRC",
+  "GRADLE_USER_HOME",
   "LIBCLANG_PATH",
   "RIGHTAPP_UPDATE_CHANNEL",
   "RIGHTKIT_BUILD_PROFILE",
@@ -107,6 +109,12 @@ cmd = "node --test packages/release/gate-admission-stored.test.mjs packages/rele
 reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
 [[check]]
+id = "ownership-approval-contracts"
+kind = "node"
+cmd = "node --test ownership-approval/adapters/package-manifest.test.mjs ownership-approval/adapters/runtime-environment.test.mjs ownership-approval/adapters/receipt.test.mjs ownership-approval/adapters/public-check-producer.test.mjs ownership-approval/adapters/windows-acl.test.mjs ownership-approval/install-trust.test.mjs ownership-approval/prepare-enrollment.test.mjs"
+reads = ["ownership-approval", "packages/release"]
+
+[[check]]
 id = "mesh-ffi-header"
 kind = "node"
 cmd = "node scripts/mesh-ffi-header.mjs"
@@ -152,7 +160,9 @@ features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
 [workspace.rightkit-mcp]
-features = "agent_mcp,advanced-http"
+features = "agent_mcp,advanced-http,agent_mcp-host-env"
+# The keyring set replaces the loader the trust-gate tests use, so its sign-in tests run by themselves.
+extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib agent_mcp::oauth::"]
 
 [workspace.rightkit-agent-coding-tools]
 features = "host"
@@ -161,7 +171,7 @@ features = "host"
 features = "grants-sqlite"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_build = [
-  "cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli",
+  "cargo test -p rightkit-agent-tools --locked --release --features demo --lib --test demo_cli",
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
 
@@ -170,6 +180,33 @@ features = "driver_host,session"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"
+
+# Kotlin of the Android module's default part (models and credentials off), run on the Windows Dell:
+#   gate build --workspace rightkit-android-kotlin
+# It proves that both Gradle projects assemble and that their JVM unit tests pass. It proves nothing about the native
+# libraries: the steps pass -Prightkit.skipNativeCheck=true, build no jniLibs and no uniffi bindings, so the AAR they
+# assemble has no .so in it. The Dell's installed NDK is 27.0.12077973, named by -Prightkit.ndkVersion; the module's
+# default stays 27.2.12479018 everywhere else. setup resolves the Gradle plugins and libraries from the repositories
+# settings.gradle.kts names (a first run downloads them). Models and credentials with the Rust-generated bindings are a
+# separate step (b), not written here.
+[workspace.rightkit-android-kotlin]
+dir = "."
+kind = "node"
+systems = ["windows"]
+extra_reads = ["crates/rightkit-android/android", "crates/rightkit-android/android-agent-client", "crates/rightkit-android/gradle", "crates/rightkit-android/gradlew", "crates/rightkit-android/gradlew.bat"]
+timeout_s = 3600
+setup = [
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 dependencies" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client dependencies" },
+]
+build = [
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 assemble" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client assemble" },
+]
+tests = [
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 test" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client test" },
+]
 
 [workspace.rightkit-build-script]
 features = "swift,windows-resources"
@@ -183,11 +220,39 @@ features = "files"
 [workspace.rightkit-document-workspace]
 features = "docs-backend,remote-images"
 
+[workspace.rightkit-github]
+features = "observer"
+
+[workspace.rightkit-license]
+features = "update-auth,engine-gate"
+
+[workspace.rightkit-playback]
+features = "tauri"
+
+[workspace.rightkit-review]
+features = "code,minimize,render-qa"
+[workspace.rightkit-workflow]
+features = "sequence,control_plane"
+[workspace.rightkit-logs]
+features = "tracing"
+# Only these tests: with the feature on, the service tests would announce themselves on the real network.
+[workspace.rightkit-send]
+extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib bonjour::" }]
+# The application picks the SQLite library; Windows has none of its own to link.
+[workspace.rightkit-bench]
+extra_tests = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib sqlite::" }]
+
+[workspace.rightkit-video-project]
+features = "channel-recipe"
+
 [workspace.rightkit-ocr]
 features = "page"
 
 [workspace.rightkit-onnx]
 features = "provision"
+
+[workspace.rightkit-media-pipeline]
+features = "motion"
 
 [workspace.rightkit-pdf]
 features = "extract,forms,host,optimize,raster,redact"
@@ -211,7 +276,7 @@ features = "agent_hooks-host-env"
 features = "commands"
 
 [workspace.rightkit-job-queue]
-features = "serve,input-file"
+features = "contract,crash,doctor,ffi,input-file,serve,service,store,supervisor"
 
 [workspace.rightkit-llm]
 features = "agent_providers"
@@ -264,7 +329,7 @@ features = "project-budgets"
 features = "cli-run,tool-broker"
 
 [workspace.rightkit-tauri-shell]
-features = "background-update,companion,crash,daemon-host,host-services,image-pixels,logs,quick-fill,resident-attach,update,license,menubar-helper"
+features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,qa-probes,quick-fill,resident-attach,update,update-license"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
@@ -538,7 +603,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-license.tgz\"", outputs = ["rightkit-license.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-license.tgz\"", outputs = ["rightkit-license.tgz"] },
@@ -562,7 +627,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-logs.tgz\"", outputs = ["rightkit-logs.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-logs.tgz\"", outputs = ["rightkit-logs.tgz"] },
@@ -622,11 +687,18 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-theme.tgz\"", outputs = ["rightkit-theme.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-theme.tgz\"", outputs = ["rightkit-theme.tgz"] },
 ]
+
+[workspace.media-gen-ui]
+dir = "packages/media-gen-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+tests = ["node --import tsx --test \"src/tests/*.test.mjs\""]
 
 [workspace.waitlist-worker]
 dir = "packages/waitlist-worker"
@@ -730,6 +802,22 @@ tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-library-ui.tgz\"", outputs = ["rightkit-library-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-library-ui.tgz\"", outputs = ["rightkit-library-ui.tgz"] },
+]
+
+[workspace.legal-ui]
+dir = "packages/legal-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/legal-ui^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["node --test test/*.test.mjs"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },
 ]
 
 [workspace.onboarding]
@@ -891,3 +979,16 @@ features = "gateway-async,google,server"
 
 [workspace.rightkit-ffmpeg]
 features = "agent_media"
+
+# Their tests sit in source files behind these features.
+[workspace.rightkit-autoedit]
+features = "engine-commands"
+
+[workspace.rightkit-compose]
+features = "native,still-finish"
+
+[workspace.rightkit-search]
+features = "filename-index"
+
+[workspace.rightkit-typeset]
+features = "latex,embedded-fonts"

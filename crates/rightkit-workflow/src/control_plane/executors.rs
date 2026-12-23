@@ -313,3 +313,276 @@ pub trait ExecutorAdapter: Send + Sync {
         Vec::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control_plane::context::{
+        ContextBudget, ContextBuilder, ContextManifest, ContextSection, IterationKind,
+    };
+    use crate::control_plane::domain::{
+        BackoffStrategy, Capability, CapabilitySet, EdgeSpec, FailureClass, NodeKind,
+        NodeSpec as DomainNodeSpec, RetryPolicy,
+    };
+    use crate::control_plane::domain::{NodeId, RunId};
+    use crate::control_plane::ids::Prefix;
+    use serde_json::json;
+
+    // --- helpers -------------------------------------------------------------
+
+    fn run_id(s: &str) -> RunId {
+        RunId::new(Prefix::WorkflowRun, s)
+    }
+
+    fn node_id(s: &str) -> NodeId {
+        NodeId::new(Prefix::NodeRun, s)
+    }
+
+    fn spec(kind: NodeKind) -> DomainNodeSpec {
+        DomainNodeSpec {
+            id: format!("n_test_{kind:?}"),
+            kind,
+            label: None,
+            capabilities: CapabilitySet::from_iter([Capability::new("fs.read")]),
+            edges: Vec::<EdgeSpec>::new(),
+            retry: RetryPolicy {
+                max_attempts: 1,
+                backoff: BackoffStrategy::Fixed { delay_ms: 100 },
+                retryable: Vec::new(),
+            },
+            config: Default::default(),
+        }
+    }
+
+    fn manifest_with_cap(caps: &[&str]) -> ContextManifest {
+        let cap_set = CapabilitySet::from_iter(caps.iter().map(|s| Capability::new(*s)));
+        ContextBuilder::new("v1")
+            .with_provenance(run_id("r1"), node_id("n1"), 0)
+            .with_capabilities(cap_set)
+            .with_budget(ContextBudget {
+                deadline_unix_ms: Some(60_000),
+                ..ContextBudget::unbounded()
+            })
+            .build()
+            .expect("build manifest")
+    }
+
+    /// Minimal adapter that returns a deterministic Success payload for
+    /// any kind. Used to exercise the trait surface.
+    struct StubOkAdapter;
+
+    impl ExecutorAdapter for StubOkAdapter {
+        fn name(&self) -> &'static str {
+            "stub_ok"
+        }
+        fn execute(
+            &self,
+            _spec: &DomainNodeSpec,
+            _manifest: &ContextManifest,
+        ) -> Result<NodeOutput, ExecutorError> {
+            Ok(NodeOutput::Success {
+                output_json: json!({"ok": true}),
+                artifacts: vec!["artifact-1".to_string()],
+                cost_usd_micros: 0,
+                tokens_used: 0,
+            })
+        }
+    }
+
+    /// Minimal adapter that returns a deterministic retryable failure.
+    struct StubRetryAdapter;
+
+    impl ExecutorAdapter for StubRetryAdapter {
+        fn name(&self) -> &'static str {
+            "stub_retry"
+        }
+        fn execute(
+            &self,
+            _spec: &DomainNodeSpec,
+            _manifest: &ContextManifest,
+        ) -> Result<NodeOutput, ExecutorError> {
+            Ok(NodeOutput::Failure {
+                class: FailureClass::TransientProvider,
+                message: "transient blip".to_string(),
+                retryable: true,
+            })
+        }
+    }
+
+    /// Adapter that only supports `NodeKind::Transform`.
+    struct TransformOnlyAdapter;
+
+    impl ExecutorAdapter for TransformOnlyAdapter {
+        fn name(&self) -> &'static str {
+            "transform_only"
+        }
+        fn supports(&self, kind: NodeKind) -> bool {
+            matches!(kind, NodeKind::Transform)
+        }
+        fn execute(
+            &self,
+            _spec: &DomainNodeSpec,
+            _manifest: &ContextManifest,
+        ) -> Result<NodeOutput, ExecutorError> {
+            Ok(NodeOutput::Success {
+                output_json: json!({"kind": "transform"}),
+                artifacts: vec![],
+                cost_usd_micros: 0,
+                tokens_used: 0,
+            })
+        }
+    }
+
+    // --- tests ---------------------------------------------------------------
+
+    #[test]
+    fn transform_only_adapter_rejects_unsupported_kind_via_capability_check() {
+        let adapter = TransformOnlyAdapter;
+        let manifest = manifest_with_cap(&[]);
+        // Supports Transform.
+        assert!(adapter
+            .check_capability(&spec(NodeKind::Transform), &manifest)
+            .is_ok());
+        // Does not support Agent.
+        let err = adapter
+            .check_capability(&spec(NodeKind::Agent), &manifest)
+            .expect_err("Agent must be rejected");
+        match err {
+            ExecutorError::UnsupportedKind(name) => assert_eq!(name, "transform_only"),
+            other => panic!("expected UnsupportedKind, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn node_output_kind_labels_are_stable() {
+        let cases: &[(&str, NodeOutput)] = &[
+            (
+                "success",
+                NodeOutput::Success {
+                    output_json: json!(null),
+                    artifacts: vec![],
+                    cost_usd_micros: 0,
+                    tokens_used: 0,
+                },
+            ),
+            (
+                "failure",
+                NodeOutput::Failure {
+                    class: FailureClass::TransientProvider,
+                    message: "x".into(),
+                    retryable: false,
+                },
+            ),
+            (
+                "timeout",
+                NodeOutput::Timeout {
+                    elapsed_ms: 100,
+                    partial: None,
+                },
+            ),
+            (
+                "cancelled",
+                NodeOutput::Cancelled {
+                    reason: "lease lost".into(),
+                },
+            ),
+            (
+                "pending",
+                NodeOutput::Pending {
+                    reason_kind: PendingReason::AwaitingApproval,
+                    note: "x".into(),
+                    will_retry_after_unix_ms: None,
+                },
+            ),
+        ];
+        for (expected, output) in cases {
+            assert_eq!(output.kind_label(), *expected, "wrong label for {output:?}");
+        }
+    }
+
+    #[test]
+    fn node_output_serde_round_trip_preserves_variant() {
+        let outputs = [
+            NodeOutput::Success {
+                output_json: json!({"a": 1}),
+                artifacts: vec!["x".into()],
+                cost_usd_micros: 100,
+                tokens_used: 7,
+            },
+            NodeOutput::Failure {
+                class: FailureClass::PolicyDenied,
+                message: "denied".into(),
+                retryable: false,
+            },
+            NodeOutput::Timeout {
+                elapsed_ms: 60_000,
+                partial: Some(json!({"partial": true})),
+            },
+            NodeOutput::Cancelled {
+                reason: "user".into(),
+            },
+            NodeOutput::Pending {
+                reason_kind: PendingReason::AwaitingTimer,
+                note: "wake in 30s".into(),
+                will_retry_after_unix_ms: Some(60_000),
+            },
+        ];
+        for output in outputs {
+            let json = serde_json::to_string(&output).expect("serialize");
+            let back: NodeOutput = serde_json::from_str(&json).expect("deserialize");
+            assert_eq!(output, back);
+        }
+    }
+
+    #[test]
+    fn pending_reason_serializes_as_snake_case_string() {
+        let p = NodeOutput::Pending {
+            reason_kind: PendingReason::AwaitingEvent,
+            note: "ping".into(),
+            will_retry_after_unix_ms: None,
+        };
+        let json = serde_json::to_string(&p).expect("serialize");
+        assert!(json.contains("awaiting_event"), "got: {json}");
+        let back: NodeOutput = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(p, back);
+    }
+
+    #[test]
+    fn timeout_with_partial_output_round_trips() {
+        let t = NodeOutput::Timeout {
+            elapsed_ms: 5000,
+            partial: Some(json!({"items": [1, 2, 3]})),
+        };
+        assert_eq!(t.kind_label(), "timeout");
+        assert!(!t.is_success());
+        assert!(!t.is_retryable_failure());
+        let json = serde_json::to_string(&t).expect("serialize");
+        let back: NodeOutput = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(t, back);
+    }
+
+    #[test]
+    fn iteration_section_is_visible_through_manifest() {
+        // Adapters that need the iteration index read it from the manifest.
+        let manifest = ContextBuilder::new("v1")
+            .with_provenance(run_id("r1"), node_id("n1"), 0)
+            .with_capabilities(CapabilitySet::empty())
+            .push(ContextSection::Iteration {
+                index: 7,
+                kind: IterationKind::Map,
+                item: json!("alpha"),
+            })
+            .expect("push iteration")
+            .build()
+            .expect("build");
+        let iter = manifest.iteration().expect("iteration section");
+        match iter {
+            ContextSection::Iteration { index, kind, item } => {
+                assert_eq!(*index, 7);
+                assert_eq!(*kind, IterationKind::Map);
+                assert_eq!(*item, json!("alpha"));
+            }
+            _ => panic!("expected iteration section"),
+        }
+    }
+}

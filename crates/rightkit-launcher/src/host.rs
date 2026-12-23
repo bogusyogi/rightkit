@@ -148,3 +148,14 @@ pub fn arg<'a>(key: &str, text: &'a str) -> Option<&'a str> {
     text.strip_prefix(&template[..open])?
         .strip_suffix(&template[close + 1..])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::tf;
+
+    #[test]
+    fn template_without_host_fills_in_order() {
+        assert_eq!(tf("{} of {}", &["1", "2"]), "1 of 2");
+        assert_eq!(tf("{} and {}", &["1"]), "1 and {}");
+    }
+}

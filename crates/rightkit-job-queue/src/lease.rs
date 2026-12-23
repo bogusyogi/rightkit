@@ -142,3 +142,27 @@ pub fn any_alive(folder: &Path) -> bool {
         })
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Adapted to 0.6.4 naming (b64a8b4b7): an unsafe name keeps its safe characters and gains a
+    // hash suffix, so it is no longer empty. Only an empty client name is refused.
+    #[test]
+    fn renew_then_alive_and_names_are_sanitised() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("leases");
+        assert!(!any_alive(&folder));
+        assert!(!renew(&folder, ""));
+        assert!(renew(&folder, "../!!"));
+        let unsafe_name = client_file_name("../!!");
+        assert!(is_lease_name(&unsafe_name), "{unsafe_name}");
+        assert!(folder.join(&unsafe_name).is_file());
+        assert!(renew(&folder, "hub/activity"));
+        let hub = client_file_name("hub/activity");
+        assert!(hub.starts_with("hubactivity-"), "{hub}");
+        assert!(folder.join(&hub).is_file());
+        assert!(any_alive(&folder));
+    }
+}

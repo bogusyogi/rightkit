@@ -17,7 +17,7 @@ fn read_only_and_draft_profiles_cannot_send() {
         assert_eq!(r.unwrap_err(), AgentError::ForbiddenProfile);
     }
     assert_eq!(s.approvals(), 0, "no approval was created");
-    assert!(s.mailer.sent().is_empty());
+    s.nothing_left();
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn a_disallowed_account_is_refused() {
     let r = s.call(&s.w.key, "send", p).result;
     assert_eq!(r.unwrap_err(), AgentError::AccountNotAllowed);
     assert_eq!(s.approvals(), 0);
-    assert!(s.mailer.sent().is_empty());
+    s.nothing_left();
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn only_drafts_this_agent_created_in_this_account_can_be_sent() {
     });
     assert_eq!(s.send("elsewhere").result.unwrap_err(), bad(NOT_OWN));
     assert_eq!(s.approvals(), 0);
-    assert!(s.mailer.sent().is_empty());
+    s.nothing_left();
     // A draft made through the agent `draft` command is recorded and sendable.
     let p = json!({"account": ALLOWED, "to": [RCPT], "subject": SUBJECT, "body": BODY});
     let made = s.call(&s.w.key, "draft", p).result.unwrap();
@@ -132,7 +132,7 @@ fn unknown_parameters_are_refused() {
     let r = s.call(&s.w.key, "approval", p).result;
     assert_eq!(r.unwrap_err(), bad("unknown parameter `decision`"));
     assert_eq!(s.approvals(), 0);
-    assert!(s.mailer.sent().is_empty());
+    s.nothing_left();
 }
 
 #[test]

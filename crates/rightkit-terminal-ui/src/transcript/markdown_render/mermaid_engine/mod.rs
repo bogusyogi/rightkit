@@ -171,3 +171,6 @@ impl Graph {
         Ok(self.nodes.len() - 1)
     }
 }
+
+#[cfg(test)]
+mod engine_tests;

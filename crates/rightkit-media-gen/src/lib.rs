@@ -19,6 +19,7 @@
 pub mod api;
 pub mod avatars;
 pub mod balances;
+pub mod caller_path;
 pub mod capabilities;
 pub mod catalogue;
 pub mod credentials;
@@ -42,6 +43,8 @@ pub mod runner;
 pub mod search;
 pub mod stock;
 pub mod store;
+#[cfg(test)]
+mod test_store;
 pub mod typed;
 pub mod voices;
 

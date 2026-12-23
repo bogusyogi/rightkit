@@ -174,6 +174,7 @@ mod plan_exit;
 mod pre_gate;
 mod project_binding;
 mod provider_client;
+mod refused;
 mod rehydrate;
 mod remote_ssh;
 mod rollout_store;
@@ -410,6 +411,10 @@ fn install_binary_resource_profile() -> Result<(), String> {
         })
 }
 
+/// The headless half of a browser client: serve it before the page's own script, which calls
+/// `createAgentWebClient({ tokenKey, token, placeholderTitles })`.
+pub const WEB_CLIENT_CORE_JS: &str = include_str!("web/client_core.js");
+
 #[cfg(test)]
 mod tests {
     use super::command_word;
@@ -437,7 +442,3 @@ mod tests {
         assert_eq!(words(&["--caller"]), None);
     }
 }
-
-/// The headless half of a browser client: serve it before the page's own script, which calls
-/// `createAgentWebClient({ tokenKey, token, placeholderTitles })`.
-pub const WEB_CLIENT_CORE_JS: &str = include_str!("web/client_core.js");

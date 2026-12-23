@@ -238,3 +238,274 @@ impl Tool for UndoEditTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effect_receipt_store::{record_effect, retire_session_effects, EffectResult};
+    use crate::file_service::{ExpectedPreimage, MutationIntent, MutationIntentKind};
+    use rightkit_agent_engine_history::HistoryStore;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use tempfile::tempdir;
+
+    fn ctx(root: &std::path::Path, session: &str) -> ToolContext {
+        ToolContext::new(
+            session,
+            root,
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    fn store(root: &std::path::Path, session: &str) -> HistoryStore {
+        HistoryStore::new(root, rightkit_agent_config::state_dir_name(), session)
+    }
+
+    fn agent_update(ctx: &ToolContext, path: &std::path::Path, content: &str) {
+        ctx.file_service.record_read(path, true).unwrap();
+        ctx.file_service
+            .write_with_receipt_intent(MutationIntentKind::Update, path, content.as_bytes(), false)
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn reverts_to_previous_content() {
+        let dir = tempdir().unwrap();
+        let f = dir.path().join("a.txt");
+        std::fs::write(&f, "original\n").unwrap();
+
+        // Simulate snapshot taken by edit_file.
+        let history = store(dir.path(), "undo-revert");
+        history.snapshot(&f, "original\n").unwrap();
+
+        // File is now in its "after edit" state.
+        let context = ctx(dir.path(), "undo-revert");
+        agent_update(&context, &f, "edited\n");
+
+        let r = UndoEditTool
+            .execute(json!({"path": f.to_str().unwrap()}), &context)
+            .await;
+
+        assert!(!r.is_error, "{}", r.content);
+        assert!(r.content.contains("Reverted"));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "original\n");
+        assert!(history.peek_latest(&f).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn no_history_returns_clear_error() {
+        let dir = tempdir().unwrap();
+        let f = dir.path().join("b.txt");
+        std::fs::write(&f, "content\n").unwrap();
+
+        let r = UndoEditTool
+            .execute(
+                json!({"path": f.to_str().unwrap()}),
+                &ctx(dir.path(), "undo-no-history"),
+            )
+            .await;
+
+        assert!(r.is_error);
+        assert!(r.content.contains("No edit history"));
+    }
+
+    #[tokio::test]
+    async fn missing_agent_post_effect_receipt_fails_closed_and_keeps_snapshot() {
+        let dir = tempdir().unwrap();
+        let f = dir.path().join("missing-receipt.txt");
+        std::fs::write(&f, "original\n").unwrap();
+        let history = store(dir.path(), "undo-missing-receipt");
+        history.snapshot(&f, "original\n").unwrap();
+        std::fs::write(&f, "edited without receipt\n").unwrap();
+
+        let context = ctx(dir.path(), "undo-missing-receipt");
+        let r = UndoEditTool
+            .execute(json!({"path": f.to_str().unwrap()}), &context)
+            .await;
+
+        assert!(r.is_error);
+        assert!(
+            r.content.contains("post-effect revision/receipt"),
+            "{}",
+            r.content
+        );
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            "edited without receipt\n"
+        );
+        assert!(history.peek_latest(&f).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn external_newer_bytes_are_preserved_and_snapshot_is_retained() {
+        let dir = tempdir().unwrap();
+        let f = dir.path().join("newer-bytes.txt");
+        std::fs::write(&f, "original\n").unwrap();
+        let history = store(dir.path(), "undo-newer-bytes");
+        history.snapshot(&f, "original\n").unwrap();
+        let context = ctx(dir.path(), "undo-newer-bytes");
+        agent_update(&context, &f, "agent edit\n");
+        std::fs::write(&f, "user edit after agent\n").unwrap();
+
+        let r = UndoEditTool
+            .execute(json!({"path": f.to_str().unwrap()}), &context)
+            .await;
+
+        assert!(r.is_error);
+        assert!(
+            r.content.contains("newer bytes were preserved"),
+            "{}",
+            r.content
+        );
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            "user edit after agent\n"
+        );
+        assert!(history.peek_latest(&f).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn externally_recreated_deleted_file_is_rejected_and_snapshot_is_retained() {
+        let dir = tempdir().unwrap();
+        let f = dir.path().join("recreated.txt");
+        std::fs::write(&f, "original\n").unwrap();
+        let history = store(dir.path(), "undo-recreated");
+        history.snapshot(&f, "original\n").unwrap();
+        let context = ctx(dir.path(), "undo-recreated");
+        context.file_service.record_read(&f, true).unwrap();
+        let expected = match context.file_service.observe_preimage(&f).unwrap() {
+            ExpectedPreimage::Revision(revision) => revision,
+            ExpectedPreimage::Missing => {
+                panic!("file must exist")
+            }
+        };
+        context
+            .file_service
+            .delete_with_intent(MutationIntent::delete(&f, expected), false)
+            .unwrap();
+        std::fs::write(&f, "external recreation\n").unwrap();
+
+        let r = UndoEditTool
+            .execute(json!({"path": f.to_str().unwrap()}), &context)
+            .await;
+
+        assert!(r.is_error);
+        assert!(
+            r.content.contains("post-effect revision/receipt"),
+            "{}",
+            r.content
+        );
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            "external recreation\n"
+        );
+        assert!(history.peek_latest(&f).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn multiple_undos_walk_back_through_history() {
+        let dir = tempdir().unwrap();
+        let f = dir.path().join("c.txt");
+        std::fs::write(&f, "v1\n").unwrap();
+
+        let history = store(dir.path(), "undo-walk-back");
+        history.snapshot(&f, "v1\n").unwrap();
+        let context = ctx(dir.path(), "undo-walk-back");
+        agent_update(&context, &f, "v2\n");
+
+        history.snapshot(&f, "v2\n").unwrap();
+        agent_update(&context, &f, "v3\n");
+
+        // First undo → v2.
+        let r1 = UndoEditTool
+            .execute(json!({"path": f.to_str().unwrap()}), &context)
+            .await;
+        assert!(!r1.is_error, "{}", r1.content);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "v2\n");
+
+        // Second undo → v1.
+        let r2 = UndoEditTool
+            .execute(json!({"path": f.to_str().unwrap()}), &context)
+            .await;
+        assert!(!r2.is_error, "{}", r2.content);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "v1\n");
+    }
+
+    /// ENG-18: naming a stale `target_receipt_id` refuses the undo once a
+    /// later effect has landed on the same path, instead of silently
+    /// discarding that later change.
+    #[tokio::test]
+    async fn rejects_undo_after_conflicting_later_effect() {
+        let dir = tempdir().unwrap();
+        let f = dir.path().join("conflict.txt");
+        std::fs::write(&f, "v1\n").unwrap();
+        let session = "undo-conflict";
+        let context = ctx(dir.path(), session);
+
+        let history = store(dir.path(), session);
+        history.snapshot(&f, "v1\n").unwrap();
+        agent_update(&context, &f, "v2\n");
+        let stale_receipt_id =
+            record_effect(session, vec![f.clone()], "v1 -> v2", EffectResult::Success).await;
+
+        // A later, unrelated effect lands on the same path.
+        record_effect(
+            session,
+            vec![f.clone()],
+            "v2 -> v3 (conflicting)",
+            EffectResult::Success,
+        )
+        .await;
+
+        let r = UndoEditTool
+            .execute(
+                json!({"path": f.to_str().unwrap(), "target_receipt_id": stale_receipt_id}),
+                &context,
+            )
+            .await;
+
+        assert!(r.is_error);
+        assert!(r.content.contains("later mutation"), "{}", r.content);
+        // File must be untouched by the refused undo.
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "v2\n");
+        retire_session_effects(session).await;
+    }
+
+    /// Without a `target_receipt_id`, undo keeps its existing single-step
+    /// behavior even though other effects were recorded for the path.
+    #[tokio::test]
+    async fn undo_without_target_receipt_id_ignores_effect_ledger() {
+        let dir = tempdir().unwrap();
+        let f = dir.path().join("no_target.txt");
+        std::fs::write(&f, "v1\n").unwrap();
+        let session = "undo-no-target";
+        let context = ctx(dir.path(), session);
+
+        let history = store(dir.path(), session);
+        history.snapshot(&f, "v1\n").unwrap();
+        agent_update(&context, &f, "v2\n");
+
+        record_effect(session, vec![f.clone()], "v1 -> v2", EffectResult::Success).await;
+
+        let r = UndoEditTool
+            .execute(json!({"path": f.to_str().unwrap()}), &context)
+            .await;
+
+        assert!(!r.is_error, "{}", r.content);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "v1\n");
+        retire_session_effects(session).await;
+    }
+
+    #[tokio::test]
+    async fn rejects_workspace_escape() {
+        let dir = tempdir().unwrap();
+        let r = UndoEditTool
+            .execute(
+                json!({"path": "../escape.txt"}),
+                &ctx(dir.path(), "undo-escape"),
+            )
+            .await;
+        assert!(r.is_error);
+        assert!(r.content.contains("escapes the workspace"));
+    }
+}

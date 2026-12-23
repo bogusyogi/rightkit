@@ -101,7 +101,7 @@ fn every_refusal_asks_the_user_nothing_and_trashes_nothing() {
     s.w.acc.locked.store(true, Ordering::SeqCst);
     assert_eq!(ask(ok), AgentError::AppLocked);
     assert_eq!(s.approvals(), 0);
-    assert!(s.trasher.trashed().is_empty());
+    s.nothing_left();
 }
 
 #[test]
