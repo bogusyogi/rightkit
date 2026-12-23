@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `rightctl`: a close whose restore is verified while helpers of the app still run says "restored, but still running: <names>", not "NOT RESTORED". Both fail the test.
 - Fix `rightctl`: an error about an order or a wait shows its name, its selector and a few harmless values, never typed or compared text, right-ctl's message or the page's answer. Add `Session.PictureOnTimeout` to leave out the picture of a timed-out wait while the page shows secrets.
 - Add `synthetic`: made-up logins for import, speed and memory journeys (`FreshSeed`, `Logins`, `WriteChromeCSV`, `RemoveIfPresent`), all on the reserved `.invalid` domain. Printing a login never shows its password.
 - Add `stepplugin`: the Go form of `rightkit-qa`'s `step_plugin` (serve loop, spawn requests, `clipboard_text`, `mcp`, `os_read`, objects and screen steps). Text put into a PowerShell script cannot end its string, also not with curly quotes; the clipboard step uses `clipboard`, on macOS and Windows.
