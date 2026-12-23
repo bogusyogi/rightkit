@@ -355,6 +355,63 @@ fn same_spelling(a: &Path, b: &Path) -> bool {
     trim(a) == trim(b)
 }
 
+/// The most files and folders a directory argument may hold, at every depth together.
+const DIR_ENTRIES: usize = 256;
+
+fn agent_can_change(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_attributes() & ATTR_REPARSE_POINT != 0)
+        .unwrap_or(true)
+        || writable_by_others(path, STRICT)
+}
+
+/// Pins the name and identity of everything under `dir`, so the approval covers what the folder
+/// stands for. The walk is whole or the folder is refused: more than `cap` entries, an entry
+/// `changeable` says is not administrator-only, or one that cannot be read.
+fn bind_contents(
+    dir: &Path,
+    cap: usize,
+    changeable: &dyn Fn(&Path) -> bool,
+    pins: &mut Vec<Pin>,
+) -> Result<(), Refusal> {
+    let unread = || not_locked("a folder the command names cannot be read in full");
+    let mut folders = vec![dir.to_path_buf()];
+    let mut count = 0usize;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).map_err(|_| unread())? {
+            let path = entry.map_err(|_| unread())?.path();
+            count += 1;
+            if count > cap {
+                return Err(not_locked(
+                    "a folder the command names holds too much to be checked and bound to the approval; name the files instead",
+                ));
+            }
+            if changeable(&path) {
+                return Err(not_locked(
+                    "a folder the command names holds a file, folder or link that is not one only administrators can change",
+                ));
+            }
+            let is_dir = std::fs::symlink_metadata(&path)
+                .map_err(|_| unread())?
+                .is_dir();
+            let id = if is_dir {
+                "dir".to_string()
+            } else {
+                file_id(&path).ok_or_else(unread)?
+            };
+            pins.push(Pin {
+                path: path.to_str().ok_or_else(unread)?.to_ascii_lowercase(),
+                id,
+                hash: String::new(),
+            });
+            if is_dir {
+                folders.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn pin_existing(typed: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
     let canonical = typed
         .canonicalize()
@@ -380,7 +437,7 @@ fn pin_existing(typed: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
             id: "dir".to_string(),
             hash: String::new(),
         });
-        return Ok(());
+        return bind_contents(&canonical, DIR_ENTRIES, &agent_can_change, pins);
     }
     let pin = pin_file(&canonical).ok_or_else(|| {
         not_locked(
@@ -437,78 +494,176 @@ fn ends_path(c: char) -> bool {
     )
 }
 
+const PATH_MAX: usize = 260;
+
+/// Proves a path as written. The longest existing part before a space is pinned, and unless that
+/// is the whole path, the whole is proven too. A path that does not exist passes only when its
+/// nearest existing folder is strictly locked down: nobody but administrators can add a file or a
+/// folder there, or swap a folder above it, so it cannot appear after this check.
+fn prove_segment(segment: &str, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
+    let whole = segment.trim_end_matches([' ', '.']);
+    let mut cuts: Vec<usize> = whole.match_indices(' ').map(|(at, _)| at).collect();
+    cuts.push(whole.len());
+    for cut in cuts.iter().rev() {
+        let candidate = whole[..*cut].trim_end_matches([' ', '.']);
+        if candidate.len() > 3 && std::fs::symlink_metadata(candidate).is_ok() {
+            pin_existing(Path::new(candidate), pins)?;
+            if candidate.len() == whole.len() {
+                return Ok(());
+            }
+            break;
+        }
+    }
+    creatable_only_by_admins(Path::new(whole))
+}
+
+/// Where the path that starts at `from` ends.
+fn path_end(chars: &[char], from: usize) -> usize {
+    let mut depth = 0i32;
+    let mut end = from;
+    while end < chars.len() && !ends_path(chars[end]) {
+        match chars[end] {
+            '(' => depth += 1,
+            ')' if depth == 0 => break,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        end += 1;
+    }
+    end
+}
+
+fn starts_value(c: char) -> bool {
+    c.is_whitespace() || ends_path(c) || matches!(c, '=' | ':' | '(' | ')')
+}
+
+fn bare_root() -> Refusal {
+    not_locked(
+        "a bare drive, a drive root or a drive-relative path is refused: it is never one only administrators can change",
+    )
+}
+
+/// Every path an argument is or holds must be proven administrator-only.
 fn scan_paths(text: &str, cwd: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
+    if text == "/?" || text == "-?" {
+        return Ok(());
+    }
     let flat = text.replace('/', "\\");
     let lower = flat.to_ascii_lowercase();
     if lower.contains("file:\\") {
         return Err(not_locked("a file: address is refused"));
     }
-    let chars: Vec<char> = flat.chars().collect();
-    let mut masked = chars.clone();
-    let mut had_drive = false;
-    for i in 0..chars.len().saturating_sub(1) {
-        if chars[i] == '\\'
-            && chars[i + 1] == '\\'
-            && (i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_'))
-        {
-            return Err(not_locked(
-                "a network or device path (\\\\host\\share, \\\\?\\) is refused: only local files only administrators can change are allowed",
-            ));
-        }
+    if flat.contains("\\\\") {
+        return Err(not_locked(
+            "a network or device path (\\\\host\\share, \\\\?\\) is refused, also when it is attached to a switch",
+        ));
     }
+    if flat.contains(['*', '?']) {
+        return Err(not_locked(
+            "a wildcard is refused: what it matches cannot be pinned",
+        ));
+    }
+    let typed: Vec<char> = text.chars().collect();
+    let chars: Vec<char> = flat.chars().collect();
+    let drive: String = cwd.to_string_lossy().chars().take(2).collect();
+    let switch = matches!(typed.first(), Some('-' | '/'));
+    let name_char = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
 
-    for i in 0..chars.len().saturating_sub(2) {
-        let starts = chars[i].is_ascii_alphabetic()
-            && chars[i + 1] == ':'
-            && chars[i + 2] == '\\'
-            && (i == 0 || !chars[i - 1].is_alphanumeric());
-        if !starts {
+    // `X:`, whatever is written before it.
+    for i in 0..chars.len() {
+        if !chars[i].is_ascii_alphabetic() || chars.get(i + 1) != Some(&':') {
             continue;
         }
-        let mut end = i;
-        let mut depth = 0i32;
-        while end < chars.len() && !ends_path(chars[end]) {
-            match chars[end] {
-                '(' => depth += 1,
-                ')' if depth == 0 => break,
-                ')' => depth -= 1,
-                _ => {}
+        let at_start = i == 0 || starts_value(chars[i - 1]);
+        if chars.get(i + 2) != Some(&'\\') {
+            if at_start || i + 2 == chars.len() {
+                return Err(bare_root());
             }
-            end += 1;
+            continue;
         }
-        let segment: String = chars[i..end].iter().collect();
-        had_drive = true;
-        masked[i..end].fill(' ');
-        let mut cuts: Vec<usize> = segment
-            .char_indices()
-            .filter(|(_, c)| *c == ' ')
-            .map(|(at, _)| at)
+        let end = path_end(&chars, i);
+        let first: String = chars[i + 3..end.max(i + 3)]
+            .iter()
+            .take_while(|&&c| c != '\\')
             .collect();
-        cuts.push(segment.len());
-        let mut found = false;
-        for cut in cuts.iter().rev() {
-            let candidate = segment[..*cut].trim_end_matches([' ', '.']);
-            if candidate.len() > 3 && std::fs::symlink_metadata(candidate).is_ok() {
-                pin_existing(Path::new(candidate), pins)?;
-                found = true;
-                break;
-            }
-        }
-        if !found {
-            let whole_segment = segment.trim_end_matches([' ', '.']);
-            if whole_segment.len() > 3 {
-                creatable_only_by_admins(Path::new(whole_segment))?;
-            }
+        if first.trim_matches([' ', '.']).is_empty() {
+            return Err(bare_root());
         }
     }
 
-    let drive: String = cwd.to_string_lossy().chars().take(2).collect();
+    let mut masked = chars.clone();
+    let mut had_drive = false;
+    let mut covered = 0;
+    for i in 0..chars.len() {
+        let drive_path = chars[i].is_ascii_alphabetic()
+            && chars.get(i + 1) == Some(&':')
+            && chars.get(i + 2) == Some(&'\\');
+        if drive_path {
+            let end = path_end(&chars, i);
+            let segment: String = chars[i..end].iter().collect();
+            prove_segment(&segment, pins)?;
+            // `;`, `,`, `&` and the like are legal in names: the rest as written is proven too.
+            if end < chars.len() {
+                let rest: String = chars[i..].iter().collect();
+                prove_segment(&rest, pins)?;
+            }
+            had_drive = true;
+            covered = covered.max(end);
+            masked[i..end].fill(' ');
+            // Glued to a switch or a word (`/out:\x`), it may also be read from the root.
+            if i > 0 && !starts_value(chars[i - 1]) {
+                let rest: String = chars[i + 2..end].iter().collect();
+                prove_segment(&format!("{drive}{rest}"), pins)?;
+            }
+            continue;
+        }
+        if chars[i] != '\\' || (i < covered && chars[i - 1] == ')') {
+            continue;
+        }
+        // A path from the root: at the start, after a separator of values, or glued to a switch.
+        let after_drive = i >= 2 && chars[i - 1] == ':' && chars[i - 2].is_ascii_alphabetic();
+        let glued = switch && i > 1 && chars[1..i].iter().all(name_char);
+        if after_drive || !(i == 0 || starts_value(chars[i - 1]) || glued) {
+            continue;
+        }
+        let named = chars[i + 1..].iter().take_while(|c| name_char(c)).count();
+        let is_switch = typed[i] == '/'
+            && named > 0
+            && chars
+                .get(i + 1 + named)
+                .is_none_or(|&c| c.is_whitespace() || matches!(c, ':' | '='));
+        if is_switch {
+            continue;
+        }
+        let end = chars[i..]
+            .iter()
+            .position(|&c| c == ':')
+            .map_or(chars.len(), |n| i + n)
+            .min(path_end(&chars, i));
+        let segment: String = chars[i..end].iter().collect();
+        if segment.trim_matches(['\\', ' ', '.']).is_empty() {
+            return Err(bare_root());
+        }
+        prove_segment(&format!("{drive}{segment}"), pins)?;
+        if chars.get(end).is_some_and(|&c| c != ':') {
+            let rest: String = chars[i..].iter().collect();
+            prove_segment(&format!("{drive}{rest}"), pins)?;
+        }
+    }
+
     let masked: String = masked.into_iter().collect();
     let mut tokens: Vec<&str> = masked
         .split(|c: char| c.is_whitespace() || ends_path(c) || matches!(c, '(' | ')' | '=' | ':'))
-        .filter(|t| !t.is_empty() && t.len() <= 260)
+        .filter(|t| !t.is_empty())
         .collect();
-    if !had_drive && flat.len() <= 260 {
+    if tokens.iter().any(|t| t.len() > PATH_MAX)
+        || (!had_drive && flat.len() > PATH_MAX && flat.contains('\\'))
+    {
+        return Err(not_locked(
+            "a part of an argument is too long to be checked as a path",
+        ));
+    }
+    if !had_drive && flat.len() <= PATH_MAX {
         tokens.push(flat.as_str());
     }
     for token in tokens {
@@ -526,11 +681,28 @@ fn scan_paths(text: &str, cwd: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal
         };
         if std::fs::symlink_metadata(&candidate).is_ok() {
             pin_existing(&candidate, pins)?;
-        } else if !rooted && tail.split('\\').any(|part| part == "..") {
+        } else if !rooted && (tail.contains('\\') || tail == "..") {
             creatable_only_by_admins(&candidate)?;
         }
     }
     Ok(())
+}
+
+/// Whether any word of an argument, not only its last path part, names an interpreter or launcher.
+fn holds_launcher(arg: &str) -> bool {
+    arg.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '=' | ':' | ',' | ';' | '&' | '|' | '(' | ')' | '<' | '>'
+            )
+    })
+    .any(|word| {
+        Path::new(word.trim_end_matches([' ', '.']))
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| is_launcher(&s.to_ascii_lowercase()))
+    })
 }
 
 pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> {
@@ -663,8 +835,7 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
     let mut pins: Vec<Pin> = Vec::new();
     if !data_tool {
         for arg in rest {
-            let stem = stem_of(Path::new(arg.trim_matches('"')));
-            if arg.starts_with('@') || is_launcher(&stem) || arg.contains("://") {
+            if arg.starts_with('@') || holds_launcher(arg) || arg.contains("://") {
                 return Err(refuse(
                     "unsupported_interpreter",
                     &format!(
@@ -1273,5 +1444,141 @@ mod tests {
         let second = resolved(resolve(&first.argv, Some(first.cwd.as_str())));
         assert_eq!(second.argv, first.argv);
         assert_eq!(second.program_id, first.program_id);
+    }
+
+    fn whoami(arg: &str) -> Result<Resolved, Refusal> {
+        crate::install_test_config();
+        let folder = system32();
+        resolve(&args(&["whoami", arg]), Some(folder.as_str()))
+    }
+
+    fn assert_unproven(inputs: &[&str]) {
+        for input in inputs {
+            assert_eq!(
+                refusal_code(whoami(input)),
+                "argument_not_locked_down",
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_drive_path_attached_to_a_switch_is_checked_as_written() {
+        assert_unproven(&[
+            r"/out:D:\x\y.exe",
+            r"-o=C:\Users\Public\a",
+            r"-oC:\Users\Public\a",
+        ]);
+    }
+
+    #[test]
+    fn a_network_path_attached_to_a_switch_is_refused() {
+        assert_unproven(&[r"/src:\\server\share\x", r"-I\\server\share\x"]);
+    }
+
+    #[test]
+    fn a_missing_path_the_agent_could_create_is_refused() {
+        assert_unproven(&[
+            r"\f10-missing\run.exe",
+            r"/out:\f10-missing\x",
+            r"-o\f10-missing\x",
+            r"C:\f10-missing\x.exe",
+            r"C:\Windows f10\x.exe",
+            r"\Windows f10\x.exe",
+        ]);
+    }
+
+    #[test]
+    fn a_token_too_long_to_check_is_refused() {
+        let long = "a".repeat(261);
+        let rooted = format!(r"x\{long}");
+        assert_unproven(&[long.as_str(), rooted.as_str()]);
+    }
+
+    #[test]
+    fn a_wildcard_is_refused() {
+        assert_unproven(&[
+            r"C:\Windows\*.exe",
+            "*.txt",
+            r"C:\Windows\System32\drivers\etc\host?",
+        ]);
+    }
+
+    #[test]
+    fn a_bare_drive_or_drive_root_is_refused() {
+        assert_unproven(&[
+            r"C:\", "C:", "C:/", "/out:C:", r"\", "/", r"C:\.", "C:x.exe",
+        ]);
+    }
+
+    #[test]
+    fn an_interpreter_with_its_switches_inside_one_argument_is_refused() {
+        crate::install_test_config();
+        let folder = system32();
+        for input in [
+            "cmd /c dir",
+            r"C:\Windows\System32\cmd.exe /c dir",
+            "/tr:powershell.exe -c x",
+        ] {
+            assert_eq!(
+                refusal_code(resolve(&args(&["sort", input]), Some(folder.as_str()))),
+                "unsupported_interpreter",
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn switches_and_administrator_only_paths_attached_to_them_are_accepted() {
+        let file = format!(r"{}\cmd.exe", system32());
+        for input in [
+            "/all".to_string(),
+            "/?".to_string(),
+            format!("/out:{file}"),
+            format!("-o={file}"),
+        ] {
+            resolved(whoami(&input));
+        }
+    }
+
+    fn tree(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("f10-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("inner")).unwrap();
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        std::fs::write(root.join("inner").join("user.txt"), "b").unwrap();
+        root
+    }
+
+    #[test]
+    fn a_folder_with_a_descendant_the_agent_can_change_is_refused() {
+        let root = tree("writable");
+        let mut pins = Vec::new();
+        let one = |p: &Path| p.ends_with("user.txt");
+        let injected = bind_contents(&root, DIR_ENTRIES, &one, &mut pins);
+        let real = bind_contents(&root, DIR_ENTRIES, &agent_can_change, &mut pins);
+        std::fs::remove_dir_all(&root).unwrap();
+        for result in [injected, real] {
+            assert!(matches!(result, Err(ref r) if r.code == "argument_not_locked_down"));
+        }
+    }
+
+    #[test]
+    fn a_folder_over_the_entry_cap_is_refused_and_one_at_the_cap_is_bound() {
+        let root = tree("cap");
+        let none = |_: &Path| false;
+        let mut pins = Vec::new();
+        let over = bind_contents(&root, 2, &none, &mut Vec::new());
+        let at = bind_contents(&root, 3, &none, &mut pins);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(matches!(over, Err(ref r) if r.code == "argument_not_locked_down"));
+        assert!(at.is_ok());
+        assert_eq!(pins.len(), 3);
+    }
+
+    #[test]
+    fn system_folders_given_as_arguments_are_refused() {
+        let windows = system_root().to_string_lossy().into_owned();
+        let system32 = system32();
+        assert_unproven(&[windows.as_str(), system32.as_str(), "."]);
     }
 }
