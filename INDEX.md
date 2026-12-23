@@ -8,11 +8,11 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 6.
+Flagged mismatches: 5.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (265)
+## Rust crates (264)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -75,8 +75,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-bench` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | benchmark-harness | Benchmark harness building blocks: warmup-and-percentile timing, concurrent load driver, real-data SQLite probes and EXPLAIN QUERY PLAN checks (read-only; writes only under a rightkit-qa snapshot), and article-quality corpus scoring. |
 | `rightkit-bot-messaging` | crates.io | 0.4.0 | 0.3.3 | 0.4.0 | staged, not yet published | bot-messaging | Bot messaging bridge: remote chat channels (Telegram, Slack, Discord style) relaying agent sessions with policy-checked commands |
 | `rightkit-browser` | crates.io | 0.3.16 | 0.3.16 | 0.3.16 | ok | browser-automation | Shared Chrome DevTools Protocol browser runtime for Right Suite: multi-page sessions, named profiles, real CDP input, observations with stale-ref checks. |
-| `rightkit-build-helpers` | crates.io | 0.1.0 | none recorded |  | **MISMATCH public package has no release record** |  | Build-script helpers: Cargo environment reads, Windows manifest and icon embedding, cross-target Tauri config and SwiftPM static libraries. |
-| `rightkit-build-script` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Build-script helpers for Right Suite apps: the build identity variables, the Cargo profile name and the Windows and macOS link arguments, as pure line builders. No dependencies. |
+| `rightkit-build-script` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Build-script helpers for Right Suite apps: the build identity variables, the Cargo profile name and the Windows and macOS link arguments, as pure line builders; build environment reads and the cross-target Tauri config; SwiftPM static libraries and Windows manifest and icon embedding by feature. No dependencies by default. |
 | `rightkit-cache` | crates.io | 0.2.5 | 0.2.5 | 0.2.5 | ok | disk-cache | Disk cache primitive with a hard size cap, LRU eviction that survives restarts, atomic writes and group invalidation, plus stable-prefix prompt-cache keys. |
 | `rightkit-captions` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | video-captions | Captions for Right Suite video apps: caption styles, per-language caption sets, cue layout and placement, font measurement, and swatch rendering through rightkit-typeset. |
 | `rightkit-catalog` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | localization-catalog | One localisation catalog source (a folder of JSON string catalogs, English as the reference) generated to TypeScript, Rust and Swift tables, with a completeness check: missing keys, extra keys, empty strings, placeholder mismatches. |

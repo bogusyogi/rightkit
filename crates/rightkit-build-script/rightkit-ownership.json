@@ -3,7 +3,7 @@
   "capabilities": [
     {
       "capability": "build-script",
-      "summary": "Build-script helpers for Right Suite apps: build identity lines, Cargo profile name, Windows Common Controls and macOS Swift link arguments, all as pure line builders with no dependencies",
+      "summary": "Build-script helpers for Right Suite apps: build identity lines, Cargo profile name and link arguments, build environment reads, cross-target Tauri config, SwiftPM static libraries and Windows manifest and icon embedding",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

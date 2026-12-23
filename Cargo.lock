@@ -11034,17 +11034,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-build-helpers"
+name = "rightkit-build-script"
 version = "0.1.0"
 dependencies = [
  "embed-resource",
  "rightkit-child-process",
  "tempfile",
 ]
-
-[[package]]
-name = "rightkit-build-script"
-version = "0.1.0"
 
 [[package]]
 name = "rightkit-cache"

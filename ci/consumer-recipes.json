@@ -4650,15 +4650,6 @@
         "src/main.rs": "e20f57fd78047cc3d404d49fdb3eec23339ad02cec73b6171eb6d998f602f033"
       }
     },
-    "rightkit-build-helpers": {
-      "pkId": "PK282",
-      "id": "ci/consumers/rightkit-build-helpers/src/main.rs",
-      "files": {
-        "Cargo.toml": "f889262afa0880e9113c6c989fd06485c8467fbb326168d5197ea3b714f80857",
-        "README.md": "f7dbebd2cf98472050bb6420deada4c876ba9d4145552e2afa814da8f7dfe289",
-        "src/main.rs": "43807678d398e2afa1ff5f62457179a508828b7f0fd34ebf66034b24d1c94ad9"
-      }
-    },
     "rightkit-qa-host": {
       "pkId": "PK274",
       "id": "ci/consumers/rightkit-qa-host/src/main.rs",

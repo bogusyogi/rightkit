@@ -1,6 +1,17 @@
 //! Build-script helpers for Right Suite apps. Each line builder returns the exact `cargo:` line
 //! as a string, and the `emit_*` functions print them. The crate reads no product name: every
 //! variable name an app's build identity uses comes in through [`IdentityVars`].
+//!
+//! [`env`] and [`tauri`] read the build environment. Feature `swift` builds and links a SwiftPM static
+//! library; feature `windows-resources` embeds an app's manifest and icon. Without features the crate
+//! has no dependencies.
+
+pub mod env;
+#[cfg(feature = "swift")]
+pub mod swift;
+pub mod tauri;
+#[cfg(feature = "windows-resources")]
+pub mod windows;
 
 use std::fs;
 use std::path::Path;
@@ -109,7 +120,7 @@ mod tests {
     #[test]
     fn profile_comes_from_the_out_dir_segment_before_build() {
         assert_eq!(
-            profile_name("/x/target/release/build/app-1a2b/out", None),
+            profile_name("/x/out/release/build/app-1a2b/out", None),
             "release"
         );
         assert_eq!(
