@@ -128,3 +128,12 @@ fn dispatch_routes_coderight_rows_by_type_regardless_of_host_label() {
     assert_eq!(iter_events_for_host("codex", &row).len(), 1);
     assert!(iter_events_for_host("claude_code", &row)[0].meta);
 }
+
+#[test]
+fn dispatch_routes_another_hosts_rows_only_to_that_host() {
+    let mut row = native_row(json!({"kind":"meta","meta":true,"text":"boundary"}));
+    row["type"] = json!("hostapp_event_v1");
+    row["host"] = json!("hostapp");
+    assert_eq!(iter_events_for_host("hostapp", &row).len(), 1);
+    assert!(iter_events_for_host("claude_code", &row).is_empty());
+}

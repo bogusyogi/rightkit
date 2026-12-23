@@ -86,7 +86,7 @@ Code carries no comments. The ratchet counts comment lines in tracked Rust, Swif
 | `check` | Fails (exit 1) when any file has more comment lines than its baseline number, or has no number. Without `ci/comment-baseline.json` it fails and asks for `--update` |
 | `check --update` | Writes the baseline at today's counts. The first run on a repository with no baseline adopts it. Afterwards it only lowers numbers and drops files that fell to zero or were deleted; if any file has more than its number, or is not listed, it writes nothing and exits 1 |
 | `list <path>...` | One JSON object per comment group: `id` (`file:line`), `lines`, `ownLine`, `required` (the reason a tool reads it, or `null`), `text`, `next` (the next code line). No path means every tracked file |
-| `strip <path>...` | Deletes every comment under the paths that no tool reads, drops the line when nothing else is on it, trims trailing spaces and collapses the blank lines it leaves. CRLF files stay CRLF. It needs at least one path and never runs on the whole repository |
+| `strip <path>...` | Deletes every comment under the paths that no tool reads, drops the line when nothing else is on it, trims trailing spaces and collapses the blank lines it leaves. CRLF files stay CRLF. A space stays where the comment held two tokens apart. It writes nothing when a span is not a comment or any file's code would change. It needs at least one path and never runs on the whole repository |
 | `verify [<path>...]` | Compares the working files with `HEAD` after removing comments and layout. Prints `<n> changed file(s), <n> with a change that is not a comment or layout` and exits 1 when any file changed in code |
 | `count` | Comment lines left, by language, then the total |
 

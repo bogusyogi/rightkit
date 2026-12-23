@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { sharedSettingsStore, type SettingsStoreState } from "./store.js";
 import type { SettingsBackend, SettingsContext, SettingsRevision, SettingsSnapshot, SettingsValues } from "./types.js";
 
@@ -37,6 +37,20 @@ export function useSettings<R extends SettingsRevision = number>(
   const [kept, setOwn] = useState<OwnError>({ store, write: null, dismissed: null });
   const own = kept.store === store ? kept : { store, write: null, dismissed: null };
 
+  const showing = useRef<object>(store);
+  // Before any other effect of this commit: a child's effect may already write or clear on the new backend.
+  useInsertionEffect(() => {
+    showing.current = store;
+  }, [store]);
+  /** Keeps what a write on `store` left. One on a backend no longer shown never replaces what the present one keeps. */
+  const keep = useCallback(
+    (next: (cur: OwnError) => OwnError) => {
+      const shown = showing.current === store;
+      setOwn((cur) => (shown || cur.store === store ? next(cur) : cur));
+    },
+    [store],
+  );
+
   useEffect(() => {
     const release = store.retain();
     // Joins the load another consumer of this backend already started.
@@ -46,15 +60,19 @@ export function useSettings<R extends SettingsRevision = number>(
 
   const patch = useCallback(
     (p: SettingsValues): Promise<void> => {
-      setOwn({ store, write: null, dismissed: store.getState().loadError });
+      const { loadError } = store.getState();
+      keep(() => ({ store, write: null, dismissed: loadError }));
       return store.write(p).then((result) => {
-        if (!result.ok) setOwn((cur) => ({ store, write: message(result.error), dismissed: cur.store === store ? cur.dismissed : null }));
+        if (!result.ok) keep((cur) => ({ store, write: message(result.error), dismissed: cur.store === store ? cur.dismissed : null }));
       });
     },
-    [store],
+    [store, keep],
   );
   const set = useCallback((key: string, value: unknown) => patch({ [key]: value }), [patch]);
-  const clearError = useCallback(() => setOwn({ store, write: null, dismissed: store.getState().loadError }), [store]);
+  const clearError = useCallback(() => {
+    const { loadError } = store.getState();
+    keep(() => ({ store, write: null, dismissed: loadError }));
+  }, [store, keep]);
 
   const error = own.write ?? (state.loadError && state.loadError !== own.dismissed ? message(state.loadError.error) : null);
   return useMemo(

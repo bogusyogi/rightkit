@@ -342,3 +342,6 @@ fn transform_last_text(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

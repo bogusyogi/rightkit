@@ -359,3 +359,7 @@ pub fn discard_partial(part: &Path) {
     rk::discard_partial(part);
     let _ = crate::confined_remove::remove_file_at(&archive_path_for(part));
 }
+
+#[cfg(test)]
+#[path = "resumable_download_tests.rs"]
+mod tests;

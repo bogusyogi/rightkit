@@ -104,4 +104,18 @@ mod tests {
         assert_eq!(join_segment_text([], "en"), "");
         assert_eq!(join_segment_text(["only"], "ja"), "only");
     }
+
+    #[test]
+    fn table_has_100_unique_lowercase_codes_including_yue() {
+        assert_eq!(WHISPER_LANGUAGES.len(), 100);
+        let mut sorted = WHISPER_LANGUAGES.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 100, "codes must be unique");
+        assert!(WHISPER_LANGUAGES
+            .iter()
+            .all(|c| c.chars().all(|ch| ch.is_ascii_lowercase())));
+        assert!(is_whisper_language("yue"));
+        assert_eq!(WHISPER_LANGUAGES[0], "en");
+    }
 }

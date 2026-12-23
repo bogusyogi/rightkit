@@ -54,6 +54,7 @@ fn refresh(root: &Path, kind: &str, paths: &[&str]) -> Value {
         Operation::Refresh,
         root.to_string_lossy(),
     );
+    request.deadline_ms = 30_000;
     request.input = json!({
         "repoRoot": root.to_string_lossy(),
         "eventKind": kind,
@@ -312,7 +313,12 @@ fn the_call_edge_filter_and_the_config_lookup_are_index_lookups() {
     use_shared_state();
     let root = scratch("repo-plan");
     sealed_fixture(&root, "pub fn alpha() {}\n", GENERATED_DOC, true);
-    let built = cli::run_one_shot("plan-build", Operation::Build, root.to_string_lossy(), None);
+    let built = cli::run_one_shot(
+        "plan-build",
+        Operation::Build,
+        root.to_string_lossy(),
+        Some(60_000),
+    );
     assert!(built.ok, "build failed: {:?}", built.error);
     let connection = rightkit_db::rusqlite::Connection::open_with_flags(
         graph_dir::graph_db_path(&root),
@@ -407,6 +413,7 @@ fn a_rename_handed_to_the_batches_stores_every_rewritten_referrer_with_its_real_
         Operation::Refresh,
         live.to_string_lossy(),
     );
+    request.deadline_ms = 30_000;
     request.input = json!({
         "repoRoot": live.to_string_lossy(),
         "eventKind": "rename",

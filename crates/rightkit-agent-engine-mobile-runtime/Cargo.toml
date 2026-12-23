@@ -51,3 +51,6 @@ c-abi = []
 os-keyring = ["rightkit-llm/agent_providers-os-keyring", "rightkit-llm/agent_router-os-keyring", "rightkit-mcp/agent_mcp-os-keyring", "rightkit-agent-engine-core/os-keyring"]
 # The JNI surface for an Android app (`src/android.rs`). Off by default; compiled only for `target_os = "android"`.
 android = ["dep:jni"]
+
+[dev-dependencies]
+tempfile = { version = "3" }

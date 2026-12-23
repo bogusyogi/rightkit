@@ -296,3 +296,140 @@ pub fn catalog_entry(
         catalog_text(schema, entry.get("body")?)?,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const POLICY: TipPolicy<'static> = TipPolicy {
+        threshold: 3,
+        count_key: "count",
+        seen_key: "seen",
+        max_store_bytes: 1_024,
+        max_target_chars: 200,
+        targets: TargetNeedles {
+            any: &["cursor", "claude", "gemini"],
+            terminal_or_editor: &["terminal", "code", "pwsh", "wt"],
+            terminal_title: &["claude", "llm", "ai"],
+            browsers: &["chrome", "firefox"],
+            browser_title: &["perplexity"],
+        },
+    };
+
+    fn likely(process: &str, title: &str) -> bool {
+        is_likely_target(&POLICY, Some(process), Some(title))
+    }
+
+    #[test]
+    fn listed_apps_match_anywhere() {
+        assert!(likely("Cursor.exe", "main.rs"));
+        assert!(likely("notepad", "Claude notes"));
+        assert!(likely("slack", "chat with Gemini"));
+    }
+
+    #[test]
+    fn terminals_and_editors_need_a_listed_word_in_the_title() {
+        assert!(likely("WindowsTerminal.exe", "claude code"));
+        assert!(likely("code.exe", "my llm project"));
+        assert!(!likely("pwsh.exe", "build output"));
+        // Needles are bare substrings.
+        assert!(likely("wt.exe", "repair"));
+    }
+
+    #[test]
+    fn browsers_need_a_listed_site_in_the_title() {
+        assert!(likely("chrome.exe", "Perplexity - search"));
+        assert!(!likely("firefox.exe", "Weather today"));
+    }
+
+    #[test]
+    fn unknown_or_empty_targets_do_not_match() {
+        assert!(!is_likely_target(&POLICY, None, None));
+        assert!(!likely("", ""));
+        assert!(!likely("explorer.exe", "Downloads"));
+    }
+
+    #[test]
+    fn the_tip_is_offered_on_the_third_qualifying_delivery_once() {
+        let mut store = TipStore::default();
+        assert!(!store.record(&POLICY, true));
+        assert!(!store.record(&POLICY, false), "others do not count");
+        assert!(!store.record(&POLICY, true));
+        assert!(store.record(&POLICY, true), "third qualifying delivery");
+        store.seen = true;
+        assert!(!store.record(&POLICY, true), "never again once shown");
+        assert_eq!(store.count, 3);
+    }
+
+    #[test]
+    fn store_round_trips_through_json() {
+        let store = TipStore {
+            count: 2,
+            seen: false,
+        };
+        let json = store.to_json(&POLICY);
+        assert_eq!(TipStore::from_json(&POLICY, &json), store);
+        assert_eq!(
+            TipStore::from_json(&POLICY, &json!({})),
+            TipStore::default()
+        );
+    }
+
+    fn legacy(count: u32, seen: bool, disabled: bool) -> LegacyTipState {
+        LegacyTipState {
+            count,
+            seen,
+            disabled,
+        }
+    }
+
+    #[test]
+    fn legacy_state_is_imported_only_when_no_file_exists() {
+        assert_eq!(
+            legacy_import(None, legacy(2, false, false)),
+            Some(TipStore {
+                count: 2,
+                seen: false
+            })
+        );
+        assert_eq!(
+            legacy_import(Some(TipStore::default()), legacy(2, false, false)),
+            None,
+            "an existing file is untouched"
+        );
+    }
+
+    #[test]
+    fn a_disabled_or_already_shown_tip_stays_off() {
+        for (seen, disabled) in [(true, false), (false, true)] {
+            let mut store = legacy_import(None, legacy(1, seen, disabled)).unwrap();
+            assert!(store.seen);
+            assert!(!store.record(&POLICY, true), "never offered again");
+        }
+    }
+
+    #[test]
+    fn import_legacy_writes_once_and_keeps_an_existing_file() {
+        let dir =
+            std::env::temp_dir().join(format!("rightkit-pill-tip-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tip.json");
+        let write = |path: &Path, bytes: &[u8]| std::fs::write(path, bytes);
+        assert!(import_legacy(&POLICY, &path, legacy(2, false, true), write));
+        let written = read_store(&POLICY, &path).unwrap();
+        assert_eq!(
+            written,
+            TipStore {
+                count: 2,
+                seen: true
+            }
+        );
+        assert!(
+            !import_legacy(&POLICY, &path, legacy(9, false, false), write),
+            "second import is a no-op"
+        );
+        assert_eq!(read_store(&POLICY, &path), Some(written));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

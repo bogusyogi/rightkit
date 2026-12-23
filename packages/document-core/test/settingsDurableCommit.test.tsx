@@ -31,6 +31,9 @@ vi.mock("@rightkit/platform-ui/headless", async (importOriginal) => ({
 
 import { SettingsProvider, useSettings } from "../src/settings/settings";
 
+// Node's own `localStorage` hides the page's.
+vi.stubGlobal("localStorage", (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage);
+
 const wrapper = ({ children }: { children: ReactNode }) => (
   <SettingsProvider>{children}</SettingsProvider>
 );

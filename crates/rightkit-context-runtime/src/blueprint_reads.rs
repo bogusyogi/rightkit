@@ -188,7 +188,12 @@ pub fn list(root: &Path, words: &[String]) -> Result<Value, String> {
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
     let mut command = OwnedCommand::new("git");
-    command.command_mut().args(args).current_dir(root);
+    // A read that is killed at its deadline must not leave `.git/index.lock` behind.
+    command
+        .command_mut()
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(args)
+        .current_dir(root);
     let options = CaptureOptions::new()
         .stdout_cap(GIT_OUTPUT_CAP)
         .stderr_cap(0)
@@ -460,5 +465,29 @@ pub fn evidence(root: &Path, words: &[String]) -> Result<Value, String> {
         Some("issue") => issue_receipt(root, &words[1..]),
         Some("verify") => verify_receipt(root, &words[1..]),
         _ => Err("blueprint evidence requires issue or verify".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_flag_reads_both_spellings() {
+        assert_eq!(flag(&words("--path a"), "--path").as_deref(), Some("a"));
+        assert_eq!(flag(&words("--path=b"), "--path").as_deref(), Some("b"));
+        assert_eq!(flag(&words("--paths=b"), "--path"), None);
+        assert!(number_flag(&words("--limit x"), "--limit").is_err());
+    }
+
+    #[test]
+    fn git_data_is_never_readable() {
+        let exclude = RepositoryExclude::load(Path::new("."));
+        assert!(refused(".git/config", &exclude).is_some());
+        assert!(refused("a\\.git\\HEAD", &exclude).is_some());
     }
 }

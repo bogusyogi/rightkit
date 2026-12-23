@@ -22,3 +22,6 @@ pub mod file_store;
 
 #[cfg(feature = "store")]
 pub mod store;
+
+#[cfg(test)]
+mod app_restored_tests;

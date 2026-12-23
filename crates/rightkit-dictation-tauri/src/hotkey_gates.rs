@@ -19,3 +19,30 @@ pub fn dictation_hotkeys_enabled(
 pub fn shortcut_test_hotkeys_enabled(onboarding_test_active: bool) -> bool {
     onboarding_test_active
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn onboarded_app_allows_dictation_hotkeys() {
+        assert!(dictation_hotkeys_enabled(true, false, true));
+    }
+
+    #[test]
+    fn incomplete_onboarding_blocks_dictation_hotkeys() {
+        assert!(!dictation_hotkeys_enabled(false, false, true));
+    }
+
+    #[test]
+    fn onboarding_shortcut_test_does_not_enable_dictation_hotkeys() {
+        assert!(!dictation_hotkeys_enabled(false, true, true));
+        assert!(!dictation_hotkeys_enabled(true, true, true));
+    }
+
+    #[test]
+    fn active_onboarding_shortcut_test_always_intercepts_hotkeys() {
+        assert!(shortcut_test_hotkeys_enabled(true));
+        assert!(!shortcut_test_hotkeys_enabled(false));
+    }
+}

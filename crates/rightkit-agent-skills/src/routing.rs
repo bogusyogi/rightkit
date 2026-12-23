@@ -126,9 +126,10 @@ mod tests {
     #[test]
     fn insertion_order_preserved() {
         let mut router = PathAffinityRouter::new();
-        router.add_rule("*.ts", "ts-first").unwrap();
-        router.add_rule("*.ts", "ts-second").unwrap();
-        assert_eq!(router.route("index.ts"), vec!["ts-first", "ts-second"]);
+        // Registered against alphabetical order, so sorting cannot stand in.
+        router.add_rule("*.ts", "zeta-rule").unwrap();
+        router.add_rule("*.ts", "alpha-rule").unwrap();
+        assert_eq!(router.route("index.ts"), vec!["zeta-rule", "alpha-rule"]);
     }
 
     #[test]

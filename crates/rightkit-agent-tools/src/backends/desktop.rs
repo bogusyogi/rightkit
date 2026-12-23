@@ -284,3 +284,45 @@ pub fn desktop_tools<P: Platform>(auto: Arc<Automation<P>>) -> Vec<Arc<dyn Tool>
         ),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secure_node_never_carries_its_value() {
+        let field = Node {
+            name: Some("Password".into()),
+            value: Some("fake-field-value".into()),
+            secure: true,
+            ..Node::default()
+        };
+        let tree = Node {
+            children: vec![field],
+            ..Node::default()
+        };
+        let out = node_json(&tree);
+        assert_eq!(out["children"][0]["secure"], true);
+        assert!(out["children"][0]["value"].is_null());
+        assert!(!out.to_string().contains("fake-field-value"));
+    }
+
+    #[test]
+    fn foreground_and_unknown_tiers_are_refused() {
+        let err = tier(Some("foreground")).unwrap_err();
+        assert_eq!(err.code, ERR_NOT_ALLOWED);
+        assert!(err.message.contains("foreground"));
+        // An unknown tier is invalid, never silently widened to the default.
+        assert_eq!(tier(Some("bogus")).unwrap_err().code, ERR_INVALID_ARGS);
+        assert_eq!(tier(Some("semantic")).unwrap(), Tier::Semantic);
+    }
+
+    #[test]
+    fn engine_refusals_keep_their_wire_codes() {
+        assert_eq!(err(AutoError::Blocked("unlisted".into())).code, "blocked");
+        assert_eq!(
+            err(AutoError::NeedsConfirmation(RiskClass::Delete)).code,
+            "needs_confirmation"
+        );
+    }
+}

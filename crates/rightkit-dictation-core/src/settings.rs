@@ -21,3 +21,6 @@ pub use blob::{
     DEFAULT_TRANSCRIPT_CLEANUP, REQUIRED_ONBOARDING_VERSION,
 };
 pub use patch::{apply_patch_to, patch_requires_engine_restart};
+
+#[cfg(test)]
+mod tests;

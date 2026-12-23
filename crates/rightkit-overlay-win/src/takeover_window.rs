@@ -45,6 +45,19 @@ pub struct TakeoverCopy<'a> {
     pub done: &'a str,
 }
 
+/// Where a takeover sits, and how often the host is asked about it.
+#[derive(Clone, Copy, Debug)]
+pub struct TakeoverPlace {
+    /// The desktop the shades cover.
+    pub all: Px,
+    /// The rectangle left lit.
+    pub hole: Px,
+    /// Whether the shades are shown.
+    pub dim: bool,
+    /// How often `tick` runs.
+    pub every: Duration,
+}
+
 /// The windows now on screen, for the host's accessibility tree.
 #[derive(Debug)]
 pub struct TakeoverParts<'a> {
@@ -104,20 +117,23 @@ pub fn register(look: &TakeoverLook<'_>, on_error: OnError<'_>) -> bool {
         && native::register(look.card_class, look.card, proc, on_error)
 }
 
-/// Shows the shades (when `dim`) and the card around `hole`, then pumps messages on this thread
-/// until a button is pressed or `tick`, asked every `every`, ends it. `on_shown` runs once the
+/// Shows the shades (when `place.dim`) and the card around `place.hole`, then pumps messages on
+/// this thread until a button is pressed or `tick`, asked every `place.every`, ends it. `on_shown` runs once the
 /// windows are visible.
 pub fn show(
     look: &TakeoverLook<'_>,
     copy: &TakeoverCopy<'_>,
-    all: Px,
-    hole: Px,
-    dim: bool,
-    every: Duration,
+    place: TakeoverPlace,
     on_shown: impl FnOnce(&TakeoverParts<'_>),
     mut tick: impl FnMut() -> TakeoverTick,
     on_error: OnError<'_>,
 ) -> TakeoverEnd {
+    let TakeoverPlace {
+        all,
+        hole,
+        dim,
+        every,
+    } = place;
     if !hole.solid() || !all.solid() {
         return TakeoverEnd::Gone;
     }

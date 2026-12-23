@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { StrictMode } from "react";
+import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
+import { StrictMode, useEffect } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { useSettings } from "../src/useSettings.js";
 import type { SettingsBackend, SettingsSnapshot, SettingsValues } from "../src/types.js";
@@ -120,7 +120,7 @@ describe("useSettings backend switch (generation ownership)", () => {
     expect(result.current.values).toEqual({ theme: "b2" });
   });
 
-  it("a delayed A write settles without mutating B, and a queued stale A write never starts", async () => {
+  it("a delayed A write and the one queued behind it complete on A without changing B", async () => {
     const aPatch = deferred<SettingsSnapshot>();
     let aPatchCalls = 0;
     const a: SettingsBackend = {
@@ -148,21 +148,17 @@ describe("useSettings backend switch (generation ownership)", () => {
       await first;
       await second;
     });
-    expect(aPatchCalls).toBe(1);
+    expect(aPatchCalls).toBe(2);
     expect(result.current.values).toEqual({ theme: "b" });
     expect(result.current.saving).toBe(false);
     expect(result.current.error).toBeNull();
   });
 
-  it("a stale conflict does not retry after a switch and a stale failure does not roll back B", async () => {
+  it("a conflict after a switch is retried on A, and its failure neither rolls back B nor shows there", async () => {
     const aPatch = deferred<SettingsSnapshot>();
-    let aLoads = 0;
     let aPatchCalls = 0;
     const a: SettingsBackend = {
-      load: () => {
-        aLoads += 1;
-        return Promise.resolve({ values: { theme: "a" }, revision: 1 });
-      },
+      load: () => Promise.resolve({ values: { theme: "a" }, revision: 1 }),
       patch: () => {
         aPatchCalls += 1;
         return aPatch.promise;
@@ -179,15 +175,98 @@ describe("useSettings backend switch (generation ownership)", () => {
     expect(aPatchCalls).toBe(1);
     rerender({ bk: b.backend });
     await waitFor(() => expect(result.current.values).toEqual({ theme: "b" }));
-    const loadsBefore = aLoads;
     await act(async () => {
       aPatch.reject(Object.assign(new Error("stale"), { code: "revision_conflict" }));
       await write;
     });
-    expect(aPatchCalls).toBe(1);
-    expect(aLoads).toBe(loadsBefore);
+    expect(aPatchCalls).toBe(2);
     expect(result.current.values).toEqual({ theme: "b" });
     expect(result.current.error).toBeNull();
+  });
+
+  it("a late failure on A leaves B's own error and its dismissed load error as they are", async () => {
+    const aPatch = deferred<SettingsSnapshot>();
+    const a: SettingsBackend = {
+      load: () => Promise.resolve({ values: { theme: "a" }, revision: 1 }),
+      patch: () => aPatch.promise,
+    };
+    const b: SettingsBackend = {
+      load: () => Promise.reject(new Error("b cannot be read")),
+      patch: () => Promise.reject(new Error("b is full")),
+    };
+    const { result, rerender } = renderHook(({ bk }: { bk: SettingsBackend }) => useSettings(bk), { initialProps: { bk: a } });
+    await waitFor(() => expect(result.current.values).toEqual({ theme: "a" }));
+    const onA = result.current;
+    let late!: Promise<void>;
+    act(() => {
+      late = onA.set("theme", "a1");
+    });
+    rerender({ bk: b });
+    await waitFor(() => expect(result.current.error).toBe("b cannot be read"));
+    await act(() => result.current.set("theme", "b1"));
+    expect(result.current.error).toBe("b is full");
+
+    await act(async () => {
+      aPatch.reject(new Error("a is gone"));
+      await late;
+    });
+    expect(result.current.error).toBe("b is full");
+    // A handler that still holds A's write: its start does not clear B's error either.
+    await act(() => onA.set("theme", "a2"));
+    expect(result.current.error).toBe("b is full");
+  });
+
+  it("a child that dismisses B's load error as soon as B is shown is heard", async () => {
+    const a = immediateBackend({ theme: "a" }, 1).backend;
+    let loads = 0;
+    const b: SettingsBackend = {
+      // Known to fail before the switch; the read after it stays open.
+      load: () => (loads++ === 0 ? Promise.reject(new Error("b cannot be read")) : new Promise(() => {})),
+      patch: () => Promise.reject(new Error("unused")),
+    };
+    const other = renderHook(() => useSettings(b));
+    await waitFor(() => expect(other.result.current.error).toBe("b cannot be read"));
+
+    const seen: (string | null)[] = [];
+    function Child({ clearError }: { clearError: () => void }) {
+      useEffect(() => clearError(), [clearError]);
+      return null;
+    }
+    function Page({ backend }: { backend: SettingsBackend }) {
+      const settings = useSettings(backend);
+      seen.push(settings.error);
+      return <Child clearError={settings.clearError} />;
+    }
+    const page = render(<Page backend={a} />);
+    await act(async () => {});
+    page.rerender(<Page backend={b} />);
+    await act(async () => {});
+    expect(seen).toContain("b cannot be read");
+    expect(seen.at(-1)).toBeNull();
+  });
+
+  it("a write that fails after the switch back to its backend shows its error", async () => {
+    const aPatch = deferred<SettingsSnapshot>();
+    const a: SettingsBackend = {
+      load: () => Promise.resolve({ values: { theme: "a" }, revision: 1 }),
+      patch: () => aPatch.promise,
+    };
+    const b = immediateBackend({ theme: "b" }, 3);
+    const { result, rerender } = renderHook(({ bk }: { bk: SettingsBackend }) => useSettings(bk), { initialProps: { bk: a } });
+    await waitFor(() => expect(result.current.values).toEqual({ theme: "a" }));
+    let late!: Promise<void>;
+    act(() => {
+      late = result.current.set("theme", "a1");
+    });
+    rerender({ bk: b.backend });
+    await waitFor(() => expect(result.current.values).toEqual({ theme: "b" }));
+    await act(() => result.current.set("theme", "b1"));
+    rerender({ bk: a });
+    await act(async () => {
+      aPatch.reject(new Error("a is full"));
+      await late;
+    });
+    expect(result.current.error).toBe("a is full");
   });
 });
 
@@ -248,35 +327,15 @@ describe("useSettings load races (per-run cancellation and load order)", () => {
     expect(result.current.loaded).toBe(true);
   });
 
-  it("StrictMode replay: the cancelled first run's load and error never overwrite the replayed run's load", async () => {
+  it("StrictMode replay: the second run joins the load the first one started", async () => {
     const m = manualBackend();
     const { result } = renderHook(() => useSettings(m.backend), { wrapper: StrictMode });
     await act(async () => {});
-    expect(m.loads).toHaveLength(2); // mount, cleanup, mount again: one load per effect run
+    expect(m.loads).toHaveLength(1);
     await act(async () => {
-      m.loads[1]!.resolve({ values: { theme: "replay" }, revision: 2 });
+      m.loads[0]!.resolve({ values: { theme: "stored" }, revision: 1 });
     });
-    expect(result.current.values).toEqual({ theme: "replay" });
-    await act(async () => {
-      m.loads[0]!.resolve({ values: { theme: "cancelled" }, revision: 1 });
-    });
-    expect(result.current.values).toEqual({ theme: "replay" });
-    expect(result.current.error).toBeNull();
-  });
-
-  it("StrictMode replay: a cancelled first load that rejects first does not set an error or loaded", async () => {
-    const m = manualBackend();
-    const { result } = renderHook(() => useSettings(m.backend), { wrapper: StrictMode });
-    await act(async () => {});
-    await act(async () => {
-      m.loads[0]!.reject(new Error("first run failed"));
-    });
-    expect(result.current.error).toBeNull();
-    expect(result.current.loaded).toBe(false);
-    await act(async () => {
-      m.loads[1]!.resolve({ values: { theme: "replay" }, revision: 2 });
-    });
-    expect(result.current.values).toEqual({ theme: "replay" });
+    expect(result.current.values).toEqual({ theme: "stored" });
     expect(result.current.loaded).toBe(true);
     expect(result.current.error).toBeNull();
   });
@@ -288,9 +347,9 @@ describe("useSettings load races (per-run cancellation and load order)", () => {
     expect(m.handlers).toHaveLength(2);
     expect(m.unsubscribed()).toBe(1);
     act(() => m.handlers[0]!());
-    expect(m.loads).toHaveLength(2);
+    expect(m.loads).toHaveLength(1);
     act(() => m.handlers[1]!());
-    expect(m.loads).toHaveLength(3);
+    expect(m.loads).toHaveLength(2);
   });
 });
 

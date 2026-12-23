@@ -353,7 +353,9 @@ describe("licence labels, ids and one-click deactivate", () => {
   it("applies stable ids", async () => {
     const view = render(<>{body(licenseSection({ client: mk({ status: async () => licenseView() }).client, planSlot: <p>plan</p>, ids: { section: "settings-pro", licenseKey: "settings-license-key", form: "f", activate: "a", status: "s" } }))}</>);
     const root = view.container.querySelector("#settings-pro")!;
-    expect(root.contains(screen.getByText("plan"))).toBe(true);
+    const plan = await screen.findByText("plan"); // above the rows, once the licence has been read
+    expect(root.contains(plan)).toBe(true);
+    expect(plan.compareDocumentPosition(root.querySelector("#s")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(root.querySelector("#settings-license-key")).toBe(await screen.findByLabelText("Licence key"));
     expect(view.container.querySelector('#settings-pro button[type="submit"]')).toBe(root.querySelector("#a"));
     expect(root.querySelector("form#f")).not.toBeNull();

@@ -398,3 +398,54 @@ pub const SIDECAR_STATE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 pub const SIDECAR_ENGINE_INFO_TIMEOUT: Duration = Duration::from_secs(120);
 pub const SIDECAR_FILE_TRANSCRIBE_TIMEOUT_MIN_SECS: u64 = 30;
 pub const SIDECAR_FILE_TRANSCRIBE_TIMEOUT_MAX_SECS: u64 = 900;
+
+#[cfg(test)]
+mod tests {
+    use super::recover_orphaned_drafts_in_store;
+    use crate::delivery::{DeliveryOutcome, DeliveryRecord, TargetSnapshot};
+    use rightkit_transcript_library::delivery::draft_delivery_id;
+    use rightkit_transcript_library::history::{HistoryStore, MemoryHistoryStore};
+
+    fn delivered(store: &mut MemoryHistoryStore) {
+        store
+            .push(DeliveryRecord::new(
+                "delivered-1",
+                "unrelated delivered record",
+                DeliveryOutcome::Pasted,
+                TargetSnapshot::empty(),
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn orphaned_draft_sweep_flips_leftover_drafts_to_cancelled() {
+        let mut store = MemoryHistoryStore::default();
+        store
+            .upsert_draft("session-crashed", "never finished".to_string())
+            .unwrap();
+        delivered(&mut store);
+
+        assert_eq!(recover_orphaned_drafts_in_store(&mut store).unwrap(), 1);
+
+        let all = store.recent();
+        assert_eq!(all.len(), 2, "the sweep must not drop or duplicate records");
+        let recovered = all
+            .iter()
+            .find(|record| record.transcript == "never finished")
+            .expect("recovered record keeps the draft's transcript");
+        assert_eq!(recovered.outcome, DeliveryOutcome::Cancelled);
+        assert_ne!(recovered.delivery_id, draft_delivery_id("session-crashed"));
+
+        assert_eq!(recover_orphaned_drafts_in_store(&mut store).unwrap(), 0);
+    }
+
+    #[test]
+    fn sweep_is_a_noop_when_there_are_no_orphaned_drafts() {
+        let mut store = MemoryHistoryStore::default();
+        delivered(&mut store);
+
+        assert_eq!(recover_orphaned_drafts_in_store(&mut store).unwrap(), 0);
+        assert_eq!(store.recent().len(), 1);
+        assert_eq!(store.recent()[0].outcome, DeliveryOutcome::Pasted);
+    }
+}

@@ -20,7 +20,7 @@ export const TOP_LEVEL_KEYS = Object.freeze([
   "$schema", "$comment", "schema", "app", "version", "channel", "distribution", "packageManager", "workdir", "targets", "development",
   "deps", "checks", "buildInputs", "hostedWorkflows", "devtools", "releaseSwitches", "qa", "nativeAssembly", "legal", "security", "web", "tests",
   "sidecars", "directRelease", "modelBundles", "runtimeArtifacts", "assembly", "releaseDependencies", "appStoreConnect", "storage", "cargoProfileExempt", "windows",
-  "runtimeStage", "macBundleChecks", "stopProcesses",
+  "runtimeStage", "macBundleChecks", "stopProcesses", "modelDelivery",
 ]);
 export const TEMPLATE_TOKENS = Object.freeze(["app", "version", "home", "localAppData"]);
 
@@ -264,6 +264,9 @@ function validateReleaseSections(config, file) {
       fail("RELEASE_CONFIG_SCHEMA", `${file}: ${name}.${recipe} must declare a package producer`, { file });
     }
   }
+  section(config.modelDelivery, "modelDelivery", ["r2", "worker"]);
+  section(config.modelDelivery?.r2, "modelDelivery.r2", ["accountId", "bucket", "objects"]);
+  section(config.modelDelivery?.worker, "modelDelivery.worker", ["baseUrl", "baseUrlEnv", "bearerEnv", "userAgent", "routes", "grant", "authenticated"]);
   section(config.runtimeArtifacts, "runtimeArtifacts", ["asr"]);
   if (config.runtimeArtifacts?.asr !== undefined) {
     section(config.runtimeArtifacts.asr, "runtimeArtifacts.asr", ["schema", "appKey", "role", "authorityAppKey", "artifactKind", "delivery", "entitlementTier"]);
