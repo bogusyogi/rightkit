@@ -1043,9 +1043,9 @@ fn authorized_external_success_is_receipt_and_denominator_bound_for_all_external
         if id == "legacy.quality.test" {
             let result = runtime
                 .block_on(registry.execute_async(
-                    &plan,
+                    plan,
                     provider,
-                    &inventory,
+                    inventory,
                     CancellationToken::new(),
                 ))
                 .unwrap();
@@ -1088,9 +1088,9 @@ fn authorized_external_success_is_receipt_and_denominator_bound_for_all_external
         if id == "legacy.security.python-dependencies" {
             let result = runtime
                 .block_on(registry.execute_async(
-                    &plan,
+                    plan,
                     provider,
-                    &inventory,
+                    inventory,
                     CancellationToken::new(),
                 ))
                 .unwrap();
@@ -1100,21 +1100,21 @@ fn authorized_external_success_is_receipt_and_denominator_bound_for_all_external
         if id == "legacy.security.sast" {
             let result = runtime
                 .block_on(registry.execute_async(
-                    &plan,
+                    plan,
                     provider,
-                    &inventory,
+                    inventory,
                     CancellationToken::new(),
                 ))
                 .unwrap();
-            assert_sast_source_input_refused(&result, provider, &inventory);
+            assert_sast_source_input_refused(&result, provider, inventory);
             continue;
         }
         if id == "legacy.stack.node-outdated" {
             let result = runtime
                 .block_on(registry.execute_async(
-                    &plan,
+                    plan,
                     provider,
-                    &inventory,
+                    inventory,
                     CancellationToken::new(),
                 ))
                 .unwrap();
@@ -1133,7 +1133,7 @@ fn authorized_external_success_is_receipt_and_denominator_bound_for_all_external
             "{id} route kind"
         );
         let result = runtime
-            .block_on(registry.execute_async(&plan, provider, &inventory, CancellationToken::new()))
+            .block_on(registry.execute_async(plan, provider, inventory, CancellationToken::new()))
             .unwrap();
         assert!(
             result.complete,
@@ -1369,9 +1369,9 @@ fn invalid_external_output_and_terminal_failure_stay_unproven_for_each_external_
             for registry in [&invalid_registry, &failed_registry] {
                 let result = runtime
                     .block_on(registry.execute_async(
-                        &plan,
+                        plan,
                         provider,
-                        &inventory,
+                        inventory,
                         CancellationToken::new(),
                     ))
                     .unwrap();
@@ -1386,13 +1386,13 @@ fn invalid_external_output_and_terminal_failure_stay_unproven_for_each_external_
             for registry in [&invalid_registry, &failed_registry] {
                 let result = runtime
                     .block_on(registry.execute_async(
-                        &plan,
+                        plan,
                         provider,
-                        &inventory,
+                        inventory,
                         CancellationToken::new(),
                     ))
                     .unwrap();
-                assert_sast_source_input_refused(&result, provider, &inventory);
+                assert_sast_source_input_refused(&result, provider, inventory);
             }
             continue;
         }
@@ -1401,9 +1401,9 @@ fn invalid_external_output_and_terminal_failure_stay_unproven_for_each_external_
             for registry in [&invalid_registry, &failed_registry] {
                 let result = runtime
                     .block_on(registry.execute_async(
-                        &plan,
+                        plan,
                         provider,
-                        &inventory,
+                        inventory,
                         CancellationToken::new(),
                     ))
                     .unwrap();
@@ -1417,9 +1417,9 @@ fn invalid_external_output_and_terminal_failure_stay_unproven_for_each_external_
         if !TEXT_PERMISSIVE_IDS.contains(&id) {
             let invalid = runtime
                 .block_on(invalid_registry.execute_async(
-                    &plan,
+                    plan,
                     provider,
-                    &inventory,
+                    inventory,
                     CancellationToken::new(),
                 ))
                 .unwrap();
@@ -1437,9 +1437,9 @@ fn invalid_external_output_and_terminal_failure_stay_unproven_for_each_external_
         }
         let failed = runtime
             .block_on(failed_registry.execute_async(
-                &plan,
+                plan,
                 provider,
-                &inventory,
+                inventory,
                 CancellationToken::new(),
             ))
             .unwrap();

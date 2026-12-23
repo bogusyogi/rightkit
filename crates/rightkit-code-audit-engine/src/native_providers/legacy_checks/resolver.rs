@@ -1160,7 +1160,9 @@ mod test_command_resolution_tests {
 
     #[test]
     fn native_test_families_have_frozen_fixed_argv_fixtures() {
-        let fixtures: &[(&str, &[(&str, &str)], &str, &[&str])] = &[
+        /// Runner, files, expected program, expected arguments.
+        type Family<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a [&'a str]);
+        let fixtures: &[Family] = &[
             (
                 "pytest",
                 &[

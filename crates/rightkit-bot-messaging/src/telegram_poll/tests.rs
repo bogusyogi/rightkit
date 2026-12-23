@@ -67,7 +67,7 @@ async fn fake_telegram_handler(
         state.polls.fetch_add(1, Ordering::SeqCst);
         if state
             .non_ok_polls_remaining
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
                 if remaining > 0 {
                     Some(remaining - 1)
                 } else {
@@ -84,7 +84,7 @@ async fn fake_telegram_handler(
         }
         let result = if state
             .update_batches_remaining
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
                 if remaining > 0 {
                     Some(remaining - 1)
                 } else {

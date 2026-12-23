@@ -935,13 +935,7 @@ mod tests {
                 .filter_map(Result::ok)
             {
                 if entry.file_type().is_file() {
-                    if let Ok(metadata) = entry.metadata() {
-                        let mut permissions = metadata.permissions();
-                        if permissions.readonly() {
-                            permissions.set_readonly(false);
-                            let _ = fs::set_permissions(entry.path(), permissions);
-                        }
-                    }
+                    let _ = crate::snapshot::tests::make_writable(entry.path());
                 }
             }
             let _ = fs::remove_dir_all(&self.base);

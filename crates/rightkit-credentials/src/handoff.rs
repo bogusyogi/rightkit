@@ -1429,12 +1429,6 @@ mod tests {
         b
     }
 
-    fn encoded(m: &Message) -> Vec<u8> {
-        let mut v = Vec::new();
-        write_message(&mut v, m).unwrap();
-        v
-    }
-
     #[test]
     fn debug_shows_names_only() {
         let s = format!("{:?}", bundle());
