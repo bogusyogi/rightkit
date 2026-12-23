@@ -89,23 +89,43 @@ fn methods() -> [NativeMethod<'static>; 26] {
     let decision = jni_str!("(JLjava/lang/String;Z)I");
     [
         method(jni_str!("gitExecute"), json, git_execute as *mut c_void),
-        method(jni_str!("dispatchCapability"), json, dispatch_capability as *mut c_void),
+        method(
+            jni_str!("dispatchCapability"),
+            json,
+            dispatch_capability as *mut c_void,
+        ),
         method(
             jni_str!("dispatchCapabilitiesWithResources"),
             json,
             dispatch_capabilities_with_resources as *mut c_void,
         ),
-        method(jni_str!("auditLogRead"), json, audit_log_read as *mut c_void),
+        method(
+            jni_str!("auditLogRead"),
+            json,
+            audit_log_read as *mut c_void,
+        ),
         method(jni_str!("branchCreate"), json, branch_create as *mut c_void),
         method(jni_str!("branchList"), json, branch_list as *mut c_void),
-        method(jni_str!("branchAbandon"), json, branch_abandon as *mut c_void),
-        method(jni_str!("conversationFork"), json, conversation_fork as *mut c_void),
+        method(
+            jni_str!("branchAbandon"),
+            json,
+            branch_abandon as *mut c_void,
+        ),
+        method(
+            jni_str!("conversationFork"),
+            json,
+            conversation_fork as *mut c_void,
+        ),
         method(
             jni_str!("cloudProvisionWorkspace"),
             json,
             cloud_provision_workspace as *mut c_void,
         ),
-        method(jni_str!("cloudStartRun"), json, cloud_start_run as *mut c_void),
+        method(
+            jni_str!("cloudStartRun"),
+            json,
+            cloud_start_run as *mut c_void,
+        ),
         method(
             jni_str!("cloudResumeEventsSince"),
             json,
@@ -114,16 +134,32 @@ fn methods() -> [NativeMethod<'static>; 26] {
         method(jni_str!("memoryList"), json, memory_list as *mut c_void),
         method(jni_str!("memoryWrite"), json, memory_write as *mut c_void),
         method(jni_str!("memoryDelete"), json, memory_delete as *mut c_void),
-        method(jni_str!("skillsCatalogList"), json, skills_catalog_list as *mut c_void),
-        method(jni_str!("skillsCatalogSearch"), json, skills_catalog_search as *mut c_void),
+        method(
+            jni_str!("skillsCatalogList"),
+            json,
+            skills_catalog_list as *mut c_void,
+        ),
+        method(
+            jni_str!("skillsCatalogSearch"),
+            json,
+            skills_catalog_search as *mut c_void,
+        ),
         method(jni_str!("runtimeNew"), json, runtime_new as *mut c_void),
-        method(jni_str!("runtimeFree"), of_handle, runtime_free as *mut c_void),
+        method(
+            jni_str!("runtimeFree"),
+            of_handle,
+            runtime_free as *mut c_void,
+        ),
         method(
             jni_str!("runtimeSubmit"),
             jni_str!("(JLjava/lang/String;)I"),
             runtime_submit as *mut c_void,
         ),
-        method(jni_str!("runtimeInterrupt"), of_handle, runtime_interrupt as *mut c_void),
+        method(
+            jni_str!("runtimeInterrupt"),
+            of_handle,
+            runtime_interrupt as *mut c_void,
+        ),
         method(
             jni_str!("runtimeDrainEvents"),
             text_of_handle,
