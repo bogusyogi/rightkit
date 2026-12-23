@@ -318,9 +318,8 @@ fn seal_unavailable(why: impl fmt::Display) -> BudgetError {
 }
 
 fn load_seal_key(config: &ProjectBudgets) -> Result<Vec<u8>> {
-    let namespace =
-        rightkit_credentials::Namespace::new(config.seal_service.to_string())
-            .map_err(seal_unavailable)?;
+    let namespace = rightkit_credentials::Namespace::new(config.seal_service.to_string())
+        .map_err(seal_unavailable)?;
     let store = rightkit_credentials::Store::open(rightkit_credentials::Config::new(namespace));
     if !store.is_durable() {
         return Err(seal_unavailable("the store is guarded or unavailable"));
@@ -344,12 +343,7 @@ fn seal_message(domain: &[u8], budget: &Budget, approved_at: i64) -> Vec<u8> {
     )
 }
 
-fn seal_holds(
-    tx: &Transaction<'_>,
-    domain: &[u8],
-    key: &[u8],
-    budget: &Budget,
-) -> Result<bool> {
+fn seal_holds(tx: &Transaction<'_>, domain: &[u8], key: &[u8], budget: &Budget) -> Result<bool> {
     let Some(approved_at) = budget.approved_at else {
         return Ok(false);
     };
@@ -426,9 +420,7 @@ fn check(path: &Path) -> crate::StoreCheck {
 
 fn refuse_unsupported_store(path: &Path, product: &str) -> Result<()> {
     let checked = match check(path) {
-        crate::StoreCheck::Unsupported(_) if clear_store_without_rows(path)? => {
-            check(path)
-        }
+        crate::StoreCheck::Unsupported(_) if clear_store_without_rows(path)? => check(path),
         checked => checked,
     };
     match checked {
@@ -581,7 +573,10 @@ impl Store {
                 params![id, at],
             )?;
             if changed == 1 {
-                let tag = rightkit_crypto::hmac_sha256(&key, &seal_message(self.config.seal_domain, &budget, at));
+                let tag = rightkit_crypto::hmac_sha256(
+                    &key,
+                    &seal_message(self.config.seal_domain, &budget, at),
+                );
                 tx.execute(
                     "INSERT OR REPLACE INTO budget_seals(budget_id, seal) VALUES (?1, ?2)",
                     params![id, rightkit_fs::digest::hex(&tag)],
@@ -941,9 +936,18 @@ mod tests {
     fn bad_input_is_refused_with_its_code() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open_at(&dir.path().join("budgets.sqlite3"), CONFIG).unwrap();
-        assert_eq!(store.create("a b", "1", "USD").unwrap_err().code, "bad_project");
-        assert_eq!(store.create("web", "0", "USD").unwrap_err().code, "bad_amount");
-        assert_eq!(store.create("web", "1", "US").unwrap_err().code, "bad_currency");
+        assert_eq!(
+            store.create("a b", "1", "USD").unwrap_err().code,
+            "bad_project"
+        );
+        assert_eq!(
+            store.create("web", "0", "USD").unwrap_err().code,
+            "bad_amount"
+        );
+        assert_eq!(
+            store.create("web", "1", "US").unwrap_err().code,
+            "bad_currency"
+        );
         assert_eq!(store.show("bud_none").unwrap_err().code, "unknown_budget");
     }
 }

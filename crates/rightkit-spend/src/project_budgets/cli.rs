@@ -104,9 +104,9 @@ pub fn run(args: Vec<String>, machine: bool, app: &Cli<'_>) -> Result<(), Budget
         "create" => {
             stray(&[])?;
             let [project, amount, currency] = positional else {
-                return Err(arg_error(
-                    &format!("usage: {name} create <project> <amount> <currency>"),
-                ));
+                return Err(arg_error(&format!(
+                    "usage: {name} create <project> <amount> <currency>"
+                )));
             };
             (app.require_enabled)()?;
             let created = (app.open)()?.create(project, amount, currency)?;
@@ -179,22 +179,21 @@ pub fn run(args: Vec<String>, machine: bool, app: &Cli<'_>) -> Result<(), Budget
         "issue" => {
             stray(&["--amount", "--ttl-seconds"])?;
             let [project] = positional else {
-                return Err(arg_error(
-                    &format!("usage: {name} issue <project> [--amount X] [--ttl-seconds N]"),
-                ));
+                return Err(arg_error(&format!(
+                    "usage: {name} issue <project> [--amount X] [--ttl-seconds N]"
+                )));
             };
             (app.require_enabled)()?;
-            let allowance =
-                (app.open)()?.issue(project, options.amount.as_deref(), options.ttl)?;
+            let allowance = (app.open)()?.issue(project, options.amount.as_deref(), options.ttl)?;
             println!("{allowance}");
             Ok(())
         }
         "report" => {
             stray(&["--report-id", "--final"])?;
             let [allowance, spent] = positional else {
-                return Err(arg_error(
-                    &format!("usage: {name} report <allowance-id> <spent> --report-id ID [--final]"),
-                ));
+                return Err(arg_error(&format!(
+                    "usage: {name} report <allowance-id> <spent> --report-id ID [--final]"
+                )));
             };
             let Some(report_id) = options.report_id.as_deref() else {
                 return Err(BudgetError::new(
@@ -202,17 +201,16 @@ pub fn run(args: Vec<String>, machine: bool, app: &Cli<'_>) -> Result<(), Budget
                     "report needs --report-id: a retry must send the same id, or the spend is counted twice",
                 ));
             };
-            let result =
-                (app.open)()?.report(allowance, spent, report_id, options.final_report)?;
+            let result = (app.open)()?.report(allowance, spent, report_id, options.final_report)?;
             println!("{result}");
             Ok(())
         }
         "audit" => {
             stray(&["--limit"])?;
             if positional.len() > 1 {
-                return Err(arg_error(
-                    &format!("usage: {name} audit [<budget-id>] [--limit N]"),
-                ));
+                return Err(arg_error(&format!(
+                    "usage: {name} audit [<budget-id>] [--limit N]"
+                )));
             }
             let log = (app.open)()?.audit_log(
                 positional.first().map(String::as_str),

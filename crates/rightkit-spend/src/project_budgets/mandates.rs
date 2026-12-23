@@ -232,10 +232,9 @@ impl Mandates {
         id: &str,
         seal: impl FnOnce(&Mandate) -> std::result::Result<String, ApprovalRefusal>,
     ) -> Result<Value> {
-        let ledger = self
-            .get(id)
-            .map_err(approval_error)?
-            .ok_or_else(|| BudgetError::new("mandate_unknown", "no such mandate in this journal"))?;
+        let ledger = self.get(id).map_err(approval_error)?.ok_or_else(|| {
+            BudgetError::new("mandate_unknown", "no such mandate in this journal")
+        })?;
         if ledger.mandate.signature.is_some() {
             return Ok(json!({"id": id, "signed": true}));
         }
