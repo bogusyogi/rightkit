@@ -227,21 +227,17 @@ fn audio_clip(id: &str, src: &Source, start_s: f64, gain_db: f64) -> Value {
 /// 30), `project_dir`, `out_name`, `timeout_s`, `engine_path` (explicit engine; a missing file
 /// reports `not_installed`).
 pub fn finish(ctx: &crate::Context, input: &Value) -> GenResult<Value> {
-    for key in [
-        "video_path",
-        "voice_path",
-        "music_path",
-        "project_dir",
-        "out_name",
-        "engine_path",
-    ] {
+    for key in ["video_path", "voice_path", "music_path", "project_dir"] {
+        crate::local_or_own(ctx, key, &s(input, key))?;
+    }
+    for key in ["out_name", "engine_path"] {
         crate::local(key, &s(input, key))?;
     }
     for shot in input["shots"].as_array().into_iter().flatten() {
-        crate::local("shots", shot.as_str().unwrap_or_default())?;
+        crate::local_or_own(ctx, "shots", shot.as_str().unwrap_or_default())?;
     }
     for cue in input["sfx"].as_array().into_iter().flatten() {
-        crate::local("sfx.path", &s(cue, "path"))?;
+        crate::local_or_own(ctx, "sfx.path", &s(cue, "path"))?;
     }
     run_finish(ctx, input)
 }

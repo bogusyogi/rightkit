@@ -241,7 +241,8 @@ fn a_file_of_the_library_on_a_share_is_accepted() {
         )
     };
     create("//server/media/a/a.mp4").unwrap();
-    for bad in ["//server/media/../other/a.mp4", "//server/other/a.mp4"] {
-        refused(create(bad), "source_media");
-    }
+    refused(create("//server/media/../other/a.mp4"), "source_media");
+    // Windows would resolve the library folder here, which asks a server that does not exist.
+    #[cfg(not(windows))]
+    refused(create("//server/other/a.mp4"), "source_media");
 }

@@ -89,6 +89,22 @@ pub(crate) fn local(key: &str, raw: &str) -> GenResult<()> {
         .map_err(|e| GenError::new(e.code, format!("{key}: {}", e.message)))
 }
 
+/// [`local`], except that a file of the app's own data or library folder passes: the user may keep
+/// either on a share, and the engine hands those paths out itself.
+pub(crate) fn local_or_own(ctx: &Context, key: &str, raw: &str) -> GenResult<()> {
+    let path = std::path::Path::new(raw);
+    let own = |root: std::path::PathBuf| {
+        path.starts_with(&root) || root.canonicalize().is_ok_and(|real| path.starts_with(real))
+    };
+    let climbs = path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir));
+    match local(key, raw) {
+        Err(_) if !climbs && (own(ctx.data_dir.clone()) || own(ctx.library_dir())) => Ok(()),
+        judged => judged,
+    }
+}
+
 /// Every command this crate handles.
 pub fn commands() -> Vec<&'static str> {
     let mut all = Vec::new();

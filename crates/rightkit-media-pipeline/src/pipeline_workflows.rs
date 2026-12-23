@@ -47,7 +47,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use crate::production::slugify;
-use crate::{local, Context, GenError, GenResult};
+use crate::{local, local_or_own, Context, GenError, GenResult};
 
 mod asr;
 mod compose;
@@ -108,7 +108,7 @@ const SFX_DEFAULT_DURATION_S: f64 = 4.0;
 const SFX_DEFAULT_GAIN_DB: f64 = -6.0;
 
 pub fn handle(ctx: &Context, name: &str, input: &Value) -> GenResult<Value> {
-    check_command(name, input)?;
+    check_command(ctx, name, input)?;
     match name {
         "studio.pipelines.templates" => Ok(json!({ "templates": templates() })),
         "studio.pipelines.plan" => plan(ctx, input),
@@ -201,7 +201,7 @@ pub(crate) fn stamp() -> String {
 /// The paths a command names, judged before the disk is asked. Only what the caller sent: the
 /// engine's own calls (under the data folder) do not pass through here. `run_id` is joined into
 /// the runs folder, so it is a path too. (`cutright_finish` checks its own fields.)
-fn check_command(name: &str, input: &Value) -> GenResult<()> {
+fn check_command(ctx: &Context, name: &str, input: &Value) -> GenResult<()> {
     local("run_id", &field(input, "run_id"))?;
     let (keys, list, item): (&[&str], &str, &str) = match name {
         "studio.pipelines.probe" => (&["path"], "", ""),
@@ -221,28 +221,12 @@ fn check_command(name: &str, input: &Value) -> GenResult<()> {
         _ => return Ok(()),
     };
     for key in keys {
-        local(key, &field(input, key))?;
+        local_or_own(ctx, key, &field(input, key))?;
     }
     for entry in input[list].as_array().into_iter().flatten() {
-        local(&format!("{list}.{item}"), &field(entry, item))?;
+        local_or_own(ctx, &format!("{list}.{item}"), &field(entry, item))?;
     }
     Ok(())
-}
-
-/// [`local`], except that a file of the app's own data or library folder passes: the user may keep
-/// either on a share, and the engine hands those paths out itself.
-fn local_or_own(ctx: &Context, key: &str, raw: &str) -> GenResult<()> {
-    let path = Path::new(raw);
-    let own = |root: std::path::PathBuf| {
-        path.starts_with(&root) || root.canonicalize().is_ok_and(|real| path.starts_with(real))
-    };
-    let climbs = path
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir));
-    match local(key, raw) {
-        Err(_) if !climbs && (own(ctx.data_dir.clone()) || own(ctx.library_dir())) => Ok(()),
-        judged => judged,
-    }
 }
 
 /// The path-valued run inputs under `run["inputs"]`, refused as a whole.
