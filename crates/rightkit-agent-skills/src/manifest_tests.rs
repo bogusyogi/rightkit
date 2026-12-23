@@ -382,8 +382,8 @@ body\n";
         std::fs::write(workspace.join("review/SKILL.md"), skill("workspace")).unwrap();
 
         let found = discover_skill_roots(&[
-            (SkillSourceScope::User, user),
             (SkillSourceScope::Workspace, workspace.clone()),
+            (SkillSourceScope::User, user),
         ]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].manifest.description, "workspace");
