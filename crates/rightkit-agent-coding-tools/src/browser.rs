@@ -2548,7 +2548,7 @@ fn consented_launch_options(
             options.headless = true;
             options.profile = rightkit_browser::ProfileSpec::ImportedFrom {
                 root: consent.profiles_root.clone(),
-                name: crate::browser_consent::imported_profile_name(receipt),
+                name: rightkit_browser::imported_profile_name(&consent.profiles_root, receipt),
                 import: ImportSpec {
                     browser: source,
                     source_profile: Some(receipt.profile.clone()),

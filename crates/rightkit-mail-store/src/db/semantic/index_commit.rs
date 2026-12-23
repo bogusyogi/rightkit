@@ -132,7 +132,17 @@ fn write_vectors_and_state(
     {
         return Ok(false);
     }
+    // A second worker may have stored the same rows since the batch was read: they count once.
+    let mut added = 0;
     for row in keep {
+        let known: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM message_vec WHERE rowid = ?1)",
+                [row.rowid],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("find vector: {e}"))?;
+        added += i64::from(!known);
         storage::upsert_vector(conn, row.rowid, &row.embedding)?;
     }
 
@@ -143,9 +153,61 @@ fn write_vectors_and_state(
     state.embed_model_id = model_id.to_string();
     state.embed_dim = STORED_DIM as i64;
     state.pipeline_key = Some(pipeline_key.to_string());
-    state.indexed_count += keep.len() as i64;
+    state.indexed_count += added;
     let max_rowid = max_message_rowid(conn, account_id)?;
     state.done = state.cursor_rowid >= max_rowid;
     storage::upsert_index_state(conn, &state)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::super::embedder::Embedder;
+    use super::super::index::{commit_step, embed_batch, index_progress, prepare_step, StepPlan};
+    use super::*;
+
+    struct Same;
+
+    impl Embedder for Same {
+        fn embed(&self, _text: &str) -> Result<Vec<f32>, String> {
+            let mut v = vec![0.0; STORED_DIM];
+            v[0] = 1.0;
+            Ok(v)
+        }
+        fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
+            self.embed(text)
+        }
+        fn model_id(&self) -> &'static str {
+            "same-v1"
+        }
+    }
+
+    #[test]
+    fn two_workers_with_the_same_batch_count_each_message_once() {
+        super::super::vec_ext::ensure_registered();
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrations::migrate(&conn).unwrap();
+        conn.execute_batch("INSERT INTO accounts(id, created_at) VALUES ('a', 0)")
+            .unwrap();
+        for i in 0..3 {
+            conn.execute(
+                "INSERT INTO messages(account_id, id, thread_id, subject, snippet, internal_date)
+                 VALUES ('a', ?1, 't', 'subject', '', 0)",
+                [format!("m{i}")],
+            )
+            .unwrap();
+        }
+        let key = Same.index_key();
+        let read = || match prepare_step(&conn, &conn, "a", "same-v1", &key).unwrap() {
+            StepPlan::Embed(batch) => embed_batch(batch, &Same).unwrap(),
+            StepPlan::Idle => panic!("three messages wait"),
+        };
+        let (first, second) = (read(), read());
+        commit_step(&conn, "a", "same-v1", &key, first).unwrap();
+        assert_eq!(index_progress(&conn, "a").unwrap().indexed_count, 3);
+        commit_step(&conn, "a", "same-v1", &key, second).unwrap();
+        let progress = index_progress(&conn, "a").unwrap();
+        assert_eq!((progress.indexed_count, progress.total_messages), (3, 3));
+        assert!(progress.done);
+    }
 }

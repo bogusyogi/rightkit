@@ -1,6 +1,7 @@
 # Changelog
 ## 0.3.4
 
+- Security: `open_linked_document` with a source document judges a network path by its text, before the disk is asked: the source must be granted and the target must lie below its site root. On Windows, looking at such a path contacts that server.
 - `inline_assets`: capped reads of images, styles and scripts for an inlined page; scripts need their own consent.
 - `remote_images` (feature `remote-images`): fetches a remote image only after consent for that document.
 - `index_consented_markdown_folder`: a Markdown folder is indexed only after consent.

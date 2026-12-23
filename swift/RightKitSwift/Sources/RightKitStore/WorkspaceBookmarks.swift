@@ -1,4 +1,5 @@
 import Foundation
+import RightKitFS
 
 public struct WorkspaceBookmark: Codable, Equatable, Identifiable, Sendable {
     public let root: String

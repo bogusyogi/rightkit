@@ -830,7 +830,7 @@
     "rightkit-autostart": "0.1.1",
     "rightkit-bench": "0.2.1",
     "rightkit-bot-messaging": "0.4.0",
-    "rightkit-browser": "0.3.16",
+    "rightkit-browser": "0.3.17",
     "rightkit-build-script": "0.1.0",
     "rightkit-cache": "0.2.5",
     "rightkit-captions": "0.1.1",
@@ -925,25 +925,25 @@
     "rightkit-launcher": "0.2.4",
     "rightkit-launcher-win": "0.2.2",
     "rightkit-library": "0.3.1",
-    "rightkit-license": "0.3.6",
+    "rightkit-license": "0.3.7",
     "rightkit-llm": "0.9.0",
     "rightkit-local-gen": "0.1.4",
     "rightkit-logs": "0.4.8",
     "rightkit-mail": "0.1.4",
     "rightkit-mail-agent-cli": "0.1.0",
     "rightkit-mail-engine": "0.2.0",
-    "rightkit-mail-gateway": "0.2.0",
+    "rightkit-mail-gateway": "0.2.1",
     "rightkit-mail-store": "0.4.0",
     "rightkit-mail-tauri": "0.3.0",
     "rightkit-mcp": "0.11.0",
     "rightkit-measure": "0.1.0",
     "rightkit-media-control": "0.1.3",
     "rightkit-media-fetch": "0.2.1",
-    "rightkit-media-gen": "0.2.4",
-    "rightkit-media-gen-approvals": "0.1.2",
+    "rightkit-media-gen": "0.2.5",
+    "rightkit-media-gen-approvals": "0.1.3",
     "rightkit-media-gen-client": "0.1.1",
     "rightkit-media-gen-models": "0.1.1",
-    "rightkit-media-pipeline": "0.2.2",
+    "rightkit-media-pipeline": "0.2.3",
     "rightkit-memory": "0.4.0",
     "rightkit-memory-client": "0.3.0",
     "rightkit-memory-core": "0.2.2",
@@ -1708,7 +1708,8 @@
       "0.3.12",
       "0.3.13",
       "0.3.14",
-      "0.3.15"
+      "0.3.15",
+      "0.3.16"
     ],
     "rightkit-cache": [
       "0.2.0",
@@ -2241,7 +2242,8 @@
       "0.3.1",
       "0.3.2",
       "0.3.4",
-      "0.3.5"
+      "0.3.5",
+      "0.3.6"
     ],
     "rightkit-llm": [
       "0.1.0",
@@ -2282,7 +2284,8 @@
     ],
     "rightkit-mail-gateway": [
       "0.1.0",
-      "0.1.1"
+      "0.1.1",
+      "0.2.0"
     ],
     "rightkit-mail-store": [
       "0.2.1",
@@ -2330,13 +2333,18 @@
       "0.2.0"
     ],
     "rightkit-media-gen": [
-      "0.2.3"
+      "0.2.3",
+      "0.2.4"
     ],
     "rightkit-media-gen-approvals": [
-      "0.1.1"
+      "0.1.1",
+      "0.1.2"
     ],
     "rightkit-media-gen-client": [
       "0.1.0"
+    ],
+    "rightkit-media-pipeline": [
+      "0.2.2"
     ],
     "rightkit-memory": [
       "0.3.0",
@@ -2945,6 +2953,9 @@
     ],
     "rightkit-context-client": [
       "0.2.0"
+    ],
+    "rightkit-media-pipeline": [
+      "0.2.2"
     ]
   }
 }

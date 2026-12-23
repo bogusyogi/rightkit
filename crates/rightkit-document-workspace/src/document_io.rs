@@ -133,6 +133,55 @@ pub fn refuse_opaque_origin(origin: Option<&str>) -> Result<(), WorkspaceError> 
     Ok(())
 }
 
+/// `path` by its text alone: whether it names a network or device location (two leading slashes
+/// in any mix), and its components with the Windows long-form prefix folded away.
+fn read_text(path: &str) -> (bool, Vec<String>) {
+    let mut text = path.replace('/', "\\");
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
+        {
+            text = format!(r"\\{}", &rest[4..]);
+        // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
+        } else if path.starts_with(r"\\?\") && rest.as_bytes().get(1) == Some(&b':') {
+            text = rest.to_string();
+        }
+    }
+    let network = text.starts_with(r"\\") || text.starts_with(r"\??\");
+    let parts = text.trim_end_matches('\\').split('\\').map(str::to_string);
+    (network, parts.collect())
+}
+
+/// What follows the folder `root` in `path`, by text only; `None` when `path` is elsewhere or
+/// holds a `..` that could climb back out.
+fn text_below(root: &str, path: &str) -> Option<String> {
+    let (_, root) = read_text(root);
+    let (_, path) = read_text(path);
+    let fold = cfg!(any(windows, target_os = "macos"));
+    let same = |(a, b): (&String, &String)| a == b || fold && a.to_lowercase() == b.to_lowercase();
+    if path.len() <= root.len()
+        || path.iter().any(|c| c.trim_end_matches(' ') == "..")
+        || !root.iter().zip(&path).all(same)
+    {
+        return None;
+    }
+    Some(path[root.len()..].join("/"))
+}
+
+/// The form a grant records for a network path's display text (Windows canonical paths are long
+/// form), so the grant can be looked up without resolving the path.
+fn recorded_form(display: &str) -> PathBuf {
+    if cfg!(windows) {
+        if let Some(rest) = display.strip_prefix(r"\\") {
+            if !rest.starts_with(['?', '.']) {
+                return PathBuf::from(format!(r"\\?\UNC\{rest}"));
+            }
+        }
+    }
+    PathBuf::from(display)
+}
+
 /// Grant a document the user referenced from inside the app, without offering a general "grant any
 /// path" command. `origin` is the request's `Origin` header; an opaque one is refused first.
 ///
@@ -148,6 +197,36 @@ pub fn open_linked_document(
     target: &str,
 ) -> Result<String, WorkspaceError> {
     refuse_opaque_origin(origin)?;
+    let outside = || {
+        WorkspaceError::BrokerDenied(
+            "linked document is outside the source document's site root".into(),
+        )
+    };
+    let root = match from {
+        Some(from) => {
+            // Looking at a network path contacts its server: the grant is asked by text first.
+            if read_text(from).0 {
+                grants
+                    .require_granted_normalized(&recorded_form(from), "source document")
+                    .map_err(broker_error)?;
+            }
+            let from = grants.normalize_existing_file(from).map_err(broker_error)?;
+            grants
+                .require_granted_normalized(&from, "source document")
+                .map_err(broker_error)?;
+            let root = (policy.site_root)(&from)
+                .or_else(|| from.parent().map(Path::to_path_buf))
+                .ok_or_else(|| {
+                    WorkspaceError::FileNotFound("source document has no parent directory".into())
+                })?;
+            if read_text(target).0 {
+                let rel = text_below(&grants.path_to_string(&root), target).ok_or_else(outside)?;
+                rightkit_fs::contain(&root, rel).map_err(|_| outside())?;
+            }
+            Some(root)
+        }
+        None => None,
+    };
     let target_path = grants
         .normalize_existing_file(target)
         .map_err(broker_error)?;
@@ -157,21 +236,8 @@ pub fn open_linked_document(
             policy.app_name
         )));
     }
-    if let Some(from) = from {
-        let from = grants.normalize_existing_file(from).map_err(broker_error)?;
-        grants
-            .require_granted_normalized(&from, "source document")
-            .map_err(broker_error)?;
-        let root = (policy.site_root)(&from)
-            .or_else(|| from.parent().map(Path::to_path_buf))
-            .ok_or_else(|| {
-                WorkspaceError::FileNotFound("source document has no parent directory".into())
-            })?;
-        if !target_path.starts_with(&root) {
-            return Err(WorkspaceError::BrokerDenied(
-                "linked document is outside the source document's site root".into(),
-            ));
-        }
+    if root.is_some_and(|root| !target_path.starts_with(&root)) {
+        return Err(outside());
     }
     (policy.grant)(target_path).map_err(broker_error)
 }
@@ -340,4 +406,118 @@ pub fn watch_files(
     watcher
         .watch_files(&authorized)
         .map_err(WorkspaceError::Watch)
+}
+
+#[cfg(test)]
+mod network_link_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Grants one local file and records every path the disk was asked about.
+    struct Grants {
+        granted: PathBuf,
+        looked: RefCell<Vec<String>>,
+    }
+
+    impl PathGrants for Grants {
+        fn normalize_existing_file(&self, path: &str) -> Result<PathBuf, String> {
+            self.looked.borrow_mut().push(path.to_string());
+            std::fs::canonicalize(path).map_err(|e| e.to_string())
+        }
+        fn path_to_string(&self, path: &Path) -> String {
+            crate::explorer::path_to_string(path)
+        }
+        fn require_granted_normalized(&self, path: &Path, _: &str) -> Result<(), String> {
+            (path == self.granted)
+                .then_some(())
+                .ok_or_else(|| "not authorized".into())
+        }
+        fn require_existing_file(&self, _: &str) -> Result<String, String> {
+            Err("unused".into())
+        }
+        fn require_write_target(&self, _: &str) -> Result<String, String> {
+            Err("unused".into())
+        }
+        fn record_write_target(&self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn grant_existing_file_path(&self, _: &Path) -> Result<String, String> {
+            Err("unused".into())
+        }
+        fn register_known_stored_path(&self, _: &str) -> Result<String, String> {
+            Err("unused".into())
+        }
+        fn grant_stream_token(&self, _: &str) -> Result<String, String> {
+            Err("unused".into())
+        }
+        fn revoke_path(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn open(grants: &Grants, from: &str, target: &str) -> Result<String, WorkspaceError> {
+        let policy = LinkedDocumentPolicy {
+            app_name: "App",
+            is_openable: &|_| true,
+            site_root: &|_| None,
+            grant: &|p| Ok(p.to_string_lossy().into_owned()),
+        };
+        open_linked_document(grants, &policy, None, Some(from), target)
+    }
+
+    #[test]
+    fn network_paths_are_refused_before_the_disk_and_local_links_still_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.md");
+        let linked = dir.path().join("b.md");
+        std::fs::write(&source, "x").unwrap();
+        std::fs::write(&linked, "x").unwrap();
+        let grants = Grants {
+            granted: std::fs::canonicalize(&source).unwrap(),
+            looked: RefCell::new(Vec::new()),
+        };
+        let from = grants.granted.to_string_lossy().into_owned();
+        for path in [
+            r"\\server\share\x.md",
+            "//server/share/x.md",
+            r"\/server/share/x.md",
+            r"/\server\share\x.md",
+            r"\\?\UNC\server\share\x.md",
+            "//?/C:/../UNC/server/share/x.md",
+        ] {
+            assert!(
+                matches!(
+                    open(&grants, &from, path),
+                    Err(WorkspaceError::BrokerDenied(_))
+                ),
+                "target {path}"
+            );
+            assert!(open(&grants, path, &from).is_err(), "source {path}");
+            assert!(!grants.looked.borrow().iter().any(|p| p == path), "{path}");
+        }
+        assert!(open(&grants, &from, &linked.to_string_lossy()).is_ok());
+    }
+
+    #[test]
+    fn text_containment_accepts_below_and_refuses_climbing() {
+        let root = r"\\server\share\docs";
+        for path in [
+            r"\\server\share\docs\sub\x.md",
+            "//server/share/docs/sub/x.md",
+            r"\\?\UNC\server\share\docs\sub\x.md",
+        ] {
+            assert_eq!(
+                text_below(root, path).as_deref(),
+                Some("sub/x.md"),
+                "{path}"
+            );
+        }
+        for path in [
+            r"\\server\share\docs\..\x.md",
+            r"\\server\share\docs2\x.md",
+            r"\\server\share\docs",
+        ] {
+            assert_eq!(text_below(root, path), None, "{path}");
+        }
+    }
 }

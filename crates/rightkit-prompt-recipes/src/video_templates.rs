@@ -426,14 +426,14 @@ fn normalize_template_slug(slug: &str) -> RecipeResult<String> {
 
 #[cfg(feature = "commands")]
 /// Input `content_root`, else the host's `content_root_env` (default `RIGHTKIT_CONTENT_ROOT`), else `<data_dir>/Content`.
-fn content_root(ctx: &Context, input: &Value) -> PathBuf {
+fn content_root(ctx: &Context, input: &Value) -> RecipeResult<PathBuf> {
     if let Some(p) = nonblank(input.get("content_root")) {
-        return PathBuf::from(p);
+        return Ok(rightkit_media_gen::caller_path::caller_path(&p)?);
     }
     if let Some(p) = std::env::var_os(crate::host::content_root_env()).filter(|p| !p.is_empty()) {
-        return PathBuf::from(p);
+        return Ok(PathBuf::from(p));
     }
-    ctx.data_dir.join("Content")
+    Ok(ctx.data_dir.join("Content"))
 }
 
 #[cfg(feature = "commands")]
@@ -2029,7 +2029,7 @@ fn resolve_contract(ctx: &Context, input: &Value) -> RecipeResult<(Value, Option
     let venture = normalize_venture(
         &require_string(input, "venture").or_else(|_| require_string(input, "brand"))?,
     )?;
-    let t = read_template(&content_root(ctx, input), &venture, &slug)?;
+    let t = read_template(&content_root(ctx, input)?, &venture, &slug)?;
     let contract = match overrides {
         Some(o) => merge_shot_contract(&t.contract, o)?,
         None => t.contract,
@@ -2462,7 +2462,7 @@ fn handle_templates(ctx: &Context, input: &Value) -> RecipeResult<Value> {
         &require_string(input, "venture")
             .map_err(|_| bad("invalid_input", "Invalid video venture \"\""))?,
     )?;
-    let root = content_root(ctx, input);
+    let root = content_root(ctx, input)?;
     let (templates, skipped) = list_templates(&root, &venture)?;
     Ok(json!({
         "venture": venture,
@@ -2476,7 +2476,7 @@ fn handle_templates(ctx: &Context, input: &Value) -> RecipeResult<Value> {
 fn handle_template(ctx: &Context, input: &Value) -> RecipeResult<Value> {
     let venture = normalize_venture(&nonblank(input.get("venture")).unwrap_or_default())?;
     let slug = nonblank(input.get("slug")).unwrap_or_default();
-    Ok(read_template(&content_root(ctx, input), &venture, &slug)?.to_json(true))
+    Ok(read_template(&content_root(ctx, input)?, &venture, &slug)?.to_json(true))
 }
 
 #[cfg(feature = "commands")]

@@ -2650,7 +2650,7 @@
       "pkId": "PK12",
       "id": "ci/consumers/rightkit-browser/src/main.rs",
       "files": {
-        "Cargo.toml": "ed144ebeb99237c5526f5e0c3d9ab530bacf8e2582682a3ce314bc14afc17a47",
+        "Cargo.toml": "ce4c82212c16a84b20c676bb2bb72b8ea38115e08595710d0425140da1024d77",
         "README.md": "4b305010e7da423a717c6d97ea179d09ff4040bd7beb5e3812c0b05d220bc1af",
         "src/main.rs": "18b0feb7034a4c35791b30d0e2360ab5ad0a448a83959cb9229d4494eeffaa27"
       },
@@ -2895,7 +2895,7 @@
       "gateEvidence": "pure and offline: public keys and vectors copied verbatim from crates/rightkit-license/test-vectors (public material, verified byte-equal); clock ledger in a temp directory; client feature enabled for explicitly disabled LicenseClient status with synthetic device id; no network, no OS keychain or real user data; configured client operations, update-auth, engine-gate and subject-entitlement not exercised",
       "consumes": "PK05 plan (01-packages.md:167-183): every app licence migration; public items exercised: verify_token (crates/rightkit-license/src/lib.rs:514), VerifyError (src/lib.rs:390), verify_lease_envelope (src/lease.rs:168), FileClockStore (src/file_store.rs:184), ClockStore::load (src/clock.rs:305), MemoryClockStore (src/clock.rs:348), ProcessAnchor::new (src/clock.rs:243), NativeEntitlementSource (src/native_engine.rs:42), NativeEngineEntitlements::new and current_at (src/native_engine.rs:158,208), LifecyclePolicy (src/lifecycle.rs:118), LicenseClient::new/status/is_disabled (src/client/mod.rs:108,157,140) in Disabled mode only",
       "files": {
-        "Cargo.toml": "16f4ce69919783a45a4de0de0dc3887249ff463fd74f65a9c04af6790a6c4398",
+        "Cargo.toml": "376c45abfcf39d77e763300fc06e1b7b9f590647c0fad4cc4ec6a42795f55a87",
         "README.md": "b279b7b7ec7afe4439b1ba813c3cabf043cbd1e37874abf25b9e72e93c96f232",
         "src/main.rs": "37e527929bb03573ecaf8fe0b59952a25ac6fdc14b360ccea41a1922f0456c40"
       },
@@ -3981,7 +3981,7 @@
       "pkId": "PK106",
       "id": "ci/consumers/rightkit-media-gen/src/main.rs",
       "files": {
-        "Cargo.toml": "95d853436804bb93e89f3afb4d46c7111f25a06ba43d22210a3077da5dcda37f",
+        "Cargo.toml": "46070a9bcfb56502e87704b412d3d87b318438cd37c30cd21eed600b095dcf49",
         "README.md": "20599b48f24952ee4bb24754272aebd95904327b0756487356ddfe60be2bdc01",
         "src/main.rs": "ea2454caae989ad6f4bc8c1eec6f09f59bc05d1d39e0ce9689dc1794e9110715"
       }
@@ -3990,7 +3990,7 @@
       "pkId": "PK107",
       "id": "ci/consumers/rightkit-media-pipeline/src/main.rs",
       "files": {
-        "Cargo.toml": "1e0f65a80a53953250871f7017829b9320213be32234557d2dfe6a6d77f92fef",
+        "Cargo.toml": "16cda2cff800ead2e7d46ac6c297e81b7c7bbca5005719073cfdcf542fe34913",
         "README.md": "31b50647f1a49dbcd62a0b11d8c40544267cff9900d41c67498284432b07acd4",
         "src/main.rs": "e48ecb8152602862edaeb79f169be99903ad26ba2470aabff9ed5c68ff38a5ce"
       }
@@ -4444,7 +4444,7 @@
       "pkId": "PK217",
       "id": "ci/consumers/rightkit-media-gen-approvals/src/main.rs",
       "files": {
-        "Cargo.toml": "01614a9b595c104d406ecdc2560fb4d1f0d576990d0b40230fd42957e4964fbb",
+        "Cargo.toml": "4b9c0e5e4fdb4bfafae9ae1c25506b3cbfaf9f3e89cf67e9c4ef105746d03871",
         "README.md": "c9d21a9f6c9481ce0770120e3ffa36f74883228278c63e95ca437da3e37f029b",
         "src/main.rs": "5ccca0a256e9b4384e7ccb612be03ef89d7ae1b7aaa6af9dba929513fa992c86"
       }
@@ -5003,7 +5003,7 @@
       "pkId": "PK230",
       "id": "ci/consumers/rightkit-mail-gateway/src/main.rs",
       "files": {
-        "Cargo.toml": "5657f8f18e9e8a6223b7a16f9b856428c381d64da04e01fa0d450ce3c68cc9b0",
+        "Cargo.toml": "3185aa4e1ba9d857a9f53d26267f4bf20b7d5eb29464c51c194f4854b22226ae",
         "README.md": "bce65e0005cd3a5748955ce76aa12adb1442df232a4b28dc1f0841efdc809a75",
         "src/main.rs": "01fe54be9b5f3a7e2466621dc2ce28e404af4ed37ed582e17328343eb2eeb42c"
       }

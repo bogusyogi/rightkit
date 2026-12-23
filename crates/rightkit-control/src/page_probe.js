@@ -82,7 +82,8 @@
     return IMPLICIT[tag] || '';
   }
 
-  function nameOf(el) {
+  // The label an element is given, or null. Secret text inside a label is left out.
+  function labelOf(el) {
     var label = el.getAttribute('aria-label');
     if (label) return norm(label);
     var by = el.getAttribute('aria-labelledby');
@@ -94,8 +95,14 @@
       });
       if (parts.length) return parts.join(' ');
     }
-    var tag = el.tagName;
     if (el.labels && el.labels.length) return norm(plainText(el.labels[0]));
+    return null;
+  }
+
+  function nameOf(el) {
+    var label = labelOf(el);
+    if (label !== null) return label;
+    var tag = el.tagName;
     if (tag === 'IMG') return norm(el.getAttribute('alt'));
     if (tag === 'INPUT') {
       var type = (el.getAttribute('type') || 'text').toLowerCase();
@@ -511,7 +518,7 @@
     return els.map(function (el) {
       var r = el.getBoundingClientRect();
       var secret = isSecret(el);
-      var name = secret ? norm(el.getAttribute('aria-label') || el.getAttribute('placeholder')) : nameOf(el);
+      var name = secret ? labelOf(el) || norm(el.getAttribute('placeholder')) : nameOf(el);
       return {
         role: roleOf(el) || el.tagName.toLowerCase(),
         name: clip(name, 120),

@@ -14,11 +14,13 @@ exclude = [
   "spikes",
 ]
 env = [
+  "ANDROID_HOME",
   "BLA_VENDOR",
   "CMAKE",
   "CMAKE_GENERATOR",
   "GGML_BLAS_VENDOR",
   "GGML_SRC",
+  "GRADLE_USER_HOME",
   "LIBCLANG_PATH",
   "RIGHTAPP_UPDATE_CHANNEL",
   "RIGHTKIT_BUILD_PROFILE",
@@ -69,7 +71,7 @@ reads = ["scripts", ".github/workflows", "packages/release", "packages/ci", "doc
 [[check]]
 id = "ci-script-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
+cmd = "node --test scripts/ci/published-contents.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "packages/release/workflow-yaml.mjs"]
 
 [[check]]
@@ -158,6 +160,7 @@ features = "agent_mcp,advanced-http"
 features = "host"
 
 [workspace.rightkit-agent-tools]
+features = "grants-sqlite"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_build = [
   "cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli",
@@ -169,6 +172,33 @@ features = "driver_host,session"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"
+
+# Kotlin of the Android module's default part (models and credentials off), run on the Windows Dell:
+#   gate build --workspace rightkit-android-kotlin
+# It proves that both Gradle projects assemble and that their JVM unit tests pass. It proves nothing about the native
+# libraries: the steps pass -Prightkit.skipNativeCheck=true, build no jniLibs and no uniffi bindings, so the AAR they
+# assemble has no .so in it. The Dell's installed NDK is 27.0.12077973, named by -Prightkit.ndkVersion; the module's
+# default stays 27.2.12479018 everywhere else. setup resolves the Gradle plugins and libraries from the repositories
+# settings.gradle.kts names (a first run downloads them). Models and credentials with the Rust-generated bindings are a
+# separate step (b), not written here.
+[workspace.rightkit-android-kotlin]
+dir = "."
+kind = "node"
+systems = ["windows"]
+extra_reads = ["crates/rightkit-android/android", "crates/rightkit-android/android-agent-client", "crates/rightkit-android/gradle", "crates/rightkit-android/gradlew", "crates/rightkit-android/gradlew.bat"]
+timeout_s = 3600
+setup = [
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 dependencies" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client dependencies" },
+]
+build = [
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 assemble" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client assemble" },
+]
+tests = [
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 test" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client test" },
+]
 
 [workspace.rightkit-build-script]
 features = "swift,windows-resources"
@@ -182,11 +212,16 @@ features = "files"
 [workspace.rightkit-document-workspace]
 features = "docs-backend,remote-images"
 
+[workspace.rightkit-license]
+features = "update-auth,engine-gate"
 [workspace.rightkit-ocr]
 features = "page"
 
 [workspace.rightkit-onnx]
 features = "provision"
+
+[workspace.rightkit-media-pipeline]
+features = "motion"
 
 [workspace.rightkit-pdf]
 features = "host"
@@ -210,13 +245,32 @@ features = "agent_hooks-host-env"
 features = "commands"
 
 [workspace.rightkit-job-queue]
-features = "serve"
+features = "serve,input-file"
 
 [workspace.rightkit-llm]
 features = "agent_providers"
 
 [workspace.rightkit-models]
 features = "rightapps"
+
+# Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
+[workspace.rightkit-db]
+features = "cipher,encrypted-lifecycle,sqlcipher-libtomcrypt"
+
+[workspace.rightkit-device]
+features = "credentials"
+
+[workspace.rightkit-memory-client]
+features = "agent_host"
+
+[workspace.rightkit-qa-host]
+features = "history"
+
+[workspace.rightkit-tts]
+features = "engine"
+
+[workspace.rightkit-vault-mcp]
+features = "broker"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
@@ -226,7 +280,7 @@ features = "transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-l
 features = "store"
 
 [workspace.rightkit-dictation-tauri]
-features = "tauri"
+features = "tauri,tray"
 
 [workspace.rightkit-fsindex]
 features = "supervisor"
@@ -244,7 +298,7 @@ features = "project-budgets"
 features = "cli-run,tool-broker"
 
 [workspace.rightkit-tauri-shell]
-features = "background-update,companion,crash,daemon-host,host-services,image-pixels,logs,quick-fill,resident-attach,update"
+features = "background-update,companion,crash,daemon-host,host-services,image-pixels,logs,quick-fill,resident-attach,update,license,menubar-helper"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
@@ -831,7 +885,17 @@ kind = "node"
 systems = ["macos"]
 extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/ci/publish-swift.mjs", "scripts/swift-root-manifest.mjs", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include"]
 timeout_s = 3600
-tests = ["node scripts/ci/publish-swift.mjs qualify"]
+# The link probe one folder down takes RightKitSwift by path: it must still build against it (its own run-probe.sh reads the binary).
+tests = ["node scripts/ci/publish-swift.mjs qualify", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]
+
+# Mac only: the screen-record helper rightkit-record launches (a Swift package of its own) and its wire tests.
+[workspace.rightkit-record-helper]
+dir = "."
+kind = "node"
+systems = ["macos"]
+extra_reads = ["crates/rightkit-record/helpers/macos"]
+timeout_s = 1800
+tests = ["xcrun swift build --package-path crates/rightkit-record/helpers/macos -c release", "xcrun swift test --package-path crates/rightkit-record/helpers/macos"]
 
 [workspace.sync-worker]
 dir = "packages/sync-worker"
