@@ -163,6 +163,10 @@
     "./components/runtime/runtimeTabs": {
       "types": "./dist/components/runtime/runtimeTabs.d.ts",
       "import": "./dist/components/runtime/runtimeTabs.js"
+    },
+    "./components/runtime/specs/types": {
+      "types": "./dist/components/runtime/specs/types.d.ts",
+      "import": "./dist/components/runtime/specs/types.js"
     }
   },
   "files": [
