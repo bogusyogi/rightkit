@@ -25,7 +25,6 @@ public enum IngestText: Sendable, Equatable {
     case invalidMediaURL
     case noDecodableAudioStream
     case mediaDownloadFailed(Int)
-    case noTranscriptionEngine
     case speechModelMissing
     case noAudioTrack
     case decodeFailed(String)
@@ -34,7 +33,6 @@ public enum IngestText: Sendable, Equatable {
     case unsupportedFileType(String)
     case missingImportedFile
     case importFailed(String)
-    case modelInstallFailed(String)
     case remoteQueued
     case remoteRunning
     case remoteFailed
@@ -64,10 +62,6 @@ public struct IngestError: LocalizedError, Sendable, Equatable {
 
 /// Everything the host app names: groups, folders, keys, the URL policy, diagnostics and user text.
 public struct IngestConfiguration: Sendable {
-    /// App Group whose defaults persist the engine choice; nil uses the standard defaults.
-    public var settingsAppGroupID: String?
-    /// Defaults key of the persisted engine choice.
-    public var engineDefaultsKey: String
     /// App Group shared by the apps that reuse one installed speech model.
     public var sharedModelGroupID: String
     /// Folder of the shared models inside that App Group container.
@@ -85,8 +79,6 @@ public struct IngestConfiguration: Sendable {
     public var text: @Sendable (IngestText) -> String
 
     public init(
-        settingsAppGroupID: String?,
-        engineDefaultsKey: String,
         sharedModelGroupID: String,
         sharedModelSubpath: String,
         modelDirectoryName: String,
@@ -96,8 +88,6 @@ public struct IngestConfiguration: Sendable {
         record: @escaping @Sendable (String, [String: String]) -> Void,
         text: @escaping @Sendable (IngestText) -> String
     ) {
-        self.settingsAppGroupID = settingsAppGroupID
-        self.engineDefaultsKey = engineDefaultsKey
         self.sharedModelGroupID = sharedModelGroupID
         self.sharedModelSubpath = sharedModelSubpath
         self.modelDirectoryName = modelDirectoryName

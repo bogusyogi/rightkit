@@ -112,19 +112,11 @@ public struct JobOutcome: Sendable {
 
 /// Everything a job needs from app state, resolved once at dispatch.
 public struct JobContext: Sendable {
-    public var asrEngine: ASREngine
+    /// The installed speech model. Nil fails a job that needs speech with `IngestText.speechModelMissing`.
     public var parakeetModel: URL?
-    /// The host's platform transcriber for `ASREngine.apple`; nil where it cannot run.
-    public var appleTranscriber: (@Sendable (URL) async throws -> String)?
 
-    public init(
-        asrEngine: ASREngine,
-        parakeetModel: URL?,
-        appleTranscriber: (@Sendable (URL) async throws -> String)?
-    ) {
-        self.asrEngine = asrEngine
+    public init(parakeetModel: URL?) {
         self.parakeetModel = parakeetModel
-        self.appleTranscriber = appleTranscriber
     }
 }
 

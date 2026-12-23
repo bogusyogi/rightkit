@@ -76,6 +76,37 @@ private func config(legacyKey: String? = nil, maxFileBytes: Int = 1_000) -> Shar
     #expect(await extractor.extractFirst(from: [textItem])?.text == "shared words")
 }
 
+@MainActor
+@Test func queueAllCountsWhatWasLostAndWhatTheHostDoesNotAccept() async throws {
+    func provider(_ name: String, bytes: Int, type: UTType = .pdf) throws -> NSItemProvider {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
+        try Data(repeating: 7, count: bytes).write(to: url)
+        return NSItemProvider(contentsOf: url, contentType: type)
+    }
+    let cfg = config(maxFileBytes: 100)
+    let queue = SharedImportQueue(configuration: cfg)
+    let extractor = ShareItemExtractor(configuration: cfg, accepted: .documentsAndMedia)
+    let item = NSExtensionItem()
+    item.attachments = [
+        try provider("small.pdf", bytes: 50), try provider("big.pdf", bytes: 500), try provider("a.zip", bytes: 5, type: .zip),
+    ]
+    let outcome = await extractor.queueAll(from: [item], into: queue)
+    #expect(outcome == ShareIntakeOutcome(queued: 1, failed: 1, unsupported: 1) && !outcome.isComplete)
+    #expect(try queue.pending().count == 1)
+    #expect(!ShareIntakeOutcome(queued: 1, unsupported: 1).isComplete && ShareIntakeOutcome(queued: 1).isComplete)
+
+    // The queue folder's place is taken by a file, so nothing can be queued and nothing stays staged.
+    let blocked = config()
+    try Data().write(to: blocked.rootOverride!.appendingPathComponent(blocked.queueDirectoryName))
+    let lost = NSExtensionItem()
+    lost.attachments = [try provider("lost.pdf", bytes: 50)]
+    let refused = await ShareItemExtractor(configuration: blocked, accepted: .documentsAndMedia)
+        .queueAll(from: [lost], into: SharedImportQueue(configuration: blocked))
+    #expect(refused == ShareIntakeOutcome(queued: 0, failed: 1))
+    let staging = blocked.rootOverride!.appendingPathComponent(blocked.stagingDirectoryName)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
+}
+
 @Test func stagedWriteIsDurableAndAnyFailedStepLeavesNoPartialFile() throws {
     let cfg = config()
     let dir = cfg.containerRoot!.appendingPathComponent(cfg.queueDirectoryName)
