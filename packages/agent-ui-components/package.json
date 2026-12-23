@@ -156,6 +156,10 @@
       "types": "./dist/components/app/composerIsland/useActivityStack.d.ts",
       "import": "./dist/components/app/composerIsland/useActivityStack.js"
     },
+    "./components/app/usageDerivations": {
+      "types": "./dist/components/app/usageDerivations.d.ts",
+      "import": "./dist/components/app/usageDerivations.js"
+    },
     "./components/panels/useSearchPanel": {
       "types": "./dist/components/panels/useSearchPanel.d.ts",
       "import": "./dist/components/panels/useSearchPanel.js"

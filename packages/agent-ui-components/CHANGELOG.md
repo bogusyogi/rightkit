@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- New: `components/app/usageDerivations` (`contextUsage`, `rateLimitChoices`).
 - New: `components/app/useLegalGate`, `components/app/useAccountNotices` and `components/app/composerIsland/useActivityStack`.
 - `useAttentionPanel` now returns `actions` and `needsDecisionCount`.
 - `useBotsPane` now owns run, enable, export, delete and import; `BotsPaneLabels` gains their wording.
