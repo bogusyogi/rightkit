@@ -16,6 +16,15 @@ export interface DictationQueue {
   reason: string;
 }
 
+export type DictationQueueWhy = "dictating" | "loading" | "busy";
+
+/** Maps the queue reason sent by the dictation app to why the queue is waiting. */
+export function dictationQueueWhy(reason: string): DictationQueueWhy {
+  if (reason === "dictation_active") return "dictating";
+  if (reason === "loading_model") return "loading";
+  return "busy";
+}
+
 export interface DictationOptions {
   onText: (text: string) => void;
   disabled?: boolean;

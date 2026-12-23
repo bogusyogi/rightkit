@@ -25,7 +25,8 @@ export function useSkillMarketplaceSearch({
 }: UseSkillMarketplaceSearchOptions) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<SkillMarketplaceScope>("user");
-  const displayResults = query.trim().length >= 2 ? results : popularResults;
+  const searchActive = query.trim().length >= 2;
+  const displayResults = searchActive ? results : popularResults;
   const selectedResult = selectedSkill
     ? displayResults.find((skill) => skill.id === selectedSkill.id) ?? results.find((skill) => skill.id === selectedSkill.id)
     : null;
@@ -46,5 +47,5 @@ export function useSkillMarketplaceSearch({
     if (toMarketplaceSkillSlug(skill.skillId)) onInstall(skill, scope, projectCwd || undefined);
   }
 
-  return { query, setQuery, scope, changeScope, displayResults, selectedResult, selectedIsInstalled, install };
+  return { query, setQuery, scope, changeScope, searchActive, displayResults, selectedResult, selectedIsInstalled, install };
 }

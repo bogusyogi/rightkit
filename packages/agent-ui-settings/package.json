@@ -287,7 +287,15 @@
       "types": "./dist/hooks/useDriverControls.d.ts",
       "import": "./dist/hooks/useDriverControls.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./components/settings/settingsConfigUnavailable": {
+      "types": "./dist/components/settings/settingsConfigUnavailable.d.ts",
+      "import": "./dist/components/settings/settingsConfigUnavailable.js"
+    },
+    "./hooks/browserConsentStatus": {
+      "types": "./dist/hooks/browserConsentStatus.d.ts",
+      "import": "./dist/hooks/browserConsentStatus.js"
+    }
   },
   "files": [
     "dist",

@@ -121,6 +121,6 @@ export { errText } from "./errors.js";
 export { useProviderKeyPresence } from "./provider-key-presence.js";
 export { createPairValidator } from "./pair-validator.js";
 export type { PairValidatorOptions } from "./pair-validator.js";
-export { MicDeviceSelect, micPickerState, unavailableMicName } from "./mic-device-select.js";
-export type { MicDeviceSelectClassNames, MicDeviceSelectLabels, MicDeviceSelectProps, MicPickerState } from "./mic-device-select.js";
+export { micPickerState, unavailableMicName } from "./mic-device-options.js";
+export type { MicPickerState } from "./mic-device-options.js";
 export type { DictationSettingsBlob, SyncProvider } from "./dictation-settings.js";

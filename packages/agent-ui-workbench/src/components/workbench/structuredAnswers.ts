@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 import type { UserQuestion, UserQuestionOption } from "@rightkit/agent-ui-core/lib/types";
 
 export type StructuredQuestionOption = UserQuestionOption & { preview?: string };
@@ -95,4 +95,16 @@ export function useStructuredAnswers(questions: StructuredQuestion[], otherLabel
     handleOtherText,
     answers: () => buildStructuredQuestionAnswers(questions, state, otherLabel),
   } as const;
+}
+
+/** Whether any option of the question carries a preview to show beside the choices. */
+export function questionHasPreview(question: StructuredQuestion): boolean {
+  return question.options.some((option) => Boolean(option.preview));
+}
+
+/** Moves focus to the element while `active` holds. */
+export function useFocusWhileActive(ref: RefObject<HTMLElement | null>, active: boolean): void {
+  useEffect(() => {
+    if (active) ref.current?.focus();
+  }, [active, ref]);
 }

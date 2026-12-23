@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- New subpaths `components/runtime/panels/formatPanelTime`, `components/workbench/stepDisclosure`, `components/workbench/transcriptDisplay` and `components/workbench/transcriptEvents`; new `planStepRows`, `looksLikeDiff` and `turnResultMeta`.
 - `MarkdownArtifactView` takes an optional `look` object and `markdown` renderer; its default renderer now loads lazily.
 - `RecipeScheduleDialog` takes an optional `look` object; defaults are the same as before.
 - `ReferenceChip` uses `useReferenceChip`; it and `ReferenceChipStrip` take an optional `look` object; defaults are the same as before.

@@ -203,7 +203,19 @@
       "types": "./dist/hooks/useDriverConductor.d.ts",
       "import": "./dist/hooks/useDriverConductor.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./hooks/useAttentionDensity": {
+      "types": "./dist/hooks/useAttentionDensity.d.ts",
+      "import": "./dist/hooks/useAttentionDensity.js"
+    },
+    "./hooks/useEscapeClosesPanels": {
+      "types": "./dist/hooks/useEscapeClosesPanels.d.ts",
+      "import": "./dist/hooks/useEscapeClosesPanels.js"
+    },
+    "./hooks/useOpenRightPanel": {
+      "types": "./dist/hooks/useOpenRightPanel.d.ts",
+      "import": "./dist/hooks/useOpenRightPanel.js"
+    }
   },
   "files": [
     "dist",

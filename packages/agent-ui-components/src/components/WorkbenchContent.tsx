@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import RuntimePane from "@rightkit/agent-ui-workbench/components/RuntimePane";
 import TerminalPane from "@rightkit/terminal-ui/components/TerminalPane";
 import { useStreamingStore } from "@rightkit/agent-ui-core/state/streamingStore";
-import { useAttentionStore } from "@rightkit/agent-ui-core/state/attentionStore";
+import { useAttentionDensity } from "@rightkit/agent-ui-hooks/hooks/useAttentionDensity";
+import { questionsHavePreview } from "@rightkit/agent-ui-core/lib/questionPreview";
 // a11y-test: aria-label="Conversation" role="region" id="main-conversation"
 import type { TranscriptGroup } from "@rightkit/agent-ui-core/lib/transcriptGroups";
 import ApprovalKeyHandler from "@rightkit/agent-ui-workbench/components/workbench/ApprovalKeyHandler";
@@ -209,7 +210,7 @@ export default function WorkbenchContent(props: WorkbenchContentProps) {
   const streamingText = useStreamingStore((state) => state.streamingText);
   const streamingReasoning = useStreamingStore((state) => state.streamingReasoning);
   const reasoningExpanded = useStreamingStore((state) => state.reasoningExpanded);
-  const density = useAttentionStore((s) => s.density?.density ?? s.list?.density ?? "normal");
+  const density = useAttentionDensity();
   // Sticky-bottom: only auto-scroll while the user is already near the bottom,
   // so a streaming reply keeps the latest line visible without yanking them
   // back down if they scrolled up to read earlier content.
@@ -507,9 +508,7 @@ export default function WorkbenchContent(props: WorkbenchContentProps) {
               </article>
             ) : null}
             {props.pendingQuestion ? (
-              props.pendingQuestion.questions.some((question) =>
-                question.options.some((option) => "preview" in option),
-              ) ? (
+              questionsHavePreview(props.pendingQuestion.questions) ? (
                 <StructuredQuestionCard
                   key={props.pendingQuestion.questionId}
                   questionId={props.pendingQuestion.questionId}
