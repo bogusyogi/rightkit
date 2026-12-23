@@ -363,8 +363,9 @@ protected names, and `validate_site_root_for_document` checks a folder the perso
   The shell's own app-menu quit item (macOS "Quit <app>", Windows/Linux "Exit <app>") routes to the ordered quit, so
   close-to-tray no longer swallows Cmd+Q. `LeftClick::Show` reveals the window on a tray left click and never hides it.
 - Navigation: `OAUTH_POPUP_ORIGINS` now includes the Atlassian and Salesforce sign-in origins. `NavPolicy::decide_window_open_pinned`
-  admits a popup only from a given pinned opener origin; `decide_window_open` is unchanged and still returns `Deny` for a
-  non-web scheme, and `NavPolicy::protocol_consent_scheme` names the scheme an app with a consent surface may confirm.
+  admits a popup only from a given pinned opener origin; `decide_window_open` answers `ProtocolConsent` for a
+  non-web scheme that an app with a consent surface may confirm (`NavPolicy::protocol_consent_scheme` names it) and `Deny`
+  for the schemes the shell serves or refuses outright.
   The shell's own windows pass the opening window's URL to the popup decision. `nav::strip_coop_headers` and
   `nav::popup_origins_from_json` are pure helpers for the popup response hook and an app's popup-origin setting.
 
@@ -633,9 +634,8 @@ Custom-only menus may use shell Show/Quit logical ids as ordinary custom actions
 events add `trayId`; native callback receives logical id. `TrayHandle::update` addresses only its
 own tray. Existing `tray::install`, `tray::update`, `TraySpec` & `TrayUpdate` remain unchanged.
 
-Verification: first `cargo build -p rightkit-tauri-shell --features engine --example shell_engine_fixture`,
-then `cargo test -p rightkit-tauri-shell --features engine --all-targets` exercises real-child
-engine policy/integration tests; `tests/tray_options.rs` tests menu
+Verification: `cargo test -p rightkit-tauri-shell --features engine --tests` builds the child program
+`shell_engine_fixture` and exercises real-child engine policy/integration tests; `tests/tray_options.rs` tests menu
 planning without native windows. Native multi-tray rendering/clicks require desktop smoke test.
 
 Tagged errors identify `origin` as `engine` or `supervisor`. Retry readiness codes only for
