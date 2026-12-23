@@ -66,7 +66,10 @@ fn start_example(name: &str, args: &[&str]) -> Proc {
 /// A host for service `demo` under `root`, with `marker` as its scratch directory.
 fn start_host(root: &Path, role: &str, rank: u8, marker: &Path) -> Proc {
     let rank = rank.to_string();
-    start_example("svc_host", &[s(root), "demo", role, rank.as_str(), s(marker)])
+    start_example(
+        "svc_host",
+        &[s(root), "demo", role, rank.as_str(), s(marker)],
+    )
 }
 
 fn s(p: &Path) -> &str {
@@ -493,7 +496,10 @@ fn connect_deadline_against_silent_and_never_accepting_hosts() {
     for mode in ["accept", "noaccept"] {
         let (_d, suite) = setup();
         let mute = start_example("svc_mute", &[s(suite.root()), "demo", mode]);
-        assert!(mute.line(20).starts_with("READY"), "{mode}: mute host ready");
+        assert!(
+            mute.line(20).starts_with("READY"),
+            "{mode}: mute host ready"
+        );
         let t = Instant::now();
         let err = Client::connect_with(&suite, "demo", "alpha", Some(Duration::from_millis(600)))
             .err()

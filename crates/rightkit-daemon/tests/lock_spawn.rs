@@ -81,3 +81,27 @@ fn a_released_spawn_claim_is_free_while_other_threads_fork_children() {
         );
     }
 }
+
+#[test]
+fn a_released_writer_lock_is_free_while_other_threads_fork_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Suite::at(dir.path().join("suite"))
+        .unwrap()
+        .app_root("LockSpawn")
+        .unwrap();
+    let _spawner = Spawner::start();
+    for round in 0..100 {
+        let held = app
+            .lock_writer()
+            .unwrap_or_else(|e| panic!("round {round}: free writer lock reported busy: {e:?}"));
+        assert!(
+            app.lock_writer().is_err(),
+            "round {round}: a live writer lock must block"
+        );
+        thread::sleep(Duration::from_millis(4));
+        drop(held);
+        drop(app.lock_writer().unwrap_or_else(|e| {
+            panic!("round {round}: released writer lock reported busy: {e:?}")
+        }));
+    }
+}
