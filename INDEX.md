@@ -8,7 +8,7 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 1.
+Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
@@ -294,7 +294,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 
 | Package | Registry | Source | Published | Staged | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|---|
-| `@rightkit/agent-rpc-client` | npm | 0.1.0 | none recorded |  | **MISMATCH public package has no release record** |  |  | Thin Node and Python clients for an agent binary's JSON-RPC mode over stdio. |
+| `@rightkit/agent-rpc-client` | npm | 0.1.0 | none recorded | 0.1.0 | staged, never published |  |  | Thin Node and Python clients for an agent binary's JSON-RPC mode over stdio. |
 | `@rightkit/agent-ui-approvals` | npm | 0.3.1 | 0.3.0 | 0.3.1 | staged, not yet published |  | agent-ui-approvals | Headless agent approval queue, approval card model and agent settings model. Screens belong to the app. |
 | `@rightkit/agent-ui-components` | npm | 0.1.3 | 0.1.2 | 0.1.3 | staged, not yet published |  | agent-ui-components | Coding-agent UI components: app frame, chat, composer, review, panels, delivery, remote and usage. |
 | `@rightkit/agent-ui-core` | npm | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
