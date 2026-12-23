@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::inbound::{InboundSession, LegacySenders, Receipt, Receipts, Sessions, claim};
-use crate::manifest_store::{Announce, Kept, ListRefusal, ManifestStore};
+use crate::manifest_store::{Kept, ListClaim, ListRefusal, ManifestStore};
 use crate::proto::{reserve_unique, sanitize_relative};
 use crate::transport::{
     FILES_MAX, ManifestEntry, NameProblem, SMALL_MAX, SmallOf, split_name, strict_relative,
@@ -164,7 +164,7 @@ where
                 .unwrap_or_else(|e| e.into_inner())
                 .announced(
                     &peer,
-                    Announce {
+                    ListClaim {
                         id: &id,
                         parts,
                         count,
