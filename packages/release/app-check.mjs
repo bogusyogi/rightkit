@@ -1688,7 +1688,7 @@ export function runAppCheck({ repo, mode = "commit", commit, only = null, baseli
 }
 
 export const CHECKED_COMMANDS = new Map([
-  ["release", "commit"], ["build", "commit"], ["build-app", "commit"], ["package", "commit"], ["dev", "worktree"], ["qa", "commit"], ["upload", "commit"],
+  ["release", "commit"], ["build", "commit"], ["build-app", "commit"], ["package", "commit"], ["qa", "commit"], ["upload", "commit"],
   ["publish", "commit"], ["publish-update", "commit"], ["github", "commit"], ["doctor", "worktree"],
   ["sign-windows", "commit"], ["sign-updater", "commit"], ["create-mac-updater", "commit"],
   ["test", "worktree"], ["web-build", "commit"], ["journeys-build", "commit"], ["windows-identity", "commit"], ["swift-package", "commit"], ["recipe-build", "commit"], ["assemble-app", "commit"], ["stage-sidecar", "worktree"], ["stage-xcframework", "worktree"], ["sign-candidate", "commit"],
@@ -1735,7 +1735,6 @@ export const UNCHECKED_COMMANDS = new Map([
   ["identity-scan", "asserts the signature of a path named on the command line"],
   ["apple-profile-create", "provisioning-profile credentials; no app source"],
   ["ios-credentials", "stores or checks App Store Connect credentials; no app source"],
-  ["suite-doctor", "verifies the Right Suite contract tests; a report"],
   ["cache", "host build-cache maintenance"],
   ["disk", "host disk maintenance"],
   ["install-app", "installs a signed build made earlier"],
@@ -1749,6 +1748,25 @@ export const UNCHECKED_COMMANDS = new Map([
   ["lsclean", "host LaunchServices cleanup"],
   ["generate-dmg-background", "generates an image"],
   ["sync", "plans, synchronizes, or drift-checks standard app build plumbing from right-release.config without compiling"],
+  ["direct-release", "its one operation, `direct-release finalize`, is checked; any other form is refused"],
+  ["admit-seal", "writes gateAdmission into a sealed release from the gate's stored result; compiles nothing"],
+  ["before-compile", "runs the app check itself on HEAD before anything compiles"],
+  ["build-helpers", "checks the host's Cargo compiler helpers with a throwaway probe crate; builds no app source"],
+  ["install-channels", "publishes install channel files from the facts of a release already built; compiles nothing"],
+  ["linux-publish", "publishes Linux artifacts already built, or approves their download; compiles nothing"],
+  ["mac-bundle-verify", "inspects a built app bundle or updater archive named on the command line"],
+  ["nsis-pack", "packs a payload folder with an NSIS script, both named on the command line"],
+  ["nsis-template", "rewrites the Tauri stock NSIS script named on the command line"],
+  ["plugin-install", "registers an already built Claude plugin folder on this machine"],
+  ["publish-local", "publishes a RightKit package or crate: a crate and @rightkit/release on the gate's record of that commit, any other npm package after Class A runs on that commit"],
+  ["kill-processes", "stops running app processes by name before a build; refused by hand"],
+  ["runtime-stage", "stages the runtime files the config declares, as a step inside a build; refused by hand"],
+  ["rustright-stage", "runs RustRight's own stage scripts on binaries the gate already compiled"],
+  ["session-run", "runs a given command in the interactive Windows session; a right-release command in it is checked on its own start"],
+  ["ship", "runs doctor, the gate build, package and upload; each right-release step is checked on its own start"],
+  ["scan", "runs one preflight rule for the gate; its app-rules id is the app check itself"],
+  ["steps", "prints the step list the gate runs"],
+  ["typecheck", "runs `tsc --noEmit` as one of the gate's preflight steps"],
 ]);
 
 export const UNCHECKED_PROOF = new Map([

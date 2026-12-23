@@ -19,9 +19,8 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./cargo-contract.mjs` | app-import | imported by heardright |
 | `./cargo-target.mjs` | app-import | imported by coderight, cutright, heardright, postright, pulse, scraperight, viewright |
 | `./cli/right-release.mjs` | bin | target of the `right-release` bin; `@rightkit/legal` resolves it with `createRequire().resolve`, scripts in four apps and Legion spawn it by path |
+| `./command-resolve.mjs` | sdk | README (Entry points): `resolveCommand`, `resolvePnpmCli` |
 | `./config-inspect.mjs` | sdk | README (Release config inspection): strict read-only M24 config inspection |
-| `./development.mjs` | retired (NN-5) | removed in Step 1C; `resolveCommand` moved to `./command-resolve.mjs`. the consumer rows below are stale: checked 2 Dec, cutright and mailright (in sync with origin) and origin/main of ember import it nowhere; only Ember's stale local checkout (1041 commits behind origin) still does |
-| `./command-resolve.mjs` | internal | `resolveCommand`, `resolvePnpmCli`; imported by assemble-app-command, stage-sidecar, win-package-recipe, sign-updater |
 | `./direct-bootstrap.mjs` | app-import | imported by coderight, legion |
 | `./disk-policy.mjs` | app-import | imported by pulse |
 | `./dmg-build.mjs` | app-import | imported by cutright; README documents `buildDmg` as the SDK form of `right-release dmg build` |
@@ -98,10 +97,6 @@ GenRight and SellRight import nothing from the package by subpath (GenRight ment
 | `cargo-target.mjs` | scraperight | `right-release.config.mjs:4` | static import |
 | `cargo-target.mjs` | viewright | `scripts/lib/target-root.mjs:5` | static import |
 | `cli/right-release.mjs` | rightkit/packages/legal | `packages/legal/bin/rust-licenses.mjs:13` | string literal |
-| `development.mjs` | cutright | `apps/cutright/scripts/dev-build.mjs:9` | static import |
-| `development.mjs` | ember | `scripts/desktop/build-native.mjs:5` | static import |
-| `development.mjs` | ember | `scripts/desktop/candidate.mjs:4` | static import |
-| `development.mjs` | mailright | `scripts/stage-dev-sidecars.mjs:6` | static import |
 | `direct-bootstrap.mjs` | coderight | `apps/coderight-tauri/scripts/finalize-headless-release.mjs:6` | static import |
 | `direct-bootstrap.mjs` | coderight | `apps/coderight-tauri/scripts/package-windows-headless.mjs:5` | static import |
 | `direct-bootstrap.mjs` | legion | `engine/xtask/src/package_windows_release/finalize.rs:254` | module name handed to node |
