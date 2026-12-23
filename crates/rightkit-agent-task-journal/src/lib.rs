@@ -30,6 +30,7 @@ pub mod owner_thread;
 #[cfg(feature = "mesh-sync")]
 mod record_store;
 mod records;
+mod relay;
 pub mod routes;
 mod schema;
 mod work_store;
@@ -49,6 +50,7 @@ pub use records::{
     ClaimGrant, ClaimRequest, ClaimStanding, EffectBegin, EffectBegun, EffectOutcome, OwnerHandoff,
 };
 pub use work_store::{WaitRecord, WorkJournal, WorkStore};
+pub use relay::run_relay;
 pub use schema::{
     apply_remote, automation_stop, begin_task, changes_since, check_effect_retry, claim_key,
     confirm_claim, effects_for_task, get_claim, get_effect, get_record, get_reservation,

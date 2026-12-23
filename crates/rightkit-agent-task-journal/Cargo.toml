@@ -31,6 +31,8 @@ rightkit-mesh = { version = "0.2.5", path = "../rightkit-mesh", default-features
 # The sync backend the journal carrier drives (`carrier.rs`, feature `drive-sync`) and its clock.
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, optional = true }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }
+# The pause between polls of a relayed run (`relay.rs`).
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 # Message ids (`owner_thread.rs`).
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 serde = { version = "1.0", features = ["derive"] }
