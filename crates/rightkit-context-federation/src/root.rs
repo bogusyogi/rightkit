@@ -87,6 +87,11 @@ pub struct FilesystemRootSource;
 
 impl RootPathSource for FilesystemRootSource {
     fn resolve_root(&self, requested: &Path) -> Result<CanonicalRepositoryRoot, RootError> {
+        // Before any disk access. A path that is not UTF-8 is judged by its lossy text, which
+        // keeps every slash.
+        if is_network_or_device(&requested.to_string_lossy()) {
+            return Err(RootError::Aliased);
+        }
         if !requested.is_absolute() {
             return Err(RootError::NotAbsolute);
         }
@@ -105,6 +110,25 @@ impl RootPathSource for FilesystemRootSource {
         let repository_id = canonical_repository_id(&canonical);
         CanonicalRepositoryRoot::new(canonical.clone(), repository_id, canonical)
     }
+}
+
+/// True for a path Windows reads as a network or device path: two leading slashes in any mix
+/// (`\\server\share`, `//server/share`, `\\?\UNC\..`, `\\.\..`) or the `\??\` prefix. Looking at
+/// such a path contacts that server and can send it the user's login, so the text decides before
+/// the disk is asked. The one exception is a drive path in its long form (`\\?\C:\..`), which
+/// `canonicalize` returns on Windows.
+fn is_network_or_device(raw: &str) -> bool {
+    let slash = |c: char| c == '/' || c == '\\';
+    if raw.replace('/', "\\").starts_with(r"\??\") {
+        return true;
+    }
+    if raw.chars().take_while(|c| slash(*c)).count() < 2 {
+        return false;
+    }
+    !matches!(
+        raw.strip_prefix(r"\\?\").map(str::as_bytes),
+        Some([drive, b':', b'\\', ..]) if drive.is_ascii_alphabetic()
+    )
 }
 
 /// Inspect every existing path component without following it.  Checking only
@@ -254,4 +278,41 @@ fn normalize_absolute_text(value: &str) -> Result<String, RootError> {
 fn _path_has_only_normal_components(path: &Path) -> bool {
     path.components()
         .all(|component| !matches!(component, Component::ParentDir | Component::RootDir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Aliased`, not `Unavailable`: a server that does not resolve would make a look at the disk
+    /// answer `Unavailable`, so this answer comes from the text alone.
+    #[test]
+    fn a_network_or_device_path_is_refused_before_the_disk_is_asked() {
+        for raw in [
+            r"\\name.invalid\share",
+            "//name.invalid/share",
+            r"\/name.invalid\share",
+            r"/\name.invalid\share",
+            r"\\?\UNC\name.invalid\share",
+            "//?/UNC/name.invalid/share",
+            r"\??\UNC\name.invalid\share",
+            r"\\.\C:\",
+        ] {
+            let refused = FilesystemRootSource.resolve_root(Path::new(raw));
+            assert_eq!(refused, Err(RootError::Aliased), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_local_folder_is_accepted_plain_and_in_its_long_form() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let plain = FilesystemRootSource
+            .resolve_root(&folder)
+            .expect("local folder");
+        // On Windows the canonical path is the `\\?\C:\..` form.
+        let long = FilesystemRootSource
+            .resolve_root(&plain.path)
+            .expect("canonical folder");
+        assert_eq!(long, plain);
+    }
 }
