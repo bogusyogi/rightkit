@@ -2,6 +2,9 @@
 //! run by the packet worker; root executes. Requires root to add
 //! `pub mod xcode_targets;` to `native_providers/code/mod.rs`.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -165,6 +168,7 @@ const PBX: &str = "App/App.xcodeproj/project.pbxproj";
 
 #[test]
 fn inventory_binds_project_scheme_plan_settings_and_packages() {
+    crate::isolated_path::set();
     let files = load("ios-app");
     let inventory = inventory_xcode(&files);
     assert!(inventory.issues.is_empty(), "{:?}", inventory.issues);
@@ -193,6 +197,7 @@ fn inventory_binds_project_scheme_plan_settings_and_packages() {
 
 #[test]
 fn bound_inputs_are_unmet_until_execution_evidence_exists() {
+    crate::isolated_path::set();
     let files = load("ios-app");
     let inventory = inventory_xcode(&files);
     let coverage = evaluate_static(&inventory, &files, &ios_obligation());
@@ -211,6 +216,7 @@ fn bound_inputs_are_unmet_until_execution_evidence_exists() {
 
 #[test]
 fn macos_swiftpm_pass_leaves_ios_scheme_obligation_unmet() {
+    crate::isolated_path::set();
     let files = load("ios-app");
     let obligation = ios_obligation();
     let coverage = evaluate_static(&inventory_xcode(&files), &files, &obligation);
@@ -242,6 +248,7 @@ fn macos_swiftpm_pass_leaves_ios_scheme_obligation_unmet() {
 
 #[test]
 fn wrong_sdk_destination_test_plan_or_missing_entitlements_cannot_satisfy() {
+    crate::isolated_path::set();
     let base = load("ios-app");
     let obligation = ios_obligation();
 
@@ -301,6 +308,7 @@ fn wrong_sdk_destination_test_plan_or_missing_entitlements_cannot_satisfy() {
 
 #[test]
 fn unsupported_destination_is_explicit() {
+    crate::isolated_path::set();
     let files = load("ios-app");
     let mut obligation = ios_obligation();
     obligation.destination = DestinationSpec {
@@ -322,6 +330,7 @@ fn unsupported_destination_is_explicit() {
 
 #[test]
 fn strict_concurrency_finding_and_clean_actor_control_keep_context() {
+    crate::isolated_path::set();
     let context = |mode: &str| DiagnosticContext {
         scheme: "App".into(),
         configuration: "Debug".into(),
@@ -355,6 +364,7 @@ fn strict_concurrency_finding_and_clean_actor_control_keep_context() {
 
 #[test]
 fn valid_xcresult_envelope_links_tests_to_exact_scheme_and_artifact() {
+    crate::isolated_path::set();
     let files = load("ios-app");
     let obligation = ios_obligation();
     let coverage = evaluate_static(&inventory_xcode(&files), &files, &obligation);
@@ -388,6 +398,7 @@ fn valid_xcresult_envelope_links_tests_to_exact_scheme_and_artifact() {
 
 #[test]
 fn unconfigured_bridge_leaves_obligation_unmet_with_explicit_gap() {
+    crate::isolated_path::set();
     let files = load("ios-app");
     let obligation = ios_obligation();
     let coverage = evaluate_static(&inventory_xcode(&files), &files, &obligation);
@@ -403,6 +414,7 @@ fn unconfigured_bridge_leaves_obligation_unmet_with_explicit_gap() {
 
 #[test]
 fn swiftlint_requires_exact_pin_and_periphery_stays_candidate() {
+    crate::isolated_path::set();
     let lint = fs::read(fixtures().join("diagnostics/swiftlint.json")).unwrap();
     let pin = SwiftLintPin {
         version: "0.57.0".into(),
@@ -466,6 +478,7 @@ fn valid_argv(request: &AppleOperationRequest, out: &Path) -> Vec<String> {
 
 #[test]
 fn bridge_argv_is_build_or_test_only_with_signing_disabled() {
+    crate::isolated_path::set();
     let obligation = ios_obligation();
     // Output paths must be absolute on the host platform.
     let owner = std::env::temp_dir().join("owner").join("out");
@@ -576,6 +589,7 @@ fn bridge_argv_is_build_or_test_only_with_signing_disabled() {
 
 #[test]
 fn no_owner_means_unconfigured_gap_and_unmet_obligation() {
+    crate::isolated_path::set();
     let files = load("ios-app");
     let obligation = ios_obligation();
     let coverage = evaluate_static(&inventory_xcode(&files), &files, &obligation);
@@ -617,6 +631,7 @@ fn host_binding() -> HostEvidenceBinding {
 
 #[test]
 fn host_derived_context_is_deterministic_and_command_bound() {
+    crate::isolated_path::set();
     let files = load("ios-app");
     let obligation = ios_obligation();
     let coverage = evaluate_static(&inventory_xcode(&files), &files, &obligation);
@@ -647,6 +662,7 @@ fn host_derived_context_is_deterministic_and_command_bound() {
 
 #[test]
 fn executed_command_digest_normalises_paths_and_binds_everything_else() {
+    crate::isolated_path::set();
     let obligation = ios_obligation();
     let request = request_with(&obligation, AppleOperation::Test);
     let canonical = canonical_command_digest(&request).unwrap();
@@ -678,6 +694,7 @@ fn executed_command_digest_normalises_paths_and_binds_everything_else() {
 
 #[test]
 fn adapter_without_owner_ignores_supplied_context_and_stays_unconfigured() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::{
         native_providers::code::ProviderExecutorAdapter, AuditProvider, InventoryEntry,
         InventoryEnvelope, ProviderExecutor, ProviderKind,

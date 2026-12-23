@@ -2,6 +2,9 @@
 //! concurrency-key limits, bounded retry, breakers, frozen fallbacks with
 //! declared proof equivalence, least context, and proof-state serde compat.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -264,6 +267,7 @@ fn four(execution: Value) -> Vec<ProviderSpec> {
 
 #[test]
 fn parallel_results_follow_frozen_plan_order_and_match_sequential_bytes() {
+    crate::isolated_path::set();
     let (plan, inventory) = freeze(&four(parallel_safe()));
     // The first planned provider finishes last.
     let slow_first = |probe: Probe| {
@@ -321,6 +325,7 @@ fn parallel_results_follow_frozen_plan_order_and_match_sequential_bytes() {
 
 #[test]
 fn concurrency_key_serialises_members_while_unkeyed_providers_overlap() {
+    crate::isolated_path::set();
     let keyed = with(parallel_safe(), json!({"concurrencyKey": "shared-tool"}));
     let specs = vec![
         spec("fixture.a", keyed.clone(), &[]),
@@ -340,6 +345,7 @@ fn concurrency_key_serialises_members_while_unkeyed_providers_overlap() {
 
 #[test]
 fn serial_class_and_per_provider_parallelism_cap_bound_concurrency() {
+    crate::isolated_path::set();
     let serial = with(parallel_safe(), json!({"scheduleClass": "serial"}));
     let (plan, inventory) = freeze(&four(serial));
     let probe = Probe::default();
@@ -355,6 +361,7 @@ fn serial_class_and_per_provider_parallelism_cap_bound_concurrency() {
 
 #[test]
 fn resource_claims_respect_capacity_and_oversized_claims_become_gaps() {
+    crate::isolated_path::set();
     let heavy = with(
         parallel_safe(),
         json!({"resourceClaims": {"cpu": 2, "memoryMb": 64, "io": 1}}),
@@ -391,6 +398,7 @@ fn resource_claims_respect_capacity_and_oversized_claims_become_gaps() {
 
 #[test]
 fn breaker_trip_turns_remaining_group_members_into_explicit_gaps() {
+    crate::isolated_path::set();
     let group = with(
         parallel_safe(),
         json!({"breakerGroup": "transport-x", "breakerThreshold": 2}),
@@ -419,6 +427,7 @@ fn breaker_trip_turns_remaining_group_members_into_explicit_gaps() {
 
 #[test]
 fn effectful_providers_are_never_retried_but_idempotent_ones_retry_within_bound() {
+    crate::isolated_path::set();
     let retrying = json!({"retry": {"maxAttempts": 3}});
     let effectful = with(
         parallel_safe(),
@@ -485,6 +494,7 @@ fn fallback_plan(equivalence: &str) -> Vec<ProviderSpec> {
 
 #[test]
 fn degraded_fallback_never_counts_as_equivalent_coverage() {
+    crate::isolated_path::set();
     let (plan, inventory) = freeze(&fallback_plan("degraded"));
     let probe = Probe::default().failing("fixture.primary", u32::MAX);
     let report = execute(&plan, &inventory, &probe).unwrap();
@@ -514,6 +524,7 @@ fn degraded_fallback_never_counts_as_equivalent_coverage() {
 
 #[test]
 fn equivalent_fallback_retires_only_the_declared_primary_gap() {
+    crate::isolated_path::set();
     let (plan, inventory) = freeze(&fallback_plan("equivalent"));
     let probe = Probe::default().failing("fixture.primary", u32::MAX);
     let report = execute(&plan, &inventory, &probe).unwrap();
@@ -544,6 +555,7 @@ fn equivalent_fallback_retires_only_the_declared_primary_gap() {
 
 #[test]
 fn fallback_that_also_fails_leaves_the_gap_and_is_marked_unavailable() {
+    crate::isolated_path::set();
     let (plan, inventory) = freeze(&fallback_plan("equivalent"));
     let probe = Probe::default()
         .failing("fixture.primary", u32::MAX)
@@ -562,6 +574,7 @@ fn fallback_that_also_fails_leaves_the_gap_and_is_marked_unavailable() {
 
 #[test]
 fn providers_receive_only_declared_dependency_context() {
+    crate::isolated_path::set();
     let specs = vec![
         spec("fixture.a", parallel_safe(), &[]),
         spec("fixture.b", parallel_safe(), &[]),
@@ -586,6 +599,7 @@ fn providers_receive_only_declared_dependency_context() {
 
 #[test]
 fn dependency_failure_still_blocks_dependents_with_explicit_gap() {
+    crate::isolated_path::set();
     let specs = vec![
         spec("fixture.a", parallel_safe(), &[]),
         spec("fixture.c", parallel_safe(), &["fixture.a"]),
@@ -606,6 +620,7 @@ fn dependency_failure_still_blocks_dependents_with_explicit_gap() {
 
 #[test]
 fn proof_state_is_separate_from_run_state_and_old_reports_still_deserialize() {
+    crate::isolated_path::set();
     let (plan, inventory) = freeze(&four(parallel_safe()));
     let report = execute(&plan, &inventory, &Probe::default()).unwrap();
     assert_eq!(report.provider_records.len(), 4);

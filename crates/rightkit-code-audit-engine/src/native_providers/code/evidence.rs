@@ -1167,6 +1167,7 @@ mod historical_source_tests {
 
     #[test]
     fn all_29_historical_extensions_are_read_and_analyzed_once_without_whitelist_pass() {
+        crate::test_path::set();
         let root = std::env::temp_dir().join(format!(
             "historical-source-accounting-{}-{}",
             std::process::id(),
@@ -1227,6 +1228,7 @@ mod historical_source_tests {
 
     #[test]
     fn missing_historical_source_is_a_skip_not_examined() {
+        crate::test_path::set();
         let entries = [entry("fixture.vue".into())];
         let made = produce(
             "code.long-tail",
@@ -1283,6 +1285,7 @@ mod python_context_tests {
 
     #[test]
     fn python_package_context_requires_bound_reads_without_counting_setup_twice() {
+        crate::test_path::set();
         let fixture = Fixture::new();
         let entries = [
             fixture.file(
@@ -1381,6 +1384,7 @@ mod javascript_context_tests {
 
     #[test]
     fn javascript_project_context_is_digest_bound_and_shares_source_byte_budget() {
+        crate::test_path::set();
         let fixture = Fixture::new();
         let package = "{\"name\":\"fixture\"}\n";
         let tsconfig = "{\"compilerOptions\":{}}\n";
@@ -1430,6 +1434,7 @@ mod javascript_context_tests {
 
     #[test]
     fn javascript_unbound_or_over_budget_context_never_receives_credit() {
+        crate::test_path::set();
         let fixture = Fixture::new();
         let package = "{\"name\":\"fixture\"}\n";
         let mut entry = fixture.file("package.json", package);
@@ -1496,6 +1501,7 @@ mod rust_context_tests {
     }
     #[test]
     fn rust_context_counts_actual_reads_separately_and_preserves_unrelated_gaps() {
+        crate::test_path::set();
         let f = Fixture::new();
         let entries = [
             f.file("Cargo.toml", "[package]\nname='fixture'\nversion='0.0.0'\n"),
@@ -1519,6 +1525,7 @@ mod rust_context_tests {
     }
     #[test]
     fn rust_context_missing_changed_unreadable_unbound_and_bounds_cannot_earn_credit() {
+        crate::test_path::set();
         for path in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
             for (control, reason) in [
                 ("changed", "changed-since-inventory"),
@@ -1557,6 +1564,7 @@ mod rust_context_tests {
     }
     #[test]
     fn context_only_and_unsafe_keyword_inventory_never_claim_language_soundness() {
+        crate::test_path::set();
         let f = Fixture::new();
         let manifest = f.file("Cargo.toml", "[features]\noptional=[]\n");
         let made = f.produce(&[manifest.clone()], &EvidenceLimits::default());
@@ -1577,6 +1585,7 @@ mod rust_context_tests {
     }
     #[test]
     fn source_and_context_share_byte_cap() {
+        crate::test_path::set();
         let f = Fixture::new();
         let source = f.file("lib.rs", "pub fn answer()->u8{42}\n");
         let manifest = f.file("Cargo.toml", "[package]\nname='fixture'\nversion='0.0.0'\n");

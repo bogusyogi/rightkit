@@ -2,6 +2,9 @@
 //! verified through the host-enrolled Ed25519 issuers before they satisfy
 //! exactly the plan-named probes. Deterministic: in-test keys, no network.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::collections::BTreeMap;
 
 use ed25519_dalek::{Signer, SigningKey};
@@ -275,6 +278,7 @@ fn gaps(analysis: &Analysis) -> Vec<String> {
 
 #[test]
 fn genuine_backend_auth_observation_satisfies_exactly_the_named_probes() {
+    crate::isolated_path::set();
     let verdict = run_fresh(&Case::new(ObservationKind::BackendAuthProbe));
     assert!(verdict.satisfies_obligation(), "{:?}", verdict.reasons);
     let observation = verdict.observation().unwrap();
@@ -304,6 +308,7 @@ fn genuine_backend_auth_observation_satisfies_exactly_the_named_probes() {
 
 #[test]
 fn genuine_compatibility_observation_satisfies_named_probes_only() {
+    crate::isolated_path::set();
     let verdict = run_fresh(&Case::new(ObservationKind::CompatibilityRun));
     assert!(verdict.satisfies_obligation(), "{:?}", verdict.reasons);
     let mut analysis = compat_default();
@@ -328,6 +333,7 @@ fn genuine_compatibility_observation_satisfies_named_probes_only() {
 
 #[test]
 fn default_path_is_unchanged_without_observations() {
+    crate::isolated_path::set();
     let mut compat = compat_default();
     let before = compat.clone();
     producer::apply_observations("compatibility.core", &mut compat, &[]);
@@ -340,6 +346,7 @@ fn default_path_is_unchanged_without_observations() {
 
 #[test]
 fn forged_signature_is_rejected_and_stays_unknown_with_named_gap() {
+    crate::isolated_path::set();
     let mut case = Case::new(ObservationKind::CompatibilityRun);
     case.signer = FORGER_SEED;
     let verdict = run_fresh(&case);
@@ -356,6 +363,7 @@ fn forged_signature_is_rejected_and_stays_unknown_with_named_gap() {
 
 #[test]
 fn unenrolled_issuer_is_rejected() {
+    crate::isolated_path::set();
     let mut case = Case::new(ObservationKind::BackendAuthProbe);
     case.issuer_id = "rogue.example.invalid".into();
     let verdict = run_fresh(&case);
@@ -365,6 +373,7 @@ fn unenrolled_issuer_is_rejected() {
 
 #[test]
 fn stale_observation_is_rejected_even_inside_the_envelope_window() {
+    crate::isolated_path::set();
     // Envelope freshUntil is 13:00; the payload's own 10-minute age is spent.
     let (verifier, trust) = enrolled();
     let verdict = run(
@@ -390,6 +399,7 @@ fn stale_observation_is_rejected_even_inside_the_envelope_window() {
 
 #[test]
 fn wrong_target_digest_or_subject_is_rejected() {
+    crate::isolated_path::set();
     let mut case = Case::new(ObservationKind::BackendAuthProbe);
     case.deployed_digest = digest("some-other-build");
     let verdict = run_fresh(&case);
@@ -409,6 +419,7 @@ fn wrong_target_digest_or_subject_is_rejected() {
 
 #[test]
 fn replayed_observation_is_rejected_by_evidence_set_and_ledger() {
+    crate::isolated_path::set();
     let (verifier, trust) = enrolled();
     let ledger = ObservationLedger::new();
     let case = Case::new(ObservationKind::BackendAuthProbe);
@@ -448,6 +459,7 @@ fn replayed_observation_is_rejected_by_evidence_set_and_ledger() {
 
 #[test]
 fn partial_scope_never_satisfies_unclaimed_probes() {
+    crate::isolated_path::set();
     // Payload covers fewer probes than the plan names.
     let mut case = Case::new(ObservationKind::BackendAuthProbe);
     case.probes = vec![("auth.rejects-anonymous", ProbeOutcome::Passed)];
@@ -483,6 +495,7 @@ fn partial_scope_never_satisfies_unclaimed_probes() {
 
 #[test]
 fn failed_probe_is_a_finding_not_a_satisfaction() {
+    crate::isolated_path::set();
     let mut case = Case::new(ObservationKind::CompatibilityRun);
     case.probes[1].1 = ProbeOutcome::Failed;
     let verdict = run_fresh(&case);

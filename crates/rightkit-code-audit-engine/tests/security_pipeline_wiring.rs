@@ -2,6 +2,10 @@
 //! model -> typed candidates -> synthesis hypothesis -> chain adjudication.
 //! Missing or unbound inputs must surface as explicit gaps, and chain
 //! adjudication without independent verdicts must stay unproven.
+
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -161,6 +165,7 @@ fn run(
 
 #[test]
 fn registered_providers_form_an_acceptable_dag() {
+    crate::isolated_path::set();
     let ids = [MODEL, SYNTHESIS, CHAIN];
     let specs: Vec<ProviderSpec> = ids.iter().map(|id| spec(id)).collect();
     for spec in &specs {
@@ -204,6 +209,7 @@ fn registered_providers_form_an_acceptable_dag() {
 
 #[test]
 fn fixture_repo_flows_model_to_candidates_to_hypothesis() {
+    crate::isolated_path::set();
     let (root, inventory) = fixture();
     let registry = registry_with(&root, &[("security-candidates", candidates())]);
 
@@ -243,6 +249,7 @@ fn fixture_repo_flows_model_to_candidates_to_hypothesis() {
 
 #[test]
 fn missing_model_is_an_unproven_gap_not_zero_paths() {
+    crate::isolated_path::set();
     let (root, inventory) = fixture();
     // No root: the model cannot be derived and none was injected.
     let result = pipeline::execute(
@@ -285,6 +292,7 @@ fn missing_model_is_an_unproven_gap_not_zero_paths() {
 
 #[test]
 fn untyped_detector_candidates_never_read_as_no_paths() {
+    crate::isolated_path::set();
     let (root, inventory) = fixture();
     // Pack-derived candidates carry no typed effects: nothing can compose.
     let registry = registry_with(&root, &[]);
@@ -301,6 +309,7 @@ fn untyped_detector_candidates_never_read_as_no_paths() {
 
 #[test]
 fn chain_adjudication_without_verdicts_is_unproven() {
+    crate::isolated_path::set();
     let (root, inventory) = fixture();
     let registry = registry_with(&root, &[("security-candidates", candidates())]);
     let result = run(&registry, CHAIN, &inventory);
@@ -321,6 +330,7 @@ fn chain_adjudication_without_verdicts_is_unproven() {
 
 #[test]
 fn self_adjudication_by_the_synthesizer_is_refused() {
+    crate::isolated_path::set();
     let (root, inventory) = fixture();
     let plain = registry_with(&root, &[("security-candidates", candidates())]);
     let synthesis = run(&plain, SYNTHESIS, &inventory);
@@ -375,6 +385,7 @@ jobs:
 
 #[test]
 fn real_pack_output_composes_into_a_hypothesis() {
+    crate::isolated_path::set();
     let (root, inventory) = fixture_with(&[
         (".github/workflows/triage.yml", TRIAGE_WORKFLOW, true),
         ("src/server.js", SERVER_JS, true),
@@ -434,6 +445,7 @@ fn real_pack_output_composes_into_a_hypothesis() {
 
 #[test]
 fn clean_repo_reports_no_composable_candidates_as_unproven() {
+    crate::isolated_path::set();
     let (root, inventory) = fixture();
     let registry = registry_with(&root, &[]);
     let result = run(&registry, SYNTHESIS, &inventory);
@@ -452,6 +464,7 @@ fn clean_repo_reports_no_composable_candidates_as_unproven() {
 
 #[test]
 fn untyped_candidates_report_no_composable_candidates_not_no_starters() {
+    crate::isolated_path::set();
     let (root, inventory) = fixture();
     let registry = registry_with(
         &root,

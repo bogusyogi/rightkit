@@ -7,6 +7,9 @@
 //! These tests exercise the exact registry route through the filesystem-owned
 //! native implementation. They do not invoke Node, a shell, or a project tool.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -100,6 +103,7 @@ fn lines_of(count: usize) -> String {
 
 #[test]
 fn default_threshold_is_400_loc_not_800() {
+    crate::isolated_path::set();
     let _guard = THRESHOLD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = root();
     // 450 LOC: above the JS workspace default (400) but below the old
@@ -133,6 +137,7 @@ fn default_threshold_is_400_loc_not_800() {
 
 #[test]
 fn file_below_threshold_is_not_flagged() {
+    crate::isolated_path::set();
     let _guard = THRESHOLD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = root();
     fs::write(root.join("small.ts"), lines_of(50)).unwrap();
@@ -155,6 +160,7 @@ fn file_below_threshold_is_not_flagged() {
 
 #[test]
 fn env_var_overrides_workspace_default_threshold() {
+    crate::isolated_path::set();
     let _guard = THRESHOLD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = root();
     fs::write(root.join("mid.ts"), lines_of(500)).unwrap();
@@ -187,6 +193,7 @@ fn env_var_overrides_workspace_default_threshold() {
 
 #[test]
 fn config_file_threshold_is_read_when_env_is_absent() {
+    crate::isolated_path::set();
     let _guard = THRESHOLD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = root();
     fs::write(root.join("mid.ts"), lines_of(500)).unwrap();
@@ -220,6 +227,7 @@ fn config_file_threshold_is_read_when_env_is_absent() {
 
 #[test]
 fn test_classified_oversized_file_is_low_severity_not_runtime() {
+    crate::isolated_path::set();
     let _guard = THRESHOLD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = root();
     fs::write(root.join("big.test.ts"), lines_of(450)).unwrap();
@@ -246,6 +254,7 @@ fn test_classified_oversized_file_is_low_severity_not_runtime() {
 
 #[test]
 fn mechanical_split_across_parts_dir_reconstructs_logical_loc() {
+    crate::isolated_path::set();
     let _guard = THRESHOLD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = root();
     fs::create_dir_all(root.join("engine/big_parts")).unwrap();
@@ -277,6 +286,7 @@ fn mechanical_split_across_parts_dir_reconstructs_logical_loc() {
 
 #[test]
 fn generated_and_vendored_paths_are_excluded() {
+    crate::isolated_path::set();
     let _guard = THRESHOLD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = root();
     fs::create_dir_all(root.join("dist")).unwrap();

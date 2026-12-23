@@ -4,6 +4,9 @@
 //! same receipt fields as the trusted host adapter, so tampering and replay
 //! exercise the real audit verification boundary.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -308,6 +311,7 @@ impl ReasoningHost for FixtureHost {
 
 #[test]
 fn signed_host_result_is_bound_and_reaches_report_execution() {
+    crate::isolated_path::set();
     let (plan, inventory) = plan("reasoning.architecture");
     let host = Arc::new(FixtureHost {
         calls: AtomicUsize::new(0),
@@ -333,6 +337,7 @@ fn signed_host_result_is_bound_and_reaches_report_execution() {
 
 #[test]
 fn diff_review_cannot_claim_whole_repo_non_applicability() {
+    crate::isolated_path::set();
     struct NonApplicableHost;
     impl ReasoningHost for NonApplicableHost {
         fn invoke(
@@ -372,6 +377,7 @@ fn diff_review_cannot_claim_whole_repo_non_applicability() {
 
 #[test]
 fn receipt_tampering_is_rejected_and_cannot_complete_provider() {
+    crate::isolated_path::set();
     let (plan, inventory) = plan("reasoning.architecture");
     let host = Arc::new(FixtureHost {
         calls: AtomicUsize::new(0),
@@ -388,6 +394,7 @@ fn receipt_tampering_is_rejected_and_cannot_complete_provider() {
 
 #[test]
 fn detail_finding_without_top_level_projection_is_rejected() {
+    crate::isolated_path::set();
     let (plan, inventory) = plan("reasoning.architecture");
     let executor = ReasoningProviderExecutor::new(
         fixture_root(),
@@ -404,6 +411,7 @@ fn detail_finding_without_top_level_projection_is_rejected() {
 
 #[test]
 fn replay_and_missing_host_are_typed_incomplete_results() {
+    crate::isolated_path::set();
     let (plan, inventory) = plan("reasoning.architecture");
     let host = Arc::new(FixtureHost {
         calls: AtomicUsize::new(0),
@@ -437,6 +445,7 @@ fn replay_and_missing_host_are_typed_incomplete_results() {
 
 #[test]
 fn every_reasoning_id_executes_through_the_shared_native_registry() {
+    crate::isolated_path::set();
     let inventory = inventory();
     let specs = REASONING_PROVIDER_IDS
         .iter()
@@ -509,6 +518,7 @@ fn every_reasoning_id_executes_through_the_shared_native_registry() {
 
 #[test]
 fn missing_trust_key_prevents_the_host_call() {
+    crate::isolated_path::set();
     let (plan, inventory) = plan("reasoning.architecture");
     let host = Arc::new(FixtureHost {
         calls: AtomicUsize::new(0),
@@ -547,6 +557,7 @@ impl ReasoningHost for CachedHost {
 
 #[test]
 fn a_new_executor_rejects_a_previously_signed_review_receipt() {
+    crate::isolated_path::set();
     let (plan, inventory) = plan("reasoning.architecture");
     let host = Arc::new(CachedHost(std::sync::Mutex::new(None)));
     let first = ReasoningProviderExecutor::new(fixture_root(), host.clone(), KEY.to_vec());
@@ -576,6 +587,7 @@ impl ProviderExecutor for UnauthenticatedExecutor {
 
 #[test]
 fn generic_executors_cannot_bypass_reasoning_authentication() {
+    crate::isolated_path::set();
     let (plan, inventory) = plan("reasoning.architecture");
     let executor = UnauthenticatedExecutor(AtomicUsize::new(0));
     let report = rightkit_code_audit_engine::execute(&plan, &inventory, &executor).unwrap();
@@ -589,6 +601,7 @@ fn generic_executors_cannot_bypass_reasoning_authentication() {
 
 #[test]
 fn signed_author_result_cannot_complete_without_independent_verification() {
+    crate::isolated_path::set();
     struct AuthorOnlyHost;
     impl ReasoningHost for AuthorOnlyHost {
         fn invoke(

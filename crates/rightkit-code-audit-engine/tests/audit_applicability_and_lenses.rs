@@ -2,6 +2,9 @@
 //! rather than failed, a clean verdict is reachable, and reasoning lenses are
 //! counted separately from deterministic lens tags (`pending-host` work).
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -144,6 +147,7 @@ impl ProviderExecutor for Fixture {
 
 #[test]
 fn unsigned_plan_runs_every_provider_but_never_reports_clean() {
+    crate::isolated_path::set();
     let inventory = inventory();
     let specs = [
         deterministic("fixture.a", json!({"op":"always"}), &[]),
@@ -173,6 +177,7 @@ fn unsigned_plan_runs_every_provider_but_never_reports_clean() {
 
 #[test]
 fn inapplicable_provider_is_not_applicable_and_clean_is_reachable() {
+    crate::isolated_path::set();
     let inventory = inventory();
     let specs = [
         deterministic("fixture.applies", json!({"op":"always"}), &[]),
@@ -206,6 +211,7 @@ fn inapplicable_provider_is_not_applicable_and_clean_is_reachable() {
 
 #[test]
 fn deterministic_lens_tags_are_not_reasoning_lenses_and_pending_host_is_reported() {
+    crate::isolated_path::set();
     let inventory = inventory();
     let specs = [
         deterministic("fixture.tagged", json!({"op":"always"}), &["security"]),
@@ -251,6 +257,7 @@ fn deterministic_lens_tags_are_not_reasoning_lenses_and_pending_host_is_reported
 
 #[test]
 fn pending_lens_work_builds_a_packet_for_an_unsigned_plan() {
+    crate::isolated_path::set();
     let inventory = inventory();
     let specs = [reasoning("reasoning.architecture", "architecture")];
     let plan = AuditPlan::compile(&inventory, &specs)

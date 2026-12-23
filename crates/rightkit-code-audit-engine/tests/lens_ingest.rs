@@ -3,6 +3,9 @@
 //! MAC-verified receipts, and every finding needs a verbatim code anchor that
 //! matches the file bytes at the frozen revision.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -295,6 +298,7 @@ fn finding(anchor_text: &str, line: u64) -> Value {
 
 #[test]
 fn before_ingest_the_lens_is_pending_and_the_run_is_not_clean() {
+    crate::isolated_path::set();
     let run = setup("pending");
     let recomputed = recompute_run(&run.run).unwrap();
     assert_eq!(recomputed.report.status, ReportStatus::Incomplete);
@@ -305,6 +309,7 @@ fn before_ingest_the_lens_is_pending_and_the_run_is_not_clean() {
 
 #[test]
 fn invalid_retained_output_proof_blocks_ingest_before_any_receipt_write() {
+    crate::isolated_path::set();
     let run = setup("invalid-retained-output");
     let plan_path = run.run.join("plan.json");
     let report_path = run.run.join("report.json");
@@ -344,6 +349,7 @@ fn invalid_retained_output_proof_blocks_ingest_before_any_receipt_write() {
 
 #[test]
 fn ingest_round_trip_counts_the_lens_as_ran_and_clean_is_reachable() {
+    crate::isolated_path::set();
     let run = setup("roundtrip");
     let ingested = ingest_fixture(&run, lens_result(&run, json!([]), json!([])), "upheld");
     assert_eq!(ingested.provider, PROVIDER);
@@ -376,6 +382,7 @@ fn ingest_round_trip_counts_the_lens_as_ran_and_clean_is_reachable() {
 
 #[test]
 fn a_materialized_packet_without_host_receipts_is_not_completion() {
+    crate::isolated_path::set();
     let run = setup("missing-host-receipts");
     ingest_lens_result(&run.run, PROVIDER, &lens_result(&run, json!([]), json!([]))).unwrap();
     let recomputed = recompute_run(&run.run).unwrap();
@@ -395,6 +402,7 @@ fn a_materialized_packet_without_host_receipts_is_not_completion() {
 
 #[test]
 fn ingested_findings_with_valid_anchors_become_report_findings() {
+    crate::isolated_path::set();
     let run = setup("findings");
     let result = lens_result(&run, json!([finding("a - b", 2)]), json!([]));
     let ingested = ingest_fixture(&run, result, "upheld");
@@ -409,6 +417,7 @@ fn ingested_findings_with_valid_anchors_become_report_findings() {
 
 #[test]
 fn ingest_rejects_an_anchor_whose_text_does_not_match_the_file() {
+    crate::isolated_path::set();
     let run = setup("anchor-text");
     let result = lens_result(&run, json!([finding("a + b", 2)]), json!([]));
     let error = ingest_lens_result(&run.run, PROVIDER, &result)
@@ -424,6 +433,7 @@ fn ingest_rejects_an_anchor_whose_text_does_not_match_the_file() {
 
 #[test]
 fn ingest_rejects_an_anchor_on_the_wrong_line_or_without_an_anchor() {
+    crate::isolated_path::set();
     let run = setup("anchor-line");
     let wrong_line = lens_result(&run, json!([finding("a - b", 1)]), json!([]));
     assert!(ingest_lens_result(&run.run, PROVIDER, &wrong_line).is_err());
@@ -438,6 +448,7 @@ fn ingest_rejects_an_anchor_on_the_wrong_line_or_without_an_anchor() {
 
 #[test]
 fn ingest_rejects_withdrawals_without_a_disproving_line() {
+    crate::isolated_path::set();
     let run = setup("withdrawn");
     let bare = lens_result(
         &run,
@@ -462,6 +473,7 @@ fn ingest_rejects_withdrawals_without_a_disproving_line() {
 
 #[test]
 fn ingest_rejects_results_not_bound_to_the_packet_or_plan() {
+    crate::isolated_path::set();
     let run = setup("binding");
     let mut wrong_packet = lens_result(&run, json!([]), json!([]));
     wrong_packet["packetDigest"] = json!(format!("sha256:{}", "0".repeat(64)));
@@ -482,6 +494,7 @@ fn ingest_rejects_results_not_bound_to_the_packet_or_plan() {
 
 #[test]
 fn ingest_rejects_a_working_tree_that_drifted_from_the_frozen_revision() {
+    crate::isolated_path::set();
     let run = setup("drift");
     fs::write(
         run.root.join("src/lib.rs"),
@@ -497,6 +510,7 @@ fn ingest_rejects_a_working_tree_that_drifted_from_the_frozen_revision() {
 
 #[test]
 fn a_tampered_or_foreign_receipt_is_not_counted() {
+    crate::isolated_path::set();
     let run = setup("tamper");
     ingest_fixture(&run, lens_result(&run, json!([]), json!([])), "upheld");
     let receipt_path = run
@@ -525,6 +539,7 @@ fn a_tampered_or_foreign_receipt_is_not_counted() {
 
 #[test]
 fn a_hand_set_lenses_ran_claim_is_not_an_ingested_lens() {
+    crate::isolated_path::set();
     let run = setup("handedit");
     // Without a receipt the recomputed verdict ignores whatever report.json claims.
     let mut report: Value =
@@ -545,6 +560,7 @@ fn a_hand_set_lenses_ran_claim_is_not_an_ingested_lens() {
 #[cfg(unix)]
 #[test]
 fn epoch_key_is_private_and_loose_permissions_are_refused() {
+    crate::isolated_path::set();
     use std::os::unix::fs::PermissionsExt;
     let dir = temp_dir("epoch").join("run");
     let digest = create_epoch(&dir).unwrap();
@@ -579,6 +595,7 @@ fn run_deterministic(benchmark: Value) -> rightkit_code_audit_engine::ExecutionR
 
 #[test]
 fn unqualified_provider_blocks_clean_only_when_required_for_clean_claim() {
+    crate::isolated_path::set();
     let required = run_deterministic(json!({"status":"unproven","requiredForCleanClaim":true}));
     assert!(required
         .gaps
@@ -607,6 +624,7 @@ fn unqualified_provider_blocks_clean_only_when_required_for_clean_claim() {
 
 #[test]
 fn oversized_file_is_chunked_not_truncated_and_stays_covered() {
+    crate::isolated_path::set();
     // The file exceeds the per-file chunk size, so it is split on line
     // boundaries into consecutive chunks of the same packet; every chunk is
     // present, so the packet proves the file was examined.
@@ -636,6 +654,7 @@ fn oversized_file_is_chunked_not_truncated_and_stays_covered() {
 
 #[test]
 fn an_unreadable_denominator_file_leaves_a_named_coverage_gap() {
+    crate::isolated_path::set();
     // A file the packet cannot excerpt (non-UTF-8 here) is omitted with a
     // reason and never counts as examined, whatever the submitter attests.
     let run = setup_files(
@@ -670,6 +689,7 @@ fn an_unreadable_denominator_file_leaves_a_named_coverage_gap() {
 
 #[test]
 fn finding_summary_carries_confidence_and_verify_status() {
+    crate::isolated_path::set();
     let run = setup("triage-fields");
     let result = lens_result(&run, json!([finding("a - b", 2)]), json!([]));
     let ingested = ingest_fixture(&run, result, "unresolved");

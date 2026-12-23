@@ -1,3 +1,6 @@
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -44,6 +47,7 @@ fn generated(candidates: Value) -> ProviderResult {
 
 #[test]
 fn adapter_preserves_top_level_nested_ranges_and_unresolved_locations() {
+    crate::isolated_path::set();
     let root = fixture();
     fs::write(
         root.join("src/data.ts"),
@@ -105,6 +109,7 @@ fn adapter_preserves_top_level_nested_ranges_and_unresolved_locations() {
 
 #[test]
 fn safe_source_mapping_redacts_secrets_but_digest_binds_original_evidence() {
+    crate::isolated_path::set();
     let root = fixture();
     let rows = scanner_candidates(
         &root,
@@ -137,6 +142,7 @@ fn candidate(id: &str) -> ScannerCandidate {
 
 #[test]
 fn equivalence_requires_same_provider_context_and_case_preserved_evidence() {
+    crate::isolated_path::set();
     let base = candidate("base");
     let duplicate = candidate("duplicate");
     let mut other_file = candidate("file");
@@ -186,6 +192,7 @@ fn equivalence_requires_same_provider_context_and_case_preserved_evidence() {
 
 #[test]
 fn duplicate_ids_never_disappear_during_adapter_or_plan_construction() {
+    crate::isolated_path::set();
     let root = fixture();
     let result = generated(
         json!([{"id":"duplicate","file":"a.ts","line":1},{"id":"duplicate","file":"b.ts","line":1}]),
@@ -205,6 +212,7 @@ fn duplicate_ids_never_disappear_during_adapter_or_plan_construction() {
 
 #[test]
 fn malformed_partial_batch_ids_are_errors_instead_of_missing_work_or_panics() {
+    crate::isolated_path::set();
     let rows = vec![candidate("known"), candidate("duplicate-observation")];
     let plan = build_adjudication_plan(&rows, &TriageContext::default(), "sha256:parent").unwrap();
     let batch = &plan.batches[0];
@@ -239,6 +247,7 @@ fn data_rules(source: &str) -> Vec<Value> {
 
 #[test]
 fn redis_retention_uses_bound_library_receiver_key_and_positive_ttl() {
+    crate::isolated_path::set();
     let prelude = "import { createClient } from 'redis';\nconst redis = createClient();\n";
     for code in [
         "redis.set('session:' + id, value);",
@@ -278,6 +287,7 @@ fn redis_retention_uses_bound_library_receiver_key_and_positive_ttl() {
 
 #[test]
 fn injected_redis_parameters_bind_import_alias_and_function_scope() {
+    crate::isolated_path::set();
     let source = r#"import type { RedisClientType as SessionClient } from 'redis';
 function save(redis: SessionClient, id: string, value: string) {
   redis.set(`session:${id}`, value);
@@ -305,6 +315,7 @@ function safe(redis: SessionClient, value: string) { redis.set('session:safe', v
 
 #[test]
 fn injected_redis_proof_does_not_cross_block_or_arrow_parameter_shadows() {
+    crate::isolated_path::set();
     let source = r#"import type { RedisClientType } from 'redis';
 function save(redis: RedisClientType, items: Array<Map<string, string>>) {
   redis.set('session:before', 'real');
@@ -331,6 +342,7 @@ function save(redis: RedisClientType, items: Array<Map<string, string>>) {
 
 #[test]
 fn loop_header_lexical_bindings_preserve_real_redis_writes_before_and_after_loop() {
+    crate::isolated_path::set();
     let source = |header: &str| {
         format!(
         "import type {{ RedisClientType }} from 'redis';\nfunction save(redis: RedisClientType, maps: Array<Map<string, string>>) {{\n  redis.set('session:before', 'real');\n  for ({header}) {{\n    redis.set('session:loop', 'local');\n  }}\n  redis.set('session:after', 'real');\n}}\n"
@@ -358,6 +370,7 @@ fn loop_header_lexical_bindings_preserve_real_redis_writes_before_and_after_loop
 
 #[test]
 fn imported_redis_parameter_accepts_balanced_types_before_executable_body() {
+    crate::isolated_path::set();
     for return_type in [
         "Promise<void>",
         "Promise<{ value: string }>",
@@ -381,6 +394,7 @@ fn imported_redis_parameter_accepts_balanced_types_before_executable_body() {
 
 #[test]
 fn database_atomicity_requires_database_receiver_and_retains_unknown() {
+    crate::isolated_path::set();
     let prelude =
         "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n";
     let positive = data_rules(&format!("{prelude}function transfer() {{ prisma.account.update({{}}); prisma.ledger.create({{}}); }}"));
@@ -401,6 +415,7 @@ fn database_atomicity_requires_database_receiver_and_retains_unknown() {
 
 #[test]
 fn separate_same_line_redis_writes_keep_unique_instance_ids() {
+    crate::isolated_path::set();
     let rows = data_rules("import { createClient } from 'redis';\nconst redis = createClient();\nredis.set('session:a', a); redis.set('session:b', b);\n");
     let writes = rows
         .iter()
@@ -437,6 +452,7 @@ fn observed_batch_fixture() -> (
 
 #[test]
 fn authenticated_stage_receipt_binds_real_process_packet_source_and_verdict() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::native_providers::reasoning::security_adjudication::{
         stage_observation, validate_stage_observations,
     };
@@ -465,6 +481,7 @@ fn authenticated_stage_receipt_binds_real_process_packet_source_and_verdict() {
 
 #[test]
 fn source_delivery_never_counts_unread_ranges_or_skeleton_placeholders() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::native_providers::reasoning::security_adjudication::{
         stage_observation, validate_stage_observations,
     };
@@ -514,6 +531,7 @@ fn source_delivery_never_counts_unread_ranges_or_skeleton_placeholders() {
 
 #[test]
 fn authenticated_retries_keep_history_without_authorizing_changed_response() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::native_providers::reasoning::security_adjudication::{
         stage_observation, validate_stage_observations,
     };
@@ -537,6 +555,7 @@ fn authenticated_retries_keep_history_without_authorizing_changed_response() {
 
 #[test]
 fn data_reliability_and_release_proofs_omit_security_attacker_requirements() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::native_providers::reasoning::security_adjudication::{
         adjudicate_scanner_candidates_isolated, adjudication_work_items, confirmed_findings,
         ContextPolicy,

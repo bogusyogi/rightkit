@@ -219,6 +219,7 @@ fn preparation_without_owner_context_keeps_the_existing_denial() {
 
 #[test]
 fn apply_owner_resolves_runtime_capture_tool_to_the_pinned_canonical_path() {
+    crate::test_path::set();
     let probe_root = std::env::temp_dir();
     let Ok(resolved) = resolve_request(
         &probe_root,

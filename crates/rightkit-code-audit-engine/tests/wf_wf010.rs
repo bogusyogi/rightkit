@@ -7,6 +7,9 @@
 //! Requires the integrator to wire `pub mod wf_port;` (with `pub mod
 //! wf010;` inside it) into `rightkit_code_audit_engine`'s crate root.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -23,8 +26,34 @@ use rightkit_code_audit_engine::wf_port::wf010::runtime_module::{
 };
 use rightkit_code_audit_engine::wf_port::wf010::tool_identity::{qualify_tool, ToolStatus};
 
+// A fake `node` in this binary's own folder: it prints a version, exits 1 when `SECRET` reached
+// it and sleeps when the inline script asks for a timer. On Windows `node` stays a bare name that
+// the empty `PATH` cannot resolve, so the tests that need it skip.
+#[cfg(unix)]
 fn node_executable() -> String {
-    std::env::var("NODE_EXECUTABLE").unwrap_or_else(|_| "node".to_string())
+    static NODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NODE.get_or_init(|| {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("legion-fake-node-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let node = dir.join("node");
+        std::fs::write(
+            &node,
+            "#!/bin/sh\n\
+             case \"$2\" in *setTimeout*) exec /bin/sleep 60 ;; esac\n\
+             [ -n \"$SECRET\" ] && exit 1\n\
+             echo v0.0.0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+        node.to_str().unwrap().to_owned()
+    })
+    .clone()
+}
+
+#[cfg(not(unix))]
+fn node_executable() -> String {
+    "node".to_string()
 }
 
 fn node_available() -> bool {
@@ -41,6 +70,7 @@ fn node_available() -> bool {
 
 #[tokio::test]
 async fn qualify_tool_reports_missing_executable_for_unresolvable_command() {
+    crate::isolated_path::set();
     let result = qualify_tool(
         "definitely-not-a-real-executable-legion-wf010",
         &["--version".to_string()],
@@ -56,6 +86,7 @@ async fn qualify_tool_reports_missing_executable_for_unresolvable_command() {
 
 #[tokio::test]
 async fn qualify_tool_reports_available_with_first_output_line_as_version() {
+    crate::isolated_path::set();
     if !node_available() {
         eprintln!("skipping: node not available");
         return;
@@ -84,7 +115,14 @@ async fn qualify_tool_reports_available_with_first_output_line_as_version() {
 
 #[tokio::test]
 async fn qualify_tool_digests_the_executable_only_when_absolute_and_present() {
-    let result = qualify_tool("node", &["--version".to_string()], None, &[], 2000).await;
+    crate::isolated_path::set();
+    // The bare name resolves to the fake: the child's `PATH` is its folder and nothing else.
+    let folder = PathBuf::from(node_executable())
+        .parent()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let env = [("PATH".to_string(), folder)];
+    let result = qualify_tool("node", &["--version".to_string()], None, &env, 2000).await;
     // Relative/bare name ("node" resolved via PATH) never gets a digest,
     // matching JS `isAbsolute(executable) && existsSync(executable)`.
     assert_eq!(result.executable_digest, None);
@@ -96,6 +134,7 @@ async fn qualify_tool_digests_the_executable_only_when_absolute_and_present() {
 
 #[test]
 fn pick_environment_only_carries_allowlisted_keys() {
+    crate::isolated_path::set();
     let mut env = BTreeMap::new();
     env.insert("PATH".to_string(), "/a".to_string());
     env.insert("HOME".to_string(), "/b".to_string());
@@ -112,6 +151,7 @@ fn pick_environment_only_carries_allowlisted_keys() {
 
 #[test]
 fn blocked_helper_produces_a_canonical_blocked_receipt() {
+    crate::isolated_path::set();
     let spec = RunExternalSpec {
         provider: Some("x".to_string()),
         executable: "tool".to_string(),
@@ -125,6 +165,7 @@ fn blocked_helper_produces_a_canonical_blocked_receipt() {
 
 #[tokio::test]
 async fn external_process_runner_blocks_non_allowlisted_executables() {
+    crate::isolated_path::set();
     let spec = RunExternalSpec {
         provider: Some("x".to_string()),
         executable: "rm".to_string(),
@@ -147,6 +188,7 @@ async fn external_process_runner_blocks_non_allowlisted_executables() {
 
 #[tokio::test]
 async fn shell_execution_is_forbidden() {
+    crate::isolated_path::set();
     let spec = RunExternalSpec {
         provider: Some("x".to_string()),
         executable: node_executable(),
@@ -160,6 +202,7 @@ async fn shell_execution_is_forbidden() {
 
 #[tokio::test]
 async fn external_process_runs_with_sanitized_environment() {
+    crate::isolated_path::set();
     if !node_available() {
         eprintln!("skipping: node not available");
         return;
@@ -198,6 +241,7 @@ async fn external_process_runs_with_sanitized_environment() {
 
 #[tokio::test]
 async fn timeout_aborts_the_child_and_reports_timeout() {
+    crate::isolated_path::set();
     if !node_available() {
         eprintln!("skipping: node not available");
         return;
@@ -250,6 +294,7 @@ fn which_absolute(name: &str) -> Option<String> {
 
 #[test]
 fn resolve_repository_module_rejects_absolute_external_paths() {
+    crate::isolated_path::set();
     let root = PathBuf::from("/repo/root");
     assert_eq!(
         resolve_repository_module("/etc/evil.mjs", &root),
@@ -269,6 +314,7 @@ fn resolve_repository_module_rejects_absolute_external_paths() {
 
 #[test]
 fn reasoning_contract_providers_remain_unproven_when_reviewer_is_unavailable() {
+    crate::isolated_path::set();
     let outcome = host_hook_unavailable("security.adjudication", "reasoning-reviewer-unavailable");
     assert_eq!(outcome.status, "unproven");
     assert!(!outcome.complete);
@@ -280,6 +326,7 @@ fn reasoning_contract_providers_remain_unproven_when_reviewer_is_unavailable() {
 
 #[test]
 fn imported_artifact_provider_requires_its_artifact() {
+    crate::isolated_path::set();
     let empty = BTreeMap::new();
     let missing = run_imported_artifact("codeql", "codeql.sarif", &empty);
     assert_eq!(missing.status, "missing");
@@ -294,6 +341,7 @@ fn imported_artifact_provider_requires_its_artifact() {
 
 #[test]
 fn unsupported_runner_kind_reports_error() {
+    crate::isolated_path::set();
     let outcome = unsupported_runner("weird.provider", Some("made-up-kind"));
     assert_eq!(outcome.status, "error");
     assert!(!outcome.complete);
@@ -309,12 +357,14 @@ fn unsupported_runner_kind_reports_error() {
 
 #[test]
 fn verify_sealed_runtime_module_requires_script_and_digest() {
+    crate::isolated_path::set();
     let err = verify_sealed_runtime_module(None, None, &PathBuf::from("/pkg"), b"");
     assert_eq!(err, Err(RuntimeModuleError::MissingSealedRunner));
 }
 
 #[test]
 fn verify_sealed_runtime_module_rejects_escaping_paths() {
+    crate::isolated_path::set();
     let err = verify_sealed_runtime_module(
         Some("../../etc/evil.mjs"),
         Some("sha256:deadbeef"),
@@ -326,6 +376,7 @@ fn verify_sealed_runtime_module_rejects_escaping_paths() {
 
 #[test]
 fn verify_sealed_runtime_module_rejects_digest_mismatch() {
+    crate::isolated_path::set();
     let err = verify_sealed_runtime_module(
         Some("renderer.mjs"),
         Some("sha256:0000000000000000000000000000000000000000000000000000000000000000"),
@@ -340,6 +391,7 @@ fn verify_sealed_runtime_module_rejects_digest_mismatch() {
 
 #[test]
 fn verify_sealed_runtime_module_accepts_matching_digest_within_root() {
+    crate::isolated_path::set();
     let bytes = b"export const id = 'x'; export function render() {}";
     let digest = format!("sha256:{}", {
         use sha2::{Digest, Sha256};
@@ -357,6 +409,7 @@ fn verify_sealed_runtime_module_accepts_matching_digest_within_root() {
 
 #[test]
 fn verify_module_provider_id_rejects_mismatch_only_when_declared() {
+    crate::isolated_path::set();
     assert_eq!(verify_module_provider_id(None, "provider.x"), Ok(()));
     assert_eq!(
         verify_module_provider_id(Some("provider.x"), "provider.x"),
@@ -376,6 +429,7 @@ fn verify_module_provider_id_rejects_mismatch_only_when_declared() {
 
 #[test]
 fn registry_resolve_follows_aliases_then_requires_a_known_provider() {
+    crate::isolated_path::set();
     let mut by_id = BTreeMap::new();
     by_id.insert("security.credentials".to_string(), "provider-a");
     let mut aliases = BTreeMap::new();
@@ -396,6 +450,7 @@ fn registry_resolve_follows_aliases_then_requires_a_known_provider() {
 
 #[test]
 fn shipped_provider_aliases_resolve_to_shipped_providers() {
+    crate::isolated_path::set();
     // Every alias in the shipped `provider-aliases.json` must name a provider in
     // the shipped `providers.json`, and the internal-suite providers are reachable
     // by their short ids.
@@ -440,6 +495,7 @@ fn shipped_provider_aliases_resolve_to_shipped_providers() {
 
 #[test]
 fn registry_select_filters_out_non_selectable_providers() {
+    crate::isolated_path::set();
     let mut by_id = BTreeMap::new();
     by_id.insert("a".to_string(), (1, true));
     by_id.insert("b".to_string(), (2, false));
@@ -458,6 +514,7 @@ fn registry_select_filters_out_non_selectable_providers() {
 
 #[test]
 fn registry_select_propagates_unknown_provider_error() {
+    crate::isolated_path::set();
     let by_id: BTreeMap<String, bool> = BTreeMap::new();
     let aliases = BTreeMap::new();
     let err = select(&by_id, &aliases, &["ghost".to_string()], |_| true);

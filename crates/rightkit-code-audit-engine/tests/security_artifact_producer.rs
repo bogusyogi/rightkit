@@ -357,7 +357,7 @@ fn default_admission_denies_scanner_version_probe_and_target_even_without_sandbo
     let scanner = bin.join("opengrep");
     fs::write(
         &scanner,
-        "#!/bin/sh\ntouch \"$(dirname \"$0\")/process-started\"\nexit 0\n",
+        "#!/bin/sh\n/usr/bin/touch \"${0%/*}/process-started\"\nexit 0\n",
     )
     .unwrap();
     fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755)).unwrap();
@@ -596,6 +596,7 @@ fn heuristic_pack_providers_without_a_frozen_selector_are_unavailable_not_clean(
     ] {
         let result = SecurityProviderExecutor::default()
             .with_root(root.clone())
+            .with_producer(bare(&root))
             .execute(&provider(id), &inventory(&root))
             .unwrap();
         assert!(!result.complete, "{id}");

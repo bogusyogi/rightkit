@@ -4,6 +4,9 @@
 //! confirmed paths, and the gap clears only when the variant result is ingested
 //! and the follow-up's digest chain verifies against the parent.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -76,7 +79,16 @@ fn temp_dir(name: &str) -> PathBuf {
 
 /// Fixture Git effects stay inside this newly-created temporary repository.
 fn fixture_git(root: &Path, args: &[&str]) {
-    let mut command = rightkit_child_process::OwnedCommand::new("git");
+    // The system's own git: `PATH` is empty here.
+    let git = [
+        "/usr/bin/git",
+        "/opt/homebrew/bin/git",
+        r"C:\Program Files\Git\cmd\git.exe",
+    ]
+    .iter()
+    .find(|git| Path::new(git).is_file())
+    .expect("system git for fixtures");
+    let mut command = rightkit_child_process::OwnedCommand::new(git);
     command
         .command_mut()
         .current_dir(root)
@@ -774,6 +786,7 @@ fn confirmed_run_with_source(name: &str, db_source: &str) -> Run {
 
 #[test]
 fn adjudication_under_derived_context_policy_records_a_gap_not_an_attestation() {
+    crate::isolated_path::set();
     let run = setup("derived-context");
     let result = adjudication_result(&run, true);
     let mut result = result;
@@ -795,6 +808,7 @@ fn adjudication_under_derived_context_policy_records_a_gap_not_an_attestation() 
 
 #[test]
 fn adjudication_result_must_bind_each_verdict_to_its_isolated_child_packet() {
+    crate::isolated_path::set();
     let run = setup("child-binding");
     let mut result = adjudication_result(&run, true);
     result["verdicts"][0]["workItemId"] = json!("sha256:forged");
@@ -806,6 +820,7 @@ fn adjudication_result_must_bind_each_verdict_to_its_isolated_child_packet() {
 
 #[test]
 fn historical_batch_packet_without_child_items_remains_ingestable_as_derived() {
+    crate::isolated_path::set();
     let mut run = setup("legacy-batch-packet");
     // A historical packet predates stages: one plain verdict per candidate.
     let mut result = adjudication_result(&run, true);
@@ -835,6 +850,7 @@ fn historical_batch_packet_without_child_items_remains_ingestable_as_derived() {
 
 #[test]
 fn confirmed_verdict_leaves_the_pending_gap_and_compiles_a_scoped_followup() {
+    crate::isolated_path::set();
     let run = confirmed_run("scope");
     let before = recompute_run(&run.run).unwrap();
     assert_eq!(before.confirmed_security.len(), 1);
@@ -951,6 +967,7 @@ fn confirmed_verdict_leaves_the_pending_gap_and_compiles_a_scoped_followup() {
 
 #[test]
 fn ingesting_the_variant_result_clears_the_parent_gap() {
+    crate::isolated_path::set();
     let run = confirmed_run("clears");
     compile_followup(&run.run, &variant_spec())
         .unwrap()
@@ -995,6 +1012,7 @@ fn ingesting_the_variant_result_clears_the_parent_gap() {
 
 #[test]
 fn variant_findings_cannot_anchor_outside_the_frozen_analysis_scope() {
+    crate::isolated_path::set();
     let run = confirmed_run("out-of-scope-anchor");
     compile_followup(&run.run, &variant_spec())
         .unwrap()
@@ -1026,6 +1044,7 @@ fn variant_findings_cannot_anchor_outside_the_frozen_analysis_scope() {
 
 #[test]
 fn a_variant_result_with_no_variants_also_clears_the_gap() {
+    crate::isolated_path::set();
     let run = confirmed_run("none-found");
     compile_followup(&run.run, &variant_spec())
         .unwrap()
@@ -1046,6 +1065,7 @@ fn a_variant_result_with_no_variants_also_clears_the_gap() {
 
 #[test]
 fn omitting_the_variant_result_keeps_the_gap() {
+    crate::isolated_path::set();
     let run = confirmed_run("omitted");
     compile_followup(&run.run, &variant_spec())
         .unwrap()
@@ -1072,6 +1092,7 @@ fn omitting_the_variant_result_keeps_the_gap() {
 
 #[test]
 fn tampering_with_the_parent_digest_keeps_the_gap() {
+    crate::isolated_path::set();
     // (1) The parent plan.json seal no longer matches the executed parent plan.
     let run = confirmed_run("tamper-parent");
     compile_followup(&run.run, &variant_spec())
@@ -1122,6 +1143,7 @@ fn tampering_with_the_parent_digest_keeps_the_gap() {
 
 #[test]
 fn a_follow_up_scoped_to_other_paths_does_not_clear_the_gap() {
+    crate::isolated_path::set();
     let run = confirmed_run("rescoped");
     compile_followup(&run.run, &variant_spec())
         .unwrap()
@@ -1143,6 +1165,7 @@ fn a_follow_up_scoped_to_other_paths_does_not_clear_the_gap() {
 
 #[test]
 fn no_confirmed_findings_means_no_followup_and_no_gap() {
+    crate::isolated_path::set();
     let run = setup("unconfirmed");
     ingest_lens_result(
         &run.run,
@@ -1161,6 +1184,7 @@ fn no_confirmed_findings_means_no_followup_and_no_gap() {
 
 #[test]
 fn a_partitioned_variant_denominator_binds_every_part_and_needs_all_of_them() {
+    crate::isolated_path::set();
     let source = padded_db_source();
     // This exhaustive denominator intentionally exceeds a bounded audit's
     // default physical allowance. Size a disposable, unexecuted follow-up,
@@ -1365,6 +1389,7 @@ mod ledger_entries {
 
     #[test]
     fn absent_or_empty_ledger_is_incomplete_never_zero_complete() {
+        crate::isolated_path::set();
         let empty = ledger(&["a.rs", "b.rs"], Vec::new());
         assert!(matches!(empty.assess(), LedgerAssessment::Incomplete(_)));
         assert!(!empty.is_complete());
@@ -1375,6 +1400,7 @@ mod ledger_entries {
 
     #[test]
     fn examined_below_denominator_is_incomplete() {
+        crate::isolated_path::set();
         let partial = ledger(
             &["a.rs", "b.rs"],
             vec![entry("v1", "a.rs", VariantDisposition::Confirmed)],
@@ -1395,6 +1421,7 @@ mod ledger_entries {
 
     #[test]
     fn counts_must_derive_from_entries() {
+        crate::isolated_path::set();
         let mut forged = ledger(
             &["a.rs"],
             vec![entry("v1", "a.rs", VariantDisposition::Unresolved)],
