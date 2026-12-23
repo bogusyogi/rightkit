@@ -4,6 +4,10 @@
 
 Password-vault copies (#2521), capture exclusion and one-shot sound (#413), device-code sign-in (#1705) and the control lint (#2011).
 
+- RightKitCredentials: `AppLockCoordinator.approve(reason:)` passes only for an owner verified now, through `OwnerAuthenticating.authenticateFresh` (biometric reuse zero; an authenticator without it approves nothing). `SystemOwnerAuthentication(passesWhenPasscodeVanishes:)`.
+- RightKitHotkeys: `RightKitWatchedEventTap` (the tap is created again after wake, session return and unlock; handler latency is reported) and `RightKitSystemReturn`.
+- RightKitSystem: `RightKitProcesses.isVerifiedAlive`, which trusts no pid it cannot match by start time or working directory.
+- RightKitUpdate: `GitHubReleaseFeed(endpoint:)`, `MacDiskImage.withMounted` and `MacBundleIntegrity`.
 - RightKitVaultProvider: `VaultCopyBackend`, `VaultCopyIdentitySource` and `VaultWriter`, generic over `VaultCopyLibrary`, the small protocol an app's own C functions satisfy. They own the order (refuse, verify, open, run, close, zero), the answer parsing and the login filter. A field with a NUL byte is refused before any prompt. Prompt text stays with the app.
 - RightKitOverlay and RightKitAudio (rightkit#413): `RightKitOverlayPanelConfiguration.excludesFromCapture` (default off) and `RightKitOneShotSound.play(contentsOf:)`. Additive.
 - RightKitOAuth (rightkit#1705): the device-code polling interval is capped at the code's lifetime and no wait runs past expiry; `verification_uri` must be HTTPS (loopback HTTP allowed), and a `verification_uri_complete` that is not is dropped; closing the iOS verification page now ends `signIn` as cancelled after one more poll (two when the first answers `slow_down`) (`DeviceCodePresenting.isClosedByUser`, default false); the presenter no longer reads the pasteboard. RightKitOverlay: `isOnScreen` answers false, not nil, for a found window that is not on screen.

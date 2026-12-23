@@ -216,6 +216,50 @@ public enum MacAppRelauncher {
     }
 }
 
+/// A disk image mounted read-only for the length of one closure.
+public enum MacDiskImage {
+    /// Mounts `image` under `directory`, runs `body` with the mount point and always detaches, by force
+    /// when a plain detach fails. A failed mount throws ``UpdateError/toolFailed(tool:detail:)``.
+    public static func withMounted<T>(
+        _ image: URL, in directory: URL, runner: any ToolRunning = SystemToolRunner(), _ body: (URL) throws -> T
+    ) throws -> T {
+        let mountPoint = directory.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        try runner.run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mountPoint.path, image.path])
+        defer {
+            if (try? runner.run("/usr/bin/hdiutil", ["detach", mountPoint.path])) == nil {
+                _ = try? runner.run("/usr/bin/hdiutil", ["detach", "-force", mountPoint.path])
+            }
+        }
+        return try body(mountPoint)
+    }
+}
+
+/// Why a local copy of an app may not be installed.
+public enum MacBundleIntegrityFailure: Error, Equatable, Sendable {
+    case bundleIdentifierDiffers
+    case signatureUnreadable
+    case signatureNotIntact
+}
+
+/// A copy the running app itself made or kept: it must carry the same bundle identifier and an intact
+/// signature. It names no publisher, so a download is checked with ``DeveloperIDVerifier`` instead.
+public enum MacBundleIntegrity {
+    public static func verify(app: URL, bundleIdentifier: String?) throws {
+        guard let bundleIdentifier, Bundle(url: app)?.bundleIdentifier == bundleIdentifier else {
+            throw MacBundleIntegrityFailure.bundleIdentifierDiffers
+        }
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else {
+            throw MacBundleIntegrityFailure.signatureUnreadable
+        }
+        let flags = SecCSFlags(rawValue: UInt32(kSecCSStrictValidate) | UInt32(kSecCSCheckAllArchitectures) | UInt32(kSecCSCheckNestedCode))
+        guard SecStaticCodeCheckValidityWithErrors(code, flags, nil, nil) == errSecSuccess else {
+            throw MacBundleIntegrityFailure.signatureNotIntact
+        }
+    }
+}
+
 /// Stages, installs and relaunches a macOS app bundle in place.
 public struct MacAppInstaller: UpdateInstalling {
     public let installURL: URL
@@ -242,7 +286,7 @@ public struct MacAppInstaller: UpdateInstalling {
         try fm.createDirectory(at: staged.deletingLastPathComponent(), withIntermediateDirectories: true)
         switch artifact.pathExtension.lowercased() {
         case "dmg":
-            try withMounted(artifact, in: workDirectory) { mounted in
+            try MacDiskImage.withMounted(artifact, in: workDirectory, runner: runner) { mounted in
                 let source = mounted.appendingPathComponent(appName, isDirectory: true)
                 guard fm.fileExists(atPath: source.path) else {
                     throw UpdateError.verificationFailed("the disk image does not contain \(appName)")
@@ -294,18 +338,6 @@ public struct MacAppInstaller: UpdateInstalling {
     }
 
     // MARK: Helpers
-
-    private func withMounted(_ image: URL, in directory: URL, _ body: (URL) throws -> Void) throws {
-        let mountPoint = directory.appendingPathComponent("mount", isDirectory: true)
-        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-        try runner.run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mountPoint.path, image.path])
-        defer {
-            if (try? runner.run("/usr/bin/hdiutil", ["detach", mountPoint.path])) == nil {
-                _ = try? runner.run("/usr/bin/hdiutil", ["detach", "-force", mountPoint.path])
-            }
-        }
-        try body(mountPoint)
-    }
 
     private func findApp(named name: String, in directory: URL) -> URL? {
         let fm = FileManager.default

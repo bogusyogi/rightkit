@@ -150,4 +150,14 @@ private let newRelease = UpdateRelease(version: "2.0.0")
     #expect(throws: UpdateError.self) { try SystemToolRunner().run("/nonexistent/tool", []) }
     #expect((try? SystemToolRunner().run("/bin/echo", ["hi"])).map { String(decoding: $0, as: UTF8.self) } == "hi\n")
 }
+
+@Test func aCopyWithAnotherBundleIdentifierIsNotIntact() throws {
+    let missing = FileManager.default.temporaryDirectory.appendingPathComponent("absent-\(UUID().uuidString).app")
+    #expect(throws: MacBundleIntegrityFailure.bundleIdentifierDiffers) {
+        try MacBundleIntegrity.verify(app: missing, bundleIdentifier: "dev.example.app")
+    }
+    #expect(throws: MacBundleIntegrityFailure.bundleIdentifierDiffers) {
+        try MacBundleIntegrity.verify(app: missing, bundleIdentifier: nil)
+    }
+}
 #endif

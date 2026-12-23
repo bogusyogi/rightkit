@@ -171,6 +171,21 @@ public enum RightKitProcesses {
         return isSameProcess(actualStart: actual, expectedStart: startedAt, tolerance: tolerance)
     }
 
+    /// The strict form of ``isAlive(pid:startedAt:tolerance:)``: nothing is trusted unproven. With both
+    /// start times known they must match. Otherwise the live process must be in `workingDirectory`, and
+    /// with no directory to compare the answer is false.
+    public static func isVerifiedAlive(
+        pid: pid_t, startedAt: Date?, workingDirectory: String?, tolerance: TimeInterval = 5 * 60
+    ) -> Bool {
+        guard exists(pid: pid) else { return false }
+        if let startedAt, let actual = startTime(pid: pid) {
+            return isSameProcess(actualStart: actual, expectedStart: startedAt, tolerance: tolerance)
+        }
+        guard let workingDirectory, let live = currentDirectory(of: pid) else { return false }
+        return URL(fileURLWithPath: live).standardizedFileURL.path
+            == URL(fileURLWithPath: workingDirectory).standardizedFileURL.path
+    }
+
     /// The working directory of `pid`, or nil when it cannot be read.
     public static func currentDirectory(of pid: pid_t) -> String? {
         var info = proc_vnodepathinfo()

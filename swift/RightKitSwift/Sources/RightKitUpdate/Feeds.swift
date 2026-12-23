@@ -109,6 +109,7 @@ public struct GitHubReleaseFeed: UpdateFeed {
     public let assetPrefix: String?
     public let assetSuffix: String?
     public let apiBase: URL
+    private let endpoint: URL?
 
     public init(
         owner: String, repo: String, assetNames: [String] = [], assetPrefix: String? = nil, assetSuffix: String? = nil,
@@ -121,6 +122,22 @@ public struct GitHubReleaseFeed: UpdateFeed {
         self.assetSuffix = assetSuffix
         self.http = http
         self.apiBase = apiBase
+        self.endpoint = nil
+    }
+
+    /// A feed at a configured address that answers in the releases-latest form.
+    public init(
+        endpoint: URL, assetNames: [String] = [], assetPrefix: String? = nil, assetSuffix: String? = nil,
+        http: HTTPClient = HTTPClient(),
+    ) {
+        self.owner = ""
+        self.repo = ""
+        self.assetNames = assetNames
+        self.assetPrefix = assetPrefix
+        self.assetSuffix = assetSuffix
+        self.http = http
+        self.apiBase = endpoint
+        self.endpoint = endpoint
     }
 
     struct Release: Decodable {
@@ -139,7 +156,7 @@ public struct GitHubReleaseFeed: UpdateFeed {
     public func latest(etag: String?) async throws -> FeedResult {
         var headers = ["Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"]
         if let etag { headers["If-None-Match"] = etag }
-        let url = apiBase.appendingPathComponent("repos/\(owner)/\(repo)/releases/latest")
+        let url = endpoint ?? apiBase.appendingPathComponent("repos/\(owner)/\(repo)/releases/latest")
         let response: HTTPResponse
         do {
             response = try await http.send(HTTPRequest(url: url, headers: headers, timeout: 20, acceptedStatuses: [304]))
