@@ -2822,7 +2822,7 @@ fn remove_resident_json() {
         .and_then(|value| value.get("pid").and_then(Value::as_u64))
         == Some(u64::from(std::process::id()));
     if ours {
-        let _ = std::fs::remove_file(path);
+        crate::paths::remove_file_reporting(path, "resident.json");
     }
 }
 

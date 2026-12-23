@@ -11866,7 +11866,7 @@ fn atomic_review_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::fs::rename(&temp, path).map_err(|e| format!("vault export atomic replace failed: {e}"))
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
+        crate::paths::remove_file_reporting(&temp, "vault export temp file");
     }
     result
 }
