@@ -403,7 +403,7 @@ export function useDocuments(deps: {
         !isDirty(doc)
       );
     },
-    [isDirty],
+    [isDirty, openDocsRef],
   );
   const onSaveFlushed = useCallback(
     async (doc: LoadedDocument, options?: { silent?: boolean }) => {
