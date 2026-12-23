@@ -37,4 +37,28 @@ public object CallerPreparation {
         if (!bindingOf(links, packageName, signer)) return CallerDecision.Refused
         return CallerDecision.Accepted(links = links)
     }
+
+    /**
+     * [decide] over the engine's own answers: the relying party is the `rp_id` of a successful [relyingParty] answer, and the
+     * caller is bound only when a successful [appBinding] answer says `bound`.
+     */
+    public fun decideFromAnswers(
+        privileged: Boolean,
+        packageName: String,
+        relyingParty: () -> NativeCall,
+        signerDigests: () -> List<String>,
+        appBinding: (links: String, packageName: String, signerDigest: String) -> NativeCall,
+        fetchLinks: (String) -> String? = { rpId -> AssetLinks.fetch(rpId) },
+    ): CallerDecision =
+        decide(
+            privileged = privileged,
+            packageName = packageName,
+            relyingPartyId = { relyingParty().okText("rp_id") },
+            signerDigests = signerDigests,
+            bindingOf = { links, name, signer ->
+                val binding = appBinding(links, name, signer)
+                binding.ok && binding.json.optBoolean("bound", false)
+            },
+            fetchLinks = fetchLinks,
+        )
 }

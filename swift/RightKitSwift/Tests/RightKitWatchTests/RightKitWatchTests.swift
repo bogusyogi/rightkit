@@ -112,16 +112,20 @@ final class RightKitWatchTests: XCTestCase {
 
         // A distinct later modification, after the create has been seen and flushed.
         watcher.flush()
+        let flushed = watcher.lastEventId
         let handle = try FileHandle(forWritingTo: file)
         try handle.seekToEnd(); try handle.write(contentsOf: Data("two".utf8)); try handle.close()
-        let before = recorder.events.count
         let modified = await recorder.wait { event in
-            guard case let .item(p, k, _) = event else { return false }
-            return p == file.path && k.contains(.modified) && recorder.events.firstIndex(of: event).map { $0 >= before } ?? false
+            guard case let .item(p, k, id) = event else { return false }
+            return p == file.path && k.contains(.modified) && id.rawValue > flushed.rawValue
         }
         XCTAssertNotNil(modified, "no modify event after append; saw \(recorder.events)")
         XCTAssertGreaterThan(watcher.lastEventId.rawValue, 0)
-        XCTAssertEqual(watcher.lastEventId, recorder.events.compactMap(\.eventID).max())
+        // The watcher's own mark can run ahead of the recorder by the events still in the stream.
+        let latest = await recorder.wait {
+            $0.eventID == watcher.lastEventId && $0.eventID == recorder.events.compactMap(\.eventID).max()
+        }
+        XCTAssertNotNil(latest, "the last event never arrived; saw \(recorder.events)")
     }
 
     func testReplaysHistoryFromSavedEventIDThenReportsHistoryDone() async throws {

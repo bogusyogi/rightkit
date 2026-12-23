@@ -21,9 +21,10 @@
 //!
 //! The keys are generated here and are never derived from anything of the owner's. They are written only after the package
 //! has been checked, and the package last: a half-finished enrolment leaves no package, so the machine is not enrolled.
+use std::io::{BufRead, Read, Write};
 use std::path::Path;
 
-use rightkit_vault_sync::{DeviceId, NewDeviceSession, PairingOffer};
+use rightkit_vault_sync::{DeviceId, NewDeviceSession, PairingOffer, MAX_WRONG_CODES};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -214,4 +215,87 @@ impl Enrollment {
             expires_at: body.expires_at,
         })
     }
+}
+
+/// What the person at the terminal reads during [`enroll_interactive`], in this order. Each is printed on its own line,
+/// except [`code`](Self::code), which the six digits follow on the same line.
+pub struct EnrollPrompts<'a> {
+    /// Before message 1.
+    pub request: &'a str,
+    /// Asks for message 2.
+    pub offer: &'a str,
+    /// Before message 3.
+    pub reveal: &'a str,
+    /// Leads this machine's six digits, with any space it needs.
+    pub code: &'a str,
+    /// Says what to do with those digits.
+    pub compare: &'a str,
+    /// Asks for the app's six digits.
+    pub confirm: &'a str,
+    /// The digits typed do not match.
+    pub mismatch: &'a str,
+    /// The error once every try is used.
+    pub refused: &'a str,
+    /// Asks for message 4.
+    pub package: &'a str,
+}
+
+fn say(output: &mut impl Write, line: &str) -> Result<(), String> {
+    writeln!(output, "{line}").map_err(|e| format!("the output could not be written: {e}"))
+}
+
+/// One line of the person's, trimmed, at most [`MAX_MESSAGE_BYTES`]. An end of input is an error: enrolling needs a
+/// person.
+fn ask_line(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    prompt: &str,
+) -> Result<String, String> {
+    say(output, prompt)?;
+    let mut line = String::new();
+    let read = Read::take(&mut *input, MAX_MESSAGE_BYTES)
+        .read_line(&mut line)
+        .map_err(|e| format!("standard input could not be read: {e}"))?;
+    if read == 0 {
+        return Err("standard input ended before the enrollment was finished".to_string());
+    }
+    Ok(line.trim().to_string())
+}
+
+/// The whole enrolment with a person at a terminal: the four messages in order, the app's digits asked for within the
+/// attempt budget, and the package checked at the time it arrives.
+pub fn enroll_interactive(
+    dir: &StateDir,
+    key_file: &Path,
+    label: &str,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    prompts: &EnrollPrompts<'_>,
+) -> Result<Enrolled, String> {
+    let mut enrollment = Enrollment::start(dir, label)?;
+    say(output, prompts.request)?;
+    say(output, enrollment.request())?;
+
+    let offer = ask_line(input, output, prompts.offer)?;
+    let (reveal, code) = enrollment.receive_offer(&offer)?;
+    say(output, prompts.reveal)?;
+    say(output, &reveal)?;
+    say(output, &format!("{}{code}", prompts.code))?;
+    say(output, prompts.compare)?;
+
+    let mut confirmed = false;
+    for _ in 0..MAX_WRONG_CODES {
+        confirmed = enrollment.confirm_code(&ask_line(input, output, prompts.confirm)?);
+        if confirmed {
+            break;
+        }
+        say(output, prompts.mismatch)?;
+    }
+    if !confirmed {
+        return Err(prompts.refused.to_string());
+    }
+
+    let package = ask_line(input, output, prompts.package)?;
+    // The clock is read now, not at the start: the credential is issued while the ceremony runs.
+    enrollment.finish(dir, key_file, &package, super::unix_now())
 }

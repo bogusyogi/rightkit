@@ -9,3 +9,4 @@ export * from "./bridge.js";
 export * from "./commands.js";
 export * from "./hover.js";
 export * from "./tone.js";
+export * from "./idle.js";

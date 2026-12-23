@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/waitlist-worker",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Cloudflare Worker that captures waitlist email signups in KV, rate-limits per IP and sends an optional Resend confirmation email.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -10,6 +10,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./cors": {
+      "types": "./dist/cors.d.ts",
+      "import": "./dist/cors.js"
+    },
+    "./rate-limit": {
+      "types": "./dist/rate-limit.d.ts",
+      "import": "./dist/rate-limit.js"
     }
   },
   "files": [

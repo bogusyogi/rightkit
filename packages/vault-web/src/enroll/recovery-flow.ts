@@ -46,6 +46,8 @@ export interface Recovery extends Observable<RecoveryState> {
   /** The recovery is finished and the new code saved: end the enroll worker and open the vault. */
   readonly finished: () => void;
   readonly cancel: () => void;
+  /** Leave the flow: forget the attempt and every field, and end the enroll worker. */
+  readonly leave: () => void;
 }
 
 const EMPTY: RecoveryFields = { account: "", code: "", anchor: "", generation: "", password: "", secretKey: "" };
@@ -137,6 +139,12 @@ export function createRecovery(options: RecoveryOptions): Recovery {
       bundle = "";
       show(store.getState().stage, EMPTY);
       void client.call("recover_cancel", {}).catch(() => undefined);
+    },
+    leave() {
+      attempt.forget();
+      bundle = "";
+      show(store.getState().stage, EMPTY);
+      client.stop();
     },
   };
 }

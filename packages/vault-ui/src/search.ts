@@ -68,8 +68,9 @@ export type SearchClient = ReturnType<typeof createSearchClient>;
 
 export type SearchStatus = "searching" | "ready" | "failed";
 
-export interface VaultSearchOptions {
-  search: SearchClient;
+export interface VaultSearchOptions<Hit = ItemSummary> {
+  /** `createSearchClient`, or another host's search with its own hit shape. */
+  search: { items: (request: SearchRequest) => Promise<readonly Hit[]> };
   guard: ViewGuard;
   request: SearchRequest;
   /** How long typing settles before the engine is asked. */
@@ -82,21 +83,23 @@ export interface VaultSearchOptions {
  * The engine's answer to the newest request. `hits` is undefined until the first answer, and stays while a later request
  * is under way or has failed. An earlier request's answer or failure is dropped.
  */
-export function useVaultSearch({ search, guard, request, delayMs, revision }: VaultSearchOptions) {
+export function useVaultSearch<Hit = ItemSummary>({ search, guard, request, delayMs, revision }: VaultSearchOptions<Hit>) {
   const [latest] = useState(createLatest);
-  const [hits, setHits] = useState<readonly ItemSummary[] | undefined>();
+  const [hits, setHits] = useState<readonly Hit[] | undefined>();
   const [status, setStatus] = useState<SearchStatus>("searching");
+  // What the guard said about the newest request, when it was refused.
+  const [error, setError] = useState("");
   // The request by value: an equal request built on a later render does not ask again.
   const asked = JSON.stringify(request);
 
   useEffect(() => {
     setStatus("searching");
     return latest.run(
-      (current) => guard(() => search.items(JSON.parse(asked) as SearchRequest), () => { if (current()) setStatus("failed"); }),
-      (found) => { setHits(found); setStatus("ready"); },
+      (current) => guard(() => search.items(JSON.parse(asked) as SearchRequest), (message) => { if (current()) { setStatus("failed"); setError(message); } }),
+      (found) => { setHits(found); setStatus("ready"); setError(""); },
       delayMs,
     );
   }, [latest, search, guard, asked, delayMs, revision]);
 
-  return { hits, status } as const;
+  return { hits, status, error } as const;
 }

@@ -4,7 +4,7 @@
 // sendCompose, sendComposeArchive and doSaveDraft to your buttons, its scheduleAutosave to the
 // `input` event of the element around the From, recipient, subject and body fields, and pass its
 // scheduleCompose to schedule.confirm.
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { colorFor, initialOf } from "../lib/mail.js";
 import { plainToHtml, replaceSignatureBlock } from "../lib/html.js";
 import { splitRecipientList } from "../lib/composeSession.js";
@@ -386,6 +386,8 @@ export function useComposeDrafts() {
     nonce: d.nonce,
     subject: d.subject,
     to: d.to,
+    /** The subject, else the recipients; empty when neither is set. The host words the fallback. */
+    label: d.subject.trim() || d.to.trim(),
     restore: () => restore(d.nonce),
   }));
 }
@@ -443,6 +445,14 @@ export function useComposeModel() {
   const aiAction = (id: AiAction, label: string) => ({ id, label, run: () => form.runComposeAi(id) });
   const labels = mailLabels();
 
+  // Files dragged in from the desktop attach, wherever on the drawer they land.
+  const takeFiles = (e: DragEvent) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "drop") form.addComposeAttachments(e.dataTransfer.files);
+  };
+
   return {
     draft: compose,
     fromOptions,
@@ -461,6 +471,8 @@ export function useComposeModel() {
     },
     attachments: compose?.attachments ?? [],
     addAttachments: form.addComposeAttachments,
+    /** Spread on the drawer's root element: a file dropped anywhere on it attaches. */
+    dropProps: { onDragOverCapture: takeFiles, onDropCapture: takeFiles },
     removeAttachment: form.removeComposeAttachment,
     recipients: {
       change: form.onRecipientChange,

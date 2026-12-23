@@ -1,20 +1,17 @@
-import { useCallback, useMemo, useRef, useState } from "react";
 import { AudioLines, Check, Images, Link2, Plus, Text, Video } from "lucide-react";
-import { useSegmentedControl } from "@rightkit/react-shell/headless";
-import type { AudioQuality, MediaSpec, VideoQuality } from "../contract.js";
-import type { ProfileImagesResponse } from "../contract.js";
-import { formatInvokeError } from "../lib/errorMessage.js";
+import type {
+  AudioQuality,
+  MediaSpec,
+  ProfileImagesResponse,
+  VideoQuality,
+} from "../contract.js";
 import { invoke } from "../lib/ipc/index.js";
-import { isPlaylistUrl, playlistQueuedNotice, type PlaylistResponse } from "../lib/playlistUrl.js";
+import type { PlaylistResponse } from "../lib/playlistUrl.js";
+import type { MediaMode } from "../lib/mediaSelection.js";
 import {
-  imageSpecForInputs,
-  isProfileUrl,
-  mediaKindForInputs,
-  mediaSpecForMode,
-  needsAuthPlatform,
-  splitImageLines,
-  type MediaMode,
-} from "../lib/mediaSelection.js";
+  usePasteBarController,
+  type PasteBarClient,
+} from "../controllers/usePasteBarController.js";
 import { libraryAppName as hostAppName } from "../../host.js";
 
 type PasteBarProps = {
@@ -36,6 +33,12 @@ const OUTPUT_MODES = [
   { value: "images", label: "Save images", Icon: Images },
 ] as const;
 
+const PASTE_CLIENT: PasteBarClient = {
+  submitProfileImages: (url) => invoke<ProfileImagesResponse>("submit_profile_images", { url }),
+  submitPlaylist: (url, media) => invoke<PlaylistResponse>("submit_playlist", { url, media }),
+  signIn: (platform, url) => invoke("sign_in", { platform, url }),
+};
+
 export function PasteBar({
   onAdd,
   onPickFiles,
@@ -44,157 +47,44 @@ export function PasteBar({
   pro = false,
   defaults,
 }: PasteBarProps) {
-  const draftRef = useRef<HTMLTextAreaElement>(null);
-  const [draft, setDraft] = useState("");
-  const [focused, setFocused] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [profileStatus, setProfileStatus] = useState<string | null>(null);
-  const [profileError, setProfileError] = useState<string | null>(null);
-  const [authPrompt, setAuthPrompt] = useState<{ platform: string; url: string } | null>(null);
-  // WS-5: "+ Transcript" upgrades an audio/video download to action:"both".
-  const [withTranscript, setWithTranscript] = useState(false);
-  const [mediaMode, setMediaMode] = useState<MediaMode>(defaults?.output ?? "transcribe");
-  const [videoQuality, setVideoQuality] = useState<VideoQuality>(defaults?.videoQuality ?? "p1080");
-  const [audioQuality, setAudioQuality] = useState<AudioQuality>(defaults?.audioQuality ?? "best");
-  const source = useMemo(() => mediaKindForInputs(draft), [draft]);
-  // Free tier caps video downloads at 1080p — 4K/source stay visible but
-  // Pro-marked, matching the Downloads & Files settings row.
-  const effectiveVideoQuality: VideoQuality =
-    !pro && (videoQuality === "p2160" || videoQuality === "source")
-      ? "p1080"
-      : videoQuality;
-  const unavailable = (mode: MediaMode) => {
-    if (!draft.trim()) return false;
-    // "Save images" needs at least one image-capable line; mixed drafts
-    // save images where they can and transcribe the rest (splitImageLines).
-    if (mode === "images") return splitImageLines(draft).image.length === 0;
-    return (
-      mode !== "transcribe" &&
-      (source.kind === "local" ||
-        (mode === "video" && (source.kind === "audio" || source.kind === "mixed")))
-    );
-  };
-  const modeUnavailable = unavailable(mediaMode);
-  const outputSegments = useSegmentedControl({
-    value: mediaMode,
-    options: OUTPUT_MODES.map(({ value }) => ({ value, disabled: unavailable(value) })),
-    onChange: setMediaMode,
-    label: "Output",
-    disabled: submitBlocked,
-  });
-  const help = modeUnavailable
-    ? source.kind === "local"
-      ? "Downloads require a media link."
-      : "This source provides audio only. Choose Audio."
-    : null;
-  /** Send one profile URL for a batch save. Returns true when the engine
-   * accepted it; a needs_auth reply opens the sign-in prompt instead. */
-  const sendProfile = useCallback(async (url: string): Promise<boolean> => {
-    try {
-      const response = await invoke<ProfileImagesResponse>("submit_profile_images", { url });
-      setAuthPrompt(null);
-      setProfileError(null);
-      setProfileStatus(`Queued ${response.accepted} posts from ${response.profile}`);
-      return true;
-    } catch (error) {
-      const message = formatInvokeError(error);
-      const platform = needsAuthPlatform(message);
-      setProfileStatus(null);
-      if (platform) {
-        setAuthPrompt({ platform, url });
-        setProfileError(null);
-      } else {
-        setAuthPrompt(null);
-        setProfileError(message);
-      }
-      return false;
-    }
-  }, []);
-  /** #251: send one playlist or channel URL; the engine queues one job per
-   * video with the chosen media spec. Returns true when it was accepted. */
-  const sendPlaylist = useCallback(async (url: string, media?: MediaSpec): Promise<boolean> => {
-    try {
-      const response = await invoke<PlaylistResponse>("submit_playlist", { url, media });
-      setAuthPrompt(null);
-      setProfileError(null);
-      setProfileStatus(playlistQueuedNotice(response));
-      return true;
-    } catch (error) {
-      setAuthPrompt(null);
-      setProfileStatus(null);
-      setProfileError(formatInvokeError(error));
-      return false;
-    }
-  }, []);
-  const addDraft = useCallback(async () => {
-    if (submitBlocked || modeUnavailable || submitting) return;
-    const inputText = draftRef.current?.value ?? draft;
-    const inputs = inputText
-      .split(/\r?\n/)
-      .map((value) => value.trim())
-      .filter(Boolean);
-    if (!inputs.length) return;
-    setSubmitting(true);
-    try {
-      if (mediaMode !== "images" && inputs.length === 1 && isPlaylistUrl(inputs[0])) {
-        const playlistSpec = mediaSpecForMode(
-          mediaMode,
-          effectiveVideoQuality,
-          mediaKindForInputs(inputText),
-          audioQuality,
-          pro && withTranscript,
-        );
-        if (await sendPlaylist(inputs[0], playlistSpec)) {
-          setDraft((current) => (current === inputText ? "" : current));
-        }
-        return;
-      }
-      if (mediaMode === "images" && inputs.length === 1 && isProfileUrl(inputs[0])) {
-        // #248: a profile link batch-saves its newest posts through the engine.
-        if (await sendProfile(inputs[0])) {
-          setDraft((current) => (current === inputText ? "" : current));
-        }
-        return;
-      }
-      if (mediaMode === "images") {
-        // Per line: image-capable links save images; the rest transcribe.
-        const { image, other } = splitImageLines(inputText);
-        const imageOk = image.length ? await onAdd(image, imageSpecForInputs(image.join("\n"))) : true;
-        const otherOk = other.length ? await onAdd(other, undefined) : true;
-        if (imageOk && otherOk) {
-          setDraft((current) => (current === inputText ? "" : current));
-        }
-        return;
-      }
-      const spec = mediaSpecForMode(
-        mediaMode,
-        effectiveVideoQuality,
-        mediaKindForInputs(inputText),
-        audioQuality,
-        pro && withTranscript,
-      );
-      if (await onAdd(inputs, spec)) {
-        setDraft((current) => (current === inputText ? "" : current));
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  }, [
-    audioQuality,
+  const {
+    draftRef,
     draft,
-    effectiveVideoQuality,
-    mediaMode,
-    modeUnavailable,
-    onAdd,
-    pro,
-    sendPlaylist,
-    sendProfile,
-    submitBlocked,
+    setDraft,
+    focused,
+    setFocused,
     submitting,
+    profileStatus,
+    profileError,
+    authPrompt,
     withTranscript,
-  ]);
-  const imageFallback =
-    mediaMode === "images" && splitImageLines(draft).other.length > 0;
+    setWithTranscript,
+    mediaMode,
+    setVideoQuality,
+    audioQuality,
+    setAudioQuality,
+    effectiveVideoQuality,
+    modeUnavailable,
+    unavailable,
+    unavailableReason,
+    outputSegments,
+    imageFallback,
+    addDraft,
+    openAuthSignIn,
+    retryAuthProfile,
+  } = usePasteBarController({
+    client: PASTE_CLIENT,
+    onAdd,
+    submitBlocked,
+    pro,
+    defaults,
+  });
+  const help =
+    unavailableReason === "local"
+      ? "Downloads require a media link."
+      : unavailableReason === "audio_only"
+        ? "This source provides audio only. Choose Audio."
+        : null;
   return (
     <div className="entry">
       <div className="addr" data-submit-blocked={submitBlocked ? "true" : "false"}>
@@ -351,23 +241,13 @@ export function PasteBar({
           Sign in to {authPrompt.platform} to save this profile&rsquo;s images.{" "}
           <button
             type="button"
-            onClick={() => {
-              void invoke("sign_in", {
-                platform: authPrompt.platform.toLowerCase(),
-                url: authPrompt.url,
-              }).catch((error) => setProfileError(formatInvokeError(error)));
-            }}
+            onClick={openAuthSignIn}
           >
             Sign in
           </button>{" "}
           <button
             type="button"
-            onClick={() => {
-              const { url } = authPrompt;
-              void sendProfile(url).then((ok) => {
-                if (ok) setDraft((current) => (current.trim() === url ? "" : current));
-              });
-            }}
+            onClick={retryAuthProfile}
           >
             I&rsquo;ve signed in
           </button>

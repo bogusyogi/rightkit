@@ -1,0 +1,277 @@
+import { useCallback, useRef } from "react";
+import type { DisplayJob, MediaSpec } from "../contract.js";
+import { alreadyQueuedNotice, duplicatesOf } from "../lib/alreadyQueued.js";
+import { addJobsFailure, formatInvokeError } from "../lib/errorMessage.js";
+import { insertAccepted } from "../lib/jobState.js";
+import { isMac } from "../lib/platform.js";
+import type { QueueClient } from "./queueClient.js";
+import type { QueueStore } from "./useQueueStore.js";
+
+export interface QueueActionLabels {
+  /** Summary after a bulk clear that could not remove every job. */
+  notRemoved?: (count: number) => string;
+}
+
+const defaultNotRemoved = (count: number) =>
+  `${count} job(s) could not be removed; they were kept in the queue.`;
+
+export interface RetryGroup {
+  media: MediaSpec | null;
+  jobs: DisplayJob[];
+}
+
+/** Failed jobs that can be retried blind, grouped per MediaSpec (sign-in failures are left). */
+export function retryGroups(jobs: readonly DisplayJob[]): RetryGroup[] {
+  const failed = jobs.filter((j) => j.stage === "error" && !j.needs_auth);
+  const groups = new Map<string, RetryGroup>();
+  for (const j of failed) {
+    const key = JSON.stringify(j.media ?? null);
+    const group = groups.get(key) ?? { media: j.media ?? null, jobs: [] };
+    group.jobs.push(j);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/** Remove, cancel, re-run, clear and retry over the queue store. */
+export function useQueueActions(args: {
+  client: QueueClient;
+  store: QueueStore;
+  notify: (message: string | null) => void;
+  reportError: (message: string) => void;
+  labels?: QueueActionLabels;
+  /** A re-run from the detail view queued a job: the host leaves the detail view. */
+  onDetailRerun?: () => void;
+}) {
+  const { store, notify, reportError, onDetailRerun } = args;
+  const { jobs, setJobs, jobsRef, earlyEventsRef, touchedRef, removedRef, insertJobs } = store;
+  const clientRef = useRef(args.client);
+  clientRef.current = args.client;
+  const notRemovedRef = useRef(defaultNotRemoved);
+  notRemovedRef.current = args.labels?.notRemoved ?? defaultNotRemoved;
+
+  // Remove a job from the capture queue. Saved files are untouched.
+  const removeJob = useCallback(
+    async (id: string) => {
+      const removed = jobsRef.current.find((j) => j.id === id);
+      removedRef.current.add(id);
+      setJobs((js) => js.filter((j) => j.id !== id));
+      try {
+        await clientRef.current.removeJob(id);
+      } catch (e) {
+        // Failed removal must restore visibility — the backend kept the job,
+        // so hiding it would be a permanent phantom. Events buffered while
+        // the row was hidden (e.g. it reached done) fold back in.
+        removedRef.current.delete(id);
+        if (removed) {
+          setJobs((js) =>
+            js.some((j) => j.id === id) ? js : insertAccepted(js, [removed], earlyEventsRef.current),
+          );
+          touchedRef.current.add(id);
+        }
+        reportError(formatInvokeError(e));
+      }
+    },
+    [reportError],
+  );
+
+  // Stop an in-flight job. It stays in the list (as cancelled) so the user can
+  // re-run or dismiss it deliberately. `cancelling` marks the in-flight
+  // request; the terminal event acknowledgement clears it.
+  const cancelJob = useCallback(
+    async (id: string) => {
+      setJobs((js) => js.map((j) => (j.id === id ? { ...j, cancelling: true } : j)));
+      try {
+        await clientRef.current.cancelJob(id);
+      } catch (e) {
+        setJobs((js) => js.map((j) => (j.id === id ? { ...j, cancelling: false } : j)));
+        reportError(formatInvokeError(e));
+      }
+    },
+    [reportError],
+  );
+
+  // Re-run a source by re-submitting it — the single re-run path for the whole
+  // app, so there is one id scheme, one dedup pass, and the new job always
+  // lands in the store.
+  const rerunSource = useCallback(
+    async (input: string, media?: MediaSpec) => {
+      try {
+        const added = await clientRef.current.addJobs([input], media ?? null);
+        insertJobs(added);
+        return added;
+      } catch (e) {
+        const failed = addJobsFailure(e);
+        insertJobs(failed.accepted);
+        notify(alreadyQueuedNotice(duplicatesOf(e)));
+        reportError(failed.message);
+        return [];
+      }
+    },
+    [insertJobs, notify, reportError],
+  );
+
+  const rerunJob = useCallback(
+    (job: DisplayJob) => {
+      void rerunSource(job.input, job.media ?? undefined);
+    },
+    [rerunSource],
+  );
+
+  // Re-run from the detail view, then return to the queue so the freshly
+  // queued job is visible (the detail view can't show queue state).
+  const rerunFromDetail = useCallback(
+    async (input: string) => {
+      const added = await rerunSource(input);
+      if (added.length) onDetailRerun?.();
+    },
+    [rerunSource, onDetailRerun],
+  );
+
+  // Bulk `remove_job` over many ids is best-effort cleanup. Failed removals
+  // restore visibility — the backend kept those jobs, so the UI must too (no
+  // phantom rows). One summary line surfaces the count.
+  const removeMany = useCallback(
+    async (removed: DisplayJob[], hide: (js: DisplayJob[]) => DisplayJob[]) => {
+      if (!removed.length) return;
+      for (const j of removed) removedRef.current.add(j.id);
+      setJobs(hide);
+      const failedIds = (
+        await Promise.all(
+          removed.map((j) =>
+            clientRef.current
+              .removeJob(j.id)
+              .then(() => null)
+              .catch(() => j.id),
+          ),
+        )
+      ).filter((id): id is string => id !== null);
+      if (failedIds.length) {
+        const restore = removed.filter((j) => failedIds.includes(j.id));
+        for (const id of failedIds) removedRef.current.delete(id);
+        setJobs((js) => insertAccepted(js, restore, earlyEventsRef.current));
+        for (const j of restore) touchedRef.current.add(j.id);
+        reportError(notRemovedRef.current(failedIds.length));
+      }
+    },
+    [reportError],
+  );
+
+  // Drop every finished (done) job from the queue. History/files are untouched.
+  const clearCompleted = useCallback(
+    () =>
+      removeMany(
+        jobs.filter((j) => j.stage === "done"),
+        (js) => js.filter((j) => j.stage !== "done"),
+      ),
+    [jobs, removeMany],
+  );
+
+  // Drop every job from the queue (cancels any in-flight first via the backend).
+  const clearAll = useCallback(() => removeMany(jobs, () => []), [jobs, removeMany]);
+
+  // Re-run every errored job that can be retried blind. Replacements are
+  // submitted BEFORE the old rows are dropped, so a failed submit keeps the
+  // errored jobs visible; and each job's MediaSpec is preserved (grouped per
+  // spec — a single call's `media` applies to every input in it).
+  const retryAllFailed = useCallback(async () => {
+    const groups = retryGroups(jobs);
+    if (!groups.length) return;
+    // Each group is applied immediately after ITS acceptance: a later
+    // group's rejection must not hide already-accepted replacements (or
+    // re-submit them on the next retry), and a failed group keeps its old
+    // rows untouched.
+    const failures: string[] = [];
+    for (const group of groups) {
+      try {
+        const added = await clientRef.current.addJobs(
+          group.jobs.map((j) => j.input),
+          group.media,
+        );
+        const oldIds = new Set(group.jobs.map((j) => j.id));
+        // Old rows leave only after their replacements were accepted.
+        setJobs((js) =>
+          insertAccepted(
+            js.filter((j) => !oldIds.has(j.id)),
+            added,
+            earlyEventsRef.current,
+          ),
+        );
+        for (const j of added) touchedRef.current.add(j.id);
+        for (const id of oldIds) removedRef.current.add(id);
+        await Promise.all(
+          group.jobs.map((j) =>
+            clientRef.current.removeJob(j.id).catch((e) => {
+              // Surfaced, not swallowed (#95): the row stays visible in the
+              // error toast so the user knows the backend kept it.
+              failures.push(formatInvokeError(e));
+            }),
+          ),
+        );
+      } catch (e) {
+        // Partial accepts from a failed replacement stay out of the group
+        // swap; the message names the cause.
+        const failed = addJobsFailure(e);
+        notify(alreadyQueuedNotice(duplicatesOf(e)));
+        // A duplicates-only batch failed nothing; only a real message is an error.
+        if (failed.message) failures.push(failed.message);
+      }
+    }
+    // Errors aggregate: a later group's success must not clear an earlier
+    // group's failure — every rejected group still has its old rows.
+    if (failures.length) reportError(failures.join(" · "));
+  }, [jobs, notify, reportError]);
+
+  // After the user signs in and closes the sign-in browser, release any
+  // lingering profile browser so the cookie store can be read, then re-run.
+  const retryAfterSignin = useCallback(
+    async (j: DisplayJob, options?: { skipExport?: boolean }) => {
+      // macOS signs in inside the app's own window: export its cookies first.
+      // A failed export keeps the job waiting instead of retrying into the same
+      // auth error. Windows keeps the external browser and releases its profile.
+      if (isMac && j.needs_auth && !options?.skipExport) {
+        try {
+          await clientRef.current.completeSignIn(j.needs_auth);
+        } catch (e) {
+          reportError(String(e));
+          return;
+        }
+      } else {
+        try {
+          if (j.needs_auth && !options?.skipExport)
+            await clientRef.current.releaseAuthBrowser(j.needs_auth);
+        } catch {
+          /* best-effort; advisory locks need no release on non-Windows */
+        }
+      }
+      // Replace the waiting-on-sign-in job in place: the old row leaves
+      // only after the replacement was accepted — a failed submit keeps the
+      // "Needs sign-in" row visible instead of silently dropping it. The
+      // backend remove is best-effort; a failure there just yields a
+      // duplicate source row for one snapshot cycle.
+      try {
+        const added = await clientRef.current.addJobs([j.input], j.media ?? null);
+        insertJobs(added);
+        removedRef.current.add(j.id);
+        setJobs((js) => js.filter((x) => x.id !== j.id));
+        // Backend remove is still best-effort, but the failure reaches the toast.
+        await clientRef.current.removeJob(j.id).catch((e) => reportError(formatInvokeError(e)));
+      } catch (e) {
+        reportError(formatInvokeError(e));
+      }
+    },
+    [insertJobs, reportError],
+  );
+
+  return {
+    removeJob,
+    cancelJob,
+    rerunSource,
+    rerunJob,
+    rerunFromDetail,
+    clearCompleted,
+    clearAll,
+    retryAllFailed,
+    retryAfterSignin,
+  };
+}

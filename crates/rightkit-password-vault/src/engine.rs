@@ -1589,6 +1589,94 @@ mod adversarial_tests {
         (path, cmds, col_id)
     }
 
+    /// A key store two command sets share, as two runs of one host do.
+    struct SharedKeyStore(Arc<MemKeyStore>);
+    impl SecretKeyStore for SharedKeyStore {
+        fn load(&self) -> core::result::Result<Option<Zeroizing<Vec<u8>>>, String> {
+            self.0.load()
+        }
+        fn save(&self, key: &[u8]) -> core::result::Result<(), String> {
+            self.0.save(key)
+        }
+    }
+
+    #[test]
+    fn a_save_is_answered_and_a_failed_one_leaves_the_vault_readable(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let path = temp_vault_path("save-io");
+        let aside = path.with_extension("aside");
+        let store = Arc::new(MemKeyStore(Mutex::new(None)));
+        let engine = || {
+            VaultCommands::new(
+                path.clone(),
+                KdfParams::minimum(),
+                Box::new(SharedKeyStore(Arc::clone(&store))),
+            )
+        };
+        let sink: Sink = Arc::new(|_| {});
+        let run = |commands: &VaultCommands, method: &str, params: &Value| {
+            commands.call(method, params, false, &sink)
+        };
+        let titles = |commands: &VaultCommands| -> JobResult<Vec<String>> {
+            let listed = run(commands, "vault.list", &json!({}))?;
+            Ok(listed["items"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item["title"].as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default())
+        };
+        let password = json!({ "password": "synthetic master password" });
+
+        let vault = engine();
+        run(&vault, "vault.create", &password)?;
+        let collections = run(&vault, "vault.collections", &json!({}))?;
+        let mut input = json!({
+            "collection": collections["collections"][0]["id"],
+            "kind": "login",
+            "title": "Synthetic login",
+            "username": "tester@example.invalid",
+            "origins": ["https://login.example.invalid"],
+            "fields": {},
+            "secrets": { "password": "synthetic-value" },
+        });
+        let saved = run(&vault, "vault.save", &input)?;
+        assert_eq!(saved["kind"], "login");
+        assert_eq!(saved["title"], "Synthetic login");
+        assert_eq!(saved["username"], "tester@example.invalid");
+        assert_eq!(saved["revision"], 1);
+        let id = json!({ "id": saved["id"], "field": "password" });
+        let before = std::fs::read(&path)?;
+
+        // A folder where the vault file belongs makes the write fail after its temporary file is written.
+        std::fs::rename(&path, &aside)?;
+        std::fs::create_dir(&path)?;
+        input["title"] = json!("Never saved");
+        let refused = run(&vault, "vault.save", &input);
+        std::fs::remove_dir(&path)?;
+        std::fs::rename(&aside, &path)?;
+
+        let refused = refused.err().ok_or("the save did not fail")?;
+        assert_eq!(refused.code, "vault_io");
+        assert!(
+            std::fs::read(&path)? == before,
+            "a failed save changed the file"
+        );
+        assert_eq!(titles(&vault)?, ["Synthetic login"]);
+
+        let reopened = engine();
+        run(&reopened, "vault.unlock", &password)?;
+        assert_eq!(titles(&reopened)?, ["Synthetic login"]);
+        let read = run(&reopened, "vault.reveal", &id)?;
+        assert_eq!(read["value"], "synthetic-value");
+
+        std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
     #[test]
     fn an_attached_file_is_kept_sealed_until_no_version_refers_to_it(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {

@@ -3,7 +3,6 @@
  * calls and their shapes only. The access recovery code and the Secret Key cross it as the answer to one call each, to be
  * shown for a moment (the kit, on Reveal) or until the person has written them down (the code), and then dropped.
  */
-import { useState } from "react";
 import type { EngineCall } from "./engine.js";
 
 /** The commands of the recovery client. */
@@ -178,19 +177,4 @@ export async function spendSecrets<T>(
   } finally {
     drop();
   }
-}
-
-/** The password and Secret Key a restore or a drill takes, held only until the call that uses them returns. */
-export function useBackupSecrets() {
-  const [password, setPassword] = useState("");
-  const [secretKey, setSecretKey] = useState("");
-  return {
-    password,
-    secretKey,
-    setPassword,
-    setSecretKey,
-    ready: password !== "" && secretKey.trim() !== "",
-    spend: <T>(call: (password: string, secretKey: string) => Promise<T>) =>
-      spendSecrets(password, secretKey, call, () => { setPassword(""); setSecretKey(""); }),
-  };
 }

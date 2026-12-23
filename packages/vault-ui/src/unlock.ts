@@ -1,7 +1,8 @@
 /**
  * Creating or unlocking a vault. The typed password goes to the engine and is dropped as soon as the call returns,
- * whatever the answer, unless the engine only asks for the Secret Key too. A new account's recovery kit is held until
- * the owner acknowledges it. Refusals come out as reasons; the app words them.
+ * whatever the answer, unless the engine only asks for the Secret Key too or the app keeps it for another try
+ * (`keepTypedOnFailure`). A new account's recovery kit is held until the owner acknowledges it. Refusals come out as
+ * reasons; the app words them.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EngineError, errorText } from "./engine.js";
@@ -27,8 +28,17 @@ const DEVICE_REFUSALS: Readonly<Record<string, DeviceRefusal | undefined>> = {
 };
 
 export interface UnlockSources {
-  vault: Pick<VaultClient, "create" | "unlock" | "unlockDevice">;
-  status: VaultStatus;
+  /** The engine client, or another host's with the same three calls. What an unlock answers is not read. */
+  vault: Pick<VaultClient, "create"> & {
+    unlock: (password: string, secretKey?: string) => Promise<unknown>;
+    unlockDevice: () => Promise<unknown>;
+  };
+  /** Says whether an unlock must ask for the Secret Key. Not read when `needKey` is given. */
+  status?: VaultStatus;
+  /** Overrides what `status` says, for a host that always asks, or never does. */
+  needKey?: boolean;
+  /** A refused unlock or create leaves the typed values in place. By default they are dropped. */
+  keepTypedOnFailure?: boolean;
   onUnlocked: () => void;
 }
 
@@ -43,12 +53,19 @@ export interface UnlockState {
   kit: { account: string; secret_key: string } | undefined;
 }
 
-export function createUnlock({ vault, status, onUnlocked }: UnlockSources) {
+/** A refusal's code. A host that is not the engine hands its own errors with a `code`. */
+const codeOf = (e: unknown): string | undefined => {
+  if (e instanceof EngineError) return e.code;
+  const code = (e as { code?: unknown } | null | undefined)?.code;
+  return typeof code === "string" ? code : undefined;
+};
+
+export function createUnlock({ vault, status, needKey: askKey, keepTypedOnFailure = false, onUnlocked }: UnlockSources) {
   let state: UnlockState = {
     password: "",
     confirm: "",
     secretKey: "",
-    needKey: status.exists && !status.has_secret_key,
+    needKey: askKey ?? (status !== undefined && status.exists && !status.has_secret_key),
     error: undefined,
     busy: false,
     deviceBusy: false,
@@ -88,9 +105,10 @@ export function createUnlock({ vault, status, onUnlocked }: UnlockSources) {
         }
         set({ secretKey: "" });
       } catch (e) {
-        keepTyped = e instanceof EngineError && e.code === "secret_key_needed";
-        if (keepTyped) set({ needKey: true });
-        const wrong = e instanceof EngineError && e.code === "unlock_failed";
+        const keyNeeded = codeOf(e) === "secret_key_needed";
+        if (keyNeeded) set({ needKey: true });
+        keepTyped = keepTypedOnFailure || keyNeeded;
+        const wrong = codeOf(e) === "unlock_failed";
         set({ error: wrong ? { reason: "wrong" } : { reason: "other", message: errorText(e) } });
       } finally {
         set(keepTyped ? { busy: false } : { password: "", confirm: "", busy: false });
@@ -115,6 +133,18 @@ export function createUnlock({ vault, status, onUnlocked }: UnlockSources) {
   };
 }
 
+/** What the unlock screen offers for this status and what is typed. */
+export function unlockEligibility(status: VaultStatus, typed: Pick<UnlockState, "password" | "busy" | "deviceBusy">) {
+  const creating = !status.exists;
+  return {
+    creating,
+    deviceOffered: !creating && status.device_unlock?.state === "enrolled",
+    /** The platform's name for its device unlock, empty when it gives none. */
+    mechanism: status.device_unlock?.mechanism?.trim() || "",
+    canSubmit: !typed.busy && !typed.deviceBusy && typed.password.length > 0,
+  };
+}
+
 /** `createUnlock` for a React view. `status` is read once, when the view opens. */
 export function useUnlock(sources: UnlockSources) {
   const unlockedRef = useRef(sources.onUnlocked);
@@ -124,5 +154,5 @@ export function useUnlock(sources: UnlockSources) {
   const [unlock] = useState(() => createUnlock({ ...sources, onUnlocked: () => unlockedRef.current() }));
   const state = useSyncExternalStore(unlock.subscribe, unlock.getState);
   const { setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit } = unlock;
-  return { ...state, setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit };
+  return { ...state, ...unlockEligibility(sources.status, state), setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit };
 }

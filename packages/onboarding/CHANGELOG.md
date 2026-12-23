@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.17 (unpublished)
+
+- `isSetupComplete`, `readStartupGate` and `useStartupGate`: what a startup shows from the stored progress and licensing; a failed read is its own phase. Additive.
+- `useSetupGate`, `createSessionOnboardingSettings`, `legalReceiptAccepted`. Additive.
+
 ## 0.6.16
 
 - Fix: `createLegalContract` hashes only the documents the user agrees to, like `materialAcceptanceDigest` in `@rightkit/legal`. It hashed the whole manifest file, so every release with new third-party notices asked for the agreement again. A receipt stored with the old digest is asked for once more. A native `LegalManifest` must use the same digest. (bogusyogi/mailright#70)

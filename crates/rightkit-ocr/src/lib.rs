@@ -12,6 +12,8 @@
 //! an absolute model directory, and supplies resolved artifact provenance.
 
 mod native;
+#[cfg(feature = "page")]
+pub mod page;
 mod router;
 #[cfg(feature = "onnx")]
 mod support;

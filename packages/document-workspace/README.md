@@ -69,6 +69,39 @@ which includes pdf.js's `pdf_viewer.css` and `@rightkit/pdf-ui/styles.css`.
 
 ## Host toolbar (DOCX)
 
+The DOCX pane uses `@rightkit/docx-editor`, which ships its own editor adapter with the host toolbar.
+A host applies no patch.
+
+## Host configuration
+
+Call `configureDocumentWorkspace(config)` (root export, `config` module) once at startup, before the
+first render. Nothing product-specific is built in; everything comes from this object:
+
+| Field | Meaning |
+|---|---|
+| `appName` | Product name in user-facing copy. Sets the one name store of every document package. |
+| `id` | The host's native identifier, prefix of event names, schemes (`<id>-stream`, `<id>-site`, `<id>-preview`), the `x-<id>-path-hex` header, storage keys and QA globals. Default `"rk-document"`. See `@rightkit/document-core` (`configureDocumentHost`). |
+| `appVersion` | The running build's version (diagnostics). Required. |
+| `supportEmail` | Address for "Email to support" in Diagnostics. Absent: the action is not shown. |
+| `firstRun` | The first-run legal gate: `legal` (the gate's theme, trust line, agreement sentence, wordmark font and the rest of `LegalStepConfig` from `@rightkit/onboarding`) and `gateWindow` (`{ width, height }`, the gate's own fixed window). Required: absent, `AppRoot` fails closed and renders a blocking "Legal configuration missing" screen (with a Quit button) instead of the workspace. |
+| `settings.about` | The host's About page (brand card, updates, licence, legal documents), rendered as the first settings section. Absent: no About section. |
+| `settings.sections` | Further settings sections, merged after the workspace's own (same id replaces). |
+| `backgroundUpdateCheck` | Advisory update check run once per launch while automatic checks are on; resolve `{ version, tier }` to show a toast, or null. Absent: no check. |
+
+The licence, update and About composition (`@rightkit/license`, `@rightkit/app-update`,
+`@rightkit/settings-ui` `aboutSection`/`legalSection`/`UpdatesControls`) is the host's, passed in
+through `settings.about` and `backgroundUpdateCheck`.
+
+## PDF
+
+The PDF pane (`documents/pdf/*`: viewer with text editing, OCR, save plan and the macOS native read
+pane) moved here from `@rightkit/document-core` in 0.2.0. It uses `@rightkit/pdf-ui` for the range
+transport, the password dialog, find and the pdf.js helpers; it still renders pages itself rather
+than through `PdfViewer` (see the CHANGELOG). Hosts load `@rightkit/document-workspace/styles.css`,
+which includes pdf.js's `pdf_viewer.css` and `@rightkit/pdf-ui/styles.css`.
+
+## Host toolbar (DOCX)
+
 The DOCX pane uses `@rightkit/docx-editor`, which needs the host-toolbar patch on
 `@eigenpal/docx-editor-react@1.9.0` (see that package's README). Until the workspace root registers
 the patch, a host must apply it or the DOCX pane shows the editor's built-in toolbar.

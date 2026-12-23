@@ -315,6 +315,51 @@ export function syncLegalGateContract(config: LegalGateContractConfig, appRoot =
   return contract;
 }
 
+export interface LegalAcceptanceContractConfig {
+  /** Default `legal`. */
+  legalDir?: string;
+  /** Default `src/generated/legal-contract.json`. */
+  contractPath?: string;
+}
+
+export interface LegalAcceptanceContract {
+  acceptanceVersion: string;
+  /** Digest of the documents the user agrees to; notices and policies outside the agreement never change it. */
+  materialSha256: string;
+}
+
+/** The two-field acceptance contract the committed manifest requires. Reads only. */
+export function planLegalAcceptanceContract(config: LegalAcceptanceContractConfig = {}, appRoot = process.cwd()) {
+  const root = path.resolve(appRoot);
+  const legal = contained(root, config.legalDir ?? "legal", "legal directory");
+  const target = contained(root, config.contractPath ?? "src/generated/legal-contract.json", "contract path");
+  const manifest = assertLegalManifest(JSON.parse(readFileSync(contained(legal, "legal-manifest.json", "manifest"), "utf8")));
+  if (typeof manifest.acceptanceVersion !== "string" || !manifest.acceptanceVersion.trim()) {
+    throw new Error("legal manifest acceptanceVersion is missing");
+  }
+  const contract: LegalAcceptanceContract = {
+    acceptanceVersion: manifest.acceptanceVersion,
+    materialSha256: materialAcceptanceDigest(manifest),
+  };
+  return { root, target, contract, bytes: json(contract) };
+}
+
+/** Write the two-field acceptance contract from the committed manifest. The manifest is validated first and never edited. */
+export function syncLegalAcceptanceContract(config: LegalAcceptanceContractConfig = {}, appRoot = process.cwd()): LegalAcceptanceContract {
+  const { root, target, contract, bytes } = planLegalAcceptanceContract(config, appRoot);
+  atomicWrite(root, target, bytes);
+  return contract;
+}
+
+/** Throw unless the committed acceptance contract is exactly what the manifest requires. */
+export function assertLegalAcceptanceContract(config: LegalAcceptanceContractConfig = {}, appRoot = process.cwd()): LegalAcceptanceContract {
+  const { target, contract, bytes } = planLegalAcceptanceContract(config, appRoot);
+  if (!existsSync(target) || readFileSync(target, "utf8") !== bytes) {
+    throw new Error("the legal acceptance contract is out of date; run rightkit-legal contract");
+  }
+  return contract;
+}
+
 /** What a notice provenance rewrite or requirement may quote: the app version and the hashes it binds. */
 export interface NoticeProvenanceContext {
   /** `version` of the app's package.json. */

@@ -1,6 +1,6 @@
 // The open thread: find, snooze picker, subject, chips, unsubscribe, notices and the message order.
 // The host draws every part and each message with useReaderMessage.
-import { useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { useAppStore } from "../store/index.js";
 import { useThreadView } from "../hooks/useThreadView.js";
 import { useReaderFindProvider } from "../hooks/useReaderFindProvider.js";
@@ -11,6 +11,24 @@ import { snoozeProblem } from "./useBulkLabels.js";
 
 /** A long thread shows its newest messages; earlier ones are asked for this many at a time. */
 const MESSAGE_PAGE = 50;
+
+/**
+ * Oldest first, open the conversation at its first open message: scroll to the open message that
+ * follows a collapsed one. `selectors` name the host's message rows: `item` matches a row, `open`
+ * matches the open row. Call it with the result of useReaderView, which may be null.
+ */
+export function useOpenMessageScroll(
+  rootRef: RefObject<HTMLElement | null>,
+  reader: { threadKey: string; oldestFirst: boolean; loading: boolean } | null,
+  selectors: { item: string; open: string },
+) {
+  const scrollKey = reader?.oldestFirst && !reader.loading ? reader.threadKey : null;
+  useEffect(() => {
+    if (!scrollKey) return;
+    const open = rootRef.current?.querySelector(selectors.open);
+    if (open?.previousElementSibling?.matches(selectors.item)) open.scrollIntoView({ block: "start" });
+  }, [scrollKey]);
+}
 
 /** Null while no thread is open. */
 export function useReaderView() {

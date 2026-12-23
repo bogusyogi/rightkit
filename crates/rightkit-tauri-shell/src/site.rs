@@ -27,7 +27,7 @@ use std::path::{Component, Path, PathBuf};
 
 use tauri::http::{header, Method, Request, Response, StatusCode};
 
-use crate::broker::{path_to_string, PathBroker};
+use crate::broker::{normalize_existing_file, path_to_string, PathBroker};
 use crate::error::ShellError;
 use crate::stream::{cors, empty, finish, method_gate_status, parse_range, ranged, read_range};
 
@@ -292,7 +292,12 @@ pub fn resolve_in_root(root: &Path, rel: &str, policy: &SitePolicy) -> Result<Pa
     {
         return Err(ShellError::BrokerDenied("asset type is not allowed".into()));
     }
-    let target = std::fs::canonicalize(root.join(requested))?;
+    contained(root, &root.join(requested), policy)
+}
+
+/// Canonicalize `path` and require the real target to be under the real `root` and not denied.
+fn contained(root: &Path, path: &Path, policy: &SitePolicy) -> Result<PathBuf, ShellError> {
+    let target = std::fs::canonicalize(path)?;
     let root = std::fs::canonicalize(root)?;
     if !target.starts_with(&root) {
         return Err(ShellError::BrokerDenied(
@@ -307,6 +312,164 @@ pub fn resolve_in_root(root: &Path, rel: &str, policy: &SitePolicy) -> Result<Pa
         return Err(ShellError::BrokerDenied("asset type is not allowed".into()));
     }
     Ok(target)
+}
+
+fn escapes_root() -> ShellError {
+    ShellError::BrokerDenied("asset path escapes the granted site root".into())
+}
+
+/// Resolve a reference written in a document: `rel` is relative to the document's folder
+/// `base_dir`, which must lie inside `root`. Unlike [`resolve_in_root`], `..` is accepted: it is
+/// folded lexically against `root` (never above it), as a browser does, and the folded path then
+/// goes through [`resolve_in_root`]. `rel` is taken literally, with no percent-decoding.
+pub fn resolve_relative_in_root(
+    root: &Path,
+    base_dir: &Path,
+    rel: &str,
+    policy: &SitePolicy,
+) -> Result<PathBuf, ShellError> {
+    let root = std::fs::canonicalize(root)?;
+    let base = std::fs::canonicalize(base_dir)?;
+    let mut parts: Vec<std::ffi::OsString> = base
+        .strip_prefix(&root)
+        .map_err(|_| escapes_root())?
+        .components()
+        .map(|c| c.as_os_str().to_os_string())
+        .collect();
+    for component in Path::new(rel).components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(name) => parts.push(name.to_os_string()),
+            Component::ParentDir => {
+                if parts.pop().is_none() {
+                    return Err(escapes_root());
+                }
+            }
+            _ => return Err(escapes_root()),
+        }
+    }
+    let relative: PathBuf = if parts.is_empty() {
+        PathBuf::from(".")
+    } else {
+        parts.iter().collect()
+    };
+    resolve_in_root(&root, &relative.to_string_lossy(), policy)
+}
+
+/// [`resolve_relative_in_root`] for a link to another document: a folder resolves to its
+/// `index.html` or `index.htm`. The index file is resolved again, so one that is a symlink leaving
+/// `root`, or pointing at a denied name, is refused.
+pub fn resolve_link_in_root(
+    root: &Path,
+    base_dir: &Path,
+    rel: &str,
+    policy: &SitePolicy,
+) -> Result<PathBuf, ShellError> {
+    let target = resolve_relative_in_root(root, base_dir, rel, policy)?;
+    if !target.is_dir() {
+        return Ok(target);
+    }
+    let index = ["index.html", "index.htm"]
+        .iter()
+        .map(|name| target.join(name))
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| ShellError::FileNotFound("linked folder has no index.html".into()))?;
+    contained(root, &index, policy)
+}
+
+/// Whether a link to the local file `path` may open it: `openable` accepts the path, its name is
+/// not denied by `policy`, and it does not carry the `env` extension.
+pub fn is_safe_document_link(
+    path: &Path,
+    policy: &SitePolicy,
+    openable: impl Fn(&str) -> bool,
+) -> bool {
+    if !openable(&path.to_string_lossy()) {
+        return false;
+    }
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let env_file = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("env"));
+    !policy.is_denied(file_name) && !env_file
+}
+
+/// Authorize a relative reference from `document` and return `(base_dir, root_dir)`: the
+/// document's folder and the directory the reference must stay inside.
+///
+/// `document` must be a granted file. `root_dir` is, in this order: the directory of the site grant
+/// `site_token`; the folder of the granted file `root_path`; the document's folder. The first two
+/// must contain the document. `app_name` completes the "not authorized" refusals.
+pub fn authorize_relative_document(
+    broker: &PathBroker,
+    app_name: &str,
+    document: &str,
+    root_path: Option<&str>,
+    site_token: Option<&str>,
+) -> Result<(PathBuf, PathBuf), ShellError> {
+    let require = |path: &Path, what: &str| -> Result<(), ShellError> {
+        if broker.is_granted_normalized(path)? {
+            Ok(())
+        } else {
+            Err(ShellError::BrokerDenied(format!(
+                "{what} is not authorized; open it through {app_name} first"
+            )))
+        }
+    };
+    let outside =
+        || ShellError::BrokerDenied("document is outside the granted site root".to_owned());
+    let html = normalize_existing_file(document)?;
+    require(&html, "document")?;
+    let base_dir = html
+        .parent()
+        .ok_or_else(|| ShellError::FileNotFound("document has no parent directory".into()))?
+        .to_path_buf();
+    // A site grant is checked first because it is always at least as wide as `root_path`.
+    let root_dir = if let Some(token) = site_token {
+        let root = broker.resolve_site_root(token).map_err(|e| match e {
+            ShellError::BrokerDenied(_) => {
+                ShellError::BrokerDenied("unknown or revoked site root token".into())
+            }
+            other => other,
+        })?;
+        if !std::fs::canonicalize(&html)?.starts_with(&root) {
+            return Err(outside());
+        }
+        root
+    } else if let Some(root_path) = root_path {
+        let root_file = normalize_existing_file(root_path)?;
+        require(&root_file, "site root")?;
+        let root = std::fs::canonicalize(root_file.parent().ok_or_else(|| {
+            ShellError::FileNotFound("site root has no parent directory".into())
+        })?)?;
+        if !std::fs::canonicalize(&html)?.starts_with(&root) {
+            return Err(outside());
+        }
+        root
+    } else {
+        base_dir.clone()
+    };
+    Ok((base_dir, root_dir))
+}
+
+/// Validate a site root the person picked for `document`: an existing directory, not too broad,
+/// that contains the document, so the choice never covers folders unrelated to the open file.
+/// Returns the canonical directory.
+pub fn validate_site_root_for_document(dir: &Path, document: &Path) -> Result<PathBuf, ShellError> {
+    let chosen = validate_chosen_site_root(dir).map_err(|e| match e {
+        ShellError::Invalid(_) => ShellError::Invalid("chosen site root is not a directory".into()),
+        ShellError::BrokerDenied(_) => {
+            ShellError::BrokerDenied("chosen site root is too broad".into())
+        }
+        other => other,
+    })?;
+    if !std::fs::canonicalize(document)?.starts_with(&chosen) {
+        return Err(ShellError::BrokerDenied(
+            "chosen site root does not contain the document".into(),
+        ));
+    }
+    Ok(chosen)
 }
 
 /// A site grant: the opaque token and the directory it serves.
@@ -437,4 +600,226 @@ pub fn serve_site_request<F>(
         };
         respond(response);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Tree {
+        _dir: tempfile::TempDir,
+        /// `<tmp>/site`, canonical.
+        root: PathBuf,
+        /// `<tmp>/site/pages`
+        pages: PathBuf,
+        /// `<tmp>`, the parent of the root.
+        outside: PathBuf,
+    }
+
+    fn tree() -> Tree {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = std::fs::canonicalize(dir.path()).unwrap();
+        let root = outside.join("site");
+        let pages = root.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        for file in [
+            "site/pages/a.html",
+            "site/style.css",
+            "site/.env.md",
+            "site/.gitignore",
+            "secret.html",
+        ] {
+            std::fs::write(outside.join(file), "x").unwrap();
+        }
+        Tree {
+            _dir: dir,
+            root,
+            pages,
+            outside,
+        }
+    }
+
+    fn text(path: &Path) -> &str {
+        path.to_str().unwrap()
+    }
+
+    fn rel(t: &Tree, rel: &str) -> Result<PathBuf, ShellError> {
+        resolve_relative_in_root(&t.root, &t.pages, rel, &SitePolicy::default())
+    }
+
+    fn denied(result: Result<PathBuf, ShellError>) {
+        assert!(
+            matches!(result, Err(ShellError::BrokerDenied(_))),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn parent_components_fold_inside_the_root() {
+        let t = tree();
+        assert_eq!(rel(&t, "../style.css").unwrap(), t.root.join("style.css"));
+        assert_eq!(rel(&t, "./x/../a.html").unwrap(), t.pages.join("a.html"));
+        assert_eq!(rel(&t, "..").unwrap(), t.root);
+    }
+
+    #[test]
+    fn nothing_folds_above_the_root() {
+        let t = tree();
+        denied(rel(&t, "../../secret.html"));
+        denied(rel(&t, "x/../../../secret.html"));
+        denied(rel(&t, "/etc/hosts"));
+        denied(rel(&t, text(&t.outside.join("secret.html"))));
+        denied(resolve_relative_in_root(
+            &t.pages,
+            &t.root,
+            "style.css",
+            &SitePolicy::default(),
+        ));
+    }
+
+    #[test]
+    fn percent_escapes_are_literal_names() {
+        let t = tree();
+        for encoded in ["%2e%2e/%2e%2e/secret.html", "..%2f..%2fsecret.html"] {
+            assert!(matches!(rel(&t, encoded), Err(ShellError::FileNotFound(_))));
+        }
+    }
+
+    #[test]
+    fn denied_names_are_refused() {
+        let t = tree();
+        denied(rel(&t, "../.env.md"));
+        let policy = SitePolicy::default().deny(".gitignore");
+        denied(resolve_relative_in_root(
+            &t.root,
+            &t.pages,
+            "../.gitignore",
+            &policy,
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_leaving_the_root_are_refused() {
+        use std::os::unix::fs::symlink;
+        let t = tree();
+        symlink(t.outside.join("secret.html"), t.pages.join("out.html")).unwrap();
+        symlink(&t.outside, t.pages.join("up")).unwrap();
+        symlink(t.root.join(".env.md"), t.pages.join("env.html")).unwrap();
+        denied(rel(&t, "out.html"));
+        denied(rel(&t, "up/secret.html"));
+        denied(rel(&t, "env.html"));
+    }
+
+    #[test]
+    fn folder_links_resolve_to_their_index() {
+        let t = tree();
+        let link = |r: &str| resolve_link_in_root(&t.root, &t.pages, r, &SitePolicy::default());
+        assert!(matches!(link(".."), Err(ShellError::FileNotFound(_))));
+        std::fs::write(t.root.join("index.htm"), "x").unwrap();
+        assert_eq!(link("..").unwrap(), t.root.join("index.htm"));
+        std::fs::write(t.root.join("index.html"), "x").unwrap();
+        assert_eq!(link("..").unwrap(), t.root.join("index.html"));
+        assert_eq!(link("a.html").unwrap(), t.pages.join("a.html"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_index_symlink_cannot_leave_the_root() {
+        let t = tree();
+        std::os::unix::fs::symlink(t.outside.join("secret.html"), t.pages.join("index.html"))
+            .unwrap();
+        denied(resolve_link_in_root(
+            &t.root,
+            &t.pages,
+            ".",
+            &SitePolicy::default(),
+        ));
+    }
+
+    #[test]
+    fn document_links_need_an_openable_unprotected_file() {
+        let policy = SitePolicy::default().deny(".editorconfig");
+        let safe = |p: &str| is_safe_document_link(Path::new(p), &policy, |_| true);
+        assert!(safe("/d/readme.md"));
+        for refused in [
+            "/d/.env",
+            "/d/.ENV.md",
+            "/d/.npmrc",
+            "/d/.editorconfig",
+            "/d/prod.ENV",
+        ] {
+            assert!(!safe(refused), "{refused}");
+        }
+        assert!(!is_safe_document_link(
+            Path::new("/d/readme.md"),
+            &policy,
+            |_| false
+        ));
+    }
+
+    #[test]
+    fn relative_documents_are_authorized_by_grant_and_containment() {
+        let t = tree();
+        let broker = PathBroker::with_app_name("Host");
+        let page = t.pages.join("a.html");
+        let entry = t.root.join("style.css");
+        let auth = |root_path: Option<&str>, token: Option<&str>| {
+            authorize_relative_document(&broker, "Host", text(&page), root_path, token)
+        };
+        let message =
+            |r: Result<(PathBuf, PathBuf), ShellError>| r.unwrap_err().message().to_owned();
+
+        assert_eq!(
+            message(auth(None, None)),
+            "document is not authorized; open it through Host first"
+        );
+        broker.grant_file(&page).unwrap();
+        assert_eq!(
+            auth(None, None).unwrap(),
+            (t.pages.clone(), t.pages.clone())
+        );
+        assert_eq!(
+            message(auth(Some(text(&entry)), None)),
+            "site root is not authorized; open it through Host first"
+        );
+        broker.grant_file(&entry).unwrap();
+        assert_eq!(
+            auth(Some(text(&entry)), None).unwrap(),
+            (t.pages.clone(), t.root.clone())
+        );
+
+        let token = broker.grant_site_root(&t.root).unwrap();
+        assert_eq!(
+            auth(None, Some(&token)).unwrap(),
+            (t.pages.clone(), t.root.clone())
+        );
+        broker.revoke_site_root(&token).unwrap();
+        assert_eq!(
+            message(auth(None, Some(&token))),
+            "unknown or revoked site root token"
+        );
+
+        std::fs::create_dir(t.root.join("other")).unwrap();
+        let elsewhere = broker.grant_site_root(t.root.join("other")).unwrap();
+        assert_eq!(
+            message(auth(None, Some(&elsewhere))),
+            "document is outside the granted site root"
+        );
+    }
+
+    #[test]
+    fn a_chosen_root_must_contain_the_document() {
+        let t = tree();
+        let page = t.pages.join("a.html");
+        let pick = |dir: &Path| validate_site_root_for_document(dir, &page);
+        assert_eq!(pick(&t.root).unwrap(), t.root);
+        std::fs::create_dir(t.root.join("other")).unwrap();
+        denied(pick(&t.root.join("other")));
+        assert!(matches!(
+            pick(&t.root.join("style.css")),
+            Err(ShellError::Invalid(_))
+        ));
+        denied(pick(Path::new("/")));
+    }
 }

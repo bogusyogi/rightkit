@@ -2,6 +2,9 @@ import type { AppState } from "../store/types.js";
 import { cancelOutbox, listOutbox, outboxSendAgain, setSignature } from "../lib/ipc/compose.js";
 import { setPref } from "../lib/preferences.js";
 
+/** A queued send's state: `scheduled` with its send time, or the row's own status (queued, failed, …). */
+export type OutboxState = { kind: "scheduled"; sendAt: number } | { kind: "status"; status: string };
+
 /** Compose settings state & actions, without presentation. */
 export function useComposeSettingsModel(useStore: <T>(selector: (state: AppState) => T) => T) {
   const activeAccount = useStore((s) => s.activeAccount);
@@ -55,8 +58,18 @@ export function useComposeSettingsModel(useStore: <T>(selector: (state: AppState
     setSnipName("");
     setSnipBody("");
   };
+  const outboxRows = outbox.map((o) => ({
+    id: o.id,
+    accountId: o.account_id,
+    state:
+      o.status === "scheduled" && o.send_at
+        ? { kind: "scheduled" as const, sendAt: o.send_at }
+        : { kind: "status" as const, status: o.status },
+    /** Failed with every attempt used: only "Send again" sends it. */
+    givenUp: o.given_up,
+  }));
   return {
-    activeAccount, outbox, signature, setSignatureState, aliases, aliasKey, setSigAlias,
+    activeAccount, outbox, outboxRows, signature, setSignatureState, aliases, aliasKey, setSigAlias,
     aliasSignature: aliasSigs[aliasKey] ?? "", snippets, snipName, snipBody, setSnipName,
     setSnipBody, cancelQueuedSend, sendQueuedAgain, saveSignature, saveAliasSignature, deleteSnippet, addSnippet,
   };

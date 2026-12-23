@@ -395,6 +395,25 @@ impl Harness {
         self
     }
 
+    /// A harness for journeys on the owner's real data: when no snapshot is armed yet, one is armed from the
+    /// `[snapshot]` of the QA config at `config`; scenarios then take the run lock at `lock`.
+    pub fn for_real_data(
+        app: &str,
+        root: impl Into<PathBuf>,
+        config: &Path,
+        lock: impl Into<PathBuf>,
+        lock_timeout: Duration,
+    ) -> Result<Harness> {
+        let harness = Harness::new(app, root)?;
+        let harness = if crate::snapshot::require_armed().is_err() {
+            let config = crate::config::QaConfig::load(config)?;
+            harness.with_snapshot(config.require_snapshot()?)
+        } else {
+            harness
+        };
+        Ok(harness.with_run_lock(lock, lock_timeout))
+    }
+
     /// Extra identity fields bound into every evidence bundle (binary digests, revisions).
     /// `config.sha256` defaults to the settings file digest.
     pub fn with_identity(mut self, identity: Value) -> Self {

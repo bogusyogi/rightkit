@@ -66,7 +66,8 @@ The other screens, also root exports:
 - Settings: `useSettingsView`, `useAccountSettings`, `useReadingSettings`, `useNotificationSettings`,
   `useComposeDefaults`, `useAiSettings`, `usePrivacySettings`, `useLocalDataSettings`, `useSemanticSettings`,
   `useRuntimeHealth`, `useLabelVisibility`, `useVacationSettings`, `useForwardingSettings`, `useFilterSettings`,
-  and `createMailSecrets` and `createSemanticModelsBackend` for the shared settings sections. Compose extras
+  and `createMailSecrets` and `createSemanticModelsBackend` for the shared settings sections, and `diagnosticsLogs`
+  (the logs client with the support bundle collected after the writer flushes). Compose extras
   and storage stay on `@rightkit/mail-ui/compose-settings` and `/storage-settings`.
 - `reportFailure` and `reportRenderError` for errors the host catches.
 

@@ -28,10 +28,19 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
+#[cfg(feature = "viewer")]
+use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
+#[cfg(feature = "viewer")]
+use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Manager, Runtime, Webview};
+#[cfg(feature = "viewer")]
+use tauri::{Url, WebviewUrl, Wry};
+
+#[cfg(feature = "viewer")]
+use crate::preview::{preview_url, PreviewStore};
 
 /// General policy summary. Original owner wording & app authorization live in release policy docs.
 pub const OWNER_DECISION: &str = "App UI and shell DevTools are denied in every build. Only release-authorized hosts may inspect explicitly registered, IPC-isolated opened content.";
@@ -1078,6 +1087,162 @@ pub fn open_content_devtools<R: Runtime>(
 }
 
 // ---------------------------------------------------------------------------------------------
+// One inspector window over a registered preview document
+// ---------------------------------------------------------------------------------------------
+
+/// The content window a [`ContentInspector`] opens. Every text comes from the host.
+#[cfg(feature = "viewer")]
+#[derive(Debug, Clone, Copy)]
+pub struct InspectorConfig {
+    /// Label of the content window, registered with the gate as a [`ContentWebview`].
+    pub label: &'static str,
+    /// Custom scheme the preview documents are served on.
+    pub scheme: &'static str,
+    /// The only preview kind that may be inspected.
+    pub kind: &'static str,
+    pub title: &'static str,
+    /// Inner width and height.
+    pub size: (f64, f64),
+    /// Returned when the token is not a live registration of `kind`.
+    pub closed_message: &'static str,
+}
+
+/// What opening the inspector for a live token has to do.
+#[cfg(feature = "viewer")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InspectStep {
+    /// The window already shows this document.
+    Reuse,
+    /// Destroy the window of another document, then build a new one.
+    Replace,
+    Build,
+}
+
+#[cfg(feature = "viewer")]
+fn inspect_step(open: Option<&str>, token: &str, window_exists: bool) -> InspectStep {
+    match (window_exists, open == Some(token)) {
+        (true, true) => InspectStep::Reuse,
+        (true, false) => InspectStep::Replace,
+        (false, _) => InspectStep::Build,
+    }
+}
+
+#[cfg(feature = "viewer")]
+fn is_live(store: &PreviewStore, token: &str, kind: &str) -> bool {
+    store.kind_of(token).as_deref() == Some(kind)
+}
+
+/// The inspector window may only show its own document: fragment changes are allowed, anything
+/// else is refused, and so is every navigation once the registration is gone.
+#[cfg(feature = "viewer")]
+fn navigation_allowed(
+    destination: &Url,
+    document: &Url,
+    store: &PreviewStore,
+    token: &str,
+    kind: &str,
+) -> bool {
+    let mut destination = destination.clone();
+    destination.set_fragment(None);
+    destination == *document && is_live(store, token, kind)
+}
+
+/// Opens a registered preview document in a separate content window with its inspector, one at a
+/// time. The window gets no new windows and no navigation away from its document.
+#[cfg(feature = "viewer")]
+pub struct ContentInspector {
+    config: InspectorConfig,
+    /// Token shown by the window. Held across each replacement so requests run one at a time.
+    open: Mutex<Option<String>>,
+}
+
+#[cfg(feature = "viewer")]
+impl ContentInspector {
+    pub const fn new(config: InspectorConfig) -> Self {
+        Self {
+            config,
+            open: Mutex::const_new(None),
+        }
+    }
+
+    /// Open the document registered under `token` and open its DevTools. Call from an async
+    /// command: creating a WebView2 window on the UI thread blocks its own initialization.
+    pub async fn open(
+        &self,
+        app: &AppHandle<Wry>,
+        store: &Arc<PreviewStore>,
+        token: String,
+    ) -> Result<(), String> {
+        let config = self.config;
+        let mut inspected = self.open.lock().await;
+        if !is_live(store, &token, config.kind) {
+            return Err(config.closed_message.to_owned());
+        }
+        // Never load the document into a window the gate would not let us inspect.
+        let gate = app
+            .try_state::<DevToolsGate>()
+            .ok_or_else(|| DevToolsError::NotInstalled.to_string())?;
+        if gate.decide(config.label) == WebviewDecision::Deny {
+            return Err(DevToolsError::NotAContentWebview {
+                label: config.label.to_owned(),
+            }
+            .to_string());
+        }
+        let url = Url::parse(&preview_url(config.scheme, &token)).map_err(|e| e.to_string())?;
+        let existing = app.get_webview_window(config.label);
+        let step = inspect_step(inspected.as_deref(), &token, existing.is_some());
+        if let Some(existing) = existing {
+            if step == InspectStep::Reuse {
+                existing.unminimize().map_err(|e| e.to_string())?;
+                existing.set_focus().map_err(|e| e.to_string())?;
+                return open_content_devtools(app, config.label).map_err(|e| e.to_string());
+            }
+            existing.destroy().map_err(|e| e.to_string())?;
+        }
+        *inspected = None;
+        let navigation_token = token.clone();
+        let document = url.clone();
+        let registrations = Arc::clone(store);
+        let window = crate::windows::builder(app, config.label, WebviewUrl::External(url))
+            .on_navigation(move |destination| {
+                navigation_allowed(
+                    destination,
+                    &document,
+                    &registrations,
+                    &navigation_token,
+                    config.kind,
+                )
+            })
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .title(config.title)
+            .inner_size(config.size.0, config.size.1)
+            .visible(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        if let Err(error) = open_content_devtools(app, config.label) {
+            window.destroy().map_err(|cleanup| {
+                format!("{error}; could not close the inspector window: {cleanup}")
+            })?;
+            return Err(error.to_string());
+        }
+        *inspected = Some(token);
+        Ok(())
+    }
+
+    /// Close the window if it still shows `token`. Late cleanup cannot close its replacement.
+    pub async fn close<R: Runtime>(&self, app: &AppHandle<R>, token: &str) -> Result<(), String> {
+        let mut inspected = self.open.lock().await;
+        if inspected.as_deref() == Some(token) {
+            if let Some(window) = app.get_webview_window(self.config.label) {
+                window.destroy().map_err(|e| e.to_string())?;
+            }
+            *inspected = None;
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Native, per-webview settings
 // ---------------------------------------------------------------------------------------------
 
@@ -1439,5 +1604,54 @@ mod windows_impl {
             }
             Ok(())
         }
+    }
+}
+
+#[cfg(all(test, feature = "viewer"))]
+mod inspector_tests {
+    use super::*;
+
+    fn store() -> (PreviewStore, String) {
+        let store = PreviewStore::new([
+            ("page", "default-src 'none'"),
+            ("other", "default-src 'none'"),
+        ])
+        .unwrap();
+        let token = store.register("page", "<p></p>".into()).unwrap();
+        (store, token)
+    }
+
+    #[test]
+    fn only_a_live_registration_of_the_kind_is_inspected() {
+        let (store, token) = store();
+        assert!(is_live(&store, &token, "page"));
+        assert!(!is_live(&store, &token, "other"));
+        assert!(!is_live(&store, "unknown", "page"));
+        store.revoke(&token);
+        assert!(!is_live(&store, &token, "page"));
+    }
+
+    #[test]
+    fn the_window_stays_on_its_live_document() {
+        let (store, token) = store();
+        let document = Url::parse(&preview_url("host-preview", &token)).unwrap();
+        let allowed = |to: &str| {
+            navigation_allowed(&Url::parse(to).unwrap(), &document, &store, &token, "page")
+        };
+        assert!(allowed(document.as_str()));
+        assert!(allowed(&format!("{document}#part")));
+        assert!(!allowed(&format!("{document}?q=1")));
+        assert!(!allowed(&format!("{document}/next")));
+        assert!(!allowed("https://example.test/"));
+        store.revoke(&token);
+        assert!(!allowed(document.as_str()));
+    }
+
+    #[test]
+    fn one_window_is_reused_or_replaced() {
+        assert_eq!(inspect_step(Some("a"), "a", true), InspectStep::Reuse);
+        assert_eq!(inspect_step(Some("a"), "b", true), InspectStep::Replace);
+        assert_eq!(inspect_step(None, "a", true), InspectStep::Replace);
+        assert_eq!(inspect_step(Some("a"), "a", false), InspectStep::Build);
     }
 }

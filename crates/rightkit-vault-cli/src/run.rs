@@ -7,8 +7,9 @@
 //! and Ctrl-C reaches it. On Unix every other descriptor is closed in the child
 //! (`rightkit_child_process::status_inherited_terminal`).
 
-use crate::envfile::{Profile, Setting};
+use crate::envfile::{self, EnvError, Profile, Setting};
 use crate::owner::{ask, Action, Engine, OwnerError, Request};
+use crate::read_text;
 use crate::reference::Reference;
 use rightkit_child_process::status_inherited_terminal;
 use std::env;
@@ -77,6 +78,43 @@ pub fn run(
         .map_err(|error| OwnerError::Spawn(error.kind()))
 }
 
+/// Why [`run_profile`] did not start the program. `Connect` carries the error of the caller's `connect`.
+#[derive(Debug)]
+pub enum RunError<E> {
+    /// The profile file could not be read, or is over the size limit.
+    Unreadable,
+    /// The profile was refused.
+    Profile(EnvError),
+    /// `connect` could not reach the engine.
+    Connect(E),
+    /// The owner request ended without values, or the program could not start.
+    Owner(OwnerError),
+}
+
+/// [`run`] with the profile read from `path` (an empty profile without one). `connect` runs only once the profile is
+/// accepted. The exit code is a byte: one that does not fit (Windows codes are 32 bits) is 1, still a failure.
+pub fn run_profile<'e, E>(
+    path: Option<&Path>,
+    scheme: &str,
+    program: &str,
+    args: &[String],
+    connect: impl FnOnce() -> Result<Box<dyn Engine + 'e>, E>,
+    cancel: &AtomicBool,
+    wait: &dyn Fn(Duration),
+) -> Result<u8, RunError<E>> {
+    let profile = match path {
+        None => Profile::default(),
+        Some(path) => {
+            let text = read_text(path).map_err(|_| RunError::Unreadable)?;
+            envfile::parse(&text, scheme).map_err(RunError::Profile)?
+        }
+    };
+    let engine = connect().map_err(RunError::Connect)?;
+    let code =
+        run(&*engine, profile, program, args, cancel, wait).map_err(RunError::Owner)?;
+    Ok(u8::try_from(code).unwrap_or(1))
+}
+
 /// Finds the program on disk. A name with a directory part is checked as given; a bare name
 /// is searched on `PATH`. Only existence as a file is checked, not the execute bit.
 fn locate_program(program: &str) -> Result<PathBuf, OwnerError> {
@@ -135,7 +173,6 @@ fn exit_code(status: ExitStatus) -> i32 {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::envfile;
     use crate::owner::testing::{reply, Script};
     use serde_json::json;
 
@@ -175,6 +212,48 @@ mod tests {
         assert_eq!(sent.get("action"), Some(&json!("run")));
         assert_eq!(sent.get("program"), Some(&json!("/bin/sh")));
         Ok(())
+    }
+
+    #[test]
+    fn a_profile_that_is_not_accepted_never_connects() -> TestResult {
+        let path = std::env::temp_dir().join(format!(
+            "rightkit-vault-cli-run-{}-profile",
+            std::process::id()
+        ));
+        let attempt = |path: &Path| {
+            run_profile(
+                Some(path),
+                "example",
+                "/bin/sh",
+                &[],
+                || Err::<Box<dyn Engine>, &str>("connected"),
+                &AtomicBool::new(false),
+                &|_: Duration| {},
+            )
+        };
+        assert!(matches!(attempt(&path), Err(RunError::Unreadable)));
+        std::fs::write(&path, "PATH=/synthetic\n")?;
+        let refused = attempt(&path);
+        std::fs::write(&path, "SYNTHETIC_CLI_PLAIN=plain-text\n")?;
+        let accepted = attempt(&path);
+        std::fs::remove_file(&path)?;
+        assert!(matches!(refused, Err(RunError::Profile(_))));
+        assert!(matches!(accepted, Err(RunError::Connect("connected"))));
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_without_a_profile_returns_the_childs_code() {
+        let code = run_profile(
+            None,
+            "example",
+            "/bin/sh",
+            &["-c".to_owned(), "exit 4".to_owned()],
+            || Ok::<Box<dyn Engine>, ()>(Box::new(Script::new(Vec::new()))),
+            &AtomicBool::new(false),
+            &|_: Duration| {},
+        );
+        assert!(matches!(code, Ok(4)));
     }
 
     #[test]

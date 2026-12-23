@@ -1,0 +1,19 @@
+[package]
+name = "rightkit-build-script"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+license = "MIT OR Apache-2.0"
+description = "Build-script helpers for Right Suite apps: the build identity variables, the Cargo profile name and the Windows and macOS link arguments, as pure line builders. No dependencies."
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["build-script", "build-info", "cargo"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "pure line builders and functions that print cargo: lines from the build environment; spawns no thread, timer, listener or watcher, and writes no file"
+
+# One Cargo workspace and lock per crate (rightkit#1285).

@@ -480,14 +480,17 @@ fn names_addresses_and_encodings_are_narrow() {
 
 #[cfg(feature = "broker")]
 mod machine {
+    use std::cell::RefCell;
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use rightkit_vault_sync::{ApproverSession, PairingRequest, PairingReveal};
     use rightkit_vault_workload::broker::{
-        apply_revocations, standing, start, Enrollment, Event, Failure, Options, Report, StateDir,
-        Verdict, MAX_WRONG_CODES,
+        apply_revocations, enroll_interactive, standing, start, EnrollPrompts, Enrollment, Event,
+        Failure, Options, Report, StateDir, Verdict, MAX_WRONG_CODES,
     };
     use rightkit_vault_workload::{OFFER_FORMAT, PAIRING_ACCOUNT, REQUEST_FORMAT, REVEAL_FORMAT};
 
@@ -668,6 +671,165 @@ mod machine {
             assert!(!run.enrollment.confirm_code(&wrong));
         }
         assert!(run.enrollment.confirm_code(&run.owner_code));
+        Ok(())
+    }
+
+    const PROMPTS: EnrollPrompts<'static> = EnrollPrompts {
+        request: "request:",
+        offer: "offer?",
+        reveal: "reveal:",
+        code: "digits: ",
+        compare: "compare",
+        confirm: "confirm?",
+        mismatch: "no match",
+        refused: "refused",
+        package: "package?",
+    };
+
+    /// What the driver printed, shared with the person who answers it.
+    #[derive(Clone, Default)]
+    struct Screen(Rc<RefCell<Vec<u8>>>);
+
+    impl Write for Screen {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Screen {
+        fn line_with(&self, part: &str) -> Result<String, Box<dyn Error>> {
+            let text = String::from_utf8(self.0.borrow().clone())?;
+            let line = text.lines().find(|line| line.contains(part));
+            Ok(line.ok_or("the line was not printed")?.to_string())
+        }
+    }
+
+    /// The owner's side, answering what is on the screen: the offer, `wrong` wrong codes, the right one and the package.
+    struct Person<'a> {
+        screen: Screen,
+        owner: &'a DeviceKeys,
+        wrong: u32,
+        approver: Option<(ApproverSession, PairingRequest)>,
+        code: String,
+        typed_right: bool,
+        pending: Vec<u8>,
+    }
+
+    impl<'a> Person<'a> {
+        fn new(screen: Screen, owner: &'a DeviceKeys, wrong: u32) -> Person<'a> {
+            Person {
+                screen,
+                owner,
+                wrong,
+                approver: None,
+                code: String::new(),
+                typed_right: false,
+                pending: Vec::new(),
+            }
+        }
+
+        fn next_line(&mut self) -> Result<String, Box<dyn Error>> {
+            let Some((approver, request)) = self.approver.as_mut() else {
+                let request: PairingRequest = field(
+                    &self.screen.line_with(REQUEST_FORMAT)?,
+                    REQUEST_FORMAT,
+                    "request",
+                )?;
+                let (approver, offer) =
+                    ApproverSession::begin(self.owner.id(), self.owner.id(), &request)?;
+                self.approver = Some((approver, request));
+                return Ok(json!({ "format": OFFER_FORMAT, "offer": offer }).to_string());
+            };
+            if self.code.is_empty() {
+                let reveal: PairingReveal = field(
+                    &self.screen.line_with(REVEAL_FORMAT)?,
+                    REVEAL_FORMAT,
+                    "reveal",
+                )?;
+                self.code = approver.receive_reveal(&reveal)?;
+                let shown = self.screen.line_with(PROMPTS.code)?;
+                approver.confirm_code(shown.trim_start_matches(PROMPTS.code))?;
+            }
+            if self.wrong > 0 {
+                self.wrong -= 1;
+                return Ok(other_code(&self.code));
+            }
+            if !self.typed_right {
+                self.typed_right = true;
+                return Ok(self.code.clone());
+            }
+            let keys = (request.sign_key, request.enc_key);
+            let now = clock()?;
+            let mut signed_body = body(self.owner, &keys.0, &keys.1, now, now + DAY)?;
+            Ok(package(self.owner, &mut signed_body, &keys.1)?.to_text()?)
+        }
+    }
+
+    impl Read for Person<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if self.pending.is_empty() {
+                let line = self
+                    .next_line()
+                    .map_err(|e| std::io::Error::other(e.to_string()))?;
+                self.pending = format!("{line}\n").into_bytes();
+            }
+            let count = buffer.len().min(self.pending.len());
+            for (to, from) in buffer.iter_mut().zip(self.pending.drain(..count)) {
+                *to = from;
+            }
+            Ok(count)
+        }
+    }
+
+    fn interactive(dir: &StateDir, input: &mut impl BufRead, screen: &Screen) -> Result<(), String> {
+        let mut output = screen.clone();
+        enroll_interactive(
+            dir,
+            &dir.default_key_file(),
+            LABEL,
+            input,
+            &mut output,
+            &PROMPTS,
+        )
+        .map(|_| ())
+    }
+
+    #[test]
+    fn a_person_is_taken_through_the_ceremony_within_the_attempt_budget() -> Outcome {
+        let owner = DeviceKeys::generate()?;
+
+        let scratch = Scratch::new()?;
+        let dir = scratch.state()?;
+        let screen = Screen::default();
+        let person = Person::new(screen.clone(), &owner, MAX_WRONG_CODES - 1);
+        interactive(&dir, &mut BufReader::new(person), &screen)?;
+        assert!(dir.package_file().exists());
+
+        let again = Scratch::new()?;
+        let dir = again.state()?;
+        let screen = Screen::default();
+        let person = Person::new(screen.clone(), &owner, MAX_WRONG_CODES);
+        let refused = interactive(&dir, &mut BufReader::new(person), &screen);
+        assert_eq!(refused, Err("refused".to_string()));
+        assert!(nothing_enrolled(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn an_enrolment_without_a_person_ends_at_the_end_of_input() -> Outcome {
+        let scratch = Scratch::new()?;
+        let dir = scratch.state()?;
+        let refused = interactive(&dir, &mut std::io::empty(), &Screen::default());
+        assert_eq!(
+            refused,
+            Err("standard input ended before the enrollment was finished".to_string())
+        );
+        assert!(nothing_enrolled(&dir));
         Ok(())
     }
 
