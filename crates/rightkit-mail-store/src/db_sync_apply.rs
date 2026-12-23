@@ -805,4 +805,5 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "db_sync_apply/repair_tests.rs"]
 mod repair_tests;
