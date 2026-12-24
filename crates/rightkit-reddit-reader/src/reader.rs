@@ -116,7 +116,9 @@ impl<'a, P: ReaderPort> Reader<'a, P> {
                             ),
                         ))
                     }
-                    500..=599 => Err(("server_error", format!("HTTP {status}; nothing was stored"))),
+                    500..=599 => {
+                        Err(("server_error", format!("HTTP {status}; nothing was stored")))
+                    }
                     _ => Err((
                         "platform_rejected",
                         format!("HTTP {status}; nothing was stored"),
