@@ -84,6 +84,7 @@ export function useCommentManagement({
   const removedRef = useRef(new Map<number, Comment[]>());
   const commentPlacesRef = useRef<CommentPlaces>(new Map());
   const listedRef = useRef<Comment[]>(comments);
+  const hadCommentsRef = useRef(false);
 
   /** Ids of the comments with a mark in the text. Null while there is no view. */
   const readMarkedIds = useCallback(() => {
@@ -106,6 +107,7 @@ export function useCommentManagement({
       markedIdsRef.current = readMarkedIds() ?? new Set();
       removedRef.current.clear();
       listedRef.current = [];
+      hadCommentsRef.current = false;
       const { content } = document.package.document;
       commentPlacesRef.current = readCommentPlaces(content, markedIdsRef.current);
     },
@@ -134,6 +136,7 @@ export function useCommentManagement({
       removedRef.current.set(id, thread);
     }
     listedRef.current = comments;
+    if (comments.length > 0) hadCommentsRef.current = true;
   }, [comments]);
 
   // Follow the marks: a comment whose text was deleted leaves the list and comes back when undo
@@ -149,7 +152,9 @@ export function useCommentManagement({
     const listed = new Set(current.map((c) => c.id));
     const gone = new Set<number>();
     for (const c of current) {
-      if (c.parentId == null && markedIdsRef.current.has(c.id) && !liveIds.has(c.id)) gone.add(c.id);
+      if (c.parentId != null || liveIds.has(c.id) || !markedIdsRef.current.has(c.id)) continue;
+      // Redo puts a newer comment over it again.
+      if (!commentPlacesRef.current.has(c.id)) gone.add(c.id);
     }
     const back: Comment[] = [];
     for (const [id, thread] of removedRef.current) {
@@ -191,5 +196,6 @@ export function useCommentManagement({
     noteMarkedComments,
     keepCoveredComments,
     commentPlacesRef,
+    hadCommentsRef,
   };
 }

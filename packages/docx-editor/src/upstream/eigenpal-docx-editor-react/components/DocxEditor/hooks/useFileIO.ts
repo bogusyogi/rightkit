@@ -36,6 +36,7 @@ export function useFileIO({
   containerRef,
   comments,
   commentPlacesRef,
+  hadCommentsRef,
   newListsRef,
   documentName,
   onSave,
@@ -56,6 +57,8 @@ export function useFileIO({
   containerRef: React.RefObject<HTMLDivElement | null>;
   comments: Comment[];
   commentPlacesRef: React.RefObject<CommentPlaces>;
+  /** Whether a comment was listed since the file was loaded. */
+  hadCommentsRef: React.RefObject<boolean>;
   newListsRef: React.RefObject<NewLists>;
   documentName: string | undefined;
   onSave: ((buffer: ArrayBuffer) => void) | undefined;
@@ -135,7 +138,7 @@ export function useFileIO({
           await agent.toBuffer(selectiveOptions),
           newListsRef.current
         );
-        if (comments.length === 0) buffer = await emptyComments(buffer);
+        if (comments.length === 0 && hadCommentsRef.current) buffer = await emptyComments(buffer);
 
         // The engine keeps the new bytes on the document it saved. An edit made meanwhile has its
         // own copy of that document, which must not be written into the older bytes next time.
@@ -164,6 +167,7 @@ export function useFileIO({
       newListsRef,
       comments,
       commentPlacesRef,
+      hadCommentsRef,
       onSave,
       onError,
     ]

@@ -1,6 +1,7 @@
 // Each case edits a real Word file in the mounted editor, saves it and reads the saved file again.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import JSZip from "jszip";
 import { DocxCommentsPanel } from "../src/documents/docx/DocxCommentsPanel";
 import { openWord, para, pause, press, readHeaders, readPart, run, wordFile } from "./wordFile";
 
@@ -187,6 +188,24 @@ describe("a header", () => {
     expect(rel).toHaveLength(1);
     expect(await readPart(saved, `word/${/Target="([^"]+)"/.exec(rel[0])![1]}`)).toContain("New");
   });
+
+  it("made again after its making was undone gets a part of its own", async () => {
+    const word = await openWord(await wordFile({ body: two }));
+    await word.openHeader();
+    await word.typeInHeader("Old");
+    await word.clickBody();
+    await word.save();
+    await press(word.view().dom, "z");
+    await press(word.view().dom, "z");
+    await word.openHeader();
+    await word.typeInHeader("New");
+    await word.clickBody();
+    const saved = await word.save();
+    const id = /headerReference[^>]*r:id="([^"]+)"/.exec(await readPart(saved, DOC))![1];
+    const rels = (await readPart(saved, "word/_rels/document.xml.rels")).match(/<Relationship [^>]*>/g)!.filter((r) => r.includes(`Id="${id}"`));
+    expect(rels).toHaveLength(1);
+    expect(await readPart(saved, `word/${/Target="([^"]+)"/.exec(rels[0])![1]}`)).toContain("New");
+  });
 });
 
 describe("comments", () => {
@@ -238,10 +257,22 @@ describe("comments", () => {
     const word = await withOne();
     await act(async () => { word.ref.current!.addComment({ paraId: "0B000001", search: "First", text: "second note", author: "Ann" }); });
     await pause(400);
+    await press(word.view().dom, "z");
+    await pause(400);
+    await press(word.view().dom, "z", true);
+    await pause(400);
     const saved = await word.save();
     expect(await readPart(saved, COMMENTS)).toContain(">note<");
     expect(await readPart(saved, COMMENTS)).toContain("second note");
     expect((await readPart(saved, DOC)).match(/commentRangeStart/g)).toHaveLength(2);
+  });
+
+  it("in a part of the file the editor does not read are left alone", async () => {
+    const zip = await JSZip.loadAsync(await wordFile({ body: two }));
+    zip.file("word/comments2.xml", '<w:comments xmlns:w="x"><w:comment>unseen</w:comment></w:comments>');
+    const word = await openWord(await zip.generateAsync({ type: "arraybuffer" }));
+    await word.type("X");
+    expect(await readPart(await word.save(), "word/comments2.xml")).toContain("unseen");
   });
 
   it("without a mark can be deleted in the rail, and a deleted thread comes back on undo", async () => {

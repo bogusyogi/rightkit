@@ -121,11 +121,8 @@ export function useHeaderFooterEditing({
       if (!sectionProps) return;
 
       const hdrFtrType = isFirstPage ? 'first' : 'default';
-      // The id of a removed one still points to its part of the file.
-      let rId = `rId_new_${position}_${hdrFtrType}`;
-      for (let n = 2; pkg.relationships?.has(rId); n++) {
-        rId = `rId_new_${position}_${hdrFtrType}_${n}`;
-      }
+      // Never an id used before: in a saved file it still points to the part it was made for.
+      const rId = `rId_new_${position}_${hdrFtrType}_${Date.now()}`;
       const emptyHf: HeaderFooter = {
         type: position === 'header' ? 'header' : 'footer',
         hdrFtrType,

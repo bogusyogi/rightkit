@@ -583,6 +583,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     noteMarkedComments,
     keepCoveredComments,
     commentPlacesRef,
+    hadCommentsRef,
   } = useCommentManagement({
     commentsProp,
     onCommentDelete,
@@ -777,6 +778,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     containerRef,
     comments,
     commentPlacesRef,
+    hadCommentsRef,
     newListsRef,
     documentName,
     onSave,
