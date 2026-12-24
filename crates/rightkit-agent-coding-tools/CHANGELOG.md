@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Linux: a confined vendor driver could not open `/dev/null` or read the name-lookup files, so it failed or could not resolve hosts. It gets the device and `/etc` file lists the Strict shell already has: write `/dev/null`, `/dev/zero`, `/dev/full`; read `/dev/urandom`, `/dev/random` and `/etc/{gitconfig,alternatives,ld.so.cache,passwd,group,nsswitch.conf,hosts,resolv.conf,localtime}`. Not compiled.
 - Windows: when two processes ran confined commands in one workspace, the first to finish removed the sandbox's access, and the other's command got "access denied". The file grant and the loopback exemption are now removed only when no process in the session still uses them; if only readers remain, write is removed. Not compiled.
 - `research_report` renumbered sources when a URL was given twice, so the `[n]` citations in the text named the wrong source. Every source keeps its number; a repeat points to the first. Not compiled.
 - The Python `repl` on Windows read code with the ANSI code page, so non-ASCII text was written wrongly or ended the session. It runs with `-X utf8`. Not compiled.

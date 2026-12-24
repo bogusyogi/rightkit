@@ -1963,27 +1963,6 @@ fn create_grant_folder(path: &Path) -> Option<std::path::PathBuf> {
     Some(target)
 }
 
-/// Character devices a confined child may open for writing. Each is a device node, so a write grant
-/// reaches no file. `/dev/tty` is deliberately absent: confined shells run in their own session
-/// with no controlling terminal, and a terminal grant would let a child write escape sequences
-/// to the operator's terminal.
-#[cfg(target_os = "linux")]
-const LINUX_WRITE_DEVICES: &[&str] = &["/dev/null", "/dev/zero", "/dev/full"];
-#[cfg(target_os = "linux")]
-const LINUX_READ_DEVICES: &[&str] = &["/dev/urandom", "/dev/random"];
-/// System files a confined child may read. Specific files only: `/etc`, `/proc` and `/sys` stay closed.
-#[cfg(target_os = "linux")]
-const LINUX_SYSTEM_READ_FILES: &[&str] = &[
-    "/etc/gitconfig",
-    "/etc/alternatives",
-    "/etc/ld.so.cache",
-    "/etc/passwd",
-    "/etc/group",
-    "/etc/nsswitch.conf",
-    "/etc/hosts",
-    "/etc/resolv.conf",
-    "/etc/localtime",
-];
 /// Per-user git settings, read file by file. Never the `~/.config/git` directory: git keeps its
 /// `credentials` store there, and `~/.git-credentials` is never granted.
 #[cfg(target_os = "linux")]
@@ -2091,6 +2070,7 @@ pub(crate) fn local_sandbox_config_with_grant_and_home(
     // "missing"), and tools resolve users, hosts and alternatives through the `/etc` files.
     #[cfg(target_os = "linux")]
     let config = {
+        use crate::sandbox::{LINUX_READ_DEVICES, LINUX_SYSTEM_READ_FILES, LINUX_WRITE_DEVICES};
         let config = LINUX_WRITE_DEVICES
             .iter()
             .fold(config, |config, device| config.allow_write(*device));
