@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- New `shell::WriteGrantSandboxAdapter` (Linux, macOS): the native sandbox with one extra folder a program may write. Not compiled. (audit mailright-006-1)
 - Fix, not compiled: `ocr_onnx` uses tesseract when the operating system has no text recogniser. Before, the missing recogniser was reported as a failed read. (bogusyogi/coderight#567)
 - **Security:** `image_generate` masks secrets in the prompt it sends. Not compiled.
 - `read_file` reads a PDF's text from its page structure through `rightkit-pdf` instead of scanning the raw bytes for text-like tokens. An encrypted PDF is an error that says `unsupported`; pages whose text cannot be decoded or read are named (bogusyogi/coderight#567).

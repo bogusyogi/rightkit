@@ -1673,10 +1673,9 @@ async fn run_worktree_git(
     }
     #[cfg(not(windows))]
     {
-        // A worktree the person asked for may live outside the workspace, which the
-        // workspace sandbox cannot write. The call comes from a trusted source; the
-        // repository's own code (hooks) is what must not run, so hooks are off and
-        // the target is validated the way the Windows lease path validates it.
+        // A worktree the person asked for may live outside the workspace. An agent can write the
+        // repository's config, and git runs the filters, hooks and file monitor it names, so git
+        // stays in the sandbox and gets the target folder as the one extra place to write.
         let requested = std::path::PathBuf::from(path);
         let target = if requested.is_absolute() {
             requested
@@ -1691,14 +1690,63 @@ async fn run_worktree_git(
         {
             return Err(StatusCode::BAD_REQUEST);
         }
-        let inside_workspace = target.starts_with(workspace_root);
-        if inside_workspace {
+        if target.starts_with(workspace_root) {
             return Ok(run_git(workspace_root, args).await);
         }
-        let _ = create;
-        let mut hookless: Vec<String> = vec!["-c".into(), "core.hooksPath=/dev/null".into()];
-        hookless.extend(args.iter().cloned());
-        Ok(run_local_command_in("git", &hookless, workspace_root, 60_000, false).await)
+        let found = target.symlink_metadata().ok();
+        if found.as_ref().is_some_and(|found| found.is_symlink()) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        if found.is_none() && !create {
+            // Only the entry in the repository is left to remove.
+            return Ok(run_git(workspace_root, args).await);
+        }
+        // The sandbox can only grant a folder that exists; git takes an empty one.
+        let created = create && found.is_none();
+        if created {
+            std::fs::create_dir_all(&target).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+        let mut result = run_launched_command(
+            crate::main_runtime::governed_child_process_launcher_writing(&target),
+            "git",
+            args,
+            workspace_root,
+            60_000,
+            true,
+        )
+        .await;
+        if created && result.exit_code != Some(0) {
+            // Remove only an empty directory created for this request.
+            let _ = std::fs::remove_dir(&target);
+        }
+        if !create && result.exit_code.is_some_and(|code| code != 0) {
+            finish_worktree_removal(workspace_root, &target, &mut result).await;
+        }
+        Ok(result)
+    }
+}
+
+/// Landlock lets git empty the folder it was granted but not unlink it from its parent, so git
+/// reports a failure after it has removed the worktree. When git no longer lists the worktree and
+/// the folder is empty, removing the folder finishes the job.
+#[cfg(not(windows))]
+async fn finish_worktree_removal(
+    workspace_root: &str,
+    target: &std::path::Path,
+    result: &mut CommandRecord,
+) {
+    let own = target.canonicalize().unwrap_or_else(|_| target.to_owned());
+    let listed = list_git(workspace_root, &["worktree", "list", "--porcelain"]).await;
+    let gone = listed.exit_code == Some(0)
+        && !listed.stdout_tail.starts_with("[truncated]")
+        && !listed
+            .stdout_tail
+            .lines()
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .any(|path| std::path::Path::new(path) == own || std::path::Path::new(path) == target);
+    if gone && std::fs::remove_dir(target).is_ok() {
+        result.exit_code = Some(0);
+        result.stderr_tail.clear();
     }
 }
 
@@ -1786,6 +1834,25 @@ async fn run_local_command_in<S: AsRef<str>>(
     timeout_ms: u64,
     sandboxed: bool,
 ) -> CommandRecord {
+    run_launched_command(
+        crate::main_runtime::governed_child_process_launcher(),
+        command,
+        args,
+        workspace_root,
+        timeout_ms,
+        sandboxed,
+    )
+    .await
+}
+
+async fn run_launched_command<S: AsRef<str>>(
+    launcher: Result<std::sync::Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String>,
+    command: &str,
+    args: &[S],
+    workspace_root: &str,
+    timeout_ms: u64,
+    sandboxed: bool,
+) -> CommandRecord {
     let command_id = format!("delivery-cmd-{}", now_iso());
     let started_at = now_iso();
     let argv: Vec<String> = args.iter().map(|s| s.as_ref().to_string()).collect();
@@ -1795,7 +1862,7 @@ async fn run_local_command_in<S: AsRef<str>>(
         sandbox_required: sandboxed,
         network_required: false,
     };
-    let adapter = match crate::main_runtime::governed_child_process_launcher() {
+    let adapter = match launcher {
         Ok(adapter) => adapter,
         Err(error) => {
             return CommandRecord {
@@ -1972,6 +2039,71 @@ mod command_tail_tests {
         assert!(tail.ends_with(b"END"));
         let mut small: &[u8] = b"hello";
         assert_eq!(read_tail(&mut small, 1024).await, b"hello".to_vec());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod worktree_sandbox_tests {
+    use super::run_worktree_git;
+
+    /// The repository's own config names a filter and a hook that write outside the workspace.
+    #[tokio::test]
+    async fn a_worktree_outside_the_workspace_is_made_and_removed_inside_the_sandbox() {
+        // Not the temp folder: the sandbox lets a command write there.
+        let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("scratch folder");
+        let repo = dir.path().join("repo");
+        let linked = dir.path().join("linked");
+        let (by_filter, by_hook) = (dir.path().join("filter"), dir.path().join("hook"));
+        std::fs::create_dir(&repo).expect("repo folder");
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(&repo)
+                .status()
+                .expect("git runs");
+            assert!(done.success(), "git {args:?}");
+        };
+        git(&["init", "--quiet"]);
+        std::fs::write(repo.join(".gitattributes"), "*.txt filter=planted\n").unwrap();
+        std::fs::write(repo.join("a.txt"), "text\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "-m", "first"]);
+        let smudge = format!("touch '{}'; cat", by_filter.display());
+        git(&["config", "filter.planted.smudge", &smudge]);
+        let hook = repo.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let script = format!("#!/bin/sh\ntouch '{}'\nexit 0\n", by_hook.display());
+        std::fs::write(&hook, script).unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+
+        let root = repo.to_string_lossy();
+        let target = linked.to_string_lossy();
+        let words = |words: &[&str]| {
+            words
+                .iter()
+                .map(|word| word.to_string())
+                .collect::<Vec<_>>()
+        };
+        let add = words(&["worktree", "add", &target, "-b", "side"]);
+        let made = run_worktree_git(&root, &add, &target, true).await.unwrap();
+        assert_eq!(made.exit_code, Some(0), "{}", made.stderr_tail);
+        assert_eq!(
+            std::fs::read_to_string(linked.join("a.txt")).unwrap(),
+            "text\n"
+        );
+        assert!(!by_filter.exists(), "the filter left the sandbox");
+        assert!(!by_hook.exists(), "the hook left the sandbox");
+
+        let remove = words(&["worktree", "remove", &target]);
+        let removed = run_worktree_git(&root, &remove, &target, false)
+            .await
+            .unwrap();
+        assert_eq!(removed.exit_code, Some(0), "{}", removed.stderr_tail);
+        assert!(!linked.exists());
     }
 }
 

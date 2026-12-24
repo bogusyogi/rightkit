@@ -1118,13 +1118,27 @@ pub(crate) fn governed_mcp_process_launcher(
 /// returned child until wait/cancel/drop completes.
 pub(crate) fn governed_child_process_launcher(
 ) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
+    governed_launcher(rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter)
+}
+
+/// [`governed_child_process_launcher`] whose confined child may also write `folder`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn governed_child_process_launcher_writing(
+    folder: &std::path::Path,
+) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
+    governed_launcher(rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::new(folder))
+}
+
+fn governed_launcher(
+    adapter: impl rightkit_sandbox::execution::ProcessLaunchAdapter + 'static,
+) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
     let governor =
         rightkit_agent_coding_tools::process_resource_authority::require_process_resource_governor(
         )
         .map_err(|error| format!("child-process authority unavailable: {error}"))?;
     Ok(Arc::new(
         rightkit_agent_coding_tools::process_resource_authority::GovernedProcessLaunchAdapter::new(
-            rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter,
+            adapter,
             governor,
             rightkit_agent_coding_tools::process_resource_authority::ResourceKind::ChildProcess,
             true,

@@ -71,6 +71,54 @@ pub(crate) fn scratch_env(dir: Option<std::path::PathBuf>) -> Vec<(String, Strin
 #[cfg(feature = "host")]
 pub struct NativeCommandSandboxAdapter;
 
+/// [`NativeCommandSandboxAdapter`] for a program that may also write one folder outside the
+/// workspace, such as git making a worktree the person placed elsewhere. The folder must exist. One
+/// the sandbox never grants (a secret location, the home folder, a disk root) is left out, so the
+/// program is refused there.
+#[cfg(all(feature = "host", any(target_os = "linux", target_os = "macos")))]
+#[derive(Default)]
+pub struct WriteGrantSandboxAdapter {
+    grant: Option<crate::sandbox::SandboxGrant>,
+}
+
+#[cfg(all(feature = "host", any(target_os = "linux", target_os = "macos")))]
+impl WriteGrantSandboxAdapter {
+    pub fn new(folder: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            grant: Some(crate::sandbox::SandboxGrant {
+                write_paths: vec![folder.into()],
+                ..Default::default()
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "host", any(target_os = "linux", target_os = "macos")))]
+#[async_trait::async_trait]
+impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxAdapter {
+    async fn spawn(
+        &self,
+        spec: rightkit_sandbox::execution::CommandLaunchSpec,
+    ) -> Result<
+        Box<dyn rightkit_sandbox::execution::ManagedChild>,
+        rightkit_sandbox::execution::EffectExecutionError,
+    > {
+        WriteGrantSandboxAdapter::default().spawn(spec).await
+    }
+    async fn spawn_channel(
+        &self,
+        spec: rightkit_sandbox::execution::CommandLaunchSpec,
+        channel: rightkit_sandbox::execution::ExecutionChannel,
+    ) -> Result<
+        Box<dyn rightkit_sandbox::execution::ManagedChild>,
+        rightkit_sandbox::execution::EffectExecutionError,
+    > {
+        WriteGrantSandboxAdapter::default()
+            .spawn_channel(spec, channel)
+            .await
+    }
+}
+
 #[cfg(all(feature = "host", target_os = "linux"))]
 struct LinuxManagedChild {
     child: tokio::process::Child,
@@ -134,7 +182,7 @@ impl rightkit_sandbox::execution::ManagedChild for LinuxManagedChild {
 
 #[cfg(all(feature = "host", target_os = "linux"))]
 #[async_trait::async_trait]
-impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxAdapter {
+impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdapter {
     async fn spawn(
         &self,
         spec: rightkit_sandbox::execution::CommandLaunchSpec,
@@ -191,16 +239,15 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxA
                 // Network-required producers (for example cloudflared) retain
                 // filesystem confinement but must not inherit strict seccomp's
                 // network denial. Default launches remain strict/fail-closed.
-                let config = if let Some(tier) = honoured_tier {
-                    crate::shell::local_sandbox_config_for_tier(&root, tier)
-                } else if spec.context.network_required {
-                    crate::shell::local_sandbox_config_for_tier(
-                        &root,
-                        crate::sandbox::SandboxTier::WorkspaceWrite,
-                    )
-                } else {
-                    crate::shell::local_sandbox_config(&root)
-                };
+                let tier = honoured_tier.unwrap_or_else(|| {
+                    if spec.context.network_required {
+                        crate::sandbox::SandboxTier::WorkspaceWrite
+                    } else {
+                        sandbox_tier_for_workspace(&root)
+                    }
+                });
+                let config =
+                    local_sandbox_config_for_tier_with_grant(&root, tier, self.grant.as_ref());
                 network_enforced = config.network_denied;
                 // The launched program must be readable and executable (see process_launch).
                 let config = crate::process_launch::program_dirs(&spec)
@@ -476,7 +523,7 @@ impl rightkit_sandbox::execution::ManagedChild for MacManagedChild {
 
 #[cfg(all(feature = "host", target_os = "macos"))]
 #[async_trait::async_trait]
-impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxAdapter {
+impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdapter {
     async fn spawn(
         &self,
         spec: rightkit_sandbox::execution::CommandLaunchSpec,
@@ -506,9 +553,14 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxA
                     crate::shell::effective_sandbox_tier(&root, None)
                 }
             });
-            let wrapped =
-                crate::shell::macos_sandbox_wrap_for_tier(&spec.program, &spec.argv, &root, tier)
-                    .ok_or(rightkit_sandbox::execution::EffectExecutionError::SandboxMissing)?;
+            let wrapped = macos_sandbox_wrap_for_tier_with_grant(
+                &spec.program,
+                &spec.argv,
+                &root,
+                tier,
+                self.grant.as_ref(),
+            )
+            .ok_or(rightkit_sandbox::execution::EffectExecutionError::SandboxMissing)?;
             enforced = true;
             network_enforced = tier.denies_network();
             wrapped
@@ -1771,13 +1823,6 @@ pub fn os_sandbox_enforced(workspace_root: &Path) -> bool {
         target_os = "macos",
         target_os = "windows"
     )) && !sandbox_disabled_for_workspace(workspace_root)
-}
-
-/// The sandbox configuration for `workspace_root` at its current tier. Linux only: the other
-/// launch paths pick their tier themselves.
-#[cfg(target_os = "linux")]
-pub(crate) fn local_sandbox_config(workspace_root: &Path) -> SandboxConfig {
-    local_sandbox_config_for_tier(workspace_root, sandbox_tier_for_workspace(workspace_root))
 }
 
 /// The sandbox configuration for `workspace_root` at `tier`, with no rerun grant. Compiled only

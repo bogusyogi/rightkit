@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- **Security:** on macOS and Linux a worktree outside the workspace is made and removed by git inside the sandbox, with that folder as the one extra place to write, as on Windows. Before, git ran outside it, so a filter an agent had written into `.git/config` ran with the user's full rights. The repository's `.git` has to lie in the workspace folder. Not compiled. (audit mailright-006-1)
 - A CLI sub-agent given an existing branch works on it as it stands; before, the branch was reset to the parent's HEAD and lost its unpushed commits. `cleanup` removes only a checkout made for a sub-agent, after the last sub-agent in it has finished, and only when no work in it would be lost; `worktreeNote` in the answer, or the error of a sub-agent that failed, says when it was kept. Git runs off the async threads, and one that hangs holds up only the CLI sub-agents with a worktree in the same repository.
 - The worktree of a native sub-agent goes through the same check before it is removed. It now also sees new files that `status.showUntrackedFiles=no` hides, unfinished rebases and merges, commits the sub-agent made and left, and another worktree inside.
 - Docs: the start-up steps name `rightkit_agent_config::remove_inherited_provider_hooks` instead of a list of variables. (bogusyogi/coderight#567)
