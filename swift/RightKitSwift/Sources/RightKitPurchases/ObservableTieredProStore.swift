@@ -91,4 +91,9 @@ public final class ObservableTieredProStore: ProStorefront {
         changed()
     }
 }
+
+extension ObservableTieredProStore {
+    /// The store has named the product and no purchase or restore is under way.
+    public func canPurchase(_ choice: TieredProPurchaseChoice) -> Bool { !isBusy && product(for: choice) != nil }
+}
 #endif

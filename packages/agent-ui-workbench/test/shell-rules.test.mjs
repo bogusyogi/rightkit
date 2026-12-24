@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { awaySummaryState, driverSurfaces, sessionBadgeValue } from "../dist/components/workbench/sessionRules.js";
 import { extractCommandExit } from "../dist/components/workbench/transcriptParsing.js";
 import { sessionToolApproval } from "../dist/components/workbench/useToolApproval.js";
+import { findKeyAction } from "../dist/components/workbench/useConversationFind.js";
 
 test("only an external conductor has a strip, and only claude a sign-in line and harness", () => {
   assert.deepEqual(driverSurfaces(undefined), { external: null, authMethod: false, harnessStatus: false, claudeUsage: false });
@@ -78,4 +79,11 @@ test("a decision is sent to the session with its note and its outcome reported",
 
 test("nothing can be sent without a session", () => {
   assert.equal(sessionToolApproval({ config: null, sessionId: null, toolCallId: "t1" }).resolve, null);
+});
+
+test("the find box steps with Enter and Shift+Enter, closes with Escape and leaves other keys", () => {
+  assert.equal(findKeyAction({ key: "Enter", shiftKey: false }), "next");
+  assert.equal(findKeyAction({ key: "Enter", shiftKey: true }), "previous");
+  assert.equal(findKeyAction({ key: "Escape", shiftKey: false }), "close");
+  assert.equal(findKeyAction({ key: "a", shiftKey: false }), null);
 });

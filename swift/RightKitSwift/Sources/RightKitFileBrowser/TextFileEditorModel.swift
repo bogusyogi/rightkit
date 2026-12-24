@@ -166,3 +166,8 @@ public final class TextFileEditorModel {
         isRefreshingDiagnostics = false
     }
 }
+
+extension TextFileEditorModel {
+    public var canRefreshDiagnostics: Bool { !isLoading && !isRefreshingDiagnostics }
+    public var canSave: Bool { !isLoading && !isSaving && loadError == nil }
+}

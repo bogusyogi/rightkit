@@ -15,6 +15,7 @@ struct SessionCredentialRequester {
     session_id: String,
     conduit: Arc<crate::conduit::Conduit>,
     pending: Arc<Mutex<crate::credential_request::PendingCredentialRequests>>,
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 impl rightkit_agent_coding_tools::CredentialRequester for SessionCredentialRequester {
@@ -39,6 +40,7 @@ impl rightkit_agent_coding_tools::CredentialRequester for SessionCredentialReque
         let session_id = self.session_id.clone();
         let conduit = self.conduit.clone();
         let pending = self.pending.clone();
+        let interrupt = self.interrupt.clone();
         Box::pin(async move {
             use crate::credential_request::{CredentialKind, CredentialRequest, CredentialResume};
             let kind = match prompt.provider.as_str() {
@@ -56,6 +58,11 @@ impl rightkit_agent_coding_tools::CredentialRequester for SessionCredentialReque
             };
             let request = CredentialRequest::new(tool_call_id.clone(), kind, prompt.reason);
             let receiver = pending.lock().unwrap().insert(request.clone());
+            // A stop drops this wait: the request must not stay open behind it.
+            let _withdrawn = WithdrawCredentialRequest {
+                pending: pending.clone(),
+                tool_call_id: request.tool_call_id.clone(),
+            };
             conduit.emit(|seq| {
                 rightkit_agent_engine_protocol::ProtocolEvent::CredentialRequested {
                     session_id: session_id.clone(),
@@ -65,7 +72,13 @@ impl rightkit_agent_coding_tools::CredentialRequester for SessionCredentialReque
                     provider: request.kind.label().to_string(),
                 }
             });
-            match tokio::time::timeout(std::time::Duration::from_secs(300), receiver).await {
+            let answered = tokio::time::timeout(std::time::Duration::from_secs(300), receiver);
+            let Some(answered) =
+                crate::engine::session_controls::until_stopped(interrupt, answered).await
+            else {
+                return Err("Credential request cancelled: the turn was stopped.".to_string());
+            };
+            match answered {
                 Ok(Ok(CredentialResume::Supplied(value))) => Ok(Some(
                     rightkit_agent_coding_tools::SecretString::new(value.expose().to_string()),
                 )),
@@ -86,6 +99,20 @@ impl rightkit_agent_coding_tools::CredentialRequester for SessionCredentialReque
                 }
             }
         })
+    }
+}
+
+struct WithdrawCredentialRequest {
+    pending: Arc<Mutex<crate::credential_request::PendingCredentialRequests>>,
+    tool_call_id: String,
+}
+
+impl Drop for WithdrawCredentialRequest {
+    fn drop(&mut self) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.tool_call_id);
     }
 }
 
@@ -320,6 +347,7 @@ impl SessionEngine {
                         session_id: self.session_id.clone(),
                         conduit: self.conduit.clone(),
                         pending: self.pending_credential_requests.clone(),
+                        interrupt: self.interrupt_rx.clone(),
                     }))
                     .with_content_provenance(self.content_provenance.clone())
                     .with_file_service(self.file_service.clone())
@@ -362,8 +390,8 @@ impl SessionEngine {
                     if let Some(ref supervisor) = self.subagent_supervisor {
                         ctx = ctx.with_subagent_supervisor(supervisor.clone());
                     }
-                    if let Some(ref questioner) = self.questioner {
-                        ctx = ctx.with_questioner(questioner.clone());
+                    if let Some(questioner) = self.stoppable_questioner() {
+                        ctx = ctx.with_questioner(questioner);
                     }
                     #[cfg(feature = "host")]
                     {
@@ -390,8 +418,8 @@ impl SessionEngine {
                     if let Some(ref reg) = self.execution_backend_registry {
                         ctx = ctx.with_execution_backend_registry(reg.clone());
                     }
-                    if let Some(ref p) = self.plan_exit {
-                        ctx = ctx.with_plan_exit(p.clone());
+                    if let Some(p) = self.stoppable_plan_exit() {
+                        ctx = ctx.with_plan_exit(p);
                     }
                     if let Some(ref dispatcher) = self.message_dispatcher {
                         ctx = ctx.with_message_dispatcher(dispatcher.clone());

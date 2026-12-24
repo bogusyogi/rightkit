@@ -17,10 +17,15 @@ public final class LocalGitCloneModel {
         self.git = git
     }
 
+    /// A clone needs a remote, a signed-in GitHub account and no clone already running.
+    public func canClone(remoteURL: String, isConnected: Bool) -> Bool {
+        !isCloning && isConnected && !remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public static func workspaceName(typed: String, remoteURL: String) -> String {
         let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
-        let lastComponent = remoteURL.split(separator: "/").last.map(String.init) ?? "repository"
+        let lastComponent = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "/").last.map(String.init) ?? "repository"
         return lastComponent.hasSuffix(".git") ? String(lastComponent.dropLast(4)) : lastComponent
     }
 
@@ -79,6 +84,7 @@ public final class LocalGitCloneModel {
         creationFailureMessage: String,
         token: @MainActor () async throws -> String
     ) async -> LocalWorkspace? {
+        let remoteURL = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines)
         var workspace: LocalWorkspace?
         let succeeded = await clone(
             remoteURL: remoteURL,

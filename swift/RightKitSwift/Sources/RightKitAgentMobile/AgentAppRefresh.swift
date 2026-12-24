@@ -5,7 +5,6 @@ import RightKitCredentials
 @MainActor
 public struct AgentAppRefresh {
     private let loadLicense: @MainActor () -> Void
-    private let adoptSyncConsent: @MainActor () -> Void
     private let checkForUpdate: @MainActor () async -> Void
     private let resolveEntitlement: @MainActor () async -> Void
     private let startSync: @MainActor () async -> Void
@@ -17,7 +16,6 @@ public struct AgentAppRefresh {
     public init(
         lockGate: AppLockGate,
         loadLicense: @escaping @MainActor () -> Void,
-        adoptSyncConsent: @escaping @MainActor () -> Void,
         checkForUpdate: @escaping @MainActor () async -> Void,
         resolveEntitlement: @escaping @MainActor () async -> Void,
         startSync: @escaping @MainActor () async -> Void,
@@ -27,7 +25,6 @@ public struct AgentAppRefresh {
     ) {
         self.lockGate = lockGate
         self.loadLicense = loadLicense
-        self.adoptSyncConsent = adoptSyncConsent
         self.checkForUpdate = checkForUpdate
         self.resolveEntitlement = resolveEntitlement
         self.startSync = startSync
@@ -38,7 +35,6 @@ public struct AgentAppRefresh {
 
     public func launch() async {
         loadLicense()
-        adoptSyncConsent()
         await checkForUpdate()
         await resolveEntitlement()
         await startSync()

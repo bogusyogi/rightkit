@@ -24,6 +24,165 @@ impl SessionEngine {
             .unwrap_or_default()
     }
 
+    /// The fan-out over one set of tool results, as dispatch and the completion re-check run it.
+    pub(in crate::engine) fn fan_out_request<'a>(
+        &'a self,
+        turn_results: &'a std::collections::HashMap<
+            String,
+            rightkit_agent_coding_tools::ToolResult,
+        >,
+        receipts: &'a std::collections::HashMap<String, crate::assurance_broker::ToolReceipt>,
+    ) -> crate::verify_fanout::FanoutRequest<'a> {
+        crate::verify_fanout::FanoutRequest {
+            session_id: &self.session_id,
+            workspace_root: &self.workspace_root,
+            permission_mode: self.permission_mode,
+            workspace_trust: self.workspace_trust,
+            turn_results,
+            receipt_binding: crate::verify_fanout::ReceiptBinding::Enforced { receipts },
+            command_verifiers: crate::verify_fanout::default_command_verifiers(
+                &self.workspace_root,
+            ),
+            budgets: crate::verify_fanout::VerifyBudgets::default(),
+        }
+    }
+
+    /// One model reply's tool calls have all finished: run the `PostToolBatch` hooks, then `FileChanged`
+    /// for each edited file. A stop, for one a revoke, is checked before each start: nothing starts after
+    /// it, and a hook already running is left to end or time out, as one that writes files would otherwise
+    /// leave them half-written.
+    async fn run_reply_hooks(
+        &mut self,
+        calls: usize,
+        turn_results: &std::collections::HashMap<String, rightkit_agent_coding_tools::ToolResult>,
+    ) {
+        if self.interrupt_is_pending() {
+            self.note_skipped_hook("PostToolBatch", None);
+        } else {
+            let envs = [("RIGHTKIT_HOOK_TOOL_COUNT", calls.to_string())];
+            self.run_lifecycle_hooks("PostToolBatch", &envs).await;
+        }
+        self.run_file_changed_hooks(turn_results).await;
+    }
+
+    /// Remember, for the stopped reply's observation, that a stop kept `event`'s hooks from starting.
+    pub(in crate::engine) fn note_skipped_hook(
+        &mut self,
+        event: &'static str,
+        target: Option<&str>,
+    ) {
+        let configured = self
+            .hook_bus
+            .as_ref()
+            .is_some_and(|bus| crate::engine::tool_dispatch::hooks_configured(bus, event, target));
+        if configured {
+            self.stopped_hooks.insert(event);
+        }
+    }
+
+    /// The call named `tool` was dropped by a stop, so no `PostToolUse` follows it.
+    pub(in crate::engine) fn note_skipped_post_tool_hooks(&mut self, tool: &str) {
+        self.note_skipped_hook("PostToolUse", Some(tool));
+    }
+
+    /// Says what a stop left undone for a reply: the hooks it skipped and the edited files it left
+    /// unverified, in one observation for the host and in the note the model reads next. Says nothing when
+    /// it skipped neither.
+    pub(in crate::engine) fn record_stopped_work(
+        &mut self,
+        turn_results: &std::collections::HashMap<String, rightkit_agent_coding_tools::ToolResult>,
+        iteration: usize,
+        sid: &str,
+    ) {
+        const STOPPED: &str = "the turn was stopped";
+        let hooks: Vec<&str> = std::mem::take(&mut self.stopped_hooks)
+            .into_iter()
+            .collect();
+        let files = if self.auto_post_edit_diagnostics {
+            let receipts = self.assurance_mutation_receipts();
+            crate::verify_fanout::files_to_verify(self.fan_out_request(turn_results, &receipts))
+        } else {
+            Vec::new()
+        };
+        let mut summary = Vec::new();
+        let mut lines = Vec::new();
+        let mut fields =
+            std::collections::HashMap::from([("iteration".to_string(), iteration.to_string())]);
+        if !files.is_empty() {
+            let list = files
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            summary.push(format!(
+                "{} edited file(s) not verified, {STOPPED}",
+                files.len()
+            ));
+            lines.push(format!(
+                "[post-edit verification] not verified, {STOPPED}: {list}"
+            ));
+            fields.insert("aggregate".into(), "unavailable".into());
+            fields.insert("notVerified".into(), list);
+        }
+        if !hooks.is_empty() {
+            let list = hooks.join(", ");
+            summary.push(format!("hooks skipped, {STOPPED}: {list}"));
+            lines.push(format!("[hooks] skipped, {STOPPED}: {list}"));
+            fields.insert("hooksSkipped".into(), list);
+        }
+        if lines.is_empty() {
+            return;
+        }
+        self.emit(|seq| ProtocolEvent::OrchestrationObservationRecorded {
+            session_id: sid.to_string(),
+            seq,
+            created_at: now_iso(),
+            observation: rightkit_agent_engine_protocol::OrchestrationObservation {
+                id: format!("pvf-stopped-{iteration}"),
+                kind: "post_edit_verification".into(),
+                subject: sid.to_string(),
+                summary: summary.join("; "),
+                fields,
+                created_at: now_iso(),
+            },
+        });
+        let note =
+            crate::tool_result_store::bound_gate_text(&mut self.tool_results, &lines.join("\n"));
+        self.transcript.push_nudge(note.clone());
+        self.emit(|seq| ProtocolEvent::HumanSteeringInjected {
+            session_id: sid.to_string(),
+            seq,
+            created_at: now_iso(),
+            injected_by: crate::verify_fanout::injection::FOLLOWUP_SOURCE.into(),
+            content_preview: note.chars().take(80).collect(),
+            text: Some(crate::engine::engine_loop::bound_interjection_text(&note)),
+        });
+    }
+
+    /// What a stopped streamed reply still does with its calls, none of which starts a process: the stall
+    /// guardrail sees their results, and what the stop left undone is said.
+    pub(in crate::engine) fn settle_stopped_reply(
+        &mut self,
+        calls: &[ToolCall],
+        turn_results: &std::collections::HashMap<String, rightkit_agent_coding_tools::ToolResult>,
+        iteration: usize,
+        sid: &str,
+    ) {
+        for call in calls {
+            if let Some(result) = turn_results.get(&call.id) {
+                self.stall_guardrail.observe_result(call, &result.content);
+            }
+        }
+        self.note_skipped_hook("PostToolBatch", None);
+        if turn_results
+            .values()
+            .any(|result| !result.mutations.is_empty())
+        {
+            self.note_skipped_hook("FileChanged", None);
+        }
+        self.record_stopped_work(turn_results, iteration, sid);
+    }
+
     /// The shared post-edit verification fan-out gate (Block 2). Runs the
     /// bounded fan-out, emits the typed orchestration observation (verifier
     /// status, requirement, covered paths, reasons — zero findings never
@@ -43,21 +202,16 @@ impl SessionEngine {
             return None;
         }
         let receipts = self.assurance_mutation_receipts();
-        let report = crate::verify_fanout::run_verify_fanout(crate::verify_fanout::FanoutRequest {
-            session_id: &self.session_id,
-            workspace_root: &self.workspace_root,
-            permission_mode: self.permission_mode,
-            workspace_trust: self.workspace_trust,
-            turn_results,
-            receipt_binding: crate::verify_fanout::ReceiptBinding::Enforced {
-                receipts: &receipts,
-            },
-            command_verifiers: crate::verify_fanout::default_command_verifiers(
-                &self.workspace_root,
-            ),
-            budgets: crate::verify_fanout::VerifyBudgets::default(),
-        })
-        .await;
+        // A stop, for one a revoke, starts no process: the fan-out is not begun, and one under way is
+        // dropped, which aborts its units and kills their processes.
+        let run =
+            crate::verify_fanout::run_verify_fanout(self.fan_out_request(turn_results, &receipts));
+        let Some(report) =
+            crate::engine::session_controls::unless_stopped(self.interrupt_rx.clone(), run).await
+        else {
+            self.record_stopped_work(turn_results, iteration, sid);
+            return None;
+        };
         if report.mutated_paths.is_empty() && !report.is_fenced() {
             return None;
         }
@@ -157,6 +311,34 @@ impl SessionEngine {
         self.dispatch_tool_call(call, turn_results).await;
     }
 
+    /// When a stop is pending, records the reply's unanswered calls as not run. The turn loop then ends
+    /// the turn before it asks the model again.
+    fn stop_before_next_call(
+        &mut self,
+        sid: &str,
+        calls: &[ToolCall],
+        turn_results: &mut std::collections::HashMap<
+            String,
+            rightkit_agent_coding_tools::ToolResult,
+        >,
+    ) -> bool {
+        if !self.interrupt_is_pending() {
+            return false;
+        }
+        let unfinished: Vec<ToolCall> = calls
+            .iter()
+            .filter(|call| !turn_results.contains_key(&call.id))
+            .cloned()
+            .collect();
+        self.record_undispatched_streaming_calls(
+            sid,
+            unfinished,
+            "the turn was interrupted before dispatch completed",
+            turn_results,
+        );
+        true
+    }
+
     pub(in crate::engine) fn streaming_tool_is_concurrent_safe(&self, call: &ToolCall) -> bool {
         let schema = self.tools.get(&call.name).map(|tool| tool.input_schema());
         let (args, parse_error) = crate::tool_dispatch_plumbing::parse_tool_arguments_attributed(
@@ -251,6 +433,10 @@ impl SessionEngine {
 
         let mut started_calls = 0usize;
         'runs: for run in runs {
+            // A stop leaves the loop, not the reply: the finished calls still get their hooks and checks.
+            if self.stop_before_next_call(sid, &response.tool_calls, &mut turn_results) {
+                break;
+            }
             // A steer or cancel that arrived while earlier calls ran is read before the next call
             // starts: the rest are recorded as not run and the next iteration applies it.
             if started_calls > 0 && self.steer_is_pending() {
@@ -293,6 +479,10 @@ impl SessionEngine {
                     // gated as side-effect-free and idempotent by
                     // `can_dispatch_readonly_fast`.
                     for call in &calls {
+                        if self.stop_before_next_call(sid, &response.tool_calls, &mut turn_results)
+                        {
+                            break 'runs;
+                        }
                         if started_calls > 0 && self.steer_is_pending() {
                             let unfinished: Vec<ToolCall> = response
                                 .tool_calls
@@ -320,16 +510,13 @@ impl SessionEngine {
                 self.stall_guardrail.observe_result(call, &result.content);
             }
         }
-        // One model reply's tool calls have all finished: tell `PostToolBatch` hooks.
-        self.run_lifecycle_hooks(
-            "PostToolBatch",
-            &[(
-                "RIGHTKIT_HOOK_TOOL_COUNT",
-                response.tool_calls.len().to_string(),
-            )],
-        )
-        .await;
-        self.run_file_changed_hooks(&turn_results).await;
+        self.run_reply_hooks(response.tool_calls.len(), &turn_results)
+            .await;
+        if self.interrupt_is_pending() {
+            // The turn ends here: say what did not happen and start nothing more.
+            self.record_stopped_work(&turn_results, iteration, sid);
+            return ToolDispatchOutcome::Proceed;
+        }
 
         // ─── Block 1: typed unbacked-mutation guard ────────────────────────
         // A WriteFile-class success with an empty `mutations` list is a
@@ -421,16 +608,13 @@ impl SessionEngine {
                 self.stall_guardrail.observe_result(call, &result.content);
             }
         }
-        // One model reply's tool calls have all finished: tell `PostToolBatch` hooks.
-        self.run_lifecycle_hooks(
-            "PostToolBatch",
-            &[(
-                "RIGHTKIT_HOOK_TOOL_COUNT",
-                response.tool_calls.len().to_string(),
-            )],
-        )
-        .await;
-        self.run_file_changed_hooks(turn_results).await;
+        self.run_reply_hooks(response.tool_calls.len(), turn_results)
+            .await;
+        if self.interrupt_is_pending() {
+            // The turn ends here: say what did not happen and start nothing more.
+            self.record_stopped_work(turn_results, iteration, sid);
+            return ToolDispatchOutcome::Proceed;
+        }
         let unbacked =
             crate::post_turn_gate::detect_unbacked_mutations(&response.tool_calls, turn_results);
         if !unbacked.is_empty() {

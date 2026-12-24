@@ -159,3 +159,8 @@ public struct LocalGitLFSFetchResult: Codable, Equatable, Sendable {
         case hydratedCount, failedCount, fetched, partial
     }
 }
+
+extension LocalGitStash {
+    /// Git's own name for the entry stands in when it has no message.
+    public var label: String { message.isEmpty ? "stash@{\(index)}" : message }
+}

@@ -182,3 +182,11 @@ extension SkillInstallSource {
         return SkillInstallOffer(targetLabel: target.label) { entry in try await install(entry, on: client) }
     }
 }
+
+extension SkillsCatalogStore {
+    public func isInstalling(_ entry: SkillCatalogEntry) -> Bool { installingName == entry.name }
+
+    public func isInstalled(_ entry: SkillCatalogEntry) -> Bool { installedNames.contains(entry.name) }
+
+    public func canInstall(_ entry: SkillCatalogEntry) -> Bool { !isInstalling(entry) && !isInstalled(entry) }
+}

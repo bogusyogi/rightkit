@@ -170,3 +170,8 @@ public final class SessionListModel {
         return name?.isEmpty == false ? name : nil
     }
 }
+
+extension SessionListModel {
+    /// The failure that replaces the list. With sessions on screen they stay.
+    public var blockingErrorMessage: String? { sessions.isEmpty ? errorMessage : nil }
+}

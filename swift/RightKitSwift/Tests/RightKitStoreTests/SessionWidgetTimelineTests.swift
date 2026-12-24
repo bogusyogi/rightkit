@@ -18,5 +18,18 @@ final class SessionWidgetTimelineTests: XCTestCase {
         XCTAssertEqual(entry.errorMessage, "unavailable")
         XCTAssertEqual(entry.snapshot, .empty)
     }
+
+    func testAFailedLoadIsNeverReportedAsNothingWaiting() {
+        let now = Date()
+        let failed = SessionWidgetEntry(date: now, snapshot: .empty, errorMessage: "unavailable")
+        XCTAssertEqual(failed.content(at: now), .unavailable("unavailable"))
+        XCTAssertNil(failed.attentionCount)
+        XCTAssertNil(failed.count(in: .working))
+
+        let fresh = SessionWidgetEntry(date: now, snapshot: WidgetSnapshot(generatedAt: now, attentionCount: 2))
+        XCTAssertEqual(fresh.attentionCount, 2)
+        XCTAssertEqual(fresh.content(at: now), .empty)
+        XCTAssertEqual(fresh.content(at: now.addingTimeInterval(WidgetSnapshot.maxAge + 1)), .needsRefresh)
+    }
 }
 #endif

@@ -78,3 +78,8 @@ public final class GitHubForgeActivityModel {
         }
     }
 }
+
+extension GitHubForgeActivityModel {
+    public var showsNoIssues: Bool { issues.isEmpty && !isLoading && error == nil }
+    public var showsNoReleases: Bool { releases.isEmpty && !isLoading && error == nil }
+}

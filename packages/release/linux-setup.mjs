@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
@@ -49,9 +49,35 @@ export function findLockroots(root, readDir = (d) => readdirSync(d, { withFileTy
   return out.sort();
 }
 
-export function setup({ root, home = homedir(), arch = process.arch, run, fetchText, log = () => {}, env = process.env, dryRun = false } = {}) {
+const APT_PACKAGE = /^[a-z0-9][a-z0-9+.-]*$/;
+const SETUP_KEYS = ["packageDir", "apt", "systemNode", "chromiumFrom", "fetch"];
+const CHROMIUM_WRAPPER = `set -e
+[ ! -x /usr/bin/chromium ] && [ -d "$1" ] || exit 0
+chrome="$(find "$1" -type f -name chrome -path '*chrome-linux*' | head -n 1)"
+[ -n "$chrome" ] || exit 0
+sudo=""
+[ "$(id -u)" -eq 0 ] || sudo=sudo
+printf '#!/bin/sh\\nexec "%s" --no-sandbox --headless=new --disable-gpu "$@"\\n' "$chrome" | $sudo tee /usr/bin/chromium >/dev/null
+$sudo chmod 0755 /usr/bin/chromium`;
+
+export function readSetupConfig(text) {
+  const config = JSON.parse(text);
+  const unknown = Object.keys(config).filter((key) => !SETUP_KEYS.includes(key));
+  if (unknown.length) throw new Error(`linux setup: unknown config key(s): ${unknown.join(", ")}`);
+  // A config lists everything its setup does, so the pnpm store is warmed only when it says so.
+  return { packageDir: config.packageDir ?? null, aptPackages: config.apt ?? [], systemNode: config.systemNode === true, chromiumFrom: config.chromiumFrom ?? null, fetch: config.fetch === true };
+}
+
+export function setup({ root, home = homedir(), arch = process.arch, run, fetchText, log = () => {}, env = process.env, dryRun = false, packageDir = null, aptPackages = [], systemNode = false, chromiumFrom = null, fetch = true, uid = process.getuid?.() } = {}) {
   root = resolve(root);
   const pins = readPins(root);
+  if (packageDir) {
+    const own = readPins(resolve(root, packageDir));
+    pins.node = own.node ?? pins.node;
+    pins.pnpm = own.pnpm ?? pins.pnpm;
+  }
+  const refused = aptPackages.filter((name) => !APT_PACKAGE.test(name));
+  if (refused.length) throw new Error(`linux setup: not an apt package name: ${refused.join(", ")}`);
   const bin = join(home, ".local", "bin");
   const steps = [];
   const sh = (cmd, args, opts = {}) => {
@@ -62,6 +88,13 @@ export function setup({ root, home = homedir(), arch = process.arch, run, fetchT
     return r;
   };
   const probe = (cmd, args) => { try { return (run(cmd, args, { cwd: root, env: { ...env, PATH: `${bin}:${join(home, ".cargo", "bin")}:${env.PATH ?? ""}` } }).stdout ?? "").trim(); } catch { return ""; } };
+
+  const asRoot = (cmd, args, opts) => (uid === 0 ? sh(cmd, args, opts) : sh("sudo", [cmd, ...args], opts));
+  if (aptPackages.length) {
+    log("apt packages");
+    asRoot("apt-get", ["update", "-y"], { stdio: "inherit" });
+    asRoot("apt-get", ["install", "-y", "--no-install-recommends", ...aptPackages], { stdio: "inherit" });
+  }
 
   if (pins.node) {
     const exact = EXACT.test(pins.node.replace(/^v/, ""));
@@ -77,6 +110,8 @@ export function setup({ root, home = homedir(), arch = process.arch, run, fetchT
   if (pins.pnpm && probe("pnpm", ["--version"]) !== pins.pnpm) {
     log(`pnpm ${pins.pnpm}`);
     if (dryRun || probe("corepack", ["--version"])) {
+      // corepack resolves the folder's real path and fails when it is absent.
+      if (!dryRun) mkdirSync(bin, { recursive: true });
       sh("corepack", ["enable", "--install-directory", bin]);
       sh("corepack", ["prepare", `pnpm@${pins.pnpm}`, "--activate"]);
     } else sh("npm", ["install", "-g", `pnpm@${pins.pnpm}`, "--prefix", join(home, ".local")]);
@@ -84,12 +119,19 @@ export function setup({ root, home = homedir(), arch = process.arch, run, fetchT
   if (pins.rust) {
     if (!probe("rustup", ["--version"])) {
       log("rustup");
-      sh("sh", ["-c", "curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path"]);
+      sh("bash", ["-c", "set -o pipefail; curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none"]);
     }
     log(`Rust ${pins.rust}`);
     sh("rustup", ["toolchain", "install", "--profile", "minimal"]);
   }
-  const lockroots = findLockroots(root);
+  if (systemNode) {
+    const real = dryRun ? "" : probe("sh", ["-c", 'readlink -f "$(command -v node)"']);
+    if (dryRun) steps.push("(copy node to /usr/local/bin when it is outside /usr)");
+    else if (!real) throw new Error("linux setup: node is not on PATH");
+    else if (!real.startsWith("/usr/")) asRoot("install", ["-m", "0755", real, "/usr/local/bin/node"]);
+  }
+  if (chromiumFrom) sh("sh", ["-c", CHROMIUM_WRAPPER, "sh", chromiumFrom]);
+  const lockroots = fetch ? findLockroots(root) : [];
   for (const lr of lockroots) {
     const dir = resolve(root, lr);
     log(`pnpm store: ${lr}`);

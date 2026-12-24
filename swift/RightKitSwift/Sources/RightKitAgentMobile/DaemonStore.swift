@@ -11,6 +11,14 @@ public protocol DaemonPersisting: Sendable {
 
 extension DaemonKeychainStore: DaemonPersisting {}
 
+extension DaemonPersisting {
+    /// The pairings a wake push registers with and opens. A store that cannot be read names none, so no
+    /// computer is contacted.
+    func wakeComputers() -> [DaemonConfig] { (try? loadDaemons()) ?? [] }
+
+    func wakeActiveBase() -> String? { try? loadActiveBase() }
+}
+
 /// The paired runtimes and the active one. A change is published only after it is saved; a failed save
 /// restores what was stored before.
 @MainActor
@@ -105,6 +113,11 @@ public final class DaemonStore {
         }
     }
 
+    /// The paired runtimes of one kind, in pairing order.
+    public func configs(of kind: DaemonConfig.TargetKind) -> [DaemonConfig] {
+        daemons.filter { $0.targetKind == kind }
+    }
+
     /// The active runtime when it is of this kind, else the first paired one that is.
     public func preferred(_ kind: DaemonConfig.TargetKind) -> DaemonConfig? {
         if let active, active.targetKind == kind { return active }
@@ -124,4 +137,8 @@ public final class DaemonStore {
         guard let active else { return nil }
         return DaemonClientFactory.client(for: active)
     }
+}
+
+extension DaemonStore {
+    public func isActive(_ config: DaemonConfig) -> Bool { active?.base == config.base }
 }

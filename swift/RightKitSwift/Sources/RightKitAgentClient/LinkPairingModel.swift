@@ -1,4 +1,5 @@
 import Foundation
+import RightKitStore
 import Observation
 
 public struct LinkPairingMessages: Sendable {
@@ -155,4 +156,17 @@ public final class LinkPairingModel {
         if let known = error as? LinkTransportError { return known.message }
         return error.localizedDescription
     }
+}
+
+extension LinkPairingModel {
+    public var isChecking: Bool { phase == .checking }
+
+    public var isPairing: Bool {
+        if case .pairing = phase { return true }
+        return false
+    }
+
+    public func canBegin(code: String) -> Bool { !isChecking && ComposerSubmission.canSend(code) }
+
+    public func canComplete(number: String) -> Bool { number.count == Self.numberLength && !isPairing }
 }

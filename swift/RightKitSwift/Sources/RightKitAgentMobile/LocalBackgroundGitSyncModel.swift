@@ -100,6 +100,9 @@ public final class LocalBackgroundGitSyncModel {
         wifiOnly = (defaults.object(forKey: host.wifiOnlyKey) as? Bool) ?? true
     }
 
+    /// Syncing by hand needs a signed-in GitHub account and no sync already running.
+    public func canSync(isConnected: Bool) -> Bool { isConnected && !isRunning }
+
     public func syncNow(workspaceRoots: [URL], token: String) async {
         completedCount = 0
         guard isEnabled else {
