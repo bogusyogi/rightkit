@@ -905,6 +905,23 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     page.showSessions(sessions);
   }
 
+  // Lists the sessions again and opens this one, which may be new to the list.
+  async function showSession(page, sessionId) {
+    await refreshSessions(page);
+    openSession(page, sessionId);
+  }
+
+  // Creates a session from the form's fields, as createSession takes them, and opens it.
+  // page.sessionCreated() puts the form away once the daemon has made it.
+  async function startSession(page, fields) {
+    const created = await createSession(fields);
+    page.sessionCreated();
+    await showSession(page, created.id);
+  }
+
+  // Enter sends what is typed; with Shift it is a new line, and while composing it picks a candidate.
+  const sendsOnKey = (event) => event.key === "Enter" && !event.shiftKey && !event.isComposing;
+
   // Keeps what a sign-in entry grants and says how to go on: a guest has the one shared session,
   // anyone else lists their sessions before opening the one the address names.
   function admit(history, entry) {
@@ -993,6 +1010,6 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     browseRoot, forkBefore, rewindTo, undoTurn, redoTurn, pickMode, keepAtBottom,
     pageState, resetTranscript, appendNode, setBusy, settleApproval, settleQuestion, settlePlan, answerCard,
     applyChange, handleEvent, openSession, refreshSessions, enter, signInWith, start, stopTurn, browseAt, fileText,
-    openingOf, admit, signInFailure, endSession,
+    openingOf, admit, signInFailure, endSession, showSession, startSession, sendsOnKey,
   };
 };

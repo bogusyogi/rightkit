@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `lib/utils` exports `dataUrl` and `imageSource`, the one data URL rule of the desktop composer and the browser client. Not compiled.
 - `useNewSessionForm` returns `canCreate`, the rule exported as `canCreateSession`. Moved from a host, not compiled.
 - Added `formatScore`, moved from the desktop app. Not compiled.
 - The host command table has the `devices_*` commands and `orchestration_competing_results`, with their types in `lib/types/remote-core` and `lib/types/execution`. Not compiled.

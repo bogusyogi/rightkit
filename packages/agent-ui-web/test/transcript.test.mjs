@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { totalTokens } from "@rightkit/agent-ui-web/contexts/usage";
 import { COLLAPSE_THRESHOLD, INITIAL_SHOW, diffLineMarker, gutterNumber, parseDiff, visibleDiffLines } from "@rightkit/agent-ui-web/components/diffParse";
 import { matchingMessageIds, stepMatch, useTranscriptSearch } from "@rightkit/agent-ui-web/components/useTranscriptWindow";
-import { approvalToolCallId, imageSource, messageBody } from "@rightkit/agent-ui-web/components/transcriptRules";
+import { approvalToolCallId, messageBody } from "@rightkit/agent-ui-web/components/transcriptRules";
 import { answerRows, readSessionStream, streamCursorAfter } from "@rightkit/agent-ui-web/contexts/SessionContext";
 
 const delta = (seq, text) => ({ $kind: "assistantDelta", seq, text, isReasoning: false });
@@ -127,11 +127,9 @@ test("only a finished answer is markdown, and a diff is drawn as one", () => {
   assert.equal(messageBody({ role: "user", text: patch }), "text");
 });
 
-test("an approval, an image and a diff line say what they are", () => {
+test("an approval and a diff line say what they are", () => {
   assert.equal(approvalToolCallId({ role: "approval", toolCallId: "t1" }), "t1");
   assert.equal(approvalToolCallId({ role: "approval" }), undefined);
   assert.equal(approvalToolCallId({ role: "tool", toolCallId: "t1" }), undefined);
-  assert.equal(imageSource({ type: "image", mimeType: "image/png", data: "AAAA" }), "data:image/png;base64,AAAA");
-  assert.equal(imageSource({ type: "file", mimeType: "text/plain", data: "AAAA" }), undefined);
   assert.deepEqual(["add", "remove", "context", "header"].map(diffLineMarker), ["+", "-", " ", " "]);
 });

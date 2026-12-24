@@ -1,4 +1,4 @@
-import type { Attachment, Msg } from '../contexts/SessionContext.js'
+import type { Msg } from '../contexts/SessionContext.js'
 import { looksLikeDiff } from './diffUtils.js'
 
 export type MessageBody = 'markdown' | 'diff' | 'text'
@@ -15,9 +15,4 @@ export function messageBody({ role, streaming, text }: Pick<Msg, 'role' | 'strea
 /** The tool call an approval message can still answer. */
 export function approvalToolCallId({ role, toolCallId }: Pick<Msg, 'role' | 'toolCallId'>): string | undefined {
   return role === 'approval' && toolCallId ? toolCallId : undefined
-}
-
-/** The data URL of an image attachment; nothing for any other kind. */
-export function imageSource({ type, mimeType, data }: Attachment): string | undefined {
-  return type === 'image' ? `data:${mimeType};base64,${data}` : undefined
 }

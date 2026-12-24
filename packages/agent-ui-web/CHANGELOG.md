@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.2.0
-- New subpath `components/transcriptRules` (`messageBody`, `approvalToolCallId`, `imageSource`) and `diffLineMarker` in `components/diffParse`, moved from a host. Not compiled.
+- New subpath `components/transcriptRules` (`messageBody`, `approvalToolCallId`) and `diffLineMarker` in `components/diffParse`, moved from a host. Not compiled.
 
 - `markdownParser` exports `listItems`: a list block split back into its items. Not compiled.
 - New subpath `components/useComposer`: the command list, draft and images, slash command or message on submit, and a failed draft given back. Not compiled.

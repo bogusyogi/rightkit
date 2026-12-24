@@ -184,3 +184,13 @@ export function toolListStatus(
 export function capitalizeFirst(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
+
+/** The data URL of base64 `data` of the media type `mimeType`. */
+export function dataUrl(mimeType: string, data: string): string {
+  return `data:${mimeType};base64,${data}`;
+}
+
+/** The data URL of an image attachment; nothing for any other kind. */
+export function imageSource(attachment: { type: string; mimeType: string; data: string }): string | undefined {
+  return attachment.type === "image" ? dataUrl(attachment.mimeType, attachment.data) : undefined;
+}
