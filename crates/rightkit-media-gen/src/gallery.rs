@@ -108,13 +108,14 @@ pub fn index_roots(
             continue;
         }
         let before = found.len();
-        if let Err(()) = visit_root(
+        match visit_root(
             &root_path,
             limit_per_root.unwrap_or(usize::MAX),
             include_intermediate,
             &mut found,
         ) {
-            fatal_error_count += 1;
+            Ok(unreadable) => skipped_path_count += unreadable,
+            Err(()) => fatal_error_count += 1,
         }
         if found.len() == before && !root_path.is_dir() {
             skipped_path_count += 1;
@@ -326,19 +327,28 @@ struct Found {
     modified: std::time::SystemTime,
 }
 
+/// Walks `root` and returns how many entries below it could not be read; an unreadable root is an
+/// error. One such entry does not end the walk.
 fn visit_root(
     root: &Path,
     limit_per_root: usize,
     include_intermediate: bool,
     found: &mut Vec<Found>,
-) -> Result<(), ()> {
+) -> Result<usize, ()> {
     let mut stack = vec![root.to_path_buf()];
     let mut added_for_root = 0usize;
+    let mut unreadable = 0usize;
     while let Some(path) = stack.pop() {
         if added_for_root >= limit_per_root {
             break;
         }
-        let meta = fs::metadata(&path).map_err(|_| ())?;
+        let Ok(meta) = fs::metadata(&path) else {
+            if path == root {
+                return Err(());
+            }
+            unreadable += 1;
+            continue;
+        };
         if meta.is_dir() {
             if path
                 .file_name()
@@ -348,10 +358,20 @@ fn visit_root(
             {
                 continue;
             }
-            let mut children: Vec<PathBuf> = fs::read_dir(&path)
-                .map_err(|_| ())?
-                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                .collect();
+            let Ok(entries) = fs::read_dir(&path) else {
+                if path == root {
+                    return Err(());
+                }
+                unreadable += 1;
+                continue;
+            };
+            let mut children = Vec::new();
+            for entry in entries {
+                match entry {
+                    Ok(entry) => children.push(entry.path()),
+                    Err(_) => unreadable += 1,
+                }
+            }
             children.sort();
             for child in children.into_iter().rev() {
                 stack.push(child);
@@ -378,7 +398,7 @@ fn visit_root(
         });
         added_for_root += 1;
     }
-    Ok(())
+    Ok(unreadable)
 }
 
 /// True when `path` is a library clone whose `pair.json` marker records a finalized gallery file that
@@ -959,4 +979,25 @@ fn normalize_lossy(path: impl AsRef<str>) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(all(test, unix))]
+mod walk_tests {
+    use super::*;
+
+    #[test]
+    fn one_unreadable_entry_does_not_hide_the_rest() {
+        let dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-gallery-walk-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        // Walked first: a link to nothing.
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join("a.png")).unwrap();
+        fs::write(dir.join("b.png"), b"png").unwrap();
+
+        let mut found = Vec::new();
+        let unreadable = visit_root(&dir, usize::MAX, false, &mut found);
+        assert_eq!(unreadable, Ok(1));
+        assert_eq!(found.len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
 }

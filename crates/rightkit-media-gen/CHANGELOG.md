@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Fixed, not compiled: one unreadable entry ended the gallery walk of its folder and the rest was missing. The walk goes on, and each such entry counts in `skipped_path_count`. (audit mailright-015-3)
 - Fixed, not compiled: with a cap below what was already spent, free local work (estimate 0) was refused. A zero estimate is no longer checked against any limit; its attempt row is still kept. (audit mailright-015-2)
 - Fixed, not compiled, money: cancelling a paid request before its reply came released its reservation. The reply then failed with `spend_already_settled`, so a charged result counted in no cap and got no asset row. The reservation now stays until the reply settles it; if the process dies first it stays reserved. (audit mailright-015-1)
 - Fixed, data loss: a voice batch with an `output_dir` wrote `line-001.mp3` and so on over files of that name already in the folder. It now takes the next free name (`line-001 (1).mp3`) and never replaces a file; `studio.voices.export` with an `output_dir` does the same for its audio, zip and `manifest.json`. Read the names from the answer. Not compiled. (audit viewright-042-1)
