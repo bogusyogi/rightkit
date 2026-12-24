@@ -244,6 +244,32 @@ fn verify_with_trust(
     }
 }
 
+/// What a quarantined row was, so that a restore gives it back. Nullable: rows
+/// quarantined before these columns existed keep no record of it.
+pub(crate) fn add_quarantine_record_columns(db: &Connection) -> rusqlite::Result<()> {
+    for column in ["artifact_family", "producer", "record_type"] {
+        let missing = || {
+            db.query_row(
+                "SELECT COUNT(*) > 0 AND SUM(name = ?1) = 0
+                   FROM pragma_table_info('memory_quarantine')",
+                [column],
+                |row| row.get::<_, Option<bool>>(0),
+            )
+            .map(|missing| missing == Some(true))
+        };
+        if missing()? {
+            let added = db.execute_batch(&format!(
+                "ALTER TABLE memory_quarantine ADD COLUMN {column} TEXT"
+            ));
+            // Another process may have added it since the check.
+            if added.is_err() && missing()? {
+                return added;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn ensure_memory_schema(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS cortex_admission_receipts_v1(
@@ -273,6 +299,7 @@ pub(crate) fn ensure_memory_schema(db: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS cortex_lifecycle_review_signals_v1_scope
            ON cortex_lifecycle_review_signals_v1(scope_id);",
     )?;
+    add_quarantine_record_columns(db)?;
     migrate_agent_sources(db)?;
     db.execute_batch(AGENT_SOURCE_TABLE)?;
     db.execute_batch(AGENT_SOURCE_GUARDS)
