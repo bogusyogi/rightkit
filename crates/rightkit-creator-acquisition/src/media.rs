@@ -128,6 +128,13 @@ pub fn prune<S: AcquisitionStore>(
         let now = time::format_instant(now_secs);
         let today = now[..10].to_string();
         let base = analysis_root(store_root, &req.scope)?;
+        // A linked account folder would put files outside the store within reach of a delete.
+        if base.exists() && !rightkit_fs::is_within(store_root, &base) {
+            return Err((
+                "media_unsafe",
+                format!("{} is not inside the store", base.display()),
+            ));
+        }
         let due = tx.media_due(&req.scope, &today)?;
         let mut receipts = Vec::new();
         let mut files_removed = 0_i64;
@@ -171,7 +178,9 @@ pub fn prune<S: AcquisitionStore>(
 
 /// The one reference-media check for publish and calendar paths. Call it before a media item is offered to a use.
 ///
-/// * `Err(media_not_licensed)` when the acquisition store holds the media as a reference record, by id or by hash.
+/// * `Err(media_not_licensed)` when the acquisition store holds the media as a reference record, by id or by hash,
+///   in any scope, its file deleted or not. A hash may be given with or without `blake3:`; any other text is
+///   `bad_input`.
 /// * `Ok(())` when it does not: the media is not reference media, so the path may use it.
 /// * `bad_input` when `target` is not one of `brief`, `genright`, `cutright`, `export` or `publish`.
 pub fn refuse_reference_media<S: AcquisitionStore>(
@@ -181,14 +190,36 @@ pub fn refuse_reference_media<S: AcquisitionStore>(
     target: &str,
 ) -> Result<(), Fail> {
     check_target(target)?;
+    let hash = match media {
+        MediaRef::Blake3(text) => Some(stored_hash(text)?),
+        MediaRef::Id(_) => None,
+    };
+    let media = hash.as_deref().map_or(media, MediaRef::Blake3);
     let found = store.with_txn(
         &mut |tx: &dyn AcqTxn| -> Result<Option<(String, String)>, Fail> {
-            tx.media_usage(scope, media)
+            require_channel(tx, scope)?;
+            tx.media_usage_anywhere(media)
         },
     )?;
     match found {
         None => Ok(()),
         Some((media_id, usage)) => Err(reference_refusal(&media_id, &usage, target)),
+    }
+}
+
+/// A content hash in the stored form; a form that cannot be compared is refused, never passed.
+fn stored_hash(text: &str) -> Result<String, Fail> {
+    let hex = text
+        .strip_prefix("blake3:")
+        .unwrap_or(text)
+        .to_ascii_lowercase();
+    let full = format!("blake3:{hex}");
+    if blake3_ok(&full) {
+        Ok(full)
+    } else {
+        Err(bad(
+            "media hash must be 64 hex digits, with or without blake3:",
+        ))
     }
 }
 
@@ -234,4 +265,19 @@ pub fn visual_extract<S: AcquisitionStore>(store: &mut S, input: Value) -> Resul
             "message": "no image or frame input exists in rightkit-llm; only transcript and caption labels may be claimed",
         }))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stored_hash;
+
+    #[test]
+    fn a_hash_is_compared_in_the_stored_form_or_refused() {
+        let hex = "a".repeat(64);
+        let full = format!("blake3:{hex}");
+        assert_eq!(stored_hash(&hex).unwrap(), full);
+        assert_eq!(stored_hash(&full).unwrap(), full);
+        assert_eq!(stored_hash(&hex.to_ascii_uppercase()).unwrap(), full);
+        assert!(stored_hash("sha256:abc").is_err());
+    }
 }

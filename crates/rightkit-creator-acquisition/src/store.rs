@@ -117,6 +117,8 @@ pub trait AcqTxn: ChannelLookup {
         scope: &Scope,
         media: MediaRef<'_>,
     ) -> Result<Option<(String, String)>, Fail>;
+    /// The media record a reference names in any scope, deleted ones included: `(media id, usage)`.
+    fn media_usage_anywhere(&self, media: MediaRef<'_>) -> Result<Option<(String, String)>, Fail>;
     /// Media in this scope whose retention ended before `today` (`YYYY-MM-DD`) and not yet deleted, by media id.
     fn media_due(&self, scope: &Scope, today: &str) -> Result<Vec<DueMedia>, Fail>;
     /// Marks a media record deleted at `now`.
