@@ -16,6 +16,31 @@ public struct SessionWidgetEntry: TimelineEntry {
     }
 }
 
+/// What a session widget's list can say. A snapshot that could not be read is its own state, not an empty one.
+public enum SessionWidgetContent: Equatable, Sendable {
+    case unavailable(String)
+    /// Nothing listed, and too old to say there is nothing.
+    case needsRefresh
+    case empty
+    case sessions([WidgetSession], isStale: Bool)
+}
+
+extension SessionWidgetEntry {
+    public func content(at date: Date = Date()) -> SessionWidgetContent {
+        if let errorMessage { return .unavailable(errorMessage) }
+        let isStale = snapshot.isStale(at: date)
+        if snapshot.recentSessions.isEmpty { return isStale ? .needsRefresh : .empty }
+        return .sessions(snapshot.recentSessions, isStale: isStale)
+    }
+
+    /// The sessions in `group`, or nil when the snapshot could not be read: zero would claim none wait.
+    public func count(in group: SessionInboxGroup) -> Int? {
+        errorMessage == nil ? snapshot.count(in: group) : nil
+    }
+
+    public var attentionCount: Int? { count(in: .needsYou) }
+}
+
 public struct SessionWidgetTimelineProvider: TimelineProvider, Sendable {
     static let refreshInterval: TimeInterval = 15 * 60
 

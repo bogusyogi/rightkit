@@ -85,7 +85,10 @@ extension AgentSessionScreenModel {
         message.role == .user && !model.isTurnActive
     }
 
-    public func canPin(_ message: TranscriptMessage) -> Bool { message.role == .user }
+    public func canPin(_ message: TranscriptMessage) -> Bool { Self.pinnable(message) }
+
+    /// Only what the person said can be pinned.
+    static func pinnable(_ message: TranscriptMessage) -> Bool { message.role == .user }
 
     public var latestCompletedAssistantReply: TranscriptMessage? {
         model.messages.last {

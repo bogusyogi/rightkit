@@ -182,12 +182,14 @@ public final class ProSessionCoordinator<Store: ProStorefront>: ProLicenseSource
         await purchase { await $0.restore() }
     }
 
-    public func signInWithApple(_ credential: AppleIdentityCredential) async {
+    /// `credential` is nil when the authorization holds no Apple ID credential: an unusable credential, not an
+    /// answer from the server.
+    public func signInWithApple(_ credential: AppleIdentityCredential?) async {
         guard !isAccountBusy else { return }
         isAccountBusy = true
         defer { isAccountBusy = false }
         accountMessage = ""
-        guard let identityToken = credential.tokenString else {
+        guard let identityToken = credential?.tokenString else {
             accountMessage = copy.appleCredentialUnusable
             return
         }

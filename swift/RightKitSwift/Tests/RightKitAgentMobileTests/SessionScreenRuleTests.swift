@@ -38,3 +38,13 @@ import Testing
     #expect(AgentSessionScreenRules.retryableRecord(currentSessionID: nil, sessions: sessions) == nil)
     #expect(AgentSessionScreenRules.retryableRecord(currentSessionID: "gone", sessions: sessions) == nil)
 }
+
+#if os(iOS) || os(macOS)
+@MainActor
+@Test func onlyWhatThePersonSaidCanBePinned() {
+    for role in [MessageRole.user, .assistant, .tool, .approval, .error] {
+        let message = TranscriptMessage(id: "m", role: role, text: "t")
+        #expect(AgentSessionScreenModel.pinnable(message) == (role == .user))
+    }
+}
+#endif

@@ -11,6 +11,14 @@ public protocol DaemonPersisting: Sendable {
 
 extension DaemonKeychainStore: DaemonPersisting {}
 
+extension DaemonPersisting {
+    /// The pairings a wake push registers with and opens. A store that cannot be read names none, so no
+    /// computer is contacted.
+    func wakeComputers() -> [DaemonConfig] { (try? loadDaemons()) ?? [] }
+
+    func wakeActiveBase() -> String? { try? loadActiveBase() }
+}
+
 /// The paired runtimes and the active one. A change is published only after it is saved; a failed save
 /// restores what was stored before.
 @MainActor

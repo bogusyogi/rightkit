@@ -45,13 +45,13 @@ private func proToken(_ key: Curve25519.Signing.PrivateKey) throws -> String {
 }
 
 @MainActor
-private func coordinator(publicKey: String) -> ProSessionCoordinator<NoStore> {
+private func coordinator(publicKey: String, unusable: String = "") -> ProSessionCoordinator<NoStore> {
     let site = URL(string: "https://example.invalid")!
     return ProSessionCoordinator(
         appID: "coderight",
         names: ProSessionStorageNames(tokenService: "test", tokenAccount: "test", deviceIDAccount: "test"),
         copy: ProSessionCopy(
-            appleCredentialUnusable: "", appleSignInNotFinished: { $0 }, signedInWithApple: "",
+            appleCredentialUnusable: unusable, appleSignInNotFinished: { $0 }, signedInWithApple: "",
             appleSignInFailed: { $0 }, signedOut: "", accountDeleted: "", accountNotDeleted: { $0 },
             purchaseLinked: "", purchaseNotLinked: { $0 }, activateFirst: ""),
         deviceIdUnavailable: CancellationError(),
@@ -76,5 +76,14 @@ private func coordinator(publicKey: String) -> ProSessionCoordinator<NoStore> {
     #expect(pro.verify(token: try proToken(injected))?.isPro == true)
     #expect(pro.verify(token: try proToken(Curve25519.Signing.PrivateKey())) == nil)
     #expect(coordinator(publicKey: "").verify(token: try proToken(injected)) == nil)
+}
+
+@MainActor
+@Test func anAuthorizationWithoutAnAppleCredentialIsReportedAsUnusable() async {
+    for credential in [nil, AppleIdentityCredential(identityToken: nil)] {
+        let pro = coordinator(publicKey: "", unusable: "unusable")
+        await pro.signInWithApple(credential)
+        #expect(pro.accountMessage == "unusable")
+    }
 }
 #endif
