@@ -683,7 +683,11 @@ fn reload_before_file(
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
-    crate::worker::WorkerHandle::wait_reload_model(&reply).map(|_| ())
+    match crate::worker::WorkerHandle::wait_reload_model(&reply) {
+        // A cold load can outlast the wait. The reload is queued ahead of the file, so submit it.
+        Err(message) if !message.ends_with("reload timed out") => Err(message),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn ensure_worker_event_pump(
