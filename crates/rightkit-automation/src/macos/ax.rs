@@ -756,6 +756,9 @@ pub(super) fn read_node(el: &El) -> Option<RawNode> {
         if el.settable("AXValue") {
             caps.push("set_value".into());
         }
+        if el.settable("AXValue") || el.settable("AXSelectedText") {
+            caps.push("editable".into());
+        }
         if el.settable("AXSelectedText") {
             caps.push("insert_text".into());
         }
