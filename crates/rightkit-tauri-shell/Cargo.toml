@@ -66,7 +66,7 @@ resident-attach = ["rightkit-fs/lock", "dep:rightkit-wait"]
 # `companion_tie`, `owned_view`, `liveness` and `darwin_notices`: a window that lives beside a companion program.
 companion = ["dep:rightkit-wait", "dep:rightkit-env", "dep:rightkit-sys"]
 # `workspace_tools`: git branch list and switch, and file and symbol mention search commands.
-workspace-tools = []
+workspace-tools = ["dep:rightkit-sandbox"]
 # `cli_accounts`: commands over the driver host's vendor CLI account profiles and sign-in.
 cli-accounts = ["dep:rightkit-agents"]
 # `agent_room`: pair with or join a loopback review room and forward its event stream to the webview.
@@ -82,7 +82,8 @@ rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
 rightkit-job-queue = { version = "0.6.0", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"], optional = true }
-rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process" }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
+rightkit-sandbox = { version = "0.7.1", path = "../rightkit-sandbox", default-features = false, optional = true }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", default-features = false, optional = true }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar", optional = true }
 rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false, optional = true }

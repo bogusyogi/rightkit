@@ -14138,6 +14138,7 @@ dependencies = [
  "rightkit-overlay",
  "rightkit-pdf",
  "rightkit-presence",
+ "rightkit-sandbox",
  "rightkit-sidecar",
  "rightkit-signal",
  "rightkit-sys",

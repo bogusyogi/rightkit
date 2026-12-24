@@ -2,6 +2,7 @@
 
 ## 0.8.23
 
+- Security (feature `workspace-tools`): listing branches and checking for changes could start a program the project's git config names. Reads now start none, and `switch_git_branch` runs in the sandbox: repository hooks no longer run, a filter has no network, and a repository whose data lies elsewhere (a submodule) is refused. Not compiled.
 - Additive, moved from a host, not compiled: `DaemonHost::handle_run_event` with `DaemonRunHost` (save the window, hold the exit back, stop the daemon, then exit), `MainReveal::open_first`, `reveal_restored` and `setup_closing` with `FirstWindow`, `instance_claim::{claim_for_app, release, OpenedLinks}`, `SetupFlag::finish`, `CommandTable::gate` and `unsupported_pro_bridge_commands!`. `MainReveal::request` takes any closure. (bogusyogi/coderight#567)
 - Additive (feature `crash`), not compiled: `CrashSink::with_on_record` calls the host after each renderer error report, also one the rate limit refused. (bogusyogi/coderight#567)
 - Security: `b64::decode` accepts canonical standard base64 only. Whitespace, missing or extra padding, data after padding and non-zero pad bits are refused; before, it stopped at the first `=` and took what came before it. It reads the page's clipboard data, the engine's licence acknowledgement and the wallpaper; all three are written by a standard encoder.

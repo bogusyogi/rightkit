@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- Security: building or querying the graph could start a program the project's git config names, and a tree-ish starting with `-` could make git overwrite a file. Git reads now start no program, and such a tree-ish is refused. Not compiled.
 - Fixed: `search` with a byte bound that cannot hold its next candidate gave a cursor back to that same candidate, so a caller following cursors never ended. The candidate is now named in `candidate_byte_ceiling` and passed; when the answer does not fit even without it, there is no cursor and `byte_bound_too_small` says to ask with a larger `maxBytes`.
 - Fixed: a page whose receipts did not fit is cut again to fill the room that is left, instead of ending nearly empty; and a paged answer is no longer refused as `blueprint_oversized` while what it repeats on every page can still be dropped. The dropped entries are `byte_ceiling` omissions, evidence keeps its path and hash, and a tight page may hold one item in all. `staleSources.pathsCount` holds the full count when the list of changed files is cut; the label used to count what was left.
 - Fixed: paging `impact`, `expand`, `search`, `traverse` and the architecture flows view can no longer skip items when a page and its receipts exceed the byte bound; receipts are cut or a shorter page is made, and the cursor follows it (`traverse` also reads `pageRows`; test `tests/paging_receipts.rs`). Pages are filled to the byte bound, and while more remains the repeated candidate preview takes at most about half of a page (bogusyogi/heardright#349). Not compiled.

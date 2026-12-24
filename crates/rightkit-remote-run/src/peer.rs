@@ -446,7 +446,35 @@ impl PeerRuns {
     }
 
     fn run_git(&self, cwd: &Path, args: &[&str]) -> Result<(bool, String, String), Refusal> {
-        self.run_preparation("git", cwd, args, &[])
+        // These change the repository, which the read form refuses.
+        if matches!(args.first(), Some(&("fetch" | "checkout" | "branch"))) {
+            return self.run_preparation("git", cwd, args, &[]);
+        }
+        // The checkout's config may name programs; a read must start none of them.
+        let options = rightkit_child_process::CaptureOptions::new()
+            .stdout_cap(1024 * 1024)
+            .stderr_cap(64 * 1024)
+            .timeout(GIT_MAX);
+        let output =
+            rightkit_child_process::run_git_read(cwd, args, &options).map_err(|error| {
+                let code = match error.kind() {
+                    std::io::ErrorKind::NotFound => "git_missing",
+                    _ => "spawn_failed",
+                };
+                (code.to_string(), format!("git could not start: {error}"))
+            })?;
+        if output.timed_out {
+            return Err((
+                "git_timed_out".to_string(),
+                format!("git {} took too long", args.join(" ")),
+            ));
+        }
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        Ok((
+            output.status.success(),
+            text(&output.stdout.bytes),
+            text(&output.stderr.bytes),
+        ))
     }
 
     fn run_preparation(

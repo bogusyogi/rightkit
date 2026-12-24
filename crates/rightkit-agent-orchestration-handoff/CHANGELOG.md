@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- Security: listing open items could start a program a repository's git config names. Its git reads now start none. Not compiled.
 - rightkit#1495: end-to-end test `tests/open_items_ledger.rs`: an empty ledger with no reason is refused, and a removed ledger row or procedure step fails `validate-handoff`.
 
 ## 0.1.3
