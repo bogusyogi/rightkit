@@ -434,6 +434,34 @@ struct TranslatedPatch {
     added_files: Vec<String>,
 }
 
+/// The patch in the tool's own `*** path` format, as the tool will read it, for an approval preview.
+/// `None` when the tool will refuse it. Without host option `apply_patch_newer` the tool reads an
+/// envelope as it stands, text after `*** End Patch` included, so it is returned unchanged.
+pub fn native_patch(patch: &str) -> Option<String> {
+    if !crate::tool_options::apply_patch_newer() {
+        return Some(patch.to_string());
+    }
+    match translate_codex_envelope(patch) {
+        None => Some(patch.to_string()),
+        Some(Ok(translated)) => Some(translated.native),
+        Some(Err(_)) => None,
+    }
+}
+
+/// The files a patch changes, as its headers spell them, in order and without duplicates. Empty
+/// when the tool will refuse the patch.
+pub fn patch_files(patch: &str) -> Vec<String> {
+    let mut files: Vec<String> = Vec::new();
+    for line in parse_patch(&native_patch(patch).unwrap_or_default()) {
+        if let PatchLine::FilePath(path) = line {
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+    }
+    files
+}
+
 /// Translate a Codex patch envelope (`*** Begin Patch` ... `*** End Patch`) into the native
 /// format, so models trained on the Codex form are accepted. `None` means the patch is not an
 /// envelope and is parsed natively. `@@` lines are hunk markers or seek hints, never content: the

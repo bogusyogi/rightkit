@@ -38,20 +38,29 @@ pub struct TaskCreateTool;
 pub struct TaskUpdateTool;
 pub struct TaskGetTool;
 
-#[cfg(feature = "host")]
-fn map_background_admission(
-    result: Result<String, crate::process_resource_authority::ProcessAdmissionError>,
-) -> Result<String, String> {
-    result.map_err(|error| error.to_string())
-}
 pub struct TaskListTool;
 pub struct TaskOutputTool;
 pub struct TaskStopTool;
+
+/// The command a `task_create` call runs, if any.
+fn task_command(args: &Value) -> Option<&str> {
+    crate::tool_statement::shell_command("task_create", args)
+}
 
 #[async_trait::async_trait]
 impl Tool for TaskCreateTool {
     fn name(&self) -> &str {
         "task_create"
+    }
+
+    /// With a command it is a shell call, and is judged as one; without, it only keeps a record.
+    fn capability_class_for(&self, args: &Value) -> Option<rightkit_agent_policy::CapabilityClass> {
+        task_command(args).map(|_| rightkit_agent_policy::CapabilityClass::Shell)
+    }
+
+    #[cfg(feature = "host")]
+    fn durable_write_kind(&self, args: &Value) -> Option<rightkit_agent_policy::DurableWriteKind> {
+        task_command(args).and_then(|_| crate::shell::ShellTool.durable_write_kind(args))
     }
 
     fn description(&self) -> &str {
@@ -80,10 +89,7 @@ impl Tool for TaskCreateTool {
             Some(title) if !title.is_empty() => title.to_string(),
             _ => return ToolResult::error("Missing required argument: title"),
         };
-        let command = args["command"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let command = task_command(&args);
         let requested_kind = args["kind"]
             .as_str()
             .map(str::trim)
@@ -105,59 +111,16 @@ impl Tool for TaskCreateTool {
             }
             #[cfg(feature = "host")]
             {
-                if let Some(backend) = ctx
-                    .execution_backend
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .filter(|value| !value.eq_ignore_ascii_case("local"))
-                {
-                    return ToolResult::error(format!(
-                        "task_create command executionBackend '{backend}' is not routed through the selected non-local backend; use shell(run_in_background=true) for backend-routed long-running commands or select local."
-                    ));
-                }
-                if let Some(message) = ctx.unenforced_network_profile_error("task_create") {
-                    return ToolResult::error(message);
-                }
-                if crate::tool_options::refuse_unenforced_resource_limits() {
-                    if let Some(message) = ctx.unenforced_resource_limits_error("task_create") {
-                        return ToolResult::error(message);
-                    }
-                }
-                let store =
-                    match &ctx.background_shells {
-                        Some(store) => store,
-                        None => return ToolResult::error(
-                            "task_create with command requires background shells in this context.",
-                        ),
-                    };
-                let target = crate::background_shell::BgExecutionTarget {
-                    backend_id: ctx.execution_backend.clone(),
-                    workspace_id: ctx.execution_workspace_id.clone(),
-                    network_profile: ctx.execution_network_profile.clone(),
-                };
-                let spawned = if crate::shell::shell_background_follows_session() {
-                    crate::background_shell::spawn_background_for_session(
-                        command.to_string(),
-                        &ctx.workspace_root,
-                        &ctx.session_id,
-                        store,
-                        ctx.cancel_rx.clone(),
-                        target,
-                        crate::shell::background_network_allowed(ctx),
+                // The shell tool's own path: its guards, permission check, sandbox and limits.
+                let started = crate::shell::ShellTool
+                    .execute(
+                        json!({ "command": command, "run_in_background": true }),
+                        ctx,
                     )
-                } else {
-                    crate::background_shell::spawn_background_with_target(
-                        command.to_string(),
-                        &ctx.workspace_root,
-                        store,
-                        ctx.cancel_rx.clone(),
-                        target,
-                    )
-                };
-                match map_background_admission(spawned) {
-                    Ok(shell_id) => Some(shell_id),
-                    Err(error) => return ToolResult::error(error.to_string()),
+                    .await;
+                match started.process_id {
+                    Some(shell_id) if !started.is_error => Some(shell_id),
+                    _ => return started,
                 }
             }
         } else {

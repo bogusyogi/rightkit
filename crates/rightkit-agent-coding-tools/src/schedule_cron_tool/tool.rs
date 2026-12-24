@@ -127,6 +127,12 @@ impl Tool for ScheduleCronTool {
         false
     }
 
+    /// A script that will run on a schedule is a shell call, and is judged as one.
+    fn capability_class_for(&self, args: &Value) -> Option<rightkit_agent_policy::CapabilityClass> {
+        crate::tool_statement::shell_command("schedule_cron", args)
+            .map(|_| rightkit_agent_policy::CapabilityClass::Shell)
+    }
+
     fn durable_write_kind(&self, args: &Value) -> Option<rightkit_agent_policy::DurableWriteKind> {
         match args.get("operation").and_then(Value::as_str) {
             Some("register" | "cancel") => Some(rightkit_agent_policy::DurableWriteKind::Schedule),
@@ -235,6 +241,13 @@ impl Tool for ScheduleCronTool {
                 }
                 if let Err(message) = require_schedule_write_authorization(ctx) {
                     return ToolResult::error(message);
+                }
+                if let Some(reason) = crate::tool_statement::shell_command("schedule_cron", &args)
+                    .and_then(rightkit_agent_policy::catastrophic_reason)
+                {
+                    return ToolResult::error(format!(
+                        "Blocked by destructive guard ({reason}): this command is refused in any mode."
+                    ));
                 }
                 let cron_expr = args["cron_expr"].as_str().unwrap_or("");
                 if cron_expr.trim().is_empty() && args.get("trigger").is_none() {
@@ -471,6 +484,38 @@ impl ScheduleCronTool {
 mod schedule_cron_tests {
     use super::*;
     use rightkit_agent_policy::{ContentOrigin, ContentProvenance, PermissionMode, WorkspaceTrust};
+
+    #[tokio::test]
+    async fn a_scheduled_script_is_judged_as_a_shell_call() {
+        let script = |prompt: &str| {
+            json!({
+                "operation": "register", "cron_expr": "* * * * *", "mode": "scriptOnly",
+                "prompt": prompt, "script_allowlist": [prompt],
+            })
+        };
+        let tool = ScheduleCronTool::new();
+        assert_eq!(
+            tool.capability_class_for(&script("rm -rf build")),
+            Some(rightkit_agent_policy::CapabilityClass::Shell)
+        );
+        let prompt = json!({"operation": "register", "prompt": "rm -rf build"});
+        assert_eq!(tool.capability_class_for(&prompt), None);
+
+        let workspace = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            workspace.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let refused = tool.execute(script("rm -rf /"), &ctx).await;
+        assert!(refused.is_error, "{}", refused.content);
+        assert!(
+            refused.content.contains("destructive guard"),
+            "{}",
+            refused.content
+        );
+    }
 
     #[test]
     fn only_schedule_mutations_declare_a_durable_write() {

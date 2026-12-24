@@ -449,8 +449,7 @@ impl SessionEngine {
             }),
         );
 
-        let path_arg = extract_path_arg(&call.arguments_json);
-        let command_arg = extract_command_arg(&call.arguments_json);
+        let (path_arg, command_arg) = trigger_arguments(call);
         self.add_triggered_skill_hint("PreToolUse", |ctx| {
             ctx.set("tool", &call.name);
             if let Some(path) = &path_arg {

@@ -115,7 +115,7 @@ async fn resolve_tool_approval_over_acp(
         .and_then(Value::as_str)
         .unwrap_or("tool_call")
         .to_string();
-    let raw_input = event.get("call").and_then(|c| c.get("input")).cloned();
+    let raw_input = event.get("call").and_then(super::session::call_arguments);
     let request = acp::RequestPermissionRequest {
         session_id: session_id.to_string(),
         tool_call: acp::ToolCallUpdate {
