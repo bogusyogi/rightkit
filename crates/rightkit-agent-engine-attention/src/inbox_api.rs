@@ -274,6 +274,102 @@ pub fn task_succeeded<S: InboxStore>(
     }
 }
 
+/// [`raise_with`], with the finding's receipt when `receipts` is on.
+pub fn raise_receipted<S: InboxStore>(
+    store: &S,
+    new: NewInboxItem,
+    receipts: bool,
+    now: i64,
+) -> Result<RaiseOutcome, String> {
+    let options = if receipts {
+        finding_options(&new)
+    } else {
+        RaiseOptions::default()
+    };
+    raise_with(store, new, options, now)
+}
+
+// ---- the owner's methods ------------------------------------------------------------------------------------
+
+/// [`LIST`] and [`GET`]; any other method is refused as `unknown_method`.
+pub fn read<S: InboxStore>(
+    store: &S,
+    method: &str,
+    params: &Value,
+    now: i64,
+    receipts: bool,
+) -> Result<Value, ApiError> {
+    match method {
+        LIST => list(store, params, now, |item, now| {
+            summary_with_receipts(item, now, receipts)
+        }),
+        GET => get(store, params, now),
+        other => Err(refused(
+            "unknown_method",
+            &format!("not a read method: {other}"),
+        )),
+    }
+}
+
+/// The reads and changes of items: [`LIST`], [`GET`], [`DISMISS`] and [`SNOOZE`]. `None` for any other
+/// method. A change is told to `sink` as `inbox.dismissed` or `inbox.snoozed`, and only when it changed
+/// something.
+pub fn item_call<S: InboxStore>(
+    store: &S,
+    method: &str,
+    params: &Value,
+    now: i64,
+    receipts: bool,
+    sink: &dyn HostSink,
+) -> Option<Result<Value, ApiError>> {
+    Some(match method {
+        LIST | GET => read(store, method, params, now, receipts),
+        DISMISS => dismiss(store, params, now).map(|changed| {
+            if let Some(id) = changed.id {
+                tell(sink, "inbox.dismissed", json!({ "id": id }));
+            }
+            changed.reply
+        }),
+        SNOOZE => snooze(store, params, now).map(|(reply, id, until)| {
+            tell(sink, "inbox.snoozed", json!({ "id": id, "until": until }));
+            reply
+        }),
+        _ => return None,
+    })
+}
+
+fn tell(sink: &dyn HostSink, event: &str, fields: Value) {
+    sink.emit(event, fields.clone());
+    sink.info(event, fields);
+}
+
+/// A refusal as the job error a host answers with.
+#[cfg(feature = "host")]
+pub fn job_refusal(refusal: ActRefusal) -> rightkit_job_queue::JobError {
+    if refusal.bad_input {
+        rightkit_job_queue::JobError::bad_input(refusal.message)
+    } else {
+        rightkit_job_queue::JobError::new(refusal.code, refusal.message)
+    }
+}
+
+/// [`ApiError`] as the job error a host answers with. A store failure is told to `sink` and answered as
+/// `inbox_unavailable`, in the store's own words: they name a damaged file and where it is, which the
+/// owner has to repair.
+#[cfg(feature = "host")]
+pub fn job_error(error: ApiError, sink: &dyn HostSink) -> rightkit_job_queue::JobError {
+    match error {
+        ApiError::Refused(refusal) => job_refusal(refusal),
+        ApiError::Storage(message) => {
+            sink.warn("inbox.store_failed", json!({ "message": message }));
+            rightkit_job_queue::JobError::new(
+                "inbox_unavailable",
+                format!("the inbox could not be read or written: {message}"),
+            )
+        }
+    }
+}
+
 // ---- human requests -----------------------------------------------------------------------------------------
 
 /// What the host fixes for its human requests.
@@ -534,4 +630,52 @@ pub fn needs_gate(on: bool, message: &str) -> Result<(), ApiError> {
 /// Whether `method` only reads the Inbox.
 pub fn reads_only(method: &str) -> bool {
     matches!(method, LIST | GET)
+}
+
+#[cfg(test)]
+mod item_call_tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::inbox::FileInboxStore;
+
+    #[derive(Default)]
+    struct Told(RefCell<Vec<String>>);
+
+    impl HostSink for Told {
+        fn emit(&self, topic: &str, _: Value) {
+            self.0.borrow_mut().push(topic.to_string());
+        }
+        fn info(&self, _: &str, _: Value) {}
+        fn warn(&self, _: &str, _: Value) {}
+        fn error(&self, _: &str, _: Value) {}
+    }
+
+    #[test]
+    fn a_change_is_told_once_and_only_item_methods_are_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileInboxStore::new(dir.path().to_string_lossy().into_owned());
+        let new = NewInboxItem {
+            id: "item".to_string(),
+            finding: "something".to_string(),
+            rule: "rule".to_string(),
+            check_id: "check".to_string(),
+            fact_ids: Vec::new(),
+            evidence_ids: Vec::new(),
+            proposed_actions: Vec::new(),
+            confidence: None,
+            missing_information: Vec::new(),
+            urgent: false,
+            expires_at: None,
+        };
+        raise_receipted(&store, new, true, 100).unwrap();
+        let told = Told::default();
+        let params = json!({ "id": "item" });
+        for _ in 0..2 {
+            assert!(item_call(&store, DISMISS, &params, 101, false, &told).is_some());
+        }
+        assert_eq!(*told.0.borrow(), ["inbox.dismissed"]);
+        assert!(item_call(&store, ACT, &params, 101, false, &told).is_none());
+        assert!(read(&store, DISMISS, &params, 101, false).is_err());
+    }
 }
