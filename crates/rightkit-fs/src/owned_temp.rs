@@ -328,8 +328,6 @@ fn boot_session() -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-/// The kernel's boot time, in 100 ns units. It stays put within a boot unless the clock is set,
-/// and then records stop matching, which only keeps temps.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn boot_session() -> Option<String> {
     None
@@ -516,7 +514,7 @@ fn remove_regular_file(path: &Path) -> Result<Removal> {
 
 #[cfg(test)]
 mod tests {
-    use super::{boot_session, host_identity, machine_identity, this_boot, this_machine};
+    use super::{host_identity, machine_identity};
 
     #[test]
     fn a_localhost_name_identifies_no_computer() {
@@ -550,6 +548,8 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn this_boot_is_identified_and_stays_the_same() {
+        use super::{boot_session, this_boot, this_machine};
+
         let session = boot_session();
         assert!(session.is_some());
         assert_eq!(boot_session(), session);
