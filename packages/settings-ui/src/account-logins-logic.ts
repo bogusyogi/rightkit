@@ -47,6 +47,22 @@ export interface Account {
   claudeCliAccount?: { active?: string; accounts: string[] };
 }
 
+/** When a signed-out account's reading was taken: what is shown for it is old. Null for the active one. */
+export const cachedAt = (account: ClaudeAccount): number | null => (account.active ? null : (account.capturedAt ?? null));
+
+/** An account can be forgotten once it is not the active one and its sign-in is gone from this computer. */
+export const canForget = (account: ClaudeAccount): boolean => !account.active && account.onDisk === false;
+
+/** What can be done with a provider's login as it stands. `keychainFallback` is the value to send, null where it has no keychain. */
+export function accountActions(account: Account) {
+  return {
+    signIn: (!account.summary && account.signInTitle) || null,
+    allowAccess: account.usesKeychain && account.refusedAccess,
+    keychainFallback: account.usesKeychain ? !account.keychainFallbackAgreed : null,
+    forgetReading: Boolean(account.summary),
+  };
+}
+
 export interface ClaudeScan {
   roots: {
     dir: string;

@@ -62,13 +62,14 @@ export function updatesStatus(u: ServiceUpdateState, t: ServiceUpdateLabels): Au
   }
 }
 
-/** What the updates rows show for the state: the status, whether the controls are busy, whether an install is running, and the note. */
+/** What the updates rows show for the state: the status, whether the controls are busy, whether an install is running, the note, and the version that can be restored (not while one installs). */
 export function updatesView(u: ServiceUpdateState, t: ServiceUpdateLabels) {
   const installing = ["downloading", "installing"].includes(u.status);
   return {
     status: updatesStatus(u, t),
     busy: ["checking", "downloading", "installing"].includes(u.status),
     installing,
+    restore: installing ? null : u.previous || null,
     note: [updateLine(u, t), u.available && !installing ? t.updateNoteDownloads : undefined].filter(Boolean).join(" "),
   };
 }

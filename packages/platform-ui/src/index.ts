@@ -10,6 +10,7 @@ export {
   isWindowsPttKeyEvent,
   pushToTalkChord,
   pushToTalkCopy,
+  pushToTalkKeyName,
   pushToTalkSendGesture,
   type PushToTalkLabels,
 } from "./ptt.js";

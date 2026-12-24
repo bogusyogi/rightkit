@@ -69,6 +69,42 @@ export function sizeFacts(row: Row, info: Inspect | null, parentBytes: number | 
 
 export const actionable = (r: Row) => !r.summary;
 
+/** The share of a volume in use, 0 to 1; null when its size is not known. */
+export const usedFraction = (v: Pick<Volume, "total_bytes" | "available_bytes">): number | null =>
+  v.total_bytes != null && v.available_bytes != null && v.total_bytes > 0 ? 1 - v.available_bytes / v.total_bytes : null;
+
+/** A row's or a folder's percentage as it reads: whole, and "<1%" for anything smaller. */
+export const shareText = (percent: number): string => (percent >= 1 ? `${Math.round(percent)}%` : "<1%");
+
+/** What to say about how a folder was scanned. Nothing while search results are listed. */
+export function folderNotes(folder: Pick<Folder, "needs_access" | "incomplete" | "limited"> | null, access: string | null, searching: boolean) {
+  const shown = searching ? null : folder;
+  const askAccess = !!shown?.needs_access && access !== null && access !== "granted";
+  return {
+    askAccess,
+    partlyUnread: !!shown?.incomplete && !askAccess,
+    limited: !!shown && !shown.needs_access && shown.limited,
+  };
+}
+
+/** The modified time a row already carries, shown until the item has been read; null once the read answers. */
+export const listedModified = (row: Pick<Row, "modified" | "is_dir">, read: boolean): { at: number; newestInside: boolean } | null =>
+  read || !row.modified ? null : { at: row.modified, newestInside: row.is_dir };
+
+/** Opens a row's menu; a row that takes no action gets no menu at all, not the system's. */
+export function openRowMenu<E extends { preventDefault(): void }>(event: E, row: Row, open: (event: E, row: Row) => void): void {
+  if (actionable(row)) open(event, row);
+  else event.preventDefault();
+}
+
+/** For a button inside a row: its keys and double clicks stay with it, and the arrows still move through the list. */
+export const rowButtonHandlers = {
+  onKeyDown: (e: Pick<ReactKeyboardEvent, "key" | "stopPropagation">) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") e.stopPropagation();
+  },
+  onDoubleClick: (e: { stopPropagation(): void }) => e.stopPropagation(),
+};
+
 const mountFor = (root: string, list: Volume[]) =>
   list.find((v) => !v.internal && v.mount_point === root)?.mount_point ?? "/";
 
@@ -422,6 +458,15 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     setItemMove(null);
     run(() => finishMove(pending.row, pending.id, pending.destination, true));
   };
+  const selectRow = (row: Row) => {
+    if (actionable(row)) setSelected(row.path);
+  };
+  /** A double click: a listed folder opens, anything else shows in the file manager. */
+  const activateRow = (row: Row) => {
+    if (!actionable(row)) return;
+    if (row.is_dir && !results) open(row.path);
+    else showInFinder(row.path);
+  };
   const onRowKey = (e: ReactKeyboardEvent, row: Row) => {
     if (!actionable(row)) return;
     const command = isWindows ? e.ctrlKey && !e.altKey && !e.metaKey : e.metaKey && !e.altKey && !e.ctrlKey;
@@ -758,6 +803,10 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     setPane("folders");
     open(path);
   };
+  const rescanBlocked = busy || scanning || !scanOn || activeVolume?.state === "not responding";
+  /** A network volume is not scanned by itself: the notice says so, or that it does not answer. */
+  const networkNotice = scanOn && activeVolume?.kind === "network" && !scanning && !folder ? { answering: activeVolume.state === "ok" } : null;
+  const scanNotes = folderNotes(folder, access, results !== null);
   const headline = !report ? t.storage.headlineLooking : freeable > 0 ? t.storage.eligibleToMove(upTo(t, freeable)) : t.storage.nothingToClear;
   return {
     volumes,
@@ -816,6 +865,11 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     moveItem,
     confirmItemMove,
     onRowKey,
+    selectRow,
+    activateRow,
+    rescanBlocked,
+    networkNotice,
+    scanNotes,
     openFolder,
     crumbs,
     others,

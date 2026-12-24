@@ -44,6 +44,9 @@ export function unlockErrorText(error: unknown, noPinSetError: string): string {
 
 export const isUnlock = (a: RemoteApproval): boolean => a.scope === "unlock";
 
+/** The PIN a decision command takes: what was typed on an approval, nothing on a denial. */
+export const decisionPin = (approve: boolean, pin?: string): string | null => (approve ? (pin ?? "") : null);
+
 export type ApprovalKind = "unlockChat" | "terminalSession" | "peerRunStanding" | "openAppStanding" | "formFillStanding";
 
 /** Which request the host has words for; `null` shows the scope as it is. */
@@ -112,5 +115,15 @@ export function useRemoteApprovals(client: RemoteApprovalsClient, words: { shape
       });
   };
 
-  return { items, error: readError ?? decisionError?.text ?? null, busy, pins, setPin, pinSet, load, decide };
+  /** A decision can be sent: no other one is on its way. */
+  const canDecide = busy === null;
+  const canApprove = (a: RemoteApproval): boolean => canDecide && (pins[a.id] ?? "") !== "";
+  /** Approves with the typed PIN; does nothing until there is one. */
+  const approve = (a: RemoteApproval) => {
+    if (canApprove(a)) decide(a, true, pins[a.id]);
+  };
+  /** An unlock cannot be approved where no PIN was ever set. */
+  const lacksPin = (a: RemoteApproval): boolean => isUnlock(a) && pinSet === false;
+
+  return { items, error: readError ?? decisionError?.text ?? null, busy, pins, setPin, pinSet, load, decide, canDecide, canApprove, approve, lacksPin };
 }

@@ -19,6 +19,10 @@ export interface ReviewQueueList<I extends ReviewQueueItem> {
   items: I[];
 }
 
+/** What a correction starts from: the correction already saved, else the item's own text. */
+export const correctionStart = (item: { content: string; decision: { correctedContent: string | null } | null }): string =>
+  item.decision?.correctedContent ?? item.content;
+
 export interface MemoryReviewDecision {
   decision: ReviewWord;
   reason: string | null;

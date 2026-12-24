@@ -77,6 +77,18 @@ export function lastUsedAge(epoch: number | null): { unit: "unknown" | "today" |
   return days < 60 ? { unit: "days", count: days } : { unit: "months", count: Math.floor(days / 30) };
 }
 
+export type UpdateControlState =
+  | { show: "running" | "failed" | "done"; job: UpdateJob }
+  | { show: "available" | "undo" | "app_store"; update: AppUpdate }
+  | null;
+
+/** What an app's update control shows: its job while there is one, else what the update check found. */
+export function updateControl(update: AppUpdate | undefined, job: UpdateJob | undefined): UpdateControlState {
+  if (job?.state === "running" || job?.state === "failed" || job?.state === "done") return { show: job.state, job };
+  if (update?.state === "available" || update?.state === "undo" || update?.state === "app_store") return { show: update.state, update };
+  return null;
+}
+
 /** The startup rows by who they start for, in list order; a scope with no rows is left out. */
 export const startupGroups = (rows: readonly StartupItem[]) =>
   (["user", "all users", "system"] as const)
