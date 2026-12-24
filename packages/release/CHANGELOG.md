@@ -1,11 +1,11 @@
 # Changelog
-## 0.6.120-rc.38
+## 0.6.120-rc.39
 
 - Moved from an app (bogusyogi/coderight#567): `bundle-agent-skills.py` copies the phone-capable skills of a release pinned in the app's lock file into an app bundle and writes their catalog. Not run.
-
 - Moved from an app (bogusyogi/coderight#567): `release-policy.mjs` checks a signed desktop release and its QA separation for a config that declares `releasePolicy`, and release preflight fails on it; `install-channels facts` writes a release's channel facts from the app's configs and installers (`installChannels` section); `cross-targets.mjs` is exported with `windowsTargetTriple`. Not run.
-
 - Moved from an app (bogusyogi/coderight#567): opt-ins in `templates/nsis-in-place-upgrade.nsi` for a fixed-folder install that never stops the app, keeps no rollback copy, keeps app data and logs its steps (`RK_VERIFIED_INSTALL`, `RK_INSTALL_LOG`, `RK_NO_REINSTALL_PAGE`, `RK_NEVER_STOP_APP`, `RK_KEEP_APP_DATA`, `RK_FIXED_INSTALL_ROOT`, `RK_REFRESH_SHORTCUT_IDENTITIES`, `RK_KEEP_URL_SCHEMES`, `RK_NO_AUTO_CLOSE`), and `RK_APPEND_USER_PATH`, `RK_REMOVE_DIR_NO_FOLLOW`, `RK_REMOVE_SHORTCUTS` in `templates/nsis-app-hooks.nsh`. An app that defines none is built as before. No installer was compiled or run.
+
+## 0.6.120-rc.38
 - Additive, moved from an app: `cargoVersionProblems` in `release-truth.mjs` holds Cargo manifests to the package version for a release with no Tauri side. Not run.
 - Additive, moved from an app (bogusyogi/prana#774): `linux-guest.mjs` writes a Linux archive's guest `install.sh` and `uninstall.sh` from `templates/linux-guest` with the app's names and sentences. Not run.
 - Added opt-ins to `templates/nsis-in-place-upgrade.nsi` so an app with a fork of it can use it unchanged in behaviour (bogusyogi/heardright#349): `RK_APP_BRAND`, `RK_SHORTCUT_AUMID`, `RK_PLAIN_INSTALL`, `RK_CHECK_RUNNING_BY_NAME`, `RK_KEEP_UNINSTALLER_ON_REINSTALL` and `RK_HOW_TO_INSTALL_OLD_KEY`. An app that defines none is unchanged. Not compiled.

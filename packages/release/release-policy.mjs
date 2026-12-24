@@ -132,6 +132,9 @@ function signingProblems({ config, policy, appRoot, env, platform, arch }) {
   const bundle = tauri.bundle?.macOS ?? {};
   need(String(bundle.signingIdentity ?? "").startsWith("Developer ID Application:"), "macOS signingIdentity must be a Developer ID Application identity");
   need(bundle.providerShortName === policy.teamId, `macOS providerShortName must be the Developer ID team ${policy.teamId}`);
+  // Development signing reads the entitlements from the Tauri config, release signing from the entry checked below.
+  need(bundle.entitlements && path.resolve(path.dirname(tauriPath), bundle.entitlements) === path.resolve(appRoot, policy.macEntitlements),
+    `tauri.conf.json bundle.macOS.entitlements must name ${policy.macEntitlements}: development signing reads it`);
   const mac = config.targets?.mac ?? {};
   const macApp = `src-tauri/target/${MAC_TRIPLE}/release/bundle/macos/${productName}.app`;
   const dmg = `${productName}_${version}_aarch64.dmg`;

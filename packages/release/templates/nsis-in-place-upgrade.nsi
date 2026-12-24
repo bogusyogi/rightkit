@@ -106,6 +106,7 @@ ${StrLoc}
   !define /ifndef RK_REFRESH_SHORTCUT_IDENTITIES
 !endif
 
+; >>> rk-log
 !macro RkLog TEXT
   !ifdef RK_INSTALL_LOG
     CreateDirectory "$INSTDIR\logs"
@@ -118,6 +119,7 @@ ${StrLoc}
     ${EndIf}
   !endif
 !macroend
+; <<< rk-log
 
 Var PassiveMode
 Var UpdateMode
@@ -985,6 +987,7 @@ FunctionEnd
 !endif
 
 !ifdef RK_VERIFIED_INSTALL
+; >>> rk-verified-functions (nsis-verified-install.test.mjs builds an installer from this block)
 ; Stack: a program file. Waits 20 seconds for it to be free and refuses the install otherwise; nothing is stopped.
 Function RkRequireClosed
   Exch $0
@@ -1024,6 +1027,7 @@ Function RkInstallFailed
   ${EndIf}
   !insertmacro RK_ABORT_INSTALL_FAILED "$RkInstallStep" "$R0" "$INSTDIR\logs\install-${VERSION}.log"
 FunctionEnd
+; <<< rk-verified-functions
 !endif
 
 Section Install
@@ -1043,6 +1047,7 @@ Section Install
   !endif
 
   !ifdef RK_PLAIN_INSTALL
+  ; >>> rk-plain-install (nsis-verified-install.test.mjs builds an installer from this block)
     !ifdef RK_VERIFIED_INSTALL
       StrCpy $RkHadInstall 0
       ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
@@ -1087,6 +1092,7 @@ Section Install
       ${EndIf}
       !insertmacro RkLog "verify-install ok"
     !endif
+  ; <<< rk-plain-install
   !else
   ; >>> rk-install-files (nsis-in-place-rollback.test.mjs builds an installer from this block)
   ; A killed installer may have left the previous files set aside: put them back first.

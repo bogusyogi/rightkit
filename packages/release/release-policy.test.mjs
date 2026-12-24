@@ -3,23 +3,22 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { windowsTargetTriple } from "./cross-targets.mjs";
+import { collectReleasePreflight } from "./preflight.mjs";
 import { releasePolicyProblems } from "./release-policy.mjs";
 
 const win = "src-tauri/target/x86_64-pc-windows-msvc/release";
 const installer = `${win}/bundle/nsis/Editor_1.2.3_x64-setup.exe`;
 const macApp = "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Editor.app";
 
-function appRoot(t, updater = { pubkey: "key" }) {
+const macOS = { signingIdentity: "Developer ID Application: Example (ABCDE12345)", providerShortName: "ABCDE12345", entitlements: "entitlements.plist" };
+
+function appRoot(t, updater = { pubkey: "key" }, bundle = { macOS }) {
   const root = mkdtempSync(path.join(tmpdir(), "rk-policy-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(path.join(root, "src-tauri"));
   writeFileSync(path.join(root, "src-tauri", "entitlements.plist"), "<plist/>");
-  writeFileSync(path.join(root, "src-tauri", "tauri.conf.json"), JSON.stringify({
-    productName: "Editor",
-    version: "1.2.3",
-    plugins: { updater },
-    bundle: { macOS: { signingIdentity: "Developer ID Application: Example (ABCDE12345)", providerShortName: "ABCDE12345" } },
-  }));
+  writeFileSync(path.join(root, "src-tauri", "tauri.conf.json"), JSON.stringify({ productName: "Editor", version: "1.2.3", plugins: { updater }, bundle }));
   return root;
 }
 
@@ -78,6 +77,65 @@ test("each signing rule fails the release", (t) => {
     [(c) => { c.releasePolicy.signing.teamId = "ZZZZZ99999"; }, /providerShortName/],
   ];
   for (const [edit, message] of broken) assert.match(problems(t, edit).failures.join("\n"), message);
+});
+
+test("each remaining signing rule fails the release", (t) => {
+  const broken = [
+    [(c) => { c.targets.win.signingContract = "other"; }, /Windows target must use windows-raw-exe/],
+    [(c) => { c.targets.win.winPackage.installer = "msi"; }, /winPackage/],
+    [(c) => { c.targets.win.package = []; }, /winPackage/],
+    [(c) => { c.targets.mac.signed = false; }, /macOS target must declare signed/],
+    [(c) => { c.targets.mac.signingContract = "other"; }, /macOS target must use macos-developer-id/],
+    [(c) => { c.targets.mac.macPackage.triple = "x86_64-apple-darwin"; }, /must package the aarch64-apple-darwin/],
+    [(c) => { c.targets.mac.package = []; }, /no prePackage\/package hook scripts/],
+    [(c) => { c.targets.mac.sign.prePackageFiles = [{ file: macApp }]; }, /name src-tauri\/entitlements\.plist once/],
+    [(c) => { c.targets.mac.updater.artifacts = []; }, /macOS updater artifact/],
+    [(c) => { c.targets.mac.installer.artifacts[0].versionedKey = "editor/current/Editor.dmg"; }, /versionedKey containing/],
+    [(c) => { c.releasePolicy.signing.macEntitlements = "src-tauri/absent.plist"; }, /macOS src-tauri\/absent\.plist is missing/],
+  ];
+  for (const [edit, message] of broken) assert.match(problems(t, edit).failures.join("\n"), message);
+});
+
+test("each Tauri config signing rule fails the release", (t) => {
+  const failures = (root) => problems(t, () => {}, root).failures.join("\n");
+  assert.match(failures(appRoot(t, {})), /updater pubkey is missing/);
+  assert.match(failures(appRoot(t, { pubkey: "key" }, { macOS: { ...macOS, signingIdentity: "-" } })), /Developer ID Application identity/);
+  assert.match(failures(appRoot(t, { pubkey: "key" }, { macOS: { ...macOS, entitlements: undefined } })), /development signing reads it/);
+  const dead = appRoot(t, { pubkey: "key" }, { macOS, windows: { nsis: { installerHooks: "hooks.nsh" } } });
+  writeFileSync(path.join(dead, "src-tauri", "hooks.nsh"), "; inert source compatibility\n");
+  assert.match(failures(dead), /dead upstream Tauri/);
+  const unreadable = appRoot(t);
+  writeFileSync(path.join(unreadable, "src-tauri", "tauri.conf.json"), "{");
+  assert.match(failures(unreadable), /tauri\.conf\.json is not readable JSON/);
+});
+
+test("a sidecar that is not staged for this host warns", (t) => {
+  const result = problems(t, (c) => { c.sidecars = [{ dest: "src-tauri/resources/engine.exe", platforms: ["win"] }, { dest: "src-tauri/resources/engine", platforms: ["mac"] }]; });
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /engine\.exe is not staged/);
+});
+
+test("a payload-only config takes one install kind for every development target", (t) => {
+  const payload = (kind) => releasePolicyProblems({
+    config: { releasePolicy: { qa: { installKind: "payload-root" } }, development: { targets: { win: { build: [["cargo", "build"]], install: { kind } } } } },
+    appRoot: appRoot(t),
+  }).failures;
+  assert.deepEqual(payload("payload-root"), []);
+  assert.match(payload("tauri-authenticode").join("\n"), /install\.kind must be payload-root/);
+});
+
+test("the Windows triple follows the host architecture, on any system", () => {
+  assert.equal(windowsTargetTriple("x64"), "x86_64-pc-windows-msvc");
+  assert.equal(windowsTargetTriple("arm64"), "aarch64-pc-windows-msvc");
+  assert.throws(() => windowsTargetTriple("ia32"), /no host Rust target/);
+});
+
+test("release preflight reports the policy, on every platform", (t) => {
+  const root = appRoot(t);
+  const config = { app: "editor", version: "1.2.3", releasePolicy: { qa: { installKind: "payload-root" } } };
+  const checks = collectReleasePreflight({ config, appRoot: root, repoRoot: root, platform: "linux" });
+  assert.equal(checks.find((check) => check.name === "release-policy")?.status, "fail");
 });
 
 test("updater endpoints in the Tauri config fail the release", (t) => {
