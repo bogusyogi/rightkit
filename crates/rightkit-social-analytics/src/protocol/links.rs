@@ -170,6 +170,32 @@ pub struct LinkRecordVisitOutput {
     pub recorded: bool,
 }
 
+/// `link.import_visits` input. `report_csv` is a platform visit report with the header
+/// `visited_at,link_id,count,note`; the `link_id` column may be left out when `link_id` names the link for
+/// every row. `utm_campaign` and `utm_source`, when given, must equal those of every link the report names.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LinkImportVisitsInput {
+    pub scope: Scope,
+    #[serde(default)]
+    pub link_id: Option<String>,
+    #[serde(default)]
+    pub utm_campaign: Option<String>,
+    #[serde(default)]
+    pub utm_source: Option<String>,
+    pub report_csv: String,
+    #[serde(default)]
+    pub now: Option<String>,
+}
+
+/// `link.import_visits` output. `imported` is the number of visits newly stored; `rows` is the number of
+/// report rows read. A visit is not stored twice when a row with the same number, link and instant is
+/// imported again.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkImportVisitsOutput {
+    pub imported: u64,
+    pub rows: u64,
+}
+
 /// `link.attribution` input: one campaign in one scope.
 #[derive(Debug, Clone, Deserialize)]
 pub struct LinkAttributionInput {

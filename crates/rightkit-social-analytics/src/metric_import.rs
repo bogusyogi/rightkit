@@ -145,16 +145,16 @@ fn is_decimal(text: &str) -> bool {
 }
 
 /// The CSV text, parsed: the trimmed header names and the data records, each with one field per header name.
-struct Csv {
-    header: Vec<String>,
-    records: Vec<Vec<String>>,
+pub(crate) struct Csv {
+    pub(crate) header: Vec<String>,
+    pub(crate) records: Vec<Vec<String>>,
 }
 
 /// Parses the CSV text (RFC 4180): quoted fields with doubled quotes, CRLF or LF line endings, a UTF-8 byte
 /// order mark ignored. The header row is required and its names must be non-empty and unique after trimming.
 /// Blank lines are skipped. A ragged row, a malformed quote, a bare carriage return or more than 10,000 data
 /// rows is `bad_input`. The whole text is refused above 1 MiB.
-fn parse_csv(text: &str) -> Result<Csv, Fail> {
+pub(crate) fn parse_csv(text: &str) -> Result<Csv, Fail> {
     if text.len() > MAX_BYTES {
         return Err(bad(format!("csv is larger than {MAX_BYTES} bytes")));
     }

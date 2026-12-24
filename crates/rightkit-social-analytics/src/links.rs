@@ -16,6 +16,8 @@ use crate::protocol::{
 };
 use crate::Fail;
 
+mod import_visits;
+
 /// Longest slug accepted (campaign, variant and UTM values).
 pub const SLUG_MAX: usize = 64;
 /// `utm_medium` when the policy names none.
@@ -170,23 +172,25 @@ pub fn link_id_of(
     platform: &str,
     destination: &str,
 ) -> String {
-    let parts = [
-        venture,
-        channel,
-        account,
-        campaign_id,
-        variant_id,
-        platform,
-        destination,
-    ];
-    let mut bytes = Vec::new();
-    for (i, part) in parts.iter().enumerate() {
-        if i > 0 {
-            bytes.push(0x1f);
-        }
-        bytes.extend_from_slice(part.as_bytes());
-    }
-    format!("lnk_{}", &rightkit_fs::digest::sha256_bytes(&bytes)[..32])
+    derived_id(
+        "lnk_",
+        &[
+            venture,
+            channel,
+            account,
+            campaign_id,
+            variant_id,
+            platform,
+            destination,
+        ],
+    )
+}
+
+/// `prefix` plus the first 32 hex digits of SHA-256 over `parts` joined with `0x1f`: the form of every
+/// stored link id and imported visit id.
+fn derived_id(prefix: &str, parts: &[&str]) -> String {
+    let digest = rightkit_fs::digest::sha256_bytes(parts.join("\u{1f}").as_bytes());
+    format!("{prefix}{}", &digest[..32])
 }
 
 /// `lnk_` plus 32 hex digits, the only shape `link.create` makes. Anything else is refused before the store.
@@ -230,7 +234,12 @@ pub fn redirect_target_ok(url: &str) -> bool {
 }
 
 /// Methods that write. A dry run reports these and writes nothing.
-pub const WRITE_METHODS: &[&str] = &["campaign.put", "link.create", "link.record_visit"];
+pub const WRITE_METHODS: &[&str] = &[
+    "campaign.put",
+    "link.create",
+    "link.record_visit",
+    "link.import_visits",
+];
 
 /// Every method this module routes.
 pub const METHODS: &[&str] = &[
@@ -241,6 +250,7 @@ pub const METHODS: &[&str] = &[
     "link.list",
     "link.record_visit",
     "link.attribution",
+    "link.import_visits",
 ];
 
 /// What the host app provides: the `campaigns`, `tracked_links` and `link_visits` tables, each keyed by
@@ -406,6 +416,7 @@ pub fn dispatch(store: &dyn LinksStore, method: &str, input: Value) -> Result<Va
         "link.list" => link_list(store, input),
         "link.record_visit" => link_record_visit(store, input),
         "link.attribution" => link_attribution(store, input),
+        "link.import_visits" => import_visits::import_visits(store, input),
         other => Err(("unknown_method", format!("unknown method: {other}"))),
     }
 }
@@ -732,6 +743,7 @@ mod tests {
             a,
             link_id_of("v", "c", "a", "camp", "var", "x", "https://example.com/b")
         );
+        assert_eq!(a, "lnk_176e6fb704c10e2b92d6da445c777521");
         assert!(is_link_id(&a) && !is_link_id("lnk_0123"));
     }
 

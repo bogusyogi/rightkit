@@ -4,7 +4,7 @@ Social campaign analytics without a store: tracked short links (public-https des
 
 | Module | Contents |
 |---|---|
-| `links` | Tracked short links: public-https destination checks, UTM tagging with defaults, deterministic link ids, the redirect route's id, target and referrer rules, and the campaign and link commands over a host-implemented `LinksStore`. |
+| `links` | Tracked short links: public-https destination checks, UTM tagging with defaults, deterministic link ids, the redirect route's id, target and referrer rules, and the campaign and link commands, including the CSV visit report import (`link.import_visits`), over a host-implemented `LinksStore`. |
 | `analytics` | Platform insights pull, observation reads, lineage, and the metric registry and gates over a host-implemented `AnalyticsStore` (which also makes the one HTTP GET). |
 | `metric_import` | Manual CSV metric import (preview, commit, list) over a host-implemented `MetricImportStore`. |
 | `optimise` | Calendar change proposals (the `remake` rule) over a host-implemented `OptimiseStore`. |

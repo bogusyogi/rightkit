@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `link.import_visits` (from PostRight): a CSV visit report into tracked-link visits, with the same visit
+  ids. New in `links::METHODS` and `links::WRITE_METHODS`; new payloads `LinkImportVisitsInput` and
+  `LinkImportVisitsOutput`. The report is read by the metric import's CSV parser.
+
 ## 0.3.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.3.0 requires 0.4.8. The 0.3.0 manifest on crates.io stays as published; this version carries the new requirements.
