@@ -19,11 +19,13 @@ const { createRoot } = await import("react-dom/client");
 const { useSessionEvents } = await import("@rightkit/agent-ui-hooks/hooks/useSessionEvents");
 
 let history = [];
+// The first read of the history only catches up, without acting on turn events: they arrive in a later one.
+let reads = 0;
 const server = createServer((request, response) => {
   const path = new URL(request.url, "http://localhost").pathname;
   // The live stream stays open and silent.
   if (path === "/sessions/s1/events") return;
-  const body = path === "/sessions/s1/events/history" ? history : [];
+  const body = path === "/sessions/s1/events/history" && reads++ > 0 ? history : [];
   response.writeHead(200, { "content-type": "application/json" });
   response.end(JSON.stringify(body));
 });
@@ -49,6 +51,7 @@ const answer = (seq, phase) =>
 
 async function open(events) {
   history = events;
+  reads = 0;
   const working = [];
   const noop = () => {};
   const options = {
