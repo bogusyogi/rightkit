@@ -1001,6 +1001,46 @@ mod tests {
     }
 
     #[test]
+    fn maintenance_does_not_discard_another_handles_in_flight_stage() {
+        let scratch = Scratch::new();
+        let keys = device();
+        let client = host(scratch.db(), "rightpass", "synthetic-vault", &keys);
+        let mut other = NativeAuthority::open(scratch.db()).unwrap();
+        let bytes = vec![93; CHUNK + 7];
+        let mut reader = Cursor::new(&bytes);
+        let who = &client.carrier.who;
+        let mut store = client.carrier.store.borrow_mut();
+        let staged = store
+            .stage_file(who, ID, bytes.len() as u64, &sha_hex(&bytes), &mut reader)
+            .unwrap();
+        assert!(other.list_files(who).unwrap().is_empty());
+        assert_eq!(other.sweep_orphaned_file_blobs(10).unwrap(), 0);
+        store.commit_file(who, staged, 51).unwrap();
+        assert_eq!(other.sweep_orphaned_file_blobs(10).unwrap(), 0);
+        let mut sealed = other.get_file(who, ID, bytes.len() as u64).unwrap();
+        let mut read = Vec::new();
+        sealed.read_to_end(&mut read).unwrap();
+        assert_eq!(bytes, read);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn authority_refuses_a_symlinked_blob_directory_without_using_the_target() {
+        let scratch = Scratch::new();
+        let db = scratch.db();
+        let target = db.with_file_name("unrelated-dir");
+        fs::create_dir(&target).unwrap();
+        let mut leaf = db.file_name().unwrap().to_os_string();
+        leaf.push(".sealed-blobs");
+        std::os::unix::fs::symlink(&target, db.with_file_name(leaf)).unwrap();
+        assert!(matches!(
+            NativeAuthority::open(db),
+            Err(AuthorityError::Blob(_))
+        ));
+        assert_eq!(fs::read_dir(target).unwrap().count(), 0);
+    }
+
+    #[test]
     fn v2_inline_file_survives_additive_migration_and_can_be_deleted() {
         let scratch = Scratch::new();
         let keys = device();

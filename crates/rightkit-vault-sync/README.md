@@ -38,7 +38,8 @@ without a payload rewrite. There is no Worker database migration.
 
 A download opens the immutable generation under active-device admission, then creates a bounded, verified ciphertext
 snapshot without holding the SQLite lock during the external payload read or network response. Identical valid retries
-retain the original upload receipt. The host must supply request-size/duration limits and bounded upload/download
+retain the original upload receipt. Retry admission checks the stored metadata and leaf length; the actual read is what
+checks the sealed bytes again. Damaged content is not silently overwritten. The host must supply request-size/duration limits and bounded upload/download
 concurrency, staging/disk pressure control, authentication and origin policy. The account-only JSON adapter never routes
 attachments; a separate device-scoped adapter already defines the v2 file wire paths. Native listener, production auth and
 real cross-platform restart/backup qualification remain separate; this does not replace the reference Worker/Node host.
