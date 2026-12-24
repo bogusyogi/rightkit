@@ -11130,7 +11130,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-autoedit"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blake3",
  "chrono",
@@ -13892,7 +13892,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-review"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "chrono",
  "hex",
