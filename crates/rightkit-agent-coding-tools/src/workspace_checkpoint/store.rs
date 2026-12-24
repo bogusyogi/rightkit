@@ -15,15 +15,9 @@ pub struct CheckpointRecord {
     pub parent_oid: Option<String>,
     pub label: Option<String>,
     pub created_at_unix: u64,
-    /// Bytes this checkpoint added to the repository; 0 in a record made before it was measured.
-    #[serde(default)]
-    pub added_bytes: u64,
     /// Its place in the order they were made, whatever the clock says; 0 in an older record.
     #[serde(default)]
     pub sequence: u64,
-    /// Kept beyond the limit: it has a file no newer checkpoint has.
-    #[serde(default)]
-    pub kept_for_a_file: bool,
 }
 
 pub struct CheckpointStore {
@@ -132,9 +126,7 @@ mod tests {
             parent_oid: None,
             label: Some("test".to_string()),
             created_at_unix: 42,
-            added_bytes: 0,
             sequence: 0,
-            kept_for_a_file: false,
         };
         store.append(&record).unwrap();
         let found = store.find("abc123").unwrap().unwrap();
@@ -159,9 +151,7 @@ mod tests {
                 parent_oid: None,
                 label: None,
                 created_at_unix: 200,
-                added_bytes: 0,
                 sequence: 0,
-                kept_for_a_file: false,
             })
             .unwrap();
         store
@@ -171,9 +161,7 @@ mod tests {
                 parent_oid: None,
                 label: None,
                 created_at_unix: 100,
-                added_bytes: 0,
                 sequence: 0,
-                kept_for_a_file: false,
             })
             .unwrap();
         let listed = store.list().unwrap();

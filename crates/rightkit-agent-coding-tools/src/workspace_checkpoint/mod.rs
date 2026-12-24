@@ -458,30 +458,14 @@ fn create_checkpoint(
         return ToolResult::error(format!("Failed to keep the checkpoint commit: {error}"));
     }
 
-    // What HEAD and the checkpoint before this one hold is there anyway.
     let previous = store.list().unwrap_or_default().pop();
-    let bases: Vec<git2::Tree> = parents
-        .iter()
-        .cloned()
-        .chain(
-            previous
-                .as_ref()
-                .and_then(|record| git2::Oid::from_str(&record.commit_oid).ok())
-                .and_then(|oid| repo.find_commit(oid).ok()),
-        )
-        .filter_map(|commit| commit.tree().ok())
-        .collect();
-    let added_bytes = limit::added_bytes(repo, &tree, &bases).unwrap_or(0);
-
     let record = CheckpointRecord {
         id: commit_oid.to_string(),
         commit_oid: commit_oid.to_string(),
         parent_oid,
         label: label.map(str::to_string),
         created_at_unix: current_unix_time(),
-        added_bytes,
         sequence: previous.map_or(0, |record| record.sequence) + 1,
-        kept_for_a_file: false,
     };
 
     if let Err(error) = store.append(&record) {
@@ -1023,7 +1007,7 @@ mod turn_checkpoint_tests {
     use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
     use tempfile::TempDir;
 
-    fn init_repo_with_head(dir: &Path) -> Repository {
+    pub(super) fn init_repo_with_head(dir: &Path) -> Repository {
         let repo = Repository::init(dir).unwrap();
         {
             let mut config = repo.config().unwrap();
@@ -1223,23 +1207,6 @@ mod turn_checkpoint_tests {
     }
 
     #[test]
-    fn a_checkpoint_counts_only_what_it_adds() {
-        let temp = TempDir::new().unwrap();
-        let ws = temp.path();
-        init_repo_with_head(ws);
-        let store = CheckpointStore::new(ws);
-        let added = |turn: u64| {
-            let id = snapshot_turn(ws, "sess", turn).unwrap().expect("snapshot");
-            store.find(&id).unwrap().unwrap().added_bytes
-        };
-        assert_eq!(added(1), 0, "HEAD holds the only file");
-        std::fs::create_dir(ws.join("dir")).unwrap();
-        std::fs::write(ws.join("dir/b.txt"), "12345").unwrap();
-        assert_eq!(added(2), 5);
-        assert_eq!(added(3), 0, "the checkpoint before holds it");
-    }
-
-    #[test]
     fn a_checkpoint_has_a_ref_so_git_gc_keeps_it() {
         let temp = TempDir::new().unwrap();
         let ws = temp.path();
@@ -1372,9 +1339,7 @@ mod turn_checkpoint_tests {
                     parent_oid: None,
                     label: Some(label.to_string()),
                     created_at_unix: 1,
-                    added_bytes: 0,
                     sequence: 0,
-                    kept_for_a_file: false,
                 })
                 .unwrap();
         }
@@ -1401,9 +1366,7 @@ mod turn_checkpoint_tests {
                     parent_oid: None,
                     label: label.map(str::to_string),
                     created_at_unix: at,
-                    added_bytes: 0,
                     sequence: 0,
-                    kept_for_a_file: false,
                 })
                 .unwrap();
         }
