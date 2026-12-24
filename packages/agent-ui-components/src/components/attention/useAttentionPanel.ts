@@ -126,6 +126,16 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
     pending,
     /** Whether that action on that item is in flight. */
     isItemPending: (action: "state" | "snooze" | "unsnooze", itemId: string) => pending === `${action}:${itemId}`,
+    /** A snoozed item offers to wake it, any other to snooze it for an hour. */
+    snoozeControl: (item: { id: string; state: AttentionState }) => {
+      const snoozed = item.state === "snoozed";
+      const action = snoozed ? "unsnooze" : "snooze";
+      return {
+        snoozed,
+        pending: pending === `${action}:${item.id}`,
+        run: () => (snoozed ? actions.unsnooze(item.id) : actions.snoozeForHour(item.id)),
+      };
+    },
     error: quietHoursError ?? error,
     setItemState,
     snoozeItem,

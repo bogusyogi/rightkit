@@ -149,3 +149,12 @@ export function selectRowOnKey(event: { key: string; preventDefault: () => void 
   event.preventDefault();
   select();
 }
+
+/** A session row's tags in order: its conductor, its model, its branch. */
+export function sessionRowTags(
+  driverKind: string | null | undefined,
+  model: string,
+  branchStem?: string | null,
+): string[] {
+  return [...(driverKind ? [driverKind] : []), model, ...(branchStem ? [branchStem] : [])];
+}

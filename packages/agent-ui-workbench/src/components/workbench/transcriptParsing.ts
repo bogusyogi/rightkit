@@ -89,6 +89,12 @@ export function extractStdout(resultText: string): string {
   return resultText;
 }
 
+/** The exit code a command result reports and whether it passed (exit 0); null when none is reported. */
+export function extractCommandExit(resultText: string): { code: number; passed: boolean } | null {
+  const code = extractExitCode(resultText);
+  return code === null ? null : { code, passed: code === 0 };
+}
+
 export function extractExitCode(resultText: string): number | null {
   const explicit = /(?:exit(?:ed)?[_ -]?code|exit)[:=]\s*(-?\d+)/i.exec(resultText);
   if (explicit) return Number(explicit[1]);

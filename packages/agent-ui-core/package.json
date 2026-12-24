@@ -665,6 +665,10 @@
       "types": "./dist/lib/worktrees/samePath.d.ts",
       "import": "./dist/lib/worktrees/samePath.js"
     },
+    "./lib/trust": {
+      "types": "./dist/lib/trust.d.ts",
+      "import": "./dist/lib/trust.js"
+    },
     "./package.json": "./package.json",
     "./lib/accounts/accountSignIn": {
       "types": "./dist/lib/accounts/accountSignIn.d.ts",

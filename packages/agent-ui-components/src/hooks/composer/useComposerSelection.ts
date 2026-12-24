@@ -164,3 +164,15 @@ export function modelMenuActions({
     },
   };
 }
+
+/** Whether a native model option is the one in use, and whether it cannot be picked. */
+export function modelOptionState(
+  option: { id: string; unavailableReason?: string | null },
+  activeConductor: DriverKind,
+  activeModelId: string | null | undefined,
+): { selected: boolean; blocked: boolean } {
+  return {
+    selected: activeConductor === "native" && option.id === activeModelId,
+    blocked: Boolean(option.unavailableReason),
+  };
+}

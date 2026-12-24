@@ -1111,6 +1111,7 @@
         "./lib/transcriptGroups",
         "./lib/transcriptMessages",
         "./lib/transcriptSearch",
+        "./lib/trust",
         "./lib/turnSummary",
         "./lib/types",
         "./lib/types/benchmarks-artifacts",
