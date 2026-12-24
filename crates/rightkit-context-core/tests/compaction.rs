@@ -1,7 +1,7 @@
 use rightkit_context_core::compaction::{
     assemble, check_federation_liveness, compact, CompactionConfig, CompactionFederationDecision,
     CompactionInput, CompactionItem, FederationCommitLedger, FederationLivenessError,
-    ResidualNarrativeSummarizer, CATEGORY_NARRATIVE, CATEGORY_OBLIGATION,
+    ResidualNarrativeSummarizer, CATEGORY_NARRATIVE, CATEGORY_OBLIGATION, CATEGORY_WORLD,
     COMPACTION_FEDERATION_V1_SCHEMA,
 };
 use rightkit_context_core::compaction_receipt::CompactionSourceCursor;
@@ -239,4 +239,27 @@ fn diverging_from_golden_fails_round_trip() {
     let reparsed_diverged: CompactionFederationDecision =
         serde_json::from_str(&diverged_json).expect("reparse diverged");
     assert_ne!(reparsed_diverged, golden_decision());
+}
+
+#[test]
+fn an_earlier_unprotected_item_leaves_room_for_protected_ones() {
+    let mut source = input();
+    source.narrative.clear();
+    source.world = vec![CompactionItem::new(
+        "w",
+        CATEGORY_WORLD,
+        "one two three four five six seven eight nine ten eleven twelve thirteen",
+    )];
+    let result = compact(
+        &source,
+        &CompactionConfig {
+            budget_tokens: 16,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let projection = result.projection;
+    assert_eq!(projection.retained, source.obligations);
+    assert!(projection.budget_met);
+    assert!(projection.output_tokens <= 16);
 }

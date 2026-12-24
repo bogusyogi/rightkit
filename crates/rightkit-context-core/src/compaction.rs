@@ -185,10 +185,16 @@ pub fn assemble(
     let mut omitted = Vec::new();
     let mut output_tokens = 0usize;
     let protected_over_budget = protected_tokens > config.budget_tokens as usize;
+    // Protected tokens are reserved first: an unprotected item that sorts earlier takes only
+    // what they leave.
+    let mut unreserved = (config.budget_tokens as usize).saturating_sub(protected_tokens);
     for item in &all {
         let required = item.must_retain();
         let cost = item_tokens(item);
-        let fits = output_tokens.saturating_add(cost) <= config.budget_tokens as usize;
+        let fits = !required && cost <= unreserved;
+        if fits {
+            unreserved -= cost;
+        }
         if required || (!protected_over_budget && fits) {
             output_tokens = output_tokens.saturating_add(cost);
             retained.push(item.clone());
