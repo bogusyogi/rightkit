@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- **Breaking**, fix: `dictation_control::set_history_retention` takes the number of rows the user agreed to lose and returns `RetentionChange`. A shorter period deleted older dictations and their cloud copies at once; it now answers `needsConfirm` with the number and changes nothing. Not compiled.
 - Breaking fix: `splash::retry` returns the error when the relaunch helper cannot start, and the application stays open for the host to tell the user. It used to fall back to `DictationShell::restart_app`, which quits first and could end with no application open. `restart_app` is removed from the trait; a host deletes its implementation.
 - The crate's own Windows test programs carry the Common Controls v6 manifest, so they start; without it every unit test died before it ran.
 - `quit::quit_application` (feature `tauri`): the ordered quit: keys, resident engine, pill, paused media, exit. Moved from a host app. Additive. Written, not compiled.

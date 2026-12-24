@@ -139,10 +139,13 @@ export type HistoryKeyNote =
   | { tone: "ok"; kind: "retentionRemoved"; count: number }
   | { tone: "bad"; kind: "failed" | "rotateFailed"; text: string };
 
+export type HistoryRetentionChange = { state: "saved"; deleted: number } | { state: "needsConfirm"; wouldDelete: number };
+
 export interface HistoryKeyClient<T> {
   retention(): Promise<T>;
-  /** Resolves with how many records the shorter period removed. */
-  setRetention(next: T): Promise<number>;
+  /** Stores the period and removes the older records. When that is more than `mayDelete`, the number the user agreed to
+   *  (0 before they were asked), nothing changes and the answer says how many it would be. */
+  setRetention(next: T, mayDelete: number): Promise<HistoryRetentionChange>;
   rotate(): Promise<unknown>;
 }
 
@@ -152,26 +155,54 @@ export function useHistoryKey<T>(client: HistoryKeyClient<T>) {
   latest.current = client;
   const [retention, setRetention] = useState<T | null>(null);
   const [note, setNote] = useState<HistoryKeyNote | null>(null);
+  /** A shorter period that waits for the user's yes, with the number of records it deletes. */
+  const [confirmRetention, setConfirmRetention] = useState<{ next: T; count: number } | null>(null);
   const [confirmRotate, setConfirmRotate] = useState(false);
   const [rotating, setRotating] = useState(false);
 
+  /** What the host has stored, as last heard from it. The shown value runs ahead of it while a change is on its way. */
+  const stored = useRef<T | null>(null);
+  const changes = useRef(0);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
   useEffect(() => {
     latest.current.retention().then(
-      (value) => setRetention(() => value),
+      (value) => {
+        if (changes.current > 0) return;
+        stored.current = value;
+        setRetention(() => value);
+      },
       (reason: unknown) => setNote({ tone: "bad", kind: "failed", text: errText(reason) }),
     );
   }, []);
 
-  const changeRetention = (next: T) => {
-    const before = retention;
+  const askToSet = (next: T, mayDelete: number) => {
+    const turn = ++changes.current;
     setRetention(() => next);
-    latest.current.setRetention(next).then(
-      (removed) => setNote(removed > 0 ? { tone: "ok", kind: "retentionRemoved", count: removed } : { tone: "ok", kind: "retentionSet" }),
-      (reason: unknown) => {
-        setRetention(() => before);
+    setConfirmRetention(null);
+    // One change at a time, in the order they were made; only the last one decides what is shown.
+    queue.current = queue.current.then(async () => {
+      // A newer change replaced this one before it was sent.
+      if (turn !== changes.current) return;
+      try {
+        if (stored.current === null) stored.current = await latest.current.retention().catch(() => null);
+        const change = await latest.current.setRetention(next, mayDelete);
+        if (change.state === "saved") stored.current = next;
+        if (turn !== changes.current) return;
+        if (change.state === "needsConfirm") {
+          setRetention(() => stored.current);
+          setConfirmRetention({ next, count: change.wouldDelete });
+          return;
+        }
+        setNote(change.deleted > 0 ? { tone: "ok", kind: "retentionRemoved", count: change.deleted } : { tone: "ok", kind: "retentionSet" });
+      } catch (reason) {
+        // The period may be stored although removing the old records failed, so ask the host.
+        stored.current = await latest.current.retention().catch(() => stored.current);
+        if (turn !== changes.current) return;
+        setRetention(() => stored.current);
         setNote({ tone: "bad", kind: "failed", text: errText(reason) });
-      },
-    );
+      }
+    });
   };
 
   const rotate = () => {
@@ -183,5 +214,11 @@ export function useHistoryKey<T>(client: HistoryKeyClient<T>) {
     ).finally(() => setRotating(false));
   };
 
-  return { retention, changeRetention, note, clearNote: () => setNote(null), confirmRotate, setConfirmRotate, rotate, rotating };
+  return {
+    retention,
+    changeRetention: (next: T) => askToSet(next, 0),
+    confirmRetention,
+    acceptRetention: () => { if (confirmRetention) askToSet(confirmRetention.next, confirmRetention.count); },
+    cancelRetention: () => setConfirmRetention(null),
+    note, clearNote: () => setNote(null), confirmRotate, setConfirmRotate, rotate, rotating };
 }
