@@ -14,3 +14,5 @@
 
 pub mod chat;
 pub mod claude_chats;
+#[cfg(windows)]
+pub mod claude_watch;
