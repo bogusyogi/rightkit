@@ -27,6 +27,24 @@ private func git(answering json: String) -> LocalGitService {
     #expect(!history.canPushTag(isConnected: false))
 }
 
+@MainActor @Test func sourceControlNeedsANameASignInAndABranch() async {
+    let model = LocalGitSourceModel(
+        root: URL(fileURLWithPath: "/"),
+        git: git(answering: #"{"ok":true,"value":{"branch":"main","clean":true,"entries":[],"branches":["main"]}}"#))
+    #expect(model.canCreateBranch(" topic "))
+    #expect(!model.canCreateBranch("  "))
+    #expect(model.canPush(isConnected: true))
+    #expect(!model.canPush(isConnected: false))
+    #expect(model.canClone(remoteURL: "https://github.com/a/b.git", isConnected: true))
+    #expect(!model.canClone(remoteURL: " \n", isConnected: true))
+    #expect(!model.canClone(remoteURL: "https://github.com/a/b.git", isConnected: false))
+    #expect(!model.canOpenPullRequest(isConnected: true))
+    let cloned = await model.clone(remoteURL: "https://github.com/a/b.git", token: { "t" })
+    #expect(cloned)
+    #expect(model.canOpenPullRequest(isConnected: true))
+    #expect(!model.canOpenPullRequest(isConnected: false))
+}
+
 @Test func aDiscardPreviewShowsOnlyTheStartAndNothingForNoText() {
     typealias Preview = LocalGitSourceModel.DiscardPreview
     #expect(Preview(path: "a", text: "").excerpt == nil)

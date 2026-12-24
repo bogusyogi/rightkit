@@ -102,7 +102,7 @@ public struct ComfortAdaptations: ViewModifier {
     }
 
     /// Larger text raises a smaller device size to the third extra size and leaves a bigger one alone.
-    public static func textSize(system: DynamicTypeSize, larger: Bool) -> DynamicTypeSize {
+    public nonisolated static func textSize(system: DynamicTypeSize, larger: Bool) -> DynamicTypeSize {
         larger ? max(system, .xxxLarge) : system
     }
 }

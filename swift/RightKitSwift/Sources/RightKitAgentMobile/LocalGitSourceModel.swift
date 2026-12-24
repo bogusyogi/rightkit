@@ -36,6 +36,19 @@ public final class LocalGitSourceModel {
         self.git = git
     }
 
+    public func canCreateBranch(_ name: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    public func canPush(isConnected: Bool) -> Bool { isConnected }
+
+    /// A pull request needs a branch to come from and a signed-in GitHub account.
+    public func canOpenPullRequest(isConnected: Bool) -> Bool { isConnected && status?.branch != nil }
+
+    public func canClone(remoteURL: String, isConnected: Bool) -> Bool {
+        isConnected && !remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public func refresh() async {
         isBusy = true
         defer { isBusy = false }
