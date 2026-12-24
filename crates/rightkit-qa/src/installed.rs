@@ -310,8 +310,9 @@ pub fn is_installed_product(path: &Path, product: &str) -> Result<bool> {
     #[cfg(windows)]
     let roots = {
         let mut roots = roots;
-        let suite = rightkit_daemon::Suite::per_user_default()
-            .map_err(|e| crate::util::Error(format!("cannot resolve the real local app data: {e}")))?;
+        let suite = rightkit_daemon::Suite::per_user_default().map_err(|e| {
+            crate::util::Error(format!("cannot resolve the real local app data: {e}"))
+        })?;
         let base = suite
             .root()
             .parent()
@@ -329,10 +330,7 @@ pub fn is_installed_product(path: &Path, product: &str) -> Result<bool> {
     };
     let raw = path.display().to_string();
     let real = canonical_text(path);
-    let real_roots: Vec<String> = roots
-        .iter()
-        .map(|r| canonical_text(Path::new(r)))
-        .collect();
+    let real_roots: Vec<String> = roots.iter().map(|r| canonical_text(Path::new(r))).collect();
     // Both spellings: a link inside an installed location and a link into one are both installed.
     Ok(installed_root_of(os, &raw, &roots).is_some()
         || installed_root_of(os, &real, &real_roots).is_some())

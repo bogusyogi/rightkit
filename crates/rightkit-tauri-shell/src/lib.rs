@@ -1813,14 +1813,19 @@ fn setup(
                     use tauri::Emitter;
                     loop {
                         let Some(host) = host.upgrade() else { break };
-                        if host.is_shutting_down() { break; }
+                        if host.is_shutting_down() {
+                            break;
+                        }
                         match events.recv_timeout(std::time::Duration::from_millis(250)) {
                             Ok(event) => {
-                                let _ = handle.emit(EVENT_ENGINE, serde_json::json!({
-                                    "call": "$lifecycle",
-                                    "event": webview_lifecycle_state(host.lifecycle()),
-                                    "supervisor": webview_lifecycle_event(event)
-                                }));
+                                let _ = handle.emit(
+                                    EVENT_ENGINE,
+                                    serde_json::json!({
+                                        "call": "$lifecycle",
+                                        "event": webview_lifecycle_state(host.lifecycle()),
+                                        "supervisor": webview_lifecycle_event(event)
+                                    }),
+                                );
                             }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -2342,9 +2347,8 @@ mod webview_lifecycle_tests {
             restart_on_demand: false,
             message: raw.into(),
         });
-        let state = super::webview_lifecycle_state(
-            serde_json::json!({"message": raw, "last_error": raw}),
-        );
+        let state =
+            super::webview_lifecycle_state(serde_json::json!({"message": raw, "last_error": raw}));
         let out = format!("{event:?} {state}");
         assert!(!out.contains("S1") && !out.contains("ada@"), "{out}");
         assert_eq!(cfg!(feature = "logs"), event.stderr_tail.is_some());

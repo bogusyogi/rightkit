@@ -21,7 +21,9 @@ use rightkit_ffmpeg::FfmpegCommand;
 use rightkit_timeline::title::escape_filter_path;
 use rightkit_video_project::engine::{bad, find_source, io_err, media_tools, title_font};
 use rightkit_video_project::keeplist::{read_keeplist, KeepSpan};
-use rightkit_video_project::worker::{run_ffmpeg, spawn_ffmpeg, RunOptions, StdioMode, StdioPolicy};
+use rightkit_video_project::worker::{
+    run_ffmpeg, spawn_ffmpeg, RunOptions, StdioMode, StdioPolicy,
+};
 use rightkit_video_project::{Access, MediaTools, Project, ProjectError};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -150,7 +152,15 @@ fn motion_of(
         cmd.text(arg);
     }
     cmd.path(media);
-    for arg in ["-vf", vf.as_str(), "-f", "rawvideo", "-pix_fmt", "gray", "-"] {
+    for arg in [
+        "-vf",
+        vf.as_str(),
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "gray",
+        "-",
+    ] {
         cmd.text(arg);
     }
     let mut child = spawn_ffmpeg(
@@ -223,7 +233,9 @@ fn score(params: &Value, env: &Env) -> Result<Value, ProjectError> {
                 "samples": samples,
             }))
         }
-        _ => Err(bad("pass beats, or start_s and end_s with end_s after start_s")),
+        _ => Err(bad(
+            "pass beats, or start_s and end_s with end_s after start_s",
+        )),
     }
 }
 
@@ -262,7 +274,10 @@ fn ffmpeg(tools: &MediaTools, cmd: &FfmpegCommand) -> Result<(), ProjectError> {
 
 fn storyboard(params: &Value, env: &Env, dry_run: bool) -> Result<Value, ProjectError> {
     let q = parse(params)?;
-    let beats = q.beats.as_deref().ok_or_else(|| bad("missing param: beats"))?;
+    let beats = q
+        .beats
+        .as_deref()
+        .ok_or_else(|| bad("missing param: beats"))?;
     let spans = read_keeplist(Path::new(beats))?;
     if spans.is_empty() {
         return Err(bad("the keep list has no spans"));
@@ -284,8 +299,7 @@ fn storyboard(params: &Value, env: &Env, dry_run: bool) -> Result<Value, Project
         }));
     }
     let tools = media_tools(env)?;
-    let font =
-        title_font(env).ok_or_else(|| bad("frame labels need the bundled title font"))?;
+    let font = title_font(env).ok_or_else(|| bad("frame labels need the bundled title font"))?;
     let font = escape_filter_path(&font).map_err(|e| bad(e.to_string()))?;
     std::fs::create_dir_all(&board).map_err(io_err(format!("creating {}", board.display())))?;
     for entry in std::fs::read_dir(&board)
@@ -347,8 +361,7 @@ fn storyboard(params: &Value, env: &Env, dry_run: bool) -> Result<Value, Project
     let _ = std::fs::remove_file(&label_file);
 
     let list_file = out.join(".frames.txt");
-    std::fs::write(&list_file, list)
-        .map_err(io_err(format!("writing {}", list_file.display())))?;
+    std::fs::write(&list_file, list).map_err(io_err(format!("writing {}", list_file.display())))?;
     let tile = format!("tile={SHEET_COLUMNS}x{rows}:margin=6:padding=6");
     let mut cmd = FfmpegCommand::default();
     for arg in [

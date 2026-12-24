@@ -68,9 +68,8 @@ fn snapshot(root: &Path) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
-        let entries = std::fs::read_dir(&dir).map_err(|e| {
-            Error(format!("model store snapshot: read {}: {e}", dir.display()))
-        })?;
+        let entries = std::fs::read_dir(&dir)
+            .map_err(|e| Error(format!("model store snapshot: read {}: {e}", dir.display())))?;
         for entry in entries {
             let entry = entry.map_err(|e| {
                 Error(format!(
@@ -162,10 +161,7 @@ pub struct IsolatedSuite<'a> {
 
 impl IsolatedSuite<'_> {
     fn skip(&self, name: &str) -> bool {
-        name == "refs"
-            || name.starts_with('.')
-            || name.ends_with(".lock")
-            || !(self.keep)(name)
+        name == "refs" || name.starts_with('.') || name.ends_with(".lock") || !(self.keep)(name)
     }
 }
 

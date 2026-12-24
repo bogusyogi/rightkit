@@ -133,9 +133,7 @@ pub fn source_duration_ms(tl: &rightkit_timeline::Timeline, source_id: &str) -> 
     tl.sources
         .iter()
         .find(|s| s.id.as_str() == source_id)
-        .map(|s| {
-            (s.duration.0 as i128 * 1000 / rightkit_timeline::TICKS_PER_SECOND as i128) as u64
-        })
+        .map(|s| (s.duration.0 as i128 * 1000 / rightkit_timeline::TICKS_PER_SECOND as i128) as u64)
 }
 
 pub fn load_transcript_dir(dir: &Path, source_id: &str) -> Result<Transcript, ProjectError> {

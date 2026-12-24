@@ -17,7 +17,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::engine::{bad, io_err, media_tools};
-use crate::worker::{run_ffmpeg, spawn_ffmpeg, wait_with_output, RunOptions, StdioMode, StdioPolicy};
+use crate::worker::{
+    run_ffmpeg, spawn_ffmpeg, wait_with_output, RunOptions, StdioMode, StdioPolicy,
+};
 use crate::{MediaTools, ProjectError};
 
 pub const METHODS: &[&str] = &["audio.reverb_throw"];
@@ -232,7 +234,16 @@ fn render(
 fn freeverb(input: &Path, output: &Path, reverb: f64) -> Result<(), ProjectError> {
     let mut args: Vec<OsString> = vec![input.into(), output.into()];
     // Wet only, then reverberance, HF damping, room scale, stereo depth, pre-delay, wet gain.
-    for arg in ["reverb", "-w", &reverb.to_string(), "45", "100", "100", "20", "1"] {
+    for arg in [
+        "reverb",
+        "-w",
+        &reverb.to_string(),
+        "45",
+        "100",
+        "100",
+        "20",
+        "1",
+    ] {
         args.push(arg.into());
     }
     let ran = rightkit_child_process::run(
@@ -324,7 +335,8 @@ mod tests {
 
     #[test]
     fn defaults_are_the_reverb_throw_the_skill_ships() {
-        let q: Params = serde_json::from_value(json!({"input": "a.wav", "output": "b.wav"})).unwrap();
+        let q: Params =
+            serde_json::from_value(json!({"input": "a.wav", "output": "b.wav"})).unwrap();
         let t = Throw::from(&q).unwrap();
         assert_eq!(
             (t.throw_s, t.reverb, t.tail_pad_s, t.wet),

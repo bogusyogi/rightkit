@@ -149,7 +149,7 @@ build = [
 ]
 
 [workspace.rightkit-qa]
-features = "in-app-shot"
+features = "control,in-app-shot"
 extra_build = [
   { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
 ]
@@ -317,7 +317,7 @@ extra_b = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench -
 extra_tests = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib sqlite::" }]
 
 [workspace.rightkit-video-project]
-features = "channel-recipe"
+features = "channel-recipe,engine-commands"
 
 [workspace.rightkit-ocr]
 features = "page"
@@ -1178,3 +1178,9 @@ features = "filename-index"
 
 [workspace.rightkit-typeset]
 features = "latex,embedded-fonts"
+
+[workspace.rightkit-edit-plan]
+features = "engine-commands"
+
+[workspace.rightkit-shorts]
+features = "engine-commands"

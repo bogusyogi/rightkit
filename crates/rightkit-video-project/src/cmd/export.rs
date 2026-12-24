@@ -45,9 +45,8 @@ fn would(command: &str, p: &Project, name: &str) -> Value {
 pub fn m_export_fcpxml(dir: &Path, params: &Value, dry_run: bool) -> Result<Value, ProjectError> {
     let name = requested_name(params)?;
     let p = Project::open(dir, Access::Read)?;
-    let opts = rightkit_timeline::fcpxml::ExportOptions::new(
-        name.unwrap_or_else(|| p.meta.name.clone()),
-    );
+    let opts =
+        rightkit_timeline::fcpxml::ExportOptions::new(name.unwrap_or_else(|| p.meta.name.clone()));
     if dry_run {
         return Ok(would("export.fcpxml", &p, &opts.name));
     }
@@ -75,9 +74,8 @@ pub fn m_export_fcpxml(dir: &Path, params: &Value, dry_run: bool) -> Result<Valu
 pub fn m_export_otio(dir: &Path, params: &Value, dry_run: bool) -> Result<Value, ProjectError> {
     let name = requested_name(params)?;
     let p = Project::open(dir, Access::Read)?;
-    let opts = rightkit_timeline::otio::ExportOptions::new(
-        name.unwrap_or_else(|| p.meta.name.clone()),
-    );
+    let opts =
+        rightkit_timeline::otio::ExportOptions::new(name.unwrap_or_else(|| p.meta.name.clone()));
     if dry_run {
         return Ok(would("export.otio", &p, &opts.name));
     }

@@ -117,8 +117,8 @@ fn m_shorts_propose_with<M: MomentProvider>(
     let input = ProposeInput::new(&t);
     let profile = ShortsProfile::default();
     let count = q.count.unwrap_or(count);
-    let proposals = rank(&input, &profile, count, dry_run, key_provider)
-        .map_err(|e| bad(e.to_string()))?;
+    let proposals =
+        rank(&input, &profile, count, dry_run, key_provider).map_err(|e| bad(e.to_string()))?;
     if dry_run {
         return Ok(json!({
             "dry_run": true,

@@ -111,8 +111,7 @@ pub fn m_render<H: RenderHost>(
     finish.apply(&mut opts);
     // The room-tone bed is written under the project, so a dry run has none.
     let analysis = (room_tone && !dry_run).then(|| analysis_dir(&p.dir));
-    let prepared =
-        render::prepare_with_room_tone(&p, &tools, &opts, &env.os, analysis.as_deref())?;
+    let prepared = render::prepare_with_room_tone(&p, &tools, &opts, &env.os, analysis.as_deref())?;
     if dry_run {
         return Ok(json!({
             "dry_run": true,

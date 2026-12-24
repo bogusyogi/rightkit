@@ -50,8 +50,14 @@ mod tests {
     fn a_revision_is_read_from_text_or_number_and_never_guessed() {
         let big = json!({"expected_revision": "18446744073709551615"});
         assert_eq!(expected_revision(&big), Ok(Some(u64::MAX)));
-        assert_eq!(expected_revision(&json!({"expectedRevision": 7})), Ok(Some(7)));
-        assert_eq!(expected_revision(&json!({"expected_revision": null})), Ok(None));
+        assert_eq!(
+            expected_revision(&json!({"expectedRevision": 7})),
+            Ok(Some(7))
+        );
+        assert_eq!(
+            expected_revision(&json!({"expected_revision": null})),
+            Ok(None)
+        );
         assert_eq!(expected_revision(&json!({})), Ok(None));
         for bad in [json!("x"), json!(-1), json!(1.5), json!(true)] {
             assert!(expected_revision(&json!({"expected_revision": bad})).is_err());
