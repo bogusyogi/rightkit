@@ -116,6 +116,8 @@ pub mod manifest;
 pub mod mcp_server;
 pub mod media;
 pub mod memory;
+#[cfg(feature = "engine-door")]
+pub mod owner_door;
 pub mod owner_settings;
 pub mod package;
 pub mod procs;

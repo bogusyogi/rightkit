@@ -53,6 +53,28 @@ impl Gate<'_> {
         no_preview(method, dry_run)
     }
 
+    /// The checks of a bare call in a method family with its own rules: `resident` names the
+    /// method only the resident engine serves and why, and a method that `changes` things passes
+    /// [`Gate::changes`].
+    pub fn family(
+        &self,
+        method: &str,
+        resident: Option<(&str, &str)>,
+        changes: bool,
+        dry_run: bool,
+    ) -> JobResult<()> {
+        if let Some((_, why)) = resident.filter(|(only, _)| *only == method) {
+            return Err(JobError::new(
+                "resident_required",
+                format!("{method} is served only on the resident engine, {why}"),
+            ));
+        }
+        if changes {
+            return self.changes(method, dry_run);
+        }
+        Ok(())
+    }
+
     /// The refusal of an owner-surface method.
     pub fn owner_ui_required(&self, method: &str) -> JobError {
         JobError::new(
@@ -92,6 +114,22 @@ pub fn no_preview(method: &str, dry_run: bool) -> JobResult<()> {
         "dry_run_unsupported",
         format!("{method} cannot be previewed with dry_run"),
     ))
+}
+
+/// `device_link_unavailable`: this engine started no device link.
+pub fn no_device_link() -> JobError {
+    JobError::new(
+        "device_link_unavailable",
+        "the device link is not running in this engine",
+    )
+}
+
+/// `journal_unavailable`: this engine started no task journal.
+pub fn no_task_journal() -> JobError {
+    JobError::new(
+        "journal_unavailable",
+        "the task journal is not running in this engine",
+    )
 }
 
 /// The `unknown_method` refusal.
@@ -149,6 +187,29 @@ mod tests {
         assert!(GATE.owned_unless(&["a.read"], "a.read").is_ok());
         let refused = GATE.owned_unless(&["a.read"], "a.write").unwrap_err();
         assert_eq!(refused.code, "read_only");
+    }
+
+    #[test]
+    fn a_family_serves_its_resident_method_only_there_and_previews_no_change() {
+        const OWNER: Gate<'static> = Gate {
+            read_only: false,
+            ..GATE
+        };
+        let resident = Some(("f.act", "which knows the caller"));
+        let refused = OWNER.family("f.act", resident, true, false).unwrap_err();
+        assert_eq!(refused.code, "resident_required");
+        assert!(OWNER.family("f.list", resident, false, true).is_ok());
+        assert_eq!(
+            OWNER
+                .family("f.set", resident, true, true)
+                .unwrap_err()
+                .code,
+            "dry_run_unsupported"
+        );
+        assert_eq!(
+            GATE.family("f.set", None, true, false).unwrap_err().code,
+            "read_only"
+        );
     }
 
     #[test]

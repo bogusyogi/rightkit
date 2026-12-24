@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- Additive (feature `host`), written, not compiled: `inbox_api::submit_gate`, `needs_gate` for a task journal's submit check.
 - Additive, moved from a host, not compiled: `cli::{InboxCli, run, tool_of}`, the `inbox` command itself.
 - Additive, written, not compiled: `phone_door` (the phone method names, `DoorHost`, `route`, `target_names`), and the inbox rules `inbox_api::{HostApprovals, needs_gate, receipts_on}`.
 - Additive, written, not compiled: `phone_door` (the phone method names, `DoorHost`, `route`, `target_names`), and the inbox rules `inbox_api::{WIDE_APPROVAL_SCOPES, needs_gate, receipts_switch}`.

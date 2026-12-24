@@ -10792,6 +10792,7 @@ dependencies = [
  "rightkit-daemon",
  "rightkit-db",
  "rightkit-device-link-core",
+ "rightkit-engine-host",
  "rightkit-env",
  "rightkit-fs",
  "rightkit-job-queue",

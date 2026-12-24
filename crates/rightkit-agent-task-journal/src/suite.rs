@@ -229,6 +229,8 @@ pub fn execute(runs: &dyn Runs, input: &TaskInput<'_>) -> Result<Value, TaskErro
 
 /// Who hears that a task finished. A part the host does not build keeps the empty default.
 pub trait FinishedSinks {
+    /// A task of any kind succeeded: the host keeps its answer.
+    fn keep_answer(&self, _task: &FinishedTask<'_>) {}
     /// An action taken from an inbox item succeeded.
     fn inbox_act_succeeded(&self, _item: &str, _action: &str, _task_id: &str) {}
     /// A question or an action finished, whoever asked.
@@ -239,8 +241,12 @@ pub trait FinishedSinks {
     fn engine_run_finished(&self, _idempotency_key: &str, _succeeded: bool) {}
 }
 
-/// Tells each sink that the finished task concerns, the inbox first.
+/// Keeps the answer of a task that succeeded, then tells each sink that the finished task
+/// concerns, the inbox first.
 pub fn finished(sinks: &dyn FinishedSinks, task: &FinishedTask<'_>) {
+    if task.succeeded {
+        sinks.keep_answer(task);
+    }
     let act = task.kind == act_params::ACT_KIND;
     if act && task.succeeded {
         if let Some((item, action)) = act_params::inbox_ref(task.params) {
