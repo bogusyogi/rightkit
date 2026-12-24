@@ -174,5 +174,8 @@ export function rankComposerCompletions(
     ...options,
     limit: options.limit ?? 12,
   }).filter((item) => !commandNames.has(normalizeCompletionText(item.skill?.slug ?? "")));
-  return [...commandItems, ...skillItems].slice(0, options.limit ?? 12);
+  // Matching commands alone can fill the list: a third of it is kept for skills that match.
+  const limit = options.limit ?? 12;
+  const kept = Math.min(skillItems.length, Math.floor(limit / 3));
+  return [...commandItems.slice(0, limit - kept), ...skillItems].slice(0, limit);
 }
