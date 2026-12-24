@@ -1892,12 +1892,6 @@ importers:
       '@rightkit/app-update':
         specifier: workspace:^
         version: link:../app-update
-      '@rightkit/legal':
-        specifier: workspace:^
-        version: link:../legal
-      '@rightkit/legal-ui':
-        specifier: workspace:^
-        version: link:../legal-ui
       '@rightkit/license':
         specifier: workspace:^
         version: link:../license
@@ -1907,9 +1901,6 @@ importers:
       '@rightkit/media-ui':
         specifier: workspace:^
         version: link:../media-ui
-      '@rightkit/onboarding':
-        specifier: workspace:^
-        version: link:../onboarding
       '@rightkit/platform-ui':
         specifier: workspace:^
         version: link:../platform-ui
