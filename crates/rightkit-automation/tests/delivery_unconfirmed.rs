@@ -151,6 +151,9 @@ fn deliver(refuses_targeted: bool) -> (DeliveryOutcome, Vec<&'static str>) {
         ..DeliveryOptions::default()
     };
     let record = automation.deliver_text(&pin, "after", &options);
+    // Only a paste replaces the clipboard, and what was there is handed back.
+    let held = record.held_clipboard.and_then(|held| held.snapshot.text);
+    assert_eq!(held.as_deref(), refuses_targeted.then_some("old"));
     let effects = effects.lock().unwrap().clone();
     (record.outcome, effects)
 }

@@ -10,7 +10,7 @@ use crate::engine::Automation;
 use crate::keys;
 use crate::lease::Admitted;
 use crate::model::*;
-use crate::platform::{InputEvent, Platform};
+use crate::platform::{ClipSnapshot, InputEvent, Platform};
 use crate::policy::{credential_label, killed, looks_secret, Attempt};
 use crate::proof::FieldText;
 use std::time::{Duration, Instant};
@@ -40,9 +40,6 @@ pub struct DeliveryOptions {
     pub send_enter: bool,
     /// Leave the text on the clipboard when nothing could be delivered (opt-in).
     pub fallback_copy: bool,
-    /// No effect: no read-back can prove that a post was dropped, so nothing follows a post.
-    /// Kept so that callers still compile.
-    pub escalate_when_nothing_landed: bool,
     pub readback_ms: u64,
     /// Lease fence `{epoch, seq}`; required while the app is leased.
     pub fence: Option<crate::lease::Fence>,
@@ -54,7 +51,6 @@ impl Default for DeliveryOptions {
             max_tier: Tier::Targeted,
             send_enter: false,
             fallback_copy: false,
-            escalate_when_nothing_landed: true,
             readback_ms: 800,
             fence: None,
         }
@@ -84,7 +80,7 @@ pub enum DeliveryOutcome {
     /// still land, so a caller must not insert or paste it again on its own, and must not treat
     /// this as a failure: ask the user to look at the field. After a `Foreground` paste the text
     /// stays on the clipboard, in place of what the user had there, so that a late paste puts in
-    /// this text.
+    /// this text; [`DeliveryRecord::held_clipboard`] is what the user had.
     SentUnconfirmed {
         tier: Tier,
         reason: String,
@@ -92,6 +88,22 @@ pub enum DeliveryOutcome {
     NotDelivered(Why),
     /// Not delivered; the text was left on the clipboard because the caller opted in.
     CopiedFallback(Why),
+}
+
+/// The clipboard an unconfirmed paste replaced. The paste may still be pending, so it is not put
+/// back here. Once the user has seen the field, a caller can give it back with
+/// `automation.platform().clip_restore(&held.snapshot, held.staged_change)`, which does nothing if
+/// anyone wrote the clipboard since. `Debug` does not show the contents.
+#[derive(Clone)]
+pub struct HeldClipboard {
+    pub snapshot: ClipSnapshot,
+    pub staged_change: u64,
+}
+
+impl std::fmt::Debug for HeldClipboard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HeldClipboard(..)")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +114,7 @@ pub struct DeliveryRecord {
     pub chars: usize,
     pub enter_sent: bool,
     pub total_ms: u64,
+    pub held_clipboard: Option<HeldClipboard>,
 }
 
 impl DeliveryRecord {
@@ -203,6 +216,7 @@ impl<P: Platform> Automation<P> {
             chars: text.chars().count(),
             enter_sent: false,
             total_ms: 0,
+            held_clipboard: None,
         };
         self.counters
             .deliveries
@@ -218,9 +232,16 @@ impl<P: Platform> Automation<P> {
                 if let Some((epoch, seq)) = lease {
                     self.leases.ack(pin.pid, epoch, seq);
                 }
+                // `ResultKind` has no "unconfirmed": it is settled as not done, and `error` says
+                // that the text may still land.
+                let unconfirmed = match &out {
+                    DeliveryOutcome::SentUnconfirmed { reason, .. } => Some(format!(
+                        "sent_unconfirmed: {reason}; the text may still land, do not send it again"
+                    )),
+                    _ => None,
+                };
                 let result = match &out {
                     DeliveryOutcome::Inserted { .. } => crate::policy::ResultKind::Done,
-                    DeliveryOutcome::SentUnconfirmed { .. } => crate::policy::ResultKind::Done,
                     DeliveryOutcome::NotDelivered(Why::Blocked(_))
                     | DeliveryOutcome::NotDelivered(Why::SecureTarget) => {
                         crate::policy::ResultKind::Blocked
@@ -238,7 +259,7 @@ impl<P: Platform> Automation<P> {
                         &crate::admission::Settled {
                             result,
                             tier_used,
-                            error: None,
+                            error: unconfirmed,
                         },
                     );
                 }
@@ -631,6 +652,10 @@ impl<P: Platform> Automation<P> {
             }
             Verdict::Unproven(why) => {
                 // Staged text stays on the clipboard so the user can recover it.
+                rec.held_clipboard = Some(HeldClipboard {
+                    snapshot: snap.clone(),
+                    staged_change: staged,
+                });
                 rec.attempts.push(Attempt {
                     tier: Tier::Foreground,
                     ok: false,
