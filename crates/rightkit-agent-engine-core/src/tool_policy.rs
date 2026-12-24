@@ -462,6 +462,23 @@ mod command_argument_tests {
     }
 
     #[test]
+    fn a_path_the_tool_does_not_read_neither_allows_nor_hides_its_command() {
+        for tool in ["shell", "powershell", "mcp__ops__run"] {
+            let decoy = call(tool, json!({ "path": "ls", "command": "rm x" }));
+            let grant = Rule::session_command_grant(tool, "ls");
+            assert_eq!(decide(grant, &decoy, &["command"]), None, "{tool}");
+            let allow = rule(&format!("{tool}(ls)"), PermissionDecision::Allow);
+            assert_eq!(decide(allow, &decoy, &["command"]), None, "{tool}");
+            let deny = rule(&format!("{tool}(rm *)"), PermissionDecision::Deny);
+            assert_eq!(
+                decide(deny, &decoy, &["command"]),
+                Some(PermissionDecision::Deny),
+                "{tool}"
+            );
+        }
+    }
+
+    #[test]
     fn a_deny_sees_every_argument() {
         let decoy = call(
             "powershell",
