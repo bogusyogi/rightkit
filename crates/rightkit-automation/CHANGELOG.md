@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.15
+- **Fixed: `deliver_text` no longer reports text that may still land as not delivered.** A field unchanged when the read-back ended gave `NotDelivered`, after climbing to the next tier, so text applied late could be inserted twice, or the restored old clipboard pasted. After a successful post the answer is now `SentUnconfirmed` (`nothing_landed`), no other way of posting follows, and a staged clipboard is left in place. Callers must not insert or paste again on their own. `DeliveryOptions::escalate_when_nothing_landed` no longer has any effect.
 - Windows `win::console_helper` (feature `console-helper`): the helper process that runs `console_tab::focus`, its launch, time limit, outcome log and argument parsing. Moved from a host. Not compiled.
 - Security: a launch spec that is a network or device path (two leading slashes in any mix) is refused from its text, before the disk is asked. On Windows `is_file()` contacted that server before the allowlist, and the allowlist compares only the file name.
 

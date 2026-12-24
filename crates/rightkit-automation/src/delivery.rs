@@ -2,7 +2,8 @@
 //! neutral: pin the editor, veto secure fields, take a baseline read, climb the
 //! tier ladder, and call it inserted only on an attributable read-back delta.
 //! A posted key or a successful setter is never proof, and a posted-but-unproven
-//! insertion is never retried (no double insertion).
+//! insertion is never retried (no double insertion). A field that still reads
+//! unchanged when the read-back ends proves nothing: the input may land later.
 
 use crate::admission::EffectKind;
 use crate::engine::Automation;
@@ -39,7 +40,8 @@ pub struct DeliveryOptions {
     pub send_enter: bool,
     /// Leave the text on the clipboard when nothing could be delivered (opt-in).
     pub fallback_copy: bool,
-    /// Climb after a tier that provably changed nothing (never after an unproven change).
+    /// No effect: no read-back can prove that a post was dropped, so nothing follows a post.
+    /// Kept so that callers still compile.
     pub escalate_when_nothing_landed: bool,
     pub readback_ms: u64,
     /// Lease fence `{epoch, seq}`; required while the app is leased.
@@ -78,7 +80,11 @@ pub enum DeliveryOutcome {
     Inserted {
         tier: Tier,
     },
-    /// Posted, but no proof could be gathered. Never retried, never submitted.
+    /// Posted, but no proof could be gathered. Never retried, never submitted. The text may
+    /// still land, so a caller must not insert or paste it again on its own, and must not treat
+    /// this as a failure: ask the user to look at the field. After a `Foreground` paste the text
+    /// stays on the clipboard, in place of what the user had there, so that a late paste puts in
+    /// this text.
     SentUnconfirmed {
         tier: Tier,
         reason: String,
@@ -106,7 +112,6 @@ impl DeliveryRecord {
 
 enum Verdict {
     Confirmed,
-    NothingLanded,
     Unproven(String),
 }
 
@@ -485,19 +490,6 @@ impl<P: Platform> Automation<P> {
                             });
                             inserted_tier = Some(tier);
                         }
-                        Verdict::NothingLanded if opts.escalate_when_nothing_landed => {
-                            rec.attempts.push(Attempt {
-                                tier,
-                                ok: false,
-                                detail: "posted but nothing landed".into(),
-                            });
-                        }
-                        Verdict::NothingLanded => {
-                            return SentUnconfirmed {
-                                tier,
-                                reason: "nothing_landed".into(),
-                            }
-                        }
                         Verdict::Unproven(why) => {
                             rec.attempts.push(Attempt {
                                 tier,
@@ -571,7 +563,8 @@ impl<P: Platform> Automation<P> {
             return Verdict::Confirmed;
         }
         match self.p.field_text(&pin.editor) {
-            Some(cur) if cur.text == b.text => Verdict::NothingLanded,
+            // Unchanged by now is not dropped: the target may apply the input later.
+            Some(cur) if cur.text == b.text => Verdict::Unproven("nothing_landed".into()),
             Some(_) => Verdict::Unproven("delta_not_attributable".into()),
             None => Verdict::Unproven("readback_lost".into()),
         }
@@ -635,15 +628,6 @@ impl<P: Platform> Automation<P> {
                     detail: "clipboard paste, read-back confirmed, clipboard restored".into(),
                 });
                 Ok(())
-            }
-            Verdict::NothingLanded => {
-                restore(self);
-                rec.attempts.push(Attempt {
-                    tier: Tier::Foreground,
-                    ok: false,
-                    detail: "paste landed nothing".into(),
-                });
-                Err(fail(Why::PostFailed("paste landed nothing".into())))
             }
             Verdict::Unproven(why) => {
                 // Staged text stays on the clipboard so the user can recover it.
