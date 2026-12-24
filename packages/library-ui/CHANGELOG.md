@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.4.0 (unpublished)
-- `./queue`: `openJobSignIn`, `entitledAction`, `truncatedAtMinutes`, `historyEmptyReason` and `HISTORY_PAGE_SIZE`. Rules moved from a host app; additive. Written, not compiled.
+- `./queue`: `openJobSignIn`, `entitledAction`, `truncatedAtMinutes`, `historyEmptyReason`, `loadedRowsNotice` and `HISTORY_PAGE_SIZE`. Rules moved from a host app; additive. Written, not compiled.
 - **Breaking**: `./tauri` no longer has `tauriLibrarySource`, `LIBRARY_SORT_VARIANTS`, `TauriLibraryCommands` or `TauriLibraryOptions`: it named one app's commands and no app imports it. Written, not compiled.
 - `findLines` (main entry); `./queue`: `HISTORY_KIND_FILTERS`, `HISTORY_CATEGORY_FILTERS`, `HISTORY_SOURCE_FILTERS`, `HISTORY_SORTS`, `SIGN_IN_BROWSERS` and `SignInBrowser`. Rules and values a host's own screens repeated. Additive. Written, not compiled.
 - **Breaking**: no screens, styles or icons are left; each host draws its own. Written, not compiled.

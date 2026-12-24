@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openJobSignIn } from "../../src/queue/controllers/useJobSignIn.ts";
-import { historyEmptyReason } from "../../src/queue/lib/historyPage.ts";
+import { historyEmptyReason, loadedRowsNotice } from "../../src/queue/lib/historyPage.ts";
 import { entitledAction, truncatedAtMinutes } from "../../src/queue/lib/transcriptActions.ts";
 
 test("an empty list says why only once a load has ended well", () => {
@@ -11,6 +11,12 @@ test("an empty list says why only once a load has ended well", () => {
   assert.equal(historyEmptyReason({ ...list, loading: true }), null);
   assert.equal(historyEmptyReason({ ...list, error: "failed" }), null);
   assert.equal(historyEmptyReason({ ...list, shown: 1 }), null);
+});
+
+test("the loaded-rows notice shows only while more pages wait", () => {
+  const words = (n: number) => `${n} loaded`;
+  assert.equal(loadedRowsNotice(40, false, words), null);
+  assert.equal(loadedRowsNotice(100, true, words), "100 loaded");
 });
 
 test("a Pro action runs for an entitled reader and offers the upgrade to anyone else", () => {

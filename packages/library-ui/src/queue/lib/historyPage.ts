@@ -65,6 +65,11 @@ export function countLabel(
   return typeof total === "number" ? format(loaded, total) : `${loaded}`;
 }
 
+/** The notice that sort and filters cover only the loaded rows, while more pages wait; the host words it. */
+export function loadedRowsNotice(loaded: number, hasMore: boolean, format: (loaded: number) => string): string | null {
+  return hasMore ? format(loaded) : null;
+}
+
 /** Narrows the loaded rows; their order is the engine's. */
 export function filterHistoryRows(
   rows: HistoryRow[],
