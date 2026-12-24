@@ -143,6 +143,9 @@ export interface UseFeatureSetupOptions<F extends SetupFeature, P extends SetupP
 }
 
 /** The state and the actions of the setup. `progress` is null until it was loaded. */
+/** What a review still asks of the user: each missing permission, the optional items it lists and startup when off. */
+export const outstandingSetupCount = (missing: number, optional: number, startupOff: boolean): number => missing + optional + (startupOff ? 1 : 0);
+
 export function useFeatureSetup<F extends SetupFeature, P extends SetupPermission>(options: UseFeatureSetupOptions<F, P>) {
   const latest = useRef(options);
   latest.current = options;

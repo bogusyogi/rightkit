@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.17 (unpublished)
+- `outstandingSetupCount(missing, optional, startupOff)`: the number a setup review says still needs the user. Moved from a host app; additive. Written, not compiled.
 - `STANDARD_FEATURE_NEEDS` and `withStandardNeeds`: the permissions each standard feature needs. Moved from an app; additive. Written, not compiled.
 - `legalReceiptPortThen` is built on `createLegalReceiptThen`, so the follow-up rule exists once; `createLegalReceiptThen` now resolves with what `create` resolved. Tests for the order. Not run.
 - `platformPreviewChordKey(key, platform, format)`: the shortcut preview's chip name, with the Windows names on iOS. Moved from a host app; additive. Written, not compiled.

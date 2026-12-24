@@ -29,6 +29,9 @@ export interface DiagnosticReport {
 export const diagnosticSourceLevel = (state: string): 'ok' | 'warn' | undefined =>
   state === 'ok' || state === 'empty' ? 'ok' : state === 'partial' || state === 'unavailable' ? 'warn' : undefined;
 
+/** A source can be shown in the file manager unless it does not exist on this system. */
+export const diagnosticSourceRevealable = (state: string): boolean => state !== 'unsupported';
+
 /** The report as text to paste: a line for each source, then a line for each row. */
 export const diagnosticReportText = (report: DiagnosticReport, sourceTitle: (source: string) => string): string =>
   [

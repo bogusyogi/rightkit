@@ -69,6 +69,12 @@ export function sizeFacts(row: Row, info: Inspect | null, parentBytes: number | 
 
 export const actionable = (r: Row) => !r.summary;
 
+/** Only a volume that answers can be picked. */
+export const selectableVolume = (v: Pick<Volume, "state">): boolean => v.state === "ok";
+
+/** A row's share of the listed total, in percent. */
+export const rowShare = (row: Pick<Row, "bytes">, total: number): number => (row.bytes / total) * 100;
+
 /** The share of a volume in use, 0 to 1; null when its size is not known. */
 export const usedFraction = (v: Pick<Volume, "total_bytes" | "available_bytes">): number | null =>
   v.total_bytes != null && v.available_bytes != null && v.total_bytes > 0 ? 1 - v.available_bytes / v.total_bytes : null;

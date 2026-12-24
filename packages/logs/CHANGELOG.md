@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.11
+- `diagnosticSourceRevealable`: whether a report source offers its folder. Moved from an app; additive. Written, not compiled.
 
 - `installWebviewLogging`: crash capture, a flush on `pagehide`, `webview_started` and `device_id_unavailable`, once per window. Moved from an app; additive. Written, not compiled.
 

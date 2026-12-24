@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { firstRunGate, firstRunReadingFromSettings } from "../dist/first-run-gate.js";
+import { outstandingSetupCount } from "../dist/feature-setup.js";
 import { finishSetup } from "../dist/setup-finish.js";
 import { approximateDownloadMegabytes } from "../dist/model-size.js";
 import { PREVIEW_CHORD_NAMES, micCheckView, previewChordKey, setupDeviceStepReady, setupStatusKind, showsMicSetupStatus } from "../dist/setup-flow.js";
@@ -89,4 +90,9 @@ test("first-run reading from settings", () => {
   const accepted = { onboarding_complete: true, legal_acceptance_version: "1", legal_accepted_at: "t", legal_eligibility_basis: "individual", legal_material_sha256: "h" };
   assert.deepEqual(firstRunReadingFromSettings(accepted, legal), { onboarded: true, legalAccepted: true, priorAcceptance: true });
   assert.equal(firstRunReadingFromSettings({ ...accepted, legal_material_sha256: "old" }, legal).legalAccepted, false);
+});
+
+test("a review counts missing permissions, optional items and startup when off", () => {
+  assert.equal(outstandingSetupCount(2, 1, true), 4);
+  assert.equal(outstandingSetupCount(0, 1, false), 1);
 });
