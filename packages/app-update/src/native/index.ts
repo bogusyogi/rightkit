@@ -1007,3 +1007,29 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     createUpdatesAdapter,
   };
 }
+
+export interface AppUpdateClientOptions extends NativeAutoUpdateOptions {
+  /** The running app's version. */
+  currentVersion: string;
+  /** Told why the restart after an install failed. */
+  onRelaunchError?: (error: unknown) => void;
+}
+
+/**
+ * The update client a Right Suite app runs: the Pro version from the host's release status, a restart after an
+ * explicit install, and a restart that fails leaves the update `ready`. Any other option overrides these.
+ */
+export function createAppUpdateClient(native: NativeUpdateClient, options: AppUpdateClientOptions): AutoUpdateClient {
+  const { currentVersion, onRelaunchError, ...rest } = options;
+  return createNativeAutoUpdateClient(native, {
+    proUpdateVersion: () => proUpdateVersion({ readStatus: () => native.releaseStatus(), currentVersion }),
+    // On Windows the installer ends this process before the restart is reached.
+    relaunch: () =>
+      native.relaunch().catch((error: unknown) => {
+        onRelaunchError?.(error);
+        throw error;
+      }),
+    keepReadyOnRelaunchFailure: true,
+    ...rest,
+  });
+}
