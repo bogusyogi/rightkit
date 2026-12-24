@@ -35,7 +35,7 @@ mod util;
 
 pub use consts::{METHODS, TOPICS};
 pub use devices::{circle_root, take_circle_lock};
-pub use engine_calls::call_unlabelled;
+pub use engine_calls::{call_unlabelled, circle_devices};
 pub use error::HostError;
 pub use live::LiveMesh;
 pub use log::HostLog;

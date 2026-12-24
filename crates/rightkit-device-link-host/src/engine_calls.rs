@@ -4,7 +4,8 @@
 use rightkit_engine_host::gate::{self, Gate};
 use rightkit_engine_host::owner_run::OwnerRunLink;
 use rightkit_job_queue::{JobError, JobResult};
-use serde_json::Value;
+use rightkit_mesh::devicelink::host_support::active_device_rows;
+use serde_json::{Value, json};
 
 use crate::run::{DeviceLinkHost, needs_owner_ui};
 
@@ -39,6 +40,22 @@ pub fn call_unlabelled(
     host.call(method, params).map_err(JobError::from)
 }
 
+/// The paired computers of the owner's circle that are active, as `{devices}`. A read-only engine,
+/// or one without a link, has none.
+///
+/// # Errors
+///
+/// The host's own refusal.
+pub fn circle_devices(gate: &Gate<'_>, host: Option<&DeviceLinkHost>) -> JobResult<Value> {
+    let Some(host) = host.filter(|_| !gate.read_only) else {
+        return Ok(json!({ "devices": [] }));
+    };
+    let listed = host
+        .call("device.list", &json!({}))
+        .map_err(JobError::from)?;
+    Ok(json!({ "devices": active_device_rows(&listed) }))
+}
+
 impl OwnerRunLink for DeviceLinkHost {
     fn remote(&self, params: &Value) -> JobResult<Value> {
         self.owner_run_remote(params).map_err(JobError::from)
@@ -52,7 +69,17 @@ impl OwnerRunLink for DeviceLinkHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    #[test]
+    fn an_engine_without_a_link_has_no_circle_devices() {
+        let gate = Gate {
+            app: "Demo",
+            owner_surfaces: "the panel",
+            read_only: false,
+        };
+        let listed = circle_devices(&gate, None).map_err(|error| error.code);
+        assert_eq!(listed, Ok(json!({ "devices": [] })));
+    }
 
     fn code(read_only: bool, method: &str) -> String {
         let gate = Gate {
