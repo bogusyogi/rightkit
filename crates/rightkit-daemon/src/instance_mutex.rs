@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use windows::core::{Error, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, E_INVALIDARG,
-    HANDLE, HLOCAL,
+    HANDLE, HLOCAL, LPARAM, WPARAM,
 };
 use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows::Win32::Security::{
