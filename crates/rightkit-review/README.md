@@ -187,8 +187,8 @@ measurements, malformed policies, Unicode captions & timestamp overflow.
 Receipts are unkeyed, so `package_render` does not rely on their verdict: it runs the gate's measurements again on the render, under the current preset thresholds, and refuses a failure or a report whose file size, video size, duration, frame rate, codecs or streams differ from the render.
 
 Known limits:
-- `speech.retranscription` needs the speech engine and the kept words, so it is not run again. A forged report can omit it or claim it passed.
-- The intended duration comes from `<render>.render.json`, itself a project file. Without one, any positive duration passes. The intended frame rate is not re-checked.
+- `speech.retranscription` needs the speech engine and the kept words, so it is not run again. Every report must name it, but nothing outside the report records that it was asked for, so a forged report can claim it passed or was not requested, including over a real failure.
+- The intended duration comes from `<render>.render.json`, itself a project file, so a forged record can state the length of a truncated render. Without a record, packaging expects the project's main timeline length, so a variant, short or clip export needs its record, as does packaging again from an earlier package's copy of one; a project that cannot be read refuses every render without a record. The intended frame rate is not re-checked.
 - Allowed black, freeze and silence windows passed to `qa_gate` are not recorded, so packaging judges without them.
 - The critic runs again only where its binary is installed.
 - The packaged report and receipt are the stored ones; their evidence values are not compared with the new measurements.

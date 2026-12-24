@@ -564,5 +564,21 @@ mod tests {
         assert_eq!(reply["dry_run"], true);
         assert_eq!(reply["ranking"]["method"], "heuristic");
         assert!(!shorts_path(&dir, &id).exists());
+
+        // The command the host calls passes `dry_run` on to the same path.
+        let reply = m_shorts_propose(
+            &dir,
+            &json!({"source": "talk.mov"}),
+            3,
+            "rightkit-shorts-test-without-a-key",
+            true,
+        )
+        .unwrap();
+        assert_eq!(reply["dry_run"], true);
+        assert_eq!(
+            reply["ranking"]["fallback_reason"],
+            "dry run: the model is not called"
+        );
+        assert!(!shorts_path(&dir, &id).exists());
     }
 }

@@ -118,6 +118,44 @@ fn meta() -> SocialMetadata {
     }
 }
 
+/// A project whose main timeline is `secs` long: what packaging holds a render without a
+/// render record to.
+fn project_of(dir: &Path, secs: i64) {
+    use rightkit_timeline::{
+        Action, Fps, SourceId, SourceInfo, Ticks, VideoClip, VideoStreamInfo, TICKS_PER_SECOND,
+    };
+    use rightkit_video_project::{Access, Project};
+    Project::init(dir, None, Fps { num: 30, den: 1 }).unwrap();
+    let mut project = Project::open(dir, Access::Write).unwrap();
+    let id = SourceId::new(rightkit_fs::digest::blake3_bytes(b"x")).unwrap();
+    project
+        .edit(Action::RegisterSource {
+            source: SourceInfo {
+                id: id.clone(),
+                duration: Ticks(10 * TICKS_PER_SECOND),
+                video: Some(VideoStreamInfo {
+                    width: 1920,
+                    height: 1080,
+                    duration: None,
+                }),
+                has_audio: true,
+            },
+        })
+        .unwrap();
+    project
+        .edit(Action::InsertClip {
+            track_id: "V1".into(),
+            index: 0,
+            clip: VideoClip {
+                id: "c".into(),
+                source: id,
+                source_in: Ticks(0),
+                source_out: Ticks(secs * TICKS_PER_SECOND),
+            },
+        })
+        .unwrap();
+}
+
 fn request(project: &Path, render: &Path, platform: Platform) -> PackageRequest {
     PackageRequest {
         project_dir: project.to_path_buf(),
@@ -138,6 +176,7 @@ fn good_render_passes_and_packages_for_youtube() {
     let t = tools_or_skip!();
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("project");
+    project_of(&project, 4);
     let video = render(&t, d.path(), "final.mp4", 1920, 1080, 4, Defect::None);
     let spec = QaSpec::preset("youtube").unwrap();
     let mut expect = expect_secs(4);
@@ -422,6 +461,7 @@ fn forged_report_or_receipt_does_not_verify() {
     let t = tools_or_skip!();
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("project");
+    project_of(&project, 5);
     let video = render(
         &t,
         d.path(),
@@ -514,6 +554,7 @@ fn platform_and_caption_binding() {
     let t = tools_or_skip!();
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("project");
+    project_of(&project, 4);
 
     // A 16:9 render QA'd for YouTube cannot go to TikTok.
     let wide = render(&t, d.path(), "wide.mp4", 1920, 1080, 4, Defect::None);
@@ -622,6 +663,79 @@ fn truncated_render_fails_integrity() {
         package_render(&t, &request(&project, &cut, Platform::YouTube)),
         Err(QaError::QaFailed { .. })
     ));
+}
+
+#[test]
+fn a_render_without_a_record_is_held_to_the_project_timeline() {
+    let t = tools_or_skip!();
+    let d = tempfile::tempdir().unwrap();
+    let project = d.path().join("project");
+    project_of(&project, 5);
+    // 3 s where the edit is 5 s, with a report that claims a pass: a truncated render.
+    let video = render(&t, d.path(), "final.mp4", 1920, 1080, 3, Defect::None);
+    let q = qa_gate(
+        &project,
+        &t,
+        &video,
+        &QaSpec::preset("youtube").unwrap(),
+        &expect_secs(3),
+    )
+    .unwrap();
+    assert!(q.report.passed(), "{:?}", q.report.blocking_ids());
+    match package_render(&t, &request(&project, &video, Platform::YouTube)) {
+        Err(QaError::QaFailed { failing, .. }) => {
+            assert!(
+                failing.iter().any(|id| id == "media.duration"),
+                "{failing:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // A variant or short is not the main timeline's length: its render record says its own.
+    let mut record = video.clone().into_os_string();
+    record.push(".render.json");
+    let body = serde_json::json!({
+        "output_blake3": q.report.render.blake3,
+        "duration_ms": 3000,
+    });
+    fs::write(&record, body.to_string()).unwrap();
+    let out = package_render(&t, &request(&project, &video, Platform::YouTube)).unwrap();
+    assert!(out.approved);
+}
+
+#[test]
+fn a_report_with_its_speech_check_removed_does_not_verify() {
+    let t = tools_or_skip!();
+    let d = tempfile::tempdir().unwrap();
+    let project = d.path().join("project");
+    project_of(&project, 3);
+    let video = render(&t, d.path(), "final.mp4", 1920, 1080, 3, Defect::None);
+    let q = qa_gate(
+        &project,
+        &t,
+        &video,
+        &QaSpec::preset("youtube").unwrap(),
+        &expect_secs(3),
+    )
+    .unwrap();
+    assert!(q.report.passed(), "{:?}", q.report.blocking_ids());
+
+    // The check removed, the pass kept and both hashes recomputed.
+    let mut stripped = q.report.clone();
+    stripped.checks.retain(|c| c.id != "speech.retranscription");
+    record_report(&project, stripped).unwrap();
+    match package_render(&t, &request(&project, &video, Platform::YouTube)) {
+        Err(QaError::ReceiptInvalid(why)) => {
+            assert!(why.contains("speech.retranscription"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // The gate itself names the check when nobody asked for it.
+    assert_eq!(
+        q.report.check("speech.retranscription").map(|c| c.status),
+        Some(CheckStatus::NotApplicable)
+    );
 }
 
 #[test]

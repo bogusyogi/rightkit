@@ -179,7 +179,9 @@ pub fn m_qa_run(
             let check = retranscription_check(&tools.ffmpeg, &render, host.retranscriber, speech);
             report = report.with_check(check);
         }
-        let retranscription = serde_json::to_value(report.check(CHECK_ID)).unwrap_or(Value::Null);
+        // Null unless requested: the report's own entry then only says it was not.
+        let ran = speech.as_ref().and_then(|_| report.check(CHECK_ID));
+        let retranscription = serde_json::to_value(ran).unwrap_or(Value::Null);
         return Ok(json!({
             "dry_run": true,
             "status": report.status,
@@ -203,8 +205,8 @@ pub fn m_qa_run(
         None => qa_gate(dir, &qa_tools, &render, &spec, &expect),
     }
     .map_err(|e| bad(e.to_string()))?;
-    let retranscription =
-        serde_json::to_value(outcome.report.check(CHECK_ID)).unwrap_or(Value::Null);
+    let ran = speech.as_ref().and_then(|_| outcome.report.check(CHECK_ID));
+    let retranscription = serde_json::to_value(ran).unwrap_or(Value::Null);
     Ok(json!({
         "status": outcome.report.status,
         "render": render.display().to_string(),

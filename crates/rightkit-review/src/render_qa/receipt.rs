@@ -19,6 +19,7 @@ use crate::render_qa::error::QaError;
 use crate::render_qa::fsutil::atomic_write;
 use crate::render_qa::probe::QaTools;
 use crate::render_qa::report::{OverallStatus, QaReport, CHECK_VERSION};
+use crate::render_qa::retranscribe::CHECK_ID as SPEECH_CHECK_ID;
 use crate::render_qa::run::run_qa;
 use crate::render_qa::spec::{QaExpect, QaSpec};
 use rightkit_fs::digest::{blake3_bytes, blake3_file};
@@ -27,8 +28,10 @@ pub const RECEIPT_KIND: &str = "cutright.qa.receipt";
 pub const RECEIPT_SCHEMA_VERSION: u32 = 1;
 
 /// The checks every passing [`run_qa`] report of this [`CHECK_VERSION`] holds, whatever the
-/// render or preset. Critic and speech checks are optional and not listed.
-const REQUIRED_CHECKS: [&str; 16] = [
+/// render or preset. `speech.retranscription` is not applicable unless it was asked for, but is
+/// always present. Critic checks are optional and not listed.
+const REQUIRED_CHECKS: [&str; 17] = [
+    SPEECH_CHECK_ID,
     "file.integrity",
     "media.streams",
     "media.duration",

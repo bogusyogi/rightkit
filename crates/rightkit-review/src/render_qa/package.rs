@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use rightkit_ffmpeg::FfmpegCommand;
 use rightkit_video_project::worker::{spawn_ffmpeg, wait_with_output, StdioMode, StdioPolicy};
+use rightkit_video_project::{Access, Project};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -331,6 +332,27 @@ fn recorded_duration_ms(render: &Path, render_hash: &str) -> Result<Option<i64>,
     }
 }
 
+/// The length the render must have: its record's, which differs from the main timeline's for a
+/// variant or short. A render without a record is held to the project's main timeline, so
+/// removing the record never lifts the check.
+fn expected_duration_ms(req: &PackageRequest, render_hash: &str) -> Result<i64, QaError> {
+    if let Some(ms) = recorded_duration_ms(&req.render, render_hash)? {
+        return Ok(ms);
+    }
+    let refused = |why: String| {
+        QaError::ReceiptInvalid(format!(
+            "{} has no render record and {why}",
+            req.render.display()
+        ))
+    };
+    let project = Project::open(&req.project_dir, Access::Read)
+        .map_err(|e| refused(format!("the project timeline cannot be read: {e}")))?;
+    QaExpect::from_timeline(project.timeline())
+        .duration_ms
+        .filter(|ms| *ms > 0)
+        .ok_or_else(|| refused("the project timeline is empty".into()))
+}
+
 /// Judges the render again from its own bytes. The report and receipt are files that anyone
 /// who can write the project can author, so their pass is not taken on trust. `claimed.spec`
 /// is the current preset: [`verify_receipt`] refused anything else.
@@ -341,7 +363,7 @@ fn remeasure(
     claimed: &QaReport,
 ) -> Result<(), QaError> {
     let expect = QaExpect {
-        duration_ms: recorded_duration_ms(&req.render, render_hash)?,
+        duration_ms: Some(expected_duration_ms(req, render_hash)?),
         captions_srt: req.captions_srt.clone(),
         ..QaExpect::default()
     };

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::render_qa::receipt::qa_dir;
+use crate::render_qa::retranscribe::CHECK_ID;
 
 /// The newest `.mp4` directly in `<project>/renders`, `None` when it holds none.
 pub fn newest_render(project_dir: &Path) -> std::io::Result<Option<PathBuf>> {
@@ -31,8 +32,9 @@ pub fn sidecar_captions(render: &Path) -> Option<PathBuf> {
 }
 
 /// The persisted QA verdicts (`qa/<render-blake3>.report.json`) keyed by render hash. `issues`
-/// counts the checks that did not pass. Receipts are not verified and unreadable reports are
-/// left out: [`crate::render_qa::verify_receipt`] is the gate.
+/// counts the checks that did not pass, leaving out a speech check nobody asked for. Receipts
+/// are not verified and unreadable reports are left out: [`crate::render_qa::verify_receipt`]
+/// is the gate.
 pub fn list_reports(project_dir: &Path) -> std::io::Result<Vec<Value>> {
     let root = qa_dir(project_dir);
     let mut out = Vec::new();
@@ -53,6 +55,10 @@ pub fn list_reports(project_dir: &Path) -> std::io::Result<Vec<Value>> {
                 .map(|cs| {
                     cs.iter()
                         .filter(|c| c["status"].as_str() != Some("pass"))
+                        .filter(|c| {
+                            c["id"].as_str() != Some(CHECK_ID)
+                                || c["status"].as_str() != Some("not_applicable")
+                        })
                         .count()
                 })
                 .unwrap_or(0);

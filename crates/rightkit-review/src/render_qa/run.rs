@@ -24,6 +24,7 @@ use crate::render_qa::report::{
     CheckStatus, MediaFacts, OverallStatus, QaCheck, QaReport, RenderIdentity, Severity,
     CHECK_VERSION, REPORT_SCHEMA_VERSION,
 };
+use crate::render_qa::retranscribe::CHECK_ID as SPEECH_CHECK_ID;
 use crate::render_qa::spec::{parse_srt, QaExpect, QaSpec};
 use rightkit_fs::digest::{blake3_bytes, blake3_file};
 
@@ -596,6 +597,12 @@ pub fn run_qa(
         duration_ms,
         probed.video.is_some(),
         probed.audio.is_some(),
+    ));
+    // Every report names the speech check, so receipt verification can require it.
+    // `qa_gate_with_retranscription` replaces this entry with the check it ran.
+    checks.push(QaCheck::not_applicable(
+        SPEECH_CHECK_ID,
+        "re-transcription not requested",
     ));
     Ok(assemble(
         tools,
