@@ -33,6 +33,58 @@ pub struct WorkerCli<'a> {
     pub emit: &'a dyn Fn(Value),
 }
 
+/// What a `request` answer's data holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Status,
+    Processes,
+    Scan,
+    Other,
+}
+
+/// A `request` answer read back, for a host that words it for a person.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer<'a> {
+    Data {
+        /// Whether some lists omit entries, when the answer says.
+        truncated: Option<bool>,
+        data: &'a Value,
+        shape: Shape,
+    },
+    Refused {
+        code: &'a Value,
+        message: &'a Value,
+    },
+    Unrecognized,
+}
+
+pub fn answer(value: &Value) -> Answer<'_> {
+    match value["status"].as_str() {
+        Some("ok") => {
+            let data = &value["data"];
+            let shape = if data["system"].is_object() {
+                Shape::Status
+            } else if data["processes"].is_array() {
+                Shape::Processes
+            } else if data["snapshot"].is_object() {
+                Shape::Scan
+            } else {
+                Shape::Other
+            };
+            Answer::Data {
+                truncated: value["truncated"].as_bool(),
+                data,
+                shape,
+            }
+        }
+        Some("error") => Answer::Refused {
+            code: &value["error"]["code"],
+            message: &value["error"]["message"],
+        },
+        _ => Answer::Unrecognized,
+    }
+}
+
 pub fn run(app: &WorkerCli<'_>, mut arguments: Vec<String>) -> Result<(), CliFailure> {
     if arguments.is_empty() {
         return Err("worker requires serve or request".into());
@@ -151,5 +203,32 @@ pub fn run(app: &WorkerCli<'_>, mut arguments: Vec<String>) -> Result<(), CliFai
             }
         }
         _ => Err(format!("unknown worker command: {sub}").into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_is_read_by_its_status_and_the_shape_of_its_data() {
+        for (data, shape) in [
+            (json!({"system": {}, "processes": []}), Shape::Status),
+            (json!({"processes": []}), Shape::Processes),
+            (json!({"snapshot": {}}), Shape::Scan),
+            (json!(1), Shape::Other),
+        ] {
+            let value = json!({"status": "ok", "truncated": false, "data": data});
+            let Answer::Data {
+                truncated,
+                shape: read,
+                ..
+            } = answer(&value)
+            else {
+                panic!("not data: {value}");
+            };
+            assert_eq!((truncated, read), (Some(false), shape));
+        }
+        assert_eq!(answer(&json!({"status": "odd"})), Answer::Unrecognized);
     }
 }

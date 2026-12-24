@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.6
+- Additive, moved from an app, not compiled: `worker_cli::{Answer, Shape, answer}`, a `worker request` answer read back.
 - Additive, moved from a host, not compiled: `cancel_dry_run`, the answer of a cancel method's dry run.
 - Additive, moved from a host, not compiled: `run_cli_framed`, `run_cli` answering one bounded JSON line with the contract's exit-code classes, bounded by a `Framing` value.
 
