@@ -14,17 +14,21 @@ import {
 export interface PdfFormPanelProps {
   fields: readonly PdfFormField[];
   drafts: PdfFormDrafts;
+  /** Reading: the values show but cannot be changed. */
+  readOnly?: boolean;
   busy: boolean;
   /** Set when the last save failed; shown in plain words. */
   error: string | null;
   onSave: () => void;
 }
 
-export function PdfFormPanel({ fields, drafts, busy, error, onSave }: PdfFormPanelProps) {
+export function PdfFormPanel({ fields, drafts, readOnly = false, busy, error, onSave }: PdfFormPanelProps) {
   const count = drafts.changed.length;
   return (
     <div className="pdfFormPanel" style={panelStyle}>
-      <p style={noteStyle}>Type in the blue boxes on the page, or in this list.</p>
+      {readOnly ? null : (
+        <p style={noteStyle}>Type in the blue boxes on the page, or in this list.</p>
+      )}
       <div style={listStyle}>
         {fields.map((field) => (
           <FieldRow
@@ -32,7 +36,7 @@ export function PdfFormPanel({ fields, drafts, busy, error, onSave }: PdfFormPan
             field={field}
             draft={drafts.valueOf(field)}
             onChange={(draft) => drafts.setValue(field, draft)}
-            disabled={busy}
+            disabled={busy || readOnly}
           />
         ))}
       </div>

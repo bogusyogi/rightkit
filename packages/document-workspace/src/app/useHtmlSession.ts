@@ -11,6 +11,7 @@ import type { DocumentTabs } from "./useDocumentTabs.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 import { incDiskWrites } from "@rightkit/document-core/documents/perfEventCounters";
 import { notices } from "../notices.js";
+import { toast } from "@rightkit/platform-ui/headless";
 
 /** The page-aware close/save chooser target: which session, and whether saving should also close it. */
 export type HtmlConfirmState = { entryPath: string; mode: "save" | "close" } | null;
@@ -193,8 +194,10 @@ export function useHtmlSession({
   // Save one page. Entry routes through the shared text save (encoding/fingerprint already handled).
   // For a sub-page: a save-time fingerprint re-check guards against silently clobbering an external
   // edit (defense-in-depth alongside the background watcher) — on a mismatch it raises the conflict
-  // dialog instead of writing. Returns true only when the page was actually written.
+  // dialog instead of writing. Returns true only when the page was written and holds no newer text.
   const htmlSaveSeqRef = useRef<Map<string, number>>(new Map());
+  // The entry's text as each session last handed it to its save.
+  const savedEntryTextRef = useRef<Map<string, string>>(new Map());
   const saveHtmlPage = useCallback(
     async (
       entryPath: string,
@@ -213,6 +216,7 @@ export function useHtmlSession({
       if (pagePath === entryPath) {
         const doc = openDocs.find((d) => d.path === entryPath);
         if (!doc) return false;
+        savedEntryTextRef.current.set(entryPath, editsRef.current[entryPath] ?? doc.content);
         // Page-specific draft already resolved above; prevent onSave's generic draft resolution
         // from double-committing other page drafts when this is Save Current.
         const saved = await onSave(doc, { ...options, resolveDrafts: false } as typeof options & {
@@ -268,7 +272,10 @@ export function useHtmlSession({
             },
           };
         });
-        return true;
+        const live = htmlPagesRef.current[entryPath]?.[pagePath];
+        if (!live || live.edited === submitted) return true;
+        if (!options.silent) toast(notices().savedNewerEditsRemain(baseName(pagePath)), "success");
+        return false;
       } catch (e) {
         if (parseHostError(e).code === "write_conflict")
           setHtmlConflict({ entryPath, pagePath });
@@ -281,6 +288,7 @@ export function useHtmlSession({
     [
       openDocs,
       onSave,
+      editsRef,
       htmlPagesRef,
       writeHtmlPages,
       markSelfSaved,
@@ -291,8 +299,19 @@ export function useHtmlSession({
     ],
   );
 
+  // Text typed in any page of the session while a save ran. `entryText` is the entry's text as saved,
+  // or as it stood when a save of other pages began. No edit buffer means nothing was typed there.
+  const hasNewerHtmlText = useCallback(
+    (entryPath: string, entryText: string | undefined): boolean =>
+      (editsRef.current[entryPath] !== undefined && editsRef.current[entryPath] !== entryText) ||
+      Object.values(htmlPagesRef.current[entryPath] ?? {}).some((b) => b.edited !== b.original) ||
+      (blockDrafts?.snapshotModified(entryPath) ?? []).length > 0,
+    [editsRef, htmlPagesRef, blockDrafts],
+  );
+
   // Save every dirty page in the session, stopping (returning false) on the first that can't write
-  // (e.g. a conflict) so the caller doesn't then close the tab over unsaved work.
+  // (e.g. a conflict) so the caller doesn't then close the tab over unsaved work. Also false when
+  // text typed during the save is still unsaved.
   const saveAllHtmlPages = useCallback(
     async (entryPath: string, options: { silent?: boolean } = {}): Promise<boolean> => {
       const canonicalDirty = htmlDirtyPages(entryPath);
@@ -314,12 +333,14 @@ export function useHtmlSession({
           }
         }
       }
+      let entryText = editsRef.current[entryPath];
       for (const p of pages) {
         if (!(await saveHtmlPage(entryPath, p.path, options))) return false;
+        if (p.isEntry) entryText = savedEntryTextRef.current.get(entryPath);
       }
-      return true;
+      return !hasNewerHtmlText(entryPath, entryText);
     },
-    [htmlDirtyPages, saveHtmlPage, blockDrafts],
+    [htmlDirtyPages, saveHtmlPage, hasNewerHtmlText, editsRef, blockDrafts],
   );
 
   const discardAllHtmlPages = useCallback(
@@ -397,13 +418,19 @@ export function useHtmlSession({
       (blockDrafts?.snapshotModified(c.entryPath) ?? []).some(
         (d) => d.identity.pagePath !== active,
       );
+    const entryBefore = editsRef.current[c.entryPath];
     const ok = await saveHtmlPage(c.entryPath, active);
-    if (c.mode === "close" && ok && !unsavedElsewhere) doClose(c.entryPath);
+    if (c.mode !== "close" || !ok || unsavedElsewhere) return;
+    const entryText = 
+      active === c.entryPath ? savedEntryTextRef.current.get(c.entryPath) : entryBefore;
+    if (!hasNewerHtmlText(c.entryPath, entryText)) doClose(c.entryPath);
   }, [
     htmlConfirm,
     htmlActivePage,
     htmlDirtyPages,
     saveHtmlPage,
+    hasNewerHtmlText,
+    editsRef,
     doClose,
     setHtmlConfirm,
     blockDrafts,
