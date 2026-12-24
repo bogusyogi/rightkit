@@ -2,6 +2,7 @@
 
 ## 0.4.0 (unpublished)
 
+- Additive, moved from a host, not compiled: `model_paths::backend_model_present`.
 - `local_model_status::retired_release`: the desktop release of the retired model. Moved from a host app. Additive. Written, not compiled.
 - `local_model_status::{AsrRelease, AsrInstallSpec, current_release, install_spec}`: the backend-to-release mapping of an install. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
 

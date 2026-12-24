@@ -4,9 +4,12 @@
 use crate::Rgba;
 use rightkit_overlay::{OverlayRect, OverlayStyle};
 use std::ffi::c_void;
-use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SYSTEMTIME, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, GetStockObject, DEFAULT_GUI_FONT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GetSystemMetrics, LoadCursorW, PeekMessageW,
     RegisterClassW, SendMessageW, SetLayeredWindowAttributes, SetWindowTextW, ShowWindow,
@@ -32,6 +35,13 @@ pub(crate) fn module() -> Option<HINSTANCE> {
     // SAFETY: a null module name asks for the calling process's own module handle.
     let module = unsafe { GetModuleHandleW(std::ptr::null()) };
     (!module.is_null()).then_some(module)
+}
+
+pub(crate) fn local_time() -> SYSTEMTIME {
+    let mut now = SYSTEMTIME::default();
+    // SAFETY: `GetLocalTime` only writes the struct it is given.
+    unsafe { GetLocalTime(&mut now) };
+    now
 }
 
 pub(crate) fn metric(index: i32) -> i32 {

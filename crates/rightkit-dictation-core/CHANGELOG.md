@@ -2,6 +2,7 @@
 
 ## 0.4.0 (unpublished)
 
+- Additive, moved from a host, not compiled: `SettingsBlob::{pill_always_resting, asr_compute_profile_or_automatic}`.
 - **Breaking:** `EnginePayload` and `EngineSchemaName` gain a `VadStatus` variant, so a `match` that lists every variant must add it. The new field `verbatim` is under 0.3.14 below, which was never published.
 - Pins `rightkit-speech-client` 0.5.5.
 

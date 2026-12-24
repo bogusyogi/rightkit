@@ -90,6 +90,11 @@ fn resolve_model_dir_outside_shared(subdir: &str) -> Option<PathBuf> {
     crate::shared::resolve_retired(subdir)
 }
 
+/// Whether the model of a backend alias resolves on disk.
+pub fn backend_model_present(backend: &str) -> bool {
+    resolve_model_dir(subdir_for_backend(backend)).is_some()
+}
+
 /// The base dir handed to the engine sidecar (it appends the subdir itself).
 /// Supervisor also passes the resolved model basename / CoreML bundle path:
 /// immutable shared IDs need not equal historical app-private directory names.
