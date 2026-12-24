@@ -79,6 +79,18 @@ export const PREVIEW_CHORD_NAMES: ReadonlyMap<string, string> = new Map([
   ["escape", "esc"],
 ]);
 
+/**
+ * {@link previewChordKey} over {@link PREVIEW_CHORD_NAMES} on a platform. A hardware keyboard on iOS shows the Windows
+ * chip names, not the touch ones.
+ */
+export function platformPreviewChordKey<P extends string>(
+  key: string,
+  platform: P,
+  format: (chord: string, platform: P | "windows") => readonly string[],
+): string | null {
+  return previewChordKey(key, PREVIEW_CHORD_NAMES, (chord) => format(chord, platform === "ios" ? "windows" : platform));
+}
+
 export type SetupStatusKind = "none" | "micReady" | "audioDetected" | "other";
 
 /**

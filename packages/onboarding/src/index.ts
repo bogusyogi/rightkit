@@ -25,7 +25,7 @@ export type {
 } from "./trial-activation.js";
 export { licenseBackendFromView, licenseStateFromView, signInBackendFromOAuth } from "./adapters.js";
 export type { LicenseViewBackendOptions, LicenseViewClient, LicenseViewLike, OAuthSignInPort } from "./adapters.js";
-export { LEGAL_RECEIPT_COMMANDS, createLegalReceiptThen, createNativeLegalReceiptPort, quitFromLegalGate, reopenLegalAcceptance, resetLegalAcceptance } from "./legal-receipt.js";
+export { LEGAL_RECEIPT_COMMANDS, createLegalReceiptThen, createNativeLegalReceiptPort, legalReceiptPortThen, quitFromLegalGate, reopenLegalAcceptance, resetLegalAcceptance } from "./legal-receipt.js";
 export type { LegalReceiptInvoke, NativeLegalReceiptPortOptions } from "./legal-receipt.js";
 export { LegalReceiptBoundary } from "./legal-receipt-gate.js";
 export type { LegalReceiptBoundaryProps } from "./legal-receipt-gate.js";
@@ -57,6 +57,7 @@ export {
   setupDeviceStepReady,
   type SetupDeviceStep,
   previewChordKey,
+  platformPreviewChordKey,
   setupControlsReady,
   setupHardwareReady,
   setupModelAdvancePatch,
