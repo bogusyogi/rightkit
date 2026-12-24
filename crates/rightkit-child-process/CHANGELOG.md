@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.20
+- Fixed (macOS and Linux): `tokio_support::terminate_tree` returned success without a signal when the leader had already exited but not been waited for, so members of its group kept running. It now stops them. Not compiled or run.
 - `UsageSampler`: this process's usage once per interval, with the CPU percent since the sample before. Moved from a host.
 
 - Additive, from a host: `show`. Written, not compiled.
