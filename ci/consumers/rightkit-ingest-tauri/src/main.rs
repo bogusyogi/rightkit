@@ -73,6 +73,12 @@ fn shell() -> ShellConfig {
 }
 
 fn main() {
+    let (folders, files) =
+        rightkit_ingest_tauri::contract::work_paths(std::path::Path::new("data"));
+    check(
+        folders.len() == 1 && files.len() == 2,
+        "the work paths are one library folder and the two queue files",
+    );
     let mut unnamed = shell();
     unnamed.instance_id = "";
     check(
