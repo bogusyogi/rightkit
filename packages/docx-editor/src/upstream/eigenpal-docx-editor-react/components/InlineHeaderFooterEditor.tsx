@@ -53,9 +53,9 @@ export interface InlineHeaderFooterEditorProps {
   targetElement: HTMLElement;
   /** The positioning parent element (the div wrapping PagedEditor) */
   parentElement: HTMLElement;
-  /** Callback when editing is complete — receives updated content blocks */
-  onSave: (content: BlockContent[]) => void;
-  /** Callback when editing is cancelled */
+  /** Callback on every change of the text */
+  onEdit?: () => void;
+  /** Callback when the user leaves the editor; the owner takes the text with `takeChanges` */
   onClose: () => void;
   /** Callback when selection changes in the HF editor (for toolbar sync) */
   onSelectionChange?: (state: SelectionState | null) => void;
@@ -66,6 +66,8 @@ export interface InlineHeaderFooterEditorProps {
 export interface InlineHeaderFooterEditorRef {
   /** Get the ProseMirror EditorView */
   getView(): EditorView | null;
+  /** The text, when it changed since it was opened or last taken */
+  takeChanges(): BlockContent[] | null;
   /** Focus the editor */
   focus(): void;
   /** Undo */
@@ -142,7 +144,7 @@ export const InlineHeaderFooterEditor = forwardRef<
     styles,
     targetElement,
     parentElement,
-    onSave,
+    onEdit,
     onClose,
     onSelectionChange,
     onRemove,
@@ -151,7 +153,9 @@ export const InlineHeaderFooterEditor = forwardRef<
 ) {
   const editorContainerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const [isDirty, setIsDirty] = useState(false);
+  const takenDocRef = useRef<EditorState['doc'] | null>(null);
+  const onEditRef = useRef(onEdit);
+  onEditRef.current = onEdit;
 
   // Keep the latest `onSelectionChange` in a ref so `dispatchTransaction`
   // (closed over once when the HF EditorView is created) always calls the
@@ -233,7 +237,7 @@ export const InlineHeaderFooterEditor = forwardRef<
         const newState = view.state.apply(tr);
         view.updateState(newState);
         if (tr.docChanged) {
-          setIsDirty(true);
+          onEditRef.current?.();
         }
         // Report selection changes for toolbar sync
         if (tr.selectionSet || tr.docChanged) {
@@ -244,6 +248,7 @@ export const InlineHeaderFooterEditor = forwardRef<
     });
 
     viewRef.current = view;
+    takenDocRef.current = pmDoc;
 
     // Auto-focus
     requestAnimationFrame(() => {
@@ -260,35 +265,6 @@ export const InlineHeaderFooterEditor = forwardRef<
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overlayPos]); // Re-run when position is computed (container becomes available)
 
-  // Save current content
-  const handleSave = useCallback(() => {
-    if (!viewRef.current) return;
-    const blocks = proseDocToBlocks(viewRef.current.state.doc);
-    onSave(blocks);
-  }, [onSave]);
-
-  // Save + close
-  const handleSaveAndClose = useCallback(() => {
-    if (isDirty) {
-      handleSave();
-    } else {
-      onClose();
-    }
-  }, [isDirty, handleSave, onClose]);
-
-  // Handle Escape key — save + close
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        handleSaveAndClose();
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown, true);
-    return () => document.removeEventListener('keydown', handleKeyDown, true);
-  }, [handleSaveAndClose]);
-
   // Close options dropdown when clicking outside
   useEffect(() => {
     if (!showOptions) return;
@@ -304,6 +280,12 @@ export const InlineHeaderFooterEditor = forwardRef<
   // Expose ref
   useImperativeHandle(ref, () => ({
     getView: () => viewRef.current,
+    takeChanges: () => {
+      const doc = viewRef.current?.state.doc;
+      if (!doc || takenDocRef.current?.eq(doc)) return null;
+      takenDocRef.current = doc;
+      return proseDocToBlocks(doc);
+    },
     focus: () => viewRef.current?.focus(),
     undo: () => {
       const view = viewRef.current;
@@ -338,6 +320,12 @@ export const InlineHeaderFooterEditor = forwardRef<
         // Prevent clicks from bubbling to pages container / body click handler
         e.stopPropagation();
       }}
+      onKeyDownCapture={(e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }}
     >
       {/* Separator bar — shown below for header, above for footer */}
       {position === 'footer' && (
@@ -349,7 +337,7 @@ export const InlineHeaderFooterEditor = forwardRef<
             setShowOptions={setShowOptions}
             optionsRef={optionsRef}
             onRemove={onRemove}
-            onClose={handleSaveAndClose}
+            onClose={onClose}
             viewRef={viewRef}
           />
         </div>
@@ -376,7 +364,7 @@ export const InlineHeaderFooterEditor = forwardRef<
             setShowOptions={setShowOptions}
             optionsRef={optionsRef}
             onRemove={onRemove}
-            onClose={handleSaveAndClose}
+            onClose={onClose}
             viewRef={viewRef}
           />
         </div>

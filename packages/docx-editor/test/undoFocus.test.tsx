@@ -1,7 +1,8 @@
 // One press undoes one thing, in the document that has the focus.
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { openWord, para, pause, press, readHeaders, run, wordFile } from "./wordFile";
+import { CellSelection } from "prosemirror-tables";
+import { openWord, para, pause, press, readHeaders, readPart, run, wordFile } from "./wordFile";
 
 afterEach(cleanup);
 
@@ -87,6 +88,22 @@ describe("undo", () => {
     await press(word.view().dom, "z");
     await word.type("Z", word.view().state.doc.content.size - 1);
     const saved = await word.save();
-    expect(await (await import("./wordFile")).readPart(saved, "word/document.xml")).toContain("Saved First");
+    expect(await readPart(saved, "word/document.xml")).toContain("Saved First");
   });
+});
+
+it("Delete in another field of the page leaves a selected table alone, in the document it deletes it", async () => {
+  const cell = (id: string, text: string) => `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${para(id, run(text))}</w:tc>`;
+  const word = await openWord(
+    await wordFile({ body: `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr>${cell("0D000001", "Cell")}</w:tr></w:tbl>${para("0B000001", run("First"))}` }),
+  );
+  const view = word.view();
+  let at = -1;
+  view.state.doc.descendants((node, pos) => { if (node.type.name === "tableCell") at = pos; });
+  act(() => view.dispatch(view.state.tr.setSelection(CellSelection.create(view.state.doc, at))));
+  const { container } = render(<input />);
+  fireEvent.keyDown(container.firstElementChild!, { key: "Delete" });
+  expect(text(word)).toContain("Cell");
+  fireEvent.keyDown(view.dom, { key: "Delete" });
+  expect(text(word)).not.toContain("Cell");
 });

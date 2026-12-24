@@ -6,10 +6,9 @@ import type {
   Theme,
   SectionProperties,
   HeaderFooter,
-  BlockContent,
 } from '@eigenpal/docx-editor-core/types/document';
 import type { Comment } from '@eigenpal/docx-editor-core/types/content';
-import type { Plugin } from 'prosemirror-state';
+import type { Plugin, Transaction } from 'prosemirror-state';
 import type { ExtensionManager } from '@eigenpal/docx-editor-core/prosemirror/extensions';
 import type { SelectionState } from '@eigenpal/docx-editor-core/prosemirror';
 import { PagedEditor, type PagedEditorRef } from './PagedEditor';
@@ -54,10 +53,9 @@ export function DocxEditorPagedArea({
   firstPageHeaderContent,
   firstPageFooterContent,
   hfEditPosition,
-  setHfEditPosition,
   hfEditIsFirstPage,
   onHeaderFooterDoubleClick,
-  onHeaderFooterSave,
+  onHeaderFooterEdit,
   onRemoveHeaderFooter,
   onBodyClick,
   getHfTargetElement,
@@ -117,10 +115,9 @@ export function DocxEditorPagedArea({
   firstPageHeaderContent: HeaderFooter | null | undefined;
   firstPageFooterContent: HeaderFooter | null | undefined;
   hfEditPosition: 'header' | 'footer' | null;
-  setHfEditPosition: React.Dispatch<React.SetStateAction<'header' | 'footer' | null>>;
   hfEditIsFirstPage: boolean;
   onHeaderFooterDoubleClick: (position: 'header' | 'footer', pageNumber?: number) => void;
-  onHeaderFooterSave: (content: BlockContent[]) => void;
+  onHeaderFooterEdit: () => void;
   onRemoveHeaderFooter: () => void;
   onBodyClick: () => void;
   getHfTargetElement: (pos: 'header' | 'footer') => HTMLElement | null;
@@ -128,7 +125,7 @@ export function DocxEditorPagedArea({
   readOnly: boolean;
   extensionManager: ExtensionManager;
   externalPlugins: Plugin[];
-  onDocumentChange: (doc: Document) => void;
+  onDocumentChange: (doc: Document, transaction: Transaction) => void;
   onSelectionChange: (state: SelectionState | null) => void;
   onPagedSelectionChange: () => void;
   onReady: (ref: PagedEditorRef) => void;
@@ -331,8 +328,8 @@ export function DocxEditorPagedArea({
               styles={document?.package.styles}
               targetElement={targetEl}
               parentElement={parentEl}
-              onSave={onHeaderFooterSave}
-              onClose={() => setHfEditPosition(null)}
+              onEdit={onHeaderFooterEdit}
+              onClose={onBodyClick}
               onSelectionChange={onSelectionChange}
               onRemove={onRemoveHeaderFooter}
             />

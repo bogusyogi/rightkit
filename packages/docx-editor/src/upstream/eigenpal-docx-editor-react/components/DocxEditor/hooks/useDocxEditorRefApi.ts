@@ -41,6 +41,7 @@ export function useDocxEditorRefApi({
   loadBuffer,
   comments,
   setComments,
+  editComments,
   setShowCommentsSidebar,
   contentChangeSubscribersRef,
   selectionChangeSubscribersRef,
@@ -60,6 +61,8 @@ export function useDocxEditorRefApi({
   loadBuffer: (buffer: DocxInput) => Promise<void>;
   comments: Comment[];
   setComments: React.Dispatch<React.SetStateAction<Comment[]>>;
+  /** A change of the comments alone, which the host must save too. */
+  editComments: React.Dispatch<React.SetStateAction<Comment[]>>;
   setShowCommentsSidebar: React.Dispatch<React.SetStateAction<boolean>>;
   contentChangeSubscribersRef: React.RefObject<Set<(doc: Document) => void>>;
   selectionChangeSubscribersRef: React.RefObject<Set<(state: SelectionState | null) => void>>;
@@ -127,12 +130,12 @@ export function useDocxEditorRefApi({
       replyToComment: (commentId, text, authorName) => {
         if (!comments.some((c) => c.id === commentId)) return null;
         const reply = createComment(text, authorName, commentId);
-        setComments((prev) => [...prev, reply]);
+        editComments((prev) => [...prev, reply]);
         return reply.id;
       },
 
       resolveComment: (commentId) => {
-        setComments((prev) => prev.map((c) => (c.id === commentId ? { ...c, done: true } : c)));
+        editComments((prev) => prev.map((c) => (c.id === commentId ? { ...c, done: true } : c)));
       },
 
       proposeChange: (options) => {

@@ -1,7 +1,7 @@
 // Each case edits a real Word file in the mounted editor, saves it and reads the saved file again.
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { openWord, para, pause, readHeaders, readPart, run, wordFile } from "./wordFile";
+import { openWord, para, pause, press, readHeaders, readPart, run, wordFile } from "./wordFile";
 
 afterEach(cleanup);
 
@@ -84,5 +84,77 @@ describe("a saved file holds", () => {
     const saved = await readPart(await word.save(), COMMENTS);
     expect(saved).toContain("one");
     expect(saved).toContain("two");
+  });
+
+  it("a removed header again after undo, also when the file was saved without it", async () => {
+    const word = await openWord(await wordFile({ body: two, header: "Head" }));
+    await word.openHeader();
+    fireEvent.click(screen.getByText(/^Options/));
+    fireEvent.click(screen.getByText(/^Remove/));
+    await pause(50);
+    await word.save();
+    await press(word.view().dom, "z");
+    const saved = await word.save();
+    expect(await readPart(saved, DOC)).toContain("headerReference");
+    expect(await readHeaders(saved)).toContain("Head");
+  });
+
+  it("the page margins set in the dialog, and the old ones after undo", async () => {
+    const word = await openWord(await wordFile({ body: two }));
+    await word.pageSetup();
+    const left = screen.getByRole("dialog").querySelectorAll<HTMLInputElement>('input[type="number"]')[2];
+    fireEvent.change(left, { target: { value: "2" } });
+    fireEvent.click(screen.getByText("Apply"));
+    await pause(50);
+    expect(await readPart(await word.save(), DOC)).toContain('w:left="2880"');
+    await press(word.view().dom, "z");
+    expect(await readPart(await word.save(), DOC)).toContain('w:left="1440"');
+  });
+
+  it("what was typed in a header before and after a save with the header open", async () => {
+    const word = await openWord(await wordFile({ body: two, header: "Head" }));
+    await word.openHeader();
+    await word.typeInHeader("One ");
+    await word.save();
+    await word.typeInHeader("Two ");
+    await word.clickBody();
+    expect(await readHeaders(await word.save())).toContain("Two One Head");
+  });
+
+  it("both of two comments on the same words, in their place, after an edit of that paragraph", async () => {
+    const body = para("0B000001", range(1, range(2, run("First")))) + para("0B000002", run("Second"));
+    const word = await openWord(
+      await wordFile({ body, comments: [{ id: 1, text: "outer note" }, { id: 2, text: "inner note" }] }),
+    );
+    await word.type("X");
+    const saved = await readPart(await word.save(), DOC);
+    expect(saved).toContain('commentRangeStart w:id="1"');
+    expect(saved).toContain('commentRangeStart w:id="2"');
+  });
+});
+
+describe("comments", () => {
+  const withOne = async () =>
+    openWord(await wordFile({ body: para("0B000001", range(1, run("First"))) + para("0B000002", run("Second")), comments: [{ id: 1, text: "note" }] }));
+
+  it("tell the host of a reply and of a resolved thread", async () => {
+    const word = await withOne();
+    const before = word.changes();
+    await act(async () => { word.ref.current!.replyToComment(1, "answer", "Ann"); });
+    expect(word.changes()).toBe(before + 1);
+    await act(async () => { word.ref.current!.resolveComment(1); });
+    expect(word.changes()).toBe(before + 2);
+    expect(await readPart(await word.save(), COMMENTS)).toContain("answer");
+  });
+
+  it("leave with their text and come back with it on undo", async () => {
+    const word = await withOne();
+    await act(async () => { word.view().dispatch(word.view().state.tr.delete(1, 6)); });
+    await pause(400);
+    expect(word.comments.current).toHaveLength(0);
+    await press(word.view().dom, "z");
+    await pause(400);
+    expect(word.comments.current.map((c) => c.id)).toEqual([1]);
+    expect(await readPart(await word.save(), COMMENTS)).toContain("note");
   });
 });

@@ -3,7 +3,7 @@ import { act, fireEvent, render } from "@testing-library/react";
 import type { Comment } from "@eigenpal/docx-editor-core/types/content";
 import JSZip from "jszip";
 import { createRef, useState } from "react";
-import type { DocxEditorRef } from "../src/documents/docx/eigenpalReact";
+import type { DocxEditorRef, DocxHostToolbarContext } from "../src/documents/docx/eigenpalReact";
 import { DocxEditor } from "../src/upstream/eigenpal-docx-editor-react/hostToolbar";
 
 // jsdom loads no style sheets; without an answer the engine waits 5 s for each file's fonts.
@@ -87,11 +87,12 @@ export async function openWord(buffer: ArrayBuffer) {
   const ref = createRef<DocxEditorRef>();
   const comments: { current: Comment[] } = { current: [] };
   let changes = 0;
+  let toolbar: DocxHostToolbarContext;
   function Pane() {
     const [list, setList] = useState<Comment[]>([]);
     comments.current = list;
     return (
-      <DocxEditor ref={ref} documentBuffer={buffer} comments={list} onCommentsChange={setList} onChange={() => (changes += 1)} />
+      <DocxEditor ref={ref} documentBuffer={buffer} comments={list} onCommentsChange={setList} onChange={() => (changes += 1)} renderToolbar={(context) => { toolbar = context; return null; }} />
     );
   }
   const { container } = render(<Pane />);
@@ -106,6 +107,7 @@ export async function openWord(buffer: ArrayBuffer) {
       fireEvent.click(container.querySelector(".layout-page-header")!, { detail: 2 });
       await pause(50);
     },
+    pageSetup: async () => { act(() => toolbar.pageSetup()); await pause(200); },
     /** Clicks the page itself, which closes the header. */
     clickBody: async () => {
       fireEvent.mouseDown(container.querySelector(".layout-page-content")!, { button: 0 });
