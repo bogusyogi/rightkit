@@ -48,17 +48,7 @@ rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", features = ["windo
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 # Windows named pipes with a current-user-only DACL. cfg(windows) only: this
 # backend compiles on the Windows host (see API.md for the exact command).
-windows = { version = "0.62", features = [
-  "Win32_Foundation",
-  "Win32_Security",
-  "Win32_Security_Authorization",
-  "Win32_Storage_FileSystem",
-  "Win32_System_IO",
-  "Win32_System_Pipes",
-  "Win32_System_SystemServices",
-  "Win32_System_Threading",
-  "Win32_UI_WindowsAndMessaging",
-] }
+windows = { workspace = true }
 
 [features]
 default = ["local"]

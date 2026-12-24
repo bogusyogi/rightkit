@@ -14,11 +14,4 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 [target.'cfg(windows)'.dependencies]
 rightkit-win-ui = { version = "0.1.4", path = "../rightkit-win-ui" }
 windows-core = "0.62.2"
-windows = { version = "0.62.2", features = [
-  "Win32_Foundation",
-  "Win32_System_Com",
-  "Win32_System_Ole",
-  "Win32_System_Variant",
-  "Win32_UI_Accessibility",
-  "Win32_UI_WindowsAndMessaging",
-] }
+windows = { workspace = true }

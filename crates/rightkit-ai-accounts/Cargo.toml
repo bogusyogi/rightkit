@@ -33,4 +33,4 @@ rightkit-file-watch = { version = "0.4.6", default-features = false, path = "../
 rightkit-http = { version = "0.4.2", default-features = false, path = "../rightkit-http" }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Time"] }
+windows = { workspace = true }
