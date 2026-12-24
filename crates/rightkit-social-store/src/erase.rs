@@ -2,8 +2,8 @@
 //! `DeletionStore::erase_rows` (rightkit-social-publish) calls [`erase_rows`] inside its transaction.
 //!
 //! An erase is for one platform account of a scope (venture, channel, account). Rows with a platform go with
-//! that platform. Rows that belong to the whole scope go only with the scope's last stored account
-//! ([`LAST_ACCOUNT`]), so erasing one platform never takes what another platform's account still uses.
+//! that platform. Rows that belong to the whole scope stay: a platform can hold work with no stored account,
+//! so no account list shows that the last platform is the one being erased.
 //!
 //! Every table of the store is deleted from here, or named in [`ERASE_KEPT`], or carries no scope. A test
 //! holds a new table to that.
@@ -45,11 +45,110 @@ pub const ERASE_KEPT: &[(&str, &str)] = &[
         "variance_acks",
         "spend record of a venture and channel, not of an account",
     ),
+    (
+        "campaigns",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "content_primary_metrics",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "content_variants",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "content_records",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "hook_test_openings",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "hook_test_sets",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "research_digests",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "digest_slot_reservations",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "reddit_threads",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "gate_records",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "gate_policies",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "trigger_rate",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "review_device_accounts",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_playbooks",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_correlations",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_labels",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_transcripts",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_counters",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_items",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_stages",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_media",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_media_receipts",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_catalogues",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_requests",
+        "shared by every platform of the scope: open decision",
+    ),
+    (
+        "acquisition_approvals",
+        "shared by every platform of the scope: open decision",
+    ),
 ];
 
 /// True when the erased platform has a stored account in this scope and no other platform does. A scope with
 /// no account on the erased platform keeps its whole-scope rows.
-const LAST_ACCOUNT: &str = "EXISTS (SELECT 1 FROM accounts WHERE venture = ?1 AND channel = ?2 AND account = ?3 AND platform = ?4) AND NOT EXISTS (SELECT 1 FROM accounts WHERE venture = ?1 AND channel = ?2 AND account = ?3 AND platform <> ?4)";
 
 /// The publish jobs of the account on one platform. Binds `?1` venture, `?2` channel, `?3` account, `?4` platform.
 const JOBS_OF: &str = "(SELECT job_id FROM publish_jobs WHERE venture = ?1 AND channel = ?2 AND account = ?3 AND platform = ?4)";
@@ -229,81 +328,11 @@ fn erase_steps() -> Vec<(&'static str, String)> {
             format!("DELETE FROM account_sets WHERE {scope} AND instr(platforms_json, '\"' || ?4 || '\"') > 0"),
         ),
     ];
-    steps.extend(whole_scope_steps(scope));
     steps.push((
         "accounts",
         format!("DELETE FROM accounts WHERE {scope} AND platform = ?4"),
     ));
     steps
-}
-
-/// The rows that belong to the whole scope, children before parents. A parent that a row of another platform
-/// still references stays, so the commit's foreign key check cannot fail the whole erase.
-fn whole_scope_steps(scope: &str) -> Vec<(&'static str, String)> {
-    let last = format!("{scope} AND {LAST_ACCOUNT}");
-    let all = |table: &'static str| (table, format!("DELETE FROM {table} WHERE {last}"));
-    let unused = |table: &'static str, key: &str, user: &str| {
-        (
-            table,
-            format!(
-                "DELETE FROM {table} WHERE {last} AND {key} NOT IN (SELECT {key} FROM {user} WHERE {scope})"
-            ),
-        )
-    };
-    vec![
-        unused("campaigns", "campaign_id", "tracked_links"),
-        unused(
-            "content_primary_metrics",
-            "content_id",
-            "content_occurrences",
-        ),
-        unused("content_variants", "content_id", "content_occurrences"),
-        unused("content_records", "content_id", "content_occurrences"),
-        all("hook_test_openings"),
-        all("hook_test_sets"),
-        unused("research_digests", "digest_id", "digest_applications"),
-        // A reserved slot whose calendar entry was never written.
-        (
-            "digest_slot_reservations_unwritten",
-            format!(
-                "DELETE FROM digest_slot_reservations WHERE {last} AND entry_id NOT IN \
-                 (SELECT entry_id FROM calendar_entries WHERE {scope})"
-            ),
-        ),
-        all("reddit_threads"),
-        all("gate_records"),
-        all("gate_policies"),
-        all("trigger_rate"),
-        all("review_device_accounts"),
-        all("acquisition_playbooks"),
-        all("acquisition_correlations"),
-        all("acquisition_labels"),
-        all("acquisition_transcripts"),
-        all("acquisition_counters"),
-        all("acquisition_items"),
-        all("acquisition_stages"),
-        // A media row is the only pointer to its downloaded file, which the retention prune removes. A row
-        // whose file is still on disk stays, or the file could never be found again.
-        (
-            "acquisition_media",
-            format!("DELETE FROM acquisition_media WHERE {last} AND deleted_at IS NOT NULL"),
-        ),
-        (
-            "acquisition_catalogues",
-            format!(
-                "DELETE FROM acquisition_catalogues WHERE request_id IN \
-                 (SELECT request_id FROM acquisition_requests WHERE {scope}) AND {LAST_ACCOUNT}"
-            ),
-        ),
-        all("acquisition_requests"),
-        (
-            "acquisition_approvals",
-            format!(
-                "DELETE FROM acquisition_approvals WHERE {last} AND approval_id NOT IN \
-                 (SELECT approval_id FROM acquisition_requests)"
-            ),
-        ),
-    ]
 }
 
 /// Erases one account's rows on one platform and returns the row count per label. Run it inside one write

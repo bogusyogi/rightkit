@@ -40,9 +40,8 @@ the channel store and the route `delivery.outbound` names.
 ## Account erase
 
 `erase_rows(conn, scope, platform)` is the body of the application's `DeletionStore::erase_rows`; run it in one
-write transaction. Rows with a platform go with that platform. Whole-scope rows go only when the erased
-platform had the scope's last stored account. `ERASE_KEPT` names what stays: briefs, proofs, delivery content
-and channel memory, and spend rows that belong to a venture and channel. A new table has to be erased or named,
+write transaction. Rows with a platform go with that platform. Rows that belong to the whole scope stay (open decision).
+`ERASE_KEPT` names what stays: those, briefs, proofs, delivery content and channel memory, and spend rows that belong to a venture and channel. A new table has to be erased or named,
 or the crate's tests fail.
 
 A creator-acquisition media row stays while its downloaded file is still on disk: the retention prune finds

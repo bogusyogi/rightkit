@@ -23,7 +23,7 @@ const UNSCOPED: &[&str] = &[
     "route_safety_factors",
 ];
 
-/// Every table an erase takes with a scope's last account, and how to count one account's rows in it.
+/// Tables whose rows belong to a whole scope, and how to count one account's rows in each.
 const WHOLE_SCOPE: &[(&str, &str)] = &[
     ("campaigns", "account = '{a}'"),
     ("content_primary_metrics", "account = '{a}'"),
@@ -192,68 +192,11 @@ fn every_table_of_the_store_is_erased_or_kept_by_name() {
 }
 
 #[test]
-fn whole_scope_rows_go_with_the_last_account_and_only_then() {
+fn rows_of_the_whole_scope_stay() {
     let (_dir, mut conn) = open();
-    add(&conn, "a", &["x", "instagram"]);
-    add(&conn, "other", &["x"]);
-    add(&conn, "none", &[]);
-
-    // Another account of the scope remains.
-    erase(&mut conn, "a", "x");
-    for (table, filter) in WHOLE_SCOPE {
-        assert!(count(&conn, table, filter, "a") > 0, "{table} went early");
-    }
-
-    // A platform with no stored account erases nothing of the whole scope.
-    erase(&mut conn, "none", "x");
-    for (table, filter) in WHOLE_SCOPE {
-        assert!(count(&conn, table, filter, "none") > 0, "{table} went");
-    }
-
-    erase(&mut conn, "a", "instagram");
-    for (table, filter) in WHOLE_SCOPE {
-        assert_eq!(count(&conn, table, filter, "a"), 0, "{table} stayed");
-        assert!(
-            count(&conn, table, filter, "other") > 0,
-            "{table} of another scope went"
-        );
-    }
-    // The media row whose file is still on disk stays, and so do its deletion receipt and the kept tables.
-    assert_eq!(
-        count(&conn, "acquisition_media", "media_id = 'live-{a}'", "a"),
-        1
-    );
-    assert_eq!(
-        count(&conn, "acquisition_media", "media_id = 'gone-{a}'", "a"),
-        0
-    );
-    assert_eq!(
-        count(
-            &conn,
-            "acquisition_media_receipts",
-            "media_id = 'gone-{a}'",
-            "a"
-        ),
-        1
-    );
-    for table in ["channels", "typed_briefs", "channel_memory_revisions"] {
-        assert_eq!(count(&conn, table, "account = '{a}'", "a"), 1, "{table}");
-    }
-}
-
-#[test]
-fn a_row_of_another_platform_keeps_its_parent_so_the_erase_still_commits() {
-    let (_dir, mut conn) = open();
-    // The link and the occurrence are on `x`, which has no stored account here.
     add(&conn, "a", &["instagram"]);
     erase(&mut conn, "a", "instagram");
-    for table in [
-        "campaigns",
-        "content_records",
-        "content_variants",
-        "content_primary_metrics",
-    ] {
-        assert_eq!(count(&conn, table, "account = '{a}'", "a"), 1, "{table}");
+    for (table, filter) in WHOLE_SCOPE {
+        assert!(count(&conn, table, filter, "a") > 0, "{table} went");
     }
-    assert_eq!(count(&conn, "reddit_threads", "account = '{a}'", "a"), 0);
 }
