@@ -16,6 +16,12 @@ Step 5 creates the publish job table and is supplied by the application (`Channe
 its layout is the publish store's `rightkit-job-queue` table. The spend ledger's tables are created by
 `rightkit-spend` before the list runs.
 
+## Table adapters
+`Tables(&handle)` implements `ContentStore` (`rightkit-content-records`), `TriggerStore` and
+`PrivateReplyLedger` (`rightkit-social-triggers`) and `DigestStore` (`rightkit-research-digest`). The handle
+is the application's open store: `StoreSql` (its connection), `ChannelLookup` and `WriteTxn`, plus
+`CalendarStore` for digests. The connection must be the one the write transaction is opened on.
+
 ## Use
 
 ```rust,ignore
