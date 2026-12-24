@@ -14,7 +14,7 @@ fn bundled_skills_dir() -> Option<PathBuf> {
         if bundled.is_empty() {
             return None;
         }
-        let root = rightkit_agent_config::state_root()?.join("bundled-skills");
+        let root = bundled_skills_root()?;
         let own = users_skills_dirs();
         let written = lock_skill_changes(&own)
             .map_err(|status| status.to_string())
@@ -30,6 +30,10 @@ fn bundled_skills_dir() -> Option<PathBuf> {
     .clone()
 }
 
+fn bundled_skills_root() -> Option<PathBuf> {
+    Some(rightkit_agent_config::state_root()?.join("bundled-skills"))
+}
+
 /// Bring `root` to this build's texts. A text there that the last build did not write is the user's:
 /// it is first kept in the user's own folder, the first of `own`. A skill the user deleted stays
 /// hidden. The caller holds [`lock_skill_changes`].
@@ -43,39 +47,54 @@ fn write_bundled_skills(
         .ok()
         .and_then(|raw| serde_json::from_slice(&raw).ok())
         .unwrap_or_default();
-    let untouched = !record.exists() && matches_the_digest_of_earlier_builds(root, bundled);
+    let untouched = matches_the_digest_of_earlier_builds(root, bundled);
     for (slug, text) in bundled {
         let dir = root.join(slug);
+        if dir.is_symlink() {
+            // The user put a folder of their own here.
+            continue;
+        }
+        std::fs::create_dir_all(&dir)?;
+        let shown = dir.join("SKILL.md");
         let hidden = dir.join(HIDDEN_BUNDLED_SKILL);
         let deleted = hidden.is_file();
-        let path = if deleted {
-            hidden
-        } else {
-            dir.join("SKILL.md")
+        let by_product = |old: &[u8]| {
+            old == text.as_bytes()
+                || written.get(*slug) == Some(&rightkit_fs::digest::sha256_bytes(old))
         };
-        let on_disk = match std::fs::read(&path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
-        if on_disk.as_deref() != Some(text.as_bytes()) {
-            if let Some(old) = on_disk.filter(|_| !deleted && !untouched) {
-                if written.get(*slug) != Some(&rightkit_fs::digest::sha256_bytes(&old)) {
-                    keep_edited_skill(own, slug, &old)?;
-                }
+        if let Some(old) = read_if_there(&shown)? {
+            if !untouched && !by_product(&old) {
+                keep_edited_skill(own, slug, &old, !deleted)?;
             }
-            std::fs::create_dir_all(&dir)?;
-            crate::store_write::write_store_file(&path, text.as_bytes())?;
+            if deleted {
+                // A build from before the hidden name wrote it again.
+                std::fs::remove_file(&shown)?;
+            }
         }
-        written.insert(
-            slug.to_string(),
-            rightkit_fs::digest::sha256_bytes(text.as_bytes()),
-        );
+        if let Some(old) = read_if_there(&hidden)?.filter(|old| !by_product(old)) {
+            keep_edited_skill(own, slug, &old, false)?;
+        }
+        // Replaces a link instead of writing into the user's file behind it.
+        let path = if deleted { hidden } else { shown };
+        if path.is_symlink() || read_if_there(&path)?.as_deref() != Some(text.as_bytes()) {
+            rightkit_fs::atomic_write(&path, text.as_bytes()).map_err(std::io::Error::other)?;
+        }
+        let hash = rightkit_fs::digest::sha256_bytes(text.as_bytes());
+        if written.insert(slug.to_string(), hash.clone()) != Some(hash) {
+            crate::store_write::write_store_file(&record, &serde_json::to_vec_pretty(&written)?)?;
+        }
     }
-    crate::store_write::write_store_file(&record, &serde_json::to_vec_pretty(&written)?)?;
     match std::fs::remove_file(root.join(".digest")) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
+    }
+}
+
+fn read_if_there(path: &FsPath) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -101,14 +120,19 @@ fn matches_the_digest_of_earlier_builds(
     digest.trim() == format!("{:016x}", hasher.finish())
 }
 
-/// Keep a bundled skill's edited text as the user's own skill. Where the user has another skill of
-/// that name, which already hid this one, it is kept beside it under a name no skill reader opens.
-fn keep_edited_skill(own: &[PathBuf], slug: &str, text: &[u8]) -> std::io::Result<()> {
+/// Keep a bundled skill's edited text as the user's own skill. One that was not in use, because the
+/// user deleted it or has another skill of that name, is kept there under a name no reader opens.
+fn keep_edited_skill(
+    own: &[PathBuf],
+    slug: &str,
+    text: &[u8],
+    in_use: bool,
+) -> std::io::Result<()> {
     let dir = own
         .first()
         .ok_or_else(|| std::io::Error::other("the user has no skills folder"))?;
     std::fs::create_dir_all(dir)?;
-    if find_skill_item(own, slug).is_none() {
+    if in_use && find_skill_item(own, slug).is_none() {
         let kept = std::str::from_utf8(text).map(|text| create_skill_file(dir, slug, text));
         if matches!(kept, Ok(Ok(_))) {
             return Ok(());
@@ -120,7 +144,7 @@ fn keep_edited_skill(own: &[PathBuf], slug: &str, text: &[u8]) -> std::io::Resul
 }
 
 fn is_bundled_skills_dir(dir: &FsPath) -> bool {
-    dir.join(BUNDLED_RECORD).is_file()
+    dir.join(BUNDLED_RECORD).is_file() || bundled_skills_root().as_deref() == Some(dir)
 }
 
 /// Hide the bundled skill `slug`, if there is one, from every reader, this build's and the next's.
@@ -162,9 +186,9 @@ fn write_changed_skill(
 mod bundled_tests {
     use super::*;
 
-    const OLD: &str = "+++\nname = \"review\"\n+++\n\nthe product's old steps";
-    const NEW: &str = "+++\nname = \"review\"\n+++\n\nthe product's new steps";
-    const EDITED: &str = "+++\nname = \"review\"\n+++\n\nmy own steps";
+    const OLD: &str = "+++\nname = \"review\"\ndescription = \"d\"\n+++\n\nthe product's old steps";
+    const NEW: &str = "+++\nname = \"review\"\ndescription = \"d\"\n+++\n\nthe product's new steps";
+    const EDITED: &str = "+++\nname = \"review\"\ndescription = \"d\"\n+++\n\nmy own steps";
 
     struct Folders {
         _scratch: tempfile::TempDir,
@@ -200,6 +224,16 @@ mod bundled_tests {
 
         fn product_file(&self) -> PathBuf {
             self.bundled.join("review/SKILL.md")
+        }
+
+        /// The texts kept in the user's folder under a name no reader opens.
+        fn kept(&self) -> Vec<String> {
+            std::fs::read_dir(&self.own)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.to_string_lossy().contains(".kept-"))
+                .map(|path| std::fs::read_to_string(path).unwrap())
+                .collect()
         }
 
         fn state(&self) -> DaemonState {
@@ -281,11 +315,7 @@ mod bundled_tests {
         std::fs::write(folders.shared.join("review.md"), "from another agent").unwrap();
         folders.start_build(NEW);
         assert_eq!(folders.text().as_deref(), Some("from another agent"));
-        let kept: Vec<_> = std::fs::read_dir(&folders.own)
-            .unwrap()
-            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
-            .collect();
-        assert_eq!(kept, [EDITED]);
+        assert_eq!(folders.kept(), [EDITED]);
     }
 
     #[tokio::test]
@@ -311,6 +341,39 @@ mod bundled_tests {
         assert_eq!((status, folders.text()), (StatusCode::OK, None));
         folders.start_build(OLD);
         assert_eq!(folders.text(), None);
+
+        // A build from before the hidden name writes the skill again.
+        std::fs::write(folders.product_file(), NEW).unwrap();
+        folders.start_build(NEW);
+        assert_eq!(folders.text(), None);
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_was_deleted_with_its_skill_is_kept_out_of_use() {
+        let folders = Folders::new();
+        folders.start_build(OLD);
+        std::fs::write(folders.product_file(), EDITED).unwrap();
+        let (status, _) = request(&folders.state(), "DELETE", "/skills/review", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        folders.start_build(NEW);
+        assert_eq!(
+            (folders.text(), folders.kept()),
+            (None, vec![EDITED.into()])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_build_does_not_write_through_a_link_to_the_users_file() {
+        let folders = Folders::new();
+        folders.start_build(OLD);
+        let users = folders._scratch.path().join("mine.md");
+        std::fs::write(&users, EDITED).unwrap();
+        std::fs::remove_file(folders.product_file()).unwrap();
+        std::os::unix::fs::symlink(&users, folders.product_file()).unwrap();
+        folders.start_build(NEW);
+        assert_eq!(std::fs::read_to_string(&users).unwrap(), EDITED);
+        assert_eq!(folders.text().as_deref(), Some(EDITED));
     }
 
     #[tokio::test]

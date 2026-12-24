@@ -476,7 +476,6 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
           reason: `operator ${action} from Settings`,
           operatorOverride,
         });
-        setSelectedSkillContent(result.content);
         await loadSkills(result.skill.slug);
         onStatus(`Skill ${action}: ${result.skill.slug}`);
       } catch (err) {

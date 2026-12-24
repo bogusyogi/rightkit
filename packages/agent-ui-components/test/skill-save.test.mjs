@@ -25,19 +25,22 @@ const onStatus = () => {};
 let disk;
 let hold;
 let arrived;
+let failed;
 
 const server = createServer(async (request, response) => {
   const slug = request.url.split("/").pop();
   let raw = "";
   for await (const chunk of request) raw += chunk;
   const answer = (status, extra) => {
-    const content = disk[slug];
+    const content = disk[slug] ?? "";
     response.writeHead(status, { "content-type": "application/json" });
     response.end(JSON.stringify({ skill: { slug, enabled: true }, content, fingerprint: hash(content), ...extra }));
   };
   const key = `${request.method} ${slug}`;
   arrived[key]?.();
   await hold[key];
+  if (key === failed) return answer(500, { error: "no" });
+  if (request.method === "POST" || slug === "proposals" || slug === "training-runs") return answer(200, lists);
   if (request.method !== "PUT") return answer(200);
   const body = JSON.parse(raw);
   if (body.expectedFingerprint !== hash(disk[slug])) return answer(409, { error: "the skill changed" });
@@ -45,6 +48,7 @@ const server = createServer(async (request, response) => {
   return answer(200, { saved: true });
 });
 
+const lists = { proposals: [], versions: [], runs: [], skills: [], skillDirs: [] };
 let api;
 let root;
 
@@ -60,6 +64,7 @@ beforeEach(async () => {
   disk = { notes: "as read", plans: "the plans" };
   hold = {};
   arrived = {};
+  failed = null;
   const config = { url: `http://127.0.0.1:${server.address().port}`, token: "fake-token" };
   root = createRoot(dom.window.document.getElementById("root"));
   const Probe = () => {
@@ -136,6 +141,12 @@ test("a late answer for one skill never lands in another", async () => {
   await act(() => api.inspectSkill("notes"));
   await type("sent");
   await during("PUT notes", () => api.saveSelectedSkill(), () => act(() => api.inspectSkill("plans")));
+  assert.equal(api.selectedSkillContent, "the plans");
+  await act(() => api.inspectSkill("notes"));
+  await during("POST retire", () => api.transitionSelectedSkill("retire"), async () => {
+    await act(() => api.inspectSkill("plans"));
+    failed = "GET skills";
+  });
   assert.equal(api.selectedSkillContent, "the plans");
   await type("new plans");
   await act(() => api.saveSelectedSkill());
