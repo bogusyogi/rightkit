@@ -84,25 +84,48 @@ pub fn read_text(path: &Path) -> io::Result<String> {
 
 /// Writes `bytes` to `path` for an inject. The file is owner-only (mode 0600) on unix.
 ///
-/// Without `overwrite`, an existing path is an error. With `overwrite`, the file is
-/// truncated, and on unix it follows an existing symbolic link.
+/// Without `overwrite`, an existing path is an error. With `overwrite`, a new file takes
+/// the place of a regular file: a symbolic link is never followed, and it, a directory or
+/// anything else that is not a regular file is an error.
 ///
 /// On Windows no mode is set: the file takes the directory's access rules. Put inject
 /// output in a directory that only the owner can read.
 pub fn write_private(path: &Path, bytes: &[u8], overwrite: bool) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true);
-    if overwrite {
-        options.create(true).truncate(true);
-    } else {
-        options.create_new(true);
+    if !overwrite {
+        return fill(create_private(path)?, bytes);
     }
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if !found.is_file() => return Err(io::ErrorKind::InvalidInput.into()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let nanos = std::time::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |since| since.as_nanos());
+    let next = path.with_file_name(format!(".inject-{}-{nanos}.tmp", std::process::id()));
+    let file = create_private(&next)?;
+    // A rename replaces the name itself, so a link put there meanwhile is not written through.
+    let done = fill(file, bytes).and_then(|()| std::fs::rename(&next, path));
+    if done.is_err() {
+        // Best effort: the write's own error is the one to report.
+        let _left = std::fs::remove_file(&next);
+    }
+    done
+}
+
+/// A new file at `path`, owner-only on unix; anything already there is an error.
+fn create_private(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path)?;
+    options.open(path)
+}
+
+fn fill(mut file: File, bytes: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

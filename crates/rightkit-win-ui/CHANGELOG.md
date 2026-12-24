@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.4
+- Additive, moved from a host. `question::yes_no`, a topmost yes or no system question. Not compiled or run.
+- Additive, moved from a host, written, not compiled: `event::post_message_or_report` and `screen::display_number`.
 - Additive: `event::try_post_message`, which returns the post's error. Not compiled or run.
 - Additive, moved from a host. `timer` (one-shot arm and kill, `Interval` re-armed only on change, the paired 1 ms `FinePeriod`) and `session` (`SessionNotices`: resume, unlock and taskbar messages). Not compiled or run.
 - Additive, moved from a host. `menu`: popup menu entries, built and tracked for one choice. Not compiled or run.
@@ -12,6 +14,7 @@
 - `process::process_alive`: whether a process id still runs, with a start-time check against id reuse. Moved from Pulse's `windows/src/alerts.rs`. Not compiled.
 
 - Added `surface::TextPainter::held_bytes`, for a host's memory diagnostics.
+- Additive, moved from a host. `event::wait_paced`, `event::Listener` and `event::post_hotkey`; `thumbnails::tile`. Depends on `rightkit-wait`. Not compiled or run.
 
 ## 0.1.3
 

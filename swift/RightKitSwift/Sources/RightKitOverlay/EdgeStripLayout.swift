@@ -26,6 +26,15 @@ public enum RightKitScreenEdge: Sendable {
                           width: depth, height: alongLength)
         }
     }
+
+    /// The part of `panel` that `display` shows, measured along this edge from the panel's start. The two
+    /// must intersect.
+    public func visibleAlongRange(of panel: NSRect, on display: NSRect) -> ClosedRange<CGFloat> {
+        let visible = panel.intersection(display)
+        return isVertical
+            ? (panel.maxY - visible.maxY)...(panel.maxY - visible.minY)
+            : (visible.minX - panel.minX)...(visible.maxX - panel.minX)
+    }
 }
 
 public struct RightKitEdgeStripMetrics: Sendable {

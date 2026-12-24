@@ -1,6 +1,16 @@
 # Changelog
 
 ## 0.5.0
+- Security: the sender line said "Verified" for a passing SPF or DKIM alone, which a sender gets for their own domain while showing another address. Only a DMARC pass says it now. Not compiled.
+- Fix: merging contacts calls the new `merge_contacts` command, which carries over everything the duplicates hold.
+- Pressing New message twice while it waits for the account's addresses opens one draft. Not compiled.
+- The trust check covers every received message of a conversation, one at a time; only mail the account actually sent is skipped, so a forged mail from your own address is checked. Not compiled.
+- The vacation reply's End date is its last day: it used to stop at the start of that day. Not compiled.
+- Remote images are decided for each message by its own sender's rule, and the trust check covers every sender in the conversation, not only the first message's. Not compiled.
+- New message uses the chosen Default From only in an account that can send as it, and a message's signature comes from its own account: account B no longer sends from account A's address or with A's signature. Not compiled.
+- Leaving the search field without changing the search keeps the open conversation. Not compiled.
+- A Drive link put into a new message is a link; it used to appear and send as its HTML source. Not compiled.
+- Forward takes the message's files along, inline pictures included; a file that cannot be taken along (too large or unreadable) is named and the forward opens without it. New label `composeForwardFilesLeft`. Forwards used to leave with the text alone. Not compiled.
 - The `@rightkit/workspace-ui` peer is `>=0.5.0`.
 - **Breaking**, fix: `updateEvent` sends an `EventPatch`, only what the user changed in a calendar event.
 - Fix: Delete on a received conversation that holds an unsent reply deleted the reply for good and left the conversation. The conversation goes to Trash now, with Undo; only a thread of drafts alone is discarded. One trashed message no longer stops Delete on the rest.

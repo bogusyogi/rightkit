@@ -107,7 +107,7 @@ pub async fn create_contact(
     .map(|_| ())
 }
 
-/// Update an existing contact (used by merge). Requires its current etag.
+/// Update an existing contact. Requires its current etag.
 /// SafeMutation.
 #[tauri::command]
 pub async fn update_contact(
@@ -135,7 +135,29 @@ pub async fn update_contact(
     .map(|_| ())
 }
 
-/// Delete a personal contact (used by merge to remove duplicates).
+/// Put duplicates into one contact, then delete them.
+/// ReversibleMutation (Google keeps a 30-day undo).
+#[tauri::command]
+pub async fn merge_contacts(
+    engine: State<'_, rightkit_mail_engine::engine::Engine>,
+    account_id: String,
+    resource_name: String,
+    duplicates: Vec<String>,
+) -> Result<(), String> {
+    via_engine(
+        &engine,
+        "people.merge_contacts",
+        serde_json::json!({
+            "account_id": account_id,
+            "resource_name": resource_name,
+            "duplicates": duplicates,
+        }),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Delete a personal contact.
 /// ReversibleMutation (Google keeps a 30-day undo).
 #[tauri::command]
 pub async fn delete_contact(

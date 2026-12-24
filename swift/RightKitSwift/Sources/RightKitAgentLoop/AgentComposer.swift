@@ -42,6 +42,10 @@ public final class AgentComposer {
         }
     }
 
+    public func canSubmit<Responses>(to agent: AgentModel<Responses>) -> Bool {
+        canCompose(for: agent) && !isEmpty && !addingPhotos
+    }
+
     /// Sends the draft where it is aimed and clears it.
     public func submit<Responses>(to agent: AgentModel<Responses>) {
         let text = draft
@@ -111,6 +115,33 @@ public struct AgentTurnGroup: Identifiable, Sendable {
     }
 }
 
+extension AgentTurnGroup {
+    public var prompts: [AgentEntry] { entries.filter { $0.kind == .owner } }
+    public var steps: [AgentEntry] { entries.filter { $0.kind == .step } }
+
+    /// What the conversation shows under the prompt and the steps.
+    public var shown: [AgentEntry] {
+        entries.filter { $0.kind != .owner && $0.kind != .step && $0.kind != .stopped && !$0.isDetail }
+    }
+
+    /// The step a note belongs to.
+    public func step(of note: AgentEntry) -> AgentEntry? {
+        steps.first { $0.callID != nil && $0.callID == note.callID }
+    }
+
+    /// The results read on demand with a step.
+    public func details(of step: AgentEntry) -> [AgentEntry] {
+        entries.filter { $0.isDetail && $0.callID == step.callID }
+    }
+
+    /// Whether the turn's state is worth a line: it took steps, or did not simply finish.
+    public func showsActivity(_ state: AgentActivity) -> Bool { !steps.isEmpty || state != .finished }
+
+    public func finishedWithoutReply(_ state: AgentActivity?) -> Bool {
+        state == .finished && !entries.contains { $0.kind == .agent }
+    }
+}
+
 extension AgentEntry {
     /// A result that is read on demand with its step, not shown in the conversation.
     public var isDetail: Bool {
@@ -123,6 +154,29 @@ extension AgentEntry {
 }
 
 extension AgentModel {
+    /// Opens what a tapped push names, held until the computers are loaded and the app is unlocked. True when it
+    /// opened something, so the host shows its home. A chat is passed on as an open request titled `chatTitle`.
+    public func openRoute(
+        of notifier: ReplyNotifier, assistant: AssistantModel, loaded: Bool, locked: Bool, chatTitle: String
+    ) -> Bool {
+        guard loaded, !locked, let route = notifier.pendingRoute else { return false }
+        notifier.pendingRoute = nil
+        switch route {
+        case .inbox(let item):
+            assistant.focusedItemID = item
+            assistant.showInbox = true
+        case .answer(let task):
+            Task { await showAnswer(task: task) }
+        case .actAnswer(let task):
+            Task { await showAnswer(task: task, acting: true) }
+        case .approvals:
+            assistant.showApprovals = true
+        case .chat(let peer, let chat):
+            notifier.pendingOpen = ChatOpenRequest(peerID: peer, chatID: chat, title: chatTitle)
+        }
+        return true
+    }
+
     /// Everything waiting for the owner: on the computers, with the assistant and in this agent.
     public func waitingOnOwner(assistant: AssistantModel, feeds: [String: ComputerFeed]) -> Int {
         let adminWaiting = feeds.values.reduce(0) { $0 + ($1.admin?.waitingCount ?? 0) }

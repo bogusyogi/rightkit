@@ -2,7 +2,7 @@ import Foundation
 
 /// The last good readings and the back-off deadlines of a polling app, in `UserDefaults`. An entry
 /// that no longer decodes is dropped alone.
-public struct RightKitReadingArchive<Entry: Codable> {
+public struct RightKitReadingArchive<Entry: Codable>: Sendable {
     private struct Lossy: Decodable {
         let entry: Entry?
         init(from decoder: Decoder) throws {
@@ -10,7 +10,7 @@ public struct RightKitReadingArchive<Entry: Codable> {
         }
     }
 
-    private let defaults: UserDefaults
+    nonisolated(unsafe) private let defaults: UserDefaults
     private let key: String
     private let backoffKey: String
     private let primarySource: String

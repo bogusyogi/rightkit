@@ -24,27 +24,15 @@ use crate::db::{row_to_thread, ThreadRow, LBL_AGG_CTE, MSG_AGG_CTE, THREAD_COLS,
 /// FTS5 escaping for a free-text semantic query: treat the whole string as
 /// an AND-of-words match (same shape `SearchTerms::fts()` produces for bare
 /// text) rather than exposing FTS5 operator syntax to what is meant to be a
-/// natural-language box.
+/// natural-language box. Punctuation stays inside the quotes, so the index
+/// tokenizer splits `follow-up` the way it split the stored text.
 fn fts_match_expr(query: &str) -> Option<String> {
     let words: Vec<String> = query
-        .split_whitespace()
-        .map(|w| {
-            w.chars()
-                .filter(|c| c.is_alphanumeric())
-                .collect::<String>()
-        })
-        .filter(|w: &String| !w.is_empty())
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
         .collect();
-    if words.is_empty() {
-        return None;
-    }
-    Some(
-        words
-            .iter()
-            .map(|w| format!("\"{w}\"*"))
-            .collect::<Vec<_>>()
-            .join(" AND "),
-    )
+    (!words.is_empty()).then(|| words.join(" AND "))
 }
 
 /// Resolve a set of message rowids into `ThreadRow`s (one row per distinct
@@ -251,6 +239,25 @@ mod tests {
         // NOT raw SCHEMA_V* batches (some consts assume prior migration state).
         crate::db::migrations::migrate(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn a_word_with_punctuation_keeps_its_keyword_match() {
+        let conn = conn_with_schema();
+        conn.execute_batch("CREATE VIRTUAL TABLE t USING fts5(body)")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO t(body) VALUES ('a follow-up: don''t forget')",
+            [],
+        )
+        .unwrap();
+        let expr = fts_match_expr("follow-up don't \"forget - ").unwrap();
+        let hits: i64 = conn
+            .query_row("SELECT count(*) FROM t WHERE t MATCH ?1", [&expr], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(hits, 1, "{expr}");
     }
 
     fn seed(conn: &Connection) {

@@ -25,6 +25,49 @@ public enum RightKitPointerPlacement {
     }
 }
 
+/// A click-through preview under the pointer. The one panel is reused, and only the item that opened it
+/// closes it, so leaving one item after entering the next does nothing.
+@MainActor
+public final class RightKitPointerPreview<ID: Equatable> {
+    private let gap: CGFloat
+    private let inset: CGFloat
+    private var panel: RightKitOverlayPanel?
+    private var shown: ID?
+
+    /// `gap` is the distance from the pointer, `inset` the least distance from the screen's side edges.
+    public init(gap: CGFloat, inset: CGFloat) {
+        self.gap = gap
+        self.inset = inset
+    }
+
+    /// Shows `content` at its fitting size.
+    public func show(_ id: ID, content: NSView, hiddenFromCapture: Bool) {
+        shown = id
+        let size = content.fittingSize
+        content.frame = NSRect(origin: .zero, size: size)
+        let panel = self.panel ?? RightKitOverlayPanel(
+            contentRect: .zero, configuration: RightKitOverlayPanelConfiguration(
+                collectionBehavior: RightKitOverlayPanelConfiguration.transientFullScreenAuxiliary,
+                hasShadow: true, startsClickThrough: true, hidesOnDeactivate: true))
+        self.panel = panel
+        panel.excludesFromCapture = hiddenFromCapture
+        panel.contentView = content
+        let mouse = NSEvent.mouseLocation
+        let screen = RightKitDisplayLookup.screen(at: mouse, containment: .mouseInRect) ?? NSScreen.main
+        let origin = RightKitPointerPlacement.below(mouse, size: size, gap: gap, inset: inset,
+                                                    within: screen?.visibleFrame)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        panel.orderFrontRegardless()
+    }
+
+    /// With no `id`, hides whatever is shown.
+    public func hide(_ id: ID? = nil) {
+        if let id, shown != id { return }
+        shown = nil
+        panel?.orderOut(nil)
+    }
+}
+
 /// One panel at a time that closes on a click elsewhere, on Escape, or after `idleSeconds`.
 @MainActor
 public final class RightKitTransientPanel {

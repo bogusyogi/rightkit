@@ -64,6 +64,7 @@ pub mod heartbeat;
 pub mod helper_status;
 mod host_call;
 mod host_identity;
+pub mod host_link;
 mod incumbent;
 pub mod inflight;
 pub mod install;

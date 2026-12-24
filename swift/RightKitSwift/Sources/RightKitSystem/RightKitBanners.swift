@@ -218,10 +218,16 @@ public enum RightKitBanners {
 /// tracker forget the id, so the first live reading after it only records.
 public struct RightKitThresholdTracker: Equatable, Sendable {
     public let thresholds: [Int]
+    private let holdsUntilClear: Bool
     private var crossed: [String: Int] = [:]
+    private var hasPassed = false
 
-    /// `thresholds` are percentages, ascending (default 80 and 100).
-    public init(thresholds: [Int] = [80, 100]) { self.thresholds = thresholds.sorted() }
+    /// `thresholds` are percentages, ascending (default 80 and 100). With `holdsUntilClear` a level counts as
+    /// passed until the metric is below the first threshold, so a dip between two of them is not a new crossing.
+    public init(thresholds: [Int] = [80, 100], holdsUntilClear: Bool = false) {
+        self.thresholds = thresholds.sorted()
+        self.holdsUntilClear = holdsUntilClear
+    }
 
     /// The thresholds newly crossed by this reading, ascending (a jump from 50 to 100 crosses both).
     /// A muted id still updates its level, so un-muting does not replay old crossings.
@@ -236,11 +242,63 @@ public struct RightKitThresholdTracker: Equatable, Sendable {
             crossed[id] = level
             return []
         }
-        crossed[id] = level
+        crossed[id] = holdsUntilClear && level > 0 ? max(previous, level) : level
         guard level > previous, !muted else { return [] }
         return thresholds.filter { $0 > previous && $0 <= level }
     }
 
+    /// One pass over everything present: the highest threshold each id newly crossed. An id that is missing is
+    /// forgotten. An id with no history starts from 0, or on the first pass from `launchLevel`, so what is
+    /// above that at launch is still reported.
+    public mutating func observeAll(_ readings: [(id: String, percent: Double)],
+                                    launchLevel: Int) -> [(id: String, threshold: Int)] {
+        let raised = readings.compactMap { reading -> (id: String, threshold: Int)? in
+            crossed[reading.id] = crossed[reading.id] ?? (hasPassed ? 0 : launchLevel)
+            return observe(id: reading.id, percent: reading.percent).last.map { (reading.id, $0) }
+        }
+        let present = Set(readings.map(\.id))
+        crossed = crossed.filter { present.contains($0.key) }
+        hasPassed = true
+        return raised
+    }
+
     public mutating func forget(id: String) { crossed.removeValue(forKey: id) }
+}
+
+/// Lets a watched value through when it changed. A value marked `always`, or following one so marked,
+/// passes unchanged too.
+public struct RightKitChangeGate<Value: Equatable> {
+    private var last: (value: Value, always: Bool)?
+
+    public init() {}
+
+    public mutating func admits(_ value: Value, always: Bool = false) -> Bool {
+        if !always, let last, !last.always, last.value == value { return false }
+        last = (value, always)
+        return true
+    }
+}
+
+/// How a host announces an event: on its own surface, or as a banner when the person chose banners or the
+/// surface has no room.
+public struct RightKitAlertDelivery: Sendable {
+    public let enabled: Bool
+    private let prefersBanner: Bool
+
+    public init(enabled: Bool, prefersBanner: Bool) {
+        self.enabled = enabled
+        self.prefersBanner = prefersBanner
+    }
+
+    /// `show` answers whether the surface took it. With `announced` false only the sound plays.
+    @MainActor
+    public func deliver(
+        announced: Bool = true, sound: () -> Void = {}, show: () -> Bool, banner: () -> Void
+    ) {
+        guard enabled else { return }
+        sound()
+        guard announced else { return }
+        if prefersBanner || !show() { banner() }
+    }
 }
 #endif
