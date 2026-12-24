@@ -65,3 +65,34 @@ export function useHostAction(describe: (reason: unknown) => string = String) {
   }, []);
   return { busy, error, setError, run };
 }
+
+/** A page's view of a host's log: the text shown, one status line, and a clear that is asked first and drops the shown text. */
+export function useHostLogView(describe?: (reason: unknown) => string) {
+  const action = useHostAction(describe);
+  const [note, setNote] = useState<string | null>(null);
+  const [log, setLog] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const run = <T,>(work: () => Promise<T>, done: (value: T) => void) => {
+    setNote(null);
+    action.setError(null);
+    void action.run(work, done);
+  };
+  return {
+    busy: action.busy,
+    status: action.error ?? note,
+    log,
+    setLog,
+    setNote,
+    run,
+    confirming,
+    askClear: () => setConfirming(true),
+    cancelClear: () => setConfirming(false),
+    clear: (work: () => Promise<unknown>, cleared: string) => {
+      setConfirming(false);
+      run(work, () => {
+        setLog(null);
+        setNote(cleared);
+      });
+    },
+  };
+}

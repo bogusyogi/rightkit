@@ -38,6 +38,12 @@ export type SystemLabels = {
 export type SystemLabelOverrides = { [K in keyof SystemLabels]?: Partial<SystemLabels[K]> };
 let locale: string | undefined;
 /** The locale the views format dates and times in; undefined is the runtime default. */
+/** A host's wording with another language's strings merged over each section of `base`. */
+export const mergeSystemLabels = <T extends object>(base: T, overrides: { [K in keyof T]?: Partial<T[K]> }): T =>
+  Object.fromEntries(
+    Object.entries(base).map(([key, value]) => [key, { ...(value as object), ...(overrides[key as keyof T] as object | undefined) }]),
+  ) as T;
+
 export const dateLocale = (): string | undefined => locale;
 const LabelsContext = createContext<SystemLabels | undefined>(undefined);
 /** The full label set; the app merges its wording with the locale's strings before passing it in. */

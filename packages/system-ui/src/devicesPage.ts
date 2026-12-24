@@ -523,3 +523,19 @@ export function usePeerRunGrants(client: DevicesClient): { grants: PeerRunGrant[
     });
   return { grants, reload: load, revoke };
 }
+
+/** How one part of a window asks another to start pairing: `request` calls every listener; `onRequest` returns its stop. */
+export function createPairingRequests() {
+  const listeners = new Set<() => void>();
+  return {
+    request: (): void => {
+      listeners.forEach((listener) => listener());
+    },
+    onRequest: (listener: () => void): (() => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

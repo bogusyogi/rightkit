@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11
+
+- `installWebviewLogging`: crash capture, a flush on `pagehide`, `webview_started` and `device_id_unavailable`, once per window. Moved from an app; additive. Written, not compiled.
+
 ## 0.1.10
 
 - Security: `scrubWindowCrashText` now ends URLs as `scrubLogText` does, and both redact signature, token and credential query values on a path with no scheme and URLs with escaped slashes. Not compiled or run.

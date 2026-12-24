@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- `useContextMenu` returns `reopen(context)`: opens again where the menu last opened, for a second step such as a confirmation. Moved from a host app; additive. Written, not compiled.
 - `useStoredThemeChoice(store)` (`./react`): a picker reads the stored choice instead of mirroring it. Moved from a host app; additive. Written, not compiled.
 
 ## 0.9.5

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Rules moved from an app, additive, not compiled: `useHostLogView`, `correctionStart`, `useFactProfile().canAnswer`.
 - Dictation page rules moved from an app, additive, not compiled: `DEFAULT_HISTORY_RETENTION`, `dictationLanguagePick`, `micAccessRow`, `useKeyRows().row`, `useDraftCommit` of any value with `commitValue`, `useHostRead` `onOpen`, `useScrollToAnchor`, `isCustomChord`.
 - Rules moved from an app, additive, not compiled: `offersKeyReplace`, `publishedSwitch`, `publishedText`; `./nearby-share-logic` `chatSwitchOffered`, and `unverified`, `canForget` on `trustRowFacts`.
 - Rules moved from an app, additive, not compiled: `./account-logins-logic` `cachedAt`, `canForget`, `accountActions`; `needsInputMonitoring`; `rowPresence`; `updatesView().restore`.
