@@ -232,7 +232,7 @@ impl NativeAuthority {
                 .map_err(|e| refused(422, roster_code(e)))?;
             tx.execute(
                 "INSERT INTO roster VALUES (?1,?2,?3,?4)",
-                params![scope.app, scope.account, entry.seq, body],
+                params![scope.app, scope.account, sql_i64(entry.seq)?, body],
             )?;
             "appended"
         };
@@ -327,10 +327,16 @@ impl NativeAuthority {
             let mut stmt = tx.prepare(
                 "SELECT seq,length(body),body FROM log WHERE app=?1 AND account=?2 AND seq>?3 ORDER BY seq LIMIT ?4",
             )?;
-            let mut rows = stmt.query(params![scope.app, scope.account, cursor, limit])?;
+            let mut rows = stmt.query(params![
+                scope.app,
+                scope.account,
+                sql_i64(cursor)?,
+                sql_i64(limit)?
+            ])?;
             while let Some(row) = rows.next()? {
-                let seq: u64 = row.get(0)?;
-                let len: usize = row.get(1)?;
+                let seq = from_sql_u64(row.get(0)?)?;
+                let len =
+                    usize::try_from(row.get::<_, i64>(1)?).map_err(|_| AuthorityError::Corrupt)?;
                 if bytes.saturating_add(len) > MAX_PAGE_BYTES {
                     if ops.is_empty() {
                         return Err(AuthorityError::Corrupt);
@@ -362,7 +368,7 @@ impl NativeAuthority {
         if ops.is_empty() && last < head.seq {
             return Err(AuthorityError::Corrupt);
         }
-        let floor = if let Some(device) = device {
+        let floor: i64 = if let Some(device) = device {
             tx.query_row(
                 "SELECT floor FROM checkpoint WHERE app=?1 AND account=?2 AND device=?3",
                 params![scope.app, scope.account, device.as_str()],
@@ -380,7 +386,7 @@ impl NativeAuthority {
             head_link: head.link,
             prev_link,
             more: last < head.seq,
-            floor,
+            floor: from_sql_u64(floor)?,
             account_floor,
         })
     }
@@ -462,7 +468,7 @@ impl NativeAuthority {
                 scope.app,
                 scope.account,
                 cp.device.as_str(),
-                cp.server_seq,
+                sql_i64(cp.server_seq)?,
                 body
             ],
         )?;
@@ -480,7 +486,7 @@ impl NativeAuthority {
             )?;
             let mut rows = stmt.query(params![scope.app, scope.account])?;
             while let Some(row) = rows.next()? {
-                let floor = row.get(0)?;
+                let floor = from_sql_u64(row.get(0)?)?;
                 let cp: SignedCheckpoint = serde_json::from_slice(
                     row.get_ref(1)?
                         .as_blob()
@@ -523,6 +529,14 @@ fn check_layout(db: &Connection) -> Result<bool> {
     }
 }
 
+// SQLite INTEGER is signed. The wire retains unsigned values; neither side may wrap.
+fn sql_i64(value: impl TryInto<i64>) -> Result<i64> {
+    value.try_into().map_err(|_| AuthorityError::Corrupt)
+}
+fn from_sql_u64(value: i64) -> Result<u64> {
+    u64::try_from(value).map_err(|_| AuthorityError::Corrupt)
+}
+
 fn page_limit(cursor: u64, limit: usize) -> Result<usize> {
     if cursor > MAX_SEQUENCE {
         return Err(refused(400, "bad_cursor"));
@@ -539,7 +553,7 @@ fn read_roster(db: &Connection, scope: &Scope) -> Result<Option<Roster>> {
     let mut rows = stmt.query(params![scope.app, scope.account])?;
     let mut roster = None::<Roster>;
     while let Some(row) = rows.next()? {
-        let seq: u64 = row.get(0)?;
+        let seq = from_sql_u64(row.get(0)?)?;
         let entry: RosterEntry = serde_json::from_slice(
             row.get_ref(1)?
                 .as_blob()
@@ -556,12 +570,12 @@ fn read_roster(db: &Connection, scope: &Scope) -> Result<Option<Roster>> {
 }
 fn log_head(db: &Connection, scope: &Scope) -> Result<Head> {
     let row = db.query_row("SELECT seq,link,bytes_cum FROM log WHERE app=?1 AND account=?2 ORDER BY seq DESC LIMIT 1",
-        params![scope.app, scope.account], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?, r.get(2)?))).optional()?;
+        params![scope.app, scope.account], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, i64>(2)?))).optional()?;
     match row {
         Some((seq, link, used)) => Ok(Head {
-            seq,
+            seq: from_sql_u64(seq)?,
             link: link.try_into().map_err(|_| AuthorityError::Corrupt)?,
-            used,
+            used: from_sql_u64(used)?,
         }),
         None => Ok(Head {
             seq: 0,
@@ -571,11 +585,12 @@ fn log_head(db: &Connection, scope: &Scope) -> Result<Head> {
     }
 }
 fn require_floor(db: &Connection, scope: &Scope, head: &Head) -> Result<u64> {
-    let floor = db.query_row(
+    let floor: i64 = db.query_row(
         "SELECT COALESCE(MAX(floor),0) FROM checkpoint WHERE app=?1 AND account=?2",
         params![scope.app, scope.account],
         |r| r.get(0),
     )?;
+    let floor = from_sql_u64(floor)?;
     if head.seq < floor {
         return Err(refused(409, "log_behind_checkpoint"));
     }
@@ -590,7 +605,7 @@ fn link_at(db: &Connection, scope: &Scope, seq: u64) -> Result<Option<Hash>> {
     }
     db.query_row(
         "SELECT link FROM log WHERE app=?1 AND account=?2 AND seq=?3",
-        params![scope.app, scope.account, seq],
+        params![scope.app, scope.account, sql_i64(seq)?],
         |r| r.get::<_, Vec<u8>>(0),
     )
     .optional()?
@@ -654,12 +669,12 @@ fn append_one<'a>(
         .query_row(
             "SELECT seq,link FROM log WHERE app=?1 AND account=?2 AND op_id=?3",
             params![scope.app, scope.account, op.op_id],
-            |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)),
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)),
         )
         .optional()?;
     if let Some((server_seq, link)) = found {
         return Ok(LogOutcome::Duplicate {
-            server_seq,
+            server_seq: from_sql_u64(server_seq)?,
             link: link.try_into().map_err(|_| AuthorityError::Corrupt)?,
         });
     }
@@ -703,10 +718,10 @@ fn append_one<'a>(
         params![
             scope.app,
             scope.account,
-            item.seq,
+            sql_i64(item.seq)?,
             op.op_id,
             &link[..],
-            used,
+            sql_i64(used)?,
             serde_json::to_vec(op)?
         ],
     )?;
