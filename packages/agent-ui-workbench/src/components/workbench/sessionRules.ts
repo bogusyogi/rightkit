@@ -28,11 +28,13 @@ export function driverSurfaces(driverKind: DriverKind | null | undefined): {
   external: ExternalDriverKind | null;
   authMethod: boolean;
   harnessStatus: boolean;
+  claudeUsage: boolean;
 } {
   return {
     external: driverKind && driverKind !== "native" ? driverKind : null,
     authMethod: driverKind === "claude",
     harnessStatus: driverKind === "claude",
+    claudeUsage: driverKind === "claude",
   };
 }
 

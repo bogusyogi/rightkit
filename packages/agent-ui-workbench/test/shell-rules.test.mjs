@@ -7,10 +7,10 @@ import { extractCommandExit } from "../dist/components/workbench/transcriptParsi
 import { sessionToolApproval } from "../dist/components/workbench/useToolApproval.js";
 
 test("only an external conductor has a strip, and only claude a sign-in line and harness", () => {
-  assert.deepEqual(driverSurfaces(undefined), { external: null, authMethod: false, harnessStatus: false });
-  assert.deepEqual(driverSurfaces("native"), { external: null, authMethod: false, harnessStatus: false });
-  assert.deepEqual(driverSurfaces("codex"), { external: "codex", authMethod: false, harnessStatus: false });
-  assert.deepEqual(driverSurfaces("claude"), { external: "claude", authMethod: true, harnessStatus: true });
+  assert.deepEqual(driverSurfaces(undefined), { external: null, authMethod: false, harnessStatus: false, claudeUsage: false });
+  assert.deepEqual(driverSurfaces("native"), { external: null, authMethod: false, harnessStatus: false, claudeUsage: false });
+  assert.deepEqual(driverSurfaces("codex"), { external: "codex", authMethod: false, harnessStatus: false, claudeUsage: false });
+  assert.deepEqual(driverSurfaces("claude"), { external: "claude", authMethod: true, harnessStatus: true, claudeUsage: true });
 });
 
 test("a session badge shows a trimmed value or nothing", () => {
