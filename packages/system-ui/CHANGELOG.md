@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.1
+- `./devicesPage` `linkUsable`, `deviceActions`, `canApprovePairing`, `canJoin` from `useDevicesPage`, `revoke` from `usePeerRunGrants`; `./monitorModel` `fanReadings`, `temperaturesByName`, `swapReading`, `processActions`, `currentCpu`, `currentNetwork`. Moved from an app; additive. Not compiled.
 - `./cleanupScreen` `movedNote`, `restoredNote`, `MovedNoteWords`, `restoreControl`, `interruptedItems`, and `heading`, `partial`, `pageMore` from `useCleanupScreen`. Moved from an app; additive. Not compiled.
 - `./storageScreen` `usedFraction`, `shareText`, `folderNotes`, `listedModified`, `openRowMenu`, `rowButtonHandlers`, and `selectRow`, `activateRow`, `rescanBlocked`, `networkNotice`, `scanNotes` from `useStorageScreen`; `./appsScreen` `updateControl`; `./levels` `clampFraction`; `upTo` takes any labels with `storage.upToLabel`. Moved from an app; additive. Not compiled.
 - `./inbox` `inboxLive`, `openActions`, `doneActions` and `needsSignedApproval`, moved from an app. Not compiled.

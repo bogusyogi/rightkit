@@ -135,6 +135,42 @@ export function memoryPressureReading(status: Status): { pressure: string | null
   return { pressure, level, calm: !pressure || level === "ok" };
 }
 
+/** The fans that report a reading: revolutions where known, else a percentage. */
+export function fanReadings(system: SystemReadings | null): { name: string; unit: "rpm" | "percent"; value: number }[] {
+  return (system?.fans ?? []).flatMap((f) =>
+    f.rpm != null ? [{ name: f.name, unit: "rpm" as const, value: f.rpm }]
+    : f.percent != null ? [{ name: f.name, unit: "percent" as const, value: f.percent }]
+    : []);
+}
+
+export const temperaturesByName = (system: SystemReadings | null): NonNullable<SystemReadings["temperatures"]> =>
+  [...(system?.temperatures ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+
+/** Swap as the chart words it: not reported, none configured, or in use. */
+export function swapReading(status: Status): { kind: "unknown" | "none" } | { kind: "used"; used: number | null; total: number } {
+  const total = status.swap_total_bytes.value;
+  if (total == null) return { kind: "unknown" };
+  return total === 0 ? { kind: "none" } : { kind: "used", used: status.swap_used_bytes.value, total };
+}
+
+/** A row can be revealed when its file is known, and ended only when it is not a system process and can be acted on. */
+export const processActions = (p: ProcessRow, system: boolean) => ({ canReveal: p.executable != null, canEnd: !system && p.can_act });
+
+/** The processor load to show: the status reading, else the latest sample, else null. */
+export const currentCpu = (reported: number | null, latest: { cpu: number } | null | undefined): number | null =>
+  reported ?? latest?.cpu ?? null;
+
+/** The network rates to show, the latest sample before the host's reading. `kind` names the interface only for the latter. */
+export function currentNetwork(
+  latest: { netDown?: number | null; netUp?: number | null } | null | undefined,
+  reported: { down: number; up: number; kind: string } | null,
+): { down: number | null; up: { rate: number; kind: string | null } | null } {
+  return {
+    down: latest?.netDown ?? reported?.down ?? null,
+    up: latest?.netUp != null ? { rate: latest.netUp, kind: null } : reported ? { rate: reported.up, kind: reported.kind } : null,
+  };
+}
+
 /** How many sensors the host reports: fans with a reading, temperatures and the battery. */
 export function sensorCounts(system: SystemReadings | null): { fanCount: number; sensorCount: number } {
   const fanCount = (system?.fans ?? []).filter((f) => f.rpm != null || f.percent != null).length;
