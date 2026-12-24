@@ -18,7 +18,9 @@ default = []
 llmlingua-onnx = ["dep:tokenizers", "dep:rightkit-onnx"]
 
 [dependencies]
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
+rightkit-memory-client = { version = "0.3.0", path = "../rightkit-memory-client" }
 rightkit-search = { version = "0.4.6", path = "../rightkit-search", default-features = false }
 rightkit-memory-store = { version = "0.3.0", path = "../rightkit-memory-store" }
 rightkit-memory-core = { version = "0.2.0", path = "../rightkit-memory-core", features = ["embed"] }

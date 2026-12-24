@@ -34,6 +34,35 @@ private struct EditorIOError: Error, Sendable {
     let message: String
 }
 
+private struct EditorFile: Sendable {
+    let source: String
+    let data: Data
+}
+
+/// The file on disk is compared with what was opened. When something else changed it meanwhile, it stays as it is and
+/// the text goes to a copy beside it.
+private func saveEditorText(_ data: Data, to url: URL, opened: Data?) throws -> URL {
+    let files = FileManager.default
+    guard files.fileExists(atPath: url.path), try Data(contentsOf: url) != opened else {
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+    let folder = url.deletingLastPathComponent()
+    let name = url.deletingPathExtension().lastPathComponent
+    var number = 1
+    while true {
+        let copyName = number == 1 ? "\(name) (edited copy)" : "\(name) (edited copy \(number))"
+        var copy = folder.appendingPathComponent(copyName)
+        if !url.pathExtension.isEmpty { copy.appendPathExtension(url.pathExtension) }
+        do {
+            try data.write(to: copy, options: .withoutOverwriting)
+            return copy
+        } catch CocoaError.fileWriteFileExists {
+            number += 1
+        }
+    }
+}
+
 @MainActor
 @Observable
 public final class TextFileEditorModel {
@@ -47,6 +76,10 @@ public final class TextFileEditorModel {
     public var saveError: String?
     public var diagnosticsError: String?
     public var diagnostics: [CodeEditorDiagnostic] = []
+    /// Set when the file changed on disk while it was open: the text is saved here, and the file was left alone.
+    public private(set) var savedCopyURL: URL?
+    /// The bytes last read from, or written to, the file that a save goes to.
+    private var opened: Data?
 
     public init(fileURL: URL, languageService: (any CodeEditorLanguageService)?) {
         self.fileURL = fileURL
@@ -64,9 +97,13 @@ public final class TextFileEditorModel {
         isLoading = true
         loadError = nil
         let url = fileURL
-        let result: Result<String, EditorIOError> = await Task.detached(priority: .userInitiated) {
+        let result: Result<EditorFile, EditorIOError> = await Task.detached(priority: .userInitiated) {
             do {
-                return .success(try String(contentsOf: url, encoding: .utf8))
+                let data = try Data(contentsOf: url)
+                guard let source = String(data: data, encoding: .utf8) else {
+                    throw CocoaError(.fileReadInapplicableStringEncoding)
+                }
+                return .success(EditorFile(source: source, data: data))
             } catch {
                 return .failure(EditorIOError(message: error.localizedDescription))
             }
@@ -75,8 +112,10 @@ public final class TextFileEditorModel {
         guard !Task.isCancelled else { return }
         isLoading = false
         switch result {
-        case let .success(source):
-            self.source = source
+        case let .success(file):
+            source = file.source
+            opened = file.data
+            savedCopyURL = nil
             saveError = nil
             diagnostics = []
             diagnosticsError = nil
@@ -89,23 +128,26 @@ public final class TextFileEditorModel {
         guard !isSaving else { return }
         isSaving = true
         saveError = nil
-        let url = fileURL
-        let source = source
-        let result: Result<Void, EditorIOError> = await Task.detached(priority: .userInitiated) {
+        let url = savedCopyURL ?? fileURL
+        let data = Data(source.utf8)
+        let opened = opened
+        let result: Result<URL, EditorIOError> = await Task.detached(priority: .userInitiated) {
             do {
-                try source.write(to: url, atomically: true, encoding: .utf8)
-                return .success(())
+                return .success(try saveEditorText(data, to: url, opened: opened))
             } catch {
                 return .failure(EditorIOError(message: error.localizedDescription))
             }
         }.value
 
-        guard !Task.isCancelled else {
-            isSaving = false
-            return
-        }
         isSaving = false
-        if case let .failure(failure) = result {
+        switch result {
+        case let .success(savedURL):
+            self.opened = data
+            guard savedURL != fileURL else { return }
+            savedCopyURL = savedURL
+            saveError = "\(fileURL.lastPathComponent) changed after you opened it and was not replaced. "
+                + "Your text is saved as \(savedURL.lastPathComponent)."
+        case let .failure(failure):
             saveError = failure.message
         }
     }

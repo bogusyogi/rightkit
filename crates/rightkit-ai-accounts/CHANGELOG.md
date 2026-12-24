@@ -3,6 +3,7 @@
 ## 0.1.7
 - Added, moved from a host: `usage_live::Usage::brief`, the first three plain readings with whole percentages. Not compiled.
 
+- Additive, from a host: `profile_watch`. Written, not compiled.
 - Moved from a host, not compiled: `usage_live::{record_reading, last_saved_reading}` (limit windows to the account book and back), `sync_card::SyncCard` (the chat sync behind a card), the reading of Codex's `auth.json` and the English limit-label lengths. `UsageHost` loses `codex_tokens`, `Wording` loses `label_length`, and `CodexTokens` is no longer exported.
 - Added, moved from a host: `desktop_app` (Claude Desktop data folder, running check, signed-in account, account folders, cached usage). `usage_live::UsageHost` loses `desktop_account`, `desktop_reading`, `read_bounded` and `object_member` and gains `desktop_bytes_read`. Not compiled.
 - `Block::until`, `Extras::unused_resets`, `Usage::reading_age` and `Usage::age_matters`: what a usage card shows of a reading. Moved from a host. Not compiled.
