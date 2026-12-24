@@ -27,3 +27,14 @@ extension TranscriptMessage {
         return next >= 0 ? next : index
     }
 }
+
+extension TranscriptApprovalKind {
+    /// Whether the card can be answered where it is shown: a plan or a question needs its host to handle it.
+    public func canBeAnswered(resolvesPlans: Bool, answersQuestions: Bool) -> Bool {
+        switch self {
+        case .plan: resolvesPlans
+        case .question: answersQuestions
+        case .toolApproval, .none: true
+        }
+    }
+}

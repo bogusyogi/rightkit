@@ -48,6 +48,28 @@ public struct SourceViewSync {
         return focusLine
     }
 
+    /// The language key to rebuild the view with, or nil when it is current. A key starts the host's write,
+    /// which `didApply` ends.
+    public mutating func beginApply(
+        content: String,
+        language: String,
+        isEditable: Bool,
+        displayedText: @autoclosure () -> String
+    ) -> String? {
+        let key = Self.languageKey(language)
+        guard needsApply(content: content, languageKey: key, isEditable: isEditable, displayedText: displayedText())
+        else { return nil }
+        willApply()
+        return key
+    }
+
+    /// Where to put the selection for a newly focused line, in UTF-16 units. An editable view is never moved
+    /// under the person typing.
+    public mutating func focusOffset(_ focusLine: Int?, in content: String, isEditable: Bool) -> Int? {
+        guard !isEditable, let line = lineToFocus(focusLine) else { return nil }
+        return SourceLines.offset(ofLine: line, in: content)
+    }
+
     /// Records a change the view reported. False when it is the host's own write or changes nothing.
     public mutating func userEdited(_ text: @autoclosure () -> String) -> Bool {
         guard !isApplyingExternalState else { return false }

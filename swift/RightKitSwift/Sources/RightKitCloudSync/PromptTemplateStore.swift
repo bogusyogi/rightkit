@@ -100,6 +100,12 @@ public final class PromptTemplateStore {
         self.tombstones = loaded ? tombstones : [:]
     }
 
+    /// The normalized command a link names, and the body of the template saved under it, if any.
+    public func template(forCommand raw: String) -> (command: String, body: String?) {
+        let command = PromptTemplate.normalizeCommand(raw)
+        return (command, templates.first(where: { $0.command == command })?.body)
+    }
+
     public func matching(_ query: String) -> [PromptTemplate] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return templates }

@@ -49,6 +49,23 @@ public enum OnDemandResourceState: Sendable, Equatable {
     case fetched
     case pinned
     case failed(OnDemandResourceError)
+
+    /// What the person can do with a pack in this state.
+    public var actions: [OnDemandResourceAction] {
+        switch self {
+        case .notFetched, .failed: return [.download]
+        case .fetching: return [.cancel]
+        case .fetched: return [.pin, .release]
+        case .pinned: return [.unpin, .release]
+        }
+    }
+
+    /// Whole percent downloaded of a progress fraction.
+    public static func percent(_ progress: Double) -> Int { Int(progress * 100) }
+}
+
+public enum OnDemandResourceAction: Equatable, Sendable {
+    case download, cancel, pin, unpin, release
 }
 
 public enum OnDemandResourceError: Sendable, Equatable, LocalizedError {
@@ -327,6 +344,19 @@ public final class OnDemandResourceManager {
             let data = try? Data(contentsOf: url)
         else { return nil }
         return try? JSONDecoder().decode(OnDemandResourceManifest.self, from: data)
+    }
+}
+
+extension OnDemandResourceManager {
+    /// A failed download shows as the pack's state, so it is not thrown here.
+    public func perform(_ action: OnDemandResourceAction, tag: String) {
+        switch action {
+        case .download: Task { try? await fetch(tag: tag) }
+        case .cancel: cancelFetch(tag: tag)
+        case .pin: pin(tag: tag)
+        case .unpin: unpin(tag: tag)
+        case .release: release(tag: tag)
+        }
     }
 }
 #endif

@@ -1,4 +1,5 @@
 import Foundation
+import RightKitAgentClient
 import RightKitFS
 import RightKitStore
 
@@ -119,5 +120,23 @@ public enum AgentRunBudget {
     public static func setCeiling(_ text: String, forKey key: String, defaults: UserDefaults = .standard) {
         let value = Double(text.trimmingCharacters(in: .whitespaces)) ?? 0
         defaults.set(max(0, value), forKey: key)
+    }
+}
+
+/// What a picked command palette result does: a prompt goes into the draft at once, an action waits for the
+/// palette to close and then runs once.
+public enum AgentPaletteSelection {
+    public static func pick(_ kind: CommandPaletteResultKind, composer: inout String, pendingAction: inout String?) {
+        switch kind {
+        case .insertPrompt(let body): composer = AgentComposerText.appending(body, to: composer)
+        case .action(let id): pendingAction = id
+        case .navigate: break
+        }
+    }
+
+    /// The action to run now that the palette has closed; nil when none was picked.
+    public static func take(_ pendingAction: inout String?) -> String? {
+        defer { pendingAction = nil }
+        return pendingAction
     }
 }
