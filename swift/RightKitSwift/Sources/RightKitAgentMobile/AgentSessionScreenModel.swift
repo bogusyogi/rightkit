@@ -151,7 +151,13 @@ extension AgentSessionScreenModel {
         )
     }
 
-    /// Saves the open chat's draft and shows the launcher with its own draft.
+    /// Keeps the open turn safe and stops voice when the app leaves the screen.
+    public func didEnterBackground(host: AgentSessionScreenHost) {
+        Task { await model.didEnterBackground() }
+        host.stopVoice()
+    }
+
+    /// Saves the open chat's draft, shows the launcher with its own draft and stops voice.
     public func returnHome(host: AgentSessionScreenHost) {
         if let id = model.currentSessionId, !homeVisible {
             host.drafts.save(composer, scope: host.draftScope(id))
@@ -159,6 +165,7 @@ extension AgentSessionScreenModel {
         }
         homeVisible = true
         Task { await model.checkpointNow() }
+        host.stopVoice()
     }
 
     /// Deletes a chat with its draft, closing it first when it is open, and returns it as last saved so the
