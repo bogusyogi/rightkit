@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `telegramRules` exports `readinessOrWarn`: a missing or unknown verdict reads as `warn`. Not compiled.
 - Rules CodeRight's settings tabs held are exported here: MCP approval, sign-in, target path and pending state; LSP paths and lists; driver kinds and repair command (the provider's login command); role order and fallback; budget fields; permission order; memory editor view and `canSave`; sandbox, network and local-model checks; remote, Telegram, device, skill, plugin and toolset rules. `useDriverDiscovery` returns `diagnostic`, `useLinkComputer` returns `canLink`, `pluginFacts` returns `hasMetadata` and `timeoutSeconds`. Not compiled.
 
 - Added `providerCardFacts`: what a CLI provider card says and whether its button can be used, moved from the desktop app. Not compiled.
