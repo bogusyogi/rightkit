@@ -254,6 +254,7 @@ let package = Package(
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitGitHub"),
         .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitDiagnostics", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
         .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitFS", "RightKitGitHub"], path: "swift/RightKitSwift/Tests/RightKitAgentMobileTests"),
+        .testTarget(name: "RightKitGitHubTests", dependencies: ["RightKitGitHub"], path: "swift/RightKitSwift/Tests/RightKitGitHubTests"),
         // File Provider over one folder: identifiers, containment, listing and the extension base class (iOS).
         .target(name: "RightKitFileProvider", path: "swift/RightKitSwift/Sources/RightKitFileProvider"),
         .testTarget(name: "RightKitFileProviderTests", dependencies: ["RightKitFileProvider"], path: "swift/RightKitSwift/Tests/RightKitFileProviderTests"),
@@ -305,12 +306,12 @@ let package = Package(
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitPresentation", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitSettingsModel"),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitMeshClient"),
         .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient"], path: "swift/RightKitSwift/Tests/RightKitMeshClientTests"),
-        .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient", "RightKitNotifications"], path: "swift/RightKitSwift/Sources/RightKitAssistantClient"),
+        .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient", "RightKitNotifications", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAssistantClient"),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAgentLoop"),
         .testTarget(name: "RightKitAgentLoopTests", dependencies: ["RightKitAgentLoop"], path: "swift/RightKitSwift/Tests/RightKitAgentLoopTests"),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore"], path: "swift/RightKitSwift/Tests/RightKitClipboardStoreTests"),
+        .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore", "RightKitAppleCredentials"], path: "swift/RightKitSwift/Tests/RightKitClipboardStoreTests"),
         // Zstandard's single-file decoder (BSD-3-Clause; provenance in its README), for Claude Desktop's cache.
         .target(name: "CRightKitZstd", path: "swift/RightKitSwift/Sources/CRightKitZstd", exclude: ["LICENSE", "README.md"]),
         // AI subscription usage readings: the sources, their credentials, response parsing and the account book. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
