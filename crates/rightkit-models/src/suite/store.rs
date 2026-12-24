@@ -460,6 +460,7 @@ pub(crate) fn ensure_ready_recorded(
         &entry_dir,
         Some(&spec.expected_manifest()),
     )?;
+    remove_killed_temps(models_root, spec, &entry_dir)?;
     // Hand-placed or legacy bytes may be adopted only after a full check
     // against trusted catalog metadata, never their self-described manifest.
     if manifest::verify_dir(&entry_dir, &spec.expected_manifest(), VerifyMode::Full).is_ready() {
@@ -540,6 +541,23 @@ pub(crate) fn ensure_ready_recorded(
     // report the freshly-installed entry as InProgress.
     drop(_guard);
     Ok(status_at(models_root, spec, VerifyMode::Size))
+}
+
+/// Remove the atomic temps a killed download of this model left in its entry or, for an archive,
+/// in `.incoming` (shared with other models, so only this id's). Call under the model lock.
+fn remove_killed_temps(
+    models_root: &Path,
+    spec: &ModelSpec,
+    entry_dir: &Path,
+) -> Result<(), String> {
+    let mut owned: Vec<String> = spec.files.iter().map(|f| f.path.to_string()).collect();
+    if let Ok(Some(installed)) = manifest::read_manifest(entry_dir) {
+        owned.extend(installed.files.into_iter().map(|f| f.path));
+    }
+    crate::store::remove_orphan_temps(entry_dir, Some(&owned), true).map_err(|e| e.message)?;
+    let archive = [format!("{}.tar.gz", spec.id)];
+    crate::store::remove_orphan_temps(&models_root.join(".incoming"), Some(&archive), false)
+        .map_err(|e| e.message)
 }
 
 fn download_archive(

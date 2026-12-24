@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
 mod replace;
+mod wake;
 
 use std::thread;
 use std::time::{Duration, Instant};
 
 pub use replace::{Alive, Replaceable, Stuck, Watch};
+pub use wake::Wake;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Wait {

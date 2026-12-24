@@ -30,9 +30,11 @@ pub mod leftovers;
 /// Uninstalling an app and ending its processes.
 pub mod manage;
 pub mod native;
+pub mod pages;
 pub mod pinned_update;
 pub mod rollback;
 pub mod running;
+pub mod update_jobs;
 pub mod updates;
 pub mod usage;
 

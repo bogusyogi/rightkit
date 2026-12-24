@@ -22,3 +22,16 @@ export async function windowControl(action: 'minimize' | 'toggleMaximize' | 'clo
 export async function copyText(text: string): Promise<void> {
   await bridge().clipboard.write({ text });
 }
+
+/**
+ * Subscribes to one engine topic (`local-image://job`, `motion://progress`, ...). The shell forwards every
+ * unsolicited engine frame on its one engine channel as `{call: '$unsolicited', event}`; a topic event is
+ * `{event: 'topic', topic, payload}`. Resolves to the unsubscribe function. Rejects outside Tauri.
+ */
+export async function listenEngineTopic<T>(topic: string, handler: (payload: T) => void): Promise<() => void> {
+  return bridge().engine.onEvent((e) => {
+    if (e.call !== '$unsolicited') return;
+    const frame = e.event as { event?: string; topic?: string; payload?: unknown } | null;
+    if (frame?.event === 'topic' && frame.topic === topic) handler(frame.payload as T);
+  });
+}

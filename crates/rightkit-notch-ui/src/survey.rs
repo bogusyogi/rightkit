@@ -23,6 +23,15 @@ pub struct Request {
     pub own: Vec<isize>,
 }
 
+impl Request {
+    /// The survey of `panels`, with them and the host's other window `card` counted as its own.
+    pub fn new(panels: Vec<(isize, Bounds)>, card: Option<isize>) -> Self {
+        let mut own: Vec<isize> = panels.iter().map(|panel| panel.0).collect();
+        own.extend(card);
+        Self { panels, own }
+    }
+}
+
 /// What the host supplies to the worker.
 pub trait Host: Send + Sync + 'static {
     type Sample: Send + 'static;

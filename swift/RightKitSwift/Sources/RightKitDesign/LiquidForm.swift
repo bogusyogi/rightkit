@@ -9,6 +9,25 @@ public enum LiquidState: Hashable, Sendable {
     case listening
     case done
 
+    /// From a row id such as `<prefix>needs:2`. A word it does not know rests; an id without the prefix is nil.
+    public init?(rowID: String, prefix: String) {
+        guard rowID.hasPrefix(prefix) else { return nil }
+        let token = rowID.dropFirst(prefix.count).split(separator: ":")
+        switch token.first {
+        case "needs": self = .needsYou(token.count > 1 ? Int(token[1]) ?? 0 : 0)
+        case "working": self = .working
+        case "listening": self = .listening
+        case "done": self = .done
+        default: self = .resting
+        }
+    }
+
+    /// How many questions wait.
+    public var waiting: Int {
+        if case .needsYou(let count) = self { return count }
+        return 0
+    }
+
     var morphHalfPeriod: Double {
         switch self {
         case .resting, .done: 4

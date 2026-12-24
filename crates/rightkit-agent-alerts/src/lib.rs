@@ -2,6 +2,7 @@
 //! its own record of which limits it has already announced.
 
 pub mod center;
+pub mod home;
 pub mod levels;
 pub mod plugin_asks;
 pub mod queue;

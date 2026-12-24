@@ -433,6 +433,76 @@ fn bad_hash_and_low_disk_never_activate() {
 }
 
 #[test]
+fn preflight_asks_for_the_second_copy_of_the_file_being_downloaded() {
+    let (small, large) = (blob(3, 100_000), blob(4, 200_000));
+    let mut routes = HashMap::new();
+    routes.insert("/small.bin".into(), small.clone());
+    routes.insert("/large.bin".into(), large.clone());
+    let server = serve(routes, vec![]);
+    let spec = ModelSpec::new(
+        "demo",
+        vec![RevisionSpec {
+            revision: "1".into(),
+            quant: Some("q4".into()),
+            files: vec![
+                file("small.bin", format!("{}/small.bin", server.base), &small),
+                file("large.bin", format!("{}/large.bin", server.base), &large),
+            ],
+            requirements: Default::default(),
+            measured: vec![],
+        }],
+    )
+    .with_label("Demo");
+    let tmp = tempfile::tempdir().unwrap();
+    let store = local(Store::new(tmp.path(), "test-app"));
+
+    // The small file stays (100k) while the large one is on disk twice (400k).
+    let mut o = opts("1");
+    o.free_bytes_override = Some(499_999);
+    assert_eq!(
+        store.install(&spec, &o, |_| {}).unwrap_err().code,
+        ErrorCode::DiskSpace
+    );
+    assert!(server.log.lock().unwrap().is_empty());
+    o.free_bytes_override = Some(500_000);
+    store.install(&spec, &o, |_| {}).unwrap();
+}
+
+#[test]
+fn a_killed_downloads_temp_is_never_installed_and_does_not_outlive_an_upgrade() {
+    let fx = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = local(Store::new(tmp.path(), "test-app"));
+    let plant = |path: std::path::PathBuf| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"half a model").unwrap();
+        path
+    };
+    // The names a killed process leaves beside `model.bin`.
+    let temp = ".model.bin.rktmp-4242-0-1a2b-0";
+
+    let staging = tmp.path().join(".incoming/demo.staging");
+    plant(staging.join("1@q4").join(temp));
+    let out = store.install(&fx.spec, &opts("1"), |_| {}).unwrap();
+    assert!(!out.dir.join(temp).exists(), "installed with the model");
+
+    // One already carried into the entry, one in an older revision's staging.
+    let carried = plant(out.dir.join(temp));
+    let stale = plant(staging.join("0@q4").join(temp));
+    let part = plant(staging.join("0@q4/model.bin.part"));
+    // Not this crate's: another file's temp, and a name that only holds the marker.
+    let others = plant(out.dir.join(".notes.rktmp-4242-0-1a2b-0"));
+    let lookalike = plant(out.dir.join(".model.bin.rktmp-1-final"));
+
+    let up = store.install(&fx.spec, &opts("2"), |_| {}).unwrap();
+    assert!(!carried.exists() && !up.dir.join(temp).exists());
+    assert!(!stale.exists());
+    assert!(part.exists(), "a resumable partial stays");
+    assert!(up.dir.join(others.file_name().unwrap()).exists());
+    assert!(up.dir.join(lookalike.file_name().unwrap()).exists());
+}
+
+#[test]
 fn hostile_ids_and_keys_cannot_leave_the_store_root() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("models");

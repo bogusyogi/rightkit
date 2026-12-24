@@ -261,6 +261,7 @@
     "reasons": {
       "image_no_ref": "No product reference set; image handoff will start from text and may drift.",
       "video_no_ref": "Seedance video handoff requires a product reference/start frame.",
+      "video_local_ref": "Seedance video handoff needs the start frame as an https link; a file on this computer cannot be sent.",
       "video_aspect": "Seedance renders 16:9 or 9:16; {aspect} is sent as {sent} and cropped in post.",
       "voice_no_script": "Voice handoff requires a generated script.",
       "image_aspect": "{aspect} is not a native image ratio; the hero frame is generated at {sent}."

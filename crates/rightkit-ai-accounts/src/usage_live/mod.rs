@@ -2,10 +2,11 @@
 //! the extra command-line profiles and the other accounts' last readings.
 //!
 //! The host gives its words ([`Wording`]), its switches, log, account book and Desktop cache
-//! ([`UsageHost`]) and its names ([`UsageConfig`]). The Codex sign-in file is read by the host.
+//! ([`UsageHost`]) and its names ([`UsageConfig`]).
 
 mod engine;
 mod model;
+mod saved;
 mod sources;
 
 pub use engine::{
@@ -17,7 +18,8 @@ pub use model::{
     Wording, age, claude_windows, codex_credits_text, codex_windows, daily_pace, pace_figure,
     unknown_past_reset,
 };
+pub use saved::{last_saved_reading, record_reading};
 pub use sources::{
-    CREDENTIAL_MAX_BYTES, CodexTokens, RESPONSE_MAX_BYTES, claude_reset_credits, codex_home, home,
-    https_client, https_get, read_small_json,
+    CREDENTIAL_MAX_BYTES, RESPONSE_MAX_BYTES, claude_reset_credits, codex_home, home, https_client,
+    https_get, read_small_json,
 };

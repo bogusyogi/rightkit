@@ -52,6 +52,7 @@ pub mod guest_duty;
 pub mod host;
 pub mod host_support;
 pub mod identity;
+pub mod join_admission;
 pub mod join_request;
 pub mod join_token;
 pub mod link;

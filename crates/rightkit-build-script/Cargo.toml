@@ -14,6 +14,7 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 default = []
 swift = ["dep:rightkit-child-process"]
 windows-resources = ["dep:embed-resource"]
+windows-icon = ["dep:rightkit-child-process"]
 
 [dependencies]
 rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process", optional = true }

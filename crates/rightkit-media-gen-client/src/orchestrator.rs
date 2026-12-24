@@ -36,16 +36,18 @@ use crate::models::{ModelCatalog, SpecViolation};
 pub const DEFAULT_CONSUMER: &str = "rightkit";
 /// `generate` error codes that mean no job was created and retrying the same
 /// request cannot help.
-const PERMANENT_GENERATE_ERRORS: [&str; 8] = [
+const PERMANENT_GENERATE_ERRORS: [&str; 6] = [
     "invalid_input",
     "invalid_request",
     "bad_input",
     "unknown_provider",
     "unknown_model",
-    "no_credentials",
-    "spend_cap",
     "unknown_command",
 ];
+/// `generate` error codes that mean no job was created and that the user can put right: a key is
+/// stored, the limit is raised. The request is journaled as failed, so `recover` never spends on
+/// its own, and submitting it again asks the engine again.
+const USER_FIXABLE_GENERATE_ERRORS: [&str; 2] = ["no_credentials", "spend_cap"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Submission {
@@ -263,11 +265,14 @@ impl<R: Runner> Orchestrator<R> {
         }
         if entry.state == RequestState::Failed {
             let e = entry.error.clone().unwrap_or(Value::Null);
-            return Err(Error::RequestFailed {
-                request_id: rid.clone(),
-                code: e["code"].as_str().unwrap_or("unknown").into(),
-                message: e["message"].as_str().unwrap_or("").into(),
-            });
+            let code = e["code"].as_str().unwrap_or("unknown");
+            if !USER_FIXABLE_GENERATE_ERRORS.contains(&code) {
+                return Err(Error::RequestFailed {
+                    request_id: rid.clone(),
+                    code: code.into(),
+                    message: e["message"].as_str().unwrap_or("").into(),
+                });
+            }
         }
         if lookup_first {
             if let Some(job) = self.find_job(rid)? {
@@ -278,6 +283,19 @@ impl<R: Runner> Orchestrator<R> {
                     deduplicated: true,
                 });
             }
+        }
+        if entry.state == RequestState::Failed {
+            // Pending again before the engine is asked: when the answer is lost, `recover` must
+            // find the job this call may have bought.
+            self.journal.update(|d| {
+                if let Some(e) = d.requests.get_mut(rid) {
+                    if e.job_id.is_none() {
+                        e.state = RequestState::Pending;
+                        e.error = None;
+                    }
+                }
+                Ok(())
+            })?;
         }
         let spec = GenerateSpec {
             kind: entry.kind,
@@ -327,7 +345,8 @@ impl<R: Runner> Orchestrator<R> {
                 })
             }
             Err(Error::Engine { code, message })
-                if PERMANENT_GENERATE_ERRORS.contains(&code.as_str()) =>
+                if PERMANENT_GENERATE_ERRORS.contains(&code.as_str())
+                    || USER_FIXABLE_GENERATE_ERRORS.contains(&code.as_str()) =>
             {
                 let err = json!({"code": code, "message": message});
                 self.journal.update(|d| {

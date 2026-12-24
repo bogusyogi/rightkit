@@ -18,3 +18,5 @@ pub mod services;
 pub mod tasklist;
 #[cfg(windows)]
 pub mod window_layout;
+#[cfg(windows)]
+pub mod window_shortcuts;
