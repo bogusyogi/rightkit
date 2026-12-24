@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.6 (unpublished)
+- `place`: append, narration, music bed, B-roll splice and silent windows for media under `media/`, with host-named tracks, `short_hash` and `bounded_source_end`. A still refuses a hash that is not 64 hex digits and an image outside `media/`. Not compiled.
+
 ## 0.1.5 (unpublished)
 
 - New, additive (feature `bundle`, off by default): `bundle` owns `bundle.export` and `bundle.import`, portable project bundles moved from CutRight. The host supplies the manifest kind, engine version, staging prefix and `BundleLimits`. Requires `rightkit-fs` 0.5.6. Not compiled.

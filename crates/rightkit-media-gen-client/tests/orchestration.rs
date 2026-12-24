@@ -11,8 +11,8 @@ use rightkit_engine_host::call::CallError;
 use rightkit_fs::digest::sha256_bytes;
 use rightkit_media_gen_client::orchestrator::{Orchestrator, WaitOptions};
 use rightkit_media_gen_client::{
-    Error, GenerateSpec, JobListQuery, MediaKind, ProcessRunner, RawOutput, RequestEntry,
-    RequestState, Runner,
+    Commit, Error, GenerateSpec, JobListQuery, MediaKind, ProcessRunner, RawOutput, Recovery,
+    RequestEntry, RequestState, Runner,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -1205,4 +1205,65 @@ fn without_the_capability_labels_are_enforced_and_no_default_is_added() {
     )
     .unwrap();
     assert!(o.request("req-no-default").unwrap().params["duration"].is_null());
+}
+
+#[test]
+fn an_uncommitted_import_is_held_until_recovery_commits_it_once() {
+    let h = harness();
+    let o = h.orchestrator();
+    let rid = finished_request(&o);
+    o.import_unacked(&rid).unwrap();
+    // The host stopped here. Another operation's retry of acks must leave this one.
+    assert_eq!(o.flush_acks().unwrap(), 0);
+    assert!(!o.imports().unwrap()[0].acked);
+
+    let failed = o
+        .recover_results::<(), &str>(None, false, |_, _| Err("no room"))
+        .unwrap();
+    assert!(
+        matches!(failed.as_slice(), [(id, Recovery::CommitFailed { .. })] if *id == rid),
+        "{failed:?}"
+    );
+    assert!(!o.imports().unwrap()[0].acked);
+
+    let done = o
+        .recover_results::<(), &str>(None, false, |_, records| {
+            assert_eq!(records.len(), 1);
+            Ok(Commit::Done(()))
+        })
+        .unwrap();
+    assert!(
+        matches!(done.as_slice(), [(_, Recovery::Imported { assets: 1, .. })]),
+        "{done:?}"
+    );
+    assert!(o.imports().unwrap()[0].acked);
+    let again = o
+        .recover_results::<(), &str>(None, false, |_, _| Err("committed twice"))
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+}
+
+#[test]
+fn recovering_a_refused_request_buys_nothing_without_retry_failed() {
+    let h = harness();
+    let o = h.orchestrator();
+    h.fake.set(|st| st.refusal = Some("spend_cap"));
+    o.submit(&spec(), Some("req-cap")).unwrap_err();
+    h.fake.set(|st| st.refusal = None);
+
+    let out = o
+        .recover_results::<(), ()>(Some("req-cap"), false, |_, _| Ok(Commit::Done(())))
+        .unwrap();
+    assert!(
+        matches!(
+            out.as_slice(),
+            [(_, Recovery::Refused(Error::RequestFailed { .. }))]
+        ),
+        "{out:?}"
+    );
+    assert!(o
+        .client()
+        .job_status_by_request("req-cap")
+        .unwrap()
+        .is_none());
 }

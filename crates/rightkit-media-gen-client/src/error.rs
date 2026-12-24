@@ -99,6 +99,43 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+impl Error {
+    /// The code a host reports this error under on its own wire. `engine` is the engine's app
+    /// id and prefixes the codes that are about the engine itself.
+    pub fn wire_code(&self, engine: &str) -> String {
+        let about_engine = |what: &str| format!("{engine}_{what}");
+        match self {
+            Error::ContractVersion { .. } | Error::MissingCapability { .. } => {
+                about_engine("outdated")
+            }
+            Error::BadOutput { command, .. } if command.starts_with("generated-source") => {
+                if command.contains("manifest") {
+                    "bad_input".into()
+                } else {
+                    "import_failed".into()
+                }
+            }
+            Error::Spawn { .. }
+            | Error::Timeout { .. }
+            | Error::EngineExit { .. }
+            | Error::BadOutput { .. } => about_engine("unavailable"),
+            Error::Engine { .. } | Error::RequestFailed { .. } => about_engine("rejected"),
+            Error::InvalidParams { .. } | Error::BadId(_) | Error::RequestConflict { .. } => {
+                "bad_input".into()
+            }
+            Error::JobNotSuccessful { .. } => "job_failed".into(),
+            Error::ResultCleaned { .. } => "result_cleaned".into(),
+            Error::SourceMissing { .. }
+            | Error::ShaMismatch { .. }
+            | Error::SizeMismatch { .. } => "import_failed".into(),
+            Error::WaitCancelled { .. } => "cancelled".into(),
+            Error::WaitTimeout { .. } => "wait_timeout".into(),
+            Error::JournalCorrupt { .. } => "journal_corrupt".into(),
+            _ => about_engine("error"),
+        }
+    }
+}
+
 impl From<rightkit_engine_host::call::CallError> for Error {
     fn from(e: rightkit_engine_host::call::CallError) -> Self {
         use rightkit_engine_host::call::CallError as C;

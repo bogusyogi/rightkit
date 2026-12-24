@@ -4,7 +4,7 @@
 //! identities and artifact hashes before returning project-owned media copies.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rightkit_fs::digest::{blake3_file, sha256_file, sha256_file_with_len};
 use rightkit_fs::{copy_verified_with_digest, AtomicWriteOptions, DigestAlgorithm};
@@ -155,10 +155,7 @@ pub fn import_generated_source(
     let manifest_sha256 = rightkit_fs::digest::sha256_bytes(&manifest_bytes);
     let imports_dir = project.join("imports");
     fs::create_dir_all(&imports_dir).map_err(crate::error::io(&imports_dir))?;
-    let record_path = imports_dir.join(format!(
-        "generated-source-{}.json",
-        safe_name(&manifest.job_id)
-    ));
+    let record_path = record_path(project, &manifest.job_id);
     if record_path.is_file() {
         let existing: ImportedGeneratedSource = serde_json::from_slice(
             &fs::read(&record_path).map_err(crate::error::io(&record_path))?,
@@ -225,6 +222,103 @@ pub fn import_generated_source(
     rightkit_fs::atomic_write(&record_path, &encoded)
         .map_err(|e| crate::error::io(&record_path)(e.into()))?;
     Ok(result)
+}
+
+/// Where the project keeps the record of one generated source.
+pub fn record_path(project: &Path, job_id: &str) -> PathBuf {
+    project
+        .join("imports")
+        .join(format!("generated-source-{}.json", safe_name(job_id)))
+}
+
+/// The identity of a manifest held in a record: the SHA-256 of its compact JSON.
+pub fn manifest_sha256(manifest: &GeneratedSourceManifest) -> Result<String> {
+    let encoded = serde_json::to_vec(manifest).map_err(|e| Error::BadOutput {
+        command: "generated-source manifest".into(),
+        detail: e.to_string(),
+    })?;
+    Ok(rightkit_fs::digest::sha256_bytes(&encoded))
+}
+
+/// Replaces the record of a generated source, atomically.
+pub fn save_record(project: &Path, record: &ImportedGeneratedSource) -> Result<()> {
+    let path = record_path(project, &record.manifest.job_id);
+    let bytes = serde_json::to_vec_pretty(record).map_err(|e| Error::BadOutput {
+        command: "generated-source journal".into(),
+        detail: e.to_string(),
+    })?;
+    rightkit_fs::atomic_write(&path, &bytes).map_err(|e| crate::error::io(&path)(e.into()))
+}
+
+/// The generated source an engine result carries, if it carries one: the result's assets are
+/// checked against the embedded shot manifest, and the record is written beside the journal.
+/// Worker artifact paths are provenance only; the project's imported copies are matched by
+/// worker artifact id, role, SHA-256, size and MIME.
+pub fn generated_source_from_records(
+    project: &Path,
+    records: &[crate::ImportRecord],
+) -> Result<Option<ImportedGeneratedSource>> {
+    validate_result_assets(records)?;
+    let Some(value) = records.iter().find_map(|record| {
+        record
+            .media
+            .get("metadata")?
+            .get("generated_source")
+            .cloned()
+    }) else {
+        return Ok(None);
+    };
+    let bad = |command: &str, detail: String| Error::BadOutput {
+        command: command.into(),
+        detail,
+    };
+    let manifest: GeneratedSourceManifest = serde_json::from_value(value)
+        .map_err(|e| bad("generated-source manifest", e.to_string()))?;
+    let mut artifacts = Vec::with_capacity(manifest.artifacts.len());
+    for artifact in &manifest.artifacts {
+        let record = records
+            .iter()
+            .find(|record| record.media["artifact_id"] == artifact.id)
+            .ok_or_else(|| {
+                bad(
+                    "generated-source result",
+                    format!("result is missing artifact {}", artifact.id),
+                )
+            })?;
+        artifacts.push(ImportedGeneratedArtifact {
+            artifact_id: artifact.id.clone(),
+            role: artifact.role.clone(),
+            media_rel: record.media_rel.clone(),
+            sha256: record.sha256.clone(),
+            blake3: record.blake3.clone(),
+            bytes: record.bytes,
+            mime: record.mime.clone(),
+        });
+    }
+    let imported = ImportedGeneratedSource {
+        manifest_sha256: manifest_sha256(&manifest)?,
+        source_binding_path: manifest.source.path.clone(),
+        manifest,
+        artifacts,
+    };
+    let path = record_path(project, &imported.manifest.job_id);
+    if path.is_file() {
+        let existing: ImportedGeneratedSource = serde_json::from_slice(
+            &fs::read(&path).map_err(|e| bad("generated-source journal", e.to_string()))?,
+        )
+        .map_err(|e| Error::JournalCorrupt {
+            path: path.clone(),
+            detail: e.to_string(),
+        })?;
+        if existing.manifest_sha256 != imported.manifest_sha256 {
+            return Err(bad(
+                "generated-source manifest",
+                "generated-source job id is already bound to another manifest".into(),
+            ));
+        }
+    }
+    save_record(project, &imported)?;
+    Ok(Some(imported))
 }
 
 fn validate_manifest(m: &GeneratedSourceManifest) -> Result<()> {
