@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- **Data loss:** `POST /skills/install` answers 409 when another skill has that name, instead of overwriting it; the same text again is no change. Quarantining a proposal replaces only a text the store wrote itself, else 409, and keeps the replaced text in the version record (`previousContent`). Not compiled. (audit 001-1)
 - A CLI sub-agent given an existing branch works on it as it stands; before, the branch was reset to the parent's HEAD and lost its unpushed commits. `cleanup` removes only a checkout made for a sub-agent, after the last sub-agent in it has finished, and only when no work in it would be lost; `worktreeNote` in the answer, or the error of a sub-agent that failed, says when it was kept. Git runs off the async threads, and one that hangs holds up only the CLI sub-agents with a worktree in the same repository.
 - The worktree of a native sub-agent goes through the same check before it is removed. It now also sees new files that `status.showUntrackedFiles=no` hides, unfinished rebases and merges, commits the sub-agent made and left, and another worktree inside.
 - Docs: the start-up steps name `rightkit_agent_config::remove_inherited_provider_hooks` instead of a list of variables. (bogusyogi/coderight#567)

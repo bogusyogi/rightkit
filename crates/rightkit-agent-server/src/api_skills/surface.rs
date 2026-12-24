@@ -7,6 +7,7 @@ include!("commands_inventory.rs");
 include!("types.rs");
 include!("handlers_basic.rs");
 include!("governance.rs");
+include!("skill_write.rs");
 include!("benchmark.rs");
 include!("lifecycle.rs");
 include!("runtime_context.rs");

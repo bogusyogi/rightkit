@@ -33,10 +33,7 @@ async fn create_skill_proposal_handler(
         return Err(StatusCode::CONFLICT);
     }
     let now = unix_timestamp_secs();
-    let content_hash = format!(
-        "sha256:{}",
-        rightkit_fs::digest::sha256_bytes(body.content.as_bytes())
-    );
+    let content_hash = skill_content_hash(&body.content);
     let proposal = SkillProposalRecord {
         id: id.clone(),
         slug: slug.clone(),
@@ -97,50 +94,7 @@ async fn quarantine_skill_proposal_handler(
     std::fs::create_dir_all(&dir).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let skill_path = dir.join(format!("{}.md", proposal.slug));
     ensure_skill_path_is_managed(&state.skill_dirs, &skill_path)?;
-    let existing = rightkit_agent_skills::manifest::read_bounded_skill_source(&skill_path);
-    let parent_hash = existing.map(|content| {
-        format!(
-            "sha256:{}",
-            rightkit_fs::digest::sha256_bytes(content.as_bytes())
-        )
-    });
-    let content = proposal_content_for_quarantine(&proposal);
-    std::fs::write(&skill_path, &content).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let now = unix_timestamp_secs();
-    let next_version = next_skill_version(&store, &proposal.slug);
-    let version = SkillVersionRecord {
-        id: format!("{}-v{}", proposal.slug, next_version),
-        slug: proposal.slug.clone(),
-        version: next_version,
-        content_hash: format!(
-            "sha256:{}",
-            rightkit_fs::digest::sha256_bytes(content.as_bytes())
-        ),
-        parent_hash,
-        proposal_id: Some(proposal.id.clone()),
-        change_reason: body
-            .reason
-            .as_deref()
-            .map(str::trim)
-            .filter(|reason| !reason.is_empty())
-            .unwrap_or("proposal quarantined")
-            .chars()
-            .take(500)
-            .collect(),
-        created_at_unix_secs: now,
-    };
-    store.proposals[index].status = SkillProposalStatus::Quarantined;
-    store.proposals[index].updated_at_unix_secs = now;
-    store.versions.push(version.clone());
-    store.audit_log.push(governance_audit_entry(
-        "proposal",
-        &proposal.id,
-        Some(&proposal.slug),
-        "quarantine",
-        body.reason.as_deref(),
-        false,
-    ));
-    write_skill_governance_store(&path, &store)?;
+    let version = quarantine_proposal(&dir, &path, &mut store, index, body.reason.as_deref())?;
     let (item, content) =
         load_skill_item(&proposal.slug, &skill_path, &dir, "file").ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(serde_json::json!({

@@ -86,9 +86,8 @@ async fn install_skill_handler(
         .or_else(|| default_skills_dirs().into_iter().next())
         .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     std::fs::create_dir_all(&dir).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let path = dir.join(format!("{slug}.md"));
-    let content = render_installed_skill(&slug, body);
-    std::fs::write(&path, content).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    ensure_skill_path_is_managed(std::slice::from_ref(&dir), &dir.join(format!("{slug}.md")))?;
+    let path = create_skill_file(&dir, &slug, &render_installed_skill(&slug, body))?;
     let (item, _) = load_skill_item(&slug, &path, &dir, "file").ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(serde_json::json!({
         "installed": true,
