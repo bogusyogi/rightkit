@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Breaking:** `saveSkill` takes `expectedFingerprint`; `SkillReadResponse` and `SkillSaveResponse` have `fingerprint`.
 
 - `SkillVersionRecord` has `previousContent`, the text a quarantine replaced.
 - Added `runCommand` and `CommandActionHandlers` (run a slash command, carry out its action, and say what output to show), `parseToolList`, and an optional deadline on `executeCommand`.

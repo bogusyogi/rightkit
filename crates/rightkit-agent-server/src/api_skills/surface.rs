@@ -13,3 +13,4 @@ include!("runtime_context.rs");
 include!("files.rs");
 include!("rendering_provenance.rs");
 include!("skill_write.rs");
+include!("bundled.rs");

@@ -13,43 +13,14 @@ use std::path::{Path as FsPath, PathBuf};
 use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
-/// Write the host's bundled skills ([`crate::host_options::bundled_skills`]) under the state root
-/// once per process and return that folder, or `None` when the host bundles none. A new build
-/// rewrites them (its digest differs from the one recorded); a restart of the same build leaves
-/// them alone, so a lifecycle change a user made to one survives.
-fn bundled_skills_dir() -> Option<PathBuf> {
-    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let bundled = crate::host_options::bundled_skills();
-        if bundled.is_empty() {
-            return None;
-        }
-        let root = rightkit_agent_config::state_root()?.join("bundled-skills");
-        let digest = {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            bundled.hash(&mut hasher);
-            format!("{:016x}", hasher.finish())
-        };
-        let marker = root.join(".digest");
-        let current = std::fs::read_to_string(&marker).ok();
-        let complete = bundled
-            .iter()
-            .all(|(slug, _)| root.join(slug).join("SKILL.md").is_file());
-        if current.as_deref().map(str::trim) != Some(digest.as_str()) || !complete {
-            for (slug, text) in bundled {
-                let dir = root.join(slug);
-                std::fs::create_dir_all(&dir).ok()?;
-                std::fs::write(dir.join("SKILL.md"), text).ok()?;
-            }
-            std::fs::write(&marker, &digest).ok()?;
-        }
-        Some(root)
-    })
-    .clone()
+pub(crate) fn default_skills_dirs() -> Vec<PathBuf> {
+    let mut dirs = users_skills_dirs();
+    dirs.extend(bundled_skills_dir());
+    dirs
 }
 
-pub(crate) fn default_skills_dirs() -> Vec<PathBuf> {
+/// The skill folders that are the user's own; a skill the user makes or changes goes into the first.
+fn users_skills_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(root) = rightkit_agent_config::state_root() {
         dirs.push(root.join("skills"));
@@ -63,9 +34,6 @@ pub(crate) fn default_skills_dirs() -> Vec<PathBuf> {
             // The user's own Claude Code skills folder, read the same way.
             dirs.push(rightkit_agent_skills::user_claude_skill_dir(&home));
         }
-    }
-    if let Some(bundled) = bundled_skills_dir() {
-        dirs.push(bundled);
     }
     dirs
 }

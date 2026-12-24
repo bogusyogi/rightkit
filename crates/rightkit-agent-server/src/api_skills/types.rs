@@ -71,6 +71,8 @@ struct SkillProvenanceReviewResponse {
 #[serde(rename_all = "camelCase")]
 struct SaveSkillRequest {
     content: String,
+    /// The `fingerprint` of the text the client read; another one on disk answers 409.
+    expected_fingerprint: String,
     enabled: Option<bool>,
 }
 
