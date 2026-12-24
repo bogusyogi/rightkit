@@ -1,13 +1,12 @@
 //! The state and command files, and the files a transfer saved.
 
 use super::state::{self, State};
+use crate::hub_client::{COMMANDS_DIR, STATE_FILE};
 use rightkit_child_process::reveal::{PathScope, open, reveal};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const STATE_FILE: &str = "share-state.json";
-const COMMAND_DIR: &str = "share-commands";
 const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
 
 /// The state file's modification time and length, by which a change is noticed.
@@ -48,7 +47,7 @@ pub fn next_sequence() -> u64 {
 
 /// Writes one command for the service. True when the file is in place.
 pub fn write_command(dir: &Path, body: &str) -> bool {
-    let dir = dir.join(COMMAND_DIR);
+    let dir = dir.join(COMMANDS_DIR);
     if std::fs::create_dir_all(&dir).is_err() {
         return false;
     }
@@ -115,6 +114,16 @@ pub fn folder_name(path: &str) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string())
+}
+
+/// A received path as a row names it: the name, and for a file the size `size_text` words.
+pub fn sized_label(path: &str, size_text: impl FnOnce(u64) -> String) -> String {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            format!("{}  \u{b7}  {}", folder_name(path), size_text(meta.len()))
+        }
+        _ => folder_name(path),
+    }
 }
 
 pub fn is_image_path(path: &Path) -> bool {

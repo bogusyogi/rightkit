@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { colorFor, initialOf } from "../lib/mail.js";
 import { plainToHtml, replaceSignatureBlock } from "../lib/html.js";
-import { splitRecipientList } from "../lib/composeSession.js";
+import { ATTACHMENTS_MAX_MB, splitRecipientList } from "../lib/composeSession.js";
 import { createSuggestionSearch } from "../lib/suggestionSearch.js";
 import { mailLabels } from "../lib/host.js";
 import { useAppStore, composeEditorRef } from "../store/index.js";
@@ -47,7 +47,6 @@ export type RecipientSuggestion =
     });
 
 /** Gmail's own limit for the files of one message. */
-const ATTACHMENTS_MAX_MB = 25;
 
 function byteSize(a: OutAttachment): number {
   return (a.dataB64.length * 3) / 4;

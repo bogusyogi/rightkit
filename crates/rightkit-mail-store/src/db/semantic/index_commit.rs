@@ -328,6 +328,19 @@ mod tests {
     }
 
     #[test]
+    fn a_rewind_to_an_early_row_still_finishes() {
+        let conn = conn_with_schema();
+        seed_messages(&conn, "a1", 10);
+        let e = emb("fake-v1");
+        while run_index_step(&conn, &conn, "a1", &e).unwrap() > 0 {}
+        crate::db::semantic::invalidate::invalidate_messages(&conn, "a1", &["m2".to_string()])
+            .unwrap();
+        while run_index_step(&conn, &conn, "a1", &e).unwrap() > 0 {}
+        assert_eq!(vec_count(&conn), 10);
+        assert!(storage::get_index_state(&conn, "a1").unwrap().done);
+    }
+
+    #[test]
     fn rewind_during_commit_skips_no_rows() {
         let conn = conn_with_schema();
         seed_messages(&conn, "a1", 60);

@@ -1,8 +1,12 @@
 # Changelog
 
 ## 0.1.6
+- `HelloOwnerKey` no longer replaces the enrolled key when its status or the local public key cannot be read; it returns the error. Written, not compiled.
 
+- New modules `worker`, `owner_queue`, `browser_queue`, `phone_queue`, `pairing_queue` and `inbox_queue`, moved from a host: the threads that poll the waiting lists, choose the card and carry the owner's answer. `CallFailure` carries the failure text and tells "never reached" from "unknown"; `Engine::poll`; `PinStep`, `Why::text`, `pending::dollars`, `Payment::card_text`; `CardQueue::dismiss_shown` returns the ids it took down. Not compiled or run.
+- Fix (audit rightkit-033-2): `AskQueue::present` answers `Show` again when the number of asks waiting behind the shown one changes; it answered `Keep`, so the card kept a stale count. Not compiled or run.
 - Additive, written, not compiled: `phone_held` (signed phone approvals over a host trait) and the answer words in `phone_challenge`.
+- Additive, moved from an app, written, not compiled: `owner_proof` (the parameters of an owner's change) and, on Windows, `hello_owner_key::HelloOwnerKey` (enrol, bind and sign with the Windows Hello owner-check key through the engine). Written, not compiled.
 - New module `key_file_write` (Unix): the root-owned phone key file change through `sudo`, with the read-back and restore, taken over from the app. Not compiled.
 - New module `pending_queue`, moved from a host: `CardQueue` and `AskQueue` (which waiting request the approval card shows), `UnlockWays`. New module `unlock`: the deny, signed and PIN approval, settings repair and PIN reset calls, confirmed by the engine's reply. Not compiled or run.
 - New module `pending`: the open approval requests (with the ten-minute expiry), payment claims, waiting privileged commands, phone message asks and the decision confirmation check, moved from Pulse's Windows shell.

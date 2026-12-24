@@ -75,6 +75,14 @@ pub struct StreamingConfig {
     pub min_write_interval_ms: u64,
 }
 
+impl StreamingConfig {
+    /// The bounds the dictation apps ship with.
+    pub const STANDARD: Self = Self {
+        probe_budget_ms: 400,
+        min_write_interval_ms: 250,
+    };
+}
+
 /// What the host supplies to streaming insertion.
 #[derive(Clone, Copy)]
 pub struct StreamingHost {

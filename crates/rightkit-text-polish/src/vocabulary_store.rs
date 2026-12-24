@@ -24,6 +24,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const NOT_LOADED: &str = "vocabulary file could not be read at load; not overwriting it";
+
 /// What the host decides: the file location (asked on every load and save, so a host whose data
 /// directory can change keeps working) and the whole-file replace used to save.
 /// Host callbacks must not reenter operations on this store: path resolution can run
@@ -90,11 +92,19 @@ impl PersistedVocabulary {
     /// The disk-write step of `mutate`.
     fn persist(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         if self.queue.persist_refused() {
-            return Err(
-                "vocabulary file could not be read at load; not overwriting it".to_string(),
-            );
+            return Err(NOT_LOADED.to_string());
         }
         self.persist_atomic(path, bytes)
+    }
+
+    /// Fails when the file existed at load and could not be read or parsed: the list is then
+    /// empty, not what the user has, and is never saved. Writes nothing.
+    pub fn check_loaded(&self) -> Result<(), String> {
+        drop(self.lock());
+        if self.queue.persist_refused() {
+            return Err(NOT_LOADED.to_string());
+        }
+        Ok(())
     }
 
     /// Mutate the store under its lock, persist the serialized snapshot on disk after releasing
@@ -272,6 +282,26 @@ mod tests {
 
         assert_eq!(saved(&scratch("failure")).entries.len(), 2);
         std::fs::remove_file(scratch("failure")).unwrap();
+    }
+
+    #[test]
+    fn the_load_check_writes_nothing() {
+        static VOCABULARY: PersistedVocabulary = PersistedVocabulary::new(VocabularyHost {
+            path: || scratch("loaded"),
+            write: |path, bytes| std::fs::write(path, bytes),
+        });
+        static UNREADABLE: PersistedVocabulary = PersistedVocabulary::new(VocabularyHost {
+            path: || scratch("unreadable"),
+            write: |path, bytes| std::fs::write(path, bytes),
+        });
+        let _ = std::fs::remove_file(scratch("loaded"));
+        std::fs::write(scratch("unreadable"), "not json").unwrap();
+
+        assert_eq!(VOCABULARY.check_loaded(), Ok(()));
+        assert!(!scratch("loaded").exists());
+        assert!(UNREADABLE.check_loaded().is_err());
+        assert_eq!(std::fs::read(scratch("unreadable")).unwrap(), b"not json");
+        std::fs::remove_file(scratch("unreadable")).unwrap();
     }
 
     #[test]

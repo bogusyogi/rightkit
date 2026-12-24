@@ -7,7 +7,7 @@ interface Props {
   src: string;
   /** Saves the exported PNG (white = repaint, source pixel size) and resolves to its local file path. */
   onSave: (png: Blob) => Promise<string>;
-  /** Called with the saved mask path, or null when the mask is cleared or the source changes. */
+  /** Called with the saved mask path, or null as soon as the mask or the source is no longer the saved one. */
   onChange: (path: string | null) => void;
   disabled?: boolean;
 }
@@ -22,11 +22,22 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
   const [invert, setInvert] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  // Counts the changes, so that a save that ends after a later one is not taken for the current mask.
+  const edits = useRef(0);
+  const saved = useRef(false);
+  const changed = (mask: boolean) => {
+    edits.current += 1;
+    // A saved mask is taken back here: without a word the request would go out without one.
+    setNote(saved.current && mask ? 'Mask changed. Press "Use mask" again.' : null);
+    onChange(null);
+  };
 
   useEffect(() => {
     setInvert(false);
-    setNote(null);
-    onChange(null);
+    setHasMask(false);
+    saved.current = false;
+    changed(false);
+    return () => { edits.current += 1; onChange(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src]);
 
@@ -36,14 +47,18 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
       setNote('Paint the area to repaint first.');
       return;
     }
+    const at = edits.current;
+    saved.current = true;
     setBusy(true);
     setNote(null);
     try {
       const png = await painter.current.exportPng({ invert });
-      onChange(await onSave(png));
+      const path = await onSave(png);
+      if (edits.current !== at) return;
+      onChange(path);
       setNote('Mask saved.');
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      if (edits.current === at) setNote(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -53,7 +68,7 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
     <div className="gen-mask" role="group" aria-label="Mask">
       <div className="gen-refs-head">
         <span className="eyebrow">Mask · {invert ? 'unpainted area repaints' : 'painted area repaints'}</span>
-        <Button type="button" variant="ghost" aria-pressed={invert} onClick={() => setInvert((v) => !v)}>Invert</Button>
+        <Button type="button" variant="ghost" aria-pressed={invert} onClick={() => { setInvert(!invert); changed(hasMask || !invert); }}>Invert</Button>
         <Button type="button" variant="secondary" disabled={busy || disabled || (!hasMask && !invert)} onClick={() => void save()}>
           {busy ? 'Saving…' : 'Use mask'}
         </Button>
@@ -63,7 +78,7 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
         src={src}
         onMaskChange={(painted) => {
           setHasMask(painted);
-          if (!painted) onChange(null);
+          changed(painted || invert);
         }}
       />
       {note ? <Notice tone="warn" className="li-warn">{note}</Notice> : null}

@@ -2,6 +2,7 @@
 
 ## 0.1.10
 
+- `diagnosticReportText`, `diagnosticSourceLevel` and the `DiagnosticReport` types: a host's crash and log report. Moved from an app; additive. Written, not compiled.
 - `installRendererLogging`: logs `app_started` and `renderer_error` events with no message or stack. Additive.
 
 ## 0.1.9

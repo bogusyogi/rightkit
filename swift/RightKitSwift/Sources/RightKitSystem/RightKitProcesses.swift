@@ -72,6 +72,17 @@ public enum RightKitProcesses {
 
     public static func dockApps() -> [RightKitRunningApp] { dockApps(from: runningApps()) }
 
+    /// Dock apps with a bundle id, sorted by name as a person reads it, leaving out `excluding`.
+    public static func choosableApps(
+        from apps: [RightKitRunningApp] = runningApps(), excluding bundleIDs: Set<String>
+    ) -> [(id: String, name: String)] {
+        apps.compactMap { app -> (id: String, name: String)? in
+            guard app.isRegular, let id = app.bundleIdentifier, !bundleIDs.contains(id) else { return nil }
+            return (id, app.name ?? id)
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
     public static func isRunning(bundleIdentifier: String) -> Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
             .allSatisfy { $0.isTerminated }
@@ -242,13 +253,15 @@ public enum RightKitProcesses {
 
 #if os(macOS)
 extension RightKitProcesses {
-    /// Stops copies of a helper started before this process did, leaving out this process and
-    /// `sparing`. Blocking. Answers how many were stopped and how many of those needed SIGKILL.
-    public static func retireEarlier(executableSuffix suffix: String, sparing: pid_t?) -> (retired: Int, forced: Int) {
+    /// Stops the copies of a helper started before this process did that `matching` accepts, leaving out
+    /// this process and `sparing`. Blocking. Answers how many were stopped and how many of those needed SIGKILL.
+    public static func retireEarlier(
+        executableSuffix suffix: String, sparing: pid_t?, matching: (RightKitKernelProcess) -> Bool = { _ in true }
+    ) -> (retired: Int, forced: Int) {
         let me = getpid()
         let launched = startTime(pid: me) ?? Date()
         let stale = processes(withExecutableSuffix: suffix).filter {
-            $0.pid != me && $0.pid != sparing && $0.start < launched
+            $0.pid != me && $0.pid != sparing && $0.start < launched && matching($0)
         }
         guard !stale.isEmpty else { return (0, 0) }
         return (stale.count, stop(stale.map(\.pid)))

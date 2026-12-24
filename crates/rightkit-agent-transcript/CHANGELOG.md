@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- Fixed before its first release: a Claude Code user row that carries `toolUseResult` produced no events, so its `tool_result` blocks, failures included, never reached the miner. Now its `tool_result` blocks are kept and only its text is dropped, since that text is not something the user typed. Not compiled. (audit viewright-008-2)
 - Fixed before its first release (data loss): `peer_mirror::mirror` takes `ended`, the ids of devices whose pairing was revoked, and removes only their mirrors. A device missing from `peers` was enough before, so a registry that was missing or unreadable deleted every mirror. Not compiled.
 - Changed before its first release: `MirrorHost::revoked` returns `io::Result<()>`; when it fails, the mirror stays and the next call tries again. A renamed device keeps its mirror; it was treated as unpaired and its history deleted. New `peer_mirror::label_is_for`. Not compiled.
 - **Behaviour change:** `peer_mirror` calls `MirrorHost::revoked` also for a device whose pairing ended, and before the mirror is removed, so that a host can record the revocation. Not compiled.

@@ -1,4 +1,5 @@
 #if os(macOS)
+import CRightKitZstd
 import Foundation
 
 public struct ClaudeDesktopUsageCache: Sendable {
@@ -38,8 +39,7 @@ public struct ClaudeDesktopUsageCache: Sendable {
         }
     }
 
-    /// The host's zstd binding.
-    public enum Decompressed: Sendable {
+    private enum Decompressed {
         case frame(data: Data, frameSize: Int)
         /// The entry declares more than `maxDecompressedBytes`; not a format change.
         case oversized
@@ -47,28 +47,19 @@ public struct ClaudeDesktopUsageCache: Sendable {
         case invalid
     }
 
-    public typealias Decompressor = @Sendable (_ frame: [UInt8], _ maxBytes: Int) -> Decompressed
-
     public let directory: URL
-    private let decompressor: Decompressor
-    private let hasWindows: @Sendable (ClaudeUsageResponse) -> Bool
     private let log: @Sendable (String) -> Void
     private let note: @Sendable (_ understood: Bool) -> Void
 
     private let remembered = RememberedEntries()
 
     /// - Parameters:
-    ///   - hasWindows: whether the host shows anything for a response; an entry with nothing to show is skipped.
     ///   - log: receives fixed messages that carry no entry content.
     ///   - note: whether the newest usage entry of a full scan was understood.
     public init(directory: URL,
-                decompressor: @escaping Decompressor,
-                hasWindows: @escaping @Sendable (ClaudeUsageResponse) -> Bool,
                 log: @escaping @Sendable (String) -> Void,
                 note: @escaping @Sendable (_ understood: Bool) -> Void) {
         self.directory = directory
-        self.decompressor = decompressor
-        self.hasWindows = hasWindows
         self.log = log
         self.note = note
     }
@@ -239,7 +230,7 @@ public struct ClaudeDesktopUsageCache: Sendable {
             return nil
         }
         understood = understood ?? response.recognised
-        guard hasWindows(response) else { return nil }
+        guard response.hasLimitWindows else { return nil }
 
         let capturedAt = parsed.date ?? file.modified ?? now
         let result = Reading(
@@ -306,7 +297,7 @@ public struct ClaudeDesktopUsageCache: Sendable {
         let frame = Array(entry[bodyStart...])
         let body: Data
         let frameSize: Int
-        switch decompressor(frame, Self.maxDecompressedBytes) {
+        switch decompress(frame, maxBytes: Self.maxDecompressedBytes) {
         case let .frame(data, size):
             body = data
             frameSize = size
@@ -356,9 +347,35 @@ public struct ClaudeDesktopUsageCache: Sendable {
         return nil
     }
 
-    private struct Frame {
-        let data: Data
-        let frameSize: Int
+    private func decompress(_ bytes: [UInt8], maxBytes: Int) -> Decompressed {
+        guard !bytes.isEmpty else { return .oversized }
+
+        return bytes.withUnsafeBytes { source -> Decompressed in
+            let compressed = ZSTD_findFrameCompressedSize(source.baseAddress, source.count)
+            guard ZSTD_isError(compressed) == 0, compressed > 0, compressed <= source.count
+            else {
+                log("claude desktop cache: no complete zstd frame in entry")
+                return .invalid
+            }
+
+            let declared = ZSTD_getFrameContentSize(source.baseAddress, source.count)
+            if declared != ZSTD_CONTENTSIZE_UNKNOWN, declared != ZSTD_CONTENTSIZE_ERROR,
+               declared > UInt64(maxBytes) {
+                log("claude desktop cache: entry declares an oversized body")
+                return .oversized
+            }
+
+            var output = [UInt8](repeating: 0, count: maxBytes)
+            let written = output.withUnsafeMutableBytes { destination in
+                ZSTD_decompress(destination.baseAddress, destination.count,
+                                source.baseAddress, compressed)
+            }
+            guard ZSTD_isError(written) == 0, written > 0, written <= output.count else {
+                log("claude desktop cache: zstd frame did not decode")
+                return .invalid
+            }
+            return .frame(data: Data(output[0..<written]), frameSize: compressed)
+        }
     }
 
     private static func readUInt32(_ bytes: [UInt8], at offset: Int) -> UInt32 {

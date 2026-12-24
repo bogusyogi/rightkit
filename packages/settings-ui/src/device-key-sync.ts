@@ -11,6 +11,22 @@ export interface KeyRequest {
 
 export type KeySyncNotice = "keyMade" | "keyHeld" | "notTyped" | "approved" | "revoked" | "revokeNoAnswer";
 
+export interface DeviceKeySyncStatus {
+  enabled: boolean;
+  backend: string;
+  built: string[];
+  keyEnrolled: boolean;
+  lastPassMs: number;
+  families: { family: string; outcome: string }[];
+  lease: { state: "holding" | "other"; epoch: number; holder?: string } | null;
+  consent: { family: string; from: string; to: string }[];
+  lastError: string | null;
+}
+
+/** The devices that can hold a sync key: every one but a phone. */
+export const keyComputers = <D extends { platform: string }>(devices: readonly D[]): D[] =>
+  devices.filter((d) => d.platform !== "ios" && d.platform !== "android");
+
 export interface DeviceKeySyncClient<S, D> {
   status(): Promise<S>;
   /** The computers that can hold or receive the key. */

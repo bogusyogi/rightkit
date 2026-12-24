@@ -1151,6 +1151,22 @@ impl MembraneCli {
     }
 }
 
+/// Windows refuses a command line over 32,767 UTF-16 units; a character takes at
+/// most two once quoted.
+const ARGUMENT_CHARS: usize = 12_000;
+
+/// `text` as one argument: its start and its end when it is too long for that.
+fn bounded(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= ARGUMENT_CHARS {
+        return text.to_owned();
+    }
+    let half = ARGUMENT_CHARS / 2;
+    let head: String = text.chars().take(half).collect();
+    let tail: String = text.chars().skip(count - half).collect();
+    format!("{head}\n{tail}")
+}
+
 fn pull_args(
     cwd: &Path,
     prompt: &str,
@@ -1164,8 +1180,8 @@ fn pull_args(
         s("--json"),
         s("--cwd"),
         cwd.to_string_lossy().into_owned(),
-        s("--prompt"),
-        s(prompt),
+        // Joined, so a prompt that starts with `-` is not read as a flag.
+        format!("--prompt={}", bounded(prompt)),
     ];
     if let Some(b) = budget {
         args.push(s("--budget"));
@@ -1219,7 +1235,7 @@ fn parse_placed(out: &str, placement: &MemoryPlacement<'_>) -> Result<PlacedMemo
 }
 
 fn search_args(query: &str, tiers: &[String], limit: usize, repo: Option<&Path>) -> Vec<String> {
-    let mut args = vec![s("memory"), s("search"), s(query)];
+    let mut args = vec![s("memory"), s("search")];
     for t in tiers {
         args.push(s("--tier"));
         args.push(t.clone());
@@ -1227,7 +1243,7 @@ fn search_args(query: &str, tiers: &[String], limit: usize, repo: Option<&Path>)
     args.push(s("--limit"));
     args.push(limit.to_string());
     push_repo(&mut args, repo);
-    args.push(s("--json"));
+    args.extend([s("--json"), s("--"), bounded(query)]);
     args
 }
 
@@ -1476,7 +1492,7 @@ impl MembraneBackend for MembraneCli {
             s("search"),
             s("--limit"),
             limit.to_string(),
-            s(q),
+            bounded(q),
         ];
         push_repo(&mut args, repo);
         let doc = self.run_json(&args, &["membrane.blueprint.search"])?;
@@ -1530,7 +1546,6 @@ impl MembraneBackend for MembraneCli {
         let mut args = vec![
             s("adapt"),
             s("recall"),
-            s(query),
             s("-k"),
             k.to_string(),
             s("--scope"),
@@ -1540,7 +1555,7 @@ impl MembraneBackend for MembraneCli {
             args.push(s("--dimension"));
             args.push(d.clone());
         }
-        args.push(s("--json"));
+        args.extend([s("--json"), s("--"), bounded(query)]);
         adapt_result(&self.run(&args)?, "membrane.adapt.recall")
     }
 
@@ -1736,7 +1751,12 @@ impl LocatorRoots {
     /// installer resolve them; the shared runtime is where the host's checks say the suite root
     /// puts it ([`install_host_checks`]). No variable names a binary.
     pub fn installed() -> Self {
-        let profile = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+        Self::installed_with(&|name| std::env::var_os(name))
+    }
+
+    /// [`Self::installed`] with the host's own reading of the environment.
+    pub fn installed_with(env: &dyn Fn(&str) -> Option<OsString>) -> Self {
+        let profile = |name: &str| env(name).filter(|value| !value.is_empty());
         let local_app_data = profile("LOCALAPPDATA");
         let home = profile("HOME");
         let membrane_state = if cfg!(windows) {
@@ -1913,6 +1933,21 @@ impl PayloadRefusal {
             detail: String::new(),
             binary: None,
             source: None,
+        }
+    }
+
+    fn of(
+        candidate: &PayloadCandidate,
+        trust: TrustCheck,
+        outcome: MembraneOutcome,
+        detail: String,
+    ) -> Self {
+        Self {
+            outcome,
+            trust,
+            detail,
+            binary: Some(candidate.binary.clone()),
+            source: Some(candidate.source),
         }
     }
 
@@ -2132,48 +2167,48 @@ fn artifact_digest_with(
     Ok(Some(format!("sha256:{digest}")))
 }
 
-/// Verify one candidate: owner, then artifact, and only then run it to ask its protocol
-/// (`membrane where --json`, whose `binary` must be the path that was run). Nothing unverified
-/// is executed.
-pub fn verify_payload(candidate: &PayloadCandidate) -> Result<VerifiedPayload, PayloadRefusal> {
-    let refuse = |trust: TrustCheck, outcome: MembraneOutcome, detail: String| PayloadRefusal {
-        outcome,
-        trust,
-        detail,
-        binary: Some(candidate.binary.clone()),
-        source: Some(candidate.source),
-    };
+/// Verify one candidate's owner, then its artifact, without running it. Returns the canonical
+/// path that was verified and its [`VerifiedPayload::artifact_digest`].
+pub fn verify_artifact(
+    candidate: &PayloadCandidate,
+) -> Result<(PathBuf, Option<String>), PayloadRefusal> {
     let mut trust = TrustCheck::default();
+    let untrusted = |trust: TrustCheck, detail: String| {
+        PayloadRefusal::of(candidate, trust, MembraneOutcome::Untrusted, detail)
+    };
     let canonical = match candidate.binary.canonicalize() {
         Ok(path) if path.is_file() => path,
         Ok(_) => {
-            return Err(refuse(
+            return Err(untrusted(
                 trust,
-                MembraneOutcome::Untrusted,
                 "the payload is not a regular file".to_owned(),
             ))
         }
         Err(error) => {
-            return Err(refuse(
+            return Err(untrusted(
                 trust,
-                MembraneOutcome::Untrusted,
                 format!("cannot resolve the payload path ({})", error.kind()),
             ))
         }
     };
-    if let Err(detail) = owner_check(&canonical) {
-        return Err(refuse(trust, MembraneOutcome::Untrusted, detail));
-    }
+    owner_check(&canonical).map_err(|detail| untrusted(trust, detail))?;
     trust.owner_verified = true;
-    let binary = match signature_check(&canonical) {
-        Ok(binary) => binary,
-        Err(detail) => return Err(refuse(trust, MembraneOutcome::Untrusted, detail)),
+    let binary = signature_check(&canonical).map_err(|detail| untrusted(trust, detail))?;
+    let digest =
+        artifact_digest(&binary, candidate.source).map_err(|detail| untrusted(trust, detail))?;
+    Ok((binary, digest))
+}
+
+/// Verify one candidate: owner, then artifact, and only then run it to ask its protocol
+/// (`membrane where --json`, whose `binary` must be the path that was run). Nothing unverified
+/// is executed.
+pub fn verify_payload(candidate: &PayloadCandidate) -> Result<VerifiedPayload, PayloadRefusal> {
+    let (binary, artifact_digest) = verify_artifact(candidate)?;
+    let mut trust = TrustCheck {
+        owner_verified: true,
+        artifact_verified: true,
+        protocol_verified: false,
     };
-    let artifact_digest = match artifact_digest(&binary, candidate.source) {
-        Ok(digest) => digest,
-        Err(detail) => return Err(refuse(trust, MembraneOutcome::Untrusted, detail)),
-    };
-    trust.artifact_verified = true;
     match MembraneCli::new(binary.clone()).verify() {
         Ok(info) => {
             trust.protocol_verified = true;
@@ -2187,10 +2222,16 @@ pub fn verify_payload(candidate: &PayloadCandidate) -> Result<VerifiedPayload, P
         }
         // An answer this adapter cannot read, or one that names another binary, is a protocol
         // mismatch; no answer at all is a verified payload that is not available.
-        Err(error @ (MembraneError::UnsupportedSchema { .. } | MembraneError::Parse(_))) => Err(
-            refuse(trust, MembraneOutcome::Incompatible, error.to_string()),
-        ),
-        Err(error) => Err(refuse(
+        Err(error @ (MembraneError::UnsupportedSchema { .. } | MembraneError::Parse(_))) => {
+            Err(PayloadRefusal::of(
+                candidate,
+                trust,
+                MembraneOutcome::Incompatible,
+                error.to_string(),
+            ))
+        }
+        Err(error) => Err(PayloadRefusal::of(
+            candidate,
             trust,
             MembraneOutcome::Unavailable,
             error.to_string(),
@@ -2314,8 +2355,20 @@ mod locator_tests {
     fn a_repository_search_is_scoped_by_membrane() {
         assert_eq!(
             joined(search_args("q", &[], 3, Some(Path::new("/work/repo")))),
-            "memory search q --limit 3 --repo /work/repo --json"
+            "memory search --limit 3 --repo /work/repo --json -- q"
         );
+    }
+
+    #[test]
+    fn a_prompt_or_query_is_one_bounded_argument_even_when_it_starts_with_a_dash() {
+        let pull = pull_args(Path::new("/r"), "- fix login", None, None, None);
+        assert!(pull.contains(&"--prompt=- fix login".to_owned()));
+        let search = search_args("- fix login", &[], 3, None);
+        assert_eq!(search[search.len() - 2..], ["--", "- fix login"]);
+        let pasted = format!("start{}end", "\u{1F600}".repeat(40_000));
+        let sent = bounded(&pasted);
+        assert!(sent.encode_utf16().count() < 30_000);
+        assert!(sent.starts_with("start") && sent.ends_with("end"));
     }
 
     #[test]

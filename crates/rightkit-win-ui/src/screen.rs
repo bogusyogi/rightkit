@@ -237,3 +237,9 @@ pub fn draw_pointer(surface: &Surface, left: i32, top: i32) {
     // SAFETY: GdiFlush takes no arguments.
     let _flushed = unsafe { GdiFlush() };
 }
+
+/// The number a display's device name ends in (`\\.\DISPLAY2` gives `2`).
+pub fn display_number(device: &str) -> Option<&str> {
+    let start = device.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    Some(&device[start..]).filter(|digits| !digits.is_empty())
+}

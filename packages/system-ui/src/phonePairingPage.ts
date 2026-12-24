@@ -36,6 +36,7 @@ export interface PhoneAccessResult {
 
 export interface PhoneAsk {
   askId: string;
+  deviceId?: string;
   deviceName: string;
   chat: string;
   chatName: string;

@@ -1,6 +1,11 @@
 # Changelog
 
 ## 0.3.0
+- Fixed: a turn got no memory context when the message started with `-` (a bullet list) or was too long for a Windows command line (a pasted log). Prompts and search queries are passed so a leading `-` is read as text, and one over 12,000 characters is sent as its first and last 6,000. Not compiled.
+
+- `transcript_sources` (the ledger's source manifest, from the app) and `membrane::LocatorRoots::installed_with`. `membrane::verify_artifact`: the owner and artifact checks of `verify_payload`, without running the payload. Written, not compiled.
+- Feature `host`: `host_client` (resident status and build, CLI views) and `auto_enrol` (the enrolment queue), from the app. Written, not compiled.
+- `enrolment::{ClientCommand, ClientTexts, registry_file}`: the enrol and unenrol command flow and the project registry path, from the app. Written, not compiled.
 
 - A save whose exact text another memory already holds (`already-stored`) is reported as already submitted, with that memory's id. Not compiled.
 - New `enrolment` module: which repository and clone names each git root is enrolled under, which roots are never enrolled, and the locked mapping file. The host passes the state directory, the lock label and the project-registry path. Not compiled here.

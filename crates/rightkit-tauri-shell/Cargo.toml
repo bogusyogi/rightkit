@@ -38,9 +38,9 @@ content-devtools = ["tauri/devtools", "tauri/unstable"]
 qa-probes = []
 logs = ["dep:rightkit-logs"]
 # Native event delivery rechecks each live webview; Tauri gates webview lookup behind unstable.
-host-services = ["dep:rightkit-app-settings", "dep:sha2", "tauri/unstable"]
+host-services = ["dep:rightkit-app-settings", "rightkit-app-settings/bridge", "dep:sha2", "tauri/unstable"]
 crash = ["dep:rightkit-crash"]
-license = ["host-services", "dep:rightkit-license", "dep:rightkit-credentials", "dep:rightkit-device", "dep:rightkit-http"]
+license = ["host-services", "dep:rightkit-license", "dep:rightkit-credentials", "dep:rightkit-device", "dep:rightkit-http", "rightkit-fs/digest"]
 # Quick Access fill (Windows): a global hotkey, a native picker and verified typing over the engine sidecar.
 quick-fill = ["engine", "dep:rightkit-automation", "dep:rightkit-hotkeys"]
 dialog = ["dep:tauri-plugin-dialog"]
@@ -83,7 +83,7 @@ rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true 
 rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
 rightkit-job-queue = { version = "0.6.0", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"], optional = true }
 rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process" }
-rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", default-features = false, optional = true }
+rightkit-app-settings = { version = "0.4.7", path = "../rightkit-app-settings", default-features = false, optional = true }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar", optional = true }
 rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false, optional = true }
 rightkit-crash = { version = "0.4.5", path = "../rightkit-crash", default-features = false, features = ["window-errors"], optional = true }
@@ -128,6 +128,7 @@ block2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSButton", "NSControl", "NSView", "NSResponder", "NSPasteboard", "NSPasteboardItem", "NSApplication", "NSScreen", "NSWorkspace", "NSPrintInfo", "NSPrintOperation", "NSPrinter", "NSGraphics"] }
 
 [target.'cfg(windows)'.dependencies]
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", optional = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
 rightkit-automation = { version = "0.7.14", path = "../rightkit-automation", default-features = false, features = ["desktop-context"], optional = true }
 rightkit-hotkeys = { version = "0.1.9", path = "../rightkit-hotkeys", optional = true }

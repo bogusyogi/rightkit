@@ -200,6 +200,51 @@ impl OwnerChannel {
         )
     }
 
+    /// [`OwnerChannel::deliver`] to the owner app, which `notify` wakes. `no_key` is the refusal of a
+    /// hub that holds no key.
+    pub fn send(
+        &self,
+        folder: &Path,
+        command: &Value,
+        no_key: &str,
+        notify: &dyn Fn(),
+    ) -> std::result::Result<u128, String> {
+        let stamp = self
+            .deliver(folder, command)
+            .unwrap_or_else(|| Err(no_key.to_string()))?;
+        notify();
+        Ok(stamp)
+    }
+
+    /// Sends one owner app command where `hub_route` says and waits for its result.
+    pub fn run(&self, host: &HubHost<'_>, command: &Value) -> std::result::Result<Value, String> {
+        let signs = self.signs();
+        let stamp = match hub_route(command, signs, host.resident, host.connected) {
+            HubRoute::Protected => return Err(host.words.protected.to_string()),
+            HubRoute::Unvouched => return Err(host.words.unvouched.to_string()),
+            HubRoute::Engine => {
+                let wait_ms = host.submit_wait.as_millis() as u64;
+                let params = json!({ "command": command, "waitMs": wait_ms });
+                return submitted_result((host.call)(host.submit, params)?)
+                    .ok_or_else(|| host.words.no_answer.to_string());
+            }
+            HubRoute::Signed => self.send(host.folder, command, host.words.no_key, host.notify)?,
+            HubRoute::Queued => {
+                let (stamp, params) = queued_hub_command(command).map_err(|e| e.to_string())?;
+                (host.call)("remote.settings.set", params)?;
+                (host.notify)();
+                stamp
+            }
+        };
+        let wait = hub_result_wait(command, signs);
+        Ok(take_hub_result(
+            host.folder,
+            stamp,
+            wait,
+            host.removal_failed,
+        ))
+    }
+
     fn write_signed(
         &self,
         folder: &Path,
@@ -221,6 +266,43 @@ impl OwnerChannel {
         .map_err(|e| e.to_string())?;
         *sent = (counter, stamp);
         Ok(stamp)
+    }
+}
+
+/// The refusals of [`OwnerChannel::run`].
+#[derive(Debug, Clone, Copy)]
+pub struct HubWords {
+    pub protected: &'static str,
+    pub unvouched: &'static str,
+    /// The owner app neither took the command nor answered.
+    pub no_answer: &'static str,
+    pub no_key: &'static str,
+}
+
+/// What [`OwnerChannel::run`] works with.
+pub struct HubHost<'a> {
+    /// The owner app's command folder.
+    pub folder: &'a Path,
+    pub resident: bool,
+    pub connected: bool,
+    /// Calls the resident engine.
+    pub call: &'a dyn Fn(&str, Value) -> std::result::Result<Value, String>,
+    /// The engine method that takes a command, and how long it may wait for the result.
+    pub submit: &'a str,
+    pub submit_wait: Duration,
+    /// Wakes the owner app to look at its commands.
+    pub notify: &'a dyn Fn(),
+    pub removal_failed: &'a dyn Fn(std::io::Error),
+    pub words: HubWords,
+}
+
+/// The result in the engine's answer to a submitted command. One that was taken but not answered in
+/// time is `{"status": "pending"}`; `None` when it was not taken.
+fn submitted_result(mut reply: Value) -> Option<Value> {
+    match reply["result"].take() {
+        Value::Null if reply["taken"] == true => Some(json!({"status": "pending"})),
+        Value::Null => None,
+        result => Some(result),
     }
 }
 
@@ -863,6 +945,20 @@ mod hub_tests {
         assert_eq!(hub_route(&other, false, true, false), HubRoute::Engine);
         assert_eq!(hub_route(&other, true, true, true), HubRoute::Engine);
         assert_eq!(hub_route(&other, true, true, false), HubRoute::Signed);
+    }
+
+    #[test]
+    fn a_submitted_command_is_answered_pending_or_not_taken() {
+        let result = json!({"status": "ok"});
+        assert_eq!(
+            submitted_result(json!({"taken": true, "result": result})),
+            Some(result)
+        );
+        assert_eq!(
+            submitted_result(json!({"taken": true})),
+            Some(json!({"status": "pending"}))
+        );
+        assert_eq!(submitted_result(json!({"taken": false})), None);
     }
 
     #[test]

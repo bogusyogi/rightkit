@@ -149,6 +149,34 @@ include!("api_permissions/serialization.rs");
 include!("api_permissions/command_renderer.rs");
 
 #[cfg(test)]
+mod workspace_trust_answer_tests {
+    use super::*;
+
+    #[test]
+    fn the_answer_follows_the_trust_file() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let root = scratch.path().canonicalize().expect("canonical");
+        let root = root.to_str().expect("utf-8 path");
+        let mut state = crate::scratch_state::scratch_daemon();
+        state.workspace_trust_store_path = scratch.path().join("workspace-trust.json");
+        upsert_workspace_trust_record(
+            &state.workspace_trust_store_path,
+            workspace_trust_key(root),
+            WorkspaceTrustRecord {
+                trust: "trusted".to_string(),
+                approved_by: Some("user".to_string()),
+                updated_at: String::new(),
+            },
+        )
+        .expect("write store");
+        let trusted = || workspace_trust_json(&state, root).expect("answer").0["trusted"] == true;
+        assert!(trusted());
+        std::fs::remove_file(&state.workspace_trust_store_path).expect("remove");
+        assert!(!trusted());
+    }
+}
+
+#[cfg(test)]
 mod session_row_permission_mode_tests {
     use super::*;
     use rightkit_agent_policy::PermissionMode;

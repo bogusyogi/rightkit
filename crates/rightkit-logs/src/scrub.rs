@@ -162,10 +162,29 @@ fn redact_key_values(text: &str, min_len: usize) -> (String, usize) {
 
 /// Redacts the string value of each quoted JSON pair inside free text whose key is one of `keys`:
 /// `"access_token": "abc"` becomes `"access_token": "<redacted>"`. Keys and values are scanned
-/// escape-aware (`\"` does not end a string). Pairs with other keys, and values that are numbers,
-/// booleans or null (for example `"code": 200`), are left as written. The quotes stay, so the
-/// surrounding JSON-like text stays readable.
+/// escape-aware (`\"` does not end a string). A value without a closing quote is redacted through
+/// the end of the text. Pairs with other keys, and values that are numbers, booleans or null (for
+/// example `"code": 200`), are left as written. The quotes stay, so the surrounding JSON-like text
+/// stays readable.
 pub fn redact_json_pairs(text: &str, keys: &[&str]) -> String {
+    redact_pairs(text, |key| keys.contains(&key), "<redacted>")
+}
+
+/// [`redact_json_pairs`] for exact ASCII-case-insensitive keys, with the caller's replacement
+/// marker.
+pub fn redact_json_pairs_with_marker(text: &str, keys: &[&str], marker: &str) -> String {
+    let encoded = serde_json::to_string(marker).expect("serializing a string cannot fail");
+    let is_key = |key: &str| {
+        keys.iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(key))
+    };
+    redact_pairs(text, is_key, &encoded[1..encoded.len() - 1])
+}
+
+/// The one scan of both. Free text may hold a quote that opens nothing (`5" disk`), so the quote
+/// that ends a string is also tried as the start of the next one. That holds after a redacted value
+/// too: one that was cut off ends at the first quote of whatever follows it.
+fn redact_pairs(text: &str, is_key: impl Fn(&str) -> bool, marker: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut flushed = 0usize;
@@ -178,73 +197,25 @@ pub fn redact_json_pairs(text: &str, keys: &[&str]) -> String {
         let Some(key_end) = closing_quote(bytes, i) else {
             break;
         };
-        let key = &text[i + 1..key_end];
-        i = key_end + 1;
-        let mut j = skip_ws(bytes, i);
-        if bytes.get(j) != Some(&b':') {
+        // An escaped quote may have been the one that opened the key.
+        let key = text[i + 1..key_end].rsplit('"').next().unwrap_or_default();
+        i = key_end;
+        if !is_key(key) {
             continue;
         }
-        j = skip_ws(bytes, j + 1);
-        if bytes.get(j) != Some(&b'"') {
-            i = j;
+        let colon = skip_ws(bytes, key_end + 1);
+        if bytes.get(colon) != Some(&b':') {
             continue;
         }
-        let Some(value_end) = closing_quote(bytes, j) else {
-            break;
-        };
-        i = value_end + 1;
-        if keys.contains(&key) {
-            out.push_str(&text[flushed..=j]);
-            out.push_str("<redacted>");
-            flushed = value_end;
-        }
-    }
-    out.push_str(&text[flushed..]);
-    out
-}
-
-/// Redacts quoted string values for exact ASCII-case-insensitive keys. A matched value
-/// without a closing quote is redacted through the end of the input. Non-string values
-/// and unmatched pairs are preserved. The caller supplies the replacement marker.
-pub fn redact_json_pairs_with_marker(text: &str, keys: &[&str], marker: &str) -> String {
-    let bytes = text.as_bytes();
-    let encoded = serde_json::to_string(marker).expect("serializing a string cannot fail");
-    let escaped_marker = &encoded[1..encoded.len() - 1];
-    let mut out = String::with_capacity(text.len());
-    let mut flushed = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'"' {
-            i += 1;
-            continue;
-        }
-        let Some(key_end) = closing_quote(bytes, i) else {
-            break;
-        };
-        let key = &text[i + 1..key_end];
-        i = key_end + 1;
-        if !keys
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(key))
-        {
-            continue;
-        }
-        let mut value = skip_ws(bytes, i);
-        if bytes.get(value) != Some(&b':') {
-            continue;
-        }
-        value = skip_ws(bytes, value + 1);
+        let value = skip_ws(bytes, colon + 1);
         if bytes.get(value) != Some(&b'"') {
             continue;
         }
-        let end = closing_quote(bytes, value);
+        let end = closing_quote(bytes, value).unwrap_or(bytes.len());
         out.push_str(&text[flushed..=value]);
-        out.push_str(escaped_marker);
-        flushed = end.unwrap_or(bytes.len());
-        match end {
-            Some(end) => i = end + 1,
-            None => break,
-        }
+        out.push_str(marker);
+        flushed = end;
+        i = end;
     }
     out.push_str(&text[flushed..]);
     out
@@ -1174,6 +1145,39 @@ mod url_text_tests {
             redact_url_text("refresh_token=rt-123, scope=mail"),
             "refresh_token=[redacted], scope=mail"
         );
+    }
+
+    #[test]
+    fn a_quote_that_opens_nothing_does_not_hide_a_later_secret() {
+        let both = |text: &str| {
+            let keys = ["access_token"];
+            [
+                redact_json_pairs(text, &keys),
+                redact_json_pairs_with_marker(text, &keys, "<redacted>"),
+            ]
+        };
+        for out in both(r#"the 5" disk: {"access_token": "S1", "code": 200}"#) {
+            assert_eq!(
+                out,
+                r#"the 5" disk: {"access_token": "<redacted>", "code": 200}"#
+            );
+        }
+        // A body that was cut off inside the value.
+        for out in both(r#"{"keep":"yes","access_token":"S1\"S2"#) {
+            assert_eq!(out, r#"{"keep":"yes","access_token":"<redacted>"#);
+        }
+        // The same, with another body behind it.
+        for out in both("{\"access_token\":\"S1\n{\"access_token\":\"S2\"}") {
+            assert!(!out.contains("S1") && !out.contains("S2"), "{out}");
+        }
+        for out in both(r#"saved "x" to C:\"access_token":"S1""#) {
+            assert!(!out.contains("S1"), "{out}");
+        }
+        for text in [r#"{"keep":"access_token","x":"y"}"#, r#"ends with ""#] {
+            for out in both(text) {
+                assert_eq!(out, text);
+            }
+        }
     }
 
     #[test]

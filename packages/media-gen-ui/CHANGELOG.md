@@ -2,8 +2,12 @@
 
 ## 0.3.0
 
+- Fixed: a mask that was changed after "Use mask" still sent the earlier one. Any later stroke, clear or Invert now takes the saved mask back.
+- Fixed: the progress of a motion render, a local image job and a model install arrives again: the engine's topics come over the shell's one engine channel (`listenEngineTopic`), not as Tauri events of their own.
+- Three sentences no longer name the host app twice or show code.
 - **Breaking**, security: an upload of local files to fal, and an avatar at an unpublished price, run through the host's `approveDraft`, which mints a one-time token for exactly those files or that request. The panels no longer send `confirm_fal_upload` or `confirm_unpublished_price`; both are gone from `GenerateRequest` and the avatar input, and `FAL_UPLOAD_CONFIRM_FIELD` is removed. Needs an engine on `rightkit-media-gen` 0.3.0.
 - `ApprovalKind` has the kinds the engine asks for: `fal_upload`, `character_upload`, `avatar_twin`, `avatar_photo`, `avatar_prompt`, `voice_clone`. The host's `approveDraft` must take them, with `params`.
+- A route with no price reads `price unknown`: `RouteAlternative.est_usd` and `PaidChoice.est_usd` are `number | null`.
 - `approveRefused(refusal, request)` runs a refused request after the user agreed; `submitGeneration` and `submitCloud` take the refusal as a last argument.
 
 ## 0.2.1

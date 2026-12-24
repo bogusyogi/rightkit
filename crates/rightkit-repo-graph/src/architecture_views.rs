@@ -323,6 +323,10 @@ pub(crate) fn base64url_decode(input: &str) -> Option<Vec<u8>> {
     Some(output)
 }
 
+fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+    value.get(field).and_then(Value::as_str).unwrap_or("")
+}
+
 fn flow_page(
     generation: &GraphGeneration,
     request: &BlueprintRequest,
@@ -339,7 +343,9 @@ fn flow_page(
     let max_flows = requested as usize;
     let offset = decode_flow_cursor(str_input(request, "cursor"), &generation.generation_id)?;
     let projection_generation = to_projection_generation(generation);
-    let entries = entry_points::build_entry_point_registry(&projection_generation, true);
+    let mut entries = entry_points::build_entry_point_registry(&projection_generation, true);
+    entries.sort_by(|left, right| text(left, "id").cmp(text(right, "id")));
+    entries.dedup_by(|later, earlier| text(later, "id") == text(earlier, "id"));
     let by_id: std::collections::HashMap<&str, &Value> = projection_generation
         .nodes
         .iter()
@@ -372,7 +378,11 @@ fn flow_page(
                         .cmp(right.get("id").and_then(Value::as_str).unwrap_or(""))
                 })
         });
+        // A flow is its path of nodes: two edges to one target are one step.
+        edges.dedup_by(|later, earlier| text(later, "target") == text(earlier, "target"));
     }
+    // Entries and targets are walked in id order, so the flows are found in the order they are
+    // listed in and the walk can stop after the page: a graph can hold far too many to visit all.
     let mut rows: Vec<Value> = Vec::new();
     let collection_limit = max_flows + offset + 1;
     for entry in &entries {
@@ -583,5 +593,80 @@ pub fn dispatch_view(
             "architecture_view_invalid",
             format!("Architecture view must be summary, flows, liveness, processes, contracts, signatures, orientation, projection, or changes (got '{other}')."),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Operation;
+
+    /// Four entry symbols, each calling its own target; `sym:a` also calls the
+    /// same target through a second edge, so one flow is found twice.
+    fn generation() -> GraphGeneration {
+        let mut nodes = Vec::new();
+        let mut edges = Vec::new();
+        for root in ["sym:m", "sym:a", "sym:z", "sym:b"] {
+            let target = format!("{root}:target");
+            nodes.push(json!({"id": root, "kind": "symbol", "name": root, "generationId": "g"}));
+            nodes.push(json!({"id": target, "kind": "symbol", "generationId": "g"}));
+            edges.push(
+                json!({"id": format!("{root}:call"), "kind": "calls", "source": root,
+                              "target": target, "generationId": "g"}),
+            );
+        }
+        edges.push(
+            json!({"id": "sym:a:call-again", "kind": "calls", "source": "sym:a",
+                          "target": "sym:a:target", "generationId": "g"}),
+        );
+        serde_json::from_value(json!({
+            "schema_version": 1, "provider": "test", "provider_version": "1", "generation_id": "g",
+            "source_hash": "h", "repo_root": "/", "complete": true, "nodes": nodes, "edges": edges,
+            "files": [], "truncation_reasons": [],
+        }))
+        .expect("generation fixture")
+    }
+
+    fn flows_page(generation: &GraphGeneration, input: Value) -> Value {
+        let mut request = BlueprintRequest::new("req", Operation::Architecture, "/");
+        request.input = input;
+        flow_page(generation, &request).expect("flows page")
+    }
+
+    fn flow_ids(page: &Value) -> Vec<String> {
+        page["flows"]
+            .as_array()
+            .expect("flows array")
+            .iter()
+            .map(|flow| flow["id"].as_str().expect("flow id").to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn paged_flows_show_each_flow_once_in_one_order() {
+        let generation = generation();
+        let whole = flows_page(&generation, json!({"maxFlows": 200}));
+        let all = flow_ids(&whole);
+        assert_eq!(
+            all.len(),
+            4,
+            "one flow per entry, the repeated edge adds none"
+        );
+
+        let mut paged = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..10 {
+            let input = match &cursor {
+                Some(cursor) => json!({"maxFlows": 1, "cursor": cursor}),
+                None => json!({"maxFlows": 1}),
+            };
+            let page = flows_page(&generation, input);
+            paged.extend(flow_ids(&page));
+            match page["continuationCursor"].as_str() {
+                Some(next) => cursor = Some(next.to_owned()),
+                None => break,
+            }
+        }
+        assert_eq!(paged, all);
     }
 }
