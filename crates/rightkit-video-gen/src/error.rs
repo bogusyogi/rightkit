@@ -36,8 +36,8 @@ impl Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Project(e) => e.fmt(f),
-            Self::Client(e) => e.fmt(f),
+            Self::Project(e) => std::fmt::Display::fmt(e, f),
+            Self::Client(e) => std::fmt::Display::fmt(e, f),
             Self::Failed { message, .. } => f.write_str(message),
         }
     }
