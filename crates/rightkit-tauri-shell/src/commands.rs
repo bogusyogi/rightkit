@@ -85,7 +85,10 @@ pub fn rk_shell_ready(
     crate::lifecycle::mark_links_ready(webview.label(), &state.main_label, &state.frontend_ready);
     crate::lifecycle::flush_links(&app);
     #[cfg(feature = "engine")]
-    let engine = state.engine.as_ref().map(|e| e.lifecycle());
+    let engine = state
+        .engine
+        .as_ref()
+        .map(|e| crate::webview_lifecycle_state(e.lifecycle()));
     #[cfg(not(feature = "engine"))]
     let engine: Option<Value> = None;
     Ok(
@@ -625,7 +628,7 @@ pub async fn rk_shell_engine_call(
                 .ok_or_else(|| "no engine configured".to_string())?;
             engine
                 .call(&app, &method, params.unwrap_or(Value::Null))
-                .map_err(|e| format!("{}: {}", e.code, e.message))
+                .map_err(|e| format!("{}: {}", e.code, crate::webview_text(&e.message)))
         })
         .await
         .map_err(|e| e.to_string())?
@@ -650,7 +653,7 @@ pub fn rk_shell_engine_status(
             .state::<ShellState>()
             .engine
             .as_ref()
-            .map(|e| e.lifecycle()))
+            .map(|e| crate::webview_lifecycle_state(e.lifecycle())))
     }
     #[cfg(not(feature = "engine"))]
     {
@@ -690,7 +693,8 @@ pub async fn rk_shell_engine_call_tagged(
                     }),
                 )
                 .map_err(|e| {
-                    serde_json::to_value(EngineCallError::from(e)).expect("serializable error")
+                    let error = crate::webview_call_error(EngineCallError::from(e));
+                    serde_json::to_value(error).expect("serializable error")
                 })
         })
         .await

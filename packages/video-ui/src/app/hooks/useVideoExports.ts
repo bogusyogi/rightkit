@@ -6,6 +6,7 @@ import {
   type PackagePlatform, type QaReportRow, type RenderFile, type ReframeSummary,
 } from "../../lib/media.js";
 import { assetUrl } from "../../lib/asset.js";
+import { failedQaChecks } from "../../lib/renderCard.js";
 import { isPlayable, mediaKind, useMediaPlaybackId } from "../../lib/mediaAdapters.js";
 import { projectShow, type ProjectShow } from "../../lib/project.js";
 
@@ -338,7 +339,7 @@ export function useVideoExports({ dir, progressDone, rendering, onChanged, captu
     if (scope.current !== token || result.render !== render.path) return;
     const checks = result.report?.checks ?? [];
     const hash = (result.receipt as { render_blake3?: string } | undefined)?.render_blake3;
-    const row = { render_hash: hash ?? "", status: result.status, issues: checks.filter((check) => check.status !== "pass").length, checks };
+    const row = { render_hash: hash ?? "", status: result.status, issues: failedQaChecks(checks).length, checks };
     setSessionQa((old) => ({ ...old, [renderIdentity(render)]: row }));
   });
 

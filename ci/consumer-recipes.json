@@ -448,6 +448,7 @@
         "./bin/rightkit-linux-setup.mjs",
         "./cargo-contract.mjs",
         "./cargo-target.mjs",
+        "./clear-staged-dir.mjs",
         "./cli/right-release.mjs",
         "./command-resolve.mjs",
         "./config-inspect.mjs",
@@ -3493,7 +3494,7 @@
       "pkId": "PK52",
       "id": "ci/consumers/rightkit-timeline/src/main.rs",
       "files": {
-        "Cargo.toml": "d89353b01a1f72c5d5f112b9d14f1753adbccd7878fdf8d3e7a7a4cb1804a56f",
+        "Cargo.toml": "0fda1424640aa8c21731930431459ba77b0e45f04b3e68a0d7116d71aabc3f74",
         "README.md": "35b884cbd32e9418e0346a2e007fda4260081151d62338e6dd839597d36b9ab4",
         "src/main.rs": "9d6243363d96a18efd9acda6f13c61b9bca42eb84c9a3b4a31a320885c91c9d1"
       }
@@ -3565,7 +3566,7 @@
       "pkId": "PK59",
       "id": "ci/consumers/rightkit-shorts/src/main.rs",
       "files": {
-        "Cargo.toml": "cf30abf406f838eb0008752810656bbe64d6afe1b761a857be78dfaa92e0c001",
+        "Cargo.toml": "8d1c6f94fe32a7239a09a34c7820cae7e9356b7a45d9fb81de2392fc46f376ae",
         "README.md": "5768dd5f3b64232a861abb60fde3f2a628fb26682b23e3a66405491abd21e617",
         "src/main.rs": "0a1a41ad8d40b6447d77660665e4cbaee841e3a415ca89403d02034846bafc03"
       }

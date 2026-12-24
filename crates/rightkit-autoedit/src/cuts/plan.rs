@@ -394,7 +394,7 @@ pub fn plan_cuts(
 }
 
 /// Refines approximate (`NextTokenStart`) word ends with VAD and the envelope.
-fn refine_words(t: &Transcript, env: Option<&Envelope>, cfg: &CutConfig) -> Vec<W> {
+pub(crate) fn refine_words(t: &Transcript, env: Option<&Envelope>, cfg: &CutConfig) -> Vec<W> {
     t.words
         .iter()
         .map(|w| {

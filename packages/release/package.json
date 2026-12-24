@@ -14,6 +14,7 @@
     "./bin/rightkit-linux-setup.mjs": "./bin/rightkit-linux-setup.mjs",
     "./cargo-contract.mjs": "./cargo-contract.mjs",
     "./cargo-target.mjs": "./cargo-target.mjs",
+    "./clear-staged-dir.mjs": "./clear-staged-dir.mjs",
     "./cli/right-release.mjs": "./cli/right-release.mjs",
     "./command-resolve.mjs": "./command-resolve.mjs",
     "./config-inspect.mjs": "./config-inspect.mjs",

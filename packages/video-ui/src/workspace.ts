@@ -36,3 +36,11 @@ export { useVideoPrompt, videoPromptOptions, videoPromptTitleHasSubtitle, type V
 export { useVideoSources, type VideoSourceIntent, type VideoSourceRow, type VideoMicState } from "./app/hooks/useVideoSources.js";
 export { useVideoTimelineEditor, type VideoTimelineTab, type VideoTimelineMode, type VideoTimelinePreviewHost } from "./editor/useVideoTimelineEditor.js";
 export { loadRecent, rememberProject, forgetProject } from "./app/hooks/recentProjects.js";
+/** Headless clip editor behavior behind a host-drawn timeline, inspector and side panels. */
+export { useColourGrade } from "./editor/useColourGrade.js";
+export { useTimelineGestures, type TimelineDrag, type TimelineGestureWords } from "./editor/useTimelineGestures.js";
+export { useClipThumbnails, useWaveformPeaks, clipThumbTimesMs, WAVEFORM_BARS } from "./editor/useClipMedia.js";
+export { useTranscriptEditor } from "./editor/useTranscriptEditor.js";
+export { useInspectorCommit, useTakeDraft, useDuckDraft, useTitleDraft } from "./editor/useInspectorDrafts.js";
+export { useChangeReview } from "./editor/useChangeReview.js";
+export { useCaptionCorrections, useCaptionDraft } from "./editor/useCaptionCorrections.js";

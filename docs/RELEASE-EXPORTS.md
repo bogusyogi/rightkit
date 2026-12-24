@@ -18,6 +18,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./bin/rightkit-linux-setup.mjs` | bin | target of the `rightkit-linux-setup` bin; provisions a Linux host (Node, pnpm, Rust, pnpm store) for the gate |
 | `./cargo-contract.mjs` | app-import | imported by heardright |
 | `./cargo-target.mjs` | app-import | imported by coderight, cutright, heardright, postright, pulse, scraperight, viewright |
+| `./clear-staged-dir.mjs` | sdk | README (Clearing a staged folder): run as a program, as the first `command` sidecar of an app's list |
 | `./cli/right-release.mjs` | bin | target of the `right-release` bin; `@rightkit/legal` resolves it with `createRequire().resolve`, scripts in four apps and Legion spawn it by path |
 | `./command-resolve.mjs` | sdk | README (Entry points): `resolveCommand`, `resolvePnpmCli` |
 | `./config-inspect.mjs` | sdk | README (Release config inspection): strict read-only M24 config inspection |

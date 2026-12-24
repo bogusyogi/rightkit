@@ -944,6 +944,10 @@ For a Vite app. Every value is the app's; the package assembles, tags, hashes an
 - `web-static-site.mjs`: `staticSitePlugin({ app, version, commit, inputs, csp, headers })` adds SHA-384 `integrity` to index.html and emits `_headers` and `build-manifest.json`.
 - `node node_modules/@rightkit/release/web-dist-check.mjs --dist <dir>` checks `dist/` against the manifest, refuses inline script, third-party URLs, a missing policy or `frame-ancestors`, and writes `build-manifest.json.sha256`.
 
+## Clearing a staged folder (`clear-staged-dir.mjs`)
+
+`node node_modules/@rightkit/release/clear-staged-dir.mjs --dir <dir> --marker <file>` empties `<dir>` and writes `<file>`. An app declares it as its first `command` sidecar when a folder must hold only what the current stage put there, as a runtime manifest requires; `<file>` is the entry's `output`. Both paths are relative to the app.
+
 ## Linux guest scripts (`linux-guest.mjs`)
 
 `node node_modules/@rightkit/release/linux-guest.mjs --values <guest.json> --out <dir>` writes a Linux archive's `install.sh` and `uninstall.sh` from `templates/linux-guest`, before the archive is packed. Values: `mark`, `unit`, `cli`, `tool`, `engine`, `context`, `dataDir`, `stateDir`, `tmpPrefix`, `passPrefix`, `product`, `owner`, `approveNote`, `revokeNote`; each is checked against its own shape, and an unknown or missing one writes nothing.

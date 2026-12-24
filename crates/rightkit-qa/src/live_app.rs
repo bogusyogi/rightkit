@@ -543,22 +543,9 @@ impl LiveApp {
         args: Value,
         within: Duration,
     ) -> Result<Value, String> {
-        self.js(&format!(
-            "window.__qaInvoke = {{ done: false }}; window.__TAURI_INTERNALS__.invoke({}, {}).then(\
-             (value) => {{ window.__qaInvoke = {{ done: true, ok: true, value }}; }}, \
-             (error) => {{ window.__qaInvoke = {{ done: true, ok: false, error: typeof error === 'string' ? error : JSON.stringify(error) }}; }}); return true;",
-            Value::String(command.into()),
-            args
-        ));
-        let outcome = self.wait_js(
-            "return window.__qaInvoke && window.__qaInvoke.done ? window.__qaInvoke : null",
-            within,
-        );
-        if outcome["ok"] == json!(true) {
-            Ok(outcome["value"].clone())
-        } else {
-            Err(outcome["error"].as_str().unwrap_or("").to_string())
-        }
+        self.ctl
+            .invoke_command(command, &args, within)
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Wait until every finite animation has finished (`SETTLED_JS`), finishing frozen ones of a
@@ -636,23 +623,9 @@ impl LiveApp {
     }
 
     fn wait_js_impl(&self, body: &str, timeout: Duration, finish_hidden_animations: bool) -> Value {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Ok(v) = self.ctl.eval_with(body, finish_hidden_animations) {
-                if !matches!(v, Value::Null | Value::Bool(false)) && v != json!(0) && v != json!("")
-                {
-                    return v;
-                }
-            }
-            if Instant::now() > deadline {
-                let seen = self
-                    .ctl
-                    .eval("return location.href + ' | ' + (document.body?.innerText || '').slice(0, 400)")
-                    .unwrap_or_else(|e| json!(format!("<eval failed: {e}>")));
-                panic!("timed out after {timeout:?} waiting for: {body}\npage: {seen}");
-            }
-            std::thread::sleep(Duration::from_millis(150));
-        }
+        self.ctl
+            .poll_js(body, timeout, finish_hidden_animations)
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// The `data-nav-id` of the current shell navigation item (`aria-current="page"`).

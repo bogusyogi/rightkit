@@ -38,7 +38,7 @@ pub use error::ShortsError;
 pub use judge::JudgeVerdict;
 pub use llm::{
     AnthropicProvider, LlmMoment, MomentProvider, MomentRequest, ProviderError, SentenceItem,
-    DEFAULT_MODEL, SECRET_ACCOUNT, SECRET_SERVICE,
+    DEFAULT_MODEL, SECRET_ACCOUNT,
 };
 pub use propose::{
     propose_shorts, BeatHint, LlmEvidence, PlatformFit, Preview, Proposal, Proposals, ProposeInput,

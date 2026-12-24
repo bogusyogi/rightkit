@@ -123,7 +123,8 @@ pub use legal::{
 pub use license::{LicenseHostService, LicenseOps, EVENT_LICENSE_CHANGED};
 #[cfg(feature = "license")]
 pub use license_registration::{
-    registered_http_client, registered_license_client, LicenseRegistration,
+    registered_http_client, registered_license_client, registered_license_client_unless_guarded,
+    LicenseRegistration,
 };
 #[cfg(feature = "models")]
 pub use models::{DeclaredModel, ModelEntry, ModelState, ModelsHostService, EVENT_MODELS_ENTRY};

@@ -5,11 +5,14 @@
 //! - [`plan_intent`]: the record that settles an interrupted application.
 //! - [`diff`]: structural diff of two timelines.
 //! - [`cmd`]: the `plan.*` methods and the single-revision apply.
+//! - `listing` (feature `engine-commands`): `editplan.list`, the stored editorial plans in output time.
 
 pub mod cmd;
 pub mod diff;
 pub mod error;
 pub mod ledger;
+#[cfg(feature = "engine-commands")]
+pub mod listing;
 pub mod plan;
 pub mod plan_intent;
 

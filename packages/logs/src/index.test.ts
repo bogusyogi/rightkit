@@ -5,6 +5,7 @@ import {
   RIGHTKIT_LOGS_COLLECT_COMMAND,
   RIGHTKIT_LOGS_WRITE_COMMAND,
   createLogsClient,
+  scrubLogText,
 } from './index.js';
 import type { LogsInvoke } from './index.js';
 
@@ -23,6 +24,37 @@ function recordingInvoke(reply: (command: string) => unknown = () => undefined) 
 function writtenEvents(calls: Call[]): Array<Record<string, unknown>> {
   return (calls[0]?.[1]?.events ?? []) as Array<Record<string, unknown>>;
 }
+
+describe('scrubLogText', () => {
+  it('does not let punctuation cut a URL redaction short', () => {
+    const cases: Array<[string, string]> = [
+      ['GET https://h.example/o?fields=a,b&f=(x)[0]{y}&sig=S1 failed', 'GET https://h.example/o?[redacted] failed'],
+      ["url 'https://h.example/p?q=it's&sig=S1' failed", "url 'https://h.example/p?[redacted]' failed"],
+      ["https://h.example/p#it's,S1", 'https://h.example/p'],
+      ["https://u:pa,s(s)'S1@h.example/a failed", 'https://h.example/a failed'],
+      ['https://h.example/w_1,h_2/a_(b).png?sig=S1', 'https://h.example/w_1,h_2/a_(b).png?[redacted]'],
+      ['(see https://h.example/p?sig=a,S1), then', '(see https://h.example/p?[redacted]), then'],
+      ['https://a.example,https://u:pw@b.example/?sig=S1', 'https://a.example,https://b.example/?[redacted]'],
+      ['see [https://[::1]/?t=S1] done', 'see [https://[::1]/?[redacted]] done'],
+    ];
+    for (const [input, expected] of cases) assert.equal(scrubLogText(input), expected);
+  });
+});
+
+describe('scrubLogText signed and escaped URLs', () => {
+  it('redacts signed query values on a bare path', () => {
+    const out = scrubLogText('url: /o?X-Amz-Credential=AKID%2F1&X-Amz-Signature=ab,S1&x=1 (GET /p?sig=S2).');
+    assert.equal(out, 'url: /o?X-Amz-Credential=[redacted]&X-Amz-Signature=[redacted]&x=1 (GET /p?sig=[redacted]).');
+    assert.equal(scrubLogText(out), out);
+  });
+
+  it('redacts a URL whose slashes are escaped', () => {
+    assert.equal(
+      scrubLogText(String.raw`GET https:\/\/u:pw@h.example\/o?d=S1 failed`),
+      String.raw`GET https:\/\/h.example\/o?[redacted] failed`,
+    );
+  });
+});
 
 describe('createLogsClient', () => {
   it('flushes bounded structured events through the standard local command', async () => {

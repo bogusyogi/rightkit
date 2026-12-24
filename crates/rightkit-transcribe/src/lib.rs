@@ -51,6 +51,32 @@ pub enum Event<'a> {
     Done,
 }
 
+impl Event<'_> {
+    /// The stage a progress display names and how far through it the run is, 0 to 1. `None` for a
+    /// service report that is no step of the run. A queued or restarting service counts as waiting
+    /// for the model.
+    pub fn stage(&self) -> Option<(&'static str, f32)> {
+        Some(match self {
+            Event::Starting => ("ResolvingModel", 0.0),
+            Event::Decoding => ("ExtractingAudio", 0.0),
+            Event::Decoded { .. } => ("ExtractingAudio", 1.0),
+            Event::DetectingVoice => ("DetectingVoice", 0.0),
+            Event::VoiceDetected { .. } => ("DetectingVoice", 1.0),
+            Event::Submitting => ("Transcribing", 0.0),
+            Event::Service(Progress::Queued { .. } | Progress::Reconnecting { .. }) => {
+                ("WaitingForModel", 0.0)
+            }
+            Event::Service(Progress::Running { fraction, .. }) => {
+                ("Transcribing", fraction.unwrap_or(0.0))
+            }
+            Event::Service(Progress::Host(host)) => ("Transcribing", host.fraction.unwrap_or(0.0)),
+            Event::Service(_) => return None,
+            Event::Aligning => ("Finalizing", 0.0),
+            Event::Done => ("Finalizing", 1.0),
+        })
+    }
+}
+
 pub type EventFn = Arc<dyn Fn(&Event<'_>) + Send + Sync>;
 
 /// What the host fixes for a run.
@@ -235,4 +261,26 @@ pub fn transcribe(
         decode: reply.took,
     };
     Ok((transcript, report))
+}
+
+#[cfg(test)]
+mod tests {
+    use rightkit_speech_client::{Progress, QueueReason};
+
+    use super::Event;
+
+    #[test]
+    fn a_queued_or_restarting_service_is_waiting_for_the_model() {
+        let queued = Progress::Queued {
+            job_id: "j".to_string(),
+            position: 0,
+            reason: QueueReason::BehindJobs,
+        };
+        let restarting = Progress::Reconnecting { attempt: 1 };
+        let waiting = Some(("WaitingForModel", 0.0));
+        assert_eq!(Event::Service(&queued).stage(), waiting);
+        assert_eq!(Event::Service(&restarting).stage(), waiting);
+        assert_eq!(Event::Service(&Progress::Submitted).stage(), None);
+        assert_eq!(Event::Done.stage(), Some(("Finalizing", 1.0)));
+    }
 }

@@ -1,9 +1,12 @@
 # Changelog
 
 ## 0.11.0
+- Additive, moved from an app's UI suite, not compiled or run: `Control::poll_js`, `eval_located`, `wait_located`, `invoke_command`, `engine_call`, `fill_field`, `select_field`, `field_value`, `click_field`; `page::needle`, `page::re`, `page::FINISH_ANIMATIONS_JS`. `LiveApp::invoke_within` and its waits use them; each invocation now has its own reply slot in the page. `engine_call` retries only a supervisor refusal (`not_ready`, `engine_not_running`).
+- Additive, moved from an app's UI suite, not compiled or run: `model_store` (`named_store`, `read_unchanged`, `IsolatedSuite`, `isolate`: the owner's model store read with a before and after check, private copies linked into an isolated suite); `Control::click_settled` (a click that waits for stillness and checks nothing covers the target); `installed::is_installed_product` (refusal that ignores installed-QA mode); `embedded::run_data_store_identifier` (one WebKit data store per QA run).
 - Breaking: removed `capture_journey`, `desktop_delivery`, `event_log`, `frametrace`, `journey`, `onboarding_qa`, `page_audit`, `proof`, `soak` and `tart`. No app used them; QA is written in Go (`qa/go`). The unused script `qa/go/measure/channel_priority.py` went with them.
 - `Scenario::load` refuses a step with `always` or `when` and names the file and the step. Both were ignored: a restore step marked `always` did not run after a failure, and a `when` step ran every time (bogusyogi/prana#774).
 - More journey pieces moved out of an app, additive. Names, selectors and words come from the caller:
+- Fix, not compiled or run: on macOS `model_store::isolate` copies what a symlink in the store points at, so the app under test cannot write into the real store through a cloned link.
   - `app_driver::dom`: reads, presses, waits, page-text checks, ticking a drawn control, screenshots, pointer, palette command, control-layout and tooltip asserts, native window frames. `AppDriver::press` and `count` use it.
   - `app_driver::public_command`: one command on an app's public control door.
   - `desktop_capture::Rect`: `from_bounds`, `overlaps`, `inside`, `within_width`.

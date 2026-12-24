@@ -5,6 +5,7 @@
  * window onto output seconds. Word-edge evidence stays in the engine's
  * validated `transcript.show` payload — this module only maps numbers.
  */
+import type { CaptionCue, TranscriptWord } from "../lib/media.js";
 import type { ProjectShow } from "../lib/project.js";
 import { fpsValue, ticksToSeconds } from "../lib/project.js";
 
@@ -70,4 +71,67 @@ export function coveredOutputRanges(
     out.push({ startS: r.outOffS + (lo - r.inS), endS: r.outOffS + (hi - r.inS) });
   }
   return out;
+}
+
+// ---- cues and word selection -----------------------------------------------
+
+/** Index of the cue on screen at `timeS`, or -1. */
+export function cueIndexAt(cues: readonly CaptionCue[], timeS: number): number {
+  return cues.findIndex((c) => timeS * 1000 >= c.start_ms && timeS * 1000 < c.end_ms);
+}
+
+export type TimedWord = TranscriptWord & { confidence?: number; end_source?: string };
+
+/** A run of words in one source, from where the selection started to where it now ends. */
+export type WordSelection = { source: string; anchor: number; focus: number };
+
+/** A press on a word: with `extend` in the same source the run grows from its anchor. */
+export function selectWord(prev: WordSelection | null, source: string, index: number, extend: boolean): WordSelection {
+  return extend && prev && prev.source === source
+    ? { source, anchor: prev.anchor, focus: index }
+    : { source, anchor: index, focus: index };
+}
+
+export const isWordSelected = (sel: WordSelection | null, source: string, index: number): boolean =>
+  sel != null &&
+  sel.source === source &&
+  index >= Math.min(sel.anchor, sel.focus) &&
+  index <= Math.max(sel.anchor, sel.focus);
+
+/** The engine placed this word's end by estimate, not from the model's own timing. */
+export const wordEndApproximate = (w: TimedWord) => Boolean(w.end_source && w.end_source !== "model");
+
+/** What a selection covers: its source window, the output ranges it occupies, and whether it is all cut. */
+export function selectionInfo(words: readonly TimedWord[], ranges: readonly ClipRange[], sel: WordSelection) {
+  const picked = words.slice(Math.min(sel.anchor, sel.focus), Math.max(sel.anchor, sel.focus) + 1);
+  if (picked.length === 0) return null;
+  const startMs = picked[0]!.start_ms;
+  const endMs = picked[picked.length - 1]!.end_ms;
+  return {
+    source: sel.source,
+    count: picked.length,
+    startMs,
+    endMs,
+    spans: coveredOutputRanges(ranges, startMs, endMs),
+    // A struck selection is one whose words are all unplaced.
+    allCut: picked.every((w) => sourceToOutput(ranges, w.start_ms) == null),
+  };
+}
+
+/**
+ * Where a restored source span goes in the footage track: before the first clip of the same source
+ * starting at or after it, else after the last one ending at or before it (the point the
+ * ripple-delete collapsed), else at the end.
+ */
+export function restoreIndex(
+  clips: readonly { source: string; source_in: number; source_out: number }[],
+  source: string,
+  inTicks: number,
+  outTicks: number,
+): number {
+  const sameSource = clips.filter((c) => c.source === source);
+  const after = sameSource.find((c) => c.source_in >= outTicks);
+  if (after) return clips.indexOf(after);
+  const before = [...sameSource].reverse().find((c) => c.source_out <= inTicks);
+  return before ? clips.indexOf(before) + 1 : clips.length;
 }

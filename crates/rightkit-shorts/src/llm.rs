@@ -7,8 +7,8 @@
 //! first and last non-filler words, so a proposal can only start at a word start and
 //! end at a word end, and anything unresolvable is rejected with a reason.
 //!
-//! The API key is read from the OS secret store (service `app.orthiclabs.cutright`,
-//! account `anthropic`) and from nowhere else: no environment variable, no file.
+//! The API key is read from the OS secret store (the host's service name, account
+//! `anthropic`) and from nowhere else: no environment variable, no file.
 //! The HTTP transport and the request body are rightkit-llm's; the prompt, the tool
 //! schema, the strict parse and the error mapping are CutRight's.
 
@@ -25,7 +25,6 @@ use serde_json::{json, Value};
 
 use crate::judge::JudgeVerdict;
 
-pub const SECRET_SERVICE: &str = "app.orthiclabs.cutright";
 pub const SECRET_ACCOUNT: &str = "anthropic";
 pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -293,18 +292,18 @@ impl AnthropicProvider {
         self
     }
 
-    /// Reads the key from the OS secret store; `NoKey` when there is none (or this
-    /// platform has no reader), which the caller turns into a heuristic fallback.
-    pub fn from_secret_store(model: Option<&str>) -> Result<Self, ProviderError> {
-        read_secret().map(|key| Self::new(model, key))
+    /// Reads the key from the host's `service` in the OS secret store; `NoKey` when there is
+    /// none (or this platform has no reader), which the caller turns into a heuristic fallback.
+    pub fn from_secret_store(service: &str, model: Option<&str>) -> Result<Self, ProviderError> {
+        read_secret(service).map(|key| Self::new(model, key))
     }
 }
 
 /// Background read: never prompts. `KeyringCompat` keeps keys written by the
 /// earlier keyring-based reader readable on Windows.
-fn read_secret() -> Result<String, ProviderError> {
+fn read_secret(service: &str) -> Result<String, ProviderError> {
     use rightkit_credentials::{Config, Namespace, Store, WindowsTarget};
-    let ns = Namespace::new(SECRET_SERVICE)
+    let ns = Namespace::new(service)
         .map_err(|e| ProviderError::NoKey(format!("secret store unavailable: {e}")))?
         .windows_target(WindowsTarget::KeyringCompat);
     let config = Config::new(ns).guard_mode(rightkit_credentials::GuardMode::Deny);
@@ -313,9 +312,9 @@ fn read_secret() -> Result<String, ProviderError> {
         .map_err(|e| ProviderError::NoKey(format!("secret store error: {e}")))?;
     match secret.as_ref().map(|s| s.expose_str()) {
         Some(Ok(v)) if !v.trim().is_empty() => Ok(v.trim().to_string()),
-        _ => Err(ProviderError::NoKey(
-            "no entry for app.orthiclabs.cutright / anthropic".into(),
-        )),
+        _ => Err(ProviderError::NoKey(format!(
+            "no entry for {service} / {SECRET_ACCOUNT}"
+        ))),
     }
 }
 

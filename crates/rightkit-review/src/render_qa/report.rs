@@ -15,7 +15,8 @@ pub const REPORT_SCHEMA_VERSION: u32 = 1;
 /// refinement hid the first half of a four-second freeze.
 /// Version 4 adopts shared QA detectors & delivery checks (delivery check version 1).
 /// Bump again when `crate::delivery::DELIVERY_CHECK_VERSION` changes semantics.
-pub const CHECK_VERSION: u32 = 4;
+/// Version 5: every report names `speech.retranscription`, not applicable unless requested.
+pub const CHECK_VERSION: u32 = 5;
 
 pub use crate::qa::{Check as QaCheck, CheckStatus, OverallStatus, Severity};
 

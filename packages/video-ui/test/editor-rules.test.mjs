@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { planMoveGesture, planSlipGesture, planTrimGesture, fitZoom } from "../dist/editor/gesture.js";
+import { duckDraftDb, nudgeGainDb, sourceTimeAt, underAudio } from "../dist/editor/inspector.js";
+import { restoreIndex } from "../dist/editor/transcript.js";
+import { setWheelMaster } from "../dist/editor/colour.js";
+
+// Fixed fault: the duck field opened on the default, so leaving it overwrote the saved amount.
+test("the duck amount opens on the saved value", () => {
+  assert.equal(duckDraftDb({ mode: "duck", amount: 6000 }), 6);
+  assert.equal(duckDraftDb({ mode: "keep" }), 12);
+  assert.deepEqual(underAudio("duck", duckDraftDb({ mode: "duck", amount: 6000 })), { mode: "duck", amount: 6000 });
+});
+
+// Fixed fault: an arrow key stepped the gain past the control's limits.
+test("a gain nudge stays inside the limits", () => {
+  assert.equal(nudgeGainDb(12, 1), 12);
+  assert.equal(nudgeGainDb(-60, -1), -60);
+  assert.equal(nudgeGainDb(0, 1), 0.5);
+});
+
+test("drags under their thresholds plan nothing", () => {
+  const model = { fps: 30, lanes: [], sourceDurationS: new Map() };
+  const clip = { id: "c", start: 0, duration: 2, ref: { kind: "audio" } };
+  assert.deepEqual(planTrimGesture(model, clip, "out", 0.01), []);
+  assert.deepEqual(planSlipGesture(model, clip, 0.04, 0.1), []);
+  assert.equal(planMoveGesture(model, ["missing"], 1, null, 0.1).kind, "none");
+});
+
+test("fit zoom stays inside the zoom limits", () => {
+  assert.equal(fitZoom(1000, 10), 100);
+  assert.equal(fitZoom(10, 100), 4);
+  assert.equal(fitZoom(10000, 1), 640);
+});
+
+test("the source time under the playhead falls back to source-in", () => {
+  const clip = { start: 2, duration: 3, ref: { kind: "video", clip: { source_in: 705_600_000, source_out: 4 * 705_600_000 } } };
+  assert.equal(sourceTimeAt(clip, 3), 2);
+  assert.equal(sourceTimeAt(clip, 0), 1);
+});
+
+test("a restored span goes back where it was cut", () => {
+  const clips = [
+    { source: "a", source_in: 0, source_out: 10 },
+    { source: "a", source_in: 20, source_out: 30 },
+  ];
+  assert.equal(restoreIndex(clips, "a", 12, 18), 1);
+  assert.equal(restoreIndex(clips, "a", 40, 50), 2);
+});
+
+test("the wheel master moves every channel and clamps", () => {
+  const graded = setWheelMaster({}, "lift", 0.5);
+  assert.deepEqual(graded.wheels.lift, [0.5, 0.5, 0.5]);
+});

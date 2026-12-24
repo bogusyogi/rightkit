@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.38
+- Additive, moved from an app: `clear-staged-dir.mjs` empties a folder a build stages into and writes the marker a `command` sidecar produces. Not run.
 - Additive, moved from an app: `release-truth.mjs` `releaseIdentityProblems`, a product's bundle identity, update provider, own check among the build inputs and forbidden binary-scan names.
 - Additive, moved from an app, not built: `templates/nsis-file-type-icons.nsh`, per-format Explorer icons (`RK_FILE_TYPE_ICON`, `RK_REFRESH_SHELL_ICONS`). The shipped template already creates, identifies and removes the Start Menu shortcut, so a hooks file should not.
 - Additive, moved from an app (bogusyogi/prana#774): `linux-guest.mjs` writes a Linux archive's guest `install.sh` and `uninstall.sh` from `templates/linux-guest` with the app's names and sentences. Not run.
@@ -9,6 +10,7 @@
 - Added: `strictStaticPolicy` in `web-csp.mjs`, the strict Content-Security-Policy and hardening headers of a static web app, moved from RightPass. The app supplies its origins, the permissions it keeps and the comment of `_headers`. Not run.
 - Added `templates/nsis-preserve-documents.nsh`: installer hooks for an app with open documents, for the shipped in-place upgrade template. A running app is asked to save its recovery data through `--prepare-setup` instead of being killed, and the app is relaunched after a failure, an abort or an update. The template's own rollback puts the files back. It reads the program name from `RK_MAIN_EXE`, never from the path the template passes, and the installer build fails when the two disagree. The app passes its words. Moved from an app. An installer build with it: not run.
 - Added `release-truth.mjs`: `releaseVersionProblems` (one version in package.json, release config, Tauri config and Cargo manifests) and `releaseChannelProblems` (installer and updater key prefixes, `.sig` pairing, installer names, DMG and Windows signing inclusion). Moved from an app. Not run.
+- Fix: `clear-staged-dir.mjs` refuses a path that a linked folder leads outside the app, before it deletes or writes anything. Not run.
 ## 0.6.120-rc.37
 - Fixed: `package` for Windows refuses a checkout whose `bundle.resources` are not the files `build-app` recorded (path and SHA-256). A stored app without that record needs `gate build` again.
 - Fixed: every member of the finished NSIS installer is opened before it is signed, also one that an app packs with its own script (Pulse): the private dev entry is refused, and programs and DLLs with no valid signature are named in a warning and in the packaging evidence. Disk images held as bytes are opened on a Mac.
