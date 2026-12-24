@@ -57,6 +57,30 @@ pub fn parse_preset(text: &str) -> Result<Preset, ProjectError> {
     }
 }
 
+/// The delivery formats a recipe may name.
+pub const FORMATS: &[&str] = &["16:9", "9:16", "1:1"];
+
+/// The render preset a delivery format uses.
+pub fn format_preset(format: &str) -> Result<&'static str, ProjectError> {
+    match format {
+        "16:9" => Ok("youtube"),
+        "9:16" => Ok("reels"),
+        "1:1" => Ok("square"),
+        other => Err(ProjectError::BadInput(format!(
+            "format {other:?} has no render preset; 16:9, 9:16 and 1:1 are supported"
+        ))),
+    }
+}
+
+/// The aspect a format reframes to; landscape needs none.
+pub fn format_aspect(format: &str) -> Option<&'static str> {
+    match format {
+        "9:16" => Some("9:16"),
+        "1:1" => Some("1:1"),
+        _ => None,
+    }
+}
+
 /// Platform safe-zone id matching a render preset (styled captions keep the
 /// box clear of each platform's UI rails).
 pub fn caption_zone_id(preset: Preset) -> &'static str {

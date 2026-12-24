@@ -1,4 +1,5 @@
-//! A typed, read-only view of a channel recipe body, used to validate it.
+//! Typed, read-only views of a channel recipe body and of a project's own recipe, used to validate
+//! them.
 //!
 //! The view exists only to be checked. It is never serialised back: a recipe's stored
 //! `body` stays the untyped `Map<String, Value>` and `body_blake3` is the canonical hash of
@@ -12,13 +13,31 @@
 //! `rightkit_captions::StyleCatalog` the host passes (its shipped styles plus any library styles).
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use rightkit_captions::StyleCatalog;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-const CUT_PRESETS: &[&str] = &["tight", "natural", "punchy"];
-const FORMATS: &[&str] = &["16:9", "9:16", "1:1"];
+use crate::render::{format_preset, FORMATS};
+use crate::ProjectError;
+
+pub(crate) const CUT_PRESETS: &[&str] = &["tight", "natural", "punchy"];
+
+/// Project settings keys that change a render's finishing (colour, audio, captions): what a saved
+/// recipe captures and clears, and what render resume and batch pins compare.
+pub const FINISHING_KEYS: &[&str] = &[
+    "caption_style",
+    "burn_captions",
+    "color_preset",
+    "lut_path",
+    "lut_intensity",
+    "match_shots",
+    "grade",
+    "grade_by_source",
+    "audio_preset",
+];
 
 /// Every body key a build reads, each optional and typed; anything else lands in `extra`.
 // Fields exist so a wrong type is refused; validation does not read every one of them.
@@ -93,23 +112,28 @@ const KNOWN_KEYS: &[&str] = &[
     "grade",
 ];
 
-/// The typed view of `body`, or an error naming the first known key with the wrong type.
-fn parse(body: &Map<String, Value>) -> Result<ChannelRecipe, String> {
-    let e = match serde_json::from_value::<ChannelRecipe>(Value::Object(body.clone())) {
-        Ok(recipe) => return Ok(recipe),
+/// The typed view of `map`, or an error naming the first known key with the wrong type.
+fn typed<T: DeserializeOwned>(
+    map: &Map<String, Value>,
+    keys: &[&str],
+    name: &str,
+    broken: &str,
+) -> Result<T, String> {
+    let e = match serde_json::from_value::<T>(Value::Object(map.clone())) {
+        Ok(typed) => return Ok(typed),
         Err(e) => e,
     };
-    for key in KNOWN_KEYS {
-        let Some(value) = body.get(*key) else {
+    for key in keys {
+        let Some(value) = map.get(*key) else {
             continue;
         };
         let mut one = Map::new();
         one.insert((*key).to_string(), value.clone());
-        if let Err(e) = serde_json::from_value::<ChannelRecipe>(Value::Object(one)) {
-            return Err(format!("body.{key} has the wrong type ({e}): {value}"));
+        if let Err(e) = serde_json::from_value::<T>(Value::Object(one)) {
+            return Err(format!("{name}.{key} has the wrong type ({e}): {value}"));
         }
     }
-    Err(format!("body has the wrong shape: {e}"))
+    Err(format!("{name} {broken}: {e}"))
 }
 
 fn list(items: impl IntoIterator<Item = impl AsRef<str>>) -> String {
@@ -160,7 +184,7 @@ fn intensity(key: &str, value: f64) -> Result<(), String> {
     ))
 }
 
-fn music_level(key: &str, value: f64) -> Result<(), String> {
+pub(crate) fn music_level(key: &str, value: f64) -> Result<(), String> {
     if value <= 0.0 {
         return Ok(());
     }
@@ -172,7 +196,7 @@ fn music_level(key: &str, value: f64) -> Result<(), String> {
 /// Checks a body against what a render will accept, with `styles` as the caption styles in force.
 /// Unknown keys are not an error.
 pub fn validate(body: &Map<String, Value>, styles: &StyleCatalog) -> Result<(), String> {
-    let recipe = parse(body)?;
+    let recipe: ChannelRecipe = typed(body, KNOWN_KEYS, "body", "has the wrong shape")?;
     let finish = recipe.finish.as_ref();
 
     if let Some(style) = &recipe.style {
@@ -242,6 +266,154 @@ pub fn validate(body: &Map<String, Value>, styles: &StyleCatalog) -> Result<(), 
     }
     if let Some(v) = finish.and_then(|f| f.music_level) {
         music_level("body.finish.music_level", v)?;
+    }
+    Ok(())
+}
+
+/// Keys of the per-project recipe (`settings.json` → `recipe`) that `recipe.run` reads.
+const PROJECT_KEYS: &[&str] = &[
+    "style",
+    "formats",
+    "sources",
+    "captions",
+    "language",
+    "music",
+    "music_level",
+    "finish",
+    "opening",
+    "end_card",
+];
+
+/// The per-project recipe, typed for the keys `recipe.run` reads. A checked view only: the stored
+/// value is never rewritten, and unknown keys are never refused, so a newer build's keys survive
+/// an older one.
+#[derive(Debug, Default, Deserialize)]
+pub struct ProjectRecipe {
+    pub style: Option<String>,
+    pub formats: Option<Vec<String>>,
+    pub sources: Option<Vec<String>>,
+    captions: Option<Captions>,
+    /// Speech language for transcription (e.g. "en"). A source whose stored transcript names a
+    /// different language is transcribed again.
+    pub language: Option<String>,
+    pub music: Option<String>,
+    pub music_level: Option<f64>,
+    pub finish: Option<ProjectFinish>,
+    /// A card before the cut programme.
+    pub opening: Option<Card>,
+    /// A card after the cut programme.
+    pub end_card: Option<Card>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProjectFinish {
+    pub music: Option<String>,
+    pub music_level: Option<f64>,
+}
+
+/// An opening or end card: a solid colour with `text` centred on it for `duration_ms`.
+/// `colour` is `#RRGGBB`. `audio` is `silence` (default) or `bed`, where the music bed runs
+/// through the card.
+#[derive(Debug, Deserialize)]
+pub struct Card {
+    pub text: String,
+    pub duration_ms: u64,
+    pub colour: Option<String>,
+    pub audio: Option<String>,
+}
+
+/// The typed view of a project's stored recipe. An absent or null recipe is an empty one; a
+/// non-object recipe, or a known key of the wrong type or value, is refused naming the key.
+/// `dir` is the project whose own caption styles count; `library` is asked only for a style
+/// that neither the project nor the shipped styles hold.
+pub fn project_recipe(
+    recipe: &Value,
+    dir: Option<&Path>,
+    library: impl FnOnce() -> Result<StyleCatalog, ProjectError>,
+    max_card_ms: u64,
+) -> Result<ProjectRecipe, ProjectError> {
+    let bad = ProjectError::BadInput;
+    let object = match recipe {
+        Value::Null => return Ok(ProjectRecipe::default()),
+        Value::Object(map) => map,
+        other => return Err(bad(format!("recipe must be an object, got {other}"))),
+    };
+    let view: ProjectRecipe = typed(object, PROJECT_KEYS, "recipe", "is malformed").map_err(bad)?;
+    if let Some(Captions::Spec(spec)) = &view.captions {
+        if let Some(style) = spec.style.as_deref().filter(|s| !s.is_empty()) {
+            let styles = match dir {
+                Some(dir) => StyleCatalog::with_project(dir).map_err(bad)?,
+                None => StyleCatalog::builtin(),
+            };
+            if styles.get(style).is_none() && library()?.get(style).is_none() {
+                return Err(bad(format!(
+                    "recipe.captions.style {style:?} is not a caption style"
+                )));
+            }
+        }
+    }
+    if let Some(language) = &view.language {
+        if language.trim().is_empty() {
+            return Err(bad(
+                "recipe.language is empty: name a language such as \"en\"".into(),
+            ));
+        }
+    }
+    if let Some(style) = &view.style {
+        if !CUT_PRESETS.contains(&style.as_str()) {
+            return Err(bad(format!(
+                "recipe.style {style:?} is not an edit preset: expected tight, natural or punchy"
+            )));
+        }
+    }
+    if let Some(formats) = &view.formats {
+        if formats.is_empty() {
+            return Err(bad(
+                "recipe.formats is empty: name at least one of 16:9, 9:16 or 1:1".into(),
+            ));
+        }
+        for format in formats {
+            if format_preset(format).is_err() {
+                return Err(bad(format!(
+                    "recipe.formats {format:?} has no render preset: 16:9, 9:16 and 1:1 are supported"
+                )));
+            }
+        }
+    }
+    for (key, card) in [("opening", &view.opening), ("end_card", &view.end_card)] {
+        if let Some(card) = card {
+            check_card(key, card, max_card_ms).map_err(bad)?;
+        }
+    }
+    Ok(view)
+}
+
+/// Refuses a card that cannot render: blank text, no time, an unknown audio mode, or a colour
+/// that is not `#RRGGBB`.
+fn check_card(key: &str, card: &Card, max_ms: u64) -> Result<(), String> {
+    if card.text.trim().is_empty() {
+        return Err(format!("recipe.{key}.text is blank"));
+    }
+    if card.duration_ms == 0 || card.duration_ms > max_ms {
+        return Err(format!(
+            "recipe.{key}.duration_ms must be between 1 and {max_ms}"
+        ));
+    }
+    match card.audio.as_deref().unwrap_or("silence") {
+        "silence" | "bed" => {}
+        other => {
+            return Err(format!(
+                "recipe.{key}.audio {other:?} is not silence or bed"
+            ))
+        }
+    }
+    if let Some(colour) = card.colour.as_deref() {
+        let hex = colour
+            .strip_prefix('#')
+            .is_some_and(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()));
+        if !hex {
+            return Err(format!("recipe.{key}.colour must be #RRGGBB"));
+        }
     }
     Ok(())
 }

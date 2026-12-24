@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 (unpublished)
+
+- New (moved from CutRight): `recipe_library`, the `recipes.*` library over a `LibraryHost` (`channel-recipe`); `recipe`, the resumable `recipe.run` / `status` / `cancel` over a `RecipeHost` (`engine-commands` and `channel-recipe`); `cmd::probe`, `source.probe`; `channel_recipe::{project_recipe, ProjectRecipe, FINISHING_KEYS}`; `render::{FORMATS, format_preset, format_aspect}`. Schema id, defaults and card limits come from the application. Fixed: the library lock held only inside one process, so two processes saving at once could lose a write despite `expect_version`; it is now a file lock. `recipes.apply` no longer overwrites a project's own copy of a caption style with the library's (the host's `settings.set` copies only missing styles). A corrupt library file or `recipe_ref` message now starts "project data is corrupt: ".
+
 ## 0.1.4 (unpublished)
 
 - `batch` under `engine-commands` owns delivery state, resume, finishing pins, QA evidence matching, and covers. Hosts keep their existing schema string and supply settings, render, QA, and thumbnail integrations. Manifests written before finishing pins still load.
