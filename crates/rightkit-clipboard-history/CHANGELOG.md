@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.3
+- Additive, moved from a host. `browse::ring_items` and `browse::first_line`: the entries of a quick-paste ring and their one-line hint. Not compiled or run.
 - Additive, moved from a host. `card_cache` (Windows): `CardCache` (thumbnails and file paths of the cards shown) and `preview_content`. Not compiled or run.
 - Additive, moved from a host. `control` (Windows): what keys, mouse, drag and menu commands do to an open clipboard browser (`Browse`, `BrowserControl`); the host keeps drawing, layout and wording. `app_colours::AppColours`: the source-app colour cache in `appcolours.json`, format unchanged. Not compiled or run.
 

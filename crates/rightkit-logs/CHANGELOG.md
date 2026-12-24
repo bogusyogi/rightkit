@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.8
+- Additive, moved from a host: `EventFile`, a capped JSONL event file written off the calling thread, and `stderr_sink`, a child's standard error into a rotating file. Not compiled or run.
 
 - Additive, moved from a host: `read_last_lines`, the last lines of a log, each cut to a length, and `read_capped_text`, a size-limited read of a file or of its end. Not compiled or run.
 

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- Additive, written, not compiled: `gate` (`Gate`, `Gated`, `no_preview`, `unknown_method`, `known`, `Command`, `find`, `is_long`, `quick_names`), the refusals in front of a method table.
 - Additive: `methods` (`MethodSpec`, `Exposure`, `human`, `internal`, `model`, `methods_are_sound`, `method_table`), a host's published method table. Not compiled here.
 
 - Additive: `params` (`Failure`, `Reply`, `req`, `opt`, `coded`, `out`, `plain`), param reading and reply shaping for a method table. Not compiled here.

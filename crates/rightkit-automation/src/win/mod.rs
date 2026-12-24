@@ -7,6 +7,8 @@ pub(crate) mod capture_safety;
 pub mod chat_send;
 pub(crate) mod clip;
 pub mod clipboard_text;
+#[cfg(feature = "console-helper")]
+pub mod console_helper;
 pub mod console_tab;
 pub mod dialog;
 pub mod dropfiles;
