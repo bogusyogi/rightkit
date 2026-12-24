@@ -216,6 +216,8 @@ fn nothing_the_first_rule_removes_gets_through() {
         r#"{"cmd":"export TOKEN=abcdef123456","path":"/a"}"#,
         "DB_PASSWORD=ab,commatail123",
         "secret: abc:defghij klmnop",
+        r#"password="correct horse",token: hunter2secret"#,
+        r#"password="correct horse",token : hunter2secret"#,
     ] {
         let row = serde_json::json!({
             "type": "user",
@@ -265,6 +267,29 @@ fn a_child_name_or_a_joined_part_never_hides_the_value() {
         let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
         let text = &context.user_requests[0].text;
         assert!(!text.contains("hunter2secret"), "{content}: {text}");
+    }
+}
+
+#[test]
+fn a_quoted_value_with_spaces_goes_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    for content in [
+        r#"password="correct horse battery staple""#,
+        "password: 'correct horse battery'",
+        r#"token: \"correct horse battery\""#,
+        r#"password="abcdef",token: "correct horse battery""#,
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        assert_eq!(context.user_requests[0].text, "[REDACTED]", "{content}");
     }
 }
 

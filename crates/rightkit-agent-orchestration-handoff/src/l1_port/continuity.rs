@@ -1078,6 +1078,19 @@ fn redact(value: &str) -> String {
                     .unwrap(),
                 false,
             ),
+            // A quoted value goes whole, spaces and all, before the next rule can cut it
+            // at its first space. What adjoins it goes too, and runs on across `:` or `=`,
+            // so that no name is taken while its value stays.
+            (
+                Regex::new(concat!(
+                    r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*",
+                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}')"#,
+                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'"#,
+                    r"|\s*[:=]\s*|[^\s:=])*",
+                ))
+                .unwrap(),
+                false,
+            ),
             // A secret under a name that stands alone. Keep this rule as it is: the wider
             // one below only adds to what it removes.
             (
