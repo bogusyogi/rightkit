@@ -12,6 +12,12 @@ export const STALE_MS = 90_000;
 /** Thrown when the engine's record of a job has no readable request; the host words it for the user. */
 export const STORED_REQUEST_UNREADABLE = 'stored_request_unreadable';
 
+/** Thrown when the engine does not record the job as failed or cancelled, so sending it again could pay twice. */
+export const JOB_NOT_RETRYABLE = 'job_not_retryable';
+const RETRYABLE_STATES = ['failed', 'error', 'cancelled', 'canceled'];
+/** Jobs with a retry in flight, shared by every view. */
+const retrying = new Set<string>();
+
 /** The stored engine request, for resubmitting a job as a new one. Null when the record is unreadable. */
 export function storedRequest(status: JobStatus): GenerateRequest | null {
   const raw = status as JobStatus & { request?: Partial<GenerateRequest> };
@@ -120,14 +126,24 @@ export interface RetryDeps extends ConsentDeps {
 
 /**
  * Resubmit the failed job's stored request, not the model the caller has selected now.
- * Resolves true when the new job was submitted, false when the user declined the upload.
+ * The engine's status decides, not the caller's row: a held (`outcome_unknown`), running or finished
+ * job is refused. Resolves true when the new job was submitted, false when the user declined the
+ * upload or a retry of this job is already being sent.
  */
 export async function retryJob(job: RetryJob, deps: RetryDeps): Promise<boolean> {
-  const request = storedRequest(await deps.fetchStatus(job.jobId));
-  if (!request) throw new Error(STORED_REQUEST_UNREADABLE);
-  const sent: GenerateRequest = { ...request, request_id: deps.newRequestId() };
-  const done = await submitWithUploadConsent((refusal) => deps.submit(sent, job.label, job.aspect, refusal), deps);
-  return done !== null;
+  if (retrying.has(job.jobId)) return false;
+  retrying.add(job.jobId);
+  try {
+    const status = await deps.fetchStatus(job.jobId);
+    if (!RETRYABLE_STATES.includes(status.status.toLowerCase())) throw new Error(JOB_NOT_RETRYABLE);
+    const request = storedRequest(status);
+    if (!request) throw new Error(STORED_REQUEST_UNREADABLE);
+    const sent: GenerateRequest = { ...request, request_id: deps.newRequestId() };
+    const done = await submitWithUploadConsent((refusal) => deps.submit(sent, job.label, job.aspect, refusal), deps);
+    return done !== null;
+  } finally {
+    retrying.delete(job.jobId);
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -9,7 +9,8 @@ import {
   retryJob,
   staleJobKeys,
   storedRequest,
-  submitWithUploadConsent
+  submitWithUploadConsent,
+  JOB_NOT_RETRYABLE
 } from '../lib/job-actions.ts';
 
 const UPLOAD_REFUSAL = Object.assign(new Error('upload_confirmation_required: local files'), { code: 'upload_confirmation_required' });
@@ -196,3 +197,42 @@ test('resume that the engine refuses does not mark the job fresh', async () => {
   );
   assert.deepEqual(order, []);
 });
+
+const retryDeps = (status, submit) => ({
+  fetchStatus: async () => storedJob({ status }),
+  submit,
+  newRequestId: () => 'new-id',
+  isConsentRefusal,
+  agree: async () => true
+});
+
+test('retry refuses a job the engine does not record as failed or cancelled, and submits nothing', async () => {
+  for (const status of ['outcome_unknown', 'queued', 'running', 'succeeded']) {
+    let submits = 0;
+    await assert.rejects(
+      retryJob({ jobId: 'job-1', label: 'Fox' }, retryDeps(status, async () => (submits += 1))),
+      { message: JOB_NOT_RETRYABLE },
+      status
+    );
+    assert.equal(submits, 0, status);
+  }
+});
+
+test('a second retry of a job while the first is being sent submits nothing', async () => {
+  let submits = 0;
+  let release;
+  const sending = new Promise((resolve) => (release = resolve));
+  const deps = retryDeps('failed', async () => {
+    submits += 1;
+    await sending;
+  });
+  const first = retryJob({ jobId: 'job-1', label: 'Fox' }, deps);
+  assert.equal(await retryJob({ jobId: 'job-1', label: 'Fox' }, deps), false);
+  release();
+  assert.equal(await first, true);
+  assert.equal(submits, 1);
+  // Once it has finished, a deliberate retry runs again.
+  assert.equal(await retryJob({ jobId: 'job-1', label: 'Fox' }, deps), true);
+  assert.equal(submits, 2);
+});
+

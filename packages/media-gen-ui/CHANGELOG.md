@@ -4,6 +4,7 @@
 - Fixed: one failed status check no longer marks a paid cloud job failed and stops polling (it stays active and polls on; a later check clears the error); a seed above 2^53 - 1 is refused instead of rounded; a glossary value keeps a later `:` or `=`; new `parseSpendCapUsd` keeps an empty cap field distinct from a typed 0 and refuses junk; the index exports `gen-params`, `engine-error`, the engine types, `spend-caps`, `generate-form` and `job-actions`, and drops the unused image and video workflow builders (**breaking**). Written, not compiled.
 
 - Added `lib/job-actions.ts` and `lib/generate-form.ts`: retry resubmits the failed job's stored model and params, a retry of local images asks for upload consent (no dead end), resume and liveness rules move out of the views, and the image and video gates drop an approval once any setting it covered changes (`views/panels/approval-settings.ts`). Written, not compiled.
+- Fixed: a cancel the provider did not confirm shows the job as held (`outcome_unknown`), not cancelled; retry reads the engine's status and sends only a failed or cancelled job (`job_not_retryable` otherwise), once at a time; a preflight run again after an approval uses the typed prompt, not the rendered one. Written, not compiled.
 
 ## 0.3.0
 

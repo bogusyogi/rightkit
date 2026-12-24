@@ -25,7 +25,7 @@ import {
   type TemplateInfo,
   type Venture
 } from './video-quality.js';
-import { STALE_SETTINGS_MESSAGE, isSettingsCurrent } from './approval-settings.js';
+import { STALE_SETTINGS_MESSAGE, isSettingsCurrent, trackPrompt, type PromptMemory } from './approval-settings.js';
 import { Badge, Button, Checkbox, Input, Notice, Pill, Select as RkSelect, Toggle } from '@rightkit/react-shell/react';
 import { readUiSetting, writeUiSetting } from '../../lib/settings-backend.js';
 import { hostBrandCodes } from '../../lib/brands.js';
@@ -99,8 +99,8 @@ export function VideoShotPanel({ provider, model, prompt, setPrompt, setParams, 
   const [error, setError] = useState<string | null>(null);
 
   // The prompt the operator typed, kept apart from the contract prompt Generate shows after approval.
-  const basePrompt = useRef(prompt);
-  if (!draft || prompt !== draft.engine_request.prompt) basePrompt.current = prompt;
+  const promptMemory = useRef<PromptMemory>({ typed: prompt, rendered: null });
+  promptMemory.current = trackPrompt(promptMemory.current, prompt);
 
   const blockRef = useRef(setBlock);
   const paramsRef = useRef(setParams);
@@ -149,7 +149,7 @@ export function VideoShotPanel({ provider, model, prompt, setPrompt, setParams, 
     projectSlug,
     provider,
     model,
-    prompt: basePrompt.current,
+    prompt: promptMemory.current.typed,
     template,
     overrides: overrides.ok ? overrides.value : null,
     cameraMove,
@@ -235,6 +235,7 @@ export function VideoShotPanel({ provider, model, prompt, setPrompt, setParams, 
       if (!isSettingsCurrent(draftSettings, settings)) throw new Error(STALE_SETTINGS_MESSAGE);
       if (!draft.fingerprint) throw new Error('This draft carries no fingerprint to approve; run the preflight again.');
       const next = await videoQuality.approve(draft.draft_id, draft.fingerprint);
+      promptMemory.current = { ...promptMemory.current, rendered: next.engine_request.prompt };
       setDraft(next);
       setPrompt(next.engine_request.prompt);
     } catch (e) {

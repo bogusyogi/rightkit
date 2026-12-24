@@ -13,7 +13,7 @@ import { jobIsActive, useApp, type SessionJob } from '../lib/app-state.js';
 import { JobOutputs, statusText } from '../components/JobCard.js';
 import { heldActionLabel, heldActions, heldConsequence, heldExplanation, heldLabel, isRecoveredCode, type HeldAction } from '../lib/held-job.js';
 import { useConfirm } from '../lib/confirm.js';
-import { STORED_REQUEST_UNREADABLE, markResumed, observeJobs, resumeJob, retryJob, staleJobKeys, type Observed } from '../lib/job-actions.js';
+import { JOB_NOT_RETRYABLE, STORED_REQUEST_UNREADABLE, markResumed, observeJobs, resumeJob, retryJob, staleJobKeys, type Observed } from '../lib/job-actions.js';
 import { falUploadCount, falUploadNames, needsFalUploadConfirmation, useFalUploadConfirm } from '../components/FalUploadConfirm.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { IconAvatar, IconImage, IconMic, IconMotion, IconSpeaker, IconVideo } from '../components/icons.js';
@@ -46,6 +46,7 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
 
 /** The view's own wording for a job whose stored request the engine cannot read. */
 const UNREADABLE_COPY = 'The stored request for this job is not readable; regenerate it from the Create view.';
+const NOT_RETRYABLE_COPY = 'The engine does not record this job as failed or cancelled, so nothing was sent again. Check it in Jobs.';
 
 /** A non-terminal job with no observed progress for this long is stale: its
  * runner stopped (crash, closed window) and nothing is driving it. */
@@ -171,7 +172,8 @@ export function Jobs() {
         }
       );
     } catch (e) {
-      setJobError(job.key, errorMessage(e) === STORED_REQUEST_UNREADABLE ? UNREADABLE_COPY : errorMessage(e));
+      const text = errorMessage(e);
+      setJobError(job.key, text === STORED_REQUEST_UNREADABLE ? UNREADABLE_COPY : text === JOB_NOT_RETRYABLE ? NOT_RETRYABLE_COPY : text);
     } finally {
       markBusy(job.key, null);
     }

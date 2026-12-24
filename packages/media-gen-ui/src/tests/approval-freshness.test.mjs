@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STALE_SETTINGS_MESSAGE, isSettingsCurrent } from '../views/panels/approval-settings.ts';
+import { STALE_SETTINGS_MESSAGE, isSettingsCurrent, trackPrompt } from '../views/panels/approval-settings.ts';
 import { guardReason as imageGuard, settingsKey as imageKey } from '../views/panels/image-quality.ts';
 import { guardReason as videoGuard, settingsKey as videoKey } from '../views/panels/video-quality.ts';
 
@@ -139,3 +139,24 @@ test('video: a model change is still reported as a model change first', () => {
   const draft = { engine_request: { provider: 'fal', model: 'm', prompt: 'p' }, approval: { required: true, approved: true } };
   assert.match(videoGuard({ enabled: true, draft, provider: 'fal', model: 'other', prompt: 'p', settings: 'a', draftSettings: 'b' }), /model changed/);
 });
+
+test('a preflight run again after approval is previewed with the typed prompt and can be approved', () => {
+  let memory = trackPrompt({ typed: '', rendered: null }, 'a fox');
+  // Approval writes the rendered prompt into the composer.
+  memory = trackPrompt({ ...memory, rendered: 'rendered prompt' }, 'rendered prompt');
+  assert.equal(memory.typed, 'a fox');
+  // The next preflight drops the approval; the composer still shows the rendered prompt.
+  const draftSettings = imageKey(imageForm(), memory.typed, route);
+  memory = trackPrompt(memory, 'rendered prompt');
+  const settings = imageKey(imageForm(), memory.typed, route);
+  assert.equal(memory.typed, 'a fox');
+  assert.equal(imageGuard({ enabled: true, draft: {}, approved: null, prompt: 'rendered prompt', settings, draftSettings }), 'Approve the preflight to unlock Generate.');
+});
+
+test('an edit of the rendered prompt becomes the typed prompt, and stays it', () => {
+  let memory = trackPrompt({ typed: 'a fox', rendered: 'rendered prompt' }, 'rendered prompt, at dusk');
+  assert.deepEqual(memory, { typed: 'rendered prompt, at dusk', rendered: null });
+  memory = trackPrompt(memory, 'rendered prompt');
+  assert.equal(memory.typed, 'rendered prompt');
+});
+

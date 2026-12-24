@@ -4,7 +4,7 @@ import { assetUrl, errorCode, errorMessage, estimateGeneration, fetchJobStatus, 
 import { ASSUMED_ROUNDING_SENTENCE, UNCONFIRMED_PRICE_LABEL, UNCONFIRMED_PRICE_SENTENCE, UPSCALE_SCALES, addReference, avatarCaps, buildMediaParams, buildParams, durationChoices, durationSpec, imageCaps, isAssumedRounding, isKeyless, isUnconfirmedPrice, isValidDuration, lipsyncCaps, musicCaps, preferredProvider, priceFactNotes, reconcileDuration, referenceCaps, sfxCaps, upscaleCaps, videoCaps, voiceIdSpec, withReferenceParams, type ReferenceCaps } from '../lib/gen-params.js';
 import { noModelMessage, priceCaption } from '../lib/model-select.js';
 import { cloudRequest, displayName, isMediaKind, jobInputsFor, localImageSize, promptProblem, runStep, submitErrorText, voiceFallback } from '../lib/generate-form.js';
-import { STORED_REQUEST_UNREADABLE, retryJob, submitWithUploadConsent } from '../lib/job-actions.js';
+import { JOB_NOT_RETRYABLE, STORED_REQUEST_UNREADABLE, retryJob, submitWithUploadConsent } from '../lib/job-actions.js';
 import { handoffFormValues, onHandoff, takeHandoff, type Handoff, type HandoffView } from '../lib/handoff.js';
 import { jobIsActive, useApp, type SessionJob } from '../lib/app-state.js';
 import type { SettingsSectionId, ViewId } from '../lib/nav.js';
@@ -100,6 +100,7 @@ const URL_RE = /^https?:\/\/\S+$/i;
 
 /** The view's own wording for a job whose stored request the engine cannot read. */
 const UNREADABLE_COPY = 'The stored request for this job is not readable; regenerate it from the Create view.';
+const NOT_RETRYABLE_COPY = 'The engine does not record this job as failed or cancelled, so nothing was sent again. Check it in Jobs.';
 
 export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNavigate: (view: ViewId, section?: SettingsSectionId) => void }) {
   const app = useApp();
@@ -462,7 +463,8 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
     )
       .catch((e) => {
         const text = errorMessage(e);
-        setError({ code: errorCode(e), message: text === STORED_REQUEST_UNREADABLE ? UNREADABLE_COPY : submitErrorText(text) });
+        const message = text === STORED_REQUEST_UNREADABLE ? UNREADABLE_COPY : text === JOB_NOT_RETRYABLE ? NOT_RETRYABLE_COPY : submitErrorText(text);
+        setError({ code: errorCode(e), message });
       })
       .finally(() => setBusy(false));
   };

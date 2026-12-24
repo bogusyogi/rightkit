@@ -22,6 +22,7 @@ import {
   type DoctorReport,
   type GenerateRequest,
   type JobAsset,
+  type JobStatus,
   type MediaKind,
   type ModelEntry,
   type SpendStatus
@@ -97,6 +98,26 @@ export const cloudPollFailurePatch = (error: unknown): Partial<SessionJob> => ({
   errorCode: errorCode(error),
   errorMessage: errorMessage(error)
 });
+
+/**
+ * What a cloud cancel does to the job, from the engine's record of it. A paid job the provider had
+ * already accepted can come back held (`outcome_unknown`): not cancelled, its reservation kept. Any
+ * other state changes nothing here; the poller reads it and loads a finished job's result.
+ */
+export const cancelPatch = (record: JobStatus): Partial<SessionJob> => {
+  const status = String(record.status ?? '');
+  if (isHeldJob(status)) {
+    return {
+      status,
+      stage: record.progress?.stage ?? null,
+      stageMessage: record.progress?.message ?? null,
+      error: record.error ?? null,
+      errorCode: record.error_code ?? null,
+      errorMessage: record.error_message ?? null
+    };
+  }
+  return status.toLowerCase().startsWith('cancel') ? { status: 'cancelled' } : {};
+};
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
@@ -354,9 +375,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const cancel = useCallback(
     async (job: SessionJob) => {
       try {
-        if (job.source === 'local') await cancelLocalImage(job.jobId);
-        else await cancelJob(job.jobId);
-        patch(job.key, { status: 'cancelled' });
+        if (job.source === 'local') {
+          await cancelLocalImage(job.jobId);
+          patch(job.key, { status: 'cancelled' });
+        } else {
+          patch(job.key, cancelPatch(await cancelJob(job.jobId)));
+        }
         void refreshSpend();
       } catch (error) {
         patch(job.key, { error: errorMessage(error), errorMessage: errorMessage(error), errorCode: errorCode(error) });

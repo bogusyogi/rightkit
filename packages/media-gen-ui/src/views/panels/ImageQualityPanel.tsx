@@ -18,7 +18,7 @@ import {
   type QualityForm,
   type RecipeSlot
 } from './image-quality.js';
-import { STALE_SETTINGS_MESSAGE, isSettingsCurrent } from './approval-settings.js';
+import { STALE_SETTINGS_MESSAGE, isSettingsCurrent, trackPrompt, type PromptMemory } from './approval-settings.js';
 import { usd } from './video-quality.js';
 import { Badge, Button, Input, Notice, Pill, Select, Toggle } from '@rightkit/react-shell/react';
 import { readUiSetting, writeUiSetting } from '../../lib/settings-backend.js';
@@ -64,8 +64,8 @@ export function ImageQualityPanel({ provider, model, prompt, setPrompt, setParam
   const [error, setError] = useState<string | null>(null);
 
   // The prompt the operator typed, kept apart from the rendered prompt pushed on approve.
-  const basePrompt = useRef(prompt);
-  if (!approved || prompt !== approved.generate.prompt) basePrompt.current = prompt;
+  const promptMemory = useRef<PromptMemory>({ typed: prompt, rendered: null });
+  promptMemory.current = trackPrompt(promptMemory.current, prompt);
 
   const blockRef = useRef(setBlock);
   const paramsRef = useRef(setParams);
@@ -97,7 +97,7 @@ export function ImageQualityPanel({ provider, model, prompt, setPrompt, setParam
   // no prompt contract, so they pass through.
   const applies = provider !== null && provider !== 'local';
   const form: QualityForm = { brand, intent, contract, aspect, projectSlug, recipes, seed, steps, guidance, negative };
-  const settings = settingsKey(form, basePrompt.current, { provider, model });
+  const settings = settingsKey(form, promptMemory.current.typed, { provider, model });
   const reason = useMemo(
     () => (applies ? guardReason({ enabled, draft, approved, prompt, settings, draftSettings }) : null),
     [applies, enabled, draft, approved, prompt, settings, draftSettings]
@@ -142,7 +142,7 @@ export function ImageQualityPanel({ provider, model, prompt, setPrompt, setParam
     setApproved(null);
     setBusy('preflight');
     try {
-      const input = buildPreflightInput(form, basePrompt.current);
+      const input = buildPreflightInput(form, promptMemory.current.typed);
       const d = await imageQuality.preflight(input);
       if (d.ok === false || d.message) {
         setDraft(null);
@@ -170,6 +170,7 @@ export function ImageQualityPanel({ provider, model, prompt, setPrompt, setParam
     try {
       if (!draft.request_hash) throw new Error('This draft carries no request hash to approve; run the preflight again.');
       const next = await imageQuality.approve(draft.draft_id, draft.request_hash);
+      promptMemory.current = { ...promptMemory.current, rendered: next.generate.prompt };
       setApproved(next);
       setDraft(next.draft);
       setPrompt(next.generate.prompt);
