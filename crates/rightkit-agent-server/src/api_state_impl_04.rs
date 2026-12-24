@@ -1005,6 +1005,7 @@ impl DaemonState {
             &hook_bus,
             FsPath::new(workspace_root),
             options.safe_mode,
+            &mcp_channel,
         );
         }
         let hook_bus_for_engine = hook_bus.clone();

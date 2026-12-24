@@ -7,6 +7,13 @@
 - A file rewind or redo names the folder that keeps what it replaced (`keptDir` in the reply, a line in the terminal). Not compiled.
 - **Data loss:** with a command in the background, a rewind after a driver turn (driver, agent-runtime or vendor CLI) could undo your own edits. Each such turn is now recorded from its own start to its end. Not compiled.
 - A rewind names the files changed after the last turn while a background command runs, and leaves them. Not compiled.
+- **Security:** an MCP hook could run a server that does not allow the session's channel. It is now refused and logged. Not compiled.
+- A sub-agent whose caller stopped waiting (a juror or coder that timed out) was never reported as finished, stayed unfinished on the agent rail and lost its worktree cleanup, while its slot was freed although it could still be running. It is now interrupted, reported and cleaned up, and its slot is freed once it has stopped. Not compiled. (audit viewright-009-2)
+- A sub-agent that printed two command lines in a row was marked as looping, which kept its run out of the qualifying records. Only a repeated line counts now. Not compiled. (audit viewright-001-2)
+- With URL and MCP hooks together, events published while the MCP servers loaded reached neither, and a missing process governor also dropped the URL hooks. URL hooks now start at once and MCP hooks receive the held events. Not compiled. (audit viewright-009-6)
+- A session on a user-declared Direct model could not resume after the model listing failed, or after a server changed a listing field such as `created`. The fingerprint now covers the model's identity only. Sessions bound by an earlier version are refused once. Not compiled. (audit viewright-009-7)
+- `http://[::1]` was refused as needing TLS, and a private IPv6 address was saved without approval. IPv6 addresses are now judged as IPv4 ones are. Not compiled. (audit viewright-009-8)
+- A hook file that was invalid or changed since approval showed as no hooks in the status, list and test routes. They now return the error. Not compiled. (audit viewright-009-10)
 
 ## 0.4.0
 - Fixed: a conductor run's goal and summary were remembered in global scope, so another repository could recall them. They are now kept in the run's workspace scope. Not compiled.
