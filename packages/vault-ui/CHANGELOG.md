@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Security, not compiled: `shownSecrets` never lists the secrets the vault uses itself.
 Additive. Moved from RightPass's views; the app still supplies every word.
 - Approvals: `APPROVAL_DURATION_SECONDS`, `APPROVAL_USES`, `spanText`, `timeLeftText`, `approvalLifetime`, `canRevokeAgent`.
 - Generator: `DEFAULT_GENERATOR_SETTINGS`, `PASSWORD_LENGTH_LIMITS`, `PASSPHRASE_WORD_LIMITS`.
