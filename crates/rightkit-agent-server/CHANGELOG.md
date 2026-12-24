@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `attach` (and `logs` when it lagged) stopped printing events without a word after the daemon asked for a resync. It now reads the missed events from the daemon's log and keeps tailing. Not compiled.
+- **Data loss:** undoing a file the agent created over 512 KiB could delete your own edit when the edit kept the file's length, because the undo compared sizes only. The undo now compares a hash of the whole file. An entry saved before this fix carries a size token, so its undo is now refused and it stays for review. Not compiled. (audit rightpass-017-33)
 - With the workflow gate off (the default), the API document and `/api/contract` still listed 46 workflow routes that answered 404. They now list the workflow routes only on a daemon that mounted them (rightkit#2385). Not compiled.
 - Fixed: a scheduled result sent to Telegram was refused with HTTP 400 when it had 4096 characters or fewer but more than 4096 UTF-16 units (emoji and some other characters count twice), and the run was recorded as failed. The cut now counts UTF-16 units, as Telegram does. Not compiled. (audit rightpass-013-1)
 - A notice (rate limit, cache miss) or your own message (push, `/stop`, `!cmd`) in the middle of an answer left its first part unfinished, so later output stayed out of scrollback. A notice no longer splits it; your message settles the first part, which is not shown again. A viewed sub-agent's text is now its own plain-text block and never joins the answer. Not compiled. (audit viewright-007-1)

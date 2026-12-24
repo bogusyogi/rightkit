@@ -33,7 +33,7 @@ const INTERPRETERS: &[&str] = &[
 ];
 
 /// Programs whose script files are shell code, read as such by `exec_reason`.
-const SHELLS: &[&str] = &[
+const SCRIPT_SHELLS: &[&str] = &[
     "sh",
     "bash",
     "zsh",
@@ -167,7 +167,7 @@ pub fn exec_reason(program: &str, args: &[String], cwd: &std::path::Path) -> Opt
         if is_other_language(head) {
             return None;
         }
-    } else if !SHELLS.contains(&name) {
+    } else if !SCRIPT_SHELLS.contains(&name) {
         // Its own language is not shell text. Perl and Ruby hand a file to the program its `#!`
         // line names, so a line that names no other language is read.
         let text = head.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(head);
