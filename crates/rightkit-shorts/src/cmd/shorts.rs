@@ -31,6 +31,7 @@ use rightkit_video_project::{reuse, source, Access, MediaTools, Project, Project
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::keep::refuse_edited_variant;
 use crate::{
     build_short, propose_shorts_ranked, AnthropicProvider, MomentProvider, Proposals, ProposeInput,
     ShortOptions, ShortPlan, ShortsProfile,
@@ -197,6 +198,7 @@ pub fn m_shorts_accept(
     )
     .map_err(|e| bad(e.to_string()))?;
     let name = q.name.unwrap_or_else(|| plan.variant_id.clone());
+    refuse_edited_variant(dir, &name).map_err(|e| bad(e.to_string()))?;
     let mut store = plan.variant_store().map_err(|e| bad(e.to_string()))?;
     rightkit_autoedit::cmd::mic::inherit_attachments(p.timeline(), &mut store)?;
     let plan_json = plan.cut_plan.to_json();

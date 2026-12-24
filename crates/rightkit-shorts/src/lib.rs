@@ -20,6 +20,7 @@ pub mod cmd;
 pub mod config;
 pub mod error;
 pub mod judge;
+pub mod keep;
 pub mod llm;
 pub mod propose;
 pub mod ranking;

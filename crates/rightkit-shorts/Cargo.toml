@@ -37,5 +37,8 @@ thiserror = { version = "2.0" }
 rightkit-llm = { version = "0.9.0", path = "../rightkit-llm" }
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 
+[dev-dependencies]
+tempfile = "3"
+
 # rightkit-typeset's citationberg 0.7.0 pins quick-xml 0.38.4 (RUSTSEC-2026-0194, RUSTSEC-2026-0195); a [patch] does not reach
 # dependents, so every workspace that links rightkit-typeset carries the same vendored fix (vendor/citationberg/VENDORED.md).
