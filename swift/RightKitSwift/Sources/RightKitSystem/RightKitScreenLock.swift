@@ -15,13 +15,11 @@ public enum RightKitScreenLock {
         return unsafeBitCast(symbol, to: LockCall.self)
     }
 
-    /// Locks the screen. False when this Mac has no lock call.
+    /// Locks the screen. False when this Mac has no lock call or the request fails.
     @discardableResult
     public static func lock() -> Bool {
         guard let call = lockCall() else { return false }
-        // The call's result is not documented, so it is not read.
-        _ = call()
-        return true
+        return call() == 0
     }
 }
 
