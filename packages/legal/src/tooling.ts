@@ -7,6 +7,7 @@ import {
   RIGHT_SUITE_COMPANY_FACTS, RIGHT_SUITE_LEGAL_SCHEMA,
 } from "./index.js";
 import type { LegalAppendixDescriptor, LegalDocumentDescriptor, LegalManifest } from "./core.js";
+import type { RenderedPolicyDocument } from "./defaults.js";
 
 export type SnapshotDocument = Omit<LegalDocumentDescriptor, "sha256"> & { source?: string };
 export type SnapshotAppendix = Omit<LegalAppendixDescriptor, "sha256">;
@@ -648,7 +649,7 @@ export function legalPoliciesModule(config: LegalPoliciesModuleConfig): LegalPol
         ],
       };
       const documentsHash = materialAcceptanceDigest(manifest);
-      const legacyHash = hash(documents.filter((d) => d.kind !== "privacy").map((d) => `${d.kind}:${d.sha256}`).join("\n"));
+      const legacyHash = materialKindHash(documents);
       const declaration = acceptanceDeclaration(manifest);
       const receipt = { version, documentsHash, legacyHash, documents: declaration.documents };
       if (config.writeReceipt) writeFileSync(config.receiptFile, json(receipt));
@@ -658,6 +659,42 @@ export function legalPoliciesModule(config: LegalPoliciesModuleConfig): LegalPol
         `export const LEGAL_VERSION = ${JSON.stringify(version)};`,
         `export const LEGAL_DOCUMENTS_HASH = ${JSON.stringify(documentsHash)};`,
         `export const LEGAL_RECEIPT_DOCUMENTS = ${JSON.stringify(declaration.documents)};`,
+      ].join("\n");
+    },
+  };
+}
+
+/** `kind:sha256` of every document but the privacy notice, the digest acceptances were recorded under. */
+function materialKindHash(documents: readonly RenderedPolicyDocument[]): string {
+  return hash(documents.filter((d) => d.kind !== "privacy").map((d) => `${d.kind}:${d.sha256}`).join("\n"));
+}
+
+export interface UnreceiptedPoliciesModuleConfig {
+  /** Name of the bundler plugin. */
+  name: string;
+  /** The import that serves the documents, e.g. `virtual:app-legal`. */
+  moduleId: string;
+  productName: string;
+  acceptanceVersion: string;
+}
+
+/**
+ * `legalPoliciesModule` for an app with no native receipt check: nothing is committed or compared. Its
+ * `LEGAL_DOCUMENTS_HASH` is that module's `legacyHash`, not its `documentsHash`, so moving an app from one to the other
+ * asks every user to agree again.
+ */
+export function unreceiptedPoliciesModule(config: UnreceiptedPoliciesModuleConfig): LegalPoliciesModule {
+  const resolved = `\0${config.moduleId}`;
+  return {
+    name: config.name,
+    resolveId: (id) => (id === config.moduleId ? resolved : null),
+    load(id) {
+      if (id !== resolved) return null;
+      const documents = renderDefaultPolicies({ appName: config.productName });
+      return [
+        `export const LEGAL_DOCUMENTS = ${JSON.stringify(documents.map((d) => ({ title: d.title, content: d.content })))};`,
+        `export const LEGAL_VERSION = ${JSON.stringify(config.acceptanceVersion)};`,
+        `export const LEGAL_DOCUMENTS_HASH = ${JSON.stringify(materialKindHash(documents))};`,
       ].join("\n");
     },
   };

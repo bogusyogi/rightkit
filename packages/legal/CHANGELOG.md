@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- `./tooling`: `unreceiptedPoliciesModule`, the policies module for an app with no committed receipt, with the `kind:sha256` digest its users agreed to. Moved from an app; additive. Not compiled.
+
 ## 0.6.5
 
 - `./tooling`: `legalPoliciesModule`, a bundler plugin that serves the default policies and checks the committed receipt. Moved from an app; additive. Written, not compiled.

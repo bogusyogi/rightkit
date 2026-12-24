@@ -18,6 +18,7 @@ import { CONSUMER_POLICY_RULES } from "./consumer-policy.mjs";
 import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./suite-trust-roots.mjs";
 import { readBytes, withKeptReads } from "./run-files.mjs";
 import { EARLY_CHECK_RULES } from "./early-checks.mjs";
+import { APP_MANIFEST_RULES } from "./app-manifest-rules.mjs";
 import { guardVerdict } from "./guard-verdict.mjs";
 import { sourceSwitchFindings } from "./release-switch-scan.mjs";
 import { scanCargoProfileContract } from "./cargo-profile-contract.mjs";
@@ -1361,6 +1362,7 @@ export const RULES = Object.freeze([
   ...CONSUMER_POLICY_RULES,
   ...SOURCE_CLOSURE_RULES,
   ...OWNERSHIP_CLASS_RULES,
+  ...APP_MANIFEST_RULES,
 ]);
 
 

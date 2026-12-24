@@ -38,7 +38,7 @@
   "scripts": {
     "build": "tsc",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "test": "node --test test/contract.test.mjs && vitest run",
+    "test": "node --test test/contract.test.mjs test/unreceipted-policies.test.mjs && vitest run",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
