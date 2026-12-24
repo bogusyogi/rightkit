@@ -18,7 +18,7 @@ Breaking: `component::Role` has three new variants, so an exhaustive `match` ove
 - **Bold survives after dim.** A bold cell drawn after a bold and dim one (an enabled command under a disabled one) keeps its bold, on the screen and in the scrollback.
 
 - A pie chart with a title wider than the caller's width, or with a CJK label, could exceed the row width or misalign its bars. The title now counts toward the width limit (`TooWide`), labels follow the flowchart label rules, and columns are counted by display width. Not compiled. (audit viewright-007-4)
-- A table row with explicit pipes whose first cell looked like HTML, such as `` `Vec<String>` ``, was moved below its table as plain text. It now stays in its row. Not compiled. (audit viewright-007-5)
+- A table row with explicit pipes whose first cell looked like HTML, such as `` `Vec<String>` ``, was moved below its table as plain text, as was a label row such as `Raw HTML:`. Both now stay in their rows. Not compiled. (audit viewright-007-5)
 - Answer text that arrived after a thought, a tool cell or a notice could be dropped from the view. `Transcript::append_stream` now extends the open answer of the turn past them, so they reach scrollback after the whole answer. Not compiled. (audit viewright-007-2)
 
 ## 0.2.1
