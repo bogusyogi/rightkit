@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.1 — unpublished
+## 0.8.0 — unpublished
 - Added to `ui-checks`: `checkLockedFiles`, `checkColourRoles` and `checkForbiddenNames`; a host passes its files, values and names. An empty list, a pathspec matching nothing, a missing file or a missing identity value is refused by name.
 - **Breaking:** every `ui-checks` helper refuses, by name, what it cannot check: an empty list, a source pattern matching no file, a missing stylesheet, palette file or blocking prompt, a contrast pair no theme defines, an orphan entry or baseline name that is no tracked module, and a markup surface or check with nothing to find. Leaving `blockingPrompts` or `baseline` out still means none.
 - Removed: the iPhone device and screenshot evidence checks (`parseIosDevices`, `iosDeviceReadiness`, `findIosDevice`, `selectOneIosDevice`, `checkScreenshotEvidence`) moved to the Go kit, `qa/go/ios`.
