@@ -957,15 +957,16 @@ pub(crate) struct Guard {
     pub admission: Option<AdmissionHook>,
     pub network: NetworkPolicy,
     pub events: Option<EventSink>,
-    /// This session's `(host, port)` pairs a page request check allowed; the proxy does not
-    /// decide those again (#925).
+    /// Tunnel `(host, port)` pairs of this session's allowed `https`, `wss` and `ws` page requests
+    /// that also passed as a `Connect` request; the proxy does not decide those CONNECTs again
+    /// (#925). Plain-`http` proxy requests are always decided.
     pub page_allowed: Mutex<HashSet<(String, u16)>>,
 }
 
-/// The `(host, port)` an allowed networked request leaves for, keyed as the proxy sees it.
-fn networked_pair(url: &str) -> Option<(String, u16)> {
+/// The `(host, port)` the proxy is asked to CONNECT to for this request; plain `http` has none.
+fn tunnel_pair(url: &str) -> Option<(String, u16)> {
     let parsed = url::Url::parse(url).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https" | "ws" | "wss") {
+    if !matches!(parsed.scheme(), "https" | "ws" | "wss") {
         return None;
     }
     let host = normalize_host(parsed.host_str()?);
@@ -1023,19 +1024,29 @@ impl Guard {
         Ok(())
     }
 
-    /// [`NetworkPolicy::check`] for a request page interception saw. An allowed networked
-    /// request records its `(host, port)` for this session.
+    /// Whether a caller's rule can refuse a proxied connection, beyond the address pin.
+    fn decides_proxied(&self) -> bool {
+        self.network.allow_request.is_some() || self.network.destinations.is_some()
+    }
+
+    /// [`NetworkPolicy::check`] for a request page interception saw. Its tunnel `(host, port)`
+    /// is recorded only if a `Connect` to it would pass too: an allowed image must not open the
+    /// address to a worker's `POST`.
     pub async fn check_request(&self, url: &str, kind: &str) -> Result<(), BlockReason> {
         self.network.check(url, kind).await?;
-        if let Some(pair) = networked_pair(url) {
-            self.page_allowed.lock().unwrap().insert(pair);
+        if let Some((host, port)) = tunnel_pair(url).filter(|_| self.decides_proxied()) {
+            let connect = connect_url(&host, port);
+            if self.network.check(&connect, "Connect").await.is_ok() {
+                self.page_allowed.lock().unwrap().insert((host, port));
+            }
         }
         Ok(())
     }
 
     /// The proxy's decision for one connection: CONNECT `host:port`, or a plain-HTTP `url`.
-    /// With a per-request callback set, a pair no page check of this session allowed gets the
-    /// same check page requests get, as resource type `Connect`; then the address is pinned.
+    /// With a per-request callback or destination filter set, every plain-HTTP request, and a
+    /// CONNECT to a pair this session has not recorded, gets the same check page requests get, as
+    /// resource type `Connect`; then the address is pinned.
     /// Without a callback the decision is the pin alone, as before.
     pub(crate) async fn admit_proxied(
         &self,
@@ -1043,12 +1054,13 @@ impl Guard {
         port: u16,
         url: Option<&str>,
     ) -> Result<Vec<IpAddr>, BlockReason> {
-        let decide = (self.network.allow_request.is_some() || self.network.destinations.is_some())
-            && !self
-                .page_allowed
-                .lock()
-                .unwrap()
-                .contains(&(normalize_host(host), port));
+        let decide = self.decides_proxied()
+            && (url.is_some()
+                || !self
+                    .page_allowed
+                    .lock()
+                    .unwrap()
+                    .contains(&(normalize_host(host), port)));
         if decide {
             let connect;
             let url = match url {

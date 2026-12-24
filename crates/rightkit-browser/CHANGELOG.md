@@ -2,6 +2,7 @@
 
 ## 0.3.17
 
+- **Fixed: an allowed image or script no longer opens its host to a script's `POST`.** A page check recorded `(host, port)` for any resource type and scheme, and the proxy then skipped the callback for it. A pair is now recorded only for an `https`, `wss` or `ws` request whose CONNECT would also pass as `Connect`, and plain-HTTP proxy requests are always decided. Behaviour change: a callback or destination filter that refuses `Connect` to a host now also stops that host's `https` page assets at the proxy.
 - **Fixed: a browser archive with two members of one name is refused, as documented.** Only the last of them was seen, so it was accepted.
 - **Fixed: a name that resolves to several addresses is judged by the worst of them.** `NetworkPolicy::check` looked at the first address that is not public, so an allowed private address listed first hid a link-local or loopback one. The connection itself tested every address already.
 - **Fixed: two browser profiles never share one attached session.** `Work 1` and `Work-1` got the same private copy, so one opened with the sign-ins of the other. The new `imported_profile_name(root, consent)` ends the folder name in a digest of the exact profile name; a copy made before is still found when its import record names that profile. It also keeps the name of a long profile within the limit of 64 characters, which used to be refused.
