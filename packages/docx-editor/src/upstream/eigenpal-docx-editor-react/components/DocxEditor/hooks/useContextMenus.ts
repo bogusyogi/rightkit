@@ -58,6 +58,7 @@ export function useContextMenus({
   scrollContainerRef,
   editorContentRef,
   i18n,
+  readOnly,
   keepCoveredComments,
   onAddComment,
 }: {
@@ -67,6 +68,8 @@ export function useContextMenus({
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   editorContentRef: React.RefObject<HTMLDivElement | null>;
   i18n: Translations | undefined;
+  /** Read mode offers only what leaves the text alone. */
+  readOnly: boolean;
   /** Called before a comment mark is put on a range. */
   keepCoveredComments: (from: number, to: number) => void;
   onAddComment: (range: { from: number; to: number; yPos: number | null }) => void;
@@ -122,7 +125,7 @@ export function useContextMenus({
       } | null;
     }) => {
       // An image right-click takes priority over the text context menu.
-      if (data.image) {
+      if (data.image && !readOnly) {
         imageContextMenu.openForImage({
           x: data.x,
           y: data.y,
@@ -143,7 +146,7 @@ export function useContextMenus({
         tableContext: tableContext.isInTable ? tableContext : null,
       });
     },
-    [getActiveEditorView, imageContextMenu]
+    [getActiveEditorView, imageContextMenu, readOnly]
   );
 
   const handleImageWrapApply = useCallback(
@@ -267,8 +270,17 @@ export function useContextMenus({
       label: t('contextMenu.selectAll'),
       shortcut: formatKeys(t('contextMenu.selectAllShortcut')),
     });
-    return items;
-  }, [contextMenu.hasSelection, contextMenu.cursorInTable, contextMenu.tableContext, i18n, t]);
+    return readOnly
+      ? items.filter(({ action }) => action === 'copy' || action === 'selectAll')
+      : items;
+  }, [
+    contextMenu.hasSelection,
+    contextMenu.cursorInTable,
+    contextMenu.tableContext,
+    i18n,
+    readOnly,
+    t,
+  ]);
 
   const handleContextMenuAction = useCallback(
     async (action: TextContextAction) => {

@@ -10,6 +10,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { CSSProperties } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from '../../i18n';
+import { isValidUrl, normalizeUrl } from '../dialogs/linkAddress';
 
 // ============================================================================
 // TYPES
@@ -347,8 +348,14 @@ export function HyperlinkPopup({
   const handleApply = useCallback(() => {
     const trimmedUrl = editUrl.trim();
     if (!trimmedUrl) return;
-    onEdit(editText.trim() || trimmedUrl, trimmedUrl);
-  }, [editText, editUrl, onEdit]);
+    // An address the file already had is kept, whatever its kind.
+    const isUnchanged = editUrl === data?.href;
+    if (!isUnchanged && !isValidUrl(trimmedUrl)) {
+      toast.error(t('dialogs.hyperlink.invalidUrl'));
+      return;
+    }
+    onEdit(editText.trim() || trimmedUrl, isUnchanged ? editUrl : normalizeUrl(trimmedUrl));
+  }, [data, editText, editUrl, onEdit, t]);
 
   const handleEditKeyDown = useCallback(
     (e: React.KeyboardEvent) => {

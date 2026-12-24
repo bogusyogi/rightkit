@@ -99,8 +99,9 @@ export function DocxPane({
       const editCount = docxEditCount(documentPath);
       exportingRef.current = true;
       let out: unknown;
+      const editor = ref.current;
       try {
-        out = await ref.current?.save();
+        out = await editor?.save();
       } finally {
         exportingRef.current = false;
       }
@@ -112,6 +113,11 @@ export function DocxPane({
       else if (out instanceof Uint8Array)
         bytes = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
       if (bytes) markDocxExport(bytes, editCount);
+      // The editor answers a failed export with nothing. Every caller gets the bytes here, so it is told here.
+      else if (editor) {
+        logError("save:failed:docx-export");
+        toast("Couldn't save the Word document", "error");
+      }
       return bytes;
     };
     const next = lastExportRef.current.then(run, run);
