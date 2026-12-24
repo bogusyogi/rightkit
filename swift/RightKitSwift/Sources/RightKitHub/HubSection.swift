@@ -40,6 +40,8 @@ public protocol HubSection: Sendable {
     @MainActor func makeView(_ ctx: HubContext) -> AnyView
     /// The section's view with its data already loaded, for a render that does not wait on `.task`.
     @MainActor func preparedView(_ ctx: HubContext) async -> AnyView
+    /// Each named state of the section, loaded, for renders of more than the first view.
+    @MainActor func preparedStates(_ ctx: HubContext) async -> [HubSectionState]
     /// The section's settings, grouped. They feed global search and `HubSettingsView`.
     var settings: [HubSettingsGroup] { get }
     /// Extra entries for global search.
@@ -51,10 +53,23 @@ public extension HubSection {
     var group: String? { nil }
     /// A section with nothing to load first.
     @MainActor func preparedView(_ ctx: HubContext) async -> AnyView { makeView(ctx) }
+    /// A section with no named states.
+    @MainActor func preparedStates(_ ctx: HubContext) async -> [HubSectionState] { [] }
     /// A section with no settings of its own.
     var settings: [HubSettingsGroup] { [] }
     /// A section with no extra search entries.
     var searchEntries: [HubSearchEntry] { [] }
+}
+
+/// One named state of a section, ready to draw.
+public struct HubSectionState {
+    public let name: String
+    public let view: AnyView
+
+    public init(name: String, view: AnyView) {
+        self.name = name
+        self.view = view
+    }
 }
 
 /// What a section's view is given. The same context is passed to every section.
@@ -97,4 +112,16 @@ public final class HubSectionModel<Model: Sendable> {
         created = model
         return model
     }
+}
+
+/// A binding over a main-actor value, for a model that SwiftUI cannot bind to directly.
+@MainActor
+public func hubBinding<Value: Sendable>(
+    get: @escaping @MainActor @Sendable () -> Value,
+    set: @escaping @MainActor @Sendable (Value) -> Void
+) -> Binding<Value> {
+    Binding(
+        get: { MainActor.assumeIsolated { get() } },
+        set: { value in MainActor.assumeIsolated { set(value) } }
+    )
 }

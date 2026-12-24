@@ -93,6 +93,36 @@ public enum MonVolumeRules {
     }
 }
 
+/// One part of a battery's description, in the order shown. The host words it.
+public enum MonBatteryPart: Equatable, Sendable {
+    case charge(percent: Int)
+    case charging
+    case cycles(Int)
+    case health(percent: Int)
+    /// Negative while the battery drains.
+    case power(watts: Double)
+    case temperature(celsius: Double)
+    /// `hours` is 0 under an hour, and `minutes` is then the whole time.
+    case remaining(hours: Int, minutes: Int, toFull: Bool)
+}
+
+extension MonSystemReadings.Battery {
+    public var parts: [MonBatteryPart] {
+        var parts: [MonBatteryPart] = [.charge(percent: Int(percent.rounded()))]
+        if charging == true { parts.append(.charging) }
+        if let cycles { parts.append(.cycles(Int(cycles))) }
+        if let health { parts.append(.health(percent: Int((health * 100).rounded()))) }
+        if let watts { parts.append(.power(watts: watts)) }
+        if let celsius { parts.append(.temperature(celsius: celsius)) }
+        if let minutes {
+            let total = Int(minutes)
+            let hours = total >= 60 ? total / 60 : 0
+            parts.append(.remaining(hours: hours, minutes: total >= 60 ? total % 60 : total, toFull: toFull == true))
+        }
+        return parts
+    }
+}
+
 /// What a machine's swap space reads.
 public enum MonSwap: Equatable, Sendable {
     case unknown

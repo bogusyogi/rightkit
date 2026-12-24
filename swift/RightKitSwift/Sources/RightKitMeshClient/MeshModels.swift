@@ -16,6 +16,18 @@ public enum Harness: Sendable, Hashable, Codable {
     }
 }
 
+extension Harness {
+    /// The harness's own name. A kind this build does not know is shown with its first letter raised.
+    public var displayName: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        case .muse: "Muse"
+        case .other(let kind): String(kind.prefix(1)).uppercased() + String(kind.dropFirst())
+        }
+    }
+}
+
 public enum Platform: String, Sendable, Codable {
     case mac = "Mac", windows = "Dell", server = "Server"
 

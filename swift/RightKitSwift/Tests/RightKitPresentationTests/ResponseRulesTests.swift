@@ -10,6 +10,9 @@ final class ResponseRulesTests: XCTestCase {
         XCTAssertEqual(DisplayTone(status: "Connecting"), .warning)
         XCTAssertEqual(DisplayTone(receipt: "Held"), .warning)
         XCTAssertEqual(DisplayTone(receipt: "else"), .idle)
+        XCTAssertEqual(DisplayTone(receipt: "Delivered"), .ok)
+        XCTAssertEqual(DisplayTone(receipt: "sent"), .info)
+        XCTAssertEqual(DisplayTone(receipt: "unsupported"), .problem)
     }
 
     func testLinkShowsItsAddress() {
@@ -34,5 +37,7 @@ final class ResponseRulesTests: XCTestCase {
         XCTAssertTrue(TextDocument(elements: [short, short], unformatted: false).leadsWithParagraph(maximumCharacters: 4))
         XCTAssertFalse(TextDocument(elements: [short, short], unformatted: false).leadsWithParagraph(maximumCharacters: 3))
         XCTAssertFalse(TextDocument(elements: [short], unformatted: false).leadsWithParagraph(maximumCharacters: 4))
+        let broken = TextElement.paragraph([InlineRun("a\nb")])
+        XCTAssertFalse(TextDocument(elements: [broken, short], unformatted: false).leadsWithParagraph(maximumCharacters: 4))
     }
 }

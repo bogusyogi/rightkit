@@ -162,6 +162,22 @@ public enum SettingsPermissionState: Sendable, Equatable {
         case .reported(let status): return status
         }
     }
+
+    /// Whether there is still something to ask for.
+    public var canRequest: Bool { status != "granted" }
+
+    /// What the row's button does.
+    public func action(for permission: SettingsPermission) -> SettingsPermissionAction {
+        if permission.id == "finderMenu" { return .turnOn }
+        if permission.id == "automation" { return .allow }
+        return permission.isFullDiskAccess || status == "needsApproval" ? .openSettings : .allow
+    }
+}
+
+public enum SettingsPermissionAction: Sendable, Equatable {
+    case turnOn
+    case allow
+    case openSettings
 }
 
 extension SettingsPermission {
@@ -433,6 +449,13 @@ public enum SettingsAccountRules {
         }
     }
 
+    /// How full a usage window reads. The thresholds are the host's, as fractions.
+    public static func usageTone(_ fraction: Double, warn: Double, problem: Double) -> DisplayTone {
+        if fraction >= problem { return .problem }
+        if fraction >= warn { return .warning }
+        return .ok
+    }
+
     /// The accounts in provider order; unlisted providers follow in their given order.
     public static func ordered(_ accounts: [SettingsAccount], providerOrder: [String]) -> [SettingsAccount] {
         RightKitSavedOrder.arrange(accounts, by: providerOrder, id: \.id)
@@ -490,6 +513,11 @@ extension SettingsChatLink {
     }
 }
 
+extension SettingsChat {
+    /// The failure that replaces the status line, whether or not sharing is on.
+    public var failure: String? { lastError.flatMap { $0.isEmpty ? nil : $0 } }
+}
+
 extension SettingsChatRow {
     /// Only a chat on this computer has an inbox to look into.
     public var showsInbox: Bool { local == true && ((unread ?? 0) > 0 || (evicted ?? 0) > 0) }
@@ -513,6 +541,11 @@ public enum SettingsNearbyRules {
             if leftPresent != rightPresent { return leftPresent }
             return (left.lastSeenMs ?? 0) > (right.lastSeenMs ?? 0)
         }
+    }
+
+    /// Whether the card of nearby devices shows: sharing runs, and the setting is on or not published.
+    public static func showsDevices(enabled: SettingsJSON?, share: SettingsShareState?) -> Bool {
+        (enabled == nil || enabled?.boolValue == true) && share?.running == true
     }
 
     /// Each device with a chat once, devices with a local chat first.
@@ -587,5 +620,32 @@ public enum SettingsSearchRules {
             }
         }
         return kept
+    }
+}
+
+/// What a settings catalog is built from: what the notch publishes, over the host's defaults.
+public struct SettingsCatalogContext: Sendable, Equatable {
+    public var windows = false
+    public var options: [String: [String]]
+    public var displays: [SettingsDisplay] = []
+    public var hasToolWheel = true
+
+    /// - Parameter toolWheelKey: a notch that reports settings without this key has no tool wheel.
+    public init(state: SettingsNotchState?, defaults: [String: [String]], toolWheelKey: String) {
+        options = defaults
+        guard let state else { return }
+        windows = state.isWindows
+        options = state.options(over: defaults)
+        displays = state.displays
+        hasToolWheel = state.settings[toolWheelKey] != nil
+    }
+
+    /// The choices of a setting. The display setting offers `follow` and then each display;
+    /// any other offers its options, worded by `label`.
+    public func choices(
+        _ key: String, displayKey: String, follow: HubChoice, label: (String) -> String
+    ) -> [HubChoice] {
+        if key == displayKey { return [follow] + displays.map { HubChoice(value: $0.id, title: $0.name) } }
+        return (options[key] ?? []).map { HubChoice(value: $0, title: label($0)) }
     }
 }

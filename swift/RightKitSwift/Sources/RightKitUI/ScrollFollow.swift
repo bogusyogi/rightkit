@@ -12,9 +12,14 @@ extension ScrollViewProxy {
     }
 }
 
-private struct BottomDistance: Equatable, Sendable {
+struct BottomDistance: Equatable, Sendable {
     var distance: CGFloat
     var contentHeight: CGFloat
+
+    /// Whether `new` is within `limit` of the end, or nil when it differs from `old` because the content changed.
+    static func isNear(_ new: Self, after old: Self, within limit: CGFloat) -> Bool? {
+        abs(old.contentHeight - new.contentHeight) < 0.5 ? new.distance <= limit : nil
+    }
 }
 
 @available(iOS 18.0, macOS 15.0, watchOS 11.0, *)
@@ -36,7 +41,7 @@ extension View {
                 distance: geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY,
                 contentHeight: geometry.contentSize.height)
         } action: { old, new in
-            if abs(old.contentHeight - new.contentHeight) < 0.5 { action(new.distance <= distance) }
+            if let near = BottomDistance.isNear(new, after: old, within: distance) { action(near) }
         }
     }
 }

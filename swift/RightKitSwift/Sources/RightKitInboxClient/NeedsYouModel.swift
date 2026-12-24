@@ -20,7 +20,7 @@ public enum NeedsKind: String, Sendable, CaseIterable {
     }
 }
 
-public struct NeedsField: Identifiable, Sendable, Equatable {
+public struct NeedsField: Identifiable, Sendable, Hashable {
     public let name: String
     public let label: String
     public let type: String
@@ -49,7 +49,7 @@ public enum NeedsFieldInput: Sendable {
     case text
 }
 
-public struct NeedsRequest: Identifiable, Sendable, Equatable {
+public struct NeedsRequest: Identifiable, Sendable, Hashable {
     public let id: String
     public let revision: Int64
     public let kind: NeedsKind

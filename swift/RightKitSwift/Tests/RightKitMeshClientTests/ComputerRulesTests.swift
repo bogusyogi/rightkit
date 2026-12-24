@@ -34,4 +34,28 @@ final class ComputerRulesTests: XCTestCase {
         XCTAssertNil(SendJob.size(of: "ab\n\n").lines)
         XCTAssertEqual(SendJob.size(of: "a\n\nb").lines, 2)
     }
+
+    func testHarnessNames() {
+        XCTAssertEqual(Harness(kind: "CODEX").displayName, "Codex")
+        XCTAssertEqual(Harness(kind: "newTool").displayName, "Newtool")
+        XCTAssertEqual(Harness(kind: "").displayName, "")
+    }
+
+    private enum Preferences: ChatPreferences {
+        static let filterKeyPrefix = "test.filter.\(UUID().uuidString)."
+    }
+
+    func testChatPreferences() {
+        let key = Preferences.filterKeyPrefix + "switch"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        XCTAssertTrue(Preferences.isOn(key))
+        UserDefaults.standard.set(false, forKey: key)
+        XCTAssertFalse(Preferences.isOn(key))
+
+        Preferences.setFilter("codex", for: "p")
+        XCTAssertEqual(Preferences.filter(for: "p"), "codex")
+        XCTAssertNil(Preferences.filter(for: "q"))
+        Preferences.setFilter(nil, for: "p")
+        XCTAssertNil(Preferences.filter(for: "p"))
+    }
 }

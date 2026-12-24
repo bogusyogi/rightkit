@@ -51,6 +51,8 @@ public enum StorageDriveState: Equatable, Sendable {
     /// The volume was not matched to a physical drive.
     case unmatched
     case unread
+    /// Nothing is read yet because the tool that reads drive health is not installed.
+    case toolMissing
     /// The connection does not pass health through; the last good reading, if there is one.
     case unavailable(last: StorageHealthReading?)
     case read(StorageHealthReading, warning: Bool)
@@ -60,9 +62,10 @@ public enum StorageDriveState: Equatable, Sendable {
 public extension StorageDriveCard {
     var isUnavailable: Bool { status == "unavailable" }
 
-    var state: StorageDriveState {
+    /// `toolAvailable` is the health report's `tool_available`.
+    func state(toolAvailable: Bool) -> StorageDriveState {
         if disk == nil { return .unmatched }
-        if status == "unknown" { return .unread }
+        if status == "unknown" { return toolAvailable ? .unread : .toolMissing }
         if isUnavailable { return .unavailable(last: latest) }
         return latest.map { .read($0, warning: status == "warning") } ?? .noReading
     }

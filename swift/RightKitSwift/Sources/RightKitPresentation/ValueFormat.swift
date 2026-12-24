@@ -136,6 +136,23 @@ extension ValueFormat {
         return "\(tenths / 10).\(tenths % 10) \(units[index])"
     }
 
+    /// A change in bytes with its sign, `+1.3 KB` or `−1.3 KB` (a true minus), rounded half up.
+    public static func signedBytes(_ value: Int64) -> String {
+        "\(value < 0 ? "−" : "+")\(decimalBytes(Double(value.magnitude), halfUp: true))"
+    }
+
+    /// The count and its English noun: `1 item`, `2 items`, `2 matches`.
+    public static func plural(_ count: Int, _ word: String) -> String {
+        if count == 1 { return "\(count) \(word)" }
+        let es = ["ch", "sh", "s", "x", "z"].contains { word.hasSuffix($0) }
+        return "\(count) \(word)\(es ? "es" : "s")"
+    }
+
+    /// A number without a trailing `.0`: `3`, `3.5`.
+    public static func trimmed(_ value: Double) -> String {
+        Int64(exactly: value).map { String($0) } ?? String(value)
+    }
+
     /// The number and the unit of a formatted amount; the unit is empty when there is none.
     public static func splitUnit(_ text: String) -> (number: String, unit: String) {
         guard let space = text.firstIndex(of: " ") else { return (text, "") }

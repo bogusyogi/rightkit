@@ -17,6 +17,7 @@ public final class RecordingPlatformServices: HubPlatformServices, @unchecked Se
 
     private let chosenFolder: String?
     private let chosenApp: HubChosenApp?
+    private let chosenFiles: [String]
     #if os(macOS)
     /// Decoding an image and registering a font touch neither the desktop, nor the user's files, nor
     /// the clipboard, and a picture needs them to be real, so these two calls go to the Mac services.
@@ -27,12 +28,15 @@ public final class RecordingPlatformServices: HubPlatformServices, @unchecked Se
     ///   - permissions: The status to report per permission id; others report `.unsupported`.
     ///   - chosenFolder: The path `chooseFolder` answers without showing anything; nil answers as if
     ///     the user cancelled.
+    ///   - chosenFiles: The paths `chooseFiles` answers without showing anything; empty answers as if
+    ///     the user cancelled. A single choice answers the first.
     ///   - chosenApp: The app `chooseApp` answers without showing anything; nil answers as if the
     ///     user cancelled.
-    public init(permissions: [String: HubPermissionStatus] = [:], chosenFolder: String? = "/Users/demo/Chosen", chosenApp: HubChosenApp? = HubChosenApp(id: "com.example.demo", name: "Demo")) {
+    public init(permissions: [String: HubPermissionStatus] = [:], chosenFolder: String? = "/Users/demo/Chosen", chosenApp: HubChosenApp? = HubChosenApp(id: "com.example.demo", name: "Demo"), chosenFiles: [String] = ["/Users/demo/Chosen/file.txt"]) {
         self.permissions = permissions
         self.chosenFolder = chosenFolder
         self.chosenApp = chosenApp
+        self.chosenFiles = chosenFiles
         let pair = AsyncStream<Void>.makeStream()
         activations = pair.stream
         activationSignal = pair.continuation
@@ -101,6 +105,11 @@ public final class RecordingPlatformServices: HubPlatformServices, @unchecked Se
     public func chooseFolder(prompt: String, startingAt: String?) async throws -> String? {
         record("chooseFolder \(prompt) from \(startingAt ?? "default")")
         return chosenFolder
+    }
+
+    public func chooseFiles(multiple: Bool) async throws -> [String] {
+        record("chooseFiles multiple \(multiple)")
+        return multiple ? chosenFiles : Array(chosenFiles.prefix(1))
     }
 
     public func chooseApp(prompt: String, button: String) async throws -> HubChosenApp? {

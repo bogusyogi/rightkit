@@ -315,6 +315,10 @@ let package = Package(
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"]),
         .testTarget(name: "RightKitAgentLoopTests", dependencies: ["RightKitAgentLoop"]),
         .testTarget(name: "RightKitMonitorClientTests", dependencies: ["RightKitMonitorClient"]),
+        .testTarget(name: "RightKitAppsClientTests", dependencies: ["RightKitAppsClient"]),
+        .testTarget(name: "RightKitInboxClientTests", dependencies: ["RightKitInboxClient", "RightKitEngineClient"]),
+        .testTarget(name: "RightKitMemoryClientTests", dependencies: ["RightKitMemoryClient"]),
+        .testTarget(name: "RightKitStorageClientTests", dependencies: ["RightKitStorageClient"]),
         .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"]),
     ],
 )

@@ -1,4 +1,5 @@
 import Foundation
+import RightKitHub
 
 /// The lines of the three history charts, in slots, and the tops of their axes.
 public struct MonChartLines: Sendable {
@@ -39,6 +40,15 @@ public enum MonSensorReading: Sendable {
 extension MonitorModel {
     public func chartLines(_ window: MonWindow, bins: Int, networkFloor: Double) -> MonChartLines {
         MonChartLines(window: window, bins: bins, memoryTotal: latest?.memTotal, networkFloor: networkFloor)
+    }
+
+    /// The history of one value as a chart series of fixed slots.
+    public func series(minutes: Int, pick: (MonSample) -> Double?) -> HubSeries {
+        var series = HubSeries(capacity: MonMetricsStore.slotCount(minutes: minutes))
+        for slot in binnedSlots(minutes: minutes, pick: pick) {
+            series.append(slot.value, at: slot.time)
+        }
+        return series
     }
 
     /// The live reading, or the last sample before there is one.

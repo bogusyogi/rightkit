@@ -448,6 +448,31 @@ public final class SecureBoxModel {
 
     public func cancelPin() { pinAsk = nil }
 
+    /// Sends the PIN typed for an ask. The field is emptied before the call, and an empty one sends
+    /// nothing, since a change with no PIN would start the owner check instead.
+    public func confirmPin(_ ask: PinAsk, pin: inout String) {
+        let typed = pin
+        pin = ""
+        guard !typed.isEmpty else { return }
+        Task { await set(ask.key, ask.value, pin: typed) }
+    }
+
+    /// What a row shows under itself.
+    public enum RowNotice: Equatable {
+        case pin(PinAsk)
+        case problem(String)
+    }
+
+    /// The PIN ask of this row, else the last problem where the row may show it.
+    ///
+    /// - Parameter editing: whether the row holds an unsaved draft; nil for a row without drafts,
+    ///   which shows a problem only while no PIN is asked for anywhere.
+    public func notice(for key: String, editing: Bool?) -> RowNotice? {
+        if let ask = pinAsk, ask.key == key { return .pin(ask) }
+        guard let problem, editing ?? (pinAsk == nil) else { return nil }
+        return .problem(problem)
+    }
+
     public func setCap(_ key: String, text: String, label: String? = nil) async -> Bool {
         guard let cents = Self.cents(text), cents > 0 else {
             problem = wording.capInvalid

@@ -49,5 +49,13 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(rows.map(\.field), [.payee, .requested, .cumulativeLimit(period: "day")])
         XCTAssertEqual(rows.map(\.value), ["Shop", "1200 EUR", "1000 EUR"])
     }
+
+    func testKeyFailuresTakeTheHostsWordsAndOtherErrorsNone() {
+        let store = ApprovalKeyStore(
+            applicationTag: Data("test.key".utf8), passwordNamespace: "test.password",
+            rememberKeyPrefix: "test.remember.", failureText: { "\($0)" })
+        XCTAssertEqual(store.failureMessage(for: ApprovalKeyStore.Failure.cancelled), "cancelled")
+        XCTAssertNil(store.failureMessage(for: CancellationError()))
+    }
 }
 #endif
