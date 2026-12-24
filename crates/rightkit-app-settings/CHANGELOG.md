@@ -2,6 +2,7 @@
 
 ## 0.4.7
 
+- Additive, moved from a host. `fields::change_arg`, a setting change sent from elsewhere as a setter's argument. Not compiled.
 - Additive: `cli`, the command-line client of a settings owner in another process; written, not compiled.
 - Additive, moved from a host. `StatePublisher`, the writing side of a published state file, and `needs_confirmation`, which says whether a change loosens a setting. Not compiled or run.
 - Additive, moved from a host: `settle_value` and `settle_shown` (what became of a change handed to the owner), `handed_from_reply`, `published_gauges`, `check_order` and `leading`. Not compiled.
