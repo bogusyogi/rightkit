@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0
+- Fix: a file fetched with `lfsFetch` showed as modified, blocked pull, switch, merge and rebase, and could be committed as raw bytes. It now counts as unchanged, keeps its content unless the operation changes that file, and staging an edited LFS file is refused. Not compiled.
+- Fix: `push` and `tagPush` sent the pointer of a file added with `lfsTrack` without its content. A push adding an LFS file that origin never had is now refused with the file named, because upload is not supported. Not compiled.
 
 - Fix: pull and branch switch update the files. They moved the branch and left the old files, so the next commit undid the pulled changes. Pull takes the current branch's own branch on origin, never another one, and says so when there is none. `diff` shows the changes against the last commit instead of every file, and stops at 512 KiB instead of failing. Not compiled.
 - **Security:** the Responses route masks secrets in its request, as the other two routes now do in `rightkit-llm`. Not compiled.

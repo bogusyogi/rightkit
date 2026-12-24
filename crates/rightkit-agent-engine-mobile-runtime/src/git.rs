@@ -289,8 +289,36 @@ pub fn execute(raw: &str) -> Value {
 fn execute_request(request: GitRequest) -> Result<Value, String> {
     require_absolute_workspace(&request.workspace_root)?;
     let loopback = validated_loopback(request.loopback_base.as_deref())?;
+    // libgit2 will not move a file it calls modified, so these run with the pointers back in place.
+    let moves_files = matches!(
+        request.operation.as_str(),
+        "pull"
+            | "switchBranch"
+            | "merge"
+            | "rebase"
+            | "rebaseContinue"
+            | "revert"
+            | "stashCreate"
+            | "stashApply"
+    );
+    let root = request.workspace_root.clone();
+    // A repository that will not open is left for the operation to report.
+    let hydrated = match moves_files.then(|| open_repo(&root)) {
+        Some(Ok(repo)) => dehydrate_lfs(&repo)?,
+        _ => Vec::new(),
+    };
+    let result = run_operation(request, loopback.as_deref());
+    if !hydrated.is_empty() {
+        if let Ok(repo) = open_repo(&root) {
+            restore_lfs(&repo, &hydrated);
+        }
+    }
+    result
+}
+
+fn run_operation(request: GitRequest, loopback: Option<&str>) -> Result<Value, String> {
     match request.operation.as_str() {
-        "clone" => clone_repo(&request, loopback.as_deref()),
+        "clone" => clone_repo(&request, loopback),
         "status" => status(&open_repo(&request.workspace_root)?),
         "diff" => diff(&open_repo(&request.workspace_root)?),
         "pull" => {
@@ -298,7 +326,7 @@ fn execute_request(request: GitRequest) -> Result<Value, String> {
             pull(
                 &open_repo(&request.workspace_root)?,
                 request.token.as_deref(),
-                loopback.as_deref(),
+                loopback,
                 guard.as_ref(),
             )
         }
@@ -312,7 +340,7 @@ fn execute_request(request: GitRequest) -> Result<Value, String> {
             push(
                 &open_repo(&request.workspace_root)?,
                 request.token.as_deref(),
-                loopback.as_deref(),
+                loopback,
                 guard.as_ref(),
             )
         }
@@ -335,7 +363,7 @@ fn execute_request(request: GitRequest) -> Result<Value, String> {
                 &open_repo(&request.workspace_root)?,
                 request.remote.as_deref(),
                 request.token.as_deref(),
-                loopback.as_deref(),
+                loopback,
                 guard.as_ref(),
             )
         }
@@ -408,7 +436,7 @@ fn execute_request(request: GitRequest) -> Result<Value, String> {
                 &open_repo(&request.workspace_root)?,
                 request.tag.as_deref(),
                 request.token.as_deref(),
-                loopback.as_deref(),
+                loopback,
                 guard.as_ref(),
             )
         }
@@ -605,14 +633,19 @@ fn status(repo: &Repository) -> Result<Value, String> {
     let statuses = repo
         .statuses(Some(&mut options))
         .map_err(|error| format!("Read status: {error}"))?;
+    let index = repo
+        .index()
+        .map_err(|error| format!("Open index: {error}"))?;
     let entries = statuses
         .iter()
-        .map(|entry| {
-            let status = entry.status();
-            json!({
-                "path": entry.path().unwrap_or("?"),
-                "index": index_label(status),
-                "worktree": worktree_label(status)
+        .filter_map(|entry| {
+            let status = effective_status(repo, &index, &entry);
+            (!status.is_empty()).then(|| {
+                json!({
+                    "path": entry.path().unwrap_or("?"),
+                    "index": index_label(status),
+                    "worktree": worktree_label(status)
+                })
             })
         })
         .collect::<Vec<_>>();
@@ -656,8 +689,27 @@ fn diff(repo: &Repository) -> Result<Value, String> {
     let diff = repo
         .diff_tree_to_workdir_with_index(head.as_ref(), Some(&mut options))
         .map_err(|error| format!("Read diff: {error}"))?;
+    let index = repo
+        .index()
+        .map_err(|error| format!("Open index: {error}"))?;
+    // Fetched LFS files with nothing staged are unchanged.
+    let hydrated = diff
+        .deltas()
+        .filter_map(|delta| {
+            let path = delta.new_file().path()?;
+            let staged = index.get_path(path, 0)?.id != delta.old_file().id();
+            (!staged && is_hydrated(repo, &index, path)).then(|| path.to_path_buf())
+        })
+        .collect::<Vec<_>>();
     let mut bytes = Vec::new();
-    diff.print(git2::DiffFormat::Patch, |_, _, line| {
+    diff.print(git2::DiffFormat::Patch, |delta, _, line| {
+        if delta
+            .new_file()
+            .path()
+            .is_some_and(|path| hydrated.iter().any(|hidden| hidden == path))
+        {
+            return true;
+        }
         if matches!(line.origin(), '+' | '-' | ' ') {
             bytes.push(line.origin() as u8);
         }
@@ -710,17 +762,21 @@ fn worktree_label(status: git2::Status) -> Option<&'static str> {
 fn has_changes(repo: &Repository) -> Result<bool, String> {
     let mut options = git2::StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true);
-    Ok(repo
+    let statuses = repo
         .statuses(Some(&mut options))
-        .map_err(|error| format!("Read status: {error}"))?
-        .iter()
-        .any(|entry| {
-            // Journals belong to the local runtime, not the user's worktree.
-            // Tracked journal edits still count; checkout's safe mode also
-            // protects against an untracked file colliding with the target.
-            !(entry.status() == git2::Status::WT_NEW
-                && entry.path().is_ok_and(is_runtime_state_path))
-        }))
+        .map_err(|error| format!("Read status: {error}"))?;
+    let index = repo
+        .index()
+        .map_err(|error| format!("Open index: {error}"))?;
+    let changed = statuses.iter().any(|entry| {
+        let status = effective_status(repo, &index, &entry);
+        // Journals belong to the local runtime, not the user's worktree.
+        // Tracked journal edits still count; checkout's safe mode also
+        // protects against an untracked file colliding with the target.
+        !(status.is_empty()
+            || status == git2::Status::WT_NEW && entry.path().is_ok_and(is_runtime_state_path))
+    });
+    Ok(changed)
 }
 
 /// Fetch `remote_name`, through the loopback fixture when one is set. Returns
@@ -879,6 +935,16 @@ fn stage(repo: &Repository, paths: Option<&[String]>) -> Result<Value, String> {
         .map_err(|error| format!("Open index: {error}"))?;
     for path in &paths {
         if workdir.join(path).exists() {
+            if is_hydrated(repo, &index, path) {
+                // Its pointer is what is staged already.
+                continue;
+            }
+            if is_edited_lfs_file(repo, &index, path) {
+                return Err(format!(
+                    "'{}' is a Git LFS file and LFS upload is not supported, so a changed one cannot be staged.",
+                    path.display()
+                ));
+            }
             index
                 .add_path(path)
                 .map_err(|error| format!("Stage path: {error}"))?;
@@ -959,6 +1025,17 @@ fn push_refspec(
         .map_err(|error| format!("Find origin: {error}"))?;
     let remote_url = named.url().map_err(|error| error.to_string())?.to_owned();
     validated_github_url(&remote_url)?;
+    let source = refspec.split(':').next().unwrap_or(refspec);
+    if let Ok(tip) = repo
+        .revparse_single(source)
+        .and_then(|object| object.peel_to_commit())
+    {
+        if let Some(path) = lfs_file_missing_on_origin(repo, tip.id())? {
+            return Err(format!(
+                "Push refused: '{path}' is a new Git LFS file and LFS upload is not supported, so nobody else could download it."
+            ));
+        }
+    }
     let rejection = Arc::new(Mutex::new(None::<String>));
     let mut remote_callbacks = callbacks(token, loopback);
     attach_push_progress(
@@ -2119,6 +2196,223 @@ fn parse_lfs_pointer_text(text: &str) -> Option<(String, u64)> {
     }
 }
 
+fn lfs_pointer_blob(repo: &Repository, id: git2::Oid) -> Option<(String, u64)> {
+    let (size, _) = repo.odb().ok()?.read_header(id).ok()?;
+    if size as u64 > LFS_MAX_POINTER_TEXT_BYTES {
+        return None;
+    }
+    let blob = repo.find_blob(id).ok()?;
+    parse_lfs_pointer_text(std::str::from_utf8(blob.content()).ok()?)
+}
+
+/// `Index::get_path` panics on an empty path or one starting with `./`.
+fn index_entry(index: &git2::Index, path: &Path) -> Option<git2::IndexEntry> {
+    match path.components().next() {
+        Some(Component::Normal(_)) => index.get_path(path, 0),
+        _ => None,
+    }
+}
+
+/// Whether `path` is an LFS file `lfsFetch` filled: the index holds its pointer and the file holds
+/// exactly the bytes that pointer names. libgit2 runs no LFS filter, so it calls the file modified.
+fn is_hydrated(repo: &Repository, index: &git2::Index, path: &Path) -> bool {
+    let (Some(root), Some(entry)) = (repo.workdir(), index_entry(index, path)) else {
+        return false;
+    };
+    let Some((oid, size)) = lfs_pointer_blob(repo, entry.id) else {
+        return false;
+    };
+    let file = root.join(path);
+    std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file() && meta.len() == size)
+        && hash_file(&file).is_ok_and(|actual| actual == (oid, size))
+}
+
+/// The entry's status without the change libgit2 sees in a hydrated LFS file.
+fn effective_status(
+    repo: &Repository,
+    index: &git2::Index,
+    entry: &git2::StatusEntry<'_>,
+) -> git2::Status {
+    let status = entry.status();
+    if status.contains(git2::Status::WT_MODIFIED)
+        && entry
+            .path()
+            .is_ok_and(|path| is_hydrated(repo, index, Path::new(path)))
+    {
+        status.difference(git2::Status::WT_MODIFIED)
+    } else {
+        status
+    }
+}
+
+/// New content in a file stored with LFS. Staging it would commit the raw bytes over the pointer.
+fn is_edited_lfs_file(repo: &Repository, index: &git2::Index, path: &Path) -> bool {
+    let Some(root) = repo.workdir() else {
+        return false;
+    };
+    index_entry(index, path).is_some_and(|entry| lfs_pointer_blob(repo, entry.id).is_some())
+        && !is_lfs_pointer_file(&root.join(path))
+        && repo
+            .get_attr(path, "filter", git2::AttrCheckFlags::default())
+            .ok()
+            .flatten()
+            == Some("lfs")
+}
+
+struct HydratedFile {
+    path: String,
+    pointer: Vec<u8>,
+    oid: String,
+    size: u64,
+}
+
+/// Put the pointer back in every hydrated file. The bytes stay in the LFS cache.
+fn dehydrate_lfs(repo: &Repository) -> Result<Vec<HydratedFile>, String> {
+    let mut options = git2::StatusOptions::new();
+    let statuses = repo
+        .statuses(Some(&mut options))
+        .map_err(|error| format!("Read status: {error}"))?;
+    let index = repo
+        .index()
+        .map_err(|error| format!("Open index: {error}"))?;
+    let mut done = Vec::new();
+    for entry in statuses.iter() {
+        let Ok(path) = entry.path() else {
+            continue;
+        };
+        if !entry.status().contains(git2::Status::WT_MODIFIED)
+            || !is_hydrated(repo, &index, Path::new(path))
+        {
+            continue;
+        }
+        match dehydrate_lfs_file(repo, &index, path) {
+            Ok(file) => done.push(file),
+            Err(error) => {
+                restore_lfs(repo, &done);
+                return Err(error);
+            }
+        }
+    }
+    Ok(done)
+}
+
+fn dehydrate_lfs_file(
+    repo: &Repository,
+    index: &git2::Index,
+    path: &str,
+) -> Result<HydratedFile, String> {
+    let missing = || format!("'{path}' is not an LFS file.");
+    let root = repo.workdir().ok_or_else(missing)?;
+    let id = index.get_path(Path::new(path), 0).ok_or_else(missing)?.id;
+    let (oid, size) = lfs_pointer_blob(repo, id).ok_or_else(missing)?;
+    let pointer = repo
+        .find_blob(id)
+        .map_err(|error| format!("Read LFS pointer '{path}': {error}"))?
+        .content()
+        .to_vec();
+    let file = root.join(path);
+    let cached = lfs_object_path(&repo.path().join("lfs").join("objects"), &oid)?;
+    copy_to_lfs_cache(&file, &cached)?;
+    // This may be the only other copy, so check it before the file is replaced.
+    if hash_file(&cached)? != (oid.clone(), size) {
+        return Err(format!(
+            "Cached LFS object {oid} failed size/hash verification."
+        ));
+    }
+    atomic_write(&file, &pointer)?;
+    Ok(HydratedFile {
+        path: path.to_owned(),
+        pointer,
+        oid,
+        size,
+    })
+}
+
+/// Give back the bytes of each file the operation since `dehydrate_lfs` left alone. A file that
+/// cannot be filled stays a pointer, which `lfsFetch` fills again.
+fn restore_lfs(repo: &Repository, files: &[HydratedFile]) {
+    let Some(root) = repo.workdir() else {
+        return;
+    };
+    let objects_root = repo.path().join("lfs").join("objects");
+    for file in files {
+        // Exact bytes: a conflicted pointer file can still parse as the old pointer.
+        if !std::fs::read(root.join(&file.path)).is_ok_and(|now| now == file.pointer) {
+            continue;
+        }
+        if let Ok(object) = lfs_object_path(&objects_root, &file.oid) {
+            let _ = hydrate_lfs_object(root, &file.path, &file.oid, file.size, &object);
+        }
+    }
+}
+
+fn tree_has_blob(tree: &git2::Tree<'_>, id: git2::Oid) -> bool {
+    let mut found = false;
+    // Aborting the walk is reported as an error; `found` is the answer.
+    let _ = tree.walk(git2::TreeWalkMode::PreOrder, |_, entry| {
+        if entry.id() == id {
+            found = true;
+            git2::TreeWalkResult::Abort
+        } else {
+            git2::TreeWalkResult::Ok
+        }
+    });
+    found
+}
+
+/// The first LFS file that the commits up to `tip` add and origin has never had. Only Git objects
+/// are pushed, so its content would stay on this device.
+fn lfs_file_missing_on_origin(repo: &Repository, tip: git2::Oid) -> Result<Option<String>, String> {
+    let failed = |error: git2::Error| format!("Check LFS files: {error}");
+    let mut unpushed = repo.revwalk().map_err(failed)?;
+    unpushed.push(tip).map_err(failed)?;
+    unpushed
+        .hide_glob("refs/remotes/origin/*")
+        .map_err(failed)?;
+    let mut added: Vec<(PathBuf, git2::Oid)> = Vec::new();
+    for oid in unpushed {
+        let commit = repo.find_commit(oid.map_err(failed)?).map_err(failed)?;
+        let tree = commit.tree().map_err(failed)?;
+        let parents = commit
+            .parents()
+            .map(|parent| parent.tree())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(failed)?;
+        let diff = repo
+            .diff_tree_to_tree(parents.first(), Some(&tree), None)
+            .map_err(failed)?;
+        for delta in diff.deltas() {
+            let id = delta.new_file().id();
+            let Some(path) = delta.new_file().path() else {
+                continue;
+            };
+            // A blob a parent already has was renamed, copied or merged, not added.
+            if !id.is_zero()
+                && lfs_pointer_blob(repo, id).is_some()
+                && !parents.iter().any(|parent| tree_has_blob(parent, id))
+            {
+                added.push((path.to_path_buf(), id));
+            }
+        }
+    }
+    if !added.is_empty() {
+        // An older version brought back, by a revert for one, is on origin already.
+        let mut pushed = repo.revwalk().map_err(failed)?;
+        pushed.push_glob("refs/remotes/origin/*").map_err(failed)?;
+        for oid in pushed {
+            let tree = repo
+                .find_commit(oid.map_err(failed)?)
+                .and_then(|commit| commit.tree())
+                .map_err(failed)?;
+            added.retain(|(path, id)| !tree.get_path(path).is_ok_and(|entry| entry.id() == *id));
+            if added.is_empty() {
+                break;
+            }
+        }
+    }
+    Ok(added.first().map(|(path, _)| path.display().to_string()))
+}
+
 /// Walk HEAD's tree and collect every blob that looks like an LFS pointer
 /// file. Read-only; no network access.
 fn scan_lfs_pointers(repo: &Repository) -> Result<Vec<LfsPointer>, String> {
@@ -3203,5 +3497,152 @@ mod tests {
         .unwrap();
         let shown = diff(&repo).unwrap()["diff"].as_str().unwrap().to_owned();
         assert!(shown.ends_with("[diff truncated at 512 KiB]"));
+    }
+
+    fn run(repo: &Repository, mut request: Value) -> Value {
+        request["workspaceRoot"] = json!(repo.workdir().unwrap().display().to_string());
+        request["authorName"] = json!("Phone User");
+        request["authorEmail"] = json!("phone@example.invalid");
+        execute(&request.to_string())
+    }
+
+    const LFS_BYTES: &[u8] = b"real binary payload\0with bytes";
+
+    fn fetch_lfs(repo: &Repository) {
+        let fetched = run(
+            repo,
+            json!({"operation": "lfsFetch", "paths": ["model.bin"], "maxBytes": 1_024}),
+        );
+        assert_eq!(fetched["value"]["hydratedCount"], 1, "{fetched}");
+    }
+
+    fn track_and_commit(repo: &Repository) {
+        std::fs::write(repo.workdir().unwrap().join("model.bin"), LFS_BYTES).unwrap();
+        for request in [
+            json!({"operation": "lfsTrack", "paths": ["model.bin"], "maxBytes": 1_024}),
+            json!({"operation": "stage", "paths": ["model.bin", ".gitattributes"]}),
+            json!({"operation": "commit", "message": "track"}),
+        ] {
+            let done = run(repo, request);
+            assert_eq!(done["ok"], true, "{done}");
+        }
+    }
+
+    #[test]
+    fn a_fetched_lfs_file_is_unchanged_and_follows_its_branch() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        repo.remote("origin", "https://github.com/owner/repo.git")
+            .unwrap();
+        track_and_commit(&repo);
+        fetch_lfs(&repo);
+        let file = directory.path().join("model.bin");
+        let pointer = |repo: &Repository| {
+            let tree = repo.head().unwrap().peel_to_tree().unwrap();
+            let id = tree.get_name("model.bin").unwrap().id();
+            repo.find_blob(id).unwrap().content().to_vec()
+        };
+        let first = pointer(&repo);
+
+        let status = run(&repo, json!({"operation": "status"}));
+        assert_eq!(status["value"]["clean"], true, "{status}");
+        assert_eq!(
+            run(&repo, json!({"operation": "diff"}))["value"]["diff"],
+            ""
+        );
+        run(&repo, json!({"operation": "stage", "paths": ["model.bin"]}));
+        let committed = run(&repo, json!({"operation": "commit", "message": "raw"}));
+        assert_eq!(committed["error"], "Refusing empty commit.", "{committed}");
+
+        let main = repo.head().unwrap().shorthand().unwrap().to_owned();
+        for branch in ["kept", "newer"] {
+            let made = run(
+                &repo,
+                json!({"operation": "createBranch", "branch": branch}),
+            );
+            assert_eq!(made["ok"], true, "{made}");
+        }
+        let second = format!(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 7\n",
+            "a".repeat(64)
+        );
+        let reopened = Repository::open(directory.path()).unwrap();
+        commit_files(&reopened, &[("model.bin", second.as_str())], "newer model");
+        let switch = |branch: &str| {
+            let done = run(
+                &repo,
+                json!({"operation": "switchBranch", "branch": branch}),
+            );
+            assert_eq!(done["ok"], true, "{done}");
+        };
+        switch(&main);
+        assert_eq!(std::fs::read(&file).unwrap(), first);
+        fetch_lfs(&repo);
+        // Same pointer there: the bytes stay.
+        switch("kept");
+        assert_eq!(std::fs::read(&file).unwrap(), LFS_BYTES);
+        switch("newer");
+        assert_eq!(std::fs::read(&file).unwrap(), second.as_bytes());
+        switch(&main);
+        assert_eq!(std::fs::read(&file).unwrap(), first);
+
+        fetch_lfs(&repo);
+        // A path the index cannot look up is an error, not a panic.
+        let dotted = run(
+            &repo,
+            json!({"operation": "stage", "paths": ["./model.bin"]}),
+        );
+        assert_eq!(dotted["ok"], false, "{dotted}");
+        std::fs::write(&file, b"edited on the phone").unwrap();
+        let edited = run(&repo, json!({"operation": "stage", "paths": ["model.bin"]}));
+        assert!(
+            edited["error"].as_str().unwrap().contains("LFS"),
+            "{edited}"
+        );
+    }
+
+    #[test]
+    fn a_conflicted_pointer_file_is_never_filled() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        repo.remote("origin", "https://github.com/owner/repo.git")
+            .unwrap();
+        track_and_commit(&repo);
+        fetch_lfs(&repo);
+        let reopened = Repository::open(directory.path()).unwrap();
+        let files = dehydrate_lfs(&reopened).unwrap();
+        let file = directory.path().join("model.bin");
+        // The old pointer's lines come last, so the text still parses as the old pointer.
+        let mut conflicted = files[0].pointer.clone();
+        conflicted.extend_from_slice(b"<<<<<<< ours\n=======\n>>>>>>> theirs\n");
+        std::fs::write(&file, &conflicted).unwrap();
+        restore_lfs(&reopened, &files);
+        assert_eq!(std::fs::read(&file).unwrap(), conflicted);
+    }
+
+    #[test]
+    fn a_push_that_would_leave_lfs_content_behind_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_origin, phone) = origin_and_clone(directory.path());
+        phone
+            .remote_set_url("origin", "https://github.com/owner/repo.git")
+            .unwrap();
+        track_and_commit(&phone);
+        let pushed = run(&phone, json!({"operation": "push"}));
+        let error = pushed["error"].as_str().unwrap();
+        assert!(
+            error.contains("model.bin") && error.contains("LFS"),
+            "{error}"
+        );
+
+        // Once origin has it, neither it nor a copy under another name is new.
+        let phone = Repository::open(phone.workdir().unwrap()).unwrap();
+        let tip = phone.head().unwrap().target().unwrap();
+        phone
+            .reference("refs/remotes/origin/work", tip, true, "pushed")
+            .unwrap();
+        let text = std::fs::read_to_string(phone.workdir().unwrap().join("model.bin")).unwrap();
+        let copy = commit_files(&phone, &[("copy.bin", text.as_str())], "copy");
+        assert_eq!(lfs_file_missing_on_origin(&phone, copy).unwrap(), None);
     }
 }
