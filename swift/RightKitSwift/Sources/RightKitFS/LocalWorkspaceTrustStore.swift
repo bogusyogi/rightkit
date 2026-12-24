@@ -6,8 +6,8 @@ import Observation
 @Observable
 public final class LocalWorkspaceTrustStore {
     public static let defaultsKey = "workspace.trust.v1"
-    public static let trusted = "trusted"
-    public static let untrusted = "untrusted"
+    public nonisolated static let trusted = "trusted"
+    public nonisolated static let untrusted = "untrusted"
 
     private(set) var decisions: [String: String]
     @ObservationIgnored private let defaults: UserDefaults

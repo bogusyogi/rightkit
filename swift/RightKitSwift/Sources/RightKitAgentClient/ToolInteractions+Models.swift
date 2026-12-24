@@ -55,6 +55,9 @@ public extension ToolInteractions {
 
         public var id: String { approvalId }
 
+        /// Approving with a changed exec policy is offered only when the request proposes one.
+        public var offersAmendedApproval: Bool { proposedExecpolicyAmendment?.isEmpty == false }
+
         public init(
             approvalId: String,
             jobId: String,
