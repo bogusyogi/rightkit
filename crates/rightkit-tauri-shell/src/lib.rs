@@ -1190,6 +1190,9 @@ fn policy_covers(only: Option<&str>, label: &str) -> bool {
 /// Build the plugin for `cfg`, honouring `cfg.modules`. Shared by [`Shell::plugin`] and
 /// [`ShellPluginBuilder::build`].
 pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
+    if cfg.owner_session {
+        lifecycle::note_tester();
+    }
     let modules = cfg.modules;
     let mut nav_policy = cfg.nav.clone();
     for scheme in &cfg.extra_internal_schemes {

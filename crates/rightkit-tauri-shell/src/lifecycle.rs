@@ -89,17 +89,35 @@ fn take_reopen_note(dir: &Path, within: Duration) -> bool {
 }
 
 static OWNER_REVEAL: OnceLock<fn() -> (bool, bool)> = OnceLock::new();
+static TESTER_DRIVES: AtomicBool = AtomicBool::new(false);
 
 pub fn set_owner_reveal(f: fn() -> (bool, bool)) {
     let _ = OWNER_REVEAL.set(f);
 }
 
+/// The shell was told a tester drives this process ([`crate::ShellBuilder::owner_session`]).
+pub(crate) fn note_tester() {
+    TESTER_DRIVES.store(true, Ordering::SeqCst);
+}
+
+/// The host's [`set_owner_reveal`] answer. Without one, a session a tester drives, or one an
+/// extension presents as hidden, holds back both reveals; the person's own holds back neither.
+fn owner_reveal() -> (bool, bool) {
+    OWNER_REVEAL.get().map_or_else(
+        || {
+            let closed = TESTER_DRIVES.load(Ordering::SeqCst) || crate::startup_extension::hidden();
+            (closed, closed)
+        },
+        |answer| answer(),
+    )
+}
+
 pub fn qa_hidden() -> bool {
-    OWNER_REVEAL.get().is_some_and(|f| f().0)
+    owner_reveal().0
 }
 
 pub fn qa_background() -> bool {
-    OWNER_REVEAL.get().is_some_and(|f| f().1)
+    owner_reveal().1
 }
 
 /// The policy of a host that puts a window on screen: a hidden session stays out of the Dock.
