@@ -3,7 +3,9 @@ import Foundation
 /// The only documents the preview may show: the string it was given and its inline frames.
 enum SandboxedHTMLPolicy {
     static func allows(_ url: URL?) -> Bool {
-        url?.absoluteString == "about:blank" || url?.absoluteString == "about:srcdoc"
+        // A fragment stays in the same document.
+        let address = url?.absoluteString.prefix { $0 != "#" }
+        return address == "about:blank" || address == "about:srcdoc"
     }
 }
 
@@ -44,10 +46,8 @@ public struct SandboxedHTMLView: UIViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
-            // Scripts and meta refresh navigate as `.other` too, so the address decides.
-            let allowed = navigationAction.navigationType == .other
-                && SandboxedHTMLPolicy.allows(navigationAction.request.url)
-            decisionHandler(allowed ? .allow : .cancel)
+            // Scripts, meta refresh and taps all navigate, so the address alone decides.
+            decisionHandler(SandboxedHTMLPolicy.allows(navigationAction.request.url) ? .allow : .cancel)
         }
     }
 }

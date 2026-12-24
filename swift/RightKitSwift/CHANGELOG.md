@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: in-page anchors (`about:blank#x`) work in `SandboxedHTMLView`.
 - Fixed, not compiled: a launch target matches when only blanks or capitals differ ("open heard right settings").
 - Fixed, not compiled: words the parser reads as nothing, such as "Okay.", were lost when a spoken stop ended the recording.
 - Fixed, not compiled: a script or meta refresh could take `SandboxedHTMLView` to a remote page inside the app. It now navigates only to `about:blank` and `about:srcdoc`. Images, scripts, styles and fetches inside the page still load.
