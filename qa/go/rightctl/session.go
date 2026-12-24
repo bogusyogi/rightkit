@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bogusyogi/rightkit/qa/go/eventlog"
 	"github.com/bogusyogi/rightkit/qa/go/proc"
 )
 
@@ -45,6 +46,11 @@ type Config struct {
 	// Never names what no order and no command of the journey may use, such as a control or a command that changes a key
 	// the session cannot restore. It is refused before it is sent. A click by coordinates names nothing and is not caught.
 	Never []string
+	// EventLog is the app's append-only event log. Open reads its length before the app starts, for Session.EventLog.
+	EventLog string
+	// CloseMargin, when set, closes the session this long before go test's -timeout would end the program, which closes
+	// nothing.
+	CloseMargin time.Duration
 }
 
 // Session is one tester session. A failed step ends the test.
@@ -56,6 +62,7 @@ type Session struct {
 	// noPicture: a wait that times out leaves no picture of the page.
 	noPicture bool
 	log       string
+	eventFrom int64
 }
 
 // One right-ctl order may take a minute at most, so a longer wait is several.
@@ -113,13 +120,20 @@ func Open(t testing.TB, config Config, journey string) *Session {
 	if err := os.MkdirAll(s.evidence, 0o755); err != nil {
 		t.Fatalf("evidence folder: %v", err)
 	}
+	if config.EventLog != "" {
+		from, err := eventlog.Len(config.EventLog)
+		if err != nil {
+			t.Fatalf("the app's event log: %v", err)
+		}
+		s.eventFrom = from
+	}
 	args := []string{"--exe", config.AppExe}
 	if config.Visible {
 		args = append(args, "--visible")
 	}
 	opened, err := qa(config, "open", args, nil)
 	// Refused because of a session that someone else has open: that one is not ours to close.
-	if err != nil && (strings.Contains(err.Error(), "is already recorded") || strings.Contains(err.Error(), "another qa open")) {
+	if err != nil && someoneElses(err.Error()) {
 		t.Fatal(err)
 	}
 	// An open that failed later can have started the app and copied the data: it is closed too.
@@ -139,6 +153,7 @@ func Open(t testing.TB, config Config, journey string) *Session {
 		t.Fatalf("read the report of qa open: %v", err)
 	}
 	s.log = report.Log
+	s.closeBeforeDeadline()
 	return s
 }
 
@@ -183,17 +198,27 @@ func (s *Session) Close() json.RawMessage {
 		s.t.Errorf("NOT RESTORED: %v", err)
 		return nil
 	}
-	var said struct {
-		Restore struct {
-			Verified bool `json:"verified"`
-		} `json:"restore"`
-	}
-	if err := json.Unmarshal(report, &said); err != nil || !said.Restore.Verified {
+	if !restored(report) {
 		s.t.Errorf("NOT RESTORED: %s", report)
 		return report
 	}
 	s.t.Logf("closed: %s", bytes.TrimSpace(report))
 	return report
+}
+
+// someoneElses says whether what right-ctl said of an open is that another session is open: not ours to close.
+func someoneElses(said string) bool {
+	return strings.Contains(said, "is already recorded") || strings.Contains(said, "another qa open")
+}
+
+// restored says whether the report of `qa close` says that the data is back.
+func restored(report []byte) bool {
+	var said struct {
+		Restore struct {
+			Verified bool `json:"verified"`
+		} `json:"restore"`
+	}
+	return json.Unmarshal(report, &said) == nil && said.Restore.Verified
 }
 
 // Command runs a product command of the app under test, `right-ctl <app> <args>`, such as

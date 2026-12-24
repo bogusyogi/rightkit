@@ -36,6 +36,48 @@ public struct WatchPhoneSessionHooks: Sendable {
         self.recordingReceived = recordingReceived
         self.contextPayload = contextPayload
     }
+
+    /// The usual iPhone hooks: a wake hint and an arriving file warm the transcriber, the pending list
+    /// goes to `pendingStore`, a saved recording is announced & processed, and the Watch gets `modes`.
+    public static func standard(
+        trace: @escaping @Sendable (String, [String: Any]) -> Void,
+        sessionChanged: Notification.Name,
+        recordingReceived: Notification.Name,
+        pendingStore: @escaping @MainActor @Sendable () -> WatchPendingStore,
+        prefersReducedUsage: @escaping @Sendable () -> Bool,
+        warm: @escaping @Sendable () async -> Void,
+        process: @escaping @MainActor @Sendable () async -> Void,
+        scheduleProcessing: @escaping @Sendable () -> Void,
+        modes: @escaping @Sendable () -> [(id: String, name: String)]
+    ) -> WatchPhoneSessionHooks {
+        WatchPhoneSessionHooks(
+            trace: trace,
+            sessionChanged: { NotificationCenter.default.post(name: sessionChanged, object: nil) },
+            wakeHint: WatchPrewarmPolicy.wakeHint(
+                prefersReducedUsage: prefersReducedUsage,
+                deferred: { trace("watch_wake_hint_prewarm_deferred", ["phase": $0]) },
+                warm: warm
+            ),
+            pendingPurged: { ids in
+                Task { @MainActor in pendingStore().applyPurged(ids) }
+            },
+            pendingContext: { applicationContext in
+                nonisolated(unsafe) let context = applicationContext
+                Task { @MainActor in pendingStore().apply(context: context) }
+            },
+            fileArriving: {
+                Task.detached(priority: .userInitiated) { await warm() }
+            },
+            recordingReceived: {
+                NotificationCenter.default.post(name: recordingReceived, object: nil)
+                Task { @MainActor in await process() }
+                scheduleProcessing()
+            },
+            contextPayload: {
+                ["modes": modes().map { ["id": $0.id, "name": $0.name] }]
+            }
+        )
+    }
 }
 
 public struct WatchPhoneSessionKeys: Sendable {

@@ -35,6 +35,12 @@ public struct PendingActionSlot {
 }
 
 public enum BackupExclusion {
+    /// Keeps a whole App Group container out of device backups.
+    @discardableResult
+    public static func excludeAppGroup(_ groupID: String) -> Bool {
+        excludeIfPossible(FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID))
+    }
+
     @discardableResult
     public static func excludeIfPossible(_ url: URL?) -> Bool {
         guard var url else { return false }

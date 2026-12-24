@@ -6,6 +6,11 @@ public enum TranscriptDeviceSource: String, Sendable {
     case watch = "Watch"
     case mac = "Mac"
 
+    /// The devices a source filter offers, in order. Watch is left out where no Watch can pair.
+    public static func filterChoices(watchSupported: Bool) -> [TranscriptDeviceSource] {
+        watchSupported ? [.iPhone, .watch, .mac] : [.iPhone, .mac]
+    }
+
     /// Reads a stored source string; anything unknown is this phone.
     public init(storedValue: String) {
         switch storedValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
