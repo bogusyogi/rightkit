@@ -40,6 +40,7 @@ test("a whole series says how far it moved on the clock", () => {
   assert.equal(edited({ start: "2026-12-25T10:00" }, true).series?.startShift, 214 * 86_400);
   assert.deepEqual(edited({ summary: "Review" }, true), { summary: "Review", series: { startShift: 0, endShift: 0 } });
   assert.deepEqual(edited({}, true), {});
+  assert.throws(() => edited({ allDay: true }, true), /all day/);
 });
 
 test("an all-day event ends on the day after its last one", () => {

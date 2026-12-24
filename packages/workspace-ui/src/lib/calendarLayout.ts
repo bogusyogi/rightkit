@@ -243,11 +243,12 @@ export function eventPatch(form: EventForm, timeZone: string): EventPatch {
   const endMoved = now.endRfc3339 !== then.endRfc3339;
   if (startMoved || endMoved) patch.allDay = form.allDay;
   if (series) {
-    const at = (f: EventForm, value: string) => wallMs(f.allDay ? value.slice(0, 10) : value) / 1000;
+    if (form.allDay !== before.allDay) throw new Error("A whole series cannot change between all day and set times.");
+    const at = (day: string, time: string) => wallMs(form.allDay ? day : time) / 1000;
     if (startMoved || endMoved) {
       patch.series = {
-        startShift: at(form, form.start) - at(before, before.start),
-        endShift: at(form, form.end || form.start) - at(before, before.end || before.start),
+        startShift: at(now.startRfc3339, form.start) - at(then.startRfc3339, before.start),
+        endShift: at(now.endRfc3339, form.end || form.start) - at(then.endRfc3339, before.end || before.start),
       };
     }
   } else {
