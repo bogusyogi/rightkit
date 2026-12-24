@@ -427,13 +427,17 @@ export function LibraryConfirmDialog({
       ? "Delete all?"
       : pendingConfirm.kind === "selected"
         ? "Delete selected?"
-        : `Delete this ${labels.item}?`;
+        : pendingConfirm.kind === "retention"
+          ? `Delete older ${labels.items}?`
+          : `Delete this ${labels.item}?`;
   const description =
     pendingConfirm.kind === "clear"
       ? `This removes ${pendingConfirm.count} local ${pendingConfirm.count === 1 ? labels.item : labels.items} owned by this device, in the current filters. ${cap(labels.items)} from other devices are not affected.`
       : pendingConfirm.kind === "selected"
         ? `This removes ${pendingConfirm.ids.length} selected ${pendingConfirm.ids.length === 1 ? labels.item : labels.items} from local ${labels.area}.`
-        : `This removes the selected ${labels.item} from local ${labels.area}.`;
+        : pendingConfirm.kind === "retention"
+          ? `The new period removes ${pendingConfirm.count} older ${pendingConfirm.count === 1 ? labels.item : labels.items} from ${labels.area} now, and any synced copies. This cannot be undone.`
+          : `This removes the selected ${labels.item} from local ${labels.area}.`;
   return (
     <dialog
       ref={dialogRef}

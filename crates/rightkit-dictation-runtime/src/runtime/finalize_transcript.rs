@@ -64,14 +64,12 @@ pub(crate) struct FinalizeCapture {
     /// mirroring `send_enter`/`pending_send_enter`). Phase 2 runs ASR and L0
     /// local polish to completion exactly like a normal Stop, but skips the
     /// cloud L1/L2/L3 polish and ai-transform (prompt/summarize) lanes so a
-    /// cancelled utterance's text is never sent to the cloud.
+    /// cancelled utterance's text is never sent to the cloud. The words go to
+    /// history as spoken: no command, keystroke or selection read runs.
     /// Named `local_only_stop` (not `local_only`) to avoid colliding with
     /// the unrelated local `local_only` STRING binding phase 2 already uses
     /// for the deterministic L0-polished text (see `finalize_phase2_process`).
     pub(crate) local_only_stop: bool,
-    /// The takeover stopped this recording (always with `local_only_stop`): the words go to history
-    /// as spoken, so no command, keystroke or selection read runs.
-    pub(crate) takeover_stop: bool,
     pub(crate) recording_context: Option<rightkit_dictation_core::engine::RecordingContext>,
     pub(crate) context_request_attempted: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) context_original_binding: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -206,7 +204,6 @@ impl EngineRuntime {
         let stop_started_at = self.stop_started_at.take();
         let send_enter = std::mem::take(&mut self.pending_send_enter);
         let local_only_stop = std::mem::take(&mut self.pending_local_only);
-        let takeover_stop = std::mem::take(&mut self.pending_takeover);
         let (mut transcript, stop_evidence, addressed) = match result {
             Ok(final_transcript) => (
                 final_transcript.text,
@@ -274,7 +271,6 @@ impl EngineRuntime {
                 last_delivery_text,
                 last_pasted_delivery_id,
                 local_only_stop,
-                takeover_stop,
                 recording_context: self.focus.lock().recording_start_context(),
                 context_request_attempted: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
                     false,
@@ -609,7 +605,6 @@ pub(crate) fn finalize_phase2_process(
         last_delivery_text,
         last_pasted_delivery_id,
         local_only_stop,
-        takeover_stop,
         recording_context,
         context_request_attempted,
         context_original_binding,
@@ -644,9 +639,9 @@ pub(crate) fn finalize_phase2_process(
     // dictation here — one source of truth (catalog command, app launch, or
     // macOS shortcut), so the two can't drift. KWS owns zephyr stop/send/cancel;
     // matching final-ASR phrases remain dictation here.
-    let standalone_action = standalone_action.filter(|_| !takeover_stop);
+    let standalone_action = standalone_action.filter(|_| !local_only_stop);
     let auto_fired_standalone = standalone_action.is_some();
-    if !takeover_stop && !auto_fired_standalone {
+    if !local_only_stop && !auto_fired_standalone {
         if let Some(commit) = chain_commit(
             &session_id,
             &transcript,
@@ -662,7 +657,7 @@ pub(crate) fn finalize_phase2_process(
         // `classify_tapped` runs the classifier `classify_action` wraps; the match below is
         // `classify_action`'s own mapping, so the value is unchanged.
         use crate::command_classify::CommandClassification;
-        if takeover_stop {
+        if local_only_stop {
             return None;
         }
         match crate::command_classify::classify_tapped(
@@ -838,7 +833,7 @@ pub(crate) fn finalize_phase2_process(
     // fresh stop-time UIA/AX capture so the selection—not the command word—
     // becomes the L2/L3 source and the active selection receives the paste.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    let selected_transform_from_ax = if !takeover_stop && ai_transform.is_none() {
+    let selected_transform_from_ax = if !local_only_stop && ai_transform.is_none() {
         captured_field
             .as_ref()
             .and_then(|field| {
@@ -904,7 +899,7 @@ pub(crate) fn finalize_phase2_process(
     // a clipboard-preserving synthetic Ctrl+C. Runs in the UNLOCKED phase 2,
     // so the fetch's ~300ms worst-case poll never holds the runtime mutex.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    if !takeover_stop
+    if !local_only_stop
         && !selected_transform_from_ax
         && ai_transform.is_none()
         && rightkit_text_polish::text_pipeline::is_bare_summarize_trigger(&transcript)
@@ -1285,8 +1280,16 @@ mod last_delivery_capture_tests {
     }
 
     fn capture_for(runtime: &mut EngineRuntime, transcript: &str) -> FinalizeCapture {
+        capture_stopped(runtime, transcript, false)
+    }
+
+    fn capture_stopped(
+        runtime: &mut EngineRuntime,
+        transcript: &str,
+        local_only: bool,
+    ) -> FinalizeCapture {
         runtime.begin_recording("s1", None, None).unwrap();
-        runtime.begin_stop("s1", false, false).unwrap();
+        runtime.begin_stop("s1", false, local_only).unwrap();
         let result = Ok(crate::worker::FinalTranscript {
             text: transcript.to_string(),
             tokens: Vec::new(),
@@ -1318,6 +1321,28 @@ mod last_delivery_capture_tests {
         let mut runtime = EngineRuntime::new(std::path::PathBuf::from("."));
         let capture = capture_for(&mut runtime, "delete that");
         assert_eq!(capture.last_delivery_text, None);
+    }
+
+    /// A cancel and a lost microphone end this way: the words are kept, never carried out.
+    #[test]
+    fn a_stop_that_ends_in_history_keeps_a_command_as_words() {
+        let mut runtime = EngineRuntime::new(std::path::PathBuf::from("."));
+        let mut capture = capture_stopped(&mut runtime, "uppercase that", true);
+        capture.standalone_action = Some(
+            rightkit_voice_commands::command::CommandAction::LastPasteTransform {
+                transform: "upper".to_string(),
+            },
+        );
+        let commit = finalize_phase2_process(capture, &|| true).unwrap();
+        match commit.outcome {
+            FinalizeOutcome::Transcript {
+                text, cancelled, ..
+            } => {
+                assert!(cancelled);
+                assert!(text.to_lowercase().contains("uppercase that"), "{text}");
+            }
+            other => panic!("expected the words, got {other:?}"),
+        }
     }
 }
 

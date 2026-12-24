@@ -119,9 +119,15 @@ req!(Range {
 struct EventWrite {
     account_id: String,
     calendar_id: String,
-    #[serde(default)]
-    event_id: String,
     ev: crate::calendar::EventInput,
+}
+
+#[derive(Deserialize)]
+struct EventEdit {
+    account_id: String,
+    calendar_id: String,
+    event_id: String,
+    ev: crate::calendar::EventPatch,
 }
 
 // ─── Calendar and Meet ─────────────────────────────────────────────────────
@@ -169,8 +175,10 @@ fn create_event(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
 }
 
 fn update_event(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
-    run(UPDATE_EVENT, ctx, params, |ctx, p: EventWrite| {
-        need(&p.ev.summary, "event needs a title")?;
+    run(UPDATE_EVENT, ctx, params, |ctx, p: EventEdit| {
+        if let Some(summary) = &p.ev.summary {
+            need(summary, "event needs a title")?;
+        }
         let (c, s, r) = guard_and_creds(ctx, SafeMutation, "update_event", &p.account_id)?;
         block_on(crate::calendar::update_event(
             &c,

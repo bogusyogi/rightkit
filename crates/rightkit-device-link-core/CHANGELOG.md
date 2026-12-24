@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- `admin_cli`, `pair_cli`, `tunnel::connect` and `OwnerKeyService` for `WindowsService`, from the app; written, not compiled.
 - **Breaking:** `DeviceLink::complete_pairing_with_grant` refuses a grant whose relay differs from the relay it is given, including a grant without one; 0.1.4 accepted it. `PairEnrol` gains the public field `relay`.
 - `pair_hooks::{PairHooks, PairHost}`: what a host does at each step of a pairing it offers (record the joiner, admit it, refuse an unsigned guest, confirm or revoke at the end), from the app.
 - `pair_session::{PairingSlot, OfferPlan, open_offer}`, `join_request::{status_answer, pending_answer, publishable}`, `join_token::redeem_relay`, `relay_repair`, `revoke::revoke_and_tell`, `link_inbound::outgoing_request` and `linux_install::guest_offer`, from the app. Not compiled.

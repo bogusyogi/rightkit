@@ -1,7 +1,7 @@
 import Foundation
 
 /// Holds one host background task across work that must finish after the app leaves the screen.
-/// Nested work reuses the running task; expiry ends it once. The host supplies the platform calls,
+/// Nested and overlapping work shares the running task, which ends with the last of it; expiry ends it once. The host supplies the platform calls,
 /// which keeps this usable where `UIApplication` is unavailable.
 public final class BackgroundTaskKeeper: @unchecked Sendable {
     public typealias Expiration = @Sendable () -> Void
@@ -13,6 +13,8 @@ public final class BackgroundTaskKeeper: @unchecked Sendable {
     private let lock = NSLock()
     private var activeTaskID: Int
     private var activeReason = ""
+    /// How many callers use the active task.
+    private var activeUses = 0
 
     public init(
         invalidIdentifier: Int,
@@ -53,6 +55,7 @@ public final class BackgroundTaskKeeper: @unchecked Sendable {
         }
     }
 
+    /// Balance each call with one `endBackgroundTask`.
     public func beginBackgroundTask(named name: String) -> Int {
         lock.lock()
         let identifier = activeTaskID
@@ -62,9 +65,11 @@ public final class BackgroundTaskKeeper: @unchecked Sendable {
             }
             activeTaskID = id
             activeReason = name
+            activeUses = 1
             lock.unlock()
             return id
         }
+        activeUses += 1
         lock.unlock()
         return identifier
     }
@@ -72,6 +77,11 @@ public final class BackgroundTaskKeeper: @unchecked Sendable {
     public func endBackgroundTask(_ identifier: Int) {
         lock.lock()
         guard activeTaskID == identifier, identifier != invalidIdentifier else {
+            lock.unlock()
+            return
+        }
+        activeUses -= 1
+        guard activeUses == 0 else {
             lock.unlock()
             return
         }
@@ -85,6 +95,7 @@ public final class BackgroundTaskKeeper: @unchecked Sendable {
         lock.lock()
         let identifier = activeTaskID
         let previousReason = activeReason
+        activeUses = 0
         activeTaskID = invalidIdentifier
         activeReason = ""
         lock.unlock()

@@ -15,6 +15,7 @@
 
 pub mod area;
 pub mod card;
+pub mod cli;
 mod digest;
 pub mod entry;
 pub mod flow;

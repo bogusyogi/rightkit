@@ -100,12 +100,12 @@ pub fn take_first_option(
 }
 
 /// Removes `flag` and its value, which may not start with `--`; on refusal the list is unchanged.
-pub fn take_long_value(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, MissingValue> {
+pub fn take_long_value(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, BadArgument> {
     let Some(at) = args.iter().position(|a| a == flag) else {
         return Ok(None);
     };
     if at + 1 >= args.len() || args[at + 1].starts_with("--") {
-        return Err(MissingValue);
+        return Err(BadArgument::NoValue(flag.to_string()));
     }
     let value = args.remove(at + 1);
     args.remove(at);
@@ -127,16 +127,209 @@ pub fn named_values<const N: usize>(
     options: &[String],
     names: [&str; N],
 ) -> Result<[Option<String>; N], BadOption> {
+    named_options(options, names, []).map(|(values, [])| values)
+}
+
+/// [`named_values`] of a list that may also hold the words of `flags`, and which of them it held.
+pub fn named_options<const N: usize, const M: usize>(
+    options: &[String],
+    names: [&str; N],
+    flags: [&str; M],
+) -> Result<([Option<String>; N], [bool; M]), BadOption> {
     let mut values: [Option<String>; N] = std::array::from_fn(|_| None);
+    let mut given = [false; M];
     let mut options = options.iter();
-    while let Some(flag) = options.next() {
-        let Some(slot) = names.iter().position(|name| name == flag) else {
-            return Err(BadOption::Unknown(flag.clone()));
+    while let Some(option) = options.next() {
+        if let Some(slot) = flags.iter().position(|flag| flag == option) {
+            given[slot] = true;
+            continue;
+        }
+        let Some(slot) = names.iter().position(|name| name == option) else {
+            return Err(BadOption::Unknown(option.clone()));
         };
         match options.next() {
             Some(value) if !value.starts_with("--") => values[slot] = Some(value.clone()),
-            _ => return Err(BadOption::NoValue(flag.clone())),
+            _ => return Err(BadOption::NoValue(option.clone())),
         }
     }
-    Ok(values)
+    Ok((values, given))
+}
+
+/// Splits an argument list at its first `--`: what comes before, and what follows when there is one.
+pub fn split_literal(arguments: &[String]) -> (&[String], Option<&[String]>) {
+    match arguments.iter().position(|a| a == "--") {
+        Some(at) => (&arguments[..at], Some(&arguments[at + 1..])),
+        None => (arguments, None),
+    }
+}
+
+/// The one word of the list, when there is exactly one and it does not start with `option`, the
+/// `-` or `--` that marks an option.
+pub fn sole(arguments: &[String], option: &str) -> Option<String> {
+    match arguments {
+        [only] if !only.starts_with(option) => Some(only.clone()),
+        _ => None,
+    }
+}
+
+/// One page of a timeline: by cursor, or everything before a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Paging {
+    Page { limit: u64, cursor: Option<String> },
+    Before { limit: u64, before: Option<i64> },
+}
+
+/// Removes `--limit`, `--page`, `--cursor` and `--before`; `--before` excludes the other two paging
+/// words.
+pub fn take_paging(args: &mut Vec<String>, default_limit: u64) -> Result<Paging, String> {
+    let limit = take_u64_option(args, "--limit")?.unwrap_or(default_limit);
+    let paged = take_flag(args, "--page");
+    let cursor = take_option(args, "--cursor")?;
+    let before = take_option(args, "--before")?
+        .map(|v| v.parse::<i64>().map_err(|_| "invalid --before".to_string()))
+        .transpose()?;
+    if paged || cursor.is_some() {
+        if before.is_some() {
+            return Err("--before cannot be combined with --page or --cursor".to_string());
+        }
+        return Ok(Paging::Page { limit, cursor });
+    }
+    Ok(Paging::Before { limit, before })
+}
+
+/// Why an argument was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BadArgument {
+    /// An argument the command does not take.
+    Unknown(String),
+    /// An option with no value.
+    NoValue(String),
+    NotNumber {
+        name: String,
+        text: String,
+    },
+}
+
+impl std::fmt::Display for BadArgument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown(arg) => write!(f, "unknown option {arg}; try --help"),
+            Self::NoValue(arg) => write!(f, "{arg} needs a value"),
+            Self::NotNumber { name, text } => {
+                write!(f, "{name} needs a whole number, not \"{text}\"")
+            }
+        }
+    }
+}
+
+/// The value of the option `name` as a whole number.
+pub fn whole_number(name: &str, text: &str) -> Result<i64, BadArgument> {
+    text.parse().map_err(|_| BadArgument::NotNumber {
+        name: name.to_string(),
+        text: text.to_string(),
+    })
+}
+
+/// Refuses the first argument left over.
+pub fn none_left(arguments: &[String]) -> Result<(), BadArgument> {
+    match arguments.first() {
+        Some(extra) => Err(BadArgument::Unknown(extra.clone())),
+        None => Ok(()),
+    }
+}
+
+/// The valued options of a command line read by [`parse_options`].
+pub struct Options(Vec<(String, String)>);
+
+impl Options {
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn number(&self, name: &str) -> Result<Option<u64>, BadArgument> {
+        match self.get(name) {
+            None => Ok(None),
+            Some(text) => {
+                text.trim()
+                    .parse::<u64>()
+                    .map(Some)
+                    .map_err(|_| BadArgument::NotNumber {
+                        name: name.to_string(),
+                        text: text.to_string(),
+                    })
+            }
+        }
+    }
+}
+
+/// Positionals and the options named in `takes`, each with a value; after `--` every word is
+/// positional.
+pub fn parse_options(
+    args: Vec<String>,
+    takes: &[&str],
+) -> Result<(Vec<String>, Options), BadArgument> {
+    let mut positional = Vec::new();
+    let mut options = Vec::new();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            positional.extend(iter.by_ref());
+            break;
+        }
+        if arg.starts_with("--") {
+            if !takes.contains(&arg.as_str()) {
+                return Err(BadArgument::Unknown(arg));
+            }
+            let value = iter
+                .next()
+                .ok_or_else(|| BadArgument::NoValue(arg.clone()))?;
+            options.push((arg, value));
+        } else {
+            positional.push(arg);
+        }
+    }
+    Ok((positional, Options(options)))
+}
+
+/// A command that did not succeed: the JSON to print, if any, and the exit code.
+#[derive(Debug)]
+pub struct CliFailure {
+    pub body: Option<serde_json::Value>,
+    pub exit: u8,
+}
+
+impl From<String> for CliFailure {
+    fn from(message: String) -> Self {
+        Self {
+            body: Some(serde_json::json!({ "error": message })),
+            exit: 2,
+        }
+    }
+}
+
+impl From<&str> for CliFailure {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+/// Removes `--json` and says whether it was there. For a command named in `literal_commands`,
+/// everything after the first `--` is left as typed.
+pub fn take_machine_flag(arguments: &mut Vec<String>, literal_commands: &[&str]) -> bool {
+    let literal_from = match arguments.first() {
+        Some(command) if literal_commands.contains(&command.as_str()) => {
+            split_literal(arguments).0.len()
+        }
+        _ => arguments.len(),
+    };
+    let machine = arguments[..literal_from].iter().any(|a| a == "--json");
+    let mut position = 0;
+    arguments.retain(|a| {
+        position += 1;
+        position > literal_from || a != "--json"
+    });
+    machine
 }

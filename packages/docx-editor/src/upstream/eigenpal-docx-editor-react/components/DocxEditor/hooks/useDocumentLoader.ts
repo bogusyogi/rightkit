@@ -4,7 +4,6 @@ import type { Comment } from '@eigenpal/docx-editor-core/types/content';
 import { parseDocx } from '@eigenpal/docx-editor-core/docx';
 import { DocumentAgent } from '../../../coreAgent';
 import { loadDocumentFonts, type DocxInput } from '../../../coreUtils';
-import type { UseHistoryReturn } from '../../../hooks/useHistory';
 import type { PagedEditorRef } from '../PagedEditor';
 import { bumpNextCommentIdAbove } from '../commentFactories';
 
@@ -31,11 +30,12 @@ export function useDocumentLoader({
   onError,
   resetForNewDocument,
   commentsLoadedRef,
+  noteMarkedComments,
 }: {
   documentBuffer: DocxInput | null | undefined;
   initialDocument: Document | null | undefined;
   externalContent: boolean | undefined;
-  history: UseHistoryReturn<Document | null>;
+  history: { state: Document | null; reset: (doc: Document) => void };
   agentRef: React.RefObject<DocumentAgent | null>;
   pagedEditorRef: React.RefObject<PagedEditorRef | null>;
   // The full EditorState shape lives in the parent; we only need to flip
@@ -48,6 +48,7 @@ export function useDocumentLoader({
   // `resetForNewDocument` (declared earlier in the parent) needs to clear
   // this ref on every load. Lifted out of the hook for that reason.
   commentsLoadedRef: React.RefObject<boolean>;
+  noteMarkedComments: (doc: Document) => void;
 }) {
   // Monotonically increasing generation counter so a late `parseDocx`
   // result doesn't overwrite a newer load that started while we were
@@ -119,11 +120,14 @@ export function useDocumentLoader({
     if (commentsLoadedRef.current) return;
     const doc = history.state;
     if (!doc) return;
+    // Only the first document after a load holds the file's own comments. Later ones hold the list
+    // as it was last saved, which must not replace the live one.
+    commentsLoadedRef.current = true;
+    noteMarkedComments(doc);
     const bodyComments = doc.package?.document?.comments;
     if (bodyComments && bodyComments.length > 0) {
       setComments(bodyComments);
       setShowCommentsSidebar(true);
-      commentsLoadedRef.current = true;
       let maxId = bodyComments.reduce((max, c) => Math.max(max, c.id), 0);
       const view = pagedEditorRef.current?.getView();
       if (view) {
@@ -137,7 +141,14 @@ export function useDocumentLoader({
       }
       bumpNextCommentIdAbove(maxId);
     }
-  }, [history.state, pagedEditorRef, setComments, setShowCommentsSidebar, commentsLoadedRef]);
+  }, [
+    history.state,
+    pagedEditorRef,
+    setComments,
+    setShowCommentsSidebar,
+    commentsLoadedRef,
+    noteMarkedComments,
+  ]);
 
   return {
     loadParsedDocument,

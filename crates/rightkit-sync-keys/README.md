@@ -31,11 +31,13 @@ ciphertext and in the associated data; treat an unknown id as an undecodable rec
 
 ## Wipe on revoke
 
-`issue_revoke_notice` (on a device holding the current key, before `rotate`) makes an opaque notice for
-a device id. On the revoked device, `RevokeWipe::resume` runs at every start and `handle_notice` for every
-notice that reaches it: it erases the registered `LocalCopy` items, destroys every key version, and clears a
-durable pending mark (a crash is finished by the next `resume`). A device that is off or never reconnects
-keeps its copy; a deadman wipe is not built. See the notes at the top of `src/revoke.rs`.
+`revoke_device` makes an opaque notice for a device id under every key version held (`issue_revoke_notice` makes the
+one under the current key) and then rotates. On the revoked device, `RevokeWipe::resume` runs at every start and
+`handle_notice` for every notice that reaches it: it erases the registered `LocalCopy` items, destroys every key
+version, and clears a durable pending mark (a crash is finished by the next `resume`). A host that syncs on another
+thread uses `handle_notice_with`, which stops the sync before the erase. A device that is off or never reconnects keeps
+its copy; `Deadman` is the owner's switch for a device that runs but is cut off. See the notes at the top of
+`src/revoke.rs`.
 
 ## Device-approval transfer (#145)
 

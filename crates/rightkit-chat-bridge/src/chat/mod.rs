@@ -35,6 +35,7 @@
 //! return `Refused` (`"Chat is off on <device>"`) and keep no inbox copy.
 
 pub mod antigravity;
+pub mod asking;
 pub mod brand;
 pub mod cli;
 pub mod codex_hook;

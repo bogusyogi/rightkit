@@ -646,11 +646,15 @@ fn status(repo: &Repository) -> Result<Value, String> {
     }))
 }
 
+const WORKTREE_DIFF_LIMIT: usize = 512 * 1024;
+
 fn diff(repo: &Repository) -> Result<Value, String> {
     let mut options = git2::DiffOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true);
+    // Against HEAD; a repository without a commit has only new files.
+    let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
     let diff = repo
-        .diff_tree_to_workdir_with_index(None, Some(&mut options))
+        .diff_tree_to_workdir_with_index(head.as_ref(), Some(&mut options))
         .map_err(|error| format!("Read diff: {error}"))?;
     let mut bytes = Vec::new();
     diff.print(git2::DiffFormat::Patch, |_, _, line| {
@@ -658,11 +662,18 @@ fn diff(repo: &Repository) -> Result<Value, String> {
             bytes.push(line.origin() as u8);
         }
         bytes.extend_from_slice(line.content());
-        bytes.len() <= 512 * 1024
+        bytes.len() <= WORKTREE_DIFF_LIMIT
     })
-    .map_err(|error| format!("Format diff: {error}"))?;
-    if bytes.len() > 512 * 1024 {
-        bytes.truncate(512 * 1024);
+    // Returning `false` to stop at the cap makes libgit2 report an error.
+    .or_else(|error| {
+        if bytes.len() > WORKTREE_DIFF_LIMIT {
+            Ok(())
+        } else {
+            Err(format!("Format diff: {error}"))
+        }
+    })?;
+    if bytes.len() > WORKTREE_DIFF_LIMIT {
+        bytes.truncate(WORKTREE_DIFF_LIMIT);
         bytes.extend_from_slice(b"\n[diff truncated at 512 KiB]");
     }
     Ok(json!({"diff": String::from_utf8_lossy(&bytes)}))
@@ -763,11 +774,33 @@ fn pull(
         return Err("Pull requires a clean working tree.".into());
     }
     fetch_remote(repo, "origin", token, loopback, guard)?;
-    let fetch_head = repo
-        .find_reference("FETCH_HEAD")
-        .map_err(|error| format!("Read FETCH_HEAD: {error}"))?;
+    pull_fetched(repo)
+}
+
+/// Fast-forward the current branch to its own branch on `origin`, as last fetched. `FETCH_HEAD` lists
+/// every fetched branch and starts with another one when this branch has no upstream.
+fn pull_fetched(repo: &Repository) -> Result<Value, String> {
+    let head = repo.head().map_err(|error| format!("Read HEAD: {error}"))?;
+    if !head.is_branch() {
+        return Err("Detached HEAD cannot fast-forward.".into());
+    }
+    let head_name = head
+        .name()
+        .map_err(|_| "Current branch name is not valid UTF-8.".to_string())?
+        .to_owned();
+    drop(head);
+    let branch = head_name.trim_start_matches("refs/heads/");
+    let remote_name = repo
+        .branch_upstream_name(&head_name)
+        .ok()
+        .and_then(|name| name.as_str().ok().map(str::to_owned))
+        .filter(|name| name.starts_with("refs/remotes/origin/"))
+        .unwrap_or_else(|| format!("refs/remotes/origin/{branch}"));
+    let fetched = repo
+        .find_reference(&remote_name)
+        .map_err(|_| format!("Branch '{branch}' is not on origin yet; push it first."))?;
     let annotated = repo
-        .reference_to_annotated_commit(&fetch_head)
+        .reference_to_annotated_commit(&fetched)
         .map_err(|error| format!("Read fetched commit: {error}"))?;
     let (analysis, _) = repo
         .merge_analysis(&[&annotated])
@@ -780,26 +813,32 @@ fn pull(
             "Pull is not a fast-forward; resolve merge or rebase on cloud/computer.".into(),
         );
     }
-    let head = repo.head().map_err(|error| format!("Read HEAD: {error}"))?;
-    let reference_name = head
-        .name()
-        .map_err(|_| "Detached HEAD cannot fast-forward.".to_string())?
-        .to_owned();
-    drop(head);
-    let mut reference = repo
-        .find_reference(&reference_name)
-        .map_err(|error| format!("Open branch: {error}"))?;
-    reference
+    fast_forward(repo, &head_name, annotated.id(), "pull")?;
+    Ok(json!({"result": "fastForward", "commit": annotated.id().to_string()}))
+}
+
+/// Move the current branch `head_name` to `target`, files first: a checkout compares with HEAD, so
+/// moving the branch first would leave the old files and index, and the next commit would undo the
+/// new ones.
+fn fast_forward(
+    repo: &Repository,
+    head_name: &str,
+    target: git2::Oid,
+    what: &str,
+) -> Result<(), String> {
+    let commit = repo
+        .find_commit(target)
+        .map_err(|error| format!("Read branch commit: {error}"))?;
+    repo.checkout_tree(commit.as_object(), Some(CheckoutBuilder::new().safe()))
+        .map_err(|error| format!("Check out fast-forward: {error}"))?;
+    repo.find_reference(head_name)
+        .map_err(|error| format!("Open branch: {error}"))?
         .set_target(
-            annotated.id(),
-            &format!("{} fast-forward pull", rightkit_agent_config::app_name()),
+            target,
+            &format!("{} fast-forward {what}", rightkit_agent_config::app_name()),
         )
         .map_err(|error| format!("Fast-forward branch: {error}"))?;
-    repo.set_head(&reference_name)
-        .map_err(|error| format!("Set HEAD: {error}"))?;
-    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().safe()))
-        .map_err(|error| format!("Check out fast-forward: {error}"))?;
-    Ok(json!({"result": "fastForward", "commit": annotated.id().to_string()}))
+    Ok(())
 }
 
 fn exact_paths(paths: Option<&[String]>) -> Result<Vec<&Path>, String> {
@@ -994,12 +1033,17 @@ fn switch_branch(repo: &Repository, raw: Option<&str>) -> Result<Value, String> 
     if has_changes(repo)? {
         return Err("Switch branch requires a clean working tree.".into());
     }
-    repo.find_branch(branch, BranchType::Local)
-        .map_err(|error| format!("Find branch: {error}"))?;
+    let commit = repo
+        .find_branch(branch, BranchType::Local)
+        .map_err(|error| format!("Find branch: {error}"))?
+        .get()
+        .peel_to_commit()
+        .map_err(|error| format!("Read branch commit: {error}"))?;
+    // Files before HEAD, as in `fast_forward`.
+    repo.checkout_tree(commit.as_object(), Some(CheckoutBuilder::new().safe()))
+        .map_err(|error| format!("Check out branch: {error}"))?;
     repo.set_head(&format!("refs/heads/{branch}"))
         .map_err(|error| format!("Set HEAD: {error}"))?;
-    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().safe()))
-        .map_err(|error| format!("Check out branch: {error}"))?;
     Ok(json!({"branch": branch}))
 }
 
@@ -1323,22 +1367,7 @@ fn merge(repo: &Repository, request: &GitRequest) -> Result<Value, String> {
         .map_err(|error| format!("Read HEAD commit: {error}"))?;
     drop(head);
     if analysis.is_fast_forward() {
-        let commit = repo
-            .find_commit(annotated.id())
-            .map_err(|error| format!("Read branch commit: {error}"))?;
-        // Update the files first: the checkout baseline is HEAD, so moving the
-        // branch first would leave nothing to check out.
-        repo.checkout_tree(commit.as_object(), Some(CheckoutBuilder::new().safe()))
-            .map_err(|error| format!("Check out fast-forward: {error}"))?;
-        let mut reference = repo
-            .find_reference(&head_name)
-            .map_err(|error| format!("Open branch: {error}"))?;
-        reference
-            .set_target(
-                annotated.id(),
-                &format!("{} fast-forward merge", rightkit_agent_config::app_name()),
-            )
-            .map_err(|error| format!("Fast-forward branch: {error}"))?;
+        fast_forward(repo, &head_name, annotated.id(), "merge")?;
         return Ok(json!({"state": "fastForward"}));
     }
     if !analysis.is_normal() {
@@ -3044,5 +3073,135 @@ mod tests {
             std::fs::read(directory.path().join("assets/model.bin")).unwrap(),
             original
         );
+    }
+
+    fn commit_files(repo: &Repository, files: &[(&str, &str)], message: &str) -> git2::Oid {
+        let root = repo.workdir().unwrap();
+        let mut index = repo.index().unwrap();
+        for (path, text) in files {
+            std::fs::write(root.join(path), text).unwrap();
+            index.add_path(Path::new(path)).unwrap();
+        }
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("Test", "test@test.com").unwrap();
+        let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
+            .unwrap()
+    }
+
+    fn read(repo: &Repository, path: &str) -> String {
+        // This computer's git may be set to write CRLF.
+        std::fs::read_to_string(repo.workdir().unwrap().join(path))
+            .unwrap()
+            .replace("\r\n", "\n")
+    }
+
+    fn fetch_origin(repo: &Repository) {
+        repo.find_remote("origin")
+            .unwrap()
+            .fetch(&[] as &[&str], None, None)
+            .unwrap();
+    }
+
+    /// Another person's repository, and the phone's clone of it.
+    fn origin_and_clone(directory: &Path) -> (Repository, Repository) {
+        let origin = Repository::init(directory.join("origin")).unwrap();
+        commit_files(&origin, &[("a.txt", "one\n"), ("b.txt", "one\n")], "first");
+        let clone = Repository::clone(
+            origin.path().to_str().unwrap(),
+            directory.join("phone").as_path(),
+        )
+        .unwrap();
+        (origin, clone)
+    }
+
+    #[test]
+    fn a_pull_updates_the_files_so_the_next_commit_keeps_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let (origin, phone) = origin_and_clone(directory.path());
+        commit_files(
+            &origin,
+            &[("a.txt", "theirs\n"), ("new.txt", "new\n")],
+            "theirs",
+        );
+        fetch_origin(&phone);
+        assert_eq!(pull_fetched(&phone).unwrap()["result"], "fastForward");
+        assert_eq!(read(&phone, "a.txt"), "theirs\n");
+        assert_eq!(read(&phone, "new.txt"), "new\n");
+        assert!(!has_changes(&phone).unwrap());
+
+        let mine = commit_files(&phone, &[("b.txt", "mine\n")], "mine");
+        let tree = phone.find_commit(mine).unwrap().tree().unwrap();
+        let theirs = tree.get_name("a.txt").unwrap().id();
+        assert_eq!(phone.find_blob(theirs).unwrap().content(), b"theirs\n");
+        assert_eq!(pull_fetched(&phone).unwrap()["result"], "upToDate");
+    }
+
+    #[test]
+    fn a_branch_that_is_not_on_origin_never_pulls_another_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let (origin, phone) = origin_and_clone(directory.path());
+        let first = origin.head().unwrap().peel_to_commit().unwrap();
+        origin.branch("dev", &first, false).unwrap();
+        origin.set_head("refs/heads/dev").unwrap();
+        commit_files(&origin, &[("a.txt", "dev\n")], "dev");
+        create_branch(&phone, Some("work")).unwrap();
+        fetch_origin(&phone);
+        let before = phone.head().unwrap().target();
+        assert!(pull_fetched(&phone).unwrap_err().contains("push it first"));
+        assert_eq!(phone.head().unwrap().target(), before);
+        assert_eq!(read(&phone, "a.txt"), "one\n");
+    }
+
+    #[test]
+    fn switching_branches_brings_that_branch_s_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        commit_files(
+            &repo,
+            &[("a.txt", "main\n"), ("only-main.txt", "x\n")],
+            "main",
+        );
+        let main = repo.head().unwrap().shorthand().unwrap().to_owned();
+        create_branch(&repo, Some("work")).unwrap();
+        std::fs::remove_file(directory.path().join("only-main.txt")).unwrap();
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new("only-main.txt")).unwrap();
+        index.write().unwrap();
+        commit_files(&repo, &[("a.txt", "work\n")], "work");
+
+        switch_branch(&repo, Some(&main)).unwrap();
+        assert_eq!(read(&repo, "a.txt"), "main\n");
+        assert_eq!(read(&repo, "only-main.txt"), "x\n");
+        assert!(!has_changes(&repo).unwrap());
+        switch_branch(&repo, Some("work")).unwrap();
+        assert_eq!(read(&repo, "a.txt"), "work\n");
+        assert!(!directory.path().join("only-main.txt").exists());
+        assert!(!has_changes(&repo).unwrap());
+    }
+
+    #[test]
+    fn a_diff_shows_the_changes_only_and_stops_at_the_cap() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        commit_files(
+            &repo,
+            &[("a.txt", "one\n"), ("b.txt", "untouched\n")],
+            "first",
+        );
+        std::fs::write(directory.path().join("a.txt"), "two\n").unwrap();
+        let shown = diff(&repo).unwrap()["diff"].as_str().unwrap().to_owned();
+        assert!(shown.contains("-one") && shown.contains("+two"), "{shown}");
+        assert!(!shown.contains("untouched"), "{shown}");
+
+        std::fs::write(
+            directory.path().join("a.txt"),
+            "line\n".repeat(WORKTREE_DIFF_LIMIT / 4),
+        )
+        .unwrap();
+        let shown = diff(&repo).unwrap()["diff"].as_str().unwrap().to_owned();
+        assert!(shown.ends_with("[diff truncated at 512 KiB]"));
     }
 }

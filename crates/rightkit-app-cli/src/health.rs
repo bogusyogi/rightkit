@@ -9,7 +9,7 @@ fn saved(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-fn since_epoch() -> Option<Duration> {
+pub(crate) fn since_epoch() -> Option<Duration> {
     SystemTime::now().duration_since(UNIX_EPOCH).ok()
 }
 
@@ -64,6 +64,89 @@ pub fn health_summary(saved: &Value, more: &[&str]) -> Value {
         out[*key] = saved[*key].clone();
     }
     out
+}
+
+/// How one health record of the status answer is read from the state folder.
+pub enum HealthRead<'a> {
+    /// [`fresh_state`] of `file`, cut to [`health_summary`] with `more`.
+    Fresh {
+        file: &'a str,
+        fresh_secs: i64,
+        more: &'a [&'a str],
+    },
+    /// The `keys` of [`last_recent`] in `file`.
+    Recent {
+        file: &'a str,
+        max_age_ms: i64,
+        keys: &'a [&'a str],
+    },
+    /// [`resident_service`] in `file`.
+    Resident {
+        file: &'a str,
+        service: &'a str,
+        alive: &'a dyn Fn(u32) -> bool,
+    },
+    /// The trimmed, non-empty text at `key` of the record `read` returns.
+    Text {
+        read: &'a dyn Fn(&Path) -> Option<Value>,
+        key: &'a str,
+    },
+    /// A record the app reads itself.
+    With(&'a dyn Fn(&Path) -> Option<Value>),
+}
+
+/// One field of the status answer.
+pub struct HealthSource<'a> {
+    pub field: &'a str,
+    pub read: HealthRead<'a>,
+    /// Written when nothing is there; without it the field is left out.
+    pub missing: Option<Value>,
+}
+
+fn read_source(dir: &Path, read: &HealthRead<'_>) -> Option<Value> {
+    match read {
+        HealthRead::Fresh {
+            file,
+            fresh_secs,
+            more,
+        } => Some(health_summary(
+            &fresh_state(&dir.join(file), *fresh_secs)?,
+            more,
+        )),
+        HealthRead::Recent {
+            file,
+            max_age_ms,
+            keys,
+        } => {
+            let last = last_recent(&dir.join(file), *max_age_ms)?;
+            let mut out = serde_json::json!({});
+            for key in *keys {
+                out[*key] = last[*key].clone();
+            }
+            Some(out)
+        }
+        HealthRead::Resident {
+            file,
+            service,
+            alive,
+        } => resident_service(&dir.join(file), service, alive),
+        HealthRead::Text { read, key } => read(dir)?[*key]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(Value::from),
+        HealthRead::With(read) => read(dir),
+    }
+}
+
+/// Adds to `value`, in order, what each source finds in `dir`.
+pub fn add_health(value: &mut Value, dir: Option<&Path>, sources: &[HealthSource<'_>]) {
+    for source in sources {
+        let found = dir.and_then(|dir| read_source(dir, &source.read));
+        if let Some(found) = found.or_else(|| source.missing.clone()) {
+            value[source.field] = found;
+        }
+    }
 }
 
 #[cfg(test)]
