@@ -1861,21 +1861,27 @@ impl RunChangeStore {
     }
 
     pub fn revise(&self, run_id: &str, request: RevisionUpdateRequest) -> RevisionUpdateResponse {
-        let mut record = self.inner.write().expect("run_changes lock poisoned");
-        let run_key = resolve_run_key(&record, run_id).unwrap_or_else(|| run_id.to_string());
-        let rec = record.entry(run_key.clone()).or_default();
-        let expected_fingerprint = rec
-            .entries
-            .get(&request.mutation_id)
-            .filter(|entry| entry.path == request.path)
-            .map(|entry| entry.fingerprint.as_str())
-            .filter(|fingerprint| !fingerprint.is_empty());
+        // The file is read and hashed before the store lock is taken, so a large file
+        // does not hold every other run-changes call.
+        let expected_fingerprint = {
+            let record = self.inner.read().expect("run_changes lock poisoned");
+            let run_key = resolve_run_key(&record, run_id).unwrap_or_else(|| run_id.to_string());
+            record
+                .get(&run_key)
+                .and_then(|rec| rec.entries.get(&request.mutation_id))
+                .filter(|entry| entry.path == request.path)
+                .map(|entry| entry.fingerprint.clone())
+                .filter(|fingerprint| !fingerprint.is_empty())
+        };
         let anchor = refresh_anchor(
             &request.workspace_root,
             &request.path,
             request.anchor_offset,
-            expected_fingerprint,
+            expected_fingerprint.as_deref(),
         );
+        let mut record = self.inner.write().expect("run_changes lock poisoned");
+        let run_key = resolve_run_key(&record, run_id).unwrap_or_else(|| run_id.to_string());
+        let rec = record.entry(run_key.clone()).or_default();
         let comment_id = format!("cmt-{}", short_hex(&request.body));
         let created_at = now_iso();
         rec.comments.push(RevisionComment {
@@ -3436,8 +3442,14 @@ async fn post_undo_handler(
 ) -> impl IntoResponse {
     let store = run_changes_store(&state);
     let run_id = body.run_id.clone();
-    let response = store.undo(&run_id, body);
-    (StatusCode::OK, Json(response))
+    // Undo reads the live file and hashes it; keep that off the async runtime workers.
+    match tokio::task::spawn_blocking(move || store.undo(&run_id, body)).await {
+        Ok(response) => (StatusCode::OK, Json(json!(response))),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "run_changes_task_failed", "message": error.to_string()})),
+        ),
+    }
 }
 
 async fn post_proposal_handler(
@@ -3454,8 +3466,14 @@ async fn post_hunk_handler(
     Json(body): Json<HunkDecisionRequest>,
 ) -> impl IntoResponse {
     let store = run_changes_store(&state);
-    let (status, response) = store.decide_hunk(body);
-    (status, Json(response))
+    // Applying a hunk reads and hashes the live file; keep that off the async runtime workers.
+    match tokio::task::spawn_blocking(move || store.decide_hunk(body)).await {
+        Ok((status, response)) => (status, Json(json!(response))),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "run_changes_task_failed", "message": error.to_string()})),
+        ),
+    }
 }
 
 async fn post_revise_handler(
@@ -3464,8 +3482,14 @@ async fn post_revise_handler(
 ) -> impl IntoResponse {
     let store = run_changes_store(&state);
     let run_id = body.run_id.clone();
-    let response = store.revise(&run_id, body);
-    (StatusCode::OK, Json(response))
+    // Revision reads the anchored file; keep that off the async runtime workers.
+    match tokio::task::spawn_blocking(move || store.revise(&run_id, body)).await {
+        Ok(response) => (StatusCode::OK, Json(json!(response))),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "run_changes_task_failed", "message": error.to_string()})),
+        ),
+    }
 }
 
 async fn post_diff_body_handler(
