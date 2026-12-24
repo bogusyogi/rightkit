@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Fix: editing or merging a contact rewrote every name, address and number as bare text, dropping Home, Work and Mobile and the name parts. Only changed fields are written now, and an unchanged value keeps its type. Not compiled.
 - Fix: a reconcile that could not read a message moved the cursor past it, so it was never noticed. The old cursor is kept and the next pass reconciles again. Not compiled.
 - Fix: an attachment or .eml over about 24 MB failed to download, over the 32 MB limit of an ordinary answer. These reads use the bulk limit (`Google::get_bulk_json`, additive). Not compiled.
 - Fix: a delta with many changes (600 mails marked read) ran past the pass deadline, stored nothing and started again each time. A pass now takes 150 messages and moves the cursor to there; the next pass goes on. `gmail::HistoryRecord` gains `id` (breaking for code that builds one). Not compiled.
