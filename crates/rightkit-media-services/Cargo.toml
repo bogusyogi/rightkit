@@ -1,0 +1,19 @@
+[package]
+name = "rightkit-media-services"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Service hub core: registry validation, embedded-service lifecycle, hard caps, deadline eviction and the one owner of who may play."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_media_services"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
