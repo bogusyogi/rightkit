@@ -43,6 +43,37 @@ test("a snapshot without git is stamped from its source identity", (t) => {
   assert.deepEqual(read(root), { version: "1.2.3", commit, tree_sha256: sha256(tree) });
 });
 
+test("the source identity file is preferred over git", (t) => {
+  const root = app(t);
+  const commit = "a".repeat(40);
+  const tree = "b".repeat(40);
+  fs.writeFileSync(path.join(root, SOURCE_IDENTITY_FILE), JSON.stringify({ commit, trees: { part: tree } }));
+  const run = () => ({ status: 0, stdout: `${"c".repeat(40)}\n` });
+  writeBuildStamp({ root, component: "part", run });
+  assert.deepEqual(read(root), { version: "1.2.3", commit, tree_sha256: sha256(tree) });
+});
+
+test("the stamp is written byte for byte", (t) => {
+  const root = app(t);
+  const commit = "a".repeat(40);
+  const tree = "b".repeat(40);
+  fs.writeFileSync(path.join(root, SOURCE_IDENTITY_FILE), JSON.stringify({ commit, trees: { part: tree } }));
+  writeBuildStamp({ root, component: "part" });
+  assert.equal(
+    fs.readFileSync(path.join(root, "dist", "build-stamp.json"), "utf8"),
+    `{\n  "version": "1.2.3",\n  "commit": "${commit}",\n  "tree_sha256": "${sha256(tree)}"\n}\n`,
+  );
+});
+
+test("no stamp is written without a full commit ID", (t) => {
+  const root = app(t);
+  for (const commit of ["a".repeat(39), "A".repeat(40), undefined]) {
+    fs.writeFileSync(path.join(root, SOURCE_IDENTITY_FILE), JSON.stringify({ commit, trees: { part: "b".repeat(40) } }));
+    assert.throws(() => writeBuildStamp({ root, component: "part" }), /source commit is not 40 lowercase hex/);
+  }
+  assert.equal(fs.existsSync(path.join(root, "dist")), false);
+});
+
 test("no stamp is written without a release version or the component's tree", (t) => {
   const root = app(t, "1.2");
   fs.writeFileSync(path.join(root, SOURCE_IDENTITY_FILE), JSON.stringify({ commit: "a".repeat(40), trees: {} }));

@@ -950,6 +950,14 @@ For a Vite app. Every value is the app's; the package assembles, tags, hashes an
 
 `node node_modules/@rightkit/release/clear-staged-dir.mjs --dir <dir> --marker <file>` empties `<dir>` and writes `<file>`. An app declares it as its first `command` sidecar when a folder must hold only what the current stage put there, as a runtime manifest requires; `<file>` is the entry's `output`. Both paths are relative to the app.
 
+## Build stamp (`build-stamp.mjs`)
+
+`node node_modules/@rightkit/release/build-stamp.mjs --component <dir> [--out <file>]` writes `dist/build-stamp.json`: the version in `package.json`, the source commit and the SHA-256 of the component's git tree ID. A snapshot without git answers from the source identity file.
+
+## Install facts (`install-facts.mjs`)
+
+`node node_modules/@rightkit/release/install-facts.mjs --identity <file.json> --host https://HOST [--mac <dmg>] [--windows <setup.exe> --signer CN=...] [--linux <tar.gz>] [--out <dir>] [--approve <SHA-256>]` writes `facts.json` from the built installers and runs `right-release install-channels` on it. A platform the identity file names needs its installer.
+
 ## Linux guest scripts (`linux-guest.mjs`)
 
 `node node_modules/@rightkit/release/linux-guest.mjs --values <guest.json> --out <dir>` writes a Linux archive's `install.sh` and `uninstall.sh` from `templates/linux-guest`, before the archive is packed. Values: `mark`, `unit`, `cli`, `tool`, `engine`, `context`, `dataDir`, `stateDir`, `tmpPrefix`, `passPrefix`, `product`, `owner`, `approveNote`, `revokeNote`; each is checked against its own shape, and an unknown or missing one writes nothing.

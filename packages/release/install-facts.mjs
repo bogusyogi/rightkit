@@ -58,14 +58,21 @@ export function channelFacts({ identity, version, host, signer, installers, read
   return facts;
 }
 
-async function main(argv) {
+export async function main(argv, { root = process.cwd(), run = spawnSync } = {}) {
   const text = { type: "string" };
   const { values } = parseArgs({ args: argv, options: { identity: text, host: text, signer: text, mac: text, windows: text, linux: text, out: text, approve: text } });
   if (!values.identity) { console.error(USAGE); return 2; }
-  const root = process.cwd();
+  const identity = JSON.parse(nodeFs.readFileSync(values.identity, "utf8"));
+  const needed = ["host", ...(identity.windows ? ["signer"] : []), ...["mac", "windows", "linux"].filter((platform) => identity[platform])];
+  const missing = needed.find((name) => !values[name]);
+  if (missing) {
+    console.error(`install-facts: --${missing} is required`);
+    console.error(USAGE);
+    return 2;
+  }
   const config = await importReleaseConfig(path.join(root, defaultReleaseConfigFile(root)), { lenient: true });
   const facts = channelFacts({
-    identity: JSON.parse(nodeFs.readFileSync(values.identity, "utf8")),
+    identity,
     version: config?.version,
     host: values.host,
     signer: values.signer,
@@ -77,7 +84,7 @@ async function main(argv) {
   nodeFs.writeFileSync(factsFile, `${JSON.stringify(facts, null, 2)}\n`);
   // Through the command, so its host and upload rules apply.
   const cli = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
-  const result = spawnSync(process.execPath, [cli, "install-channels", "--facts", factsFile, "--out", out, ...(values.approve ? ["--approve", values.approve] : [])], { stdio: "inherit" });
+  const result = run(process.execPath,[cli, "install-channels", "--facts", factsFile, "--out", out, ...(values.approve ? ["--approve", values.approve] : [])], { stdio: "inherit" });
   if (result.error) throw result.error;
   return result.status ?? 1;
 }
