@@ -57,13 +57,16 @@ pub const SECRET_DENY_PATTERNS: &[&str] = &[
 /// Names that match a deny pattern but are templates, so they stay in scope.
 pub const SECRET_ALLOW_PATTERNS: &[&str] = &[".env.example", ".env.sample", ".env.template"];
 
-/// Counts of the files a walk left out because of the deny list or the exclude list.
+/// Counts of what a walk left out: by the deny list, by the exclude list, or for want of permission.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopeSkips {
     pub denied_files: u64,
     pub excluded_files: u64,
     pub excluded_directories: u64,
+    /// Files and folders the user may not read.
+    #[serde(default)]
+    pub unreadable: u64,
 }
 
 fn secret_matcher() -> &'static Gitignore {
@@ -199,6 +202,7 @@ pub fn scope_value(root: &Path, db_path: &Path) -> Value {
             "secretFiles": skips.denied_files,
             "excludedFiles": skips.excluded_files,
             "excludedDirectories": skips.excluded_directories,
+            "unreadable": skips.unreadable,
         }),
         None => json!({"known": false}),
     };

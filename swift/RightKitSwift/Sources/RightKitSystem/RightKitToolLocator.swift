@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import os
 
 /// Finds a command-line tool where per-user and package-manager installs put it, without a shell.
 public enum RightKitToolLocator {
@@ -17,6 +18,37 @@ public enum RightKitToolLocator {
             + systemDirectories.map { root.appendingPathComponent($0) }
         return directories.map { $0.appendingPathComponent(name) }
             .first { fileManager.isExecutableFile(atPath: $0.path) }
+    }
+
+    private static let installed = OSAllocatedUnfairLock(initialState: [String: RightKitTimedValue<Bool>]())
+
+    /// Whether the tool a shell command starts with is installed, leading `NAME=value` words skipped. Looks
+    /// in the usual install folders and `PATH`, then asks the login shell for up to three seconds. The
+    /// answer holds for a minute. Blocking.
+    public static func isInstalled(command: String, home: String) -> Bool {
+        let words = command.split(separator: " ").map(String.init)
+        guard let binary = words.first(where: { !$0.contains("=") }) else { return false }
+        var known = installed.withLock { $0[binary] } ?? RightKitTimedValue()
+        let found = known.value(lifetime: 60) { onDisk(binary, home: home) || loginShellFinds(binary) }
+        installed.withLock { [known] in $0[binary] = known }
+        return found
+    }
+
+    private static func onDisk(_ binary: String, home: String) -> Bool {
+        var dirs = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.npm-global/bin",
+                    "\(home)/.bun/bin", "\(home)/.cargo/bin", "\(home)/.grok/bin", "/usr/bin"]
+        dirs += (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        return dirs.contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(binary)") }
+    }
+
+    /// The name goes to the shell as an argument, never as part of the script: it can come from a folder
+    /// name, and a name such as `$(…)` would run.
+    private static func loginShellFinds(_ binary: String) -> Bool {
+        let result = RightKitBoundedProcess.run(
+            executable: URL(fileURLWithPath: "/bin/zsh"),
+            arguments: ["-lc", "command -v -- \"$1\" >/dev/null 2>&1", "zsh", binary],
+            timeout: 3, drainWait: 0, killAfter: 0.1)
+        return !result.timedOut && result.status == 0
     }
 }
 

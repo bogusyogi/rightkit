@@ -111,6 +111,22 @@ fn read_header_defaults_id_to_file_stem_when_absent() {
 }
 
 #[test]
+fn a_session_that_ended_in_a_subfolder_keeps_its_starting_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join(".claude/projects/p1/session-s.jsonl");
+    write_jsonl(
+        &path,
+        &[
+            r#"{"sessionId":"session-s","cwd":"/repo"}"#,
+            r#"{"sessionId":"session-s","cwd":"/repo"}"#,
+            r#"{"sessionId":"session-s","cwd":"/repo/probes/x"}"#,
+        ],
+    );
+    let pointer = build_pointer(Platform::Claude, None, Some("/repo"), home.path(), None).unwrap();
+    assert_eq!(pointer.workspace, "/repo");
+}
+
+#[test]
 fn resolve_source_picks_newest_when_no_session_requested() {
     let home = tempfile::tempdir().unwrap();
     let older = home.path().join(".claude/projects/p1/older.jsonl");

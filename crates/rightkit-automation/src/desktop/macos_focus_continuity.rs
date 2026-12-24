@@ -1049,6 +1049,12 @@ fn classify_continuity(
     }
 }
 
+/// An editor read as a different one. A sample awaiting its re-read says nothing about the editor:
+/// that is `classify_continuity`'s `Pending`, and `Valid` needs a sample.
+fn editor_changed(sample: Option<FocusSample>, native_control: Option<isize>) -> bool {
+    native_control.is_some_and(|editor| sample.is_some_and(|sample| sample.editor != editor))
+}
+
 pub fn focus_continuity_status(
     pid: u32,
     window: isize,
@@ -1082,9 +1088,7 @@ pub fn focus_continuity_status(
     if matches!(status, Invalid(_)) {
         return status;
     }
-    if native_control
-        .is_some_and(|editor| current.sample.is_none_or(|sample| sample.editor != editor))
-    {
+    if editor_changed(current.sample, native_control) {
         return Invalid("editor_changed");
     }
     if current.coverage_started_at != before.coverage_started_at
@@ -1497,6 +1501,17 @@ mod tests {
             classify_continuity(&observation, 7, 9, 100, 11, 180, 1_000),
             FocusContinuityStatus::Valid
         );
+    }
+
+    #[test]
+    fn a_pending_recheck_is_not_an_editor_change() {
+        let mut observation = stable_observation();
+        let editor = observation.sample.expect("sample");
+        note_ax_notification(&mut observation, 150);
+        assert!(!editor_changed(observation.sample, Some(editor.editor)));
+        apply_sample(&mut observation, Some(editor), 170);
+        assert!(!editor_changed(observation.sample, Some(editor.editor)));
+        assert!(editor_changed(observation.sample, Some(editor.editor + 1)));
     }
 
     #[test]

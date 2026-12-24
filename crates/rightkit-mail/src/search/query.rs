@@ -49,12 +49,63 @@ fn clean(value: &str) -> String {
     value.chars().filter(|c| !"\"*()".contains(*c)).collect()
 }
 
+/// Operators whose negation the accumulator holds. `-is:read` and `-is:unread` are each other.
+fn can_exclude(t: &OpTerm) -> bool {
+    matches!(t.op.as_str(), "from" | "to" | "cc" | "bcc" | "label" | "in")
+        || (t.op == "is"
+            && matches!(
+                t.value.trim().to_ascii_lowercase().as_str(),
+                "read" | "unread"
+            ))
+}
+
+fn refusal(t: &OpTerm) -> ParseError {
+    let minus = if t.negated { "-" } else { "" };
+    ParseError::UnsupportedOperator {
+        operator: t.op.clone(),
+        raw: format!("{minus}{}:{}", t.op, t.value),
+    }
+}
+
+/// The first filter the flat terms cannot hold. Applying it anyway would answer a different search,
+/// so it is refused by name.
+fn unsupported(q: &Query) -> Option<ParseError> {
+    // `a OR b` between two filters would be applied as both.
+    for group in &q.op_or_groups {
+        if let Some(second) = group.iter().filter(|t| !t.op.is_empty()).nth(1) {
+            return Some(refusal(second));
+        }
+    }
+    let grouped = q.op_or_groups.iter().flatten().filter(|t| !t.op.is_empty());
+    // One value fits each of these filters; a second would silently replace the first.
+    let mut held: Vec<(&str, &str)> = Vec::new();
+    for t in q.ops.iter().chain(grouped) {
+        if t.negated && !can_exclude(t) {
+            return Some(refusal(t));
+        }
+        let value = t.value.trim();
+        let slot = match t.op.as_str() {
+            "has" | "is" => continue,
+            // `-label:` shares the one label slot; the other exclusions are lists.
+            "label" => "label",
+            _ if t.negated => continue,
+            "size" => "larger",
+            op => op,
+        };
+        if held
+            .iter()
+            .any(|(s, v)| *s == slot && !v.eq_ignore_ascii_case(value))
+        {
+            return Some(refusal(t));
+        }
+        held.push((slot, value));
+    }
+    None
+}
+
 /// Apply one operator term onto the accumulator. `negated` routes a negated
-/// term to its exclusion field instead of its positive field; some operators
-/// (has:/is:/after:/before:/newer:/older:/size:/larger:/smaller:/rfc822msgid:)
-/// have no separate negated representation and are applied as written, same
-/// as the old parser. Last-wins for repeated operators; a value that does not
-/// parse is dropped.
+/// term to its exclusion field instead of its positive field. A value that does
+/// not parse is dropped.
 fn apply_op(s: &mut SearchTerms, t: &OpTerm, now_ms: i64) {
     let value = t.value.trim();
     if value.is_empty() {
@@ -149,11 +200,11 @@ fn apply_op(s: &mut SearchTerms, t: &OpTerm, now_ms: i64) {
                 s.has_attachment = true;
             }
         }
-        "is" => match value.to_ascii_lowercase().as_str() {
-            "unread" => s.unread = true,
-            "read" => s.is_read = Some(true),
-            "starred" => s.starred = true,
-            "important" => s.important = true,
+        "is" => match (t.negated, value.to_ascii_lowercase().as_str()) {
+            (false, "unread") | (true, "read") => s.unread = true,
+            (false, "read") | (true, "unread") => s.is_read = Some(true),
+            (false, "starred") => s.starred = true,
+            (false, "important") => s.important = true,
             _ => {}
         },
         _ => {}
@@ -162,9 +213,10 @@ fn apply_op(s: &mut SearchTerms, t: &OpTerm, now_ms: i64) {
 
 impl SearchTerms {
     /// Compile a parsed `rightkit_search` query into the flat accumulator.
-    /// Operator-containing OR groups are flattened to AND: their operator
-    /// terms apply as top-level filters, and their bare-text terms form one
-    /// text disjunction (or, for negated bare text, exclusions).
+    /// An OR group with one operator term is flattened to AND: that term applies
+    /// as a top-level filter, and the bare-text terms form one text disjunction
+    /// (or, for negated bare text, exclusions). `parse_search_checked` refuses a
+    /// group with more.
     pub fn from_query(q: &Query, now_ms: i64) -> Self {
         let mut s = SearchTerms::default();
         for t in &q.ops {
@@ -210,6 +262,9 @@ pub fn parse_search_checked(q: &str) -> Result<SearchTerms, ParseError> {
     // macOS replaces typed quotes with curly ones; both mark a phrase.
     let q = q.replace(['\u{201c}', '\u{201d}', '\u{201e}', '\u{201f}'], "\"");
     let query = Query::parse(&q, &syntax())?;
+    if let Some(error) = unsupported(&query) {
+        return Err(error);
+    }
     Ok(SearchTerms::from_query(&query, now_ms()))
 }
 
@@ -354,6 +409,39 @@ mod tests {
                 "{q}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn a_negation_that_cannot_be_applied_is_refused_not_inverted() {
+        for q in [
+            "-subject:newsletter",
+            "-filename:a.pdf",
+            "-has:attachment",
+            "-is:starred",
+            "-after:2026-01-01",
+            "-larger:5m",
+        ] {
+            assert!(parse_search_checked(q).is_err(), "{q}");
+        }
+        assert!(parse_search_checked("-is:read").unwrap().unread);
+        assert_eq!(
+            parse_search_checked("-is:unread").unwrap().is_read,
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn a_filter_that_would_replace_or_and_another_is_refused() {
+        for q in [
+            "from:alice OR from:bob",
+            "{from:alice to:bob}",
+            "from:alice from:bob",
+            "label:work -label:done",
+        ] {
+            assert!(parse_search_checked(q).is_err(), "{q}");
+        }
+        let s = parse_search_checked("-from:a -from:b from:c from:C").unwrap();
+        assert_eq!(s.negated_from, vec!["a", "b"]);
     }
 
     // Ported from the retired operator_parse.rs unit tests.

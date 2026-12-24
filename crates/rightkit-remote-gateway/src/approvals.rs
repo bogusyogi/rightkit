@@ -85,9 +85,36 @@ pub struct Item {
     pub detail: Value,
 }
 
+/// A character that would make what an owner reads differ from what is typed or run: a control, a
+/// direction override or isolate, or one that draws nothing.
+pub(crate) fn hides_in_display(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                // FE0E and FE0F are left: they choose how an emoji is drawn.
+                | '\u{fe00}'..='\u{fe0d}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fff8}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
 fn clean_summary(text: &str) -> String {
     text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if hides_in_display(c) { ' ' } else { c })
         .take(SUMMARY_MAX)
         .collect()
 }
@@ -1437,6 +1464,21 @@ pub fn owner_check(params: &Value) -> Result<Value> {
     let scope = scope_param(params)?;
     let granted = act_granted(scope)?;
     Ok(json!({ "scope": scope, "granted": granted }))
+}
+
+#[cfg(test)]
+mod display_tests {
+    #[test]
+    fn a_summary_cannot_be_reordered_or_carry_unseen_characters() {
+        assert_eq!(
+            super::clean_summary("rm a\u{202e}txt\u{2066}b\u{200b}c\nd \u{e9}"),
+            "rm a txt b c d \u{e9}"
+        );
+        assert_eq!(
+            super::clean_summary("a\u{e0041}b\u{3164}c\u{e0100}d \u{2764}\u{fe0f}"),
+            "a b c d \u{2764}\u{fe0f}"
+        );
+    }
 }
 
 #[cfg(test)]
