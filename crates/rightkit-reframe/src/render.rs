@@ -129,6 +129,22 @@ pub fn command_file_text(cmds: &[(f64, u32, u32)]) -> String {
     s
 }
 
+/// The `sendcmd` file name. It is written into the filter graph unescaped, so every
+/// character of the output stem that could end or extend a filter is replaced.
+fn command_file_name(stem: &str) -> String {
+    let safe: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{safe}.reframe.cmd")
+}
+
 /// The video filter chain (`sendcmd` only when the path actually moves).
 pub fn filter_chain(plan: &ReframePlan, cmd_file_name: Option<&str>, x0: u32, y0: u32) -> String {
     let mut chain = Vec::new();
@@ -234,7 +250,7 @@ pub fn render(
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     let part = dir.join(temp_name);
-    let cmd_name = format!("{stem}.reframe.cmd");
+    let cmd_name = command_file_name(&stem);
     let cmd_path = dir.join(&cmd_name);
 
     let cmds = crop_commands(plan, fps);
@@ -405,5 +421,18 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, ReframeError::NotApproved(_)), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod command_file_tests {
+    use super::command_file_name;
+
+    #[test]
+    fn an_output_name_cannot_add_a_filter() {
+        assert_eq!(
+            command_file_name("a,hflip;[x]='b':c"),
+            "a_hflip__x___b__c.reframe.cmd"
+        );
     }
 }

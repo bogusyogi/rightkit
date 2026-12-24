@@ -3,6 +3,7 @@
 ## 0.2.2 (unpublished)
 
 - `store` owns the plan files (one per source and aspect), their lock, the policy approval and the face tracks a delivery needs; `engine-commands` adds `cmd`, the `reframe.*` commands over a rightkit-video-project project. Moved from CutRight; plan files and command results are unchanged. Not compiled.
+- The render no longer puts the output name into the FFmpeg filter graph as typed: a name with `,` or `;` could add a filter.
 - `reframe.render` refuses an `out` that is not one file name: `C:x.mp4` left the project on Windows.
 
 ## 0.2.1
