@@ -50,6 +50,14 @@ public final class PushRegistrar {
         token = UserDefaults.standard.string(forKey: tokenKey)
     }
 
+    /// The answer comes back through `PushTokenDelegate`, so this registrar is its receiver from here on.
+    private func askForToken() {
+        #if os(iOS)
+        PushTokenDelegate.registrar = self
+        #endif
+        registerForRemote()
+    }
+
     public func refreshStatus() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         switch settings.authorizationStatus {
@@ -58,13 +66,13 @@ public final class PushRegistrar {
         case .authorized, .provisional, .ephemeral: status = .on
         @unknown default: status = .unknown
         }
-        if status == .on { registerForRemote() }
+        if status == .on { askForToken() }
     }
 
     public func enable() async {
         let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         status = granted ? .on : .denied
-        if granted { registerForRemote() }
+        if granted { askForToken() }
     }
 
     public func didRegister(deviceToken: Data) {
@@ -103,8 +111,7 @@ public final class PushRegistrar {
 }
 
 #if os(iOS)
-/// The app delegate that hands the system's token answers to `registrar`. The host sets it before the first
-/// registration.
+/// The app delegate that hands the system's token answers to `registrar`, which is the one that asked.
 @MainActor
 public final class PushTokenDelegate: NSObject, UIApplicationDelegate {
     public static var registrar: PushRegistrar?

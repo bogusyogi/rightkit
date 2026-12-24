@@ -9,7 +9,7 @@ import Testing
 
 struct SettingsRulesTests {
     @Test func aListIsWrittenInTheFormItWasPublished() {
-        let text = SettingsListValue(.string("a\nb"))
+        let text = SettingsListValue(.string("[\"a\",\"b\"]"))
         #expect(text.removing(at: 0) == SettingsRules.encodeList(["b"], asText: true))
         let array = SettingsListValue(.array([.string("com.a")]))
         #expect(array.adding("c") == SettingsRules.encodeList(["com.a", "c"], asText: false))

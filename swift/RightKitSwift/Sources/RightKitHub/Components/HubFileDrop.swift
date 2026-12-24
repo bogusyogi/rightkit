@@ -1,4 +1,4 @@
-#if canImport(UniformTypeIdentifiers)
+#if canImport(UniformTypeIdentifiers) && !os(watchOS) && !os(tvOS)
 import SwiftUI
 import UniformTypeIdentifiers
 
