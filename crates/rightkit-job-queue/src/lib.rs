@@ -86,8 +86,8 @@ pub use error::{
     REVISION_CONFLICT, STALE_ATTEMPT, STALLED, SUPERSEDED,
 };
 pub use inline::{
-    ActivityOptions, ActivityRegistry, ActivitySnapshot, CountUnit, Counts, InlineCancelRegistry,
-    InlineJobGuard,
+    cancel_dry_run, ActivityOptions, ActivityRegistry, ActivitySnapshot, CountUnit, Counts,
+    InlineCancelRegistry, InlineJobGuard,
 };
 #[cfg(feature = "contract")]
 pub use job_commands::{JobCommands, PayloadMapper, JOB_METHODS};

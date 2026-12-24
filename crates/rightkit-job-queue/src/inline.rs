@@ -403,9 +403,42 @@ impl Drop for InlineJobGuard {
     }
 }
 
+/// What a dry run of a cancel method answers: the target it would cancel, with nothing cancelled.
+///
+/// `keys` are the params that can name the target, most preferred first: the first one holding a
+/// string is read, else the last. A target that is missing or empty is `bad_input`.
+pub fn cancel_dry_run(
+    method: &str,
+    params: &serde_json::Value,
+    keys: &[&str],
+) -> JobResult<serde_json::Value> {
+    let key = keys
+        .iter()
+        .find(|key| params[**key].is_string())
+        .or_else(|| keys.last())
+        .copied()
+        .unwrap_or("job");
+    let target = params[key]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| JobError::bad_input(format!("missing param: {key}")))?;
+    Ok(serde_json::json!({"dry_run": true, "would": {"command": method, "target": target}}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dry_run_cancel_names_the_first_key_given_and_never_an_empty_target() {
+        let keys = ["job", "assemble_id"];
+        let by_id = serde_json::json!({"assemble_id": "a1"});
+        let reply = cancel_dry_run("x.cancel", &by_id, &keys).unwrap();
+        assert_eq!(reply["would"]["target"], "a1");
+        let both = serde_json::json!({"job": "", "assemble_id": "a1"});
+        let error = cancel_dry_run("x.cancel", &both, &keys).unwrap_err();
+        assert_eq!(error.message, "missing param: job");
+    }
 
     #[test]
     fn duplicate_empty_unknown_and_reuse() {
