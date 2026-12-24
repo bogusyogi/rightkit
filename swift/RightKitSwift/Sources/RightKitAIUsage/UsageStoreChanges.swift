@@ -1,3 +1,4 @@
+#if os(macOS)
 import Combine
 
 extension UsageStore {
@@ -18,3 +19,4 @@ extension UsageStore {
         return Publishers.MergeMany(changes).eraseToAnyPublisher()
     }
 }
+#endif
