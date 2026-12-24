@@ -18,6 +18,12 @@ pub struct CheckpointRecord {
     /// Bytes this checkpoint added to the repository; 0 in a record made before it was measured.
     #[serde(default)]
     pub added_bytes: u64,
+    /// Its place in the order they were made, whatever the clock says; 0 in an older record.
+    #[serde(default)]
+    pub sequence: u64,
+    /// Kept beyond the limit: it has a file no newer checkpoint has.
+    #[serde(default)]
+    pub kept_for_a_file: bool,
 }
 
 pub struct CheckpointStore {
@@ -89,14 +95,18 @@ impl CheckpointStore {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
-            let bytes = std::fs::read(&path)
-                .map_err(|error| format!("Failed to read checkpoint record: {error}"))?;
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                // Removed by the limit of another process in the meantime.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("Failed to read checkpoint record: {error}")),
+            };
             let record: CheckpointRecord = serde_json::from_slice(&bytes).map_err(|error| {
                 format!("Corrupt checkpoint record at {}: {error}", path.display())
             })?;
             records.push(record);
         }
-        records.sort_by_key(|record| record.created_at_unix);
+        records.sort_by_key(|record| (record.sequence, record.created_at_unix));
         Ok(records)
     }
 }
@@ -123,6 +133,8 @@ mod tests {
             label: Some("test".to_string()),
             created_at_unix: 42,
             added_bytes: 0,
+            sequence: 0,
+            kept_for_a_file: false,
         };
         store.append(&record).unwrap();
         let found = store.find("abc123").unwrap().unwrap();
@@ -148,6 +160,8 @@ mod tests {
                 label: None,
                 created_at_unix: 200,
                 added_bytes: 0,
+                sequence: 0,
+                kept_for_a_file: false,
             })
             .unwrap();
         store
@@ -158,6 +172,8 @@ mod tests {
                 label: None,
                 created_at_unix: 100,
                 added_bytes: 0,
+                sequence: 0,
+                kept_for_a_file: false,
             })
             .unwrap();
         let listed = store.list().unwrap();

@@ -2,7 +2,7 @@
 
 ## 0.3.0
 
-- `workspace_checkpoint` keeps at most 200 checkpoints or 2 GiB of added files per workspace; the oldest go, record and ref together. Never the newest one of a session or the way back from a restore of the last seven days, nor one with a file no newer checkpoint has. `CheckpointRecord` gains `added_bytes`. Not compiled.
+- `workspace_checkpoint` keeps at most 200 checkpoints or 2 GiB of added files per workspace; the oldest automatic ones go first, then those made by hand, record and ref together. Besides these it keeps the newest one of a session and the way back from a restore of the last seven days, and each one with a file no newer checkpoint has. `CheckpointRecord` gains `added_bytes`, `sequence` and `kept_for_a_file`. Not compiled.
 - Fix: `workspace_checkpoint` keeps files that git tracks although `.gitignore` names them. A checkpoint left them out, and a restore then deleted them, with the edits. A restore leaves what is staged as it was, and does not start when the workspace as it is now cannot be saved first. Each checkpoint has a ref (`refs/<slug>/checkpoints/<id>`), so `git gc` no longer deletes it. Not compiled.
 - Fix, not compiled: `ocr_onnx` uses tesseract when the operating system has no text recogniser. Before, the missing recogniser was reported as a failed read. (bogusyogi/coderight#567)
 - **Security:** `image_generate` masks secrets in the prompt it sends. Not compiled.

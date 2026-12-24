@@ -82,7 +82,7 @@ impl Tool for WorkspaceCheckpointTool {
     }
 
     fn description(&self) -> &str {
-        "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked file, ignored or not, and every untracked file that is not ignored into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. The oldest go beyond 200 snapshots or 2 GiB. Fail: not a git repo, unknown checkpoint_id, corrupt tree."
+        "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked file, ignored or not, and every untracked file that is not ignored into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. The oldest automatic ones are removed beyond 200 snapshots or 2 GiB. Fail: not a git repo, unknown checkpoint_id, corrupt tree."
     }
 
     fn input_schema(&self) -> Value {
@@ -162,7 +162,7 @@ impl Tool for WorkspaceCheckpointTool {
                     }
                     Ok(None) => ToolResult::error(match turn {
                         Some(turn) => format!(
-                            "No per-turn checkpoint recorded for session {session_id} turn {turn}"
+                            "No per-turn checkpoint recorded for session {session_id} turn {turn} (the oldest are removed when there are too many)"
                         ),
                         None => format!("No per-turn checkpoint recorded for session {session_id}"),
                     }),
@@ -459,15 +459,14 @@ fn create_checkpoint(
     }
 
     // What HEAD and the checkpoint before this one hold is there anyway.
+    let previous = store.list().unwrap_or_default().pop();
     let bases: Vec<git2::Tree> = parents
         .iter()
         .cloned()
         .chain(
-            store
-                .list()
-                .ok()
-                .and_then(|records| records.last().map(|last| last.commit_oid.clone()))
-                .and_then(|oid| git2::Oid::from_str(&oid).ok())
+            previous
+                .as_ref()
+                .and_then(|record| git2::Oid::from_str(&record.commit_oid).ok())
                 .and_then(|oid| repo.find_commit(oid).ok()),
         )
         .filter_map(|commit| commit.tree().ok())
@@ -481,6 +480,8 @@ fn create_checkpoint(
         label: label.map(str::to_string),
         created_at_unix: current_unix_time(),
         added_bytes,
+        sequence: previous.map_or(0, |record| record.sequence) + 1,
+        kept_for_a_file: false,
     };
 
     if let Err(error) = store.append(&record) {
@@ -1372,6 +1373,8 @@ mod turn_checkpoint_tests {
                     label: Some(label.to_string()),
                     created_at_unix: 1,
                     added_bytes: 0,
+                    sequence: 0,
+                    kept_for_a_file: false,
                 })
                 .unwrap();
         }
@@ -1399,6 +1402,8 @@ mod turn_checkpoint_tests {
                     label: label.map(str::to_string),
                     created_at_unix: at,
                     added_bytes: 0,
+                    sequence: 0,
+                    kept_for_a_file: false,
                 })
                 .unwrap();
         }
