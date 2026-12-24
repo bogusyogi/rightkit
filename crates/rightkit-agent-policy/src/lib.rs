@@ -91,7 +91,9 @@ pub use sandbox_escalation::{
 pub use sandbox_policy::{
     resolve_sandbox_policy, SandboxPolicyResolution, SandboxPolicySource, SandboxTier,
 };
-pub use shell_command::{classify_shell_command, ShellCommandClassification, ShellDialect};
+pub use shell_command::{
+    classify_shell_command, classify_shell_command_in, ShellCommandClassification, ShellDialect,
+};
 pub use threat_patterns::{
     prompt_injection_placeholder, scan_prompt_injection, ThreatPatternScope, ThreatScanFinding,
     ThreatScanResult, ThreatScanScope,

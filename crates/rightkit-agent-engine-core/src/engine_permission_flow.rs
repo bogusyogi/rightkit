@@ -1,6 +1,25 @@
 use super::*;
 
 impl SessionEngine {
+    /// How the policy reads the shell command of `call`: its text, the shell it is written for and
+    /// whether the system's sandbox holds it.
+    pub(super) fn shell_reading(
+        &self,
+        call: &ToolCall,
+    ) -> (String, rightkit_agent_policy::ShellDialect, bool) {
+        let shell = shell_call_of(call);
+        let command =
+            extract_command_arg(&shell.as_ref().unwrap_or(call).arguments_json).unwrap_or_default();
+        let dialect = if cfg!(windows) || call.name == "powershell" {
+            rightkit_agent_policy::ShellDialect::PowerShell
+        } else {
+            rightkit_agent_policy::ShellDialect::Posix
+        };
+        // A scheduled script runs later, in a sandbox of the scheduler that is not checked here.
+        let sandboxed = self.os_sandbox_enforced && call.name != "schedule_cron";
+        (command, dialect, sandboxed)
+    }
+
     /// Does the tool itself declare the argument `key`? Unknown keys pass argument validation, so a
     /// key the tool does not declare is only text from the model and must not satisfy an allow. A
     /// tool whose schema names no arguments, or that has none here (a vendor CLI's own), counts as
@@ -247,21 +266,13 @@ impl SessionEngine {
             && (self.permission_mode == PermissionMode::AutoSafe || unconditional_abac_shell_allow)
             && final_verdict.decision == PermissionDecision::Allow
         {
-            let shell = shell_call_of(call);
-            let command = extract_command_arg(&shell.as_ref().unwrap_or(call).arguments_json)
-                .unwrap_or_default();
-            let dialect = if cfg!(windows) || call.name == "powershell" {
-                rightkit_agent_policy::ShellDialect::PowerShell
-            } else {
-                rightkit_agent_policy::ShellDialect::Posix
-            };
+            let (command, dialect, sandboxed) = self.shell_reading(call);
             let shell_verdict = engine.evaluate_shell_command_in(
                 PermissionMode::AutoSafe,
                 self.workspace_trust,
                 &command,
                 dialect,
-                // A scheduled script runs later, in a sandbox of the scheduler that is not checked here.
-                self.os_sandbox_enforced && call.name != "schedule_cron",
+                sandboxed,
             );
             if shell_verdict.decision != PermissionDecision::Allow {
                 final_verdict = shell_verdict;

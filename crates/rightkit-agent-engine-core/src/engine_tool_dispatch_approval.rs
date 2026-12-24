@@ -47,12 +47,16 @@ pub(in crate::engine) struct PermissionRequest<'a> {
 impl SessionEngine {
     /// The facts an approval card shows for `call`: what it changes, whether it leaves the
     /// sandbox and whether it can be undone. Derived from the tool's declared capability, the
-    /// call arguments and the sandbox tier the call would run under (`approval_effects.rs`).
+    /// call arguments and the sandbox tier the call would run under (`approval_effects.rs`). With
+    /// them comes the rating that follows from them.
     fn approval_effects_for(
         &self,
         call: &ToolCall,
         args: &serde_json::Value,
-    ) -> rightkit_agent_engine_protocol::ApprovalEffects {
+    ) -> (
+        rightkit_agent_engine_protocol::ApprovalEffects,
+        &'static str,
+    ) {
         // Issue 437: the card claims "the network is off" only where an OS backend enforces the
         // tier (Linux seccomp, macOS Seatbelt, Windows AppContainer). Elsewhere the shell runs
         // unconfined, so the card must not claim isolation that is not there.
@@ -78,18 +82,27 @@ impl SessionEngine {
         let sandbox_grant = self.sandbox_retry_grants.contains_key(&call.id);
         #[cfg(not(feature = "host"))]
         let sandbox_grant = false;
-        crate::approval_effects::approval_effects(&crate::approval_effects::EffectInputs {
+        let capability = self.capability_for_call(call);
+        let shell = (capability == rightkit_agent_policy::CapabilityClass::Shell).then(|| {
+            let (command, dialect, sandboxed) = self.shell_reading(call);
+            rightkit_agent_policy::classify_shell_command_in(&command, dialect, sandboxed)
+        });
+        let declared = crate::approval_effects::declared_args(args, &|key| {
+            self.declares_argument(&call.name, key)
+        });
+        let statement = rightkit_agent_coding_tools::tool_statement::state(&call.name, args);
+        let input = crate::approval_effects::EffectInputs {
             tool_name: &call.name,
-            capability: self.capability_for_call(call),
-            args: &crate::approval_effects::declared_args(args, &|key| {
-                self.declares_argument(&call.name, key)
-            }),
-            statement: rightkit_agent_coding_tools::tool_statement::state(&call.name, args)
-                .as_ref(),
+            capability,
+            args: &declared,
+            statement: statement.as_ref(),
             workspace_root: &self.workspace_root,
             sandbox,
             sandbox_grant,
-        })
+        };
+        let effects = crate::approval_effects::approval_effects(&input);
+        let risk = crate::approval_effects::risk_rating(&input, &effects, shell.as_ref());
+        (effects, risk)
     }
 
     /// Store one policy fact about a tool call that is not an approval card (tools rule 31):
@@ -363,7 +376,7 @@ impl SessionEngine {
                     &call.name,
                     &approved_args,
                 );
-                let effects = self.approval_effects_for(call, &approved_args);
+                let (effects, risk) = self.approval_effects_for(call, &approved_args);
                 let approval_span_id = self.record_tool_runtime_span(
                     MiddlewarePhase::ApprovalRequested,
                     "pending",
@@ -372,7 +385,7 @@ impl SessionEngine {
                     serde_json::json!({
                         "policySource": psource,
                         "correlation": correlation,
-                        "riskLabel": "needs-approval",
+                        "riskLabel": risk,
                         "hasProposedChange": proposed_change.is_some(),
                         "effectPayloadDigest": approved_digest,
                         "permissionGateDecision": serde_json::to_value(&gate_decision).unwrap_or_default(),
@@ -424,7 +437,7 @@ impl SessionEngine {
                         seq,
                         created_at: now_iso(),
                         call: stored_call.clone(),
-                        risk_label: "needs-approval".into(),
+                        risk_label: risk.into(),
                         proposed_change: proposed_change.clone(),
                         policy_source: Some(psource.clone()),
                         middleware_decisions: self.approval_middleware_decisions(
@@ -555,7 +568,7 @@ impl SessionEngine {
                     seq,
                     created_at: now_iso(),
                     call: req,
-                    risk_label: "needs-approval".into(),
+                    risk_label: risk.into(),
                     proposed_change,
                     policy_source: Some(psource.clone()),
                     middleware_decisions: self.approval_middleware_decisions(

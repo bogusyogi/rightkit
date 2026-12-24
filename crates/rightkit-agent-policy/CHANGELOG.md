@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.6
+- Additive: `classify_shell_command_in` is exported. Not compiled.
 - Additive, moved from a host, not compiled: `assert_runtime_deny_in_effect`. (bogusyogi/coderight#567)
 - Security: new `names_other_computer(path)` tells a path like `\\server\share` (any mix of slashes, long and device forms) by its text. `exec_reason` on Windows refuses a script or program on another computer instead of opening it from outside the sandbox (bogusyogi/coderight#567).
 - Compatible number kept on purpose: AutoSafe asks before it reads a credential path. This is a security fix that existing hosts should get without a change of requirement.

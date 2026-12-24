@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0
+- The audit log names the policy source that raised an approval card as its rule. It wrote the risk label there. Not compiled.
 
 - Fix: pull and branch switch update the files. They moved the branch and left the old files, so the next commit undid the pulled changes. Pull takes the current branch's own branch on origin, never another one, and says so when there is none. `diff` shows the changes against the last commit instead of every file, and stops at 512 KiB instead of failing. Not compiled.
 - **Security:** the Responses route masks secrets in its request, as the other two routes now do in `rightkit-llm`. Not compiled.

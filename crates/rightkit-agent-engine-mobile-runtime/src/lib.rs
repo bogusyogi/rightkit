@@ -947,14 +947,17 @@ impl MobileRuntime {
                     }
                 }
                 ProtocolEvent::ToolApprovalRequested {
-                    call, risk_label, ..
+                    call,
+                    risk_label,
+                    policy_source,
+                    ..
                 } => {
                     append_audit(
                         &self.audit_log,
                         crate::audit_log::AuditEventKind::AuthorizationDecision {
                             tool_name: call.name.clone(),
                             outcome: "card".to_string(),
-                            rule: risk_label.clone(),
+                            rule: policy_source.clone().unwrap_or_else(|| risk_label.clone()),
                         },
                     );
                 }

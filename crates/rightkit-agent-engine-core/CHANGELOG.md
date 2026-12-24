@@ -1,5 +1,6 @@
 # Changelog
 ## 0.3.0
+- `toolApprovalRequested.riskLabel` is a rating: `low`, `medium` or `high`. It was always `needs-approval`. It follows from the effects on the same card: a change that rewind restores is low, one that leaves the project or that the engine cannot know is high, and so is a shell command the policy does not know as routine. Not compiled. (audit 035-2)
 
 - **Security:** the session mask reads a tool call's arguments as JSON, so a value under a name such as `password` (a number too) and a key used as a member name are masked, reversibly, and a restored value with quotes or line breaks leaves the arguments valid JSON. New `SecretRedactor::restore_json`. Not compiled.
 - **Security:** a key placeholder in an `image_generate` prompt is no longer turned back into the key, as for the other tools that send their arguments to a third party. Not compiled.
