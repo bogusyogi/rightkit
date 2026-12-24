@@ -28,12 +28,12 @@
 //!   folder that only this computer writes: it also removes what was left before a reboot.
 //!
 //! The machine id is `/etc/machine-id` (Linux), the hardware UUID (macOS) or `MachineGuid`
-//! (Windows). The boot session is `boot_id` and the pid namespace (Linux),
-//! `kern.bootsessionuuid` (macOS) or the kernel's boot time (Windows). Other systems have neither
-//! here. Cloned computers share name and machine id, so in a shared folder only the boot session
-//! tells them apart, and a temp left from before a reboot is kept. Windows moves its boot time
-//! when the clock is set, which also only keeps temps. Copies of one running virtual machine's
-//! memory still pass for one.
+//! (Windows). The boot session is `boot_id` and the pid namespace (Linux) or
+//! `kern.bootsessionuuid` (macOS). Cloned computers share name and machine id, so in a shared
+//! folder only the boot session tells them apart, and a temp left from before a reboot is kept.
+//! Windows has no boot session that tells clones apart, so there only
+//! [`sweep_owned_temps_in_local_only_dir`] removes. Other systems have no identity here. Copies of
+//! one running virtual machine's memory still pass for one.
 //!
 //! A pid can be reused by an unrelated process after the owner dies. That only keeps a temp that
 //! could have been removed (the recorded pid then looks alive); it never removes one that is in use.
@@ -330,34 +330,7 @@ fn boot_session() -> Option<String> {
 
 /// The kernel's boot time, in 100 ns units. It stays put within a boot unless the clock is set,
 /// and then records stop matching, which only keeps temps.
-#[cfg(windows)]
-fn boot_session() -> Option<String> {
-    use std::ffi::c_void;
-    #[link(name = "ntdll")]
-    unsafe extern "system" {
-        fn NtQuerySystemInformation(
-            class: i32,
-            data: *mut c_void,
-            len: u32,
-            returned: *mut u32,
-        ) -> i32;
-    }
-    const SYSTEM_TIME_OF_DAY_INFORMATION: i32 = 3;
-    // The structure is 48 bytes and starts with the boot time.
-    let mut data = [0u64; 6];
-    // SAFETY: `data` holds the 48 writable bytes passed as its length.
-    let status = unsafe {
-        NtQuerySystemInformation(
-            SYSTEM_TIME_OF_DAY_INFORMATION,
-            data.as_mut_ptr().cast(),
-            std::mem::size_of_val(&data) as u32,
-            std::ptr::null_mut(),
-        )
-    };
-    (status == 0 && data[0] != 0).then(|| data[0].to_string())
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn boot_session() -> Option<String> {
     None
 }
@@ -574,7 +547,7 @@ mod tests {
 
     /// The sweep tests expect removal only where a record has these, so a system call that failed
     /// would pass them by keeping every temp. A Linux container may lack a machine id.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn this_boot_is_identified_and_stays_the_same() {
         let session = boot_session();

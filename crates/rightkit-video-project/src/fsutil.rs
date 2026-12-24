@@ -138,8 +138,10 @@ mod tests {
             &format!("pid={}\n", std::process::id()),
             &format!("pid={dead}\n"),
         );
-        // Removal needs both; a Linux container without a machine id records no identity.
-        let removable = text.contains("\nhost=") && text.contains("\nmachine=");
+        // Removal needs all three; Windows records no boot session, and some containers no machine.
+        let removable = ["\nhost=", "\nmachine=", "\nboot="]
+            .iter()
+            .all(|field| text.contains(field));
         fs::write(&record, text).unwrap();
         let unrecorded = d.path().join(format!(".still.mp4.rktmp-{dead}-0-0"));
         fs::write(&unrecorded, b"x").unwrap();
