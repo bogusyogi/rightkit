@@ -13,8 +13,9 @@ enum TappedNotificationChange: CaseIterable {
 }
 
 extension View {
-    /// What a tapped notification names waits until the computers are listed and the app is unlocked. This
-    /// tries again whenever any of that changes.
+    /// Tries to open what a tapped notification names whenever it, the list or the lock changes. `openChat`
+    /// does not wait for the unlock: a tapped chat opens under the lock cover. What `openRoute` holds back
+    /// while locked is the host's own check.
     @MainActor
     public func opensTappedNotifications(
         _ notifier: ReplyNotifier, listRead: Bool, locked: Bool,

@@ -1,5 +1,6 @@
 #if os(iOS) || os(macOS)
 import RightKitAssistantClient
+import RightKitMeshClient
 import SwiftUI
 
 /// Whether the owner's inbox and approvals are being read, and from which computers. A change restarts it.
@@ -8,7 +9,7 @@ struct OwnerWatch: Equatable, Sendable {
     let computers: [String]
 
     init(active: Bool, locked: Bool, computers: [String]) {
-        watching = active && !locked
+        watching = FrontWatch(inFront: active, locked: locked).watching
         self.computers = computers
     }
 }
