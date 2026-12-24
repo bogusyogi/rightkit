@@ -384,6 +384,23 @@ fn no_key_is_made_while_drive_cannot_say_whether_one_exists() {
 }
 
 #[test]
+fn the_owner_can_replace_a_lost_key() {
+    let (host, runtime) = computer("lost-key");
+    let create = |replace: Value| runtime.call("sync.key.create", &json!({ "replace": replace }));
+    assert_eq!(create(json!("true")).unwrap_err().0, "invalid_request");
+    assert_eq!(create(json!(false)).unwrap_err().0, SIGN_IN_AGAIN);
+    assert!(!host.keys.enrolled());
+
+    // Drive is not asked: this computer is signed out, and without `replace` that refuses the key.
+    assert_eq!(create(json!(true)).unwrap()["created"], true);
+    let key = host.keys.manager().unwrap().require_current().unwrap();
+    assert_eq!(create(json!(true)).unwrap()["created"], false);
+    let kept = host.keys.manager().unwrap().require_current().unwrap();
+    assert_eq!(kept.key_id(), key.key_id());
+    clean(&[host]);
+}
+
+#[test]
 fn the_deadman_does_not_count_the_time_sync_was_off() {
     let (host, runtime) = computer("off");
     host.keys.create().unwrap();

@@ -699,6 +699,11 @@ impl SyncRuntime {
     }
 
     /// The host's UI and command-line calls. Which of them need the owner is the host's to enforce before it calls.
+    ///
+    /// `sync.key.create` takes `replace` (a boolean, `false` when left out). Without it, no key is made for an account whose
+    /// Drive holds sync records (`sync_key_elsewhere`). `true` makes one without asking Drive: the host sends it only after the
+    /// owner confirmed that no computer holds the old key. It never replaces a key this computer holds, and removes nothing
+    /// from Drive; a record left there under the old key can still stop the new key's sync (CHANGELOG).
     pub fn call(&self, method: &str, params: &Value) -> Result<Value, Failure> {
         match method {
             "sync.status" => Ok(self.status_json()),
@@ -711,7 +716,7 @@ impl SyncRuntime {
         let keys = self.keys();
         match method {
             "sync.consent" => self.consent(params),
-            "sync.key.create" => self.key_create(),
+            "sync.key.create" => self.key_create(params),
             "sync.key.request" => self.key_request(params),
             "sync.key.accept" => self.key_accept(params),
             "sync.key.show" => keys
@@ -800,10 +805,16 @@ impl SyncRuntime {
     }
 
     /// A second key for an account that has one cannot be opened by the first computer, and nothing of either arrives. So a key is
-    /// made only where Drive was reached and holds no record.
-    fn key_create(&self) -> Result<Value, Failure> {
+    /// made only where Drive was reached and holds no record, or when the owner says the old key is lost (`replace`).
+    fn key_create(&self, params: &Value) -> Result<Value, Failure> {
+        let replace = match params.get("replace") {
+            None => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| fail("invalid_request", "replace must be true or false"))?,
+        };
         let keys = self.keys();
-        if !keys.enrolled() {
+        if !replace && !keys.enrolled() {
             // Says why when this computer is not signed in.
             self.host.access_token()?;
             let (client, tokens) = (drive_client(), Arc::new(CachedTokens::new(self.host)));
