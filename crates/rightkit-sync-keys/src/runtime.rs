@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rightkit_sync::adapter::Rows;
-use rightkit_sync::cipher::EncryptingBackend;
+use rightkit_sync::cipher::{CipherKey, EncryptingBackend, VersionedKeyProvider};
 use rightkit_sync::drive::{DriveAuth, DriveBackend, DriveConfig, DriveTokenSource};
 use rightkit_sync::families::{sync_config, Family, FamilyItem, FamilyMapper};
 use rightkit_sync::runtime::{
@@ -246,17 +246,64 @@ impl KeyProvider for KeysAt {
     }
 }
 
+/// The keys of one zone, noting a record sealed with a version newer than any held here: another computer
+/// changed the key, and this one has to ask for it again.
+struct NewerKeys {
+    keys: SyncKeys,
+    seen: Arc<AtomicBool>,
+}
+
+impl NewerKeys {
+    fn note(
+        &self,
+        version: u32,
+        found: SyncResult<Option<CipherKey>>,
+    ) -> SyncResult<Option<CipherKey>> {
+        if matches!(found, Ok(None))
+            && self
+                .keys
+                .current_versioned()
+                .is_ok_and(|(current, _)| version > current)
+        {
+            self.seen.store(true, Ordering::SeqCst);
+        }
+        found
+    }
+}
+
+impl VersionedKeyProvider for NewerKeys {
+    fn current_versioned(&self) -> SyncResult<(u32, CipherKey)> {
+        self.keys.current_versioned()
+    }
+
+    fn key_for_version(&self, version: u32) -> SyncResult<Option<CipherKey>> {
+        self.note(version, self.keys.key_for_version(version))
+    }
+
+    fn current_identified(&self) -> SyncResult<(u32, Option<String>, CipherKey)> {
+        self.keys.current_identified()
+    }
+
+    fn key_for_identified(
+        &self,
+        version: u32,
+        key_id: Option<&str>,
+    ) -> SyncResult<Option<CipherKey>> {
+        self.note(version, self.keys.key_for_identified(version, key_id))
+    }
+}
+
 fn sealed(
     client: &rightkit_http::Client,
     tokens: &Arc<CachedTokens>,
     zone: &'static str,
-    keys: Arc<dyn KeyProvider>,
+    keys: Arc<dyn VersionedKeyProvider>,
 ) -> Arc<dyn Backend> {
     let drive = DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
     Arc::new(EncryptingBackend::new_versioned(
         Arc::new(drive),
         zone,
-        Arc::new(SyncKeys::new(keys)),
+        keys,
     ))
 }
 
@@ -271,6 +318,8 @@ pub struct SyncRuntime {
     carried: Mutex<Option<JournalRound>>,
     /// The computer asked for the key, and its answer once fetched. It gives the answer once, so it is kept until a code matches.
     requested: Mutex<Option<(String, Option<Vec<u8>>)>>,
+    /// Records sealed with a newer key than this computer holds were met.
+    newer_key: OnceLock<Arc<AtomicBool>>,
 }
 
 fn fail(code: &'static str, message: impl Into<String>) -> Failure {
@@ -327,6 +376,7 @@ impl SyncRuntime {
             wiping: OnceLock::new(),
             carried: Mutex::new(None),
             requested: Mutex::new(None),
+            newer_key: OnceLock::new(),
         }
     }
 
@@ -355,6 +405,10 @@ impl SyncRuntime {
         self.wiping.get_or_init(Arc::default)
     }
 
+    fn newer_key(&self) -> &Arc<AtomicBool> {
+        self.newer_key.get_or_init(Arc::default)
+    }
+
     fn sealed_drive(
         &self,
         client: &rightkit_http::Client,
@@ -364,7 +418,11 @@ impl SyncRuntime {
     ) -> Result<(Arc<dyn Backend>, ZoneKeys), String> {
         let zone_keys =
             ZoneKeys::new(manager.clone(), self.keys().app(), zone).map_err(|e| e.to_string())?;
-        let backend = sealed(client, tokens, zone, Arc::new(zone_keys.clone()));
+        let keys = NewerKeys {
+            keys: SyncKeys::new(Arc::new(zone_keys.clone())),
+            seen: self.newer_key().clone(),
+        };
+        let backend = sealed(client, tokens, zone, Arc::new(keys));
         Ok((backend, zone_keys))
     }
 
@@ -685,6 +743,7 @@ impl SyncRuntime {
             "backend": "drive",
             "built": self.host.built(),
             "keyEnrolled": self.keys().enrolled(),
+            "keyOutOfDate": self.keys().enrolled() && self.newer_key().load(Ordering::SeqCst),
             "lastPassMs": status.last_pass_ms,
             "families": status.families.iter().map(|(name, word)| json!({ "family": name, "outcome": word })).collect::<Vec<_>>(),
             "lease": Value::Null,
@@ -836,6 +895,7 @@ impl SyncRuntime {
         self.keys()
             .request_accept(typed, &transfer)
             .map_err(|e| fail("sync_code_refused", e))?;
+        self.newer_key().store(false, Ordering::SeqCst);
         *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(json!({ "installed": true }))
     }
@@ -864,7 +924,12 @@ impl SyncRuntime {
                     keys: zone_keys.clone(),
                     version,
                 });
-                let zone = sealed(&client, &tokens, REVOKED_ZONE, keys);
+                let zone = sealed(
+                    &client,
+                    &tokens,
+                    REVOKED_ZONE,
+                    Arc::new(SyncKeys::new(keys)),
+                );
                 crate::publish_revocation(zone.as_ref(), device, version, notice).is_ok()
             },
             |notice| match self.host.peer_json(

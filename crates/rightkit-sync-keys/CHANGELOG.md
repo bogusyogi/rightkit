@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- Fixed: `sync.status` says `keyOutOfDate` once a record sealed with a newer key is met (another computer changed the key), so a host can offer to ask for it again; `keyEnrolled` stayed true and nothing said why sync stopped. Written, not compiled.
 - Fixed: `sync.key.create` no longer makes a second key for an account that has one. Where this computer holds no key it asks Drive first, answers `sync_key_elsewhere` if a sync zone holds a record, and makes nothing while Drive cannot be asked (signed out or unreachable). Written, not compiled.
 - Fixed: after a mistyped code, `sync.key.accept` can be tried again. The approving computer gives the wrapped key once; it is now kept until a code matches. Written, not compiled.
 - Fixed: a computer with sync turned off obeys `sync.wipe` from a paired computer. It answered `sync_off` and kept the key and the synced copy. Written, not compiled.

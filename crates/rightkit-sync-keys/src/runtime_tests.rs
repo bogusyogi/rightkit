@@ -541,3 +541,17 @@ fn a_revoke_without_the_older_keys_says_so_and_tries_every_notice() {
     assert_eq!(revoke(owner, true), (true, false, vec![3, 2, 1]));
     clean(&[owner, late]);
 }
+
+#[test]
+fn a_record_sealed_with_a_newer_key_marks_this_computer_out_of_date() {
+    let held =
+        crate::StaticKeys::new(vec![crate::DataKey::generate(2).unwrap()], "app", "zone").unwrap();
+    let keys = NewerKeys {
+        keys: SyncKeys::new(Arc::new(held)),
+        seen: Arc::default(),
+    };
+    assert!(keys.key_for_version(1).unwrap().is_none());
+    assert!(!keys.seen.load(Ordering::SeqCst));
+    assert!(keys.key_for_version(3).unwrap().is_none());
+    assert!(keys.seen.load(Ordering::SeqCst));
+}
