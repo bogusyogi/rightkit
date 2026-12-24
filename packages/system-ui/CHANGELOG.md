@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- A failed action stays on screen: the read that follows no longer erases its error on the devices page, the inbox, the needs-you list, the browser sign-ins and the live page, and a failed Done no longer closes the view. Not compiled.
 - `./askState`, `./sendState`, `./alwaysOnState`: `useAskConversation({ client, words })`, `useSendShare({ share, pickFiles, send, sendFailed })` and `useAlwaysOn({ client })`: the agent conversation, sending to a nearby device, and choosing the always-on computer, as state, polling and calls. The markup, classes and wording stay with the host. Additive.
 - `./chatState`: `useChatState({ client, keptChatKey, keptDraftKey })`: the chats state (send, unread replies, link and unlink computers); the host passes the client and the storage keys for the kept chat and draft, and keeps the page, its words, classes and icons. Additive.
 - `./taskRecords`: `useTaskRecords({ client, tasksLoadFailed })` and `useAgentRecords({ agentId, allAsksAgent, client, tasksLoadFailed })`: the task records and the agent page's records, as state and calls. The host passes the client and the failure words, and keeps the task records and agent page markup, classes and wording. Additive.

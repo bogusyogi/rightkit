@@ -245,6 +245,8 @@ export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, 
   const [pasted, setPasted] = useState("");
   const baseline = useRef<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  // Kept apart from `error`: the read that follows an action must not erase why it failed.
+  const [actionError, setActionError] = useState<string | null>(null);
   const [listenOff, setListenOff] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -303,11 +305,11 @@ export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, 
 
   const run = async (work: () => Promise<unknown>) => {
     setBusy(true);
-    setError(null);
+    setActionError(null);
     try {
       await work();
     } catch (e) {
-      setError(errText(e));
+      setActionError(errText(e));
     } finally {
       setBusy(false);
       load();
@@ -466,7 +468,7 @@ export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, 
   const cancelAddGate = () => (waiting ? useTypedPin() : setGate(false));
 
   return {
-    devices, pending, joinCmd, gate, waiting, problem, copied, pasted, setPasted, error, listenOff, notice, busy,
+    devices, pending, joinCmd, gate, waiting, problem, copied, pasted, setPasted, error: actionError ?? error, listenOff, notice, busy,
     revoking, setRevoking, now, ownerGate, ownerNote, ownerWaiting, ownerKeys, bindNote, ownerWeaker,
     run, confirmAdd, cancelAddGate, cancelAdd, copyCommand, joinPasted, turnOn, confirmKey, removeKey,
     cancelOwnerGate, approve, reject, setAdmit, setAccess, confirmRevoke,

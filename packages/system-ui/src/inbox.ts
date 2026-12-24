@@ -147,6 +147,8 @@ export function useInbox(client: InboxClient) {
   const [truncated, setTruncated] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<InboxError | null>(null);
+  // Kept apart from `error`: the read that follows an action must not erase why it failed.
+  const [actionError, setActionError] = useState<InboxError | null>(null);
   const [status, setStatus] = useState<AssistStatus | null>(null);
   const [statusError, setStatusError] = useState<InboxError | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -187,6 +189,7 @@ export function useInbox(client: InboxClient) {
 
   useEffect(() => {
     setLoaded(false);
+    setActionError(null);
     load();
     const timer = visibleInterval(load, REFRESH_MS);
     return () => clearVisibleInterval(timer);
@@ -196,12 +199,12 @@ export function useInbox(client: InboxClient) {
     setBusy(item.id);
     setSnoozing(null);
     setNotice(null);
+    setActionError(null);
     work()
       .then(() => {
-        setError(null);
         if (done) setNotice(done);
       })
-      .catch((e: unknown) => setError(inboxError(e)))
+      .catch((e: unknown) => setActionError(inboxError(e)))
       .finally(() => {
         setBusy(null);
         load();
@@ -214,7 +217,7 @@ export function useInbox(client: InboxClient) {
     items,
     truncated,
     loaded,
-    error,
+    error: actionError ?? error,
     status,
     statusError,
     busy,
