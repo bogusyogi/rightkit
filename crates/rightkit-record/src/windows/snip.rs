@@ -247,6 +247,24 @@ pub fn request(request: Request) {
     );
 }
 
+/// For a keyboard hook: while a capture is active, Escape and Space act on it and must not
+/// reach the program underneath. True when `vk` was one of them.
+pub fn capture_key(vk: u32, repeat: bool) -> bool {
+    const ESCAPE: u32 = 0x1B;
+    const SPACE: u32 = 0x20;
+    if (vk != ESCAPE && vk != SPACE) || !active() {
+        return false;
+    }
+    if !repeat {
+        if vk == ESCAPE {
+            key_escape();
+        } else {
+            key_space();
+        }
+    }
+    true
+}
+
 pub fn key_escape() {
     post(WM_KEY_ESCAPE, 0);
 }

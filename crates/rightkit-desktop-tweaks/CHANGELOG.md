@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.2
+- Windows `keys::alt_chord` for a host's own Alt shortcuts, and `keys::foreground_class` is public. Not compiled.
 - Windows `tasklist::Contender`: finds a competing program once and applies the stand-down, ask-once or override rule. `keys::open_task_view` and `keys::lock_workstation`. Moved from a host. Not compiled.
 - Windows `window_shortcuts`: the global shortcuts of every window action and one extra shortcut of the host (defaults, choices, registration, refusals, state JSON), and `window_layout::Action::group`. Moved from a host. Not compiled.
 

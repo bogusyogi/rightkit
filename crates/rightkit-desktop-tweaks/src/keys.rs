@@ -293,7 +293,7 @@ fn alt_remap_guarded() -> bool {
 }
 
 /// The foreground window's class name; empty when there is no foreground window.
-fn foreground_class() -> String {
+pub fn foreground_class() -> String {
     // SAFETY: plain queries; a null window is "no foreground window".
     let window = unsafe { GetForegroundWindow() };
     if window.0.is_null() {
@@ -400,6 +400,26 @@ pub fn send_input(events: &[RawInput], ctx: &str) {
     if send_input_batch_with(events, &SendOptions::tagged(hub::own_tag())).is_err() {
         services::log_info("send_input_failed", &[("context", ctx)]);
     }
+}
+
+/// For a keyboard hook: offers a key pressed with Alt alone (no Ctrl or Windows key) to
+/// `claim` as `(vk, shift, repeat)`. A claimed key is swallowed, and its first press breaks the
+/// Alt tap so the release opens no menu.
+pub fn alt_chord(
+    event: &KeyEventDetail,
+    cx: &KeyContext,
+    claim: impl FnOnce(u32, bool, bool) -> bool,
+) -> HookDecision {
+    if !event.down || !event.alt_down || cx.ctrl || cx.win {
+        return HookDecision::Pass;
+    }
+    if !claim(event.vk, cx.shift, cx.repeat) {
+        return HookDecision::Pass;
+    }
+    if !cx.repeat {
+        break_alt_tap();
+    }
+    HookDecision::Swallow
 }
 
 /// Opens Task View by sending Win+Tab.
