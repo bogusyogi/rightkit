@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.11
+- Additive, moved from a host, not compiled: `ResidentSupervisor::supervise` (the tick thread), `resident_supervisor::installed_beside`, `spawn_engine` and `reason_line`.
 - Additive: `crash_latch::Pause` serializes as the record a status answer carries. Not compiled.
 - macOS: a host reads its start time from the system instead of starting `ps` and `date`. A program started while another thread opens a listener could hold that port for a moment after the host had shut down.
 - A call whose result was announced in pieces and then could not be fetched (handoff, lost connection, deadline) returns the new non-retryable `result_undelivered` (`ERROR_RESULT_UNDELIVERED`, the cause in `details.cause`). `ClientPool` and the retrying calls no longer send the completed method again, idempotent or not. A request refused before dispatch is still resent. Not compiled or run.
