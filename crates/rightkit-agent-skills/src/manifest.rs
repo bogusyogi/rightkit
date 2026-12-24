@@ -2,6 +2,7 @@
 
 mod github_url;
 mod parser;
+pub(crate) use parser::frontmatter_head;
 
 pub use github_url::normalize_skill_pack_github_url;
 
@@ -242,7 +243,7 @@ impl SkillManifest {
     /// Parse a skill from a markdown file, auto-detecting the frontmatter style:
     /// `---` → Anthropic `SKILL.md` (YAML), `+++` → the host's native (TOML).
     pub fn from_markdown(text: &str) -> Result<SkillManifest, SkillError> {
-        let trimmed = text.trim_start_matches(['\n', '\r', ' ']);
+        let trimmed = frontmatter_head(text);
         if trimmed.starts_with("---") {
             Self::from_yaml_frontmatter(text)
         } else if trimmed.starts_with("+++") {

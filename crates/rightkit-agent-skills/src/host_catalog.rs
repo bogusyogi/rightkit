@@ -19,7 +19,7 @@ pub fn install_skill_catalog() {
 }
 
 fn declares_frontmatter(markdown: &str) -> bool {
-    let head = markdown.trim_start_matches(['\n', '\r', ' ']);
+    let head = crate::manifest::frontmatter_head(markdown);
     head.starts_with("---") || head.starts_with("+++")
 }
 
@@ -195,6 +195,18 @@ fn is_valid_skill_slug(slug: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_byte_order_mark_does_not_make_a_disabled_skill_active() {
+        for text in [
+            "\u{feff}---\nname: s\ndescription: d\nenabled: false\n---\nSteps.",
+            "\u{feff}+++\nname = \"s\"\ndescription = \"d\"\nenabled = false\n+++\nSteps.",
+        ] {
+            let summary = ManifestSkillCatalog.parse_manifest(text).unwrap();
+            assert!(!summary.active, "{text}");
+            assert_eq!(summary.name, "s");
+        }
+    }
 
     #[test]
     fn a_skill_retired_in_the_first_folder_does_not_fire_from_a_later_one() {

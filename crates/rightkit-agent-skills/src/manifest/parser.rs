@@ -264,9 +264,15 @@ pub(super) fn fold_yaml_multiline(front: &str) -> Vec<String> {
     out
 }
 
+/// The text from its first character that can open a frontmatter block: past a byte-order mark and
+/// blank lines.
+pub(crate) fn frontmatter_head(text: &str) -> &str {
+    text.trim_start_matches(['\u{feff}', '\n', '\r', ' '])
+}
+
 /// Split a `---`-delimited YAML frontmatter block from the markdown body.
 pub(super) fn split_yaml(text: &str) -> Result<(&str, &str), SkillError> {
-    let trimmed = text.trim_start_matches(['\n', '\r', ' ']);
+    let trimmed = frontmatter_head(text);
     let after_open = trimmed.strip_prefix("---").ok_or_else(|| {
         SkillError::Frontmatter("missing opening '---' frontmatter delimiter".to_string())
     })?;
@@ -296,7 +302,7 @@ pub(super) fn split_yaml(text: &str) -> Result<(&str, &str), SkillError> {
 /// Extract the TOML frontmatter delimited by `+++` lines from a markdown file.
 pub(super) fn extract_frontmatter(text: &str) -> Result<&str, SkillError> {
     // Find the opening delimiter (allowing leading whitespace/blank lines).
-    let trimmed_start = text.trim_start_matches(['\n', '\r', ' ']);
+    let trimmed_start = frontmatter_head(text);
     let after_open = trimmed_start.strip_prefix("+++").ok_or_else(|| {
         SkillError::Frontmatter("missing opening '+++' frontmatter delimiter".to_string())
     })?;
