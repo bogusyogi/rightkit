@@ -716,9 +716,7 @@ function feedLegacy({ root, files = [] }) {
 /** G29: a published crate's manifest is frozen at its version (scripts/ci/published-manifest.mjs). Compares the push's base (RK_PUSH_BEFORE, else the
  * merge base with origin/main) with the checked commit: a crate whose RightKit requirements changed, directly or through the root's
  * [workspace.dependencies], while it kept a version the feed records as published, is refused. */
-/** The push a G29/G34 check compares: its base (RK_PUSH_BEFORE when that is an ancestor of the head, else the merge base with origin/main)
- * and head, with git helpers bound to the repository. null when there is nothing to compare. */
-export function pushRange({ repo, commit, trunk = "origin/main", env = process.env, parentFallback = false }) {
+function rangeGit(repo) {
   const run = (args, input) => spawnSync("git", args, { cwd: repo, env: gitEnv(), input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   const one = (args) => { const r = run(args); return r.status === 0 ? r.stdout.trim() : null; };
   // A git path listing, NUL-split so git never quotes a path. A failed listing must not read as "nothing changed", and a path with a
@@ -730,6 +728,33 @@ export function pushRange({ repo, commit, trunk = "origin/main", env = process.e
     if (paths.some((file) => /[\n\r\u2028\u2029]/.test(file))) throw new Error(`git ${args[0]}: a path under ${args.at(-1)} has a line break in its name`);
     return paths;
   };
+  return { run, one, list };
+}
+
+function contentRange(repo, base, head) {
+  if (!base || base === head) return null;
+  const { run, one, list } = rangeGit(repo);
+  // One git process per revision: `cat-file --batch` answers every file in order.
+  const readAll = (rev, files) => {
+    const r = spawnSync("git", ["cat-file", "--batch"], { cwd: repo, env: gitEnv(), input: files.map((f) => `${rev}:${f}`).join("\n") + "\n", maxBuffer: 256 * 1024 * 1024 });
+    const bytes = r.stdout ?? Buffer.alloc(0); const out = new Map(); let at = 0;
+    for (const f of files) {
+      const nl = bytes.indexOf(0x0a, at); if (nl < 0) break;
+      const header = bytes.subarray(at, nl).toString("utf8"); at = nl + 1;
+      if (/ missing$/.test(header)) continue;
+      const size = Number(header.split(" ")[2]);
+      out.set(f, bytes.subarray(at, at + size).toString("utf8")); at += size + 1;
+    }
+    return out;
+  };
+  let published = {};
+  try { published = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { published = {}; }
+  return { run, one, list, head, base, readAll, published };
+}
+
+/** Committed push range: use its previous tip when appropriate, otherwise the merge base with origin/main. */
+export function pushRange({ repo, commit, trunk = "origin/main", env = process.env, parentFallback = false }) {
+  const { run, one } = rangeGit(repo);
   const head = one(["rev-parse", "--verify", `${commit}^{commit}`]);
   if (!head) return null;
   const named = String(env.RK_PUSH_BEFORE ?? "").trim();
@@ -753,27 +778,10 @@ export function pushRange({ repo, commit, trunk = "origin/main", env = process.e
       return { noBase: true, head, published: feed };
     }
   }
-  if (!from || from === head) return null;
-  // One git process per revision: `cat-file --batch` answers every file in order.
-  const readAll = (rev, files) => {
-    const r = spawnSync("git", ["cat-file", "--batch"], { cwd: repo, env: gitEnv(), input: files.map((f) => `${rev}:${f}`).join("\n") + "\n", maxBuffer: 256 * 1024 * 1024 });
-    const bytes = r.stdout ?? Buffer.alloc(0); const out = new Map(); let at = 0;
-    for (const f of files) {
-      const nl = bytes.indexOf(0x0a, at); if (nl < 0) break;
-      const header = bytes.subarray(at, nl).toString("utf8"); at = nl + 1;
-      if (/ missing$/.test(header)) continue;
-      const size = Number(header.split(" ")[2]);
-      out.set(f, bytes.subarray(at, at + size).toString("utf8")); at += size + 1;
-    }
-    return out;
-  };
-  let published = {};
-  try { published = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { published = {}; }
-  return { run, one, list, head, base: from, readAll, published };
+  return contentRange(repo, from, head);
 }
 
-function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
-  const range = pushRange({ repo, commit, parentFallback: true });
+function publishedManifestFrozen({ repo = REPO, commit = "HEAD", range = pushRange({ repo, commit, parentFallback: true }) }) {
   if (!range) return [];
   if (range.noBase) {
     if (!Object.keys(range.published).length) return [];
@@ -794,8 +802,7 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
 
 /** G34: a published crate's packaged contents are frozen at its version (scripts/ci/published-contents.mjs). Same push range as G29: a crate
  * folder with a changed file `cargo package` ships, at a version the feed records as published (registry.cargo), is refused. */
-function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
-  const range = pushRange({ repo, commit });
+function publishedContentsFrozen({ repo = REPO, commit = "HEAD", range = pushRange({ repo, commit }) }) {
   if (!range) return [];
   const { list, head, base, readAll } = range;
   const changes = new Map();
@@ -1107,11 +1114,23 @@ export function rulesFor(rules, folders, changed = null) {
   };
 }
 
+// Local Gate checks the current source. Keep artifact/version and workflow guards
+// using its explicit content range, but do not treat a local build as a push.
+const SOURCE_RANGE_RULES = new Set(["published-manifest-frozen", "published-contents-frozen", "publish-route-contract"]);
+const COMMITTED_HISTORY_RULES = new Set(["commit-citations"]);
+export function sourceRulesFor(base, rules = RULES) {
+  return rules.filter((rule) => !COMMITTED_HISTORY_RULES.has(rule.id)).map((rule) => SOURCE_RANGE_RULES.has(rule.id)
+    ? { ...rule, run: (input) => rule.run({ ...input, range: contentRange(input.repo, base, input.commit) }) }
+    : rule.id === "lint-waiver-added" ? { ...rule, run: (input) => rule.run({ ...input, sourceBase: base }) }
+      : rule);
+}
+
 export function main(argv, io = {}) {
   // RightKit checks itself with every rule: the compile/release tiers (app-check.mjs TIERS) exist for the apps, not for the owner.
   const args = argv.includes("--rule-tier") ? argv : [...argv, "--rule-tier", "release"];
-  const { folders = null, changed = null, ...rest } = io;
+  const { folders = null, changed = null, sourceBase = null, ...rest } = io;
   const options = { defaultRepo: REPO, rules: RULES, label: "preflight", central: REPO, ...rest };
+  if (sourceBase) options.rules = sourceRulesFor(sourceBase, options.rules);
   // A build that names its workspaces is stopped only by what is about them or about no unit at all (OD-31). Publish and push name none.
   let elsewhere = 0;
   if (folders) {

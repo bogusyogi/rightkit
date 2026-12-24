@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { managedInputs, selectedRange, sourceRepositoryName } from "./gate-preflight.mjs";
 import { checkForeignSymbols } from "./foreign-symbols.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
-import { RULES } from "../preflight.mjs";
+import { RULES, sourceRulesFor } from "../preflight.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
@@ -56,8 +56,8 @@ test("a selected check compares its own first parent and refuses a foreign or mi
   assert.throws(() => selectedRange(dir, ""), /GATE_COMMIT/);
 });
 
-test("uncommitted files are checked as a commit of the files on disk, and any other tree is refused", (t) => {
-  const { dir, git, commit, parent } = history(t);
+test("uncommitted files are checked as their exact tree without creating a commit or modifying the index", (t) => {
+  const { dir, git, commit } = history(t);
   const write = (name, text) => fs.writeFileSync(path.join(dir, name), text);
   const treeOf = (...names) => {
     git("add", "--", ...names);
@@ -69,11 +69,15 @@ test("uncommitted files are checked as a commit of the files on disk, and any ot
   write("second.txt", "new\n");
   const partial = treeOf("note.txt");
   const tree = treeOf("note.txt", "second.txt");
+  const commits = () => git("cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)").split("\n").filter((line) => line.endsWith(" commit"));
+  const before = commits();
+  const index = fs.readFileSync(path.join(dir, ".git", "index"));
   const range = selectedRange(dir, tree);
-  assert.equal(range.parent, parent);
-  assert.equal(git("rev-parse", `${range.commit}^{tree}`), tree);
-  assert.equal(git("rev-parse", `${range.commit}^@`), `${commit}\n${parent}`);
-  assert.equal(git("diff", "--name-only", parent, range.commit), "note.txt\nsecond.txt");
+  assert.deepEqual(range, { commit: tree, parent: commit });
+  assert.equal(git("cat-file", "-t", range.commit), "tree");
+  assert.deepEqual(commits(), before, "including unreachable commits");
+  assert.deepEqual(fs.readFileSync(path.join(dir, ".git", "index")), index);
+  assert.equal(git("diff", "--name-only", commit, range.commit), "note.txt\nsecond.txt");
   assert.equal(git("status", "--porcelain"), "?? note.txt\n?? second.txt");
   for (const other of [partial, git("rev-parse", "HEAD^{tree}")]) assert.throws(() => selectedRange(dir, other), /GATE_COMMIT/);
   write("note.txt", "edited since\n");
@@ -89,9 +93,33 @@ test("uncommitted files on a merge that main already has are compared with that 
   fs.writeFileSync(path.join(dir, "note.txt"), "on disk\n");
   git("add", "note.txt");
   const range = selectedRange(dir, git("write-tree"));
-  assert.equal(range.parent, commit);
-  assert.equal(git("merge-base", "--all", range.commit, "origin/main"), merge);
-  assert.equal(git("rev-list", "--no-merges", `${merge}..${range.commit}`), "");
+  assert.equal(range.parent, merge);
+  assert.equal(git("diff", "--name-only", range.parent, range.commit), "note.txt");
+});
+
+test("a dirty source check keeps frozen contents, manifest and waiver guards, while committed lanes keep citations", (t) => {
+  const { dir, git } = history(t);
+  const write = (name, text) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  const manifest = '[package]\nname = "probe"\nversion = "0.1.0"\ninclude = ["src/**"]\n[dependencies]\nrightkit-fs = "0.4"\n';
+  write("crates/probe/Cargo.toml", manifest);
+  write("crates/probe/src/lib.rs", "pub fn value() -> u32 { 1 }\n");
+  write("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
+  git("add", ".");
+  git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  write("crates/probe/Cargo.toml", manifest.replace('0.4', '0.5'));
+  write("crates/probe/src/lib.rs", "#[allow(dead_code)]\npub fn value() -> u32 { 2 }\n");
+  git("add", ".");
+  const tree = git("write-tree");
+  git("reset", "-q");
+  const args = { root: dir, repo: dir, commit: tree, files: ["crates/probe/Cargo.toml", "crates/probe/src/lib.rs"] };
+  const local = sourceRulesFor(base);
+  assert.equal(local.some((r) => r.id === "commit-citations"), false);
+  assert.equal(RULES.some((r) => r.id === "commit-citations"), true);
+  assert.equal(local.some((r) => r.id === "publish-route-contract"), true);
+  for (const id of ["published-manifest-frozen", "published-contents-frozen", "lint-waiver-added"]) {
+    assert.ok(local.find((r) => r.id === id).run(args).length, `dirty tree must still fail ${id}`);
+  }
 });
 
 test("the system function check reads the files it is given, one git does not know yet too", { skip: process.platform !== "darwin" }, (t) => {
