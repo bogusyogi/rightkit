@@ -560,6 +560,50 @@ fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
     assert!(stored_hashes(&root).contains_key("src/keep.rs"));
 }
 
+/// A new file that may not be read yet is not one that came and went: the refresh names it, so the
+/// watcher reports it again, and names it ahead of the others when there are more than it can name.
+#[cfg(unix)]
+#[test]
+fn a_new_file_that_may_not_be_read_is_named_unread() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use_shared_state();
+    let root = scratch("repo-new-closed");
+    write(&root, "src/a.rs", "pub fn alpha() {}\n");
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "fixture"]);
+    let built = cli::run_one_shot(
+        "new-closed-build",
+        Operation::Build,
+        root.to_string_lossy(),
+        None,
+    );
+    assert!(built.ok, "build failed: {:?}", built.error);
+    let close = |path: &str| {
+        write(&root, path, "pub fn fresh() {}\n");
+        fs::set_permissions(root.join(path), fs::Permissions::from_mode(0)).expect("close file");
+    };
+    close("src/new.rs");
+    // Root reads everything, whatever the mode says.
+    if fs::read(root.join("src/new.rs")).is_ok() {
+        return;
+    }
+    for kind in ["create", "modify"] {
+        let named = refresh(&root, kind, &["src/new.rs"]);
+        assert_eq!(named["unreadPaths"], json!(["src/new.rs"]), "{kind}");
+    }
+    for index in 0..64 {
+        close(&format!("src/b{index:02}.rs"));
+    }
+    let capped = refresh(&root, "create", &["src/new.rs"]);
+    assert_eq!(capped["unreadPaths"][0], "src/new.rs");
+    assert_eq!(capped["unreadPaths"].as_array().map(Vec::len), Some(64));
+    fs::set_permissions(root.join("src/new.rs"), fs::Permissions::from_mode(0o644))
+        .expect("open file");
+    refresh(&root, "modify", &["src/new.rs"]);
+    assert!(stored_hashes(&root).contains_key("src/new.rs"));
+}
+
 /// The discovery for another event must not drop what it cannot read just then: the watcher saw no
 /// change in those files, so nothing would bring them back.
 #[cfg(unix)]

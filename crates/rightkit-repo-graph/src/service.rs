@@ -273,6 +273,8 @@ struct ServiceInner {
     events: Vec<LifecycleEvent>,
     watchers: Vec<NativeWatcher>,
     pending_refreshes: Vec<WatchEvent>,
+    /// Replayed refreshes that named unread paths, by root, until a started watcher is told.
+    unmarked_replays: Vec<(String, Value)>,
     settling: SettleQueue,
     /// Per watched root, the highest source clock a refresh has published. A watcher's applied
     /// clock only says an event was queued; a barrier is caught up once this clock reaches it.
@@ -779,6 +781,7 @@ impl NativeService {
                 events: Vec::new(),
                 watchers: Vec::new(),
                 pending_refreshes: Vec::new(),
+                unmarked_replays: Vec::new(),
                 settling: SettleQueue::default(),
                 published_clocks: BTreeMap::new(),
                 generation_id: None,
@@ -1090,7 +1093,6 @@ impl NativeService {
         // filesystem state. Preserve those refreshes across a degraded
         // restart and replay them before taking a new snapshot; otherwise a
         // fresh watcher would incorrectly acknowledge the failed work.
-        let mut replayed = Vec::new();
         if !pending.is_empty() {
             let groups = refresh_groups(
                 pending
@@ -1107,7 +1109,13 @@ impl NativeService {
                 ) {
                     Ok(value) => {
                         self.record_generation(&value);
-                        replayed.push((group.root.clone(), value));
+                        // Held by the service: a start that fails below has no watcher to tell.
+                        if value.get("unreadPaths").is_some() {
+                            let mut inner = self.inner.lock().map_err(|_| {
+                                ServiceError::Watcher("service_state_unavailable".into())
+                            })?;
+                            inner.unmarked_replays.push((group.root.clone(), value));
+                        }
                     }
                     Err(error) => {
                         let mut inner = self.inner.lock().map_err(|_| {
@@ -1195,13 +1203,13 @@ impl NativeService {
                 }
             }
         }
-        for (root, value) in &replayed {
-            mark_unread(&mut watchers, root, value);
-        }
         let mut inner = self
             .inner
             .lock()
             .map_err(|_| ServiceError::Watcher("service_state_unavailable".into()))?;
+        for (root, value) in std::mem::take(&mut inner.unmarked_replays) {
+            mark_unread(&mut watchers, &root, &value);
+        }
         if inner.status == ServiceStatus::Draining {
             inner.active_cancellation = None;
             inner.watchers = watchers;

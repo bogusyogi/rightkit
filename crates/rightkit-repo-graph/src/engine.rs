@@ -923,8 +923,20 @@ fn incremental_refresh_locked(
     }
     let stored_hashes = view.file_hashes()?;
     keep_unread_files(root, &stored_hashes, &mut scan);
-    let unread: Vec<String> = scan
-        .unread()
+    // The event's own paths are named first: past the cap, the watcher is not told of the rest.
+    let own: Vec<String> = pending
+        .iter()
+        .chain(request.input.get("renameTo"))
+        .filter_map(Value::as_str)
+        .map(graph::normalize_path)
+        .collect();
+    let mut unread: Vec<&str> = scan.unread().collect();
+    unread.sort_by_key(|entry| {
+        !own.iter()
+            .any(|path| graph::at_or_under(path, entry) || graph::at_or_under(entry, path))
+    });
+    let unread: Vec<String> = unread
+        .into_iter()
         .take(MAX_UNREAD_PATHS)
         .map(str::to_owned)
         .collect();
@@ -3416,7 +3428,10 @@ fn names_left_out_source(
         };
     }
     for path in named {
-        if view.file_hash(&path)?.is_some() && stable_explicit_file(root, &path)?.is_none() {
+        // A new file that may not be read is not gone either: discovery names it unread.
+        if read_denied(&root.join(&path))
+            || view.file_hash(&path)?.is_some() && stable_explicit_file(root, &path)?.is_none()
+        {
             return Ok(true);
         }
     }
