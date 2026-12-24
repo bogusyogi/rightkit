@@ -57,11 +57,7 @@ pub fn inspect_page(command: String, arguments: &mut Vec<String>, also: &[&str])
         && arguments.first().is_some_and(|page| {
             page != "inspect" && (NAMES.contains(&page.as_str()) || also.contains(&page.as_str()))
         });
-    if page {
-        arguments.remove(0)
-    } else {
-        command
-    }
+    if page { arguments.remove(0) } else { command }
 }
 
 pub fn run(
