@@ -200,7 +200,8 @@ features = "host"
 features = "skill-library"
 
 [workspace.rightkit-agent-tools]
-features = "file-commands,grants-sqlite"
+# grants-sqlite leaves the SQLite provider to the host; right-ctl built here has no host, and Windows has no system SQLite.
+features = "file-commands,grants-sqlite,rightkit-db/bundled"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_reads = ["qa/go/programs", "qa/go/go.mod"]
 extra_build = [
