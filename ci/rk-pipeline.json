@@ -132,7 +132,7 @@
         "reason": "ci/asset-gated.json npm: one tooling test is skipped on win32 by design (POSIX shebang scanner fixture); the package's remaining tests and both hosts' verify still qualify it."
       },
       "rightkit-color": {
-        "version": "0.1.2",
+        "version": "0.1.3",
         "allow": [
           "allow_missing_assets"
         ],
