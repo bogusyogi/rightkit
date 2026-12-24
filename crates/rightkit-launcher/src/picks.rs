@@ -222,6 +222,14 @@ mod tests {
         assert!(found.is_some_and(|answer| answer.detail.is_none() && answer.copy == "4"));
         assert!(answer("2+2", None, false, units).is_none());
     }
+
+    #[test]
+    fn each_age_has_its_words() {
+        assert_eq!(ago_words(Age::JustNow), "just now");
+        assert_eq!(ago_words(Age::Minutes(5)), "5 min ago");
+        assert_eq!(ago_words(Age::Hours(3)), "3 h ago");
+        assert_eq!(ago_words(Age::Days(2)), "2 d ago");
+    }
 }
 
 /// Seconds since the Unix epoch, the clock of the use counts.
@@ -264,13 +272,5 @@ pub fn age(at: f64, now: f64) -> Age {
         Age::Hours((seconds / 3_600.0) as u64)
     } else {
         Age::Days((seconds / 86_400.0) as u64)
-    }
-
-    #[test]
-    fn each_age_has_its_words() {
-        assert_eq!(ago_words(Age::JustNow), "just now");
-        assert_eq!(ago_words(Age::Minutes(5)), "5 min ago");
-        assert_eq!(ago_words(Age::Hours(3)), "3 h ago");
-        assert_eq!(ago_words(Age::Days(2)), "2 d ago");
     }
 }

@@ -159,6 +159,30 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_file_is_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("rk-notch-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = PillSettings::<Test>::paths(Some(dir.clone())).expect("paths");
+        PillSettings::<Test>::FILE
+            .save(&paths, &PillSettings::<Test>::new())
+            .expect("first save");
+        assert!(PillSettings::<Test>::FILE.load(&paths).writable);
+        std::fs::write(&paths.file, b"{not settings").expect("spoil the file");
+
+        let mut keeping = Keeping::<Test>::new();
+        let mut settings = keeping
+            .load(Ok(paths.clone()), quiet)
+            .expect("defaults to run on");
+        assert!(!keeping.writable());
+        assert_eq!(keeping.login_entry(&settings), None);
+        settings.folds = false;
+        let persisted = keeping.pending(&settings).save(|| Ok(paths.clone()), quiet);
+        assert_eq!(persisted, Persisted::NotWritable);
+        assert_eq!(std::fs::read(&paths.file).expect("file"), b"{not settings");
+        std::fs::remove_dir_all(&dir).expect("clean up");
+    }
+
+    #[test]
     fn a_saved_change_becomes_the_baseline() {
         let mut keeping = Keeping::<Test>::new();
         let mut settings = PillSettings::<Test>::new();

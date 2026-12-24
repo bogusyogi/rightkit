@@ -309,7 +309,9 @@ mod tests {
         fn toggle_launcher(&self) {
             self.note("launcher");
         }
-        fn clipboard_clear(&self) {}
+        fn clipboard_clear(&self) {
+            self.note("clipboard");
+        }
         fn watch_sensors(&self) {}
         fn check_updates(&self) {}
         fn test_notification(&self) {}
@@ -368,5 +370,24 @@ mod tests {
         effects.launcher = true;
         run(NotchCommand::ToggleLauncher, &effects);
         assert_eq!(*effects.done.borrow(), ["launcher"]);
+    }
+
+    #[test]
+    fn clearing_and_forgetting_delete_only_what_is_named() {
+        let effects = Recorded::default();
+        assert_eq!(
+            run(NotchCommand::ForgetReading(None), &effects),
+            Outcome::Applied
+        );
+        assert!(effects.done.borrow().is_empty());
+        assert_eq!(
+            run(NotchCommand::ClipboardClear, &effects),
+            Outcome::Applied
+        );
+        assert_eq!(
+            run(NotchCommand::ForgetReading(Some("claude")), &effects),
+            Outcome::Applied
+        );
+        assert_eq!(*effects.done.borrow(), ["clipboard", "claude"]);
     }
 }

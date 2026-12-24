@@ -478,6 +478,22 @@ mod tests {
     }
 
     #[test]
+    fn a_session_offers_only_its_live_view_and_can_be_closed() {
+        let card = BrowserCard::Session(SignInSession {
+            id: "s".to_string(),
+            device: Device {
+                id: "m".to_string(),
+                name: "m".to_string(),
+            },
+            sites: vec!["a.test".to_string()],
+            chat: String::new(),
+        });
+        assert_eq!(card.offers(true), [Offer::Open]);
+        assert_eq!(card.offers(false), [Offer::Open]);
+        assert!(card.closable());
+    }
+
+    #[test]
     fn switching_the_feature_off_leaves_another_queues_card() {
         let queue: &'static BrowserQueue = Box::leak(Box::default());
         let host = Scripted::new();
