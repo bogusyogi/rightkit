@@ -151,6 +151,9 @@ fn bad_response() -> Failure {
 }
 
 fn status_failure(status: u16) -> Failure {
+    if (500..600).contains(&status) {
+        return unavailable();
+    }
     Failure::new(
         "google_http",
         format!("Google refused the request (HTTP {status})"),

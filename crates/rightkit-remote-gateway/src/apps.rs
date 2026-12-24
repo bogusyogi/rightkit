@@ -230,8 +230,9 @@ mod imp {
         }
         let root: Vec<u16> = format!("{}:\\\0", *drive as char).encode_utf16().collect();
         // SAFETY: `root` is NUL-terminated and outlives the call.
-        unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_REMOTE }
-        || !rightkit_fs::links_allowed(Path::new(folded), &|_| false)
+        let remote = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == DRIVE_REMOTE;
+        // A remote drive is not looked into: reading its links would contact the server.
+        remote || !rightkit_fs::links_allowed(Path::new(folded), &|_| false)
     }
 
     /// The text of `%NAME%` references replaced from the environment; an unknown name is left.

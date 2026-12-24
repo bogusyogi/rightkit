@@ -522,7 +522,7 @@ pub(crate) fn second_instance_reveals<A>(
     decider.is_none_or(|f| f(app, argv, cwd))
 }
 
-/// Holds what arrives before setup is done; [`LaunchPark::open`] hands it back once, in order.
+/// Holds what arrives before the app is ready; [`LaunchPark::open`] hands it back once, in order.
 pub(crate) struct LaunchPark<T>(Mutex<Option<Vec<T>>>);
 
 impl<T> LaunchPark<T> {
@@ -548,6 +548,13 @@ impl<T> LaunchPark<T> {
             .take()
             .unwrap_or_default()
     }
+}
+
+/// Second launches held until the app is ready, and how this app answers one.
+pub(crate) struct ParkedLaunches {
+    pub(crate) park: std::sync::Arc<LaunchPark<(Vec<String>, String)>>,
+    pub(crate) custom: Option<SecondInstanceFn<AppHandle<Wry>>>,
+    pub(crate) decider: Option<RevealDecider<AppHandle<Wry>>>,
 }
 
 /// A second launch reached the primary: its existing files go to the open-paths queue (granted by
@@ -659,6 +666,21 @@ fn note_minimized_for_idle(app: &AppHandle<Wry>, label: &str) {
 pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
     let state = app.state::<ShellState>();
     match event {
+        // The configured windows exist and the app's setup has run. A reveal before this is lost, and
+        // one that recreates `main` makes Tauri panic on the configured window's label.
+        RunEvent::Ready => {
+            if let Some(parked) = app.try_state::<ParkedLaunches>() {
+                for (argv, cwd) in parked.park.open() {
+                    on_second_launch(
+                        app,
+                        parked.custom.as_ref(),
+                        &argv,
+                        &cwd,
+                        parked.decider.as_ref(),
+                    );
+                }
+            }
+        }
         RunEvent::WindowEvent { label, event, .. } => match event {
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                 if state.modules.contains(crate::Module::WindowState) {

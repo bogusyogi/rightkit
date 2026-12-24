@@ -1423,7 +1423,8 @@ fn setup(
     }
     // 1. Single-instance arbitration, before anything heavy.
     let mut single = String::from("disabled");
-    // A forwarded launch needs `ShellState` and the open-paths queue: it waits for the end of setup.
+    // A forwarded launch needs `ShellState`, the open-paths queue and the windows: it waits until the
+    // app is ready.
     let parked = Arc::new(lifecycle::LaunchPark::new());
     let mode = lifecycle::instance_mode(
         cfg.single_instance,
@@ -1790,15 +1791,13 @@ fn setup(
         .push_all(argv.iter().map(String::as_str), &state.schemes);
     notify::set_default_app_id(&app.config().identifier);
     open_url::deliver(&argv);
-    for (argv, cwd) in parked.open() {
-        lifecycle::on_second_launch(
-            app,
-            cfg.on_second_instance.as_ref(),
-            &argv,
-            &cwd,
-            cfg.on_second_instance_reveal.as_ref(),
-        );
-    }
+    // Answered at `RunEvent::Ready` (see `lifecycle::run_event`): Tauri creates the configured windows
+    // only after plugin setup.
+    app.manage(lifecycle::ParkedLaunches {
+        park: parked,
+        custom: cfg.on_second_instance.clone(),
+        decider: cfg.on_second_instance_reveal.clone(),
+    });
     Ok(())
 }
 
