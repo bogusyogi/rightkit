@@ -85,7 +85,6 @@ rightkit-job-queue = { version = "0.6.0", path = "../rightkit-job-queue", defaul
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-sandbox = { version = "0.7.1", path = "../rightkit-sandbox", default-features = false, optional = true }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", default-features = false, optional = true }
-rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process" }
 rightkit-app-settings = { version = "0.4.7", path = "../rightkit-app-settings", default-features = false, optional = true }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar", optional = true }
 rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false, optional = true }
