@@ -1679,7 +1679,6 @@
       "scenarios": 1,
       "surface": [
         ".",
-        "./legal",
         "./package.json",
         "./styles.css"
       ],
@@ -1732,7 +1731,7 @@
       },
       "files": {
         "ci/consumers/npm/document-workspace/README.md": "1ca17b72812e15852e24d0d4514c5f5b12b7c503b933bfd8572a8b11d149a559",
-        "ci/consumers/npm/document-workspace/consumer.mjs": "8a92d47743625555912896e4ddc8b315e4864e428f8ad9f7c0e8515d97e45277",
+        "ci/consumers/npm/document-workspace/consumer.mjs": "1d7c4cfd8f4f93ff2872291a3e32adaf246e92b36d309f44b43f32d41de909ac",
         "ci/consumers/npm/document-workspace/package.json": "78da55edb27007e19f3dc1bd4b67749a5d6c4ac47ed6c8ffe03295ca24d35835",
         "ci/consumers/npm/document-workspace/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -4736,9 +4735,9 @@
       "pkId": "PK194",
       "id": "ci/consumers/rightkit-contrast/src/main.rs",
       "files": {
-        "Cargo.toml": "c0fb3c07812d33ebc9d8f2d79b094457d4b9a438de76a07344728963330a6aa3",
-        "README.md": "efb3afce9215abba6e5cab92ac73c83cecc0ad5dfc02794f2024b9802351e4f7",
-        "src/main.rs": "b406bb5d52eb80a19b15cdf7a3b02fc85eb406f5584254bf409c6a0bb5272bd6"
+        "Cargo.toml": "3a907d125e21f6dfe8606831f4953cfb36133d7cec6547967c0c23368dcf89e6",
+        "README.md": "80fb8b56eafcc2a69e789ba9ac6c2419f82127c01c1c060047d40660aaa5b4b4",
+        "src/main.rs": "c174a7c43eb7c251dabc504ce5193d917f4af47f12fa44b248e8052efc354343"
       }
     },
     "rightkit-control": {
