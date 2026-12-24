@@ -15,6 +15,7 @@ use rightkit_child_process::OutputCapture;
 use rightkit_fs::digest::sha256_file;
 use serde_json::{json, Value};
 
+use crate::peer::home;
 use crate::{argument_shows_as_written, bound_digest, shows_as_written, stop_tree, Refusal};
 
 const RUN_MAX: Duration = Duration::from_secs(10 * 60);
@@ -195,13 +196,6 @@ fn search_dirs() -> Vec<PathBuf> {
         let root = PathBuf::from(root);
         vec![root.join("System32"), root]
     }
-}
-
-fn home() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    rightkit_env::var_os(name)
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
 }
 
 fn resolve_program(name: &str) -> Result<PathBuf, Refusal> {

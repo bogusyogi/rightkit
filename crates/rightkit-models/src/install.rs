@@ -27,8 +27,8 @@ use crate::ids::ModelId;
 use crate::platform::Platform;
 use crate::spec::{safe_rel_path, Extract, FileSpec, ModelSpec, RevisionSpec};
 use crate::store::{
-    is_link, manifest_for, remove_tree, write_atomic, AliasStatus, FileRecord, PausedInstall,
-    State, Store, VerifyMode,
+    is_link, manifest_for, remove_orphan_temps, remove_tree, write_atomic, AliasStatus, FileRecord,
+    PausedInstall, State, Store, VerifyMode,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -368,6 +368,8 @@ impl Store {
         let id = id.as_str();
         let _lock = self.acquire(id, opts.lock_wait)?;
         self.reject_links(id)?;
+        // What a killed run left in any revision's staging, before space is counted.
+        remove_orphan_temps(&self.staging_root(id)?, None, true)?;
         let mut state = self.state(id)?;
         state.id = id.to_string();
 
@@ -421,11 +423,13 @@ impl Store {
             }
         }
 
-        // Disk preflight: what is still missing + 10% headroom. A pending
-        // copy needs its installed size, not its download.
+        // Disk preflight: the most this run holds at once, and never less than
+        // what stays + 10% headroom. A pending copy needs its installed size,
+        // not its download.
         // (`adoptable` cleared their `.part`/archive, so preflight counted
         // the full download + unpack for each.)
-        let (mut needed, credited) = self.preflight(&files, &staging, &mut cache);
+        let (mut needed, credited, required) =
+            self.preflight(&files, &to_copy, &staging, &mut cache);
         for (f, _) in &to_copy {
             let counted = f.bytes.unwrap_or(0) + f.installed_bytes.unwrap_or(0);
             needed = needed.saturating_sub(counted) + final_pins(f).0.unwrap_or(0);
@@ -441,12 +445,12 @@ impl Store {
             free_bytes: free,
         });
         if let Some(free) = free {
-            if needed > 0 && (free as f64) < needed as f64 * 1.1 {
+            if (free as f64) < required {
                 return Err(Error::new(
                     ErrorCode::DiskSpace,
                     format!(
                         "{id}: need ~{:.1} GB free, {:.1} GB available",
-                        needed as f64 / 1e9,
+                        required / 1e9,
                         free as f64 / 1e9
                     ),
                 ));
@@ -571,6 +575,7 @@ impl Store {
         let id = id.as_str();
         let _lock = self.acquire(id, opts.lock_wait)?;
         self.reject_links(id)?;
+        remove_orphan_temps(&self.staging_root(id)?, None, true)?;
         let mut state = self.state(id)?;
         state.id = id.to_string();
 
@@ -834,9 +839,25 @@ impl Store {
         }
     }
 
-    /// (still needed, credited) bytes for the remaining work.
-    fn preflight(&self, files: &[&FileSpec], staging: &Path, cache: &mut HashCache) -> (u64, u64) {
+    /// (still needed, credited, must be free) bytes for the remaining work.
+    ///
+    /// The last follows the order of the run: the copies first, then one file at a time. A
+    /// download is on disk twice until it commits (the `.part` and the atomic temp beside its
+    /// destination), and an archive stays while it is unpacked.
+    fn preflight(
+        &self,
+        files: &[&FileSpec],
+        copies: &[(&FileSpec, PathBuf)],
+        staging: &Path,
+        cache: &mut HashCache,
+    ) -> (u64, u64, f64) {
         let (mut needed, mut credited) = (0u64, 0u64);
+        // Signed: a finished archive or `.part` gives its space back.
+        let mut stays: i128 = copies
+            .iter()
+            .map(|(f, _)| i128::from(final_pins(f).0.unwrap_or(0)))
+            .sum();
+        let mut peak = stays;
         for f in files {
             let download = f.bytes.unwrap_or(0);
             let installed = f.installed_bytes.unwrap_or(0);
@@ -873,8 +894,26 @@ impl Store {
             };
             needed += need;
             credited += credit;
+            if copies.iter().any(|(c, _)| std::ptr::eq(*c, *f)) {
+                continue;
+            }
+            let (download, installed, part) = (
+                i128::from(download),
+                i128::from(installed),
+                i128::from(part),
+            );
+            let (at_once, kept) = if f.extract.is_none() {
+                (download - part + download, download - part)
+            } else if archive_ready {
+                (installed, installed - download)
+            } else {
+                (download - part + download.max(installed), installed - part)
+            };
+            peak = peak.max(stays + at_once);
+            stays += kept;
         }
-        (needed, credited)
+        let required = (peak as f64).max(stays as f64 * 1.1);
+        (needed, credited, required)
     }
 
     /// Move staged shared-runtime files to their shared location without ever
@@ -972,6 +1011,16 @@ impl Store {
             None
         };
         if had_previous {
+            // An earlier install may have carried a killed download's temp into the entry;
+            // `carry_own_files` would take it for the app's own.
+            let owned: Vec<String> = state
+                .revisions
+                .values()
+                .flat_map(|revision| &revision.files)
+                .chain(&records)
+                .map(|record| record.path.clone())
+                .collect();
+            remove_orphan_temps(&dest, Some(&owned), true)?;
             crate::suite::archive::drop_aside(&aside).map_err(io)?;
             // Windows refuses to move a folder while a program has a file in it open: that is a
             // model in use, reported as such, with the installed entry exactly as it was.

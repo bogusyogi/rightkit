@@ -2017,7 +2017,11 @@ impl DaemonState {
         };
         // `expose = "direct"` servers: wait for them (bounded) and put their tools in the model's tool
         // list from the first request; the catalog adopts the replacement at its next provider boundary.
-        let direct_defs = mcp_manager.direct_tools().await;
+        let mut direct_defs = mcp_manager.direct_tools().await;
+        direct_defs.retain(|def| {
+            rightkit_mcp::agent_mcp::parse_qualified_name(&def.name)
+                .is_none_or(|(server, _)| mcp_manager.is_channel_allowed(&server, &mcp_channel_for_engine))
+        });
         let direct_servers: std::collections::HashSet<String> = direct_defs
             .iter()
             .filter_map(|def| rightkit_mcp::agent_mcp::parse_qualified_name(&def.name))

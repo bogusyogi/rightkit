@@ -207,6 +207,30 @@ impl Default for McpManager {
     }
 }
 
+/// The rows a server name stands for. Gates get the name from a qualified tool name, where it is
+/// lower case with `_` for every other character, while the rows are kept under the configured
+/// name: `My-Server` must be found as `my_server`, or its limits would not apply. The row kept
+/// under exactly this name comes first. A name that is already in its cleaned form can come from
+/// any server that shares it, so their rows follow; dispatch refuses such a name, and the channel
+/// and mutating gates take the strictest row.
+fn rows_for<'a, T>(
+    rows: &'a HashMap<String, T>,
+    server_name: &str,
+) -> impl Iterator<Item = &'a T> + 'a {
+    let exact = rows.get_key_value(server_name);
+    let cleaned = sanitize_tool_name(server_name, "");
+    let shared = exact.is_none() || cleaned == format!("mcp__{server_name}__");
+    exact.map(|(_, row)| row).into_iter().chain(
+        rows.iter()
+            .filter(move |(name, _)| {
+                shared
+                    && exact.is_none_or(|(own, _)| own != *name)
+                    && sanitize_tool_name(name, "") == cleaned
+            })
+            .map(|(_, row)| row),
+    )
+}
+
 impl McpManager {
     pub fn set_elicitation_handler(
         &self,
@@ -835,12 +859,12 @@ impl McpManager {
 
     /// Return the configured trust policy for a server.
     pub fn trust_policy(&self, server_name: &str) -> Option<&McpTrustPolicy> {
-        self.trust_policies.get(server_name)
+        rows_for(&self.trust_policies, server_name).next()
     }
 
     /// Return the configured runtime channel permissions for a server.
     pub fn channel_permissions(&self, server_name: &str) -> Option<&McpChannelPermissions> {
-        self.channel_permissions.get(server_name)
+        rows_for(&self.channel_permissions, server_name).next()
     }
 
     /// Whether a server may be used by the active UI/remote channel.
@@ -849,25 +873,21 @@ impl McpManager {
     /// existing `.mcp.json` files. Operators can opt into narrower policy by setting one or more
     /// explicit allowed channel ids.
     pub fn is_channel_allowed(&self, server_name: &str, channel: &str) -> bool {
-        let Some(permissions) = self.channel_permissions(server_name) else {
-            return true;
-        };
-        if permissions.allowed_channels.is_empty() {
-            return true;
-        }
-        permissions
-            .allowed_channels
-            .iter()
-            .any(|allowed| allowed.eq_ignore_ascii_case(channel))
+        rows_for(&self.channel_permissions, server_name).all(|permissions| {
+            permissions.allowed_channels.is_empty()
+                || permissions
+                    .allowed_channels
+                    .iter()
+                    .any(|allowed| allowed.eq_ignore_ascii_case(channel))
+        })
     }
 
     /// Whether a server allows tools that are not explicitly read-only.
     ///
     /// Servers without a channel-permissions row keep legacy behavior and allow all tool calls.
     pub fn is_mutating_allowed(&self, server_name: &str) -> bool {
-        self.channel_permissions(server_name)
-            .map(|permissions| permissions.allow_mutating)
-            .unwrap_or(true)
+        rows_for(&self.channel_permissions, server_name)
+            .all(|permissions| permissions.allow_mutating)
     }
 
     /// Whether a discovered tool can be invoked under the server's mutating-call policy.
@@ -1126,10 +1146,15 @@ impl McpManager {
                     continue;
                 }
                 let normalized = sanitize_tool_name(server, &tool.name);
-                // Reject empty normalized fragments (e.g., tool name sanitizes to empty).
-                if parse_qualified_name(&normalized).is_none() {
+                // Reject a name that does not lead back to its server: an empty fragment, or a
+                // server such as `foo-`, whose tools would read as those of `foo`. Dispatch
+                // cannot call them, and the gates would ask for the wrong server's limits.
+                let leads_back = parse_qualified_name(&normalized).is_some_and(|(part, _)| {
+                    sanitize_tool_name(server, "") == format!("mcp__{part}__")
+                });
+                if !leads_back {
                     eprintln!(
-                        "[mcp] rejecting tool with empty normalized name: server='{}' original='{}' -> '{}'",
+                        "[mcp] rejecting tool whose name does not lead back to its server: server='{}' original='{}' -> '{}'",
                         server, tool.name, normalized
                     );
                     continue;
