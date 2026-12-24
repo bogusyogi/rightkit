@@ -7,7 +7,9 @@
 //! document enables and ticks the ones that apply through [`set_native_menu_state`].
 
 use rightkit_logs::Level;
-use rightkit_tauri_shell::menu::{set_scoped_state, MenuBridge, MenuEntry, MenuOverride, OverrideRole};
+use rightkit_tauri_shell::menu::{
+    set_scoped_state, MenuBridge, MenuEntry, MenuOverride, OverrideRole,
+};
 use tauri::{AppHandle, Manager, Wry};
 
 use super::DocumentHost;
@@ -103,13 +105,20 @@ pub fn check(id: &str, label: &str) -> MenuEntry {
 pub fn tab_items(next: &str, previous: &str) -> Vec<MenuEntry> {
     vec![
         MenuEntry::accel(&format!("{PREFIX}-event:next-tab"), next, "Ctrl+Tab"),
-        MenuEntry::accel(&format!("{PREFIX}-event:prev-tab"), previous, "Ctrl+Shift+Tab"),
+        MenuEntry::accel(
+            &format!("{PREFIX}-event:prev-tab"),
+            previous,
+            "Ctrl+Shift+Tab",
+        ),
     ]
 }
 
 /// `MenuSpec::settings`: the id and key equivalent of the Settings item.
 pub fn settings_item() -> (String, String) {
-    (format!("{PREFIX}-event:open-settings"), "CmdOrCtrl+,".into())
+    (
+        format!("{PREFIX}-event:open-settings"),
+        "CmdOrCtrl+,".into(),
+    )
 }
 
 /// Undo, Redo and Quit, routed through the page so editors and the unsaved-changes gate see them.
@@ -150,8 +159,14 @@ mod tests {
 
     #[test]
     fn accelerators_spell_the_replayed_keys() {
-        assert_eq!(Shortcut::ReopenClosed.accelerator().as_deref(), Some("CmdOrCtrl+Shift+T"));
-        assert_eq!(Shortcut::ToggleSidebar.accelerator().as_deref(), Some("CmdOrCtrl+\\"));
+        assert_eq!(
+            Shortcut::ReopenClosed.accelerator().as_deref(),
+            Some("CmdOrCtrl+Shift+T")
+        );
+        assert_eq!(
+            Shortcut::ToggleSidebar.accelerator().as_deref(),
+            Some("CmdOrCtrl+\\")
+        );
         assert_eq!(Shortcut::Replace.accelerator(), None);
     }
 }

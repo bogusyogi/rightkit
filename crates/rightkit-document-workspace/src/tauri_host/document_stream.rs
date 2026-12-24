@@ -52,8 +52,14 @@ mod tests {
 
     #[test]
     fn an_image_that_opens_also_streams() {
-        assert_eq!(policy().max_bytes_for(Path::new("scan.png")), MAX_IMAGE_BYTES);
+        assert_eq!(
+            policy().max_bytes_for(Path::new("scan.png")),
+            MAX_IMAGE_BYTES
+        );
         assert_eq!(policy().max_bytes_for(Path::new("book.pdf")), MAX_PDF_BYTES);
-        assert_eq!(policy().max_bytes_for(Path::new("letter.docx")), MAX_BINARY_BYTES);
+        assert_eq!(
+            policy().max_bytes_for(Path::new("letter.docx")),
+            MAX_BINARY_BYTES
+        );
     }
 }

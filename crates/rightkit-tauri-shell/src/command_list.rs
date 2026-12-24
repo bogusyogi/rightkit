@@ -211,13 +211,7 @@ pub const GROUPS: &[(&str, &[&str], &[&str])] = &[
             "rightkit_models_remove",
         ],
     ),
-    (
-        "rk-crash",
-        &["crash"],
-        &[
-            "rightkit_crash_window_error",
-        ],
-    ),
+    ("rk-crash", &["crash"], &["rightkit_crash_window_error"]),
     (
         "rk-pdf-host",
         &["pdf-host"],
