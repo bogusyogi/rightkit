@@ -13135,7 +13135,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-gen-client"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rightkit-engine-host",
  "rightkit-fs",
@@ -14608,8 +14608,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-video-gen"
+version = "0.1.0"
+dependencies = [
+ "rightkit-engine-host",
+ "rightkit-job-queue",
+ "rightkit-media-gen-client",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-video-project"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "rightkit-app-settings",
