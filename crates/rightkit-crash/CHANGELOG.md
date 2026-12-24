@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive, moved from a host, not compiled: `crash_dir_in`. (bogusyogi/coderight#567)
+
 ## 0.4.6
 
 - Additive, moved from a host, not compiled: `panic_location`, `run_off_thread` and `dump_helper::run_if_requested`. (bogusyogi/prana#774)

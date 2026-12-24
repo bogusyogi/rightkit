@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive, moved from a host, not compiled: `Dictation::held`, `VoiceFailure::{refused_caller, joined_start, joined_stop}` and `dictation::settings::open_mic_privacy`: which failure a host command answers. (bogusyogi/coderight#567)
+
 ## 0.5.5
 
 - Moved from a host, written, not compiled: `voice_card` (`Card`, `Phase`) over `SessionEventFrame`, and `card_feed` (`CardFeed`). `SessionRoute` can be serialised.

@@ -103,6 +103,8 @@ pub mod supervised_probe;
 pub mod supervision;
 pub mod supervisor;
 pub mod supervisor_record;
+/// Calls to a program's own sibling host behind an off switch.
+pub mod switched_host;
 mod takeover_watch;
 pub mod thread_window;
 pub mod ticker;
