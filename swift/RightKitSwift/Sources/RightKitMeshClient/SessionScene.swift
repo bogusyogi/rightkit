@@ -1,3 +1,18 @@
+/// Whether a screen may watch now: only an app that is in front and unlocked.
+public struct FrontWatch: Equatable, Sendable {
+    public let watching: Bool
+
+    public init(inFront: Bool, locked: Bool) {
+        watching = inFront && !locked
+    }
+
+    /// Runs `watch` once, when watching is allowed.
+    @MainActor
+    func run(_ watch: @MainActor () async -> Void) async {
+        if watching { await watch() }
+    }
+}
+
 #if canImport(SwiftUI)
 import SwiftUI
 
@@ -35,7 +50,27 @@ private struct SpotSessionScene<Picture>: ViewModifier {
     }
 }
 
+private struct FrontWatchScene: ViewModifier {
+    let locked: Bool
+    let watch: @MainActor () async -> Void
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        let front = FrontWatch(inFront: phase.isInFront, locked: locked)
+        content.task(id: front) { await front.run(watch) }
+    }
+}
+
 extension View {
+    /// Runs `watch` only while the app is in front and unlocked. It is cancelled when either stops being so
+    /// and started again when both hold.
+    @MainActor
+    public func watchesWhileInFront(
+        locked: Bool, _ watch: @escaping @MainActor () async -> Void
+    ) -> some View {
+        modifier(FrontWatchScene(locked: locked, watch: watch))
+    }
+
     /// Reads the session's frames only while the app is in front, and drops typed text when the app or the
     /// view goes away.
     @MainActor

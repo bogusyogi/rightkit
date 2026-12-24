@@ -420,6 +420,63 @@ impl<R: Runtime> UserHotkeys<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::test::MockRuntime;
+
+    /// A gated set whose settings cannot be read without failing the test.
+    fn unreadable(session: fn() -> HostSession) -> &'static UserHotkeys<MockRuntime> {
+        let config = UserHotkeyConfig {
+            store: || panic!("a refused session read the settings"),
+            default_toggle: "Ctrl+Shift+V",
+            default_cancel: "Ctrl+Esc",
+            default_open_hub: "Ctrl+,",
+            send_chord: "Ctrl+Alt+V",
+            hold_threshold: Duration::from_millis(1),
+            toggle_guard_ms: 0,
+            send_guard_ms: 0,
+            keyboard: KeyboardTiming {
+                arm_delay_ms: 0,
+                cancel_debounce_ms: 0,
+            },
+            injected_tag: 1,
+            install_thread: "hooks",
+            feature_name: "Speech",
+            conflict_message: "taken",
+            conflict_event: "conflict",
+            emit: |_, _, _| Ok(()),
+            shell: |_| panic!("a refused session asked for the shell"),
+            open_hub: |_| {},
+        };
+        Box::leak(Box::new(UserHotkeys::new(config).gated(ShortcutGate {
+            session,
+            unavailable: "unavailable",
+            inactive: "inactive",
+        })))
+    }
+
+    #[test]
+    fn a_refused_session_reaches_neither_registration_nor_the_settings() {
+        let app = tauri::test::mock_app();
+        let test: fn() -> HostSession = || HostSession {
+            test: true,
+            hidden: false,
+        };
+        let hidden: fn() -> HostSession = || HostSession {
+            test: false,
+            hidden: true,
+        };
+        for session in [test, hidden] {
+            let hotkeys = unreadable(session);
+            assert_eq!(
+                hotkeys.register(app.handle()),
+                Err("unavailable".to_string())
+            );
+            let patch = serde_json::json!({ "hotkey_toggle": "Ctrl+K" });
+            assert_eq!(
+                hotkeys.apply_patch(app.handle(), patch, None).err(),
+                Some("unavailable".to_string())
+            );
+        }
+    }
 
     #[test]
     fn a_test_or_hidden_session_registers_nothing() {

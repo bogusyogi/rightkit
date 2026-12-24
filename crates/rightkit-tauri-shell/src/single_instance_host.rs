@@ -189,6 +189,16 @@ impl LaunchRoute {
         self.known(self.named().as_deref())
     }
 
+    /// The page this launch asks a running copy to show: none for a background launch.
+    pub fn asked(&self) -> Option<String> {
+        self.asked_by(&launch_args())
+    }
+
+    fn asked_by(&self, args: &[String]) -> Option<String> {
+        (!args.iter().any(|a| a == self.background_flag))
+            .then(|| self.known(argument_after(args, self.flag).as_deref()))
+    }
+
     fn of_message(&self, message: &InstanceMessage) -> Option<String> {
         (message.action.as_deref() == Some(self.action)).then(|| {
             self.known(
@@ -208,10 +218,10 @@ impl LaunchRoute {
         on_page: impl Fn(String) + Send + Sync + 'static,
     ) -> ClaimOutcome {
         let mut message = InstanceMessage::from_process();
-        if !self.background() {
+        if let Some(page) = self.asked() {
             message = message
                 .with_action(self.action)
-                .with_arg(self.argument, self.requested());
+                .with_arg(self.argument, page);
         }
         SingleInstance::claim_with(identifier, message, move |message| {
             if let Some(page) = self.of_message(&message) {
@@ -418,6 +428,14 @@ mod tests {
         assert_eq!(argument_after(&args, "--page").as_deref(), Some("files"));
         assert_eq!(argument_after(&args[..2], "--page"), None);
         assert_eq!(argument_after(&args, "--other"), None);
+    }
+
+    #[test]
+    fn a_background_launch_asks_the_running_copy_for_no_page() {
+        let args = ["app", "--page", "files", "--background"].map(str::to_owned);
+        assert_eq!(ROUTE.asked_by(&args), None);
+        assert_eq!(ROUTE.asked_by(&args[..3]).as_deref(), Some("files"));
+        assert_eq!(ROUTE.asked_by(&args[..1]).as_deref(), Some("home"));
     }
 
     #[test]

@@ -1082,6 +1082,9 @@ impl Shell {
         self,
         on_second_instance: impl Fn(&AppHandle<Wry>, &[String], &str) + Send + Sync + 'static,
     ) -> TauriPlugin<Wry> {
+        if self.cfg.owner_session {
+            lifecycle::note_tester();
+        }
         let app_id = self.cfg.app_id;
         PluginBuilder::<Wry>::new("rightkit-single-instance")
             .setup(move |app, _api| {
@@ -1190,6 +1193,9 @@ fn policy_covers(only: Option<&str>, label: &str) -> bool {
 /// Build the plugin for `cfg`, honouring `cfg.modules`. Shared by [`Shell::plugin`] and
 /// [`ShellPluginBuilder::build`].
 pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
+    if cfg.owner_session {
+        lifecycle::note_tester();
+    }
     let modules = cfg.modules;
     let mut nav_policy = cfg.nav.clone();
     for scheme in &cfg.extra_internal_schemes {

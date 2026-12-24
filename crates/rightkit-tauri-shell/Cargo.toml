@@ -187,6 +187,23 @@ harness = false
 name = "relaunch"
 harness = false
 
+# A real app whose first run is skipped: also a real event loop.
+[[test]]
+name = "first_run_skip"
+harness = false
+required-features = ["resident-attach"]
+
+# A real app launched for a tester, each case in a process of its own.
+[[test]]
+name = "unset_owner_launch"
+harness = false
+
+# Its own program is the companion child of the view.
+[[test]]
+name = "owned_view_guard"
+harness = false
+required-features = ["companion"]
+
 # The child process of the engine tests in src/engine.rs. A test target, so that `--tests` builds it; run by itself it
 # greets, reads an empty input and ends.
 [[test]]
