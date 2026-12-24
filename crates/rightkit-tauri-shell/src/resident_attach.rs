@@ -807,6 +807,43 @@ impl<H: ResidentHost> ResidentAttach<H> {
         }
         blocking(local).await.map(Reply::Local)
     }
+
+    /// [`ResidentAttach::route`] for local work that must hold a ticket before it is queued:
+    /// `begin` runs on the calling task, only without an engine, and `run` takes its ticket to
+    /// the blocking pool.
+    pub async fn route_ticketed<K, T, B, F>(
+        &'static self,
+        method: &'static str,
+        params: Value,
+        begin: B,
+        run: F,
+    ) -> Result<Reply<T>, String>
+    where
+        K: Send + 'static,
+        T: Send + 'static,
+        B: FnOnce() -> Result<K, String> + Send,
+        F: FnOnce(K) -> Result<T, String> + Send + 'static,
+    {
+        ticketed(self.resident(), self.remote(method, params), begin, run).await
+    }
+}
+
+/// `remote` does nothing until it is awaited, so local work never calls the engine.
+async fn ticketed<K, T>(
+    resident: bool,
+    remote: impl std::future::Future<Output = Result<Reply<T>, String>>,
+    begin: impl FnOnce() -> Result<K, String>,
+    run: impl FnOnce(K) -> Result<T, String> + Send + 'static,
+) -> Result<Reply<T>, String>
+where
+    K: Send + 'static,
+    T: Send + 'static,
+{
+    if resident {
+        return remote.await;
+    }
+    let ticket = begin()?;
+    blocking(move || run(ticket)).await.map(Reply::Local)
 }
 
 /// A child this process runs itself while no engine does. Keep it in a `static`.
@@ -969,6 +1006,42 @@ mod tests {
         assert!(child.with_held(|held| assert_eq!(*held, 1)));
         assert_eq!(child.take(), Some(1));
         assert_eq!(child.take(), None);
+    }
+
+    #[test]
+    fn ticketed_work_takes_its_ticket_only_without_an_engine_and_before_it_runs() {
+        fn outcome(
+            resident: bool,
+            begun: Result<u8, String>,
+        ) -> (Result<Value, String>, Vec<&'static str>) {
+            static STEPS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+            let step = |name: &'static str| STEPS.lock().unwrap_or_else(|e| e.into_inner()).push(name);
+            let reply = tauri::async_runtime::block_on(ticketed(
+                resident,
+                async move {
+                    step("remote");
+                    Ok(Reply::Remote(json!("engine")))
+                },
+                move || {
+                    step("begin");
+                    begun
+                },
+                move |ticket: u8| {
+                    step("run");
+                    Ok(ticket)
+                },
+            ));
+            let value = reply.map(|reply| serde_json::to_value(reply).unwrap_or_default());
+            let steps = std::mem::take(&mut *STEPS.lock().unwrap_or_else(|e| e.into_inner()));
+            (value, steps)
+        }
+
+        assert_eq!(outcome(true, Ok(7)), (Ok(json!("engine")), vec!["remote"]));
+        assert_eq!(outcome(false, Ok(7)), (Ok(json!(7)), vec!["begin", "run"]));
+        assert_eq!(
+            outcome(false, Err("refused".to_string())),
+            (Err("refused".to_string()), vec!["begin"])
+        );
     }
 
     #[test]
