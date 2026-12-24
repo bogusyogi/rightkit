@@ -42,6 +42,13 @@ Errors are a code and a message: `bad_input`, `backup_inside_store`, `backup_tar
 `restore_in_progress`, `restore_failed`, `restore_receipt_failed`, `restore_recovery_failed`, `store_fence_lost`,
 `io_error`, `db_error`, `internal`, `unknown_method`.
 
+## Content plan stores
+
+`ContentPlanStore::new(&host, &catalog)` implements `CalendarStore`, `DraftStore`, `HookTestStore`,
+`VariantStore` and `SignatureStore` of rightkit-content-plan. The application's `StoreHost` supplies the open
+connection, the channel lookup and write transaction on that connection, and the job state of a stored publish
+job status.
+
 ## Limits
 
 - The whole snapshot copy is bounded by the database busy timeout (five seconds by default, as

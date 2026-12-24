@@ -18,6 +18,8 @@ path = "src/lib.rs"
 rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false }
 rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "digest"] }
 rightkit-spend = { version = "0.2.5", path = "../rightkit-spend" }
+rightkit-content-plan = { version = "0.3.0", path = "../rightkit-content-plan" }
+rightkit-platform-rules = { version = "0.2.0", path = "../rightkit-platform-rules" }
 rightkit-social-publish = { version = "0.2.0", path = "../rightkit-social-publish" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
