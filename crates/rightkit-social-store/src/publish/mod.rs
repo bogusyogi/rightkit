@@ -76,6 +76,14 @@ impl ChannelLookup for PublishStore {
     }
 }
 
+struct ClearOnDrop<'a>(&'a Cell<bool>);
+
+impl Drop for ClearOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 impl WriteTxn for PublishStore {
     fn write_txn(&self, body: &mut dyn FnMut() -> Result<(), Fail>) -> Result<(), Fail> {
         // A body that runs inside a transaction of this store joins it.
@@ -84,9 +92,9 @@ impl WriteTxn for PublishStore {
         }
         let tx = rightkit_db::write_txn_unchecked(&self.conn).map_err(db_err)?;
         self.in_txn.set(true);
-        let out = body();
-        self.in_txn.set(false);
-        out?;
+        // Cleared on a panic too: a flag left set would run later writes outside any transaction.
+        let _clear = ClearOnDrop(&self.in_txn);
+        body()?;
         tx.commit().map_err(db_err)
     }
 }
