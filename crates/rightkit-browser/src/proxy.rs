@@ -6,9 +6,10 @@
 //! rebinding), or a request that bypassed page interception (workers), can
 //! therefore never reach a blocked address. With a per-request callback or a
 //! destination filter set, every plain-HTTP request, and a CONNECT to a pair
-//! the session has not recorded as passing `Connect`, gets the page check here
-//! first (resource type `Connect`), so traffic page interception never sees
-//! cannot pass a callback `Deny` (#925).
+//! no page check of the session allowed, gets the page check here first
+//! (resource type `Connect`), so traffic page interception never sees cannot
+//! pass a callback `Deny` (#925). A CONNECT to a pair a page check allowed is
+//! not decided again, whoever opens it: see the gap named in the changelog.
 use crate::policy::BlockReason;
 use crate::policy::Guard;
 use std::collections::HashSet;
@@ -958,21 +959,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_allowed_image_does_not_open_the_tunnel_to_an_unapproved_host() {
+    async fn a_plain_http_request_is_decided_whatever_a_page_check_saw_on_the_pair() {
         let (port, _accepted) = listener().await;
         let (network, _) = recording(|r| {
-            if r.resource_type == "Connect" && r.host != "allowed.example" {
+            if r.resource_type == "Connect" {
                 PolicyDecision::Deny("site_not_approved".into())
             } else {
                 PolicyDecision::Default
             }
         });
         let h = Harness::start(network.allow_host("other.example")).await;
-        let url = format!("https://other.example:{port}/pixel.png");
-        h.guard.check_request(&url, "Image").await.unwrap();
-        let status = h.connect(&format!("other.example:{port}")).await;
-        assert!(status.contains("403"), "{status}");
-        // A plain-HTTP request is decided by itself, whatever the page check saw on the pair.
         let url = format!("http://other.example:{port}/x");
         h.guard.check_request(&url, "Document").await.unwrap();
         assert!(h

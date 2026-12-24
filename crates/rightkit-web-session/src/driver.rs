@@ -89,9 +89,12 @@ pub struct NodeInfo {
 /// cannot carry it to an address of its own choosing. Scripts, styles, images and fonts may still
 /// come from any public address, because a sign-in page needs them; that is the one request kind
 /// a page can use to send a short value out (an image address), and the owner's approval of the
-/// sites is what bounds it. With `scripts` on (strict destinations, off by default) a script or
-/// worker script with a host is held to the approved sites too, so a page cannot pull code from an
-/// address of its own choosing. `None` lets the crate's own rules decide.
+/// sites is what bounds it. One leak is wider than that and is open (audit 028-1): an allowed
+/// image from evil:443 records the host and port as allowed; a worker can then POST page data
+/// there, because page interception does not see a worker's requests. With `scripts` on (strict
+/// destinations, off by default) a script or worker script with a host is held to the approved
+/// sites too, so a page cannot pull code from an address of its own choosing. `None` lets the
+/// crate's own rules decide.
 pub(crate) fn request_denied(
     resource_type: &str,
     scheme: &str,

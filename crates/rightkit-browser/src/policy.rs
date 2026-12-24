@@ -957,18 +957,17 @@ pub(crate) struct Guard {
     pub admission: Option<AdmissionHook>,
     pub network: NetworkPolicy,
     pub events: Option<EventSink>,
-    /// Tunnel `(host, port)` pairs of this session's allowed `https`, `wss` and `ws` page requests
-    /// that also passed as a `Connect` request; the proxy does not decide those CONNECTs again
-    /// (#925). Plain-`http` proxy requests are always decided.
+    /// This session's `(host, port)` pairs a page request check allowed; the proxy does not
+    /// decide those CONNECTs again (#925). Plain-`http` proxy requests are always decided.
     pub page_allowed: Mutex<HashSet<(String, u16)>>,
     /// Set for a consented real-profile session: typing into a password field is refused.
     pub consented: std::sync::atomic::AtomicBool,
 }
 
-/// The `(host, port)` the proxy is asked to CONNECT to for this request; plain `http` has none.
-fn tunnel_pair(url: &str) -> Option<(String, u16)> {
+/// The `(host, port)` an allowed networked request leaves for, keyed as the proxy sees it.
+fn networked_pair(url: &str) -> Option<(String, u16)> {
     let parsed = url::Url::parse(url).ok()?;
-    if !matches!(parsed.scheme(), "https" | "ws" | "wss") {
+    if !matches!(parsed.scheme(), "http" | "https" | "ws" | "wss") {
         return None;
     }
     let host = normalize_host(parsed.host_str()?);
@@ -1026,21 +1025,12 @@ impl Guard {
         Ok(())
     }
 
-    /// Whether a caller's rule can refuse a proxied connection, beyond the address pin.
-    fn decides_proxied(&self) -> bool {
-        self.network.allow_request.is_some() || self.network.destinations.is_some()
-    }
-
-    /// [`NetworkPolicy::check`] for a request page interception saw. Its tunnel `(host, port)`
-    /// is recorded only if a `Connect` to it would pass too: an allowed image must not open the
-    /// address to a worker's `POST`.
+    /// [`NetworkPolicy::check`] for a request page interception saw. An allowed networked
+    /// request records its `(host, port)` for this session.
     pub async fn check_request(&self, url: &str, kind: &str) -> Result<(), BlockReason> {
         self.network.check(url, kind).await?;
-        if let Some((host, port)) = tunnel_pair(url).filter(|_| self.decides_proxied()) {
-            let connect = connect_url(&host, port);
-            if self.network.check(&connect, "Connect").await.is_ok() {
-                self.page_allowed.lock().unwrap().insert((host, port));
-            }
+        if let Some(pair) = networked_pair(url) {
+            self.page_allowed.lock().unwrap().insert(pair);
         }
         Ok(())
     }
@@ -1056,7 +1046,7 @@ impl Guard {
         port: u16,
         url: Option<&str>,
     ) -> Result<Vec<IpAddr>, BlockReason> {
-        let decide = self.decides_proxied()
+        let decide = (self.network.allow_request.is_some() || self.network.destinations.is_some())
             && (url.is_some()
                 || !self
                     .page_allowed
