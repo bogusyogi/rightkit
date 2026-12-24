@@ -27,6 +27,8 @@ const focusSafe =
   (e) => {
     e.preventDefault();
     e.stopPropagation();
+    // Main button only: a right or middle press must not run the command.
+    if (e.button !== 0) return;
     void fn();
   };
 
@@ -73,6 +75,7 @@ export function TBtn({
           : (e) => {
               e.preventDefault();
               e.stopPropagation();
+              if (e.button !== 0) return;
               void onRun();
             }
       }

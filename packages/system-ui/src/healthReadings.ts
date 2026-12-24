@@ -1,4 +1,6 @@
-import { isWindows, type HealthReading } from "./api.js";
+import { useState } from "react";
+import { isWindows, type DiskIndexHealth, type DiskIndexStatus, type HealthAlert, type HealthReading } from "./api.js";
+import { useVisiblePoll } from "./visiblePoll.js";
 
 /** Warning as the notch counts it: failed self-assessment, a critical warning, or media errors. */
 export function isWarning(reading: HealthReading): boolean {
@@ -22,4 +24,15 @@ export function healthSeries(history: HealthReading[], pick: (r: HealthReading) 
     const value = pick(r);
     return value == null ? [] : [{ at: r.at, value }];
   });
+}
+
+/** The newest alerts of one disk, in the order the host lists them. */
+export const alertsOf = (alerts: readonly HealthAlert[], disk: HealthAlert["disk"] | null, limit = 10): HealthAlert[] =>
+  alerts.filter((alert) => alert.disk === disk).slice(0, limit);
+
+/** What is wrong with the disk index; null while it is healthy, unknown or unreadable. */
+export function useUnhealthyIndex(read: () => Promise<DiskIndexStatus>, ms: number): DiskIndexHealth | null {
+  const [health, setHealth] = useState<DiskIndexHealth | null>(null);
+  useVisiblePoll(read, ms, (outcome) => setHealth(outcome.ok && outcome.value.health?.state === "unhealthy" ? outcome.value.health : null));
+  return health;
 }

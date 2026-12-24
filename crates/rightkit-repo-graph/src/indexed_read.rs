@@ -415,6 +415,44 @@ impl<'a> Slice<'a> {
         Ok((out, hit_limit))
     }
 
+    /// Every node a lost target could be re-anchored to from `previous`: the
+    /// ones naming its portable id or fingerprint, and those carrying text,
+    /// which is compared after the load. A partial set could call one of
+    /// several matches the only one.
+    fn anchors(&mut self, previous: &Value) -> Result<(), BlueprintError> {
+        let field = |keys: &[&str]| {
+            keys.iter()
+                .find_map(|key| previous.get(*key).and_then(Value::as_str))
+        };
+        let fingerprint = field(&["fingerprint", "contentFingerprint"])
+            .map(str::to_owned)
+            .or_else(|| field(&["text"]).map(crate::reanchor::anchor_fingerprint));
+        let mut needles: Vec<String> = [
+            field(&["portableId", "entityPortableId"]),
+            fingerprint.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|value| Value::from(value).to_string())
+        .collect();
+        if needles.is_empty() {
+            return Ok(());
+        }
+        needles.push("\"text\":".to_owned());
+        for needle in needles {
+            let ids = column(
+                self.conn,
+                &format!("SELECT id FROM symbols WHERE instr(evidence, ?1) > 0 OR instr(extra, ?1) > 0 UNION SELECT COALESCE(node_id, 'file:' || path) FROM files WHERE instr(evidence, ?1) > 0 OR instr(extra, ?1) > 0 UNION SELECT id FROM annotation_nodes WHERE instr(payload, ?1) > 0 LIMIT {}", NODE_CAP + 1),
+                [needle],
+            )?;
+            if ids.len() > NODE_CAP {
+                self.capped = true;
+            }
+            self.ensure_all(&ids)?;
+        }
+        Ok(())
+    }
+
     fn search_slice(
         &mut self,
         query: &str,
@@ -602,6 +640,11 @@ pub(crate) fn load(
                 seeds.extend(matched);
             }
         }
+        if request.method == Operation::Resolve {
+            if let Some(previous) = request.input.get("previousEvidence") {
+                slice.anchors(previous)?;
+            }
+        }
         if seeds.is_empty() && matches!(request.method, Operation::Architecture | Operation::Recall)
         {
             slice.overview()?;
@@ -735,4 +778,45 @@ pub(crate) fn note(read: &IndexedRead) -> Value {
         "edges": read.generation.edges.len(),
         "complete": read.generation.complete,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{Bounds, CancellationToken, Deadline};
+
+    #[test]
+    fn a_resolve_with_previous_evidence_loads_what_it_can_be_re_anchored_to() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let db = root.path().join("graph.db");
+        let mut conn = store::open_store(Some(&db)).expect("store");
+        let stored = store::Generation {
+            schema_version: Some(graph::GRAPH_SCHEMA_VERSION),
+            provider: Some(json!({"id": "native-rust"})),
+            manifest: Some(json!({"generationId": "g"})),
+            nodes: vec![
+                json!({"id": "renamed", "kind": "function", "name": "renamed",
+                "path": "src/a.rs", "generationId": "g",
+                "evidence": [{"portableId": "bp:symbol:1"}]}),
+            ],
+            ..Default::default()
+        };
+        store::save_generation(&mut conn, &stored).expect("saved");
+        drop(conn);
+        let mut request = BlueprintRequest::new("q", Operation::Resolve, "repo");
+        request.input["target"] = json!("gone");
+        request.input["previousEvidence"] = json!({"portableId": "bp:symbol:1"});
+        let context = RequestContext {
+            scope: request.scope().expect("scope"),
+            deadline: Deadline::from_millis(20_000, request.method).expect("deadline"),
+            cancellation: CancellationToken::new(),
+            bounds: Bounds::default(),
+        };
+        let read = load(&db, &request, &context).expect("load");
+        assert!(read
+            .generation
+            .nodes
+            .iter()
+            .any(|node| node.id == "renamed"));
+    }
 }

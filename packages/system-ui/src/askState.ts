@@ -1,7 +1,7 @@
 // One conversation with the agent: the thread's tail, sending a question and trying it again, and each task's progress
 // until its answer arrives, with the devices the messages came from named. The host owns the commands and the devices
 // it can name; the screen owns the words the errors fall back to, the markup and the classes.
-import { useCallback, useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type FormEvent, type KeyboardEvent, type SetStateAction } from "react";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
 import type { ThreadMessage, ThreadPage } from "./taskRecords.js";
 
@@ -242,4 +242,61 @@ export function useAskConversation({ client, words: t }: { client: AskClient; wo
     submit,
     setFormError,
   };
+}
+
+/** One question and its answer, without a thread: `failed` when it was not taken, could not be read or came back empty. */
+export function useSingleAsk(client: Pick<AskClient, "ask" | "result">) {
+  const latest = useRef(client);
+  latest.current = client;
+  const [text, setText] = useState("");
+  const [taskId, setTaskId] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!taskId) return;
+    let live = true;
+    const settle = (reply?: string) => {
+      if (reply) setAnswer(reply);
+      else setFailed(true);
+      setTaskId(null);
+    };
+    const timer = window.setInterval(() => {
+      void latest.current.result(taskId)
+        .then((response) => { if (live && response.finished) settle(response.result?.text?.trim()); })
+        .catch(() => { if (live) settle(); });
+    }, QUESTION_POLL_MS);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [taskId]);
+  const ask = () => {
+    const prompt = text.trim();
+    if (!prompt || taskId) return;
+    setAnswer(null);
+    setFailed(false);
+    void latest.current.ask(prompt, newRequestId()).then((receipt) => setTaskId(receipt.task_id)).catch(() => setFailed(true));
+  };
+  return { text, setText, asking: taskId !== null, canAsk: text.trim() !== "" && taskId === null, answer, failed, ask };
+}
+
+/** Where a message was sent from: this device, one whose name is known, or another. */
+export function messageOrigin(state: Pick<AskState, "thisDevice" | "deviceNames">, id: string): { kind: "here" | "other" } | { kind: "named"; name: string } {
+  if (id === state.thisDevice) return { kind: "here" };
+  return Object.hasOwn(state.deviceNames, id) ? { kind: "named", name: state.deviceNames[id] } : { kind: "other" };
+}
+
+/** What still hangs on a message: its send that failed, and its task while no agent has replied to it. */
+export function messageProgress(state: Pick<AskState, "pending" | "replied" | "tasks">, message: ThreadMessage): { failedSend?: PendingAsk; task?: TaskProgress } {
+  return {
+    failedSend: state.pending.find((ask) => ask.requestId === message.message_id && ask.error !== null),
+    task: message.author.kind === "person" && message.task_id && !state.replied.has(message.task_id) ? state.tasks[message.task_id] : undefined,
+  };
+}
+
+/** Ctrl+Enter or Cmd+Enter submits the form of a text area. */
+export function submitOnModEnter(event: KeyboardEvent<HTMLTextAreaElement>): void {
+  if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
+  event.preventDefault();
+  event.currentTarget.form?.requestSubmit();
 }

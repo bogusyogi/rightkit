@@ -314,10 +314,16 @@ fn book_emails() -> BTreeMap<String, String> {
 
 /// The name an email address implies: the organisation in its domain ("Orthiclabs" for
 /// `x@orthiclabs.com`), or "Personal" for a mail provider's address. None for anything else.
+/// In a domain such as `right.co.uk`, `co` is part of the suffix, so the label before it is used.
 fn email_base_name(email: &str) -> Option<String> {
     let domain = email.rsplit_once('@')?.1.trim().to_ascii_lowercase();
     let labels: Vec<&str> = domain.split('.').filter(|l| !l.is_empty()).collect();
-    let org = *labels.get(labels.len().checked_sub(2)?)?;
+    const SECOND_LEVEL: &[&str] = &["co", "com", "org", "net", "ac", "gov", "edu"];
+    let mut at = labels.len().checked_sub(2)?;
+    if at > 0 && SECOND_LEVEL.contains(labels.get(at)?) {
+        at -= 1;
+    }
+    let org = *labels.get(at)?;
     const PERSONAL: &[&str] = &[
         "gmail",
         "googlemail",
@@ -477,4 +483,22 @@ pub fn account_of_config(config: &Path) -> Option<String> {
         cache.insert(path, (key, answer.clone()));
         answer
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_two_part_suffix_is_not_taken_for_the_organisation() {
+        for (email, name) in [
+            ("a@right.co.uk", "Right"),
+            ("a@mail.right.com.au", "Right"),
+            ("a@yahoo.co.uk", "Personal"),
+            ("a@orthiclabs.com", "Orthiclabs"),
+            ("a@eng.orthiclabs.com", "Orthiclabs"),
+        ] {
+            assert_eq!(email_base_name(email).as_deref(), Some(name), "{email}");
+        }
+    }
 }

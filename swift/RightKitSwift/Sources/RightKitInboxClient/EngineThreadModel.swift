@@ -41,6 +41,11 @@ public final class EngineThreadModel {
         self.askMethod = askMethod
     }
 
+    public var canSend: Bool { !sending && !draft.isEmpty }
+
+    /// Whether the thread was read and holds no message yet.
+    public var isEmptyThread: Bool { loaded && messages.isEmpty && error == nil }
+
     public func run() async {
         while !Task.isCancelled {
             await refresh()

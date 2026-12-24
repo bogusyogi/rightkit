@@ -168,11 +168,52 @@ public struct SettingsLauncherConfig: Codable, Equatable, Sendable {
         return !row.shortcut.isEmpty || !row.alias.isEmpty
     }
 
+    /// The trimmed alias to add, or nil when nothing is typed or it has a problem.
+    public static func newAlias(_ existing: [Alias], shortcut: String, alias: String) -> Alias? {
+        guard aliasTyped(shortcut: shortcut, alias: alias),
+            newAliasIssue(existing, shortcut: shortcut, alias: alias) == nil
+        else { return nil }
+        return trimmed(shortcut, alias)
+    }
+
     /// The problem a new alias would have next to the existing ones; nil while nothing is typed.
     public static func newAliasIssue(_ existing: [Alias], shortcut: String, alias: String) -> AliasIssue? {
         if !aliasTyped(shortcut: shortcut, alias: alias) { return nil }
         let candidate = existing + [Alias(shortcut: shortcut, alias: alias)]
         return aliasIssue(candidate, candidate.count - 1)
+    }
+}
+
+/// The launcher lists while they are edited, next to what is saved.
+public struct SettingsLauncherDraft: Sendable, Equatable {
+    public var config: SettingsLauncherConfig
+    private let saved: SettingsLauncherConfig
+
+    public init(_ raw: String) {
+        saved = SettingsLauncherConfig.parse(raw)
+        config = saved
+    }
+
+    public var isDirty: Bool { config != saved }
+    public var canSave: Bool { isDirty && config.aliasesUsable }
+    /// The text to save.
+    public var text: String { config.trimmingAliases().json() }
+
+    /// One text of a row. A row that is gone reads empty and takes no text, since a field can
+    /// outlive its row by one update.
+    public subscript<Row>(
+        list: WritableKeyPath<SettingsLauncherConfig, [Row]>, index: Int, field: WritableKeyPath<Row, String>
+    ) -> String {
+        get { config[keyPath: list].indices.contains(index) ? config[keyPath: list][index][keyPath: field] : "" }
+        set {
+            guard config[keyPath: list].indices.contains(index) else { return }
+            config[keyPath: list][index][keyPath: field] = newValue
+        }
+    }
+
+    public mutating func remove<Row>(_ index: Int, from list: WritableKeyPath<SettingsLauncherConfig, [Row]>) {
+        guard config[keyPath: list].indices.contains(index) else { return }
+        config[keyPath: list].remove(at: index)
     }
 }
 

@@ -17,6 +17,59 @@ public protocol AdminApprovalKey: ApprovalSigning {
     func forgetPassword(computer: String)
 }
 
+extension ApprovalKeyStore: AdminApprovalKey {}
+
+/// Setting up this phone's approval key and offering its public half to the paired computers.
+@MainActor @Observable
+public final class ApprovalKeyEnrolment {
+    public private(set) var fingerprint: String?
+    public private(set) var problem: String?
+
+    private let key: ApprovalKeyStore
+    private let client: any ApprovalMeshClient
+    private let peers: @MainActor () -> [Peer]
+    private let noneReached: String
+
+    public init(
+        key: ApprovalKeyStore, client: any ApprovalMeshClient, peers: @escaping @MainActor () -> [Peer],
+        noneReached: String
+    ) {
+        self.key = key
+        self.client = client
+        self.peers = peers
+        self.noneReached = noneReached
+    }
+
+    public func refresh() {
+        fingerprint = key.isEnrolled ? (try? key.publicKeyData()).map { key.fingerprint(of: $0) } : nil
+    }
+
+    /// Replaces any key with a new one and offers it to every computer.
+    public func enrol() {
+        do {
+            fingerprint = key.fingerprint(of: try key.enrol())
+            problem = nil
+            Task { await offer() }
+        } catch {
+            problem = key.failureMessage(for: error)
+        }
+    }
+
+    public func offer() async {
+        guard let publicKey = try? key.publicKeyData() else { return }
+        var reached = false
+        for peer in peers() {
+            if (try? await client.adminOfferKey(peer: peer, publicKey: publicKey)) != nil { reached = true }
+        }
+        problem = reached || peers().isEmpty ? nil : noneReached
+    }
+
+    public func remove() {
+        key.remove()
+        refresh()
+    }
+}
+
 public struct AdminApprovalWording: Sendable {
     public let reason: @Sendable (_ command: String, _ machine: String) -> String
     public let notConfirmed: String
@@ -68,7 +121,7 @@ public final class AdminApprovalFlow {
     }
 
     public private(set) var stage: Stage = .review
-    /// What the owner is typing. The host clears it when the view goes away.
+    /// What the owner is typing. `sceneChanged(active:)` drops it.
     public var password = ""
     public private(set) var notice: String?
     public private(set) var triesLeft: Int
@@ -94,6 +147,11 @@ public final class AdminApprovalFlow {
         triesLeft = request.triesLeft
         remember = key.remembers(computer: computer.id)
         notice = request.lastError == "wrong_password" ? wording.wrongPassword : nil
+    }
+
+    /// Drops a typed password when the app or the view goes away.
+    public func sceneChanged(active: Bool) {
+        if !active { password = "" }
     }
 
     private func usesSavedPassword(_ needsPassword: Bool) -> Bool {

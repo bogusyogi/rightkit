@@ -18,19 +18,11 @@ public enum RightKitClaudeProfileFiles {
 
     /// The suffix of an extra profile's directory name, such as `work` in `.claude-work`.
     public static func slug(fromDirectoryName name: String) -> String? {
-        let prefix = directoryPrefix + "-"
-        guard name.hasPrefix(prefix) else { return nil }
-        let slug = String(name.dropFirst(prefix.count))
-        return slug.isEmpty ? nil : slug
+        RightKitProfileNames.slug(from: name, base: directoryPrefix)
     }
 
     public static func isProfileDirectory(_ url: URL, fileManager: FileManager = .default) -> Bool {
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else { return false }
-        return markers.contains {
-            fileManager.fileExists(atPath: url.appendingPathComponent($0).path)
-        }
+        RightKitProfileNames.isProfileDirectory(url, markers: markers, fileManager: fileManager)
     }
 
     public static func keychainSuffix(forPath path: String) -> String {

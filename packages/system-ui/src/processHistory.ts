@@ -73,3 +73,6 @@ export function recordProcessHistory(history: ProcessHistory, rows: ProcessRow[]
     history.delete(id);
   }
 }
+
+/** The disk rates of the samples that have one. */
+export const diskRates = (samples: readonly ProcessSample[]): number[] => samples.flatMap((s) => (s.disk == null ? [] : [s.disk]));

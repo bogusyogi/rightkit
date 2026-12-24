@@ -199,3 +199,29 @@ pub fn record_text(text: &str, sender: &str) {
     kept.truncate(MAX_ITEMS);
     write(&mut kept);
 }
+
+/// The newest received files as rows of path and detail, at most `limit`, texts left out.
+/// `name` words the file, `from` its sender and `ago` the Unix time it arrived.
+pub fn file_rows(
+    entries: Vec<Entry>,
+    limit: usize,
+    name: impl Fn(&str) -> String,
+    from: impl Fn(&str) -> String,
+    ago: impl Fn(u64) -> String,
+) -> Vec<(String, String)> {
+    entries
+        .into_iter()
+        .filter(|e| e.text.is_none())
+        .take(limit)
+        .map(|e| {
+            let mut detail = name(&e.path);
+            if !e.sender.is_empty() {
+                detail.push_str(&format!("  \u{b7}  {}", from(&e.sender)));
+            }
+            if e.at_ms > 0 {
+                detail.push_str(&format!("  \u{b7}  {}", ago(e.at_ms / 1000)));
+            }
+            (e.path, detail)
+        })
+        .collect()
+}

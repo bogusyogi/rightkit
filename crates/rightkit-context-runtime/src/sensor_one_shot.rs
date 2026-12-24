@@ -9,6 +9,7 @@ use rightkit_repo_graph::sensor_key::{SensorLanguage, SensorTier};
 use rightkit_sandbox::{ResourceAuthority, ResourceProfile, Sandbox, SandboxCommand};
 
 use crate::sensor_compile_control::{analyser_policy, AnalyserSpec, CompilerSet};
+use crate::sensor_program::tool_program;
 
 pub const ONE_SHOT_TOOL_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -64,18 +65,33 @@ pub fn run_tool(
     file: &Path,
     compilers: &CompilerSet,
 ) -> OneShotToolResult {
+    let found = match tool_program(tool.program) {
+        Ok(found) => found,
+        Err(refused) => {
+            stderr_line!("[sensor] {refused}");
+            return OneShotToolResult {
+                tool: tool.name,
+                tier: tool.tier,
+                complete: false,
+                exit_code: None,
+                stdout: String::new(),
+            };
+        }
+    };
     let spec = AnalyserSpec {
-        program: tool.program.into(),
-        args: tool
-            .args
-            .iter()
-            .map(|arg| (*arg).into())
+        program: found.program,
+        args: found
+            .leading_args
+            .into_iter()
+            .chain(tool.args.iter().map(|arg| (*arg).into()))
             .chain([file.as_os_str().to_owned()])
             .collect(),
         cwd: root.to_path_buf(),
         helpers: Vec::new(),
         rustright_client: None,
-        read_roots: vec![root.to_path_buf()],
+        read_roots: std::iter::once(root.to_path_buf())
+            .chain(found.read_roots)
+            .collect(),
         write_roots: Vec::new(),
         env: Vec::new(),
     };

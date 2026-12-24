@@ -35,6 +35,21 @@ final class TranscriptContentTests: XCTestCase {
         XCTAssertTrue(normalized.hasPrefix("see [src/main.swift](host://open?ref="))
     }
 
+    func testLinksInsideCodeStayUntouched() {
+        let normalizer = MessageLinkNormalizer(fileScheme: "host")
+        for code in [
+            "run `curl https://example.com/x` now",
+            "run `cat src/main.swift` now",
+            "``a `src/main.swift` b``",
+            "~~~\nsee src/main.swift\n~~~",
+            "```sh\ncurl https://example.com/x",
+            "````\n```\n`src/main.swift`\n````",
+        ] {
+            XCTAssertEqual(normalizer.normalize(code), code)
+        }
+        XCTAssertTrue(normalizer.normalize("```\nx\n```\nsee `src/main.swift`").contains("[src/main.swift](host://"))
+    }
+
     func testDisplayStripsBeforeItCuts() {
         XCTAssertEqual(TerminalOutputSanitizer.display("\u{1B}[31mred\u{1B}[0m", limit: 2), "re")
     }

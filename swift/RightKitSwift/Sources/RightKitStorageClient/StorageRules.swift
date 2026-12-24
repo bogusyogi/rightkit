@@ -229,6 +229,18 @@ public extension StorageHealthReading {
     }
 }
 
+/// How full a volume is, from its used share.
+public enum StorageUsageLevel: Equatable, Sendable {
+    case ok, warn, bad
+
+    public init(usedFraction: Double) {
+        self = usedFraction >= 0.85 ? .bad : usedFraction >= 0.6 ? .warn : .ok
+    }
+}
+
+/// The smallest sizes a listing can be filtered to, in bytes; 0 is any size.
+public let storageMinSizeChoices: [Int64] = [0, 100_000_000, 1_000_000_000, 10_000_000_000]
+
 /// The readings that carry a value, as points in time order of the history, for one metric.
 public func storageHealthSeries(
     _ history: [StorageHealthReading], _ pick: (StorageHealthReading) -> Double?

@@ -692,3 +692,72 @@ pub fn active_device_rows(listed: &serde_json::Value) -> Vec<serde_json::Value> 
         })
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod active_device_rows_tests {
+    use serde_json::{Value, json};
+
+    use super::active_device_rows;
+
+    #[test]
+    fn keeps_only_active_rows_in_order() {
+        let listed = json!({"devices": [
+            {"name": "a", "state": "active"},
+            {"name": "b", "state": "pending"},
+            {"name": "c", "state": "active"},
+            {"name": "d", "state": "revoked"},
+        ]});
+        let names: Vec<Value> = active_device_rows(&listed)
+            .iter()
+            .map(|row| row["name"].clone())
+            .collect();
+        assert_eq!(names, vec![json!("a"), json!("c")]);
+    }
+
+    #[test]
+    fn reshapes_to_six_fields_and_drops_the_rest() {
+        let listed = json!({"devices": [{
+            "name": "Laptop", "state": "active", "deviceId": "d1", "platform": "macos",
+            "role": "owner", "linkUp": true, "secret": "not shown",
+        }]});
+        assert_eq!(
+            active_device_rows(&listed),
+            vec![json!({
+                "name": "Laptop", "online": true, "deviceId": "d1", "platform": "macos",
+                "role": "owner", "state": "active",
+            })]
+        );
+    }
+
+    #[test]
+    fn online_is_true_only_for_a_boolean_true_link() {
+        let listed = json!({"devices": [
+            {"state": "active", "linkUp": false},
+            {"state": "active"},
+            {"state": "active", "linkUp": "true"},
+        ]});
+        let online: Vec<Value> = active_device_rows(&listed)
+            .iter()
+            .map(|row| row["online"].clone())
+            .collect();
+        assert_eq!(online, vec![json!(false), json!(false), json!(false)]);
+    }
+
+    #[test]
+    fn missing_fields_stay_null_and_the_row_stays() {
+        let listed = json!({"devices": [{"state": "active"}]});
+        assert_eq!(
+            active_device_rows(&listed),
+            vec![json!({
+                "name": null, "online": false, "deviceId": null, "platform": null,
+                "role": null, "state": "active",
+            })]
+        );
+    }
+
+    #[test]
+    fn no_devices_array_gives_no_rows() {
+        assert!(active_device_rows(&json!({})).is_empty());
+        assert!(active_device_rows(&json!({"devices": "active"})).is_empty());
+    }
+}

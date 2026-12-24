@@ -65,7 +65,38 @@ export interface TaskClient {
 
 const REFRESH_MS = 5_000;
 const PAGE_SIZE = 200;
-const ENDED_STATUSES = new Set(["succeeded", "answered", "completed", "failed", "error", "cancelled"]);
+
+/** What a task is doing, whichever spelling the host used. */
+export type TaskState =
+  | "waitingForEngine" | "accepted" | "starting" | "running" | "waitingForUser" | "waitingForDevice" | "finishing" | "uncertain" | "done" | "failed" | "cancelled";
+
+const TASK_STATES: Record<string, TaskState> = {
+  "": "waitingForEngine",
+  accepted: "accepted",
+  leased: "starting",
+  running: "running",
+  waiting_for_user: "waitingForUser",
+  waiting_user: "waitingForUser",
+  "waiting-user": "waitingForUser",
+  "waiting-device": "waitingForDevice",
+  "cancel-requested": "finishing",
+  uncertain: "uncertain",
+  succeeded: "done",
+  answered: "done",
+  completed: "done",
+  failed: "failed",
+  error: "failed",
+  cancelled: "cancelled",
+};
+
+/** The state a status stands for; null for one the page does not know. */
+export const taskStateOf = (status: string): TaskState | null => (Object.hasOwn(TASK_STATES, status) ? TASK_STATES[status] : null);
+
+/** The host's word for a status; an unknown one is shown as it was sent, with spaces. */
+export function taskStateText(status: string, words: Record<TaskState, string>): string {
+  const state = taskStateOf(status);
+  return state ? words[state] : status.replace(/[_-]/g, " ");
+}
 
 /** The status a task row is in: the engine's status, else its state, else nothing. */
 export function taskStatusOf(row: TaskRow): string {
@@ -84,7 +115,8 @@ export function taskResultText(row: TaskRow): string | null {
 
 /** Whether a task can still be cancelled: the engine knows it, it has not finished and its status has not ended. */
 export function taskIsOpen(row: TaskRow): boolean {
-  return Boolean(row.task) && row.task?.finished !== true && !ENDED_STATUSES.has(taskStatusOf(row));
+  const state = taskStateOf(taskStatusOf(row));
+  return Boolean(row.task) && row.task?.finished !== true && state !== "done" && state !== "failed" && state !== "cancelled";
 }
 
 /** Every task, read page by page; a task listed again replaces its earlier row. */
