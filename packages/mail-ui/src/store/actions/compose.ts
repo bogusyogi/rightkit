@@ -159,10 +159,7 @@ export async function resolveComposeSignature(
   accountId: string,
   fetchSignature: (accountId: string) => Promise<string> = getSignature,
 ): Promise<string> {
-  const cached =
-    state.aliasSigs[from] ??
-    state.accountSigs[from] ??
-    state.accountSigs[accountId];
+  const cached = state.aliasSigs[from] ?? state.accountSigs[accountId];
   if (cached !== undefined) return cached;
   if (accountId === state.activeAccount) return state.signature;
   return fetchSignature(accountId);
@@ -235,9 +232,10 @@ export function composeActions(get: StoreGet): ComposeActions {
     sigFor: (from, accountId) => {
       const s = get();
       const targetAccount = accountId || s.activeAccount || from;
+      // Never `accountSigs[from]`: another account's address can be one this account sends as, and the
+      // account of the message decides the signature.
       return (
         s.aliasSigs[from] ??
-        s.accountSigs[from] ??
         s.accountSigs[targetAccount] ??
         (targetAccount === s.activeAccount ? s.signature : "")
       );
@@ -279,14 +277,19 @@ export function composeActions(get: StoreGet): ComposeActions {
       get().openDraft(draft);
     },
     openCompose: () => {
-      const s = get();
-      if (!s.activeAccount) return;
-      const from = s.defaultAlias || s.activeAccount;
-      const sig = s.sigFor(from, s.activeAccount);
-      s.openDraft(baseCompose(s.activeAccount, {
-        from,
-        ...(sig ? seeded("\n\n", sig, "") : {}),
-      }));
+      const { activeAccount: accountId, defaultAlias } = get();
+      if (!accountId) return;
+      const open = (from: string) => {
+        const sig = get().sigFor(from, accountId);
+        get().openDraft(baseCompose(accountId, { from, ...(sig ? seeded("\n\n", sig, "") : {}) }));
+      };
+      if (!defaultAlias || defaultAlias === accountId) return open(accountId);
+      // The chosen default is one value for the app: it counts only where this account can send as it.
+      const openAs = (list: SendAsInfo[]) =>
+        open(list.some((a) => a.email === defaultAlias) ? defaultAlias : accountId);
+      const known = sendAs.get(accountId);
+      if (known) openAs(known);
+      else void fetchSendAs(accountId).then(openAs);
     },
     openComposeTo: (to, subject, body, bodyHtml) => {
       const s = get();
