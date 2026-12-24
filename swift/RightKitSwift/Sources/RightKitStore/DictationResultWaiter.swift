@@ -19,6 +19,22 @@ public struct DictationResultRecord: Equatable, Sendable {
     }
 }
 
+/// What a recording owner's failure code says.
+public enum DictationFailureReason: Equatable, Sendable {
+    case notRecording
+    /// The recording the command named has already ended.
+    case sessionEnded
+    case other
+
+    public init(code: String) {
+        switch code {
+        case "not_recording": self = .notRecording
+        case "session_mismatch": self = .sessionEnded
+        default: self = .other
+        }
+    }
+}
+
 /// Why a stop asked of another process produced no transcript.
 public enum DictationStopRequestError: Error, Equatable, Sendable {
     case rejected
@@ -32,7 +48,7 @@ public enum DictationStopRequestError: Error, Equatable, Sendable {
         switch error {
         case .timedOut: self = .timedOut
         case let .failed(code):
-            self = code == "not_recording" || code == "session_mismatch" ? .notRecording : .failed(code: code)
+            self = DictationFailureReason(code: code) == .other ? .failed(code: code) : .notRecording
         case .cancelled: self = .cancelled
         case .staleResult: self = .staleResult
         }

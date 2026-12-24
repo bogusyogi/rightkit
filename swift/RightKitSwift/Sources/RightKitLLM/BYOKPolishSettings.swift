@@ -28,6 +28,10 @@ public final class BYOKPolishSettings: ObservableObject {
         savedProviders = Set(states.filter { $0.1 == .saved }.map(\.0))
         unreadableProviders = Set(states.filter { $0.1 == .unreadable }.map(\.0))
     }
+    /// A blank entry has nothing to save.
+    public nonisolated static func canSave(_ key: String) -> Bool {
+        !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     public func save(_ key: String, for provider: String) {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         do {

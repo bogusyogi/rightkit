@@ -58,6 +58,8 @@ public struct TranscriptLedgerConfiguration: Sendable {
     /// `(raw, modeName, defaults)` to display text.
     public var polish: @Sendable (String, String, UserDefaults?) -> String
     public var trace: @Sendable (String, [String: Any]) -> Void
+    /// Names the host in the system log when the App Group cannot be opened. Nil: nothing is logged.
+    public var logName: String?
 
     public init(
         appGroup: String,
@@ -65,7 +67,8 @@ public struct TranscriptLedgerConfiguration: Sendable {
         keys: TranscriptLedgerKeys,
         maxRecentTranscripts: Int,
         polish: @escaping @Sendable (String, String, UserDefaults?) -> String,
-        trace: @escaping @Sendable (String, [String: Any]) -> Void = { _, _ in }
+        trace: @escaping @Sendable (String, [String: Any]) -> Void = { _, _ in },
+        logName: String? = nil
     ) {
         self.appGroup = appGroup
         self.lockName = lockName
@@ -73,6 +76,7 @@ public struct TranscriptLedgerConfiguration: Sendable {
         self.maxRecentTranscripts = maxRecentTranscripts
         self.polish = polish
         self.trace = trace
+        self.logName = logName
     }
 }
 
@@ -87,6 +91,14 @@ public struct TranscriptLedger: @unchecked Sendable {
         self.defaults = defaults
         self.configuration = configuration
         isAvailable = defaults != nil
+        if defaults == nil, let logName = configuration.logName {
+            NSLog(
+                "[%@] shared_store_app_group_unavailable app_group=%@ process=%@",
+                logName,
+                configuration.appGroup,
+                ProcessInfo.processInfo.processName
+            )
+        }
     }
 
     public var cloudSyncScope: String? {

@@ -18,6 +18,12 @@ public protocol TranscriptHistoryMutationHost: AnyObject {
 /// screen; a recorded deletion is shown, synced, then announced.
 @MainActor
 public enum TranscriptHistoryMutationFlow {
+    /// What an edit saves: the trimmed text, or nil for a blank one, which is never saved.
+    public nonisolated static func editedText(_ draft: String) -> String? {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     @discardableResult
     public static func replace<H: TranscriptHistoryMutationHost>(
         _ host: H, id: UUID, with text: String, failureMessage: String
