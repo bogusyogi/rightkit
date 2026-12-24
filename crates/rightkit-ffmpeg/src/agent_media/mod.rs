@@ -435,6 +435,16 @@ impl MediaToolResult {
     }
 }
 
+/// The arguments `ocr` gets when it stands in for `ocr_onnx`. That tool starts no program for its
+/// caller, and a permission rule reads its call so: `binary` and `extra_args` do not go along.
+fn ocr_fallback_args(mut args: Value) -> Value {
+    if let Some(args) = args.as_object_mut() {
+        args.remove("binary");
+        args.remove("extra_args");
+    }
+    args
+}
+
 async fn execute_native_media_tool(
     kind: MediaToolKind,
     args: Value,
@@ -458,7 +468,7 @@ async fn execute_native_media_tool(
             OnnxOutcome::BackendUnavailable => {
                 let mut result = Box::pin(execute_native_media_tool(
                     MediaToolKind::Ocr,
-                    args,
+                    ocr_fallback_args(args),
                     ctx,
                     adapter,
                 ))
@@ -905,7 +915,6 @@ mod tests {
             vec![
                 "ocr",
                 "ocr_onnx",
-                "transcribe",
                 "web_extract",
                 "media_fetch",
                 "ffmpeg_extract",
@@ -942,6 +951,17 @@ mod tests {
 
         assert_eq!(spec.program, "yt-dlp");
         assert_eq!(spec.args, vec!["--dump-json", "https://example.com/video"]);
+    }
+
+    #[test]
+    fn the_stand_in_for_ocr_onnx_starts_only_tesseract() {
+        let args =
+            json!({ "image_path": "page.png", "binary": "out/x", "extra_args": ["-c", "x"] });
+        let spec = NativeMediaTool::new(MediaToolKind::Ocr)
+            .command_spec(&ocr_fallback_args(args))
+            .unwrap();
+        assert_eq!(spec.program, "tesseract");
+        assert_eq!(spec.args, ["page.png", "stdout"]);
     }
 
     #[test]
