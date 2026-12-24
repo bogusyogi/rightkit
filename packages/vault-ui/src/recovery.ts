@@ -5,6 +5,9 @@
  */
 import type { EngineCall } from "./engine.js";
 
+/** The file extension of a sealed backup, without the dot (the engine's `EXTENSION` in the sync driver's `backup.rs`). */
+export const BACKUP_EXTENSION = "rkbackup";
+
 /** The commands of the recovery client. */
 export type RecoveryCommand = "vault.backup.export" | "vault.backup.restore" | "vault.recovery.kit" | "vault.recovery.rotate" | "vault.recovery.setup" | "vault.recovery.status";
 
