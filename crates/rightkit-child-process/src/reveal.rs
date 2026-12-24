@@ -42,6 +42,12 @@ const RUNNABLE_EXTENSIONS: &[&str] = &[
     "lnk", "url", "scf", "cpl", "dll", "jar", "desktop", "sh", "run", "appimage",
 ];
 
+/// More extensions that are refused on a macOS exFAT or FAT volume only, where every file carries
+/// the execute bit, so macOS may run these. Elsewhere they open as text.
+const FAT_SCRIPT_EXTENSIONS: &[&str] = &[
+    "bash", "csh", "fish", "ksh", "pl", "py", "pyc", "pyw", "rb", "tcsh", "term", "terminal", "zsh",
+];
+
 /// What to do with a path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevealAction {
@@ -187,9 +193,18 @@ pub fn plan(
 }
 
 /// Whether the system would run `canonical` rather than show it: a runnable extension, an
-/// execute permission bit on a Unix file, or an application bundle directory. The bit is ignored
-/// for a file with an extension on a macOS exFAT or FAT volume, where every file carries it.
+/// execute permission bit on a Unix file, or an application bundle directory. On a macOS exFAT or
+/// FAT volume every file carries the bit, so a file with an extension is judged by
+/// [`is_fat_script`] instead.
 fn is_runnable(canonical: &Path) -> bool {
+    #[cfg(unix)]
+    let fat_volume = on_fat_volume(canonical);
+    #[cfg(not(unix))]
+    let fat_volume = false;
+    is_runnable_on(canonical, fat_volume)
+}
+
+fn is_runnable_on(canonical: &Path, fat_volume: bool) -> bool {
     if canonical.is_dir() {
         // A folder is runnable only when it is a real application or workflow bundle. A folder
         // named `chart.js`, `highlight.js` or `Foo.app` without a bundle is opened as a folder.
@@ -204,16 +219,28 @@ fn is_runnable(canonical: &Path) -> bool {
     let mode_runs = std::fs::metadata(canonical).is_ok_and(|meta| {
         use std::os::unix::fs::PermissionsExt;
         let has_extension = canonical.extension().is_some_and(|ext| !ext.is_empty());
-        meta.is_file()
-            && execute_bit_runs(
-                meta.permissions().mode(),
-                has_extension,
-                on_fat_volume(canonical),
-            )
+        meta.is_file() && execute_bit_runs(meta.permissions().mode(), has_extension, fat_volume)
     });
     #[cfg(not(unix))]
     let mode_runs = false;
-    extension_runs || mode_runs
+    extension_runs || mode_runs || (fat_volume && canonical.is_file() && is_fat_script(canonical))
+}
+
+/// A script by its extension or a leading `#!`. A file that cannot be read counts as one.
+fn is_fat_script(path: &Path) -> bool {
+    use std::io::Read;
+    let listed = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| FAT_SCRIPT_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()));
+    if listed {
+        return true;
+    }
+    let mut head = Vec::new();
+    match std::fs::File::open(path).and_then(|file| file.take(2).read_to_end(&mut head)) {
+        Ok(_) => head == b"#!",
+        Err(_) => true,
+    }
 }
 
 #[cfg(unix)]
@@ -607,6 +634,41 @@ mod tests {
         assert!(execute_bit_runs(0o755, false, true));
         assert!(execute_bit_runs(0o755, true, false));
         assert!(!execute_bit_runs(0o644, false, false));
+    }
+
+    #[test]
+    fn a_fat_volume_refuses_scripts_and_not_documents() {
+        let root = temp("fat-script");
+        let file = |name: &str, body: &[u8]| {
+            let path = root.join(name);
+            fs::write(&path, body).unwrap();
+            path
+        };
+        for name in [
+            "a.terminal",
+            "a.term",
+            "a.ZSH",
+            "a.bash",
+            "a.pl",
+            "a.py",
+            "a.fish",
+        ] {
+            let script = file(name, b"x");
+            assert!(is_runnable_on(&script, true), "{name}");
+            assert!(!is_runnable_on(&script, false), "{name}");
+        }
+        let shebang = file("notes.txt", b"#!/bin/sh\n");
+        assert!(is_runnable_on(&shebang, true));
+        assert!(!is_runnable_on(&shebang, false));
+        let documents: [(&str, &[u8]); 3] = [
+            ("photo.jpg", b"\xff\xd8"),
+            ("empty.txt", b""),
+            ("one.txt", b"#"),
+        ];
+        for (name, body) in documents {
+            assert!(!is_runnable_on(&file(name, body), true), "{name}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]

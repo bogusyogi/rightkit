@@ -10,8 +10,9 @@
 //      next daily run retries; nothing is half-applied).
 //   3. chrome-update --apply (all pins, digests from the official archives, patch bumps and the qa cascade).
 //   4. Refresh the pnpm lockfile and run the focused checks (publish contract tests, chrome-pins agreement, qa-chrome
-//      type check). A red check reverts every file the update touched and files an issue.
-//   5. Commit only the files the update writes (any other change in the checkout refuses the commit) and push, then run
+//      type check). A red check restores the files the update wrote, leaves every other change, and files an issue.
+//   5. Commit only what the update wrote, on main at the commit it started from (any other change in the checkout,
+//      another branch or a moved HEAD refuses the commit) and push, then run
 //      the publication loops for the bumped units: crates rightkit-browser (its pre-flight
 //      builds and runs the browser fixture against the new Chrome locally) and npm @rightkit/qa-chrome / @rightkit/qa.
 //   6. Any unit that does not publish is reported in a GitHub issue in bogusyogi/rightkit with the loop's lines; the new
@@ -20,7 +21,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { stageUpdate } from "./chrome-update.mjs";
+import { applyUpdate, restoreUpdate, stableVersion, stageUpdate, updateLedger } from "./chrome-update.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const NODE = process.execPath;
@@ -44,6 +45,7 @@ function fileIssue(title, body) {
 
 function idleReason() {
   if (git("status", "--porcelain", "--untracked-files=all").out.trim()) return "the primary checkout has modified or untracked files";
+  if (git("rev-parse", "--abbrev-ref", "HEAD").out.trim() !== "main") return "the primary checkout is not on main";
   git("fetch", "-q", "origin");
   if (git("rev-parse", "HEAD").out.trim() !== git("rev-parse", "origin/main").out.trim()) return "HEAD is not origin/main";
   if (fs.existsSync(PIPELINE_LOCK)) {
@@ -58,34 +60,45 @@ async function main() {
   log("check", { code: check.code, result: check.out.trim() });
   if (check.code === 0) return 0;
   if (check.code !== 3) { fileIssue("Chrome for Testing daily check failed", `\`chrome-update.mjs --check\` exited ${check.code}:\n\n\`\`\`\n${tail(check.out)}\n\`\`\``); return 1; }
+  // Taken before the clean check, so an edit after that check is seen as someone else's.
+  const ledger = updateLedger(ROOT);
   const busy = idleReason();
   if (busy) { log("deferred", { reason: busy }); return 0; }
 
   const before = git("rev-parse", "HEAD").out.trim();
-  const apply = sh(NODE, [path.join(ROOT, "scripts", "ci", "chrome-update.mjs"), "--apply"], { env: { RUNNER_TEMP: "/Volumes/D/scratch/rk-chrome-update" } });
-  log("apply", { code: apply.code, out: tail(apply.out, 12) });
-  const revert = () => { git("checkout", "--", "."); log("reverted", { to: before }); };
-  if (apply.code !== 0) { revert(); fileIssue("Chrome for Testing update could not be applied", `\`chrome-update.mjs --apply\`:\n\n\`\`\`\n${tail(apply.out)}\n\`\`\``); return 1; }
+  const revert = () => { const files = restoreUpdate(ROOT, ledger); log("reverted", { to: before, files, left: ledger.edited() }); };
+  const lines = [];
+  try {
+    await applyUpdate({ root: ROOT, version: await stableVersion(), ledger, log: (line) => lines.push(line), tmp: fs.mkdtempSync(path.join(LOG_DIR, "rk-chrome-update-")) });
+    log("apply", { code: 0, out: tail(lines.join("\n"), 12) });
+  } catch (error) {
+    const out = tail([...lines, error.message].join("\n"));
+    log("apply", { code: 1, out });
+    revert();
+    fileIssue("Chrome for Testing update could not be applied", `\`chrome-update.mjs\` apply:\n\n\`\`\`\n${out}\n\`\`\``);
+    return 1;
+  }
   const version = JSON.parse(fs.readFileSync(path.join(ROOT, "ci", "chrome-for-testing.json"), "utf8")).version;
 
   // Focused checks. None compiles.
   const steps = [
-    ["lockfile", "pnpm", ["install", "--store-dir", "/Volumes/D/.pnpm-store/v11"]],
+    ["lockfile", "pnpm", ["install", "--store-dir", "/Volumes/D/.pnpm-store/v11"], "pnpm-lock.yaml"],
     ["pins-agree", NODE, [path.join(ROOT, "scripts", "chrome-pins.mjs")]],
     ["contract-tests", NODE, ["--test", "scripts/ci/publish.test.mjs"]],
     ["qa-chrome-typecheck", "pnpm", ["--dir", "packages/qa-chrome", "run", "typecheck"]],
   ];
-  for (const [name, command, args] of steps) {
-    const r = sh(command, args);
+  for (const [name, command, args, writes] of steps) {
+    const taken = writes && !ledger.holds(writes);
+    const r = taken ? { code: 1, out: `${writes} was edited while the update ran` } : sh(command, args);
+    if (writes && !taken) ledger.wrote(writes);
     log("step", { name, code: r.code, out: tail(r.out, 6) });
     if (r.code !== 0) { revert(); fileIssue(`Chrome for Testing ${version}: ${name} failed; pin not moved`, `Daily update to Stable ${version} reverted after \`${name}\`:\n\n\`\`\`\n${tail(r.out, 40)}\n\`\`\``); return 1; }
   }
-  const staged = stageUpdate(ROOT);
-  if (staged.others.length) {
-    // Only the update's own files are put back; what someone else left stays.
-    if (staged.own.length) git("checkout", "--", ...staged.own);
-    log("refused", { others: staged.others });
-    fileIssue(`Chrome for Testing ${version}: other changes in the primary checkout; pin not moved`, `The daily update found changes it did not make and committed nothing:\n\n\`\`\`\n${staged.others.join("\n")}\n\`\`\``);
+  const staged = stageUpdate(ROOT, ledger, before);
+  if (staged.others.length || staged.moved) {
+    revert();
+    log("refused", { moved: staged.moved, others: staged.others });
+    fileIssue(`Chrome for Testing ${version}: the primary checkout changed during the update; pin not moved`, `The daily update committed nothing:\n\n\`\`\`\n${[staged.moved, ...staged.others].filter(Boolean).join("\n")}\n\`\`\``);
     return 1;
   }
   const commit = sh("git", ["-c", "user.name=Adrian D'souza", "-c", "user.email=adrian@orthiclabs.com", "commit", "-q", "-m", `chrome: Chrome for Testing ${version} (current Stable), daily update\n\nscripts/ci/chrome-autoupdate.mjs: every pin moved to Google's Stable with archive and executable digests from the\nofficial downloads (chrome-update.mjs --apply); pins agree; publish contract tests and the qa-chrome type check pass.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
