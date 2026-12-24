@@ -15,7 +15,12 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 name = "rightkit_profile"
 path = "src/lib.rs"
 
+[features]
+# `synced`: the profile as a `rightkit-sync` family.
+sync = ["dep:rightkit-sync"]
+
 [dependencies]
+rightkit-sync = { version = "0.4.6", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
 rightkit-time = { version = "0.1.4", path = "../rightkit-time" }
 # The command line (`cli`).

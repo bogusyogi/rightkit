@@ -45,7 +45,7 @@ use std::io::{Read, Write};
 use std::num::NonZeroU32;
 use std::process::{ChildStdin, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
 /// A session idle this long is stopped.
@@ -321,9 +321,20 @@ fn reap() {
     }
 }
 
+/// Closes a program's input, unless a write holds it: a write to a program that never reads is over
+/// only once the program is gone, so whoever stops the program must not wait for it. The input then
+/// closes with the session.
+fn close_input<W>(input: &Mutex<Option<W>>) {
+    match input.try_lock() {
+        Ok(mut open) => drop(open.take()),
+        Err(TryLockError::Poisoned(open)) => drop(open.into_inner().take()),
+        Err(TryLockError::WouldBlock) => {}
+    }
+}
+
 /// Ends a session: its process tree is stopped (bounded) and its pipes closed.
 fn finish(session: &Session) -> bool {
-    lock(&session.stdin).take();
+    close_input(&session.stdin);
     if let Some(pty) = &session.pty {
         return stop_pty(session.pid, pty);
     }
@@ -454,7 +465,6 @@ fn open_pty(
 /// Stops a pseudo-terminal session's whole process tree (bounded). True when the leader was seen
 /// to end.
 fn stop_pty(pid: u32, pty: &Pty) -> bool {
-    lock(&pty.writer).take();
     if let Some(identity) = &pty.identity {
         let _ = rightkit_child_process::sweep_descendants(identity, Duration::from_millis(500));
     }
@@ -470,6 +480,8 @@ fn stop_pty(pid: u32, pty: &Pty) -> bool {
     let _ = pid;
     let mut child = lock(&pty.child);
     let _ = child.kill();
+    // After the kill: closing the terminal's writer writes an end of file to it.
+    close_input(&pty.writer);
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match child.try_wait() {
@@ -1197,8 +1209,47 @@ pub fn stop(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> 
 
 #[cfg(test)]
 mod tests {
-    use super::strip_ansi;
+    use super::*;
     use rightkit_agent_gateway::redact::redact_window;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_never_reads_is_stopped_while_a_write_to_it_waits() {
+        let mut command = shell("sleep 60");
+        command
+            .command_mut()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().expect("sleep starts");
+        let session = Session {
+            id: "stuck".into(),
+            origin: Origin::Gateway,
+            pid: child.id(),
+            buffer: Arc::default(),
+            stdin: Arc::new(Mutex::new(child.take_stdin())),
+            pty: None,
+            state: Mutex::new(State {
+                child: Some(child),
+                exit: None,
+                signal: None,
+                last_used: Instant::now(),
+                read_pos: 0,
+            }),
+        };
+        let write = spawn_write(session.stdin.clone(), vec![b'a'; 1 << 20], false)
+            .unwrap_or_else(|_| panic!("the write starts"));
+        assert_eq!(
+            write.recv_timeout(Duration::from_millis(500)),
+            Err(RecvTimeoutError::Timeout),
+            "more than the pipe holds"
+        );
+        let (sender, stopped) = mpsc::channel();
+        std::thread::spawn(move || sender.send(finish(&session)));
+        assert_eq!(stopped.recv_timeout(Duration::from_secs(20)), Ok(true));
+        let ended = write.recv_timeout(Duration::from_secs(5));
+        assert!(matches!(ended, Ok(Err(_))), "{ended:?}");
+    }
 
     #[test]
     fn a_cut_inside_a_colour_code_does_not_split_a_key() {

@@ -22,6 +22,7 @@
 
 use crate::browser_fetch::wrap_untrusted_web_text;
 use crate::context::ToolContext;
+use crate::read_file::{enforce_path_deny, resolve_in_workspace, PathAccess};
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_policy::net_guard::{
     resolve_browser_target_with_trust_and_allowlist,
@@ -1225,23 +1226,10 @@ impl BrowserSession {
     async fn upload_file(
         &self,
         selector: &str,
-        file: &Path,
-        workspace: &Path,
+        path: &str,
+        ctx: &ToolContext,
     ) -> Result<(), String> {
-        let workspace = workspace
-            .canonicalize()
-            .map_err(|e| format!("could not resolve workspace: {e}"))?;
-        let file = file
-            .canonicalize()
-            .map_err(|e| format!("could not resolve upload: {e}"))?;
-        if !file.starts_with(&workspace) || !file.is_file() {
-            return Err("upload must be a regular file inside the workspace".into());
-        }
-        let metadata =
-            std::fs::metadata(&file).map_err(|e| format!("could not stat upload: {e}"))?;
-        if metadata.len() > MAX_UPLOAD_BYTES {
-            return Err(format!("upload exceeds {MAX_UPLOAD_BYTES}-byte limit"));
-        }
+        let file = file_for_page(ctx, path)?;
         self.unique_selector(selector).await?;
         self.page
             .upload(&Target::css(selector), &file)
@@ -2563,6 +2551,24 @@ fn consented_launch_options(
     }
 }
 
+/// The file a page may be given. A page can send what it holds anywhere, so the rules for reading a file hold here
+/// too. Every path that goes to a page passes through this.
+fn file_for_page(ctx: &ToolContext, path: &str) -> Result<PathBuf, String> {
+    let resolved = resolve_in_workspace(path, &ctx.workspace_root)?;
+    enforce_path_deny(ctx, &resolved, PathAccess::Read)?;
+    let file = resolved
+        .canonicalize()
+        .map_err(|e| format!("could not resolve upload: {e}"))?;
+    let metadata = std::fs::metadata(&file).map_err(|e| format!("could not stat upload: {e}"))?;
+    if !metadata.is_file() {
+        return Err("upload must be a regular file inside the workspace".into());
+    }
+    if metadata.len() > MAX_UPLOAD_BYTES {
+        return Err(format!("upload exceeds {MAX_UPLOAD_BYTES}-byte limit"));
+    }
+    Ok(file)
+}
+
 /// Use the ordinary Windows spelling for Chromium command-line paths.
 fn browser_profile_path(path: &Path) -> PathBuf {
     let physical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -2874,7 +2880,7 @@ impl Tool for BrowserActTool {
                 "dx": { "type": "number", "description": "Horizontal scroll in px (default 0)" },
                 "dy": { "type": "number", "description": "Vertical scroll in px (default 600, about one screen)" },
                 "timeout_ms": { "type": "number", "description": "How long wait_for waits before failing (default 5000)" },
-                "path": { "type": "string", "description": "Workspace-contained regular file for action=upload" }
+                "path": { "type": "string", "description": "Regular file in the workspace for action=upload: relative to the workspace, or absolute" }
             }
         })
     }
@@ -3007,7 +3013,7 @@ impl Tool for BrowserActTool {
                 .map(|_| "Reloaded.".to_string()),
             "upload" => match (selector.as_deref(), args["path"].as_str()) {
                 (Some(sel), Some(path)) => session
-                    .upload_file(sel, Path::new(path), &ctx.workspace_root)
+                    .upload_file(sel, path, ctx)
                     .await
                     .map(|_| format!("Uploaded a workspace file into '{sel}'.")),
                 _ => Err("action=upload needs a ref/selector and path".to_string()),
@@ -3270,6 +3276,53 @@ mod tests {
         )
         .with_browser_sessions(Arc::clone(&store));
         (ctx, store)
+    }
+
+    #[test]
+    fn a_page_gets_no_file_that_the_agent_may_not_read() {
+        let dir = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("dist")).unwrap();
+        std::fs::write(root.join("dist/logo.png"), b"png").unwrap();
+        std::fs::write(root.join(".env"), b"TOKEN=x").unwrap();
+        std::fs::write(root.join("key.vault"), b"x").unwrap();
+        std::fs::write(outside.path().join("notes.txt"), b"x").unwrap();
+        let deny = rightkit_agent_policy::DenyGlobSet::with_additional_patterns(
+            ["**/*.vault".to_string()],
+            [],
+        )
+        .unwrap();
+        let ctx = ToolContext::new("s1", root, PermissionMode::Bypass, WorkspaceTrust::Trusted)
+            .with_path_deny(Some(Arc::new(deny)));
+
+        let absolute = |name: &str| root.join(name).to_string_lossy().into_owned();
+        let logo = root.join("dist/logo.png").canonicalize().unwrap();
+        assert_eq!(file_for_page(&ctx, "dist/logo.png").unwrap(), logo);
+        assert_eq!(
+            file_for_page(&ctx, &absolute("dist/logo.png")).unwrap(),
+            logo
+        );
+
+        for denied in [
+            ".env".to_string(),
+            "dist/../.env".to_string(),
+            absolute(".env"),
+            absolute("key.vault"),
+        ] {
+            let error = file_for_page(&ctx, &denied).unwrap_err();
+            assert!(error.contains("deny-glob:read"), "{denied}: {error}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join(".env"), root.join("photo.png")).unwrap();
+            let error = file_for_page(&ctx, "photo.png").unwrap_err();
+            assert!(error.contains("deny-glob:read"), "{error}");
+        }
+
+        assert!(file_for_page(&ctx, "dist").is_err());
+        let foreign = outside.path().join("notes.txt");
+        assert!(file_for_page(&ctx, &foreign.to_string_lossy()).is_err());
     }
 
     #[test]

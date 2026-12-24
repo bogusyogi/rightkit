@@ -2,6 +2,7 @@
 
 ## 0.2.2
 
+- Security: error text goes through `rightkit_logs::redact_json_pairs_with_marker` instead of an own copy, which missed a token after a quote that opened nothing. Not compiled.
 - Added (#1497): `lookup::lookup_unknown` (`publish.lookup_unknown`) reads the recent posts of an `outcome_unknown` X, Mastodon, Threads, Facebook or LinkedIn job and answers `found`, `not_found`, `ambiguous` or `lookup_failed`. It never creates and never changes the job; `publish.resolve_unknown` records the outcome. Listing endpoints are the documented ones, unverified against live accounts.
 
 ## 0.2.1

@@ -524,6 +524,110 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     forget_on_denied(path.parent(), result)
 }
 
+/// One on/off switch of Chat, by the name the CLI and a host set it with.
+pub(super) struct Switch {
+    pub(super) key: &'static str,
+    /// The setter's name, for log lines.
+    pub(super) setter: &'static str,
+    /// Its name in the host's status object, and its value there while the store does not open.
+    pub(super) status: Option<(&'static str, bool)>,
+    pub(super) read: fn(&Store) -> bool,
+    pub(super) write: fn(&Store, bool) -> io::Result<()>,
+}
+
+pub(super) static SWITCHES: [Switch; 12] = [
+    Switch {
+        key: "enabled",
+        setter: "set_chat_enabled",
+        status: None,
+        read: Store::chat_enabled,
+        write: Store::set_chat_enabled,
+    },
+    Switch {
+        key: "terminalChats",
+        setter: "set_terminal_chats",
+        status: Some(("terminalChats", true)),
+        read: Store::terminal_chats,
+        write: Store::set_terminal_chats,
+    },
+    Switch {
+        key: "claudeProfiles",
+        setter: "set_claude_profiles",
+        status: Some(("chatClaudeProfiles", true)),
+        read: Store::claude_profiles,
+        write: Store::set_claude_profiles,
+    },
+    Switch {
+        key: "museChats",
+        setter: "set_muse_chats",
+        status: Some(("chatMuse", true)),
+        read: Store::muse_chats,
+        write: Store::set_muse_chats,
+    },
+    Switch {
+        key: "stampUserWords",
+        setter: "set_stamp_user_words",
+        status: Some(("stampUserWords", true)),
+        read: Store::stamp_user_words,
+        write: Store::set_stamp_user_words,
+    },
+    Switch {
+        key: "codexWakeIdle",
+        setter: "set_codex_wake_idle",
+        status: Some(("codexWakeIdle", true)),
+        read: Store::codex_wake_idle,
+        write: Store::set_codex_wake_idle,
+    },
+    Switch {
+        key: "claudeWakeIdle",
+        setter: "set_claude_wake_idle",
+        status: Some(("claudeWakeIdle", true)),
+        read: Store::claude_wake_idle,
+        write: Store::set_claude_wake_idle,
+    },
+    Switch {
+        key: "museWakeIdle",
+        setter: "set_muse_wake_idle",
+        status: Some(("museWakeIdle", true)),
+        read: Store::muse_wake_idle,
+        write: Store::set_muse_wake_idle,
+    },
+    Switch {
+        key: "codexAppDelivery",
+        setter: "set_codex_app_delivery",
+        status: None,
+        read: Store::codex_app_delivery,
+        write: Store::set_codex_app_delivery,
+    },
+    Switch {
+        key: "codexHiddenDelivery",
+        setter: "set_codex_hidden_delivery",
+        status: Some(("codexHiddenDelivery", false)),
+        read: Store::codex_hidden_delivery,
+        write: Store::set_codex_hidden_delivery,
+    },
+    Switch {
+        key: "chatReceiptNotices",
+        setter: "set_receipt_notices",
+        status: Some(("chatReceiptNotices", false)),
+        read: Store::receipt_notices,
+        write: Store::set_receipt_notices,
+    },
+    Switch {
+        key: "chatSocketFallback",
+        setter: "set_socket_fallback",
+        status: Some(("chatSocketFallback", true)),
+        read: Store::socket_fallback,
+        write: Store::set_socket_fallback,
+    },
+];
+
+impl Switch {
+    pub(super) fn of(key: &str) -> Option<&'static Switch> {
+        SWITCHES.iter().find(|switch| switch.key == key)
+    }
+}
+
 /// The on/off switches `policy.json` holds. A policy file that cannot be trusted (not JSON, not an
 /// object, or unreadable for any reason but being absent) turns every one of them OFF, in the getters
 /// and in the base a write starts from: Chat fails closed, never back to its defaults.
