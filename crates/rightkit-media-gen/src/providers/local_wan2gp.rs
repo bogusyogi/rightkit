@@ -25,6 +25,7 @@ use super::{
     Durations, GenRequest, Kind, ModelInfo, Output, PollOutcome, Provider, ProviderError,
     SubmitOutcome,
 };
+use crate::caller_path::{is_network_or_device, REFUSED};
 use rightkit_child_process::{OwnedCommand, RunOptions};
 use serde_json::{json, Value};
 use std::ffi::OsString;
@@ -343,6 +344,8 @@ impl LocalWan2Gp {
             ("wan2gp-t2v", Some(_)) => {
                 return Err(invalid("wan2gp-t2v takes no image; use wan2gp-i2v"))
             }
+            // Refused by its text: looking at a share already contacts that server.
+            (_, Some(path)) if is_network_or_device(path) => return Err(invalid(REFUSED)),
             (_, Some(path)) if !Path::new(path).is_absolute() || !Path::new(path).is_file() => {
                 return Err(invalid(
                     "params.image_path must be an absolute path to an existing file",
@@ -829,6 +832,17 @@ mod tests {
             .estimate_usd(&req("wan2gp-t2v", json!({"bogus": 1})))
             .is_err());
         assert!(p.estimate_usd(&req("nope", json!({}))).is_err());
+    }
+
+    #[test]
+    fn a_network_image_path_is_refused_before_the_disk() {
+        let p = LocalWan2Gp::new();
+        for path in ["//server/share/a.png", r"\\server\share\a.png"] {
+            let err = p
+                .estimate_usd(&req("wan2gp-i2v", json!({ "image_path": path })))
+                .unwrap_err();
+            assert_eq!(err.message, REFUSED, "{path}");
+        }
     }
 
     #[test]
