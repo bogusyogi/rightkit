@@ -126,6 +126,7 @@ public final class AdminApprovalFlow {
     public private(set) var stage: Stage = .review
     /// What the owner is typing. `sceneChanged(active:)` drops it.
     public var password = ""
+    public var canSend: Bool { !password.isEmpty }
     public private(set) var notice: String?
     public private(set) var triesLeft: Int
     public var remember: Bool
@@ -189,7 +190,7 @@ public final class AdminApprovalFlow {
         let saved = usesSavedPassword(needsPassword)
         guard stage == .password || !needsPassword || saved else { return }
         let typed = needsPassword && !saved ? password : ""
-        if needsPassword && !saved && typed.isEmpty { return }
+        if needsPassword && !saved && !canSend { return }
         password = ""
         var bytes: Data? = needsPassword && !saved ? Data(typed.utf8) : nil
         defer { bytes?.wipe() }

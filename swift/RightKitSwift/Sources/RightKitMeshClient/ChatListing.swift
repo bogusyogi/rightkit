@@ -57,6 +57,9 @@ public struct ChatListing {
         return ranked.filter { $0.busy || $0.lastActivity >= cutoff }
     }
 
+    /// A search already shows every match. Otherwise the switch is offered while on, or while chats are left out.
+    public var offersShowAll: Bool { query.isEmpty && (showAll || scoped.count > visible.count) }
+
     public var groups: [(name: String, chats: [ChatSummary])] {
         var order: [String] = []
         var groups: [String: [ChatSummary]] = [:]

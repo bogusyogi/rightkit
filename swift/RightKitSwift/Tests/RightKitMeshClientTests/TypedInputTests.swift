@@ -50,6 +50,61 @@ final class TypedInputTests: XCTestCase {
         XCTAssertEqual(y, 1)
     }
 
+    func testTheTakeoverOpensOnlyAfterTheOwnerPasses() async {
+        var opened = 0
+        await SpotSession<Data>.open(reason: "r", confirmOwner: { _ in false }, opened: { opened += 1 })
+        XCTAssertEqual(opened, 0)
+        await SpotSession<Data>.open(reason: "r", confirmOwner: { _ in true }, opened: { opened += 1 })
+        XCTAssertEqual(opened, 1)
+    }
+
+    func testEmptyTextIsNotTyped() async {
+        let client = SpotStub()
+        let spot = session(client)
+        XCTAssertFalse(spot.canSendText)
+        spot.sendText()
+        _ = await spot.finish(done: true, ended: {})
+        let sent = await client.sent
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    func testAChatSendsOnlyWithTextAndAReachableComputer() async {
+        let chat = ChatSummary(
+            id: "codex:1", peer: peer, title: "t", harness: .codex, lastActivity: .now, busy: false, account: nil)
+        let store = ReceivedStore(location: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let feed = ComputerFeed(peer: peer, store: store, pickupFailed: "")
+        let thread = ChatThread(
+            client: ThreadStub(), chat: chat, feed: feed,
+            wording: ChatThreadWording(unreadable: "", couldNotReach: { $0 }),
+            tracking: ChatReplyTracking(newestReplyKey: { _ in nil }, markSeen: { _ in }, recordSend: { _, _, _ in }))
+        XCTAssertFalse(thread.isEmpty)
+        thread.draft = " \n"
+        XCTAssertFalse(thread.canSend)
+        thread.draft = "hello"
+        XCTAssertTrue(thread.canSend)
+        feed.path = .offline
+        XCTAssertFalse(thread.canSend)
+        await thread.send()
+        XCTAssertEqual(thread.draft, "hello")
+        XCTAssertTrue(thread.outgoing.isEmpty)
+        await thread.load()
+        XCTAssertTrue(thread.isEmpty)
+    }
+
+    func testShowAllIsOfferedOnlyWithoutASearch() {
+        let old = ChatSummary(
+            id: "codex:1", peer: peer, title: "t", harness: .codex, lastActivity: .distantPast, busy: false, account: nil)
+        func offers(_ chats: [ChatSummary], query: String = "", showAll: Bool = false) -> Bool {
+            ChatListing(
+                chats: chats, query: query, showAll: showAll, filter: nil, filtering: false, harnessLabel: { _ in "" }
+            ).offersShowAll
+        }
+        XCTAssertTrue(offers([old]))
+        XCTAssertTrue(offers([], showAll: true))
+        XCTAssertFalse(offers([]))
+        XCTAssertFalse(offers([old], query: "x", showAll: true))
+    }
+
     func testWatchAsksTheIntervalBeforeEachWaitAndStopsWhenCancelled() async {
         let chat = ChatSummary(
             id: "codex:1", peer: peer, title: "t", harness: .codex, lastActivity: .now, busy: false, account: nil)

@@ -16,11 +16,14 @@ public final class AgentSetupForm {
         self.badCaps = badCaps
     }
 
+    public var canSaveKey: Bool { !keyText.isEmpty }
+
     public func refreshKey<Responses>(_ agent: AgentModel<Responses>, kind: AgentProviderKind?) {
         hasKey = kind.map { agent.keys.hasKey($0) } ?? false
     }
 
     public func saveKey<Responses>(_ agent: AgentModel<Responses>, for kind: AgentProviderKind) {
+        guard canSaveKey else { return }
         let typed = keyText
         keyText = ""
         Task {

@@ -232,6 +232,11 @@ public final class ComputerList<Client> {
         pairing = .idle
         pairingError = nil
     }
+
+    /// For a pairing view going away: only a finished pairing is cleared, one still under way is kept.
+    public func resetCompletedPairing() {
+        if case .paired = pairing { resetPairing() }
+    }
 }
 
 /// What one paired computer last told the phone.
