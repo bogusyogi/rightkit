@@ -212,7 +212,7 @@ function preparePayloadCopyArtifacts({ sealedDir, name, artifactSha256, payloadC
   } catch (error) { removeQaRoot(); throw error; }
   return {
     kind: copy.kind, artifact: name, artifactSha256, sealed: copy.sealed, hashExecutables: copy.hashExecutables,
-    installedApp: copy.installedApp, installedDir: copy.installedDir, qaRoot,
+    installedApp: copy.installedApp, installedDir: copy.installedDir, binary: copy.binary, qaRoot,
     cleanup: () => { try { copy.cleanup(); } finally { removeQaRoot(); } },
     env: {
       RIGHT_RELEASE_QA_INSTALLED_KIND: copy.kind,
