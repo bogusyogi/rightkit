@@ -19,16 +19,40 @@ const PAUSE: Duration = Duration::from_millis(1000);
 /// Waited past the request's own life, so that its lapse is what gets reported.
 const PAST_EXPIRY: Duration = Duration::from_secs(5);
 
+/// Why an approval ended without a budget, for the app to word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unapproved<'a> {
+    /// The engine is still starting.
+    Starting,
+    /// No engine answered, with its reason.
+    Unreachable(&'a str),
+    /// The request was sent and no answer came back, with the reason.
+    Unanswered(&'a str),
+    /// The engine filed no approval request.
+    NoRequest,
+    /// The owner did not say yes.
+    NotApproved(NotApproved),
+}
+
+impl Unapproved<'_> {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Starting | Self::Unreachable(_) => "approve_unavailable",
+            Self::NoRequest => "approval_unavailable",
+            Self::Unanswered(_) | Self::NotApproved(_) => "not_confirmed",
+        }
+    }
+}
+
 /// What the app supplies to have a budget approved from its command line.
 pub struct EngineApproval<'a> {
-    /// The app's name as its error messages say it.
-    pub product: &'a str,
-    /// The budget command as the user types it.
-    pub command: &'a str,
     /// How long the engine keeps a filed request open.
     pub open_for: Duration,
     /// The line shown while waiting, from the request id and the owner's summary.
     pub waiting: &'a dyn Fn(&str, &str) -> String,
+    /// The error message of an approval that ended without a budget. A refusal from the engine
+    /// keeps the engine's own message.
+    pub words: &'a dyn Fn(Unapproved<'_>) -> String,
     /// One call to the app's engine.
     pub call: &'a dyn Fn(&str, Value) -> Result<Value, Failure>,
     /// Whether an unreachable engine's reason says it is still starting.
@@ -53,48 +77,22 @@ impl EngineApproval<'_> {
         let engine = |method: &str, params: Value| self.engine(method, params);
         approval(&spec, json!({ "id": id }), approved, engine).map_err(|error| match error {
             ApprovalError::Call(error) => error,
-            ApprovalError::NoRequest => BudgetError::new(
-                "approval_unavailable",
-                "the engine did not return an approval request",
-            ),
-            ApprovalError::NotApproved(why) => BudgetError::new(
-                "not_confirmed",
-                match why {
-                    NotApproved::Denied => "the owner denied the approval; nothing was approved",
-                    NotApproved::Lapsed => {
-                        "the approval request expired or was withdrawn; nothing was approved"
-                    }
-                    NotApproved::TimedOut => {
-                        "the owner did not answer in time; nothing was approved"
-                    }
-                },
-            ),
+            ApprovalError::NoRequest => self.unapproved(Unapproved::NoRequest),
+            ApprovalError::NotApproved(why) => self.unapproved(Unapproved::NotApproved(why)),
         })
     }
 
+    fn unapproved(&self, why: Unapproved<'_>) -> BudgetError {
+        BudgetError::new(why.code(), (self.words)(why))
+    }
+
     fn engine(&self, method: &str, params: Value) -> Result<Value, BudgetError> {
-        let Self {
-            product, command, ..
-        } = self;
         (self.call)(method, params).map_err(|failure| match failure {
-            Failure::Unreachable(why) if (self.is_starting)(&why) => BudgetError::new(
-                "approve_unavailable",
-                format!(
-                    "{product}'s engine is still starting, so a budget cannot be approved yet; try again in a minute"
-                ),
-            ),
-            Failure::Unreachable(why) => BudgetError::new(
-                "approve_unavailable",
-                format!(
-                    "{product}'s engine is not running, so a budget cannot be approved ({why}); start {product} and try again"
-                ),
-            ),
-            Failure::Unknown(why) => BudgetError::new(
-                "not_confirmed",
-                format!(
-                    "{product}'s engine did not answer ({why}); check `{command} list` before trying again"
-                ),
-            ),
+            Failure::Unreachable(why) if (self.is_starting)(&why) => {
+                self.unapproved(Unapproved::Starting)
+            }
+            Failure::Unreachable(why) => self.unapproved(Unapproved::Unreachable(&why)),
+            Failure::Unknown(why) => self.unapproved(Unapproved::Unanswered(&why)),
             Failure::Refused { code, message } => BudgetError::new(engine_code(&code), message),
         })
     }
@@ -113,10 +111,9 @@ mod tests {
             answer(method)
         };
         let ended = EngineApproval {
-            product: "Host",
-            command: "host budget",
             open_for: Duration::ZERO,
             waiting: &|_, _| String::new(),
+            words: &|why| format!("{why:?}"),
             call: &call,
             is_starting: |why| why == "starting",
         }
@@ -144,17 +141,28 @@ mod tests {
         assert_eq!(methods, [APPROVE_REQUEST_METHOD]);
     }
 
-    #[test]
-    fn an_unreachable_engine_says_whether_it_is_starting() {
-        let (ended, _) = run(|_| Err(Failure::Unreachable("starting".into())));
+    fn said(ended: Result<Value, BudgetError>) -> (&'static str, String) {
         let error = ended.unwrap_err();
-        assert_eq!(error.code, "approve_unavailable");
-        assert!(
-            error.message.contains("still starting"),
-            "{}",
-            error.message
+        (error.code, error.message)
+    }
+
+    #[test]
+    fn each_way_without_a_budget_has_its_code_and_the_apps_words() {
+        let (ended, _) = run(|_| Err(Failure::Unreachable("starting".into())));
+        assert_eq!(said(ended), ("approve_unavailable", "Starting".into()));
+        let (ended, _) = run(|_| Err(Failure::Unreachable("gone".into())));
+        assert_eq!(
+            said(ended),
+            ("approve_unavailable", r#"Unreachable("gone")"#.into())
         );
         let (ended, _) = run(|_| Err(Failure::Unknown("lost".into())));
-        assert_eq!(ended.unwrap_err().code, "not_confirmed");
+        assert_eq!(
+            said(ended),
+            ("not_confirmed", r#"Unanswered("lost")"#.into())
+        );
+        let (ended, _) = run(|_| Ok(json!({})));
+        assert_eq!(said(ended), ("approval_unavailable", "NoRequest".into()));
+        let (ended, _) = run(|_| Ok(json!({"request": "r", "state": "denied"})));
+        assert_eq!(said(ended), ("not_confirmed", "NotApproved(Denied)".into()));
     }
 }

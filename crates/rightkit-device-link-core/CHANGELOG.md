@@ -2,7 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
-- Additive, moved from an app, not compiled: `tunnel::MeshCommand`. **Breaking:** `pair_cli::Why::NoPairingId` is gone; a join answered without a pairing id stops as `Stopped::Engine` with an unknown outcome, which is what the host made of it.
+- Additive, moved from an app, not compiled: `tunnel::MeshCommand`. **Breaking:** `pair_cli::Stopped` gains `Unknown`; a join answered without a pairing id now stops as that, with `Why::NoPairingId`, not as `Stopped::Refused`. The host still words it.
 - Additive, moved from an app, not compiled: `pair_cli::{DeviceCommand, BadDevice, JoinState, join_state, DEVICE_METHODS, UNSEEN_AFTER, JOIN_WAIT}` and `admin_cli::{AdminCommand, BadAdmin, RunRequest, route, take_askpass_nonce}`; `admin_cli::ServiceVerb` is on every platform.
 - Additive, moved from an app (bogusyogi/prana#774): `admin_cli::bundled_cli` and `admin_cli::revoke_before_admin_change`. Not compiled.
 - Additive, written, not compiled: owner phone rules in `policy` (`owner_phone`, `owner_phone_gate`, `trim_owner_phone_hello`, `owner_phone_listed`); the one-at-a-time answer check comes from `rightkit-owner-approvals`.

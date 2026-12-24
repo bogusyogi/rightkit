@@ -195,6 +195,8 @@ pub enum Why {
     NotAnEndpointId,
     /// The code is not the right digits.
     BadCode,
+    /// The engine returned no pairing id for the join.
+    NoPairingId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,6 +213,8 @@ pub enum Stopped {
     Engine { method: String, failure: Failure },
     /// Refused before or after an engine call to `method`.
     Refused { method: String, why: Why },
+    /// The answer to `method` does not say what happened: the engine may have acted.
+    Unknown { method: String, why: Why },
     /// Standard input could not be read.
     Unread { input: Input, error: String },
     /// The system could not make a random request id.
@@ -370,9 +374,10 @@ impl Pairing<'_> {
         let joined = self.ask(pair_join, json!({ "host": host }))?;
         let Some(pairing_id) = joined.get("pairingId").and_then(Value::as_str) else {
             // The session may have been opened, so this is not a refusal.
-            return Err(engine(pair_join)(Failure::Unknown(
-                "the engine did not return a pairing id".to_string(),
-            )));
+            return Err(Stopped::Unknown {
+                method: pair_join.to_string(),
+                why: Why::NoPairingId,
+            });
         };
         let host_name = joined.get("hostName").and_then(Value::as_str);
         say(Said::Connected {
@@ -440,8 +445,8 @@ mod tests {
         let stopped = pairing.join(&"a".repeat(64), |_| panic!("nothing to show"));
         assert!(matches!(
             stopped,
-            Err(Stopped::Engine {
-                failure: Failure::Unknown(_),
+            Err(Stopped::Unknown {
+                why: Why::NoPairingId,
                 ..
             })
         ));
