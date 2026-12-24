@@ -1037,6 +1037,11 @@ pub(crate) fn gather(
             _ => {}
         }
     }
+    // A moved item has a synced entry in each collection it was in. The delete of where it last was goes first: a
+    // device that has the move applies it, and then finds nothing to refuse in the older ones.
+    facts.deleted.sort_by_key(|(collection, item)| {
+        vault.collection_of(item).ok().as_ref() != Some(collection)
+    });
     Ok(facts)
 }
 
@@ -1165,6 +1170,53 @@ mod tests {
     use rightkit_password_vault::{ItemDraft, ItemKind, KdfParams};
 
     type TestRes = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn a_deleted_moved_item_is_deleted_first_where_it_last_was() -> TestRes {
+        let kdf = KdfParams {
+            memory_kib: 19 * 1024,
+            iterations: 2,
+            lanes: 1,
+        };
+        let (mut vault, _kit) =
+            Vault::create_in_memory("made up words for a test", "Personal", kdf)?;
+        vault.add_collection("Work")?;
+        let mut ids: Vec<String> = vault.collections()?.into_iter().map(|c| c.id).collect();
+        // Deletes are found in id order: the item moves to the later id, so the old place is found first.
+        ids.sort();
+        let (Some(from), Some(to)) = (ids.first(), ids.last()) else {
+            return Err("no collection".into());
+        };
+        let draft = |id: Option<String>, collection: &str| ItemDraft {
+            id,
+            collection: collection.into(),
+            kind: ItemKind::Note,
+            title: "synthetic".into(),
+            username: None,
+            origins: Vec::new(),
+            fields: Default::default(),
+            secrets: Default::default(),
+            meta: None,
+            keep_history: true,
+        };
+        let saved = vault.save(draft(None, from), 1)?;
+        let client = SyncClient::create(
+            vault.account(),
+            DeviceKeys::generate()?,
+            SyncConfig::default(),
+        )?;
+        let mut mirror = Mirror::new(client, None);
+        mirror.reconcile(&mut vault).map_err(|_| "reconcile")?;
+        vault.save(draft(Some(saved.id.clone()), to), 2)?;
+        mirror.reconcile(&mut vault).map_err(|_| "reconcile")?;
+        vault.delete_at(&saved.id, 3)?;
+        let facts = gather(&mut vault, &mirror.client, None).map_err(|_| "gather")?;
+        assert_eq!(
+            facts.deleted,
+            [(to.clone(), saved.id.clone()), (from.clone(), saved.id)]
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_revision_a_reconcile_already_queued_is_not_held_back() -> TestRes {
