@@ -403,3 +403,47 @@ fn rows(host: &impl BrowserHost, method: &str, device: &str) -> Option<Vec<Value
     let reply = host.poll(method, json!({"device": device})).ok()?;
     reply.as_array().cloned()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::scripted::Scripted;
+
+    impl BrowserHost for Scripted {
+        fn enabled(&self) -> bool {
+            false
+        }
+        fn slot_taken(&self) -> bool {
+            false
+        }
+        fn sign(&self, _: &str, _: &str, _: &str) -> Result<Value, String> {
+            Err("no key".to_string())
+        }
+        fn show(&self, of: &CardRef, _: &BrowserCard, _: bool, _: Option<&str>) {
+            self.draw(of);
+        }
+        fn close(&self) {
+            self.take_down(&[CardKind::Browser]);
+        }
+        fn open_live_view(&self) {}
+    }
+
+    #[test]
+    fn switching_the_feature_off_leaves_another_queues_card() {
+        let queue: &'static BrowserQueue = Box::leak(Box::default());
+        let host = Scripted::new();
+        host.reply("device.list", json!({"devices": [{"deviceId": "m"}]}));
+        host.reply(
+            "browser.remote.pending",
+            json!([{"id": "r", "sites": ["a.test"]}]),
+        );
+        host.reply("browser.remote.sessions", json!([]));
+        queue.refresh(host);
+        assert!(queue.holds_card());
+        let unlock = CardRef::new(CardKind::Unlock, "u");
+        host.draw(&unlock);
+        queue.clear(host);
+        assert!(!queue.holds_card());
+        assert_eq!(host.drawn(), Some(unlock));
+    }
+}

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0
+- `center::Notices::close_ask`: an ask slot is emptied only by the source whose card it holds. Not compiled.
 - Additive, moved from a host, not compiled: `center` (ask slots ahead of the card queue, toast and sound routing), `session_watch` (the threads that run the session scanners), `task_results` (follows task events and reads how each ended), `levels::FileLevels` and `drive_rises`, `Watcher::observe_kept`, `toasts::RecentIds` and `plain`. Adds rightkit-daemon, -file-watch, -fs, -time and -wait.
 
 - Additive, moved from a host. `plugin_asks::PluginAsks`: the periodic chat plugin pass and the one question per assistant that needs approval. Not compiled or run.

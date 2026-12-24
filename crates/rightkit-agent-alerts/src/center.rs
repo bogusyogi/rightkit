@@ -153,6 +153,20 @@ impl<S: Ord + Copy, P: Clone, C: Card> Notices<S, P, C> {
         self.changed(host);
     }
 
+    /// Empties an ask slot only when what it holds is the caller's, so a source that leaves does
+    /// not take down a card another one put there.
+    pub fn close_ask(&self, host: &impl NoticeHost<C>, slot: S, own: impl FnOnce(&P) -> bool) {
+        let removed = match self.lock().as_mut() {
+            Some(state) if state.asks.get(&slot).is_some_and(own) => {
+                state.asks.remove(&slot).is_some()
+            }
+            _ => false,
+        };
+        if removed {
+            self.changed(host);
+        }
+    }
+
     pub fn raise(&self, host: &impl NoticeHost<C>, card: C) {
         self.with(|state| state.cards.raise(card, now()));
         self.changed(host);
