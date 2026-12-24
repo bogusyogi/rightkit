@@ -23,6 +23,10 @@ use crate::{Error, Result};
 const MAGIC: &[u8; 16] = b"SQLite format 3\0";
 const APP_ID: i64 = 0x52504b52;
 const SCHEMA: i64 = 1;
+// Deliberately stricter than the aggregate portable cap: large single records or
+// headers refuse explicitly rather than exceeding a native provider's read budget.
+// They remain restorable by the portable path; do not activate this backend for a
+// vault until its exact staged export has passed.
 const MAX_HEADER_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ITEM_BYTES: usize = 16 * 1024 * 1024;
 
@@ -530,6 +534,44 @@ mod tests {
             Err(Error::AlreadyExists)
         ));
         assert_eq!(Vault::open(&candidate)?.to_bytes()?, vault.to_bytes()?);
+        Ok(())
+    }
+
+    // rk-test: contract
+    #[test]
+    fn oversized_portable_record_cannot_publish_or_replace_a_committed_store() -> Result<()> {
+        let f = Fixture::create()?;
+        let db = f.path("native.vault");
+        let candidate = f.path("candidate.vault");
+        let (mut vault, _) =
+            Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
+        let collection = vault.collections()?.remove(0).id;
+        let _ = vault.save(draft(&collection, None, "committed"), 1)?;
+        let committed = vault.to_bytes()?;
+        let (mut too_large, stamp) = read(&db, None)?;
+        // A fabricated sealed envelope tests storage bounds, not credential or cryptographic content.
+        let revision = too_large
+            .items
+            .first_mut()
+            .and_then(|item| item.revisions.first_mut())
+            .and_then(|revision| revision.body.as_mut())
+            .ok_or(Error::Format("test record"))?;
+        revision.c = "a0".repeat(MAX_ITEM_BYTES / 2);
+        let portable = serde_json::to_vec(&too_large).map_err(|_| Error::Format("test record"))?;
+        let parsed = Vault::open_from_bytes(&portable)?;
+        assert!(matches!(
+            parsed.stage_record_store(&candidate),
+            Err(Error::Format("record store item or vault too large"))
+        ));
+        assert!(!candidate.exists());
+        let generation = stamp.generation.load(Ordering::Relaxed);
+        assert!(matches!(
+            persist(&db, &too_large, &stamp),
+            Err(Error::Format("record store item or vault too large"))
+        ));
+        let (_, observed) = read(&db, None)?;
+        assert_eq!(observed.generation.load(Ordering::Relaxed), generation);
+        assert_eq!(Vault::open(&db)?.to_bytes()?, committed);
         Ok(())
     }
 
