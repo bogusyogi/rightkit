@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type RefObject } from "react";
 import { formatChord, getPlatform, loadPlatform, type Platform } from "./index.js";
 
 export interface KbdProps {
@@ -50,4 +50,46 @@ export function Kbd({
       ))}
     </span>
   );
+}
+
+/** An element's rectangle in window logical pixels. */
+export interface ElementRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A box as window logical pixels, or null while it has no area to report. */
+export function elementRect(box: { left: number; top: number; width: number; height: number }): ElementRect | null {
+  const r = { x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) };
+  return r.width < 1 || r.height < 1 ? null : r;
+}
+
+/**
+ * Reports an element's rectangle whenever it moves or resizes, and only when it changes. A native view placed over the
+ * element follows these reports. `report` should be stable (`useCallback`); a change to it re-attaches the observers.
+ */
+export function useRectReporter(ref: RefObject<HTMLElement | null>, report: (r: ElementRect) => void, active = true): void {
+  const last = useRef("");
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !active) return;
+    const send = () => {
+      const r = elementRect(el.getBoundingClientRect());
+      if (!r) return;
+      const key = `${r.x},${r.y},${r.width},${r.height}`;
+      if (key === last.current) return;
+      last.current = key;
+      report(r);
+    };
+    send();
+    const ro = new ResizeObserver(send);
+    ro.observe(el);
+    window.addEventListener("resize", send);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", send);
+    };
+  }, [ref, report, active]);
 }

@@ -14,7 +14,7 @@ Brand-neutral platform primitives for Right Suite desktop apps: Tauri-backed pla
 | Import | Contents |
 |---|---|
 | `@rightkit/platform-ui` | `getPlatform`, `loadPlatform`, `normalizePlatform`, `formatChord`, `platformCapabilities`, `createWindowControls`, `createFullscreenControls`, `createWindowControlLabels`, `DEFAULT_WINDOW_CONTROL_LABELS`, `WINDOW_CONTROL_LABELS`, `bootstrapQaPlatform`, `resolveQaPlatform`, `configurePlatform`, `platformInitializationScript`, `createToastBus`, `defaultToastBus`, `DEFAULT_TOAST_TTL`, `toast`; types `Platform`, `FormatChordOptions`, `PlatformOptions`, `WindowControlAdapter`, `FullscreenControlAdapter`, `WindowControlLabels`, `QaPlatformBootstrapInput` |
-| `@rightkit/platform-ui/react` | `usePlatform`, `Kbd`, `KbdProps` |
+| `@rightkit/platform-ui/react` | `usePlatform`, `Kbd`, `KbdProps`, `useRectReporter`, `elementRect`, `ElementRect` |
 | `@rightkit/platform-ui/headless` | No native detection and no `@tauri-apps/plugin-os` import, so it works in any app. `formatChord` (explicit platform, default `unknown`), `normalizePlatform`, `platformInitializationScript`, `floatingPanelStyle`, `fitToViewport`, `createToastBus`, `defaultToastBus`, `DEFAULT_TOAST_TTL`, `toast`, `useFocusTrap`, `useModalDismiss`, `useLatest`, `useDismiss`, `useExitTransition`, `useListNavigation`, `rankCommands`, `rankItems`, `matchScore`, the list helpers `clampIndex`, `readIndex`, `moveIndex`, `selectByPointer`, `typeaheadMatch`, and the framework-free cores `attachFocusTrap`, `attachDismiss`, `createExitTransition`. See [Headless behaviour hooks](#headless-behaviour-hooks). |
 
 ## Peer dependencies
@@ -192,6 +192,8 @@ useDismiss(() => void exit.close(), { enabled: exit.isOpen, escapeTarget: dialog
 - `blockNativeContextMenu(doc?)` (root, `./headless`): suppress the native context menu; returns the uninstall.
 - `relativeTimeFrom(ms, now?)` (root, `./headless`): short "N minutes ago" text.
 - `mmss(totalSeconds)` (root, `./headless`): `mm:ss` timer text, minutes unbounded.
+- `timecode(seconds)` (root, `./headless`): playback position, `m:ss` below an hour and `h:mm:ss` from one hour; a negative or non-finite value reads as `0:00`.
+- `useRectReporter(ref, report, active?)` (`./react`): reports an element's rectangle in window pixels when it moves or resizes, and only when it changes. `elementRect(box)` is its pure rounding step.
 - `isMacPttKeyEvent(code, configuredKey)`, `isWindowsPttKeyEvent(code, configuredKey)` (root, `./headless`): whether a `KeyboardEvent.code` is the configured push-to-talk key (`lalt`, `ralt`, `rctrl`); the platforms fall back differently for an unknown key.
 - `useFocusTrap(ref, active, { scope: "document", skipUnrendered: true })`: a trap that still holds while focus is on a backdrop, and ignores controls with no layout box.
 - `useDismiss(fn, { isInside, onFocusOut: true })`: `isInside` treats several elements as one panel; `onFocusOut` dismisses with reason `"focus"` when focus leaves the panel and never cancels the Tab.

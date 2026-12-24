@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `timecode(seconds)` (root and `./headless`): `m:ss`, or `h:mm:ss` from one hour, for a playback position. A negative or non-finite value reads as `0:00`. Additive.
+- `useRectReporter(ref, report, active?)` and `elementRect(box)` (`./react`): report an element's rectangle in window pixels on move or resize, only when it changes. Additive.
+
 ## 0.4.7
 
 - The root entry exports the toast bus (`createToastBus`, `toast`, `defaultToastBus`, `DEFAULT_TOAST_TTL` and its types), the same bindings as `./headless`. Additive. (bogusyogi/rightkit#759)
