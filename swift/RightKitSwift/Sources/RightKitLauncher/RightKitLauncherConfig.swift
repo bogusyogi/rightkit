@@ -136,6 +136,11 @@ public struct RightKitLauncherConfig: Codable, Equatable, Sendable {
         return config
     }
 
+    /// Whether notes can be used: the launcher is on and its stored setup keeps them on.
+    public static func notesOn(launcherOn: Bool, json: String) -> Bool {
+        launcherOn && decode(json).notesEnabled
+    }
+
     public func encoded() -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

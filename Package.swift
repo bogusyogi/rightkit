@@ -289,6 +289,7 @@ let package = Package(
         .testTarget(name: "RightKitStorageClientTests", dependencies: ["RightKitStorageClient", "RightKitEngineClient"], path: "swift/RightKitSwift/Tests/RightKitStorageClientTests"),
         .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"], path: "swift/RightKitSwift/Tests/RightKitPresentationTests"),
         .target(name: "RightKitFinderMenu", path: "swift/RightKitSwift/Sources/RightKitFinderMenu", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitFinderMenuTests", dependencies: ["RightKitFinderMenu"], path: "swift/RightKitSwift/Tests/RightKitFinderMenuTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitDiskImage", path: "swift/RightKitSwift/Sources/RightKitDiskImage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], path: "swift/RightKitSwift/Sources/RightKitAgentSessions", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitLauncher"),
@@ -312,7 +313,7 @@ let package = Package(
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAgentLoop"),
         .testTarget(name: "RightKitAgentLoopTests", dependencies: ["RightKitAgentLoop"], path: "swift/RightKitSwift/Tests/RightKitAgentLoopTests"),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
-        .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore", "RightKitAppleCredentials"], path: "swift/RightKitSwift/Tests/RightKitClipboardStoreTests"),
         // Zstandard's single-file decoder (BSD-3-Clause; provenance in its README), for Claude Desktop's cache.
         .target(name: "CRightKitZstd", path: "swift/RightKitSwift/Sources/CRightKitZstd", exclude: ["LICENSE", "README.md"]),

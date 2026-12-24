@@ -76,6 +76,19 @@ public struct RightKitEdgeStripNeck: Sendable {
     }
 }
 
+/// Where a strip goes: grown from an anchor on a screen edge, or else floating at the bottom.
+public struct RightKitStripDock: Equatable, Sendable {
+    /// Whether it grows from the anchor, so it has a neck.
+    public let attached: Bool
+    public let edge: RightKitScreenEdge
+
+    /// `anchorEdge` is nil when there is nothing to grow from.
+    public init(anchorEdge: RightKitScreenEdge?) {
+        attached = anchorEdge != nil
+        edge = anchorEdge ?? .bottom
+    }
+}
+
 /// The panel and the strip inside it. A nil neck floats the strip above the usable screen.
 public struct RightKitEdgeStripLayout: Sendable {
     public let edge: RightKitScreenEdge

@@ -42,6 +42,16 @@ public final class RightKitMiddleButtonConflict {
             }
         }
 
+        /// Whether a feature on the middle button listens at all.
+        public func listens(enabled: Bool) -> Bool { enabled && self != .standDown }
+
+        /// Puts the question only while the feature is on and the person has not answered; nil means it was
+        /// not put.
+        public func asking(enabled: Bool, keepsButton: () -> Bool) -> Choice? {
+            guard enabled, self == .ask else { return nil }
+            return Self.answered(keepsButton: keepsButton())
+        }
+
         /// The answer to "which program keeps the middle button".
         public static func answered(keepsButton: Bool) -> Choice { keepsButton ? .override : .standDown }
     }

@@ -61,6 +61,11 @@ public final class RightKitAgentActivityCoordinator {
         }
     }
 
+    /// The enabled set, or nothing while the person has watching off.
+    public func setEnabled(_ enabled: Set<String>, watching: Bool) {
+        setEnabled(watching ? enabled : [])
+    }
+
     public func setSupplementalSessions(providerID: String, source: String,
                                         sessions: [RightKitAgentSession]) {
         guard enabledIDs.contains(providerID) else { return }

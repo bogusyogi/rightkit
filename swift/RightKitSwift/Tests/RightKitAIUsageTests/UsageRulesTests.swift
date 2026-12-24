@@ -193,6 +193,25 @@ final class UsageRememberedReadingTests: XCTestCase {
         XCTAssertEqual(shown.map(\.status), [.stale(since: read), .stale(since: read)])
         XCTAssertEqual(shown.map(\.readAt), [read, read])
     }
+
+    @MainActor
+    func testLaunchReadingsFillInUnreadSourcesInTheSavedOrder() throws {
+        let suite = "usage-launch-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let archive = UsageArchive(defaults: defaults, key: "k", backoffKey: "b", primaryID: "p",
+                                   isKnownGlyph: { _ in true }, isCodex: { _ in false })
+        archive.save(["a": (UsageSnapshot(id: "a", displayName: "a", glyphName: "a", fidelity: .official,
+                                          status: .ok, windows: []), Date())])
+        var asked: [String] = []
+        let shown = UsageStore.launchReadings(
+            archive: archive, sources: [StubSource(id: "a"), StubSource(id: "b"), StubSource(id: "gone")],
+            order: ["b"], nicknames: ["a": "Work"],
+            disconnected: { asked = $0; return ["gone"] })
+        XCTAssertEqual(asked, ["a", "b", "gone"])
+        XCTAssertEqual(shown.map(\.id), ["b", "a"])
+        XCTAssertEqual(shown.map(\.displayName), ["b", "Work"])
+    }
 }
 
 private final class StubSource: UsageSource {

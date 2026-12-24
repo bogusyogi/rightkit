@@ -20,13 +20,24 @@ public struct RightKitReadableValue: Sendable {
 /// Answers the process that started this one with a picture or the accessibility tree of a window that
 /// no display shows. Requests are one byte on standard input: `A` for the tree, `P` for a PNG. A reply
 /// is the request byte, the window number and the length as big-endian 32-bit words, then the bytes; the
-/// first one, `W`, is empty. A window that reaches a display, a text field in the tree or an unknown
-/// request ends the service.
+/// first one, `W`, is empty. A window that reaches a display, a change of displays, a text field in the
+/// tree or an unknown request ends the service.
 @MainActor
 public final class RightKitViewReadServer {
     public enum Refusal: Sendable {
         case noNodes
         case invalidRead
+        /// The displays changed, so where the window stands is no longer known to be off them.
+        case displayChanged
+    }
+
+    /// How putting a window off every display went.
+    public enum Placement: Sendable {
+        case placed
+        /// The frame reached a display, so the window was not ordered.
+        case onScreenBefore
+        /// Ordering it front brought it onto a display.
+        case movedOnScreen
     }
 
     private static let maxReply = 8 * 1024 * 1024
@@ -38,6 +49,7 @@ public final class RightKitViewReadServer {
     private let refused: @MainActor (Refusal) -> Void
     private let ended: @MainActor () -> Void
     private let input = FileHandle.standardInput
+    private var screensWatch: NSObjectProtocol?
 
     /// `isNode` picks the views that appear in the tree when their id starts with `idPrefix`; other
     /// views only pass their children on. `ended` runs when the service gives up.
@@ -73,16 +85,41 @@ public final class RightKitViewReadServer {
             && !screens.contains(where: { $0.frame.intersects(window.frame) })
     }
 
+    /// Puts `window` at `frame` and orders it front, checking before and after that no display shows it.
+    public static func orderOffscreen(_ window: NSWindow, at frame: CGRect) -> Placement {
+        window.setFrame(frame, display: false)
+        guard isOffscreen(window) else { return .onScreenBefore }
+        window.orderFrontRegardless()
+        return isOffscreen(window) ? .placed : .movedOnScreen
+    }
+
+    /// Whether a window at `frame` would draw anything on the display at `screen`.
+    public nonisolated static func isDrawable(_ frame: CGRect, on screen: CGRect) -> Bool {
+        !frame.intersection(screen).isEmpty && frame.width.isFinite && frame.height.isFinite
+    }
+
     /// Names the window to the reader and waits for requests; false when that could not be written.
     public func start() -> Bool {
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         guard respond(0x57, Data()) else { return false }
+        screensWatch = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refused(.displayChanged)
+                self?.ended()
+            }
+        }
         listen()
         return true
     }
 
-    public func stop() { input.readabilityHandler = nil }
+    public func stop() {
+        input.readabilityHandler = nil
+        if let screensWatch { NotificationCenter.default.removeObserver(screensWatch) }
+        screensWatch = nil
+    }
 
     private func listen() {
         Self.readRequest(from: input, server: self)

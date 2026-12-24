@@ -234,6 +234,12 @@ public struct MacSwapInstaller: Sendable {
         return "\(short)+\(build)"
     }
 
+    /// Whether the bundle at `installed` is another build than the one running. An unreadable bundle is not.
+    public static func isReplaced(at installed: URL, running: String = runningBuildKey()) -> Bool {
+        guard let onDisk = buildKey(of: installed) else { return false }
+        return onDisk != running
+    }
+
     /// `CFBundleShortVersionString+CFBundleVersion`, read from disk (not from a cached `Bundle`).
     public static func buildKey(of bundle: URL) -> String? {
         let plist = bundle.appendingPathComponent("Contents/Info.plist")

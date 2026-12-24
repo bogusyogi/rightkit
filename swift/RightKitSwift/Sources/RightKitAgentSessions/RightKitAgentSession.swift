@@ -32,6 +32,12 @@ public struct RightKitAgentSession: Identifiable, Equatable, Sendable, RightKitW
     }
 
     public var runState: RightKitSessionRunState { state }
+
+    /// The line under the name: what a waiting session waits for, else its detail.
+    public var shownDetail: String {
+        if state == .waiting, let waitingFor, !waitingFor.isEmpty { return waitingFor }
+        return detail
+    }
 }
 
 @MainActor

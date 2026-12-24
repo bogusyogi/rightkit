@@ -12,6 +12,17 @@ public struct ResponseDocument: Sendable, Equatable {
         self.canonicalText = canonicalText
         self.blocks = blocks
     }
+
+    /// Whether any of its text holds a heading.
+    public var hasHeading: Bool {
+        blocks.contains { block in
+            guard case .text(let text) = block.content else { return false }
+            return text.elements.contains { element in
+                if case .heading = element { return true }
+                return false
+            }
+        }
+    }
 }
 
 public struct ResponseBlock: Sendable, Equatable {
