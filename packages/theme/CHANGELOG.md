@@ -4,7 +4,6 @@
 
 Additive. No existing export, token or default changes.
 
-- `scanHardcodedColors` takes `literals` (what counts as a colour) and `approvedBlocks`; `scanHardcodedColorsInTree` (`./node`) scans source folders. A host can ban named colours. The tree scan reports a root with nothing to read and refuses an empty root list. Not compiled.
 - `paletteTokens(palette, shape)` (`src/palette.ts`): derives the shared `--rk-*` map and the named resolved colours from a host's palette (`ThemePalette`). It holds the fallbacks, the split-chrome rule (`chrome` present means split), the 4.5:1 text rule on every surface the text can sit on, and the status inks and softs. `PaletteShape` takes the host's status inks (`status`, required: the package holds no colours) and its taste values (`radius`, `scrim`, `pop`), whose defaults are neutral (square, no shadow, transparent scrim). Returns `{ mode, resolved, tokens }`: `tokens` holds only `--rk-*`, `resolved` holds the colours a host builds its own names from.
 
 ## 0.3.5

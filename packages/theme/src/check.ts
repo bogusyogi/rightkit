@@ -70,10 +70,6 @@ export interface ScanOptions {
   approvedContexts?: RegExp[];
   /** Literal values always allowed (lower-case). */
   approvedValues?: string[];
-  /** What counts as a colour literal (global flag). Default: hex, rgb() and hsl(). */
-  literals?: RegExp;
-  /** A line inside a block opened by a matching line, at most 19 lines above and not yet closed, is approved. */
-  approvedBlocks?: RegExp;
 }
 
 const COLOR_RE = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)|hsla?\([^)]+\)/g;
@@ -95,25 +91,15 @@ export const DEFAULT_APPROVED_VALUES = ["#fff", "#ffffff", "#000", "#000000", "t
  * Find hard-coded colours that should be tokens. Donor: MailRight `check-token-colors.ts`, generalised:
  * the scanned text, approved contexts and values are parameters, and a `rightkit-theme: allow` comment waives a line.
  */
-function inApprovedBlock(lines: string[], index: number, opening: RegExp): boolean {
-  for (let cursor = index; cursor >= 0 && index - cursor < 20; cursor -= 1) {
-    if (opening.test(lines[cursor]!)) return true;
-    if (cursor !== index && /^\s*\}/.test(lines[cursor]!)) return false;
-  }
-  return false;
-}
-
 export function scanHardcodedColors(file: string, source: string, options: ScanOptions = {}): TokenFinding[] {
   const contexts = options.approvedContexts ?? DEFAULT_APPROVED_CONTEXTS;
   const values = new Set((options.approvedValues ?? DEFAULT_APPROVED_VALUES).map((v) => v.toLowerCase()));
   const findings: TokenFinding[] = [];
-  const lines = source.split(/\r?\n/);
-  lines.forEach((text, idx) => {
-    for (const m of text.matchAll(options.literals ?? COLOR_RE)) {
+  source.split(/\r?\n/).forEach((text, idx) => {
+    for (const m of text.matchAll(COLOR_RE)) {
       const value = m[0];
       if (values.has(value.toLowerCase())) continue;
       if (contexts.some((re) => re.test(text))) continue;
-      if (options.approvedBlocks && inApprovedBlock(lines, idx, options.approvedBlocks)) continue;
       findings.push({ file, line: idx + 1, value, text: text.trim() });
     }
   });

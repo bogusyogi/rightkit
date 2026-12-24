@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, extname, join, resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { parseBrand, type BrandFile } from "./brand.js";
 import { checkBrandContrast, checkGeneratedCss, checkSuiteDefaults, scanHardcodedColors, type ContrastReport, type ScanOptions, type TokenFinding } from "./check.js";
 import { generateCss, type CssFormat } from "./css.js";
@@ -53,50 +53,4 @@ export { checkGeneratedCss, checkSuiteDefaults };
 /** Read a `shell.css` (from `@rightkit/react-shell`) and return its drift problems against `SUITE_DEFAULTS` and `SUITE_MOTION`. */
 export function checkSuiteDefaultsFile(shellCssPath: string): string[] {
   return checkSuiteDefaults(readFileSync(shellCssPath, "utf8"));
-}
-
-export interface TreeScanOptions extends ScanOptions {
-  /** Folders under the root to scan; each must exist. */
-  scanRoots: string[];
-  /** File extensions to read, with the dot. */
-  extensions: string[];
-  /** Root-relative files that are not scanned. */
-  exempt?: string[];
-}
-
-export interface TreeScanReport {
-  findings: TokenFinding[];
-  /** Scan roots that do not exist. */
-  missing: string[];
-  /** Scan roots holding no file with one of the extensions: nothing under them was checked. */
-  empty: string[];
-}
-
-/** `scanHardcodedColors` over source folders, skipping `node_modules`, `target` and dot folders inside them. */
-export function scanHardcodedColorsInTree(root: string, options: TreeScanOptions): TreeScanReport {
-  if (options.scanRoots.length === 0) throw new Error("scanRoots lists no folder to scan");
-  const exempt = new Set(options.exempt ?? []);
-  const report: TreeScanReport = { findings: [], missing: [], empty: [] };
-  let read = 0;
-  const walk = (relative: string) => {
-    for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
-      const file = `${relative}/${entry.name}`;
-      if (entry.isDirectory()) {
-        if (entry.name !== "node_modules" && entry.name !== "target" && !entry.name.startsWith(".")) walk(file);
-      } else if (options.extensions.includes(extname(entry.name))) {
-        read += 1;
-        if (!exempt.has(file)) report.findings.push(...scanHardcodedColors(file, readFileSync(join(root, file), "utf8"), options));
-      }
-    }
-  };
-  for (const scanRoot of options.scanRoots) {
-    if (!existsSync(join(root, scanRoot))) {
-      report.missing.push(scanRoot);
-      continue;
-    }
-    const before = read;
-    walk(scanRoot);
-    if (read === before) report.empty.push(scanRoot);
-  }
-  return report;
 }
