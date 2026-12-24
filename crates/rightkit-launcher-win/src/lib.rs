@@ -18,6 +18,10 @@ pub mod host;
 #[cfg(windows)]
 pub mod panel;
 
+/// The launcher's result list and actions.
+#[cfg(windows)]
+pub mod results;
+
 #[cfg(windows)]
 pub mod snippets;
 

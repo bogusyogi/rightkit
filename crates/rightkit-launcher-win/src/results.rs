@@ -1,0 +1,1103 @@
+//! The launcher's result list and what choosing a row does: which rows a query gets, in what
+//! order and how many. The application words them through [`ResultHost::text`], supplies the
+//! readings only it has and draws each row from its [`Action`].
+
+use crate::panel::{self, Activation, Groups, Kept, Row, View};
+use crate::{apps, chat, host as panel_host, store};
+use rightkit_clipboard_history::model::{self as clip, ClearScope, Kind};
+use rightkit_clipboard_history::paste::{self, Choice};
+use rightkit_clipboard_history::search as clip_search;
+use rightkit_launcher::config::{self, Config};
+use rightkit_launcher::files::Found;
+use rightkit_launcher::input::{self, Target};
+use rightkit_launcher::picks::{self, Age};
+use rightkit_launcher::rank::{keyword_argument, score};
+use rightkit_launcher::{dictionary, notes};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Words that make the drive rows and the saved cleanup report all match.
+const STORAGE_WORDS: [&str; 6] = ["disk", "storage", "space", "free", "clean", "cleanup"];
+
+/// An answer to the held-shortcut question.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Conflict {
+    /// The launcher takes the key.
+    Take,
+    /// The other program keeps it.
+    Leave,
+    /// Another key is chosen in the application.
+    Choose,
+}
+
+/// What choosing a row is meant to do.
+#[derive(Clone)]
+pub enum Action {
+    Open(String),
+    Focus(isize),
+    /// A page of the application.
+    Page(&'static str),
+    QuitAll,
+    Copy(String),
+    Paste(String),
+    Command(String),
+    NoteNew(String),
+    NoteRestore(String),
+    Inert,
+    /// A clipboard history item.
+    Clip(String, Kind),
+    /// Asks before clearing clipboard history.
+    ClipAsk(ClearScope),
+    ClipClear(ClearScope),
+    AskChatGpt(String),
+    Conflict(Conflict),
+    AiAsk(String),
+    ChatOpen(String),
+    Define(String),
+    NoteEdit(String),
+}
+
+type Item = Row<Action>;
+
+/// Where a typed question goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AskTarget {
+    Off,
+    /// Answered in the launcher, and kept as a chat.
+    Panel,
+    ChatGpt,
+}
+
+/// The most rows of each kind, and the clipboard characters a placeholder takes.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub links: usize,
+    pub recent: usize,
+    pub running: usize,
+    pub apps: usize,
+    pub notes: usize,
+    pub chats: usize,
+    pub own: usize,
+    pub clips: usize,
+    pub clipboard_chars: usize,
+}
+
+/// The user's choices and the application's ids, read when rows are built or chosen.
+pub struct Options {
+    pub limits: Limits,
+    pub ask_target: AskTarget,
+    pub calculator: bool,
+    pub web_search: bool,
+    pub web_engine: String,
+    pub dictionary: bool,
+    pub clipboard: bool,
+    /// Whether the application's own pages and drive rows are listed.
+    pub own_commands: bool,
+    pub note_editor: bool,
+    /// The section of the application's own rows.
+    pub own_section: &'static str,
+    pub usage_page: &'static str,
+    pub storage_page: &'static str,
+    pub cleanup_page: &'static str,
+    /// The engine method that answers the saved cleanup report.
+    pub cleanup_method: &'static str,
+}
+
+/// One of the application's pages: its row title, page id and subtitle.
+pub struct Page {
+    pub title: &'static str,
+    pub page: &'static str,
+    pub note: &'static str,
+}
+
+/// A usage reading: listed when the query scores on `title` or starts one of `words`.
+pub struct UsageRow {
+    pub title: String,
+    pub words: &'static [&'static str],
+    pub summary: String,
+}
+
+/// A drive and its sizes as the application writes them.
+pub struct Drive {
+    pub root: String,
+    pub used_fraction: f32,
+    pub free: String,
+    pub total: String,
+}
+
+/// How full a drive is: from 90 percent almost full, from 70 filling up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Fullness {
+    Room,
+    Filling,
+    AlmostFull,
+}
+
+/// A title or subtitle the application words.
+pub enum Text<'a> {
+    Pinned,
+    PinnedRunning,
+    Running,
+    RunningCloses,
+    QuitAll,
+    QuitAllNote,
+    Conversion {
+        amount: &'a str,
+        from: &'a str,
+        target: &'a str,
+    },
+    CopyResult(&'a str),
+    Open(&'a str),
+    OpenInBrowser,
+    AskEmpty,
+    AskEmptyChatGpt,
+    AskEmptyPanel,
+    AskPanel(&'a str),
+    AskPanelNote,
+    AskChatGpt(&'a str),
+    AskChatGptNote,
+    Search {
+        engine: &'a str,
+        query: &'a str,
+    },
+    SearchNote,
+    NoChats,
+    NoChatsNote,
+    Define(&'a str),
+    DefineNote,
+    UseShortcut,
+    UseShortcutNote(&'a str),
+    KeepShortcut(&'a str),
+    KeepShortcutNote,
+    ChooseShortcut,
+    ChooseShortcutNote,
+    NewNote,
+    NewNoteEmpty,
+    NoNotes,
+    NoteDeleted(&'a str),
+    NoteEdited {
+        when: &'a str,
+        pinned: bool,
+    },
+    Drive {
+        letter: &'a str,
+        free: &'a str,
+        total: &'a str,
+    },
+    DriveUsed {
+        percent: u32,
+        fullness: Fullness,
+    },
+    Cleanup {
+        items: usize,
+        freed: &'a str,
+    },
+    CleanupFound(Age),
+    CleanupOpen,
+    CleanupNone,
+    ClearNote(ClearScope),
+    ClearConfirm(usize),
+    ClearConfirmNote(ClearScope),
+    FilesCapped,
+    FilesCappedNote,
+}
+
+/// The application's part of the result list and of its actions.
+pub trait ResultHost: Copy + Send + 'static {
+    fn text(&self, text: Text<'_>) -> String;
+    fn options(&self) -> Options;
+    /// Where notes are kept.
+    fn notes_dir(&self) -> Option<PathBuf>;
+    /// Today, as the `{date}` placeholder writes it.
+    fn today(&self) -> String;
+    /// Seconds east of UTC, for dates in a clipboard query.
+    fn utc_offset(&self) -> i64;
+    fn pages(&self) -> Vec<Page>;
+    fn usage_rows(&self) -> Vec<UsageRow>;
+    fn drives(&self) -> Vec<Drive>;
+    fn size_text(&self, bytes: u64) -> String;
+    fn open_page(&self, page: &'static str);
+    /// Opens the place where the launcher's key is chosen.
+    fn choose_hotkey(&self);
+    /// Shows a clipboard item in the history browser.
+    fn open_clip_at(&self, id: &str);
+    fn copy_text(&self, text: &str) -> bool;
+    /// A file taken along with the next question.
+    fn take_attachment(&self) -> Option<PathBuf>;
+    /// The question was not answered; its attachment is kept elsewhere.
+    fn ask_failed(&self, question: &str, attachment: &Path);
+}
+
+fn exists(path: &str) -> bool {
+    path.starts_with(store::PREFIX) || Path::new(path).exists()
+}
+
+fn clipboard_text(chars: usize) -> String {
+    apps::clipboard_text(chars).unwrap_or_default()
+}
+
+/// `body` with the clipboard and date placeholders filled.
+pub fn snippet_text<H: ResultHost>(host: H, body: &str) -> String {
+    let clipboard = clipboard_text(host.options().limits.clipboard_chars);
+    config::fill(
+        body,
+        &[
+            ("argument", ""),
+            ("clipboard", &clipboard),
+            ("date", &host.today()),
+        ],
+    )
+}
+
+/// The rows of `query`; for an empty query the pinned, recent and running programs.
+pub fn rows<H: ResultHost>(host: H, view: &View<'_, Action>, text: &str) -> Vec<Item> {
+    let options = host.options();
+    if text.is_empty() {
+        let mut items = pinned_items(host, view);
+        items.extend(recent_items(host, view, &options));
+        items.extend(running_items(host, view, &options));
+        return items;
+    }
+    let mut items = answer_items(host, view, text, &options);
+    items.extend(view.group("open"));
+    items.extend(app_items(host, view, text, &options));
+    items.extend(view.group("quicklinks"));
+    items.extend(view.group("snippets"));
+    items.extend(command_items(view.config, text, &options));
+    items.extend(view.files.iter().cloned());
+    items.extend(view.group("notes"));
+    items.extend(own_items(host, text, &options));
+    items.extend(view.group("storage"));
+    items.extend(view.group("clips"));
+    items.extend(dictionary_items(host, text, &options));
+    items.extend(chat_items(host, view, text, &options));
+    items.extend(action_items(host, view, text, &options));
+    items
+}
+
+/// The rows that are slow to build, as a job for a worker thread.
+pub fn background_rows<H: ResultHost>(
+    host: H,
+    config: &Config,
+    text: &str,
+) -> Box<dyn FnOnce() -> Groups<Action> + Send> {
+    let (config, text) = (config.clone(), text.to_string());
+    Box::new(move || {
+        let options = host.options();
+        vec![
+            ("open", open_rows(host, &text)),
+            ("quicklinks", quicklink_rows(host, &config, &text, &options)),
+            ("snippets", snippet_rows(host, &config, &text, &options)),
+            ("notes", note_rows(host, &config, &text, &options)),
+            ("clips", clip_rows(host, &text, &options)),
+            ("storage", storage_rows(host, &text, &options)),
+        ]
+    })
+}
+
+/// The found files, with a note when the search stopped at its memory limit.
+pub fn file_rows<H: ResultHost>(host: H, found: Vec<Found>, capped: bool) -> Vec<Item> {
+    let mut rows: Vec<Item> = found
+        .into_iter()
+        .map(|found| Item {
+            icon: Some(found.path.clone()),
+            ..Item::new("files", found.name, found.folder, Action::Open(found.path))
+        })
+        .collect();
+    if capped {
+        rows.push(inert(
+            "files",
+            host.text(Text::FilesCapped),
+            host.text(Text::FilesCappedNote),
+        ));
+    }
+    rows
+}
+
+fn app_item(section: &'static str, name: &str, path: &str, window: isize) -> Item {
+    Item {
+        section,
+        title: name.to_string(),
+        subtitle: None,
+        icon: Some(path.to_string()),
+        pin: Some(path.to_string()),
+        window,
+        usage: Some(format!("app:{path}")),
+        kept: None,
+        action: if window != 0 && section == "running" {
+            Action::Focus(window)
+        } else {
+            Action::Open(path.to_string())
+        },
+    }
+}
+
+fn running_by_path(view: &View<'_, Action>) -> BTreeMap<String, isize> {
+    view.running
+        .iter()
+        .map(|app| (app.path.to_lowercase(), app.window))
+        .collect()
+}
+
+fn pinned_items<H: ResultHost>(host: H, view: &View<'_, Action>) -> Vec<Item> {
+    let running = running_by_path(view);
+    view.pins
+        .iter()
+        .filter(|path| exists(path))
+        .map(|path| {
+            let window = running.get(&path.to_lowercase()).copied().unwrap_or(0);
+            let subtitle = if window != 0 {
+                host.text(Text::PinnedRunning)
+            } else {
+                host.text(Text::Pinned)
+            };
+            Item {
+                subtitle: Some(subtitle),
+                ..app_item("pinned", &apps::program_name(path), path, window)
+            }
+        })
+        .collect()
+}
+
+fn recent_items<H: ResultHost>(host: H, view: &View<'_, Action>, options: &Options) -> Vec<Item> {
+    let running = running_by_path(view);
+    picks::recent(
+        view.usage,
+        "app:",
+        10,
+        options.limits.recent,
+        picks::now_seconds(),
+        |path| !view.pins.iter().any(|pin| pin == path) && exists(path),
+    )
+    .into_iter()
+    .map(|path| {
+        let window = running.get(&path.to_lowercase()).copied().unwrap_or(0);
+        Item {
+            subtitle: (window != 0).then(|| host.text(Text::Running)),
+            ..app_item("apps", &apps::program_name(&path), &path, window)
+        }
+    })
+    .collect()
+}
+
+fn running_items<H: ResultHost>(host: H, view: &View<'_, Action>, options: &Options) -> Vec<Item> {
+    view.running
+        .iter()
+        .take(options.limits.running)
+        .map(|app| {
+            let subtitle = if view.pins.contains(&app.path) {
+                host.text(Text::PinnedRunning)
+            } else {
+                host.text(Text::RunningCloses)
+            };
+            Item {
+                subtitle: Some(subtitle),
+                ..app_item("running", &app.name, &app.path, app.window)
+            }
+        })
+        .collect()
+}
+
+fn inert(section: &'static str, title: String, subtitle: String) -> Item {
+    Item::new(section, title, subtitle, Action::Inert)
+}
+
+fn app_items<H: ResultHost>(
+    host: H,
+    view: &View<'_, Action>,
+    text: &str,
+    options: &Options,
+) -> Vec<Item> {
+    let limit = options.limits.apps;
+    let mut out = Vec::new();
+    if text.eq_ignore_ascii_case("quit all") {
+        out.push(Item::new(
+            "running",
+            host.text(Text::QuitAll),
+            host.text(Text::QuitAllNote),
+            Action::QuitAll,
+        ));
+    }
+    let now = picks::now_seconds();
+    let found = picks::ranked(
+        text,
+        view.apps,
+        |app| &app.name,
+        |app| view.usage.bonus(&format!("app:{}", app.path), now),
+        limit,
+    );
+    for app in found {
+        let pinned = view.pins.contains(&app.path);
+        out.push(Item {
+            subtitle: pinned.then(|| host.text(Text::Pinned)),
+            ..app_item("apps", &app.name, &app.path, 0)
+        });
+    }
+    for app in view.running {
+        if out.len() > limit {
+            break;
+        }
+        let listed = out
+            .iter()
+            .any(|item| item.title.eq_ignore_ascii_case(&app.name));
+        if !listed && score(text, &app.name).is_some() {
+            out.push(Item {
+                subtitle: Some(host.text(Text::RunningCloses)),
+                ..app_item("running", &app.name, &app.path, app.window)
+            });
+        }
+    }
+    out
+}
+
+fn answer_items<H: ResultHost>(
+    host: H,
+    view: &View<'_, Action>,
+    text: &str,
+    options: &Options,
+) -> Vec<Item> {
+    let answer = picks::answer(
+        text,
+        view.rates,
+        options.calculator,
+        |amount, from, target| {
+            host.text(Text::Conversion {
+                amount,
+                from,
+                target,
+            })
+        },
+    );
+    answer
+        .map(|answer| {
+            let note = answer
+                .detail
+                .unwrap_or_else(|| host.text(Text::CopyResult(text)));
+            Item::new("answer", answer.title, note, Action::Copy(answer.copy))
+        })
+        .into_iter()
+        .collect()
+}
+
+fn open_rows<H: ResultHost>(host: H, text: &str) -> Vec<Item> {
+    let home = rightkit_env::var_os("USERPROFILE");
+    let path = match input::typed_target(text, home.as_deref()) {
+        Some(Target::Address) => {
+            return vec![Item::new(
+                "open",
+                host.text(Text::Open(text)),
+                host.text(Text::OpenInBrowser),
+                Action::Open(text.to_string()),
+            )];
+        }
+        Some(Target::Path(path)) => path,
+        None => return Vec::new(),
+    };
+    if !path.exists() {
+        return Vec::new();
+    }
+    let shown = path.to_string_lossy().into_owned();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| shown.clone());
+    vec![Item {
+        icon: Some(shown.clone()),
+        ..Item::new(
+            "open",
+            host.text(Text::Open(&name)),
+            shown.clone(),
+            Action::Open(shown),
+        )
+    }]
+}
+
+fn quicklink_rows<H: ResultHost>(
+    host: H,
+    config: &Config,
+    text: &str,
+    options: &Options,
+) -> Vec<Item> {
+    let chars = options.limits.clipboard_chars;
+    picks::quicklinks(
+        config,
+        text,
+        || clipboard_text(chars),
+        &host.today(),
+        options.limits.links,
+    )
+    .into_iter()
+    .map(|(title, target)| Item::new("quicklinks", title, target.clone(), Action::Open(target)))
+    .collect()
+}
+
+fn snippet_rows<H: ResultHost>(
+    host: H,
+    config: &Config,
+    text: &str,
+    options: &Options,
+) -> Vec<Item> {
+    let chars = options.limits.clipboard_chars;
+    picks::snippets(
+        config,
+        text,
+        || clipboard_text(chars),
+        &host.today(),
+        options.limits.links,
+    )
+    .into_iter()
+    .map(|found| {
+        Item::new(
+            "snippets",
+            found.title,
+            found.first_line,
+            Action::Paste(found.body),
+        )
+    })
+    .collect()
+}
+
+fn command_items(config: &Config, text: &str, options: &Options) -> Vec<Item> {
+    picks::commands(config, text, options.limits.links)
+        .into_iter()
+        .map(|(title, shown, line)| Item::new("commands", title, shown, Action::Command(line)))
+        .collect()
+}
+
+fn action_items<H: ResultHost>(
+    host: H,
+    view: &View<'_, Action>,
+    text: &str,
+    options: &Options,
+) -> Vec<Item> {
+    let mut out = Vec::new();
+    if text.is_empty() {
+        return out;
+    }
+    let argument = keyword_argument(text, "ask").or_else(|| keyword_argument(text, "ai"));
+    let target = options.ask_target;
+    if argument.as_deref() == Some("") && target != AskTarget::Off {
+        if target == AskTarget::Panel && !view.chats.is_empty() {
+            return chat_rows(host, view, "", options);
+        }
+        let subtitle = if target == AskTarget::ChatGpt {
+            host.text(Text::AskEmptyChatGpt)
+        } else {
+            host.text(Text::AskEmptyPanel)
+        };
+        out.push(inert("actions", host.text(Text::AskEmpty), subtitle));
+        return out;
+    }
+    let question = argument
+        .filter(|question| !question.is_empty())
+        .unwrap_or_else(|| text.to_string());
+    let shown: String = question.chars().take(80).collect();
+    match target {
+        AskTarget::Panel => out.push(Item::new(
+            "actions",
+            host.text(Text::AskPanel(&shown)),
+            host.text(Text::AskPanelNote),
+            Action::AiAsk(question),
+        )),
+        AskTarget::ChatGpt => out.push(Item::new(
+            "actions",
+            host.text(Text::AskChatGpt(&shown)),
+            host.text(Text::AskChatGptNote),
+            Action::AskChatGpt(question),
+        )),
+        AskTarget::Off => {}
+    }
+    if options.web_search {
+        let (name, base) = config::web_engine(&options.web_engine);
+        let shown: String = text.chars().take(80).collect();
+        out.push(Item::new(
+            "actions",
+            host.text(Text::Search {
+                engine: name,
+                query: &shown,
+            }),
+            host.text(Text::SearchNote),
+            Action::Open(format!("{base}{}", config::encode_query(text))),
+        ));
+    }
+    out
+}
+
+fn chat_items<H: ResultHost>(
+    host: H,
+    view: &View<'_, Action>,
+    text: &str,
+    options: &Options,
+) -> Vec<Item> {
+    if options.ask_target != AskTarget::Panel {
+        return Vec::new();
+    }
+    let Some(argument) = keyword_argument(text, "chat") else {
+        return Vec::new();
+    };
+    chat_rows(host, view, &argument, options)
+}
+
+fn chat_rows<H: ResultHost>(
+    host: H,
+    view: &View<'_, Action>,
+    argument: &str,
+    options: &Options,
+) -> Vec<Item> {
+    let wanted = argument.to_lowercase();
+    let mut shown: Vec<&chat::Entry> = view
+        .chats
+        .iter()
+        .filter(|entry| {
+            wanted.is_empty()
+                || entry.question.to_lowercase().contains(&wanted)
+                || entry.answer.to_lowercase().contains(&wanted)
+        })
+        .collect();
+    shown.sort_by_key(|entry| !entry.pinned);
+    if shown.is_empty() {
+        return vec![inert(
+            "chat",
+            host.text(Text::NoChats),
+            host.text(Text::NoChatsNote),
+        )];
+    }
+    shown
+        .into_iter()
+        .take(options.limits.chats)
+        .map(|entry| {
+            let line: String = entry
+                .answer
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(120)
+                .collect();
+            let subtitle = if entry.pinned {
+                format!("{} \u{00B7} {line}", host.text(Text::Pinned))
+            } else {
+                line
+            };
+            Item {
+                kept: Some(Kept::Chat(entry.id.clone())),
+                ..Item::new(
+                    "chat",
+                    entry.question.chars().take(120).collect(),
+                    subtitle,
+                    Action::ChatOpen(entry.id.clone()),
+                )
+            }
+        })
+        .collect()
+}
+
+fn dictionary_items<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item> {
+    if !options.dictionary {
+        return Vec::new();
+    }
+    let Some(argument) = keyword_argument(text, "define") else {
+        return Vec::new();
+    };
+    let Some(word) = dictionary::word_of(&argument) else {
+        return Vec::new();
+    };
+    vec![Item::new(
+        "dictionary",
+        host.text(Text::Define(&word)),
+        host.text(Text::DefineNote),
+        Action::Define(word),
+    )]
+}
+
+/// The rows of the held-shortcut question, naming the program that holds the key.
+pub fn conflict_rows<H: ResultHost>(host: H, holder: &str) -> Vec<Item> {
+    vec![
+        Item::new(
+            "hotkey",
+            host.text(Text::UseShortcut),
+            host.text(Text::UseShortcutNote(holder)),
+            Action::Conflict(Conflict::Take),
+        ),
+        Item::new(
+            "hotkey",
+            host.text(Text::KeepShortcut(holder)),
+            host.text(Text::KeepShortcutNote),
+            Action::Conflict(Conflict::Leave),
+        ),
+        Item::new(
+            "hotkey",
+            host.text(Text::ChooseShortcut),
+            host.text(Text::ChooseShortcutNote),
+            Action::Conflict(Conflict::Choose),
+        ),
+    ]
+}
+
+fn note_rows<H: ResultHost>(host: H, config: &Config, text: &str, options: &Options) -> Vec<Item> {
+    if config.notes_off {
+        return Vec::new();
+    }
+    let Some(base) = host.notes_dir() else {
+        return Vec::new();
+    };
+    let now = picks::now_seconds() as u64;
+    let mut out = Vec::new();
+    if let Some(start) = keyword_argument(text, "note") {
+        let subtitle = if start.is_empty() {
+            host.text(Text::NewNoteEmpty)
+        } else {
+            start.chars().take(140).collect()
+        };
+        out.push(Item::new(
+            "notes",
+            host.text(Text::NewNote),
+            subtitle,
+            Action::NoteNew(start),
+        ));
+        return out;
+    }
+    let Some(wanted) = keyword_argument(text, "notes") else {
+        return out;
+    };
+    let trash = wanted.eq_ignore_ascii_case("trash");
+    let query = if trash { "" } else { wanted.as_str() };
+    for note in notes::list(&base, trash, query)
+        .into_iter()
+        .take(options.limits.notes)
+    {
+        let path = note.path.to_string_lossy().into_owned();
+        let kept = (!trash).then(|| Kept::Note(note.path.clone()));
+        let when = notes::ago(note.at, now);
+        let (subtitle, action) = if trash {
+            (
+                host.text(Text::NoteDeleted(&when)),
+                Action::NoteRestore(path),
+            )
+        } else {
+            (
+                host.text(Text::NoteEdited {
+                    when: &when,
+                    pinned: note.pinned,
+                }),
+                Action::NoteEdit(path),
+            )
+        };
+        out.push(Item {
+            kept,
+            ..Item::new("notes", note.title, subtitle, action)
+        });
+    }
+    if out.is_empty() && !trash {
+        out.push(Item::new(
+            "notes",
+            host.text(Text::NewNote),
+            host.text(Text::NoNotes),
+            Action::NoteNew(String::new()),
+        ));
+    }
+    out
+}
+
+fn own_items<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item> {
+    if text.chars().count() < 2 || !options.own_commands {
+        return Vec::new();
+    }
+    let limit = options.limits.own;
+    let mut out: Vec<Item> = host
+        .pages()
+        .into_iter()
+        .filter(|page| score(text, page.title).is_some())
+        .take(limit)
+        .map(|page| {
+            Item::new(
+                options.own_section,
+                page.title.to_string(),
+                page.note.to_string(),
+                Action::Page(page.page),
+            )
+        })
+        .collect();
+    if options.clipboard {
+        for scope in ClearScope::ALL {
+            if score(text, scope.title()).is_some() {
+                out.push(clip_clear_item(host, scope));
+            }
+        }
+    }
+    let typed = text.trim().to_lowercase();
+    for reading in host.usage_rows() {
+        if out.len() >= limit {
+            break;
+        }
+        let by_word = !typed.is_empty() && reading.words.iter().any(|w| w.starts_with(&typed));
+        if score(text, &reading.title).is_some() || by_word {
+            out.push(Item::new(
+                options.own_section,
+                reading.title,
+                reading.summary,
+                Action::Page(options.usage_page),
+            ));
+        }
+    }
+    out
+}
+
+fn storage_rows<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item> {
+    if text.chars().count() < 2 || !options.own_commands {
+        return Vec::new();
+    }
+    let generic = STORAGE_WORDS
+        .iter()
+        .any(|&word| score(text, word).is_some());
+    let mut out: Vec<Item> = Vec::new();
+    for drive in host.drives() {
+        let letter = drive.root.trim_end_matches('\\');
+        if !generic && score(text, letter).is_none() {
+            continue;
+        }
+        let used = f64::from(drive.used_fraction);
+        let fullness = if used >= 0.9 {
+            Fullness::AlmostFull
+        } else if used >= 0.7 {
+            Fullness::Filling
+        } else {
+            Fullness::Room
+        };
+        out.push(Item::new(
+            options.own_section,
+            host.text(Text::Drive {
+                letter,
+                free: &drive.free,
+                total: &drive.total,
+            }),
+            host.text(Text::DriveUsed {
+                percent: (used * 100.0).round() as u32,
+                fullness,
+            }),
+            Action::Page(options.storage_page),
+        ));
+    }
+    if generic {
+        out.push(cleanup_item(host, options));
+    }
+    out
+}
+
+fn cleanup_item<H: ResultHost>(host: H, options: &Options) -> Item {
+    let saved = panel_host::engine_call_within(
+        options.cleanup_method,
+        serde_json::json!({}),
+        Duration::from_secs(1),
+    )
+    .ok();
+    let report = saved.as_ref().and_then(|data| {
+        let items = data.get("findings")?.as_array()?.len();
+        let safe = data.get("safe_bytes").and_then(serde_json::Value::as_f64)?;
+        let scanned = data.get("scanned_at").and_then(serde_json::Value::as_f64)?;
+        Some((items, safe, scanned))
+    });
+    let (title, note) = match report {
+        Some((items, safe, scanned)) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(scanned);
+            let freed = host.size_text(safe.max(0.0) as u64);
+            (
+                host.text(Text::Cleanup {
+                    items,
+                    freed: &freed,
+                }),
+                host.text(Text::CleanupFound(picks::age(scanned, now))),
+            )
+        }
+        None => (host.text(Text::CleanupOpen), host.text(Text::CleanupNone)),
+    };
+    Item::new(
+        options.own_section,
+        title,
+        note,
+        Action::Page(options.cleanup_page),
+    )
+}
+
+fn clip_rows<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item> {
+    if !options.clipboard {
+        return Vec::new();
+    }
+    let Some(argument) =
+        keyword_argument(text, "clip").or_else(|| keyword_argument(text, "clipboard"))
+    else {
+        return Vec::new();
+    };
+    let offset = host.utc_offset();
+    let snapshot = clip::snapshot();
+    let now = clip::now();
+    let query = clip_search::parse_query(&argument, offset);
+    clip_search::search(
+        &snapshot.items,
+        &snapshot.boards,
+        &clip_search::View::History,
+        &query,
+        now,
+        options.limits.clips,
+    )
+    .into_iter()
+    .map(|index| {
+        let item = &snapshot.items[index];
+        let title: String = item
+            .preview
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(120)
+            .collect();
+        let title = if title.is_empty() {
+            item.kind.as_str().to_string()
+        } else {
+            title
+        };
+        let mut parts = vec![notes::ago(item.used as u64, now as u64)];
+        if let Some(app) = &item.source {
+            parts.push(app.name.clone());
+        }
+        let mut kind = item.kind.as_str().to_string();
+        kind[..1].make_ascii_uppercase();
+        parts.push(kind);
+        Item::new(
+            "clipboard",
+            title,
+            parts.join(" \u{00B7} "),
+            Action::Clip(item.id.clone(), item.kind),
+        )
+    })
+    .collect()
+}
+
+fn clip_clear_item<H: ResultHost>(host: H, scope: ClearScope) -> Item {
+    Item::new(
+        "clipboard",
+        scope.title().to_string(),
+        host.text(Text::ClearNote(scope)),
+        Action::ClipAsk(scope),
+    )
+}
+
+fn clip_confirm_item<H: ResultHost>(host: H, scope: ClearScope, count: usize) -> Item {
+    Item::new(
+        "clipboard",
+        host.text(Text::ClearConfirm(count)),
+        host.text(Text::ClearConfirmNote(scope)),
+        Action::ClipClear(scope),
+    )
+}
+
+/// What choosing `row` does; `previous` is the window that had the keyboard.
+pub fn activate<H: ResultHost>(host: H, row: &Item, previous: isize) -> Activation<Action> {
+    let note_editor = host.options().note_editor;
+    match row.action.clone() {
+        Action::Command(line) => Activation::Command {
+            title: row.title.clone(),
+            line,
+        },
+        Action::AiAsk(question) => ask(host, question),
+        Action::ChatOpen(id) => Activation::Chat { id },
+        Action::Define(word) => Activation::Define {
+            title: host.text(Text::Define(&word)),
+            word,
+        },
+        Action::NoteEdit(path) => Activation::Edit { path },
+        Action::NoteNew(text) if note_editor => Activation::NewNote { text },
+        Action::NoteRestore(path) if note_editor => Activation::RestoreNote { path },
+        Action::ClipAsk(scope) => {
+            let count = clip::with(|store| store.scope_count(scope, clip::now()));
+            Activation::Rows(vec![clip_confirm_item(host, scope, count)])
+        }
+        Action::Clip(id, _) => Activation::close(move || {
+            paste::choose(&id, Choice::Paste, previous);
+        }),
+        Action::Copy(text) => Activation::Close {
+            give_back: true,
+            paste: false,
+            then: Some(Box::new(move || host.copy_text(&text))),
+        },
+        Action::Paste(text) => Activation::Close {
+            give_back: true,
+            paste: true,
+            then: Some(Box::new(move || host.copy_text(&text))),
+        },
+        Action::Open(target) => Activation::close(move || apps::open(&target)),
+        Action::Focus(window) => Activation::close(move || apps::focus(window)),
+        Action::Page(page) => Activation::close(move || host.open_page(page)),
+        Action::NoteNew(text) => Activation::close(move || {
+            let made = host
+                .notes_dir()
+                .is_some_and(|base| panel::open_new_note(&base, &text));
+            if !made {
+                panel_host::log_info("launcher", &[("note", "not_made")]);
+            }
+        }),
+        Action::NoteRestore(path) => Activation::close(move || {
+            if let Some(base) = host.notes_dir() {
+                panel::open_restored_note(&base, Path::new(&path));
+            }
+        }),
+        Action::Inert => Activation::close(|| {}),
+        Action::ClipClear(scope) => Activation::close(move || {
+            clip::with(|store| store.clear_scope(scope, clip::now()));
+        }),
+        Action::AskChatGpt(question) => {
+            Activation::close(move || apps::open(&config::chatgpt_url(&question)))
+        }
+        Action::Conflict(Conflict::Choose) => Activation::close(move || host.choose_hotkey()),
+        Action::Conflict(answer) => Activation::ConflictAnswer {
+            take: answer == Conflict::Take,
+        },
+        Action::QuitAll => Activation::close(apps::quit_all),
+    }
+}
+
+/// What Return does on a clipboard row: Ctrl shows it in the history, Shift pastes it plain.
+pub fn enter<H: ResultHost>(
+    host: H,
+    row: &Item,
+    ctrl: bool,
+    shift: bool,
+    previous: isize,
+) -> Option<Activation<Action>> {
+    let Action::Clip(id, _) = row.action.clone() else {
+        return None;
+    };
+    Some(Activation::close(move || {
+        if ctrl {
+            host.open_clip_at(&id);
+        } else {
+            let choice = if shift { Choice::Plain } else { Choice::Paste };
+            paste::choose(&id, choice, previous);
+        }
+    }))
+}
+
+fn ask<H: ResultHost>(host: H, question: String) -> Activation<Action> {
+    let attachment = host.take_attachment();
+    let shown: String = question.chars().take(60).collect();
+    let asked = question.clone();
+    Activation::Ask {
+        title: host.text(Text::AskPanel(&shown)),
+        question,
+        job: Box::new(move || {
+            let answer = chat::ask(&asked);
+            if let Some(file) = attachment
+                && answer.is_err()
+            {
+                host.ask_failed(&asked, &file);
+            }
+            answer
+        }),
+    }
+}
