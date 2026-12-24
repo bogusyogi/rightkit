@@ -190,6 +190,11 @@ async fn run_telegram_bot_with_api_base(
             let authorized_update = allowed_users.contains(&tg_update.user_id());
             let chat_id = tg_update.chat_id();
 
+            // The cursor is taken before the message is submitted, so its own reply is past it.
+            if authorized_update {
+                follow_chat(&bot, chat_id, &mut chat_event_sessions, &mut chat_event_seq).await;
+            }
+
             match bot.handle(tg_update).await {
                 Ok(reply) => send_reply(&http, &api_base_url, &bot_token, reply).await,
                 Err(e) => {
@@ -198,13 +203,8 @@ async fn run_telegram_bot_with_api_base(
             }
 
             if authorized_update {
-                let session_id = bot.session_for_chat(chat_id);
-                let previous = chat_event_sessions.insert(chat_id, session_id.clone());
-                if previous.as_deref() == Some(session_id.as_str()) {
-                    chat_event_seq.entry(chat_id).or_insert(0);
-                } else {
-                    chat_event_seq.insert(chat_id, 0);
-                }
+                // `/session` may have moved the chat.
+                follow_chat(&bot, chat_id, &mut chat_event_sessions, &mut chat_event_seq).await;
                 update_chat_cursors(&runtime_status, &chat_event_seq, &chat_event_sessions);
             }
         }
@@ -227,5 +227,30 @@ async fn run_telegram_bot_with_api_base(
             }
         }
         update_chat_cursors(&runtime_status, &chat_event_seq, &chat_event_sessions);
+    }
+}
+
+/// Start following the chat's session from its last event, when the chat is not already following
+/// it. When that cannot be read the chat is not followed, rather than sent the whole history.
+async fn follow_chat<D: DaemonClient>(
+    bot: &TelegramBot<D>,
+    chat_id: i64,
+    sessions: &mut HashMap<i64, String>,
+    cursors: &mut HashMap<i64, i64>,
+) {
+    let session_id = bot.session_for_chat(chat_id);
+    if sessions.get(&chat_id) == Some(&session_id) {
+        return;
+    }
+    match bot.latest_seq(&session_id).await {
+        Ok(seq) => {
+            sessions.insert(chat_id, session_id);
+            cursors.insert(chat_id, seq);
+        }
+        Err(error) => {
+            tracing::warn!(chat_id = %chat_id, error = %error, "telegram could not start following the session");
+            sessions.remove(&chat_id);
+            cursors.remove(&chat_id);
+        }
     }
 }
