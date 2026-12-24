@@ -70,7 +70,7 @@ fn is_header(row: &Row) -> bool {
         "web site",
     ]);
     (named(&["password", "pwd", "login_password"]) > 0 && belongs_to > 1)
-        || named(&["cc_number", "issue_date"]) > 0
+        || named(&["cc_number", "issue_date", "security code"]) > 0
 }
 
 fn is_http(cell: &str) -> bool {
