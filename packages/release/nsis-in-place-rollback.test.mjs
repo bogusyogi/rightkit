@@ -178,6 +178,7 @@ test("an app that was closed for setup is started again, as it was, when the ins
 
 test("an update of an app with open documents leaves no backup and starts the new version", documents, scene(async ({ target, second, after }) => {
   fs.writeFileSync(mark(target, "is-an-update"), "");
+  fs.chmodSync(path.join(target, "demo.exe"), 0o444); // a read-only program file is replaced too, not taken for a locked one
   assert.equal(install(second, target), 0);
   assert.equal(await started(target), "2");
   assert.deepEqual(read(target), after);
@@ -196,6 +197,28 @@ test("a silent install neither asks nor ends a running app: it changes nothing a
 }, documentHooks));
 
 test("a program file that stays locked ends a silent install with 32 and nothing changed", documents, scene(async ({ target, second, before }) => {
-  await held(path.join(target, "demo.exe"), "Read", () => assert.equal(install(second, target), 32));
+  // It can be renamed and not written, which the template's own check would refuse later, with 2 and no chance to retry.
+  await held(path.join(target, "demo.exe"), "Read, Delete", () => assert.equal(install(second, target), 32));
+  assert.deepEqual(read(target), before);
+}, documentHooks));
+
+test("an app is not started again while files of an interrupted setup cannot be put back", documents, scene(async ({ target, second }) => {
+  const backup = path.join(target, ".rk-install-backup");
+  fs.mkdirSync(path.join(backup, "files"), { recursive: true });
+  fs.writeFileSync(path.join(backup, "files", "helper.exe"), "helper 0");
+  fs.writeFileSync(path.join(backup, "journal"), Buffer.from("M helper.exe\r\n", "utf16le"));
+  fs.writeFileSync(mark(target, "closed-for-setup"), "");
+  await held(path.join(target, "helper.exe"), "Read", () => assert.equal(install(second, target), 2));
+  assert.equal(await started(target), "");
+}, documentHooks));
+
+test("an app is started again when only an old leftover, no file of its own, is in the way", documents, scene(async ({ target, second, before }) => {
+  const stale = path.join(target, ".rk-install-backup", "files", "helper.exe");
+  fs.mkdirSync(path.dirname(stale), { recursive: true });
+  fs.writeFileSync(stale, "helper 0");
+  fs.writeFileSync(mark(target, "closed-for-setup"), "");
+  await held(stale, "Read", () => assert.equal(install(second, target), 2));
+  assert.equal(await started(target), "1");
+  fs.rmSync(path.join(target, ".rk-install-backup"), { recursive: true });
   assert.deepEqual(read(target), before);
 }, documentHooks));

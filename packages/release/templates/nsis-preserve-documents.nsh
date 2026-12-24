@@ -42,8 +42,11 @@ Function RkResumeAfterSetup
 rk_resume_done:
 FunctionEnd
 
-; Runs after a failed install and after a cancel, once the template has put the previous files back.
+; Runs after a failed install and after a cancel, once the template has put the previous files back. $RkRestoreFailed names
+; one it could not put back: the app then stays closed, for its files are of two versions.
 !macro NSIS_HOOK_INSTALLFAILED
+  StrCmp $RkRestoreFailed "" +2 0
+  StrCmp $RkRestoreFailed "${RK_BACKUP_DIR}" 0 +2 ; the folder itself: an old leftover, and no installed file was touched
   Call RkResumeAfterSetup
 !macroend
 
@@ -102,13 +105,21 @@ FunctionEnd
       "${RK_TEXT_CLOSE_APP}" \
       IDRETRY rk_process_check_${RkSetupGateId} IDCANCEL rk_setup_cancel_${RkSetupGateId}
 
-  ; The app is gone but antivirus or Explorer can briefly retain the executable. Probe for DELETE access, shared
-  ; with every holder that allows it, which is what moving the known-good executable aside needs.
+  ; The app is gone but antivirus or Explorer can briefly retain the executable. The installer probes for
+  ; what the template asks of every file before it replaces one: to write it, alone. The template clears a read-only
+  ; attribute first, so such a file is left to it. The uninstaller needs only DELETE access.
   rk_lock_check_${RkSetupGateId}:
     IfFileExists "$INSTDIR\${RK_MAIN_EXE}" 0 rk_setup_done_${RkSetupGateId}
     StrCpy $RkLockTries 0
   rk_lock_probe_${RkSetupGateId}:
-    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${RK_MAIN_EXE}", i 0x00010000, i 7, p 0, i 3, i 0, p 0) p.R0'
+    !ifdef __UNINSTALL__
+      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${RK_MAIN_EXE}", i 0x00010000, i 7, p 0, i 3, i 0, p 0) p.R0'
+    !else
+      System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${RK_MAIN_EXE}") i.R0'
+      IntOp $R0 $R0 & 1
+      StrCmp $R0 "1" rk_setup_done_${RkSetupGateId} 0
+      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${RK_MAIN_EXE}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.R0'
+    !endif
     StrCmp $R0 "-1" rk_lock_busy_${RkSetupGateId} 0
     System::Call 'kernel32::CloseHandle(p R0)'
     Goto rk_setup_done_${RkSetupGateId}
