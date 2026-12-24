@@ -23,6 +23,18 @@ import { fixedRowWindow, useVirtualRows } from "@rightkit/agent-ui-components/co
 import { useComposerMenus } from "@rightkit/agent-ui-components/hooks/composer/useComposerMenus";
 import { attestationAge } from "@rightkit/agent-ui-components/hooks/useHarnessStatus";
 import { navItemForTab } from "@rightkit/agent-ui-components/components/settings/types";
+import { codeLineNumber } from "@rightkit/agent-ui-components/components/codeLines";
+import { useEnvironmentsPanel } from "@rightkit/agent-ui-components/components/environments/useEnvironmentsPanel";
+import {
+  filesRowElementId,
+  filesRowSuffix,
+  useLiveFilesTree,
+  useStaticFileRow,
+  useStaticFilesFilter,
+} from "@rightkit/agent-ui-components/components/panels/filesPanelModel";
+import { transcriptRowGap, useTranscriptRows } from "@rightkit/agent-ui-components/components/useTranscriptRows";
+import { FIXED_ROW_THRESHOLD, useFixedRows, windowsFixedRows } from "@rightkit/agent-ui-components/components/useVirtualRows";
+import { LONG_TRANSCRIPT_THRESHOLD, TRANSCRIPT_ROW_ESTIMATE_PX } from "@rightkit/agent-ui-core/lib/performance/longTranscriptRender";
 
 /** Renders `useHook` once, then once more after each step, and returns what it gave each time. */
 function drive(useHook, steps = []) {
@@ -171,4 +183,123 @@ test("a tab's nav item comes from the host's list, else that list's first", () =
   const items = [{ tab: "models", label: "Roles", icon: "code" }, { tab: "mcp", label: "Servers", icon: "server" }];
   assert.equal(navItemForTab("mcp", items), items[1]);
   assert.equal(navItemForTab("skills", items), items[0]);
+});
+
+test("only a block longer than the threshold is windowed", () => {
+  assert.deepEqual([FIXED_ROW_THRESHOLD, FIXED_ROW_THRESHOLD + 1].map(windowsFixedRows), [false, true]);
+});
+
+test("windowed rows carry their index in the whole block", () => {
+  const scrolled = drive(
+    () => useFixedRows(ROWS, 20),
+    [(rows) => rows.onScroll({ currentTarget: { scrollTop: 1000 } })],
+  );
+  assert.deepEqual(scrolled.map((rows) => rows.visible[0]), [{ index: 0, row: "row-0" }, { index: 30, row: "row-30" }]);
+});
+
+test("an informational line and a line without a number show none", () => {
+  const lines = [{ text: "a", lineNumber: 7 }, { text: "b", lineNumber: 0 }, { text: "c", lineNumber: 7, isInfo: true }, { text: "d" }];
+  assert.deepEqual(lines.map(codeLineNumber), [7, 0, "", ""]);
+});
+
+const turns = (count) =>
+  Array.from({ length: count }, (_, index) => ({ $kind: "user", id: `u${index}`, createdAt: "2026-08-29T00:00:00Z", content: `ask ${index}`, pinned: false }));
+const transcript = (messages, density = "normal") =>
+  drive(() => useTranscriptRows({ messages, pendingQuestion: null, density }))[0];
+
+test("a short transcript renders every group, unplaced", () => {
+  const view = transcript(turns(3));
+  assert.equal(view.isVirtual, false);
+  assert.deepEqual(view.rows.map((row) => [row.index, row.style, row.ref]), [0, 1, 2].map((index) => [index, undefined, undefined]));
+  assert.equal(new Set(view.rows.map((row) => row.key)).size, 3);
+});
+
+test("a long transcript is windowed and each row is placed and measured", () => {
+  const view = transcript(turns(LONG_TRANSCRIPT_THRESHOLD + 1), "summary");
+  assert.equal(view.isVirtual, true);
+  assert.equal(view.scrollsItself, true);
+  assert.ok(view.rows.length < LONG_TRANSCRIPT_THRESHOLD);
+  assert.equal(view.rows[1].style.transform, `translateY(${TRANSCRIPT_ROW_ESTIMATE_PX + 4}px)`);
+  assert.equal(typeof view.rows[1].ref, "function");
+});
+
+test("the space between transcript rows follows the density", () => {
+  assert.deepEqual(["summary", "normal", "verbose"].map(transcriptRowGap), [4, 0, 16]);
+});
+
+test("an environment action needs a connection, and use needs a supported runtime", () => {
+  const supported = { id: "a", runtimeSupported: true };
+  const unsupported = { id: "b", runtimeSupported: false };
+  const [offline] = drive(() => useEnvironmentsPanel(null, ""));
+  assert.deepEqual([offline.canAct("run", "s1"), offline.canUse("select", supported)], [false, false]);
+  const [online] = drive(() => useEnvironmentsPanel({}, ""));
+  assert.deepEqual(
+    [online.canAct("run", "s1"), online.canUse("test", supported), online.canUse("test", unsupported)],
+    [true, true, false],
+  );
+});
+
+test("a run's log is shown, hidden again, and replaced by another run's", () => {
+  const toggle = (id) => (panel) => panel.toggleRunLogs(id);
+  const seen = drive(() => useEnvironmentsPanel(null, ""), [toggle("r1"), toggle("r1"), toggle("r1"), toggle("r2")]);
+  assert.deepEqual(seen.map((panel) => panel.expandedRunId), [null, "r1", null, "r1", "r2"]);
+});
+
+test("draft edits change the named fields, hold the cap at one and edit one trigger", () => {
+  const triggers = [{ id: "t1", paused: false }, { id: "t2", paused: false }];
+  const bot = { id: "b1", name: "Bot", concurrencyCap: 2, triggers };
+  const seen = drive(() => useBotsPane({ config: {}, workspaceRoot: "", labels: {} }), [
+    (pane) => pane.startEdit(bot),
+    (pane) => pane.editDraft({ name: "Renamed" }),
+    (pane) => pane.setDraftConcurrencyCap("0"),
+    (pane) => pane.toggleDraftTrigger("t1"),
+    (pane) => pane.removeDraftTrigger("t2"),
+  ]);
+  assert.deepEqual(seen.at(-1).draft, { id: "b1", name: "Renamed", concurrencyCap: 1, triggers: [{ id: "t1", paused: true }] });
+});
+
+test("a file row is named by its path and takes its suffix from its name when it has none", () => {
+  assert.equal(filesRowElementId("a b/c.ts"), "files-row-a%20b%2Fc.ts");
+  assert.equal(filesRowSuffix({ name: "c.ts", suffix: ".py" }), ".py");
+  assert.equal(filesRowSuffix({ name: "c.ts" }), ".ts");
+});
+
+test("a static tree is empty only once loaded, and otherwise shows its status", () => {
+  const view = (props) => drive(() => useStaticFilesFilter(props))[0];
+  assert.equal(view({ status: "ready", entries: [] }).view, "empty");
+  assert.equal(view({ status: "ready", entries: [{ name: "a" }] }).view, "tree");
+  const idle = view({ onOpenWorkspace: () => {} });
+  assert.deepEqual([idle.view, idle.status, idle.reason, idle.offersOpenWorkspace], ["status", "idle", null, false]);
+  const offered = view({ status: "idle", onOpenWorkspace: () => {} });
+  assert.equal(offered.offersOpenWorkspace, true);
+  const failed = view({ status: "error", statusMessage: "no", onOpenWorkspace: () => {} });
+  assert.deepEqual([failed.view, failed.reason, failed.offersOpenWorkspace], ["status", "no", false]);
+});
+
+test("only a static row with children opens", () => {
+  const press = (row) => row.toggle();
+  const folder = { name: "src", children: [{ name: "a.ts" }] };
+  assert.deepEqual(drive(() => useStaticFileRow(folder, ""), [press]).map((row) => row.open), [false, true]);
+  assert.deepEqual(drive(() => useStaticFileRow({ name: "a.ts" }, ""), [press]).map((row) => row.open), [false, false]);
+});
+
+test("a row's context action copies, or reveals with shift, and a pick closes its picker", () => {
+  const done = [];
+  const panel = {
+    workspaceRoot: "/w",
+    config: null,
+    onClose() {},
+    onActivate: (file) => done.push(["open", file.path]),
+    onCopyPath: (path) => done.push(["copy", path]),
+    onReveal: (path) => done.push(["reveal", path]),
+  };
+  const row = { path: "a.ts" };
+  const seen = drive(() => useLiveFilesTree(panel), [
+    (tree) => { tree.handleContextAction(row, false); tree.handleContextAction(row, true); tree.setQuickOpenOpen(true); tree.setRecentOpen(true); },
+    (tree) => tree.pickFromQuickOpen("a.ts"),
+    (tree) => tree.pickFromRecent("b.ts"),
+  ]);
+  assert.deepEqual(done, [["copy", "/w/a.ts"], ["reveal", "/w/a.ts"], ["open", "a.ts"], ["open", "b.ts"]]);
+  assert.deepEqual(seen.map((tree) => [tree.quickOpenOpen, tree.recentOpen]), [[false, false], [true, true], [false, true], [false, false]]);
+  assert.equal(seen[0].showsTree, false);
 });

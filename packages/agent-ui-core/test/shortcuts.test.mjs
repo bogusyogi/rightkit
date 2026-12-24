@@ -20,6 +20,11 @@ import {
   SHORTCUT_SCHEMA,
 } from "../dist/lib/shortcuts/schema.js";
 import { cancelPendingShortcut, registerShortcut, syncShortcutBindings } from "../dist/lib/shortcuts/dispatcher.js";
+import { shortcutActionWords } from "../dist/lib/shortcuts/schema.js";
+
+test("an action id reads as its words, as written", () => {
+  assert.equal(shortcutActionWords("toggle_side_panel"), "toggle side panel");
+});
 
 test("combos are normalized, parsed and formatted up to two chords", () => {
   assert.equal(normalizeCombo(" command + S   P "), "mod+s p");
