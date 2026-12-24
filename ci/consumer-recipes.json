@@ -4579,7 +4579,7 @@
       "files": {
         "Cargo.toml": "b05602368765f1f7299b6a46f7aa9078e428c3d85f02f9a09498a5fe921e8b51",
         "README.md": "8661cfeda25868fcb2fa8fb45d287871c199938ee460067b6aa73f3bc8c43f8b",
-        "src/main.rs": "d08e3088050bd0e411a5c2fcf51e9a911ef55898d84d48016d8e2ed0dc7649d1"
+        "src/main.rs": "9534ab2c932c7e1e017e8d5f1f189ba151614981e4926be88a238f4f51d5c756"
       },
       "aggregateSha256": "5cdcf5c0957106baa214d75be444b4166654c2cbe01864fd7eaba4c3e269788e"
     },
