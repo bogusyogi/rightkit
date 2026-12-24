@@ -271,6 +271,7 @@ pub fn m_shorts_accept(
 
 /// What one render of a saved variant is told, beside the host's finished look.
 pub struct VariantRender<'a> {
+    pub variant: &'a Variant,
     pub preset: Preset,
     /// File stem under `renders/`.
     pub out_name: &'a str,
@@ -298,17 +299,16 @@ pub struct VariantFile {
 /// Renders a saved variant's own revision timeline. The main store is never promoted or touched,
 /// so a crash mid-render cannot strand the project on the variant. Every source is reverified
 /// before `job` registers the render and `finish` resolves its look.
-#[allow(clippy::too_many_arguments)]
 pub fn render_variant(
     env: &Env,
     p: &Project,
     tools: &MediaTools,
-    variant: &Variant,
     request: &VariantRender<'_>,
     job: impl FnOnce() -> Result<RenderJob, ProjectError>,
     finish: impl FnOnce(&Timeline, &mut dyn FnMut(&Value)) -> Result<ShortFinish, ProjectError>,
     progress: &mut dyn FnMut(&Value),
 ) -> Result<VariantFile, ProjectError> {
+    let variant = request.variant;
     let target = RenderTarget {
         dir: &p.dir,
         timeline: variant.store.timeline(),
@@ -410,8 +410,8 @@ fn render_and_qa(
         env,
         p,
         &tools,
-        variant,
         &VariantRender {
+            variant,
             preset: req.preset,
             out_name: &req.out_name,
             fit: Some(&req.fit),

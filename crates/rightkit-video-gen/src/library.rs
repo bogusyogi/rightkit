@@ -108,8 +108,8 @@ pub fn find_music(dir: &Path, selection: &str, library: &str) -> Result<ImportRe
     Ok(rec.clone())
 }
 
-/// Lays `rec` as the music bed from the start of the programme, as clip `clip_id` at `gain_db`.
-#[allow(clippy::too_many_arguments)]
+/// Lays `rec` as the music bed from the start of the programme, as clip `clip_id` at
+/// `defaults.gain_db`.
 pub fn place_music(
     project: &mut Project,
     tools: &MediaTools,
@@ -117,7 +117,6 @@ pub fn place_music(
     tracks: Tracks<'_>,
     defaults: Defaults,
     clip_id: &str,
-    gain_db: f64,
     cancel: &Arc<AtomicBool>,
 ) -> Result<Vec<Value>> {
     let args = PlaceArgs {
@@ -128,7 +127,7 @@ pub fn place_music(
         end_s: None,
         link_clip: None,
         duck_db: defaults.duck_db,
-        gain_db,
+        gain_db: defaults.gain_db,
     };
     let bed = Asset {
         media_rel: &rec.media_rel,

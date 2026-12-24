@@ -47,7 +47,6 @@ pub trait RenderHost {
 
 /// Runs a [`Request::Render`]. `default_timeout` bounds the encode of a request that names none;
 /// progress goes out as `{"event":"progress","job":..,"frame":..,"out_time_ms":..,"total_ms":..}`.
-#[allow(clippy::too_many_arguments)]
 pub fn m_render<H: RenderHost>(
     request: Request,
     env: &Env,

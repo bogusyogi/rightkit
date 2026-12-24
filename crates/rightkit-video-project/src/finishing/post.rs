@@ -36,6 +36,15 @@ pub struct Finishing {
     pub hdr_unavailable: &'static str,
 }
 
+/// The render [`Finishing::render_finish`] is asked to finish.
+#[derive(Debug, Clone, Copy)]
+pub struct FinishRequest<'a> {
+    pub timeline: &'a Timeline,
+    pub preset: Preset,
+    /// As in [`Finishing::filters`].
+    pub write: bool,
+}
+
 /// Finishing filters for one timeline.
 #[derive(Debug, Default)]
 pub struct PostFinish {
@@ -342,20 +351,22 @@ impl Finishing {
         Ok(post)
     }
 
-    /// The finished look of `tl` at `preset`, from the project's settings in force: its captions,
-    /// its filters and the room-tone choice, with the encoder left automatic. `face_tracks` is the
-    /// host's framing and runs after the filters are built. `write` as in [`Finishing::filters`].
-    #[allow(clippy::too_many_arguments)]
+    /// The finished look of `request.timeline` at `request.preset`, from the project's settings in
+    /// force: its captions, its filters and the room-tone choice, with the encoder left automatic.
+    /// `face_tracks` is the host's framing and runs after the filters are built.
     pub fn render_finish(
         &self,
         env: &Env,
         p: &Project,
         tools: &MediaTools,
-        tl: &Timeline,
-        preset: Preset,
-        write: bool,
+        request: FinishRequest<'_>,
         face_tracks: impl FnOnce() -> Result<Option<FaceTracks>, ProjectError>,
     ) -> Result<RenderFinish, ProjectError> {
+        let FinishRequest {
+            timeline: tl,
+            preset,
+            write,
+        } = request;
         let settings = self.settings(env, &p.dir)?;
         let track = captions::burn_track(&p.dir, tl, preset, captions_burn(&settings))?;
         let color_dir = p.dir.join(RENDERS_DIR).join(".color");
