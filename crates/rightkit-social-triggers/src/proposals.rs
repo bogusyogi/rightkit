@@ -13,16 +13,16 @@ use rightkit_social_publish::protocol::Scope;
 use rightkit_social_publish::util::{
     bad, in_txn, internal, parse_input, require_channel, to_value,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::Fail;
 use crate::evaluate::DM_BLOCKING_OUTCOMES;
 use crate::protocol::{
-    DM_WINDOW_SECS, TRIGGER_PROPOSAL_STATES, TriggerProposal, TriggerProposalDecideInput,
-    TriggerProposalListInput, TriggerProposalListOutput, TriggerProposalRecordInput,
+    TriggerProposal, TriggerProposalDecideInput, TriggerProposalListInput,
+    TriggerProposalListOutput, TriggerProposalRecordInput, DM_WINDOW_SECS, TRIGGER_PROPOSAL_STATES,
 };
 use crate::rules::{gate_text, limit_of, note_of, per_hour};
 use crate::store::{Decision, Outcome, PrivateReplyLedger, ProposalRow, TextGate, TriggerStore};
+use crate::Fail;
 
 const LIST_DEFAULT_LIMIT: u32 = 50;
 const LIST_MAX_LIMIT: u32 = 200;
@@ -200,6 +200,21 @@ pub(crate) fn proposal_decide(
         // Under the write lock: an opt-out or a claim made since the proposal was read is seen.
         if approve && current.action_kind == "dm" {
             dm_still_allowed(dm, &current)?;
+            // Two rules can match one comment; only one of their messages may be approved.
+            if store.dm_claimed(
+                &req.scope,
+                &current.platform,
+                &current.subject_id,
+                &req.proposal_id,
+            )? {
+                return Err((
+                    "dm_blocked",
+                    format!(
+                        "another private reply to comment {} is already approved",
+                        current.subject_id
+                    ),
+                ));
+            }
         }
         if approve {
             let since = time::format_instant(now - 3600);

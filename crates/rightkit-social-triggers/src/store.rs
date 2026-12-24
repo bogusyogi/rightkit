@@ -126,6 +126,14 @@ pub trait TriggerStore: WriteTxn {
     ) -> Result<Vec<ProposalRow>, Fail>;
     /// The count of proposals of the account claimed after `since`, and the oldest of those claim times.
     fn claims_since(&self, scope: &Scope, since: &str) -> Result<(i64, Option<String>), Fail>;
+    /// Whether another `dm` proposal of the account for this platform and subject is `approved` or `executed`.
+    fn dm_claimed(
+        &self,
+        scope: &Scope,
+        platform: &str,
+        subject_id: &str,
+        except_proposal_id: &str,
+    ) -> Result<bool, Fail>;
     /// Applies a decision; returns how many rows changed (0 or 1).
     fn set_decision(&self, decision: &Decision<'_>) -> Result<usize, Fail>;
     /// Applies an outcome; returns how many rows changed (0 or 1).

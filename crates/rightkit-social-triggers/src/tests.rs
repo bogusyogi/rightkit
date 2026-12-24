@@ -4,14 +4,14 @@ use std::cell::{Cell, RefCell};
 
 use rightkit_social_publish::protocol::Scope;
 use rightkit_social_publish::util::{ChannelLookup, WriteTxn};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::protocol::TriggerProposal;
 use crate::store::{
     CommentRow, Decision, NewProposal, Outcome, PrivateReplyLedger, ProposalRow, RuleRow, TextGate,
     TriggerStore,
 };
-use crate::{Fail, dispatch};
+use crate::{dispatch, Fail};
 
 const NOW: &str = "2026-12-24T10:05:00Z";
 
@@ -209,6 +209,23 @@ impl TriggerStore for MemStore {
             }
         }
         Ok((count, oldest))
+    }
+
+    fn dm_claimed(
+        &self,
+        _scope: &Scope,
+        platform: &str,
+        subject_id: &str,
+        except_proposal_id: &str,
+    ) -> Result<bool, Fail> {
+        Ok(self.proposals.borrow().iter().any(|r| {
+            let p = &r.proposal;
+            p.action_kind == "dm"
+                && p.platform == platform
+                && p.subject_id == subject_id
+                && p.proposal_id != except_proposal_id
+                && (p.state == "approved" || p.state == "executed")
+        }))
     }
 
     fn set_decision(&self, d: &Decision<'_>) -> Result<usize, Fail> {
@@ -512,4 +529,21 @@ fn dm_approval_allows_a_refused_earlier_attempt() {
         .push(("ev1".to_string(), "refused".to_string()));
     approve(&store, &gate, &ledger, &id).expect("approve after a refused attempt");
     assert_eq!(state_of(&store), "approved");
+}
+
+#[test]
+fn only_one_of_two_replies_to_one_comment_can_be_approved() {
+    let store = seeded_dm_store();
+    let gate = Gate(Some("pass"));
+    let ledger = Ledger::default();
+    let first = dm_proposal(&store, &gate, &ledger);
+    // What a second matching rule leaves behind: the same comment, another proposal.
+    let mut second = store.proposals.borrow()[0].clone();
+    second.proposal.proposal_id = "second".to_string();
+    store.proposals.borrow_mut().push(second);
+    approve(&store, &gate, &ledger, &first).expect("first approval");
+    match approve(&store, &gate, &ledger, "second") {
+        Err((code, _)) => assert_eq!(code, "dm_blocked"),
+        Ok(v) => panic!("a second reply to the same comment was approved: {v}"),
+    }
 }
