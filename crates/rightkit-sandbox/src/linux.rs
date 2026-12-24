@@ -210,7 +210,9 @@ pub struct Prepared {
     seccomp: Option<Vec<SockFilter>>,
 }
 
-fn add_rule(ruleset: i32, path: &Path, access: u64, abi: u32) -> io::Result<()> {
+/// `resolved`: `path` has no link in it, so when the opened object has another name it was moved or a
+/// link took a folder's place in the meantime, and nothing is granted.
+fn add_rule(ruleset: i32, path: &Path, access: u64, abi: u32, resolved: bool) -> io::Result<()> {
     let Ok(c) = CString::new(path.to_string_lossy().into_owned()) else {
         return Ok(());
     };
@@ -220,6 +222,9 @@ fn add_rule(ruleset: i32, path: &Path, access: u64, abi: u32) -> io::Result<()> 
         return Ok(()); // a missing path grants nothing
     }
     let result = (|| {
+        if resolved && std::fs::read_link(format!("/proc/self/fd/{pfd}"))? != path {
+            return Ok(());
+        }
         // SAFETY: `pfd` is a live descriptor and `st` a valid out-pointer; fstat works on O_PATH.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         if unsafe { libc::fstat(pfd, &mut st) } < 0 {
@@ -287,9 +292,15 @@ fn add_root(
         ));
     }
     if !withheld.iter().any(|w| w.starts_with(&root)) {
-        return add_rule(ruleset, &root, rights, abi);
+        return add_rule(ruleset, &root, rights, abi, true);
     }
-    add_rule(ruleset, &root, rights & !(FS_READ_FILE | FS_EXECUTE), abi)?;
+    add_rule(
+        ruleset,
+        &root,
+        rights & !(FS_READ_FILE | FS_EXECUTE),
+        abi,
+        true,
+    )?;
     let Ok(entries) = std::fs::read_dir(&root) else {
         return Ok(());
     };
@@ -417,7 +428,7 @@ fn build_ruleset(policy: &SandboxPolicy) -> io::Result<Option<std::fs::File>> {
     }
     if policy.exec_any {
         // Execution anywhere; reading an image still needs a read grant.
-        add_rule(raw, Path::new("/"), FS_EXECUTE, abi)?;
+        add_rule(raw, Path::new("/"), FS_EXECUTE, abi, false)?;
     }
     Ok(Some(ruleset))
 }
