@@ -39,6 +39,19 @@ pub enum PrincipalKind {
     PairedDevice,
 }
 
+impl Principal {
+    /// A client of this computer, connected as the device `connection`.
+    #[must_use]
+    pub fn local_client(subject: &str, connection: String) -> Self {
+        Self {
+            schema_version: PRINCIPAL_SCHEMA_VERSION,
+            kind: PrincipalKind::LocalClient,
+            subject: subject.to_string(),
+            connection: Some(connection),
+        }
+    }
+}
+
 /// Version of the [`PersonScope`] record.
 pub const PERSON_SCOPE_SCHEMA_VERSION: u32 = 1;
 /// Version of the [`ConnectorAccount`] record.

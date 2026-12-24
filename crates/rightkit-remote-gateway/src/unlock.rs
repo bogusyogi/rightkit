@@ -1085,6 +1085,33 @@ impl Recovery {
     }
 }
 
+/// One `remote.security.recover`, in order: `authorise_recovery` authenticates it, a repair needs a
+/// proof that covers the repair before the protected store is recovered, and only then is a new PIN
+/// set.
+pub fn recover_security(
+    repair: bool,
+    new_pin: Option<&str>,
+    current_pin: Option<&str>,
+    challenge: Option<&str>,
+    sig: Option<&Value>,
+    from_notch: bool,
+) -> Result<()> {
+    let proof = authorise_recovery(repair, new_pin, current_pin, challenge, sig, from_notch)?;
+    if repair {
+        if !proof.covers_repair() {
+            return Err(Refusal::new(
+                "approval_signature_invalid",
+                "the owner's signature was made for another recovery",
+            ));
+        }
+        super::protected_store::recover()?;
+    }
+    if let Some(pin) = new_pin {
+        pin_reset_by_owner(pin, &proof)?;
+    }
+    Ok(())
+}
+
 /// Sets a new PIN without the old one, for an owner who lost it, after `authorise_recovery`
 /// authenticated this exact reset. The PIN's attempt count and lock are cleared. On macOS and
 /// Windows the seal key was wrapped with the old PIN, so the loosened gates it sealed read as

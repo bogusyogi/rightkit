@@ -385,6 +385,8 @@ pub(crate) struct Session {
     pub files: HashMap<String, SessionFile>,
     pub cancel: Arc<AtomicBool>,
     pub activity: Instant,
+    /// Uploads whose bytes are arriving now.
+    pub uploads: usize,
     pub remaining: usize,
     pub saved: Vec<PathBuf>,
     pub save_dir: PathBuf,
@@ -1411,7 +1413,7 @@ fn spawn_scanner(inner: Arc<Inner>) {
 const LIVENESS_PERIOD: Duration = Duration::from_secs(20);
 
 #[cfg(feature = "transport")]
-/// Drop devices that stop answering `GET /info`.
+/// Drop devices that stop answering `GET /info`, and end transfers whose sender went away.
 fn spawn_liveness(inner: Arc<Inner>) -> std::io::Result<Worker> {
     // The wait is on `park`, which `Service::stop` has already stopped: nothing more to wake.
     Worker::spawn("rk-send-liveness", || {}, move || liveness_loop(&inner))
@@ -1421,6 +1423,7 @@ fn spawn_liveness(inner: Arc<Inner>) -> std::io::Result<Worker> {
 /// One timed wait per period, ended at once by a stop.
 fn liveness_loop(inner: &Arc<Inner>) {
     while !inner.park.wait(LIVENESS_PERIOD) {
+        receive::end_idle_sessions(inner);
         let stale: Vec<Device> = lock(&inner.devices)
             .iter()
             .filter(|s| s.last_seen.elapsed() > Duration::from_secs(20))

@@ -15,6 +15,7 @@ mod approvals_alert;
 mod file_store;
 #[cfg(feature = "apns-http")]
 mod http;
+mod phone_alerts;
 mod registry;
 mod reply_watch;
 mod request;
@@ -26,9 +27,12 @@ pub use alert::{PhoneAlert, MAX_ITEM_ID_BYTES, MAX_TITLE_CHARS};
 #[cfg(feature = "apns-http")]
 pub use apns_sender::{apns_key_changed, ApnsHost, ApnsKey, ApnsSender};
 pub use approvals_alert::{ApprovalsAlerts, APPROVAL_ESCALATE_SECS};
-pub use file_store::{valid_token, Environment, FileTokenStore, Registration};
+pub use file_store::{register_params, valid_token, Environment, FileTokenStore, Registration};
 #[cfg(feature = "apns-http")]
 pub use http::HttpPushTransport;
+pub use phone_alerts::{
+    AlertTitles, ChatWatch, OwedPhoneAlert, PhoneAlerts, PhoneAlertsHost, ReplyMark, PASS_EVERY,
+};
 pub use registry::{DeviceTokenStore, MemoryTokenStore};
 pub use reply_watch::{ChatSource, ReplyWatch, ReplyWatches, Unreadable};
 pub use request::{
