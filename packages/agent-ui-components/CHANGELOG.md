@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Breaking:** `permissionRulePresets` is `PERMISSION_RULE_PRESETS`, with an `id` in place of each `label`; the host supplies the wording. Not compiled.
 - Verdict actions, run-step toggle, template filing and picker state, diff line number and `canSubmit`, title-bar tool state and the Pro step rule are exported here. Not compiled.
 - The shown permission mode stayed old after a plan approval, a slash command or a turn; it is now read again each time. Not compiled.
 - After reading the away digest, everything watched since still counted as missed; the place follows the transcript again. Not compiled.

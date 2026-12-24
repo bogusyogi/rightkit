@@ -989,7 +989,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-components/README.md": "1bde10ae98a511ee26bda91f39b0c772d9e4cb0b63d7864b677e65dd3673f3c0",
         "ci/consumers/npm/agent-ui-components/consumer.mjs": "c6bd63327acffd627bece40ece86561bb3f07797c44986b76091e306ff67366c",
-        "ci/consumers/npm/agent-ui-components/entries.mjs": "5680cdcc7ed04264cdc163a8f33b803674190da214c14289b8a40382af210cfb",
+        "ci/consumers/npm/agent-ui-components/entries.mjs": "0db2b930b621d60258489d5a3b3ecd2ea9a7e26a81d7d2232bd1e9d52c3214b0",
         "ci/consumers/npm/agent-ui-components/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-components/package.json": "9893e7d88b994ca7466219f6c17446050ee061324be567f943b953895ad6a8e1",
         "ci/consumers/npm/agent-ui-components/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
