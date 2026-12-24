@@ -45,13 +45,18 @@ public struct RightKitPermissionNeeds: Equatable, Sendable {
     /// The background engine needs its own grants.
     public let engine: Bool
 
+    /// Typed snippet keywords are replaced only while the launcher that holds them is on as well.
+    public static func expandsSnippets(launcher: Bool, snippetExpansion: Bool) -> Bool {
+        launcher && snippetExpansion
+    }
+
     public init(_ on: Features) {
         let wanted: [(Bool, Accessibility)] = [
             (on.sendPaste, .sendPaste), (on.windowShortcuts, .windowShortcuts), (on.fnCommand, .fnCommand),
             (on.finderCutPaste, .finderCutPaste), (on.dockClickMinimize, .dockClickMinimize),
             (on.autoQuit, .autoQuit), (on.toolWheel, .toolWheel), (on.launcher, .launcherPaste),
             (on.launcher && on.launcherHoldsShortcut, .launcherShortcut),
-            (on.launcher && on.snippetExpansion, .snippetExpansion),
+            (Self.expandsSnippets(launcher: on.launcher, snippetExpansion: on.snippetExpansion), .snippetExpansion),
         ]
         accessibility = wanted.filter(\.0).map(\.1)
         screenRecording = on.screenshotTools

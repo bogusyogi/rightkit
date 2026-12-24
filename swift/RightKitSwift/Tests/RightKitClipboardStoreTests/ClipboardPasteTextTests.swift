@@ -11,12 +11,10 @@ final class ClipboardPasteTextTests: XCTestCase {
     func testPastedTextIsOnThePasteboardFirstAndIsNotKept() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("clip-paste-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let pasteboard = NSPasteboard.general
-        let before = pasteboard.string(forType: .string)
+        let pasteboard = NSPasteboard.withUniqueName()
         defer {
             try? FileManager.default.removeItem(at: folder)
-            pasteboard.clearContents()
-            if let before { pasteboard.setString(before, forType: .string) }
+            pasteboard.releaseGlobally()
         }
 
         let seal = ClipSeal(
@@ -28,7 +26,8 @@ final class ClipboardPasteTextTests: XCTestCase {
             queueLabel: "clip-paste-tests", writer: "tests",
             ownType: NSPasteboard.PasteboardType("com.example.own-write"),
             sourceType: NSPasteboard.PasteboardType("com.example.source"),
-            sourceApp: ClipSourceApp(id: "com.example.app", name: "App"), boardPalette: [], neutralColour: "#000000"), burst: { nil })
+            sourceApp: ClipSourceApp(id: "com.example.app", name: "App"), boardPalette: [], neutralColour: "#000000",
+            pasteboard: pasteboard), burst: { nil })
         var settings = ClipEngineSettings()
         settings.enabled = true
         settings.encrypt = false

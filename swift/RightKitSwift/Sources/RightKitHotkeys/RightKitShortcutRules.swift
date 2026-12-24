@@ -34,6 +34,22 @@ public struct RightKitStripSettingsPlan: Equatable, Sendable {
     public let rebindsShortcut: Bool
     public let strip: Strip
 
+    /// The shortcut of a summoned strip: its text, and the two switches that both have to be on for it to be
+    /// bound. Two that are equal bind the same key in the same circumstances.
+    public struct Shortcut: Equatable, Sendable {
+        public let text: String
+        public let featureOn: Bool
+        public let stripOn: Bool
+
+        public init(text: String, featureOn: Bool, stripOn: Bool) {
+            self.text = text
+            self.featureOn = featureOn
+            self.stripOn = stripOn
+        }
+
+        public var isWanted: Bool { featureOn && stripOn }
+    }
+
     /// Nil when nothing changed. A nil `previous` is the first time settings are taken in.
     /// `sameShortcut` says whether the two would bind the same key in the same circumstances.
     public static func plan<Settings: Equatable>(

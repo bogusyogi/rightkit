@@ -33,6 +33,16 @@ final class ProviderConnectionsTests: XCTestCase {
         XCTAssertFalse(gauges.isConnected("a:model:y", rules))
     }
 
+    func testAModelCellIsKnownByItsMarkUnlessTheHostSaysOtherwise() {
+        XCTAssertTrue(RightKitProviderConnections.isModelCell("a:model:y"))
+        XCTAssertFalse(RightKitProviderConnections.isModelCell("a-model"))
+        let plain = RightKitProviderConnections.Rules(isOnByDefault: { _ in false }, firstList: [])
+        var gauges = RightKitProviderConnections(storedConnected: nil, storedSeen: [], disabledModels: [], rules: plain)
+        XCTAssertTrue(gauges.isConnected("a:model:y", plain))
+        gauges.set(false, for: "a:model:y", plain)
+        XCTAssertEqual(gauges.disabledModels, ["a:model:y"])
+    }
+
     func testAProfileIsMutedWithItsProvider() {
         XCTAssertTrue(RightKitProviderConnections.isMuted("a-work", in: ["a"], families: ["a"]))
         XCTAssertFalse(RightKitProviderConnections.isMuted("a", in: ["a-work"], families: ["a"]))

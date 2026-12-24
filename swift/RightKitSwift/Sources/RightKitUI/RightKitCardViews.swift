@@ -149,15 +149,19 @@ public struct RightKitTabDragDrop: ViewModifier {
     @ViewBuilder public func body(content: Content) -> some View {
         if movable {
             content
-                .onDrag { NSItemProvider(object: (tabPrefix + id) as NSString) }
-                .onDrop(of: [itemType, .plainText], isTargeted: nil) { providers in drop(providers) }
+                .onDrag { dragProvider() }
+                .onDrop(of: dropTypes, isTargeted: nil) { providers in drop(providers) }
         } else {
             content
-                .onDrop(of: [itemType], isTargeted: nil) { providers in drop(providers) }
+                .onDrop(of: dropTypes, isTargeted: nil) { providers in drop(providers) }
         }
     }
 
-    private func drop(_ providers: [NSItemProvider]) -> Bool {
+    var dropTypes: [UTType] { movable ? [itemType, .plainText] : [itemType] }
+
+    func dragProvider() -> NSItemProvider { NSItemProvider(object: (tabPrefix + id) as NSString) }
+
+    func drop(_ providers: [NSItemProvider]) -> Bool {
         guard let provider = providers.first else { return false }
         if provider.hasItemConformingToTypeIdentifier(itemType.identifier) {
             RightKitDroppedText.data(provider, type: itemType.identifier, then: onItem)

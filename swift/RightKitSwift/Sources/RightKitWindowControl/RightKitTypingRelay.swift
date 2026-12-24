@@ -21,6 +21,11 @@ public final class RightKitTypingRelay {
         loop = RightKitPollLoop(every: interval, tolerance: interval / 4, mode: .common)
     }
 
+    /// Typing a phone's messages into a chat needs phones to be let into chats as well.
+    public nonisolated static func isAllowed(phoneChats: Bool, typeIntoChat: Bool) -> Bool {
+        phoneChats && typeIntoChat
+    }
+
     public func start() {
         loop.start { [weak self] in self?.tick() }
     }
