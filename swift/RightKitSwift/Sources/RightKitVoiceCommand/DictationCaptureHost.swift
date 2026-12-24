@@ -43,6 +43,8 @@ public enum DictationCaptureEnding: Equatable, Sendable {
     case noWords
     case noAudio
     case cancelled(initialSilence: Bool)
+    /// The system ended transcription; the audio is kept for a retry.
+    case interrupted
 }
 
 /// Why the system surface could not be shown.

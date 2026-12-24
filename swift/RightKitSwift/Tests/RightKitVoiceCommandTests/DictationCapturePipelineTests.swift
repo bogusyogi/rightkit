@@ -40,6 +40,8 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
 
     var appActive = true
     var decodeFails = false
+    var systemEndsProcessing = false
+    var endings: [DictationCaptureEnding] = []
     var calls: [String] = []
     var snapshot = DictationSnapshot()
     var savedAudio: [Float] = []
@@ -97,7 +99,7 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
     }
     func announceRecordingStarted() async { calls.append("announce") }
     func showProcessing() async {}
-    func endSurface(_ ending: DictationCaptureEnding, sessionID: String) async {}
+    func endSurface(_ ending: DictationCaptureEnding, sessionID: String) async { endings.append(ending) }
 
     func beginStopAssertion() -> () -> Void { {} }
     func drainCapture(_ capture: FakeCapture, sessionID: String, source: String) -> (samples: [Float], summary: [String: Any]) {
@@ -129,7 +131,9 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
     }
     func performContinued(
         _ work: @escaping @MainActor @Sendable () async -> DictationStopOutcome<String>
-    ) async -> DictationContinuedResult<DictationStopOutcome<String>> { .unavailable }
+    ) async -> DictationContinuedResult<DictationStopOutcome<String>> {
+        systemEndsProcessing ? .aborted : .unavailable
+    }
     func didFinish(_ outcome: DictationTerminalOutcome<String>) { finished.append(outcome) }
     func submitStopToOwner(source: String) throws { calls.append("submitStop") }
 
@@ -231,6 +235,20 @@ final class DictationCapturePipelineTests: XCTestCase {
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: host.audioFile.path))
         XCTAssertEqual(host.snapshot.phase, .failed)
+    }
+
+    func testSystemEndingTranscriptionKeepsTheAudioForARetry() async throws {
+        let host = try await recordingHost()
+        host.systemEndsProcessing = true
+        do {
+            _ = try await DictationCapturePipeline.stop(host, source: "button")
+            XCTFail("an interrupted transcription must throw")
+        } catch is Refused {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: host.audioFile.path))
+        XCTAssertEqual(host.snapshot.phase, .failed)
+        XCTAssertEqual(host.endings, [.interrupted])
+        guard case .failed(let failure) = host.finished.last else { return XCTFail("no retryable failure") }
+        XCTAssertEqual(failure.audioURL, host.audioFile)
     }
 
     func testCancelDiscardsAndRefusesASecondCancel() async throws {

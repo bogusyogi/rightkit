@@ -369,10 +369,13 @@ public enum DictationCapturePipeline {
                 "path": "bounded_background_task",
             ])
         case .aborted:
-            if isCurrent(host, sessionID, operationGeneration) {
-                try? await cancel(host, source: "continued_processing_aborted")
-            }
-            throw CancellationError()
+            // The system ended the work, not the person: the retry audio is the only copy.
+            // A user cancel also lands here, having already moved the generation.
+            try requireCurrent(host, sessionID, operationGeneration)
+            host.trace("continued_processing_aborted", ["session_id": sessionID])
+            await host.endSurface(.interrupted, sessionID: sessionID)
+            try requireCurrent(host, sessionID, operationGeneration)
+            outcome = .failed(status: "Transcription was interrupted.", sessionID: sessionID, audioURL: retryURL)
         }
         host.releaseRecordingAudio()
 

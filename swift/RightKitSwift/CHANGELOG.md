@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: when iOS ended a background transcription, the dictation pipeline treated it as a cancel and deleted the only saved audio. The audio stays and the session ends as a failure that can be retried. `DictationCaptureEnding` gains `interrupted` (source-breaking for code that switches over it).
 - Fixed, not compiled: `ToolInteractions.Approval.riskLevel` is the rating the engine sends with the request (`riskLabel`: low, medium or high), and high without one. Before, it guessed from a list of words, and `rm -fr` showed as low risk.
 - Fixed, not compiled: `BackgroundTaskKeeper` ends its task with the last work that shares it. The first of two overlapping calls ended it, so a transcription still running lost its background time.
 - Fixed, not compiled: `WatchCaptureController` kept no recording that reached the duration cap or that an interruption ended: the stopped recorder reports 0 seconds, so the file was deleted as too short. The length comes from the file and the clock now. A recording that was running when the app ended is found and sent at the next launch, if its file can be read. `AudioFileRecorder` reports the length of a recording that ended by itself instead of 0.
