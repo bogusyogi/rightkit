@@ -346,7 +346,7 @@ mod config_tests {
     fn a_confined_driver_can_open_dev_null_and_the_name_lookup_files() {
         let cwd = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
-        let mut command = std::process::Command::new("/bin/sh");
+        let mut command = rightkit_child_process::command_std("/bin/sh");
         command
             .args(["-c", "cat /etc/hosts > /dev/null"])
             .current_dir(cwd.path());

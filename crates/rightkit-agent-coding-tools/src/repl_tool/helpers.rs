@@ -314,7 +314,7 @@ mod tests {
 
     /// Runs one evaluation in the real helper and returns its reply and the other pipe bytes.
     async fn evaluate(program: &str, args: &[&str], code: &str) -> (serde_json::Value, String) {
-        let mut child = std::process::Command::new(program)
+        let mut child = rightkit_child_process::command_std(program)
             .args(args)
             .env_remove("PYTHONUTF8")
             .env_remove("PYTHONIOENCODING")
