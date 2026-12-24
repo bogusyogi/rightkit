@@ -1649,14 +1649,27 @@ impl BrowserPage {
         );
         let consented = self.guard.consented.load(Ordering::SeqCst);
         let text = with_text && d.text.is_some();
+        let mut sent = false;
         for step in key_steps(kind, &d.key, text, consented) {
             match step {
-                KeyStep::CheckFocus => self.refuse_password_input(&d.key).await?,
+                KeyStep::CheckFocus => {
+                    if let Err(refused) = self.refuse_password_input(&d.key).await {
+                        // Refused between the key going down and its text: let the key up, so the
+                        // page does not see it held.
+                        if sent {
+                            let _ = self
+                                .send_key(DispatchKeyEventType::KeyUp, d, mods, false)
+                                .await;
+                        }
+                        return Err(refused);
+                    }
+                }
                 KeyStep::Event(kind, with_text) => {
                     if down {
                         self.design_gesture.stamp();
                     }
                     self.send_key(kind, d, mods, with_text).await?;
+                    sent = true;
                 }
             }
         }
@@ -2295,7 +2308,7 @@ enum KeyStep {
 /// `beforeinput` handlers, or a timer, can still move the focus between the second check and the
 /// write. A key that edits without text (`Backspace`, `Delete`, a paste chord) acts in the same
 /// event as its `keydown` handlers, so those handlers can redirect it. The next key is checked
-/// again.
+/// again, but a page that moves the focus back after each write can do this on every key.
 fn key_steps(
     kind: DispatchKeyEventType,
     key: &str,
@@ -2304,12 +2317,18 @@ fn key_steps(
 ) -> Vec<KeyStep> {
     use KeyStep::{CheckFocus, Event};
     match kind {
-        DispatchKeyEventType::KeyDown if consented && with_text && !keeps_field(key) => vec![
-            CheckFocus,
-            Event(DispatchKeyEventType::RawKeyDown, false),
-            CheckFocus,
-            Event(DispatchKeyEventType::Char, true),
-        ],
+        // A tab or a return inside `type_text` goes as one event: its `keydown` may move the focus,
+        // and no text of the owner's follows it.
+        DispatchKeyEventType::KeyDown
+            if consented && with_text && !keeps_field(key) && !matches!(key, "\t" | "\r") =>
+        {
+            vec![
+                CheckFocus,
+                Event(DispatchKeyEventType::RawKeyDown, false),
+                CheckFocus,
+                Event(DispatchKeyEventType::Char, true),
+            ]
+        }
         DispatchKeyEventType::KeyDown | DispatchKeyEventType::RawKeyDown => {
             vec![CheckFocus, Event(kind, with_text)]
         }
@@ -2647,6 +2666,10 @@ mod key_step_tests {
         );
         assert_eq!(
             key_steps(KeyDown, "Enter", true, true),
+            [CheckFocus, Event(KeyDown, true)]
+        );
+        assert_eq!(
+            key_steps(KeyDown, "\t", true, true),
             [CheckFocus, Event(KeyDown, true)]
         );
         assert_eq!(
