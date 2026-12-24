@@ -477,7 +477,7 @@ fn record_scan_skip(report: &mut ScanReport, path: String, reason: &str, error: 
         report.traversal_truncated = true;
         report.truncation_reasons.push(reason.into());
     }
-    let denied = error.kind() == std::io::ErrorKind::PermissionDenied;
+    let denied = crate::watch::refused(&error);
     if denied {
         report.scope_skips.unreadable += 1;
     }

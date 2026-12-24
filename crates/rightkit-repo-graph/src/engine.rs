@@ -707,9 +707,7 @@ fn keep_unread_files(root: &Path, stored: &[(String, String)], scan: &mut graph:
 
 /// True for a file that is there and that this user may not read.
 fn read_denied(path: &Path) -> bool {
-    !path.is_dir()
-        && fs::File::open(path)
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+    !path.is_dir() && fs::File::open(path).is_err_and(|error| crate::watch::refused(&error))
 }
 
 /// A file record that carries identity only: path and stored hash, no bytes.

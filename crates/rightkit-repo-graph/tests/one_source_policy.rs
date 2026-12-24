@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use rightkit_repo_graph::bootstrap::scan_source_files;
-use rightkit_repo_graph::watch::{snapshot, EntryKind, SnapshotConfig};
+use rightkit_repo_graph::watch::{snapshot, EntryKind, EventKind, NativeWatcher, SnapshotConfig};
 
 fn write(root: &Path, path: &str, text: &str) {
     let target = root.join(path);
@@ -104,5 +104,72 @@ fn a_folder_or_file_without_read_permission_does_not_stop_the_snapshot() {
             ("src".to_owned(), None),
             ("src/a.ts".to_owned(), None),
         ]
+    );
+}
+
+/// The reconcile after a folder closes reported every file in it deleted, and the graph dropped them.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_closes_while_watched_deletes_nothing_until_it_can_be_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    write(&root, "lib/b.rs", "pub fn beta() {}\n");
+    write(&root, "lib/deep/c.rs", "pub fn gamma() {}\n");
+    let allow = |mode: u32| {
+        fs::set_permissions(root.join("lib"), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let mut watcher = NativeWatcher::start(SnapshotConfig::new(&root)).unwrap();
+    // Mode 0 does not list; mode 0o600 lists, but gives no metadata of what it holds.
+    for closed in [0, 0o600] {
+        allow(closed);
+        // Root reads everything, whatever the mode says.
+        let root_user = fs::File::open(root.join("lib/b.rs")).is_ok();
+        let first = watcher.reconcile_now(|_| Ok(()));
+        let second = watcher.reconcile_now(|_| Ok(()));
+        allow(0o755);
+        if root_user {
+            return;
+        }
+        assert_eq!(first.unwrap(), []);
+        assert_eq!(second.unwrap(), []);
+    }
+    // A delete made while the folder was closed is still seen once it opens.
+    allow(0);
+    watcher.reconcile_now(|_| Ok(())).unwrap();
+    allow(0o755);
+    fs::remove_file(root.join("lib/deep/c.rs")).unwrap();
+    let opened: Vec<_> = watcher
+        .reconcile_now(|_| Ok(()))
+        .unwrap()
+        .into_iter()
+        .map(|event| (event.kind, event.path))
+        .collect();
+    assert_eq!(opened, [(EventKind::Delete, "lib/deep/c.rs".to_owned())]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_held_without_read_sharing_does_not_stop_the_snapshot() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    write(&root, "locked.ts", "export const c = 1;\n");
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(root.join("locked.ts"))
+        .unwrap();
+    let taken = snapshot(&SnapshotConfig::new(&root));
+    drop(held);
+    let found: Vec<_> = taken
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|entry| (entry.path, entry.reason))
+        .collect();
+    assert_eq!(
+        found,
+        [("locked.ts".to_owned(), Some("unreadable".to_owned()))]
     );
 }

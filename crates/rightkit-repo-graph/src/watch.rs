@@ -19,7 +19,7 @@ use crate::freshness::{
     content_digest, stable_read_with_limit, StableReadError, MAX_SOURCE_FILE_BYTES,
 };
 use crate::graph::repo_ignore::resolve_git_dir;
-use crate::graph::{is_editor_transient_file, RepoIgnore};
+use crate::graph::{at_or_under, is_editor_transient_file, RepoIgnore};
 
 pub const DEFAULT_MAX_FILES: usize = 100_000;
 pub const DEFAULT_MAX_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
@@ -180,10 +180,15 @@ fn is_ignore_rules_path(path: &str) -> bool {
 pub(crate) fn unreadable(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
-        std::io::ErrorKind::NotFound
-            | std::io::ErrorKind::NotADirectory
-            | std::io::ErrorKind::PermissionDenied
-    )
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    ) || refused(error)
+}
+
+/// There, but not to be read: this user may not, or on Windows another program holds it without
+/// sharing it.
+pub(crate) fn refused(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
+        || rightkit_fs::transient::is_transient_refusal(error)
 }
 
 /// Reads that were refused, tried again: a virus scanner or a program that is saving holds a file for
@@ -207,9 +212,7 @@ impl DeniedRetry {
     ) -> std::io::Result<T> {
         let mut answer = read();
         for _ in 0..Self::PER_READ {
-            let denied = answer
-                .as_ref()
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+            let denied = answer.as_ref().is_err_and(refused);
             if !denied || self.waits == 0 {
                 break;
             }
@@ -254,6 +257,8 @@ fn walk(
     if cancellation.is_cancelled() {
         return Err(SnapshotError::Cancelled);
     }
+    // The caller pushed the entry of this directory last; the root has none.
+    let own = output.len().checked_sub(1).filter(|_| current != root);
     let mut children = match fs::read_dir(current).and_then(Iterator::collect::<Result<Vec<_>, _>>)
     {
         Ok(children) => children,
@@ -281,7 +286,17 @@ fn walk(
         }
         let metadata = match child.metadata() {
             Ok(metadata) => metadata,
-            Err(error) if unreadable(&error) => continue,
+            Err(error) if unreadable(&error) => {
+                if refused(&error) {
+                    // Listed but not looked into (no search permission): what this folder holds
+                    // is unknown. A root like that fails, as one that does not list.
+                    let Some(own) = own else {
+                        return Err(error.into());
+                    };
+                    output[own].reason = Some("unreadable".to_owned());
+                }
+                continue;
+            }
             Err(error) => return Err(error.into()),
         };
         let file_type = metadata.file_type();
@@ -397,7 +412,7 @@ fn walk(
                 Ok(read) => read,
                 Err(StableReadError::Io(error)) if unreadable(&error) => {
                     // A file that is gone has no entry; one that may not be read keeps it.
-                    if error.kind() == std::io::ErrorKind::PermissionDenied {
+                    if refused(&error) {
                         output.push(SnapshotEntry {
                             path: relative,
                             kind: EntryKind::File,
@@ -756,6 +771,7 @@ pub fn reconcile_snapshots(
         .filter(|entry| entry.kind == EntryKind::File)
         .map(|entry| (entry.path.as_str(), entry))
         .collect::<BTreeMap<_, _>>();
+    let unread = unread_paths(current);
     let mut events = Vec::new();
     for path in old
         .keys()
@@ -770,7 +786,8 @@ pub fn reconcile_snapshots(
                 rename_to: None,
                 source_clock: source_clock + events.len() as u64 + 1,
             }),
-            (Some(_), None) => events.push(WatchEvent {
+            // What could not be looked into is unknown, which is not the same as gone.
+            (Some(_), None) if !within(&unread, path) => events.push(WatchEvent {
                 kind: EventKind::Delete,
                 path: path.to_owned(),
                 rename_to: None,
@@ -786,6 +803,43 @@ pub fn reconcile_snapshots(
         }
     }
     events
+}
+
+/// The files and folders a snapshot holds but could not look into.
+fn unread_paths(snapshot: &Snapshot) -> Vec<&str> {
+    snapshot
+        .entries
+        .iter()
+        .filter(|entry| entry.reason.as_deref() == Some("unreadable"))
+        .map(|entry| entry.path.as_str())
+        .collect()
+}
+
+fn within(entries: &[&str], path: &str) -> bool {
+    entries.iter().any(|entry| at_or_under(path, entry))
+}
+
+/// The baseline that follows `previous`: what `current` could not look into stays as it was, so a
+/// delete made meanwhile is still seen once it can be read again.
+fn keep_unread(previous: &Snapshot, mut current: Snapshot) -> Snapshot {
+    let unread = unread_paths(&current);
+    let kept: Vec<SnapshotEntry> = previous
+        .entries
+        .iter()
+        .filter(|entry| {
+            within(&unread, &entry.path)
+                && current
+                    .entries
+                    .binary_search_by(|now| now.path.as_bytes().cmp(entry.path.as_bytes()))
+                    .is_err()
+        })
+        .cloned()
+        .collect();
+    current.entries.extend(kept);
+    current
+        .entries
+        .sort_by(|left, right| left.path.as_bytes().cmp(right.path.as_bytes()));
+    current
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1575,7 +1629,7 @@ impl NativeWatcher {
         // "gap_cleared"/"caught_up" freshness observations are emitted below
         // -- never the other way around, so nothing can observe a "fresh"
         // signal against state that has not actually been published yet.
-        self.previous = current;
+        self.previous = keep_unread(&self.previous, current);
         self.previous_started_ns = started_ns;
         self.applied_clock = self.source_clock;
         if let Ok(mut queue) = self.native_queue.lock() {
