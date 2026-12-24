@@ -12208,6 +12208,8 @@ dependencies = [
  "rightkit-fs",
  "rightkit-fsindex",
  "rightkit-search",
+ "rightkit-sys",
+ "rightkit-sysmem",
  "rightkit-time",
  "rightkit-wait",
  "serde",
