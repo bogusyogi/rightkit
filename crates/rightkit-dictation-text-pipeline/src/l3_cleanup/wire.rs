@@ -6,7 +6,10 @@
 use serde_json::{json, Value};
 
 use super::ops::max_tokens_for;
-use super::prompts::{APP_PROMPT_AI_VERSION, PROMPT_SYS_CORE, SUMMARY_SYS_CORE};
+use super::prompts::{
+    APP_FIELD_CONTEXT_INSTRUCTION, APP_PROMPT_AI_VERSION, APP_SYS_GENERAL, APP_WIRE_CONTEXT_PREFIX,
+    PROMPT_SYS_CORE, SUMMARY_SYS_CORE,
+};
 use super::state::{PolishContext, Provider, ProviderSpec};
 use super::transport::{apply_provider_payload_options, openrouter_provider_preferences};
 
@@ -116,7 +119,12 @@ fn has_field_context(context: &PolishContext) -> bool {
 /// L1 combines one short wire contract with an optional field-context rule &
 /// the single frozen body.
 pub(crate) fn app_system_prompt(context: &PolishContext) -> String {
-    rightkit_text_polish::rewrite_prompts::polish_instructions(has_field_context(context))
+    let semantic_prompt = APP_SYS_GENERAL;
+    if has_field_context(context) {
+        format!("{APP_WIRE_CONTEXT_PREFIX}\n\n{APP_FIELD_CONTEXT_INSTRUCTION}\n\n{semantic_prompt}")
+    } else {
+        format!("{APP_WIRE_CONTEXT_PREFIX}\n\n{semantic_prompt}")
+    }
 }
 
 pub(crate) fn app_prompt_version(_context: &PolishContext) -> &'static str {

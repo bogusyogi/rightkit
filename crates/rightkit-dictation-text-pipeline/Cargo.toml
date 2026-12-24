@@ -18,7 +18,7 @@ path = "src/lib.rs"
 [dependencies]
 rightkit-app-settings = { version = "0.4.2", path = "../rightkit-app-settings" }
 rightkit-dictation-core = { version = "0.4.0", path = "../rightkit-dictation-core" }
-rightkit-text-polish = { version = "0.1.5", path = "../rightkit-text-polish" }
+rightkit-text-polish = { version = "0.1.0", path = "../rightkit-text-polish" }
 rightkit-voice-commands = { version = "0.1.0", path = "../rightkit-voice-commands" }
 rightkit-transcript-library = { version = "0.1.0", path = "../rightkit-transcript-library" }
 rightkit-automation = { version = "0.7.0", path = "../rightkit-automation", features = ["desktop-context"] }
