@@ -44,6 +44,19 @@ final class ClipboardStripRulesTests: XCTestCase {
             .contains(.screenshot(kept: false)))
     }
 
+    func testLineTitleNamesWhatTheItemHolds() {
+        var image = item(.image)
+        XCTAssertEqual(image.lineTitle(kindName: "Image") { $0.map { "\($0.width)x\($0.height)" } ?? "none" }, "none")
+        image.meta.width = 2
+        image.meta.height = 3
+        XCTAssertEqual(image.lineTitle(kindName: "Image") { $0.map { "\($0.width)x\($0.height)" } ?? "none" }, "2x3")
+        var file = item(.file)
+        file.meta.names = ["a.txt"]
+        XCTAssertEqual(file.lineTitle(kindName: "File") { _ in "" }, "a.txt")
+        XCTAssertEqual(item(.text, preview: "first\nsecond").lineTitle(kindName: "Text") { _ in "" }, "first")
+        XCTAssertEqual(item(.text, preview: " ").lineTitle(kindName: "Text") { _ in "" }, "Text")
+    }
+
     func testAdditivePickNeedsCommandOrShift() {
         XCTAssertTrue(ClipStripSession.isAdditivePick(.command))
         XCTAssertTrue(ClipStripSession.isAdditivePick(.shift))
