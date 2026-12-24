@@ -704,3 +704,9 @@ pub fn show(path: &Path, open_directory: bool) -> io::Result<()> {
     }
     reveal(path, &scope)
 }
+
+/// [`show`] for a path the person picked: Windows opens a folder, every other system and every file
+/// reveals it in its parent folder.
+pub fn show_item(path: &Path) -> io::Result<()> {
+    show(path, cfg!(windows) && path.is_dir())
+}

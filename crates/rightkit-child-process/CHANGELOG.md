@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.20
+- Additive, moved from a host, not compiled: `reveal::show_item`, which opens a folder on Windows and reveals everything else.
 - **Security:** `StderrTail` cutting an over-budget line could take a URL's `https://` or `?` away and keep its query, which a later redactor then missed. The rest of a URL cut that way is now dropped. Not compiled or run.
 - Fixed (macOS and Linux): `tokio_support::terminate_tree` returned success without a signal when the leader had already exited but not been waited for, so members of its group kept running. It now stops them. Not compiled or run.
 - Fixed (Windows): `run_git_read`, `run_git_read_with_stdin` and `export_tree` did not compile, and the job that keeps git to one process was closed before git ran, which would have killed it. The job is now held until git has ended. `WindowsJob` implements `AsHandle`. Not compiled.

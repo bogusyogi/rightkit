@@ -73,6 +73,14 @@ pub struct ProfileWatch {
 }
 
 impl ProfileWatch {
+    /// [`named_scan`] when the switch is on, else null.
+    pub fn found(&self, unreadable_note: impl Fn(&Path) -> String) -> Value {
+        if !(self.enabled)() {
+            return Value::Null;
+        }
+        named_scan(unreadable_note)
+    }
+
     fn home(&self) -> PathBuf {
         rightkit_fs::profile_home::profile_aware_home(self.profiles_folder)
     }

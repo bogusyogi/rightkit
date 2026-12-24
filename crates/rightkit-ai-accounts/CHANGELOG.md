@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.7
+- Additive, moved from a host, not compiled: `profile_watch::ProfileWatch::found`, the named scan behind the watcher's switch.
 - Additive, moved from a host, not compiled: `usage_live::{LimitName, LimitWindow::limit_name, LimitWindow::is_counted, Provider::from_id}`; `published_usage::{SignInHelp, sign_in_help, AccountSource, account_source, account_line, push_claude_members}`.
 - Additive, moved from a host, not compiled: `usage_live::Usage::daily_pace`.
 - Additive, moved from a host, written, not compiled: `published_usage::account_email`, `ProviderRow`, `ErrorWords` and `push_provider_row`, the publisher side of the account rows. Adds `rightkit-app-settings`.
