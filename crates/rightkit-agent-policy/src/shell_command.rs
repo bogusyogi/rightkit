@@ -226,7 +226,11 @@ fn segment_refusal(words: &[String], depth: usize, sandboxed: bool) -> Option<(S
                 destructive,
             ));
         }
-        if loose.len() == inner.len() && program_name(&inner[0]).is_some() {
+        // zsh and ksh run commands hidden in arithmetic subscripts, which this reading of a
+        // script does not see: it only finds their destructive commands.
+        if loose.len() == inner.len()
+            && matches!(program_name(&inner[0]), Some("bash" | "sh" | "dash"))
+        {
             return None;
         }
     }
@@ -836,6 +840,8 @@ fn sandboxed_assignment_is_safe(key: &str) -> bool {
         "CDPATH",
         "PS4",
         "PROMPT_COMMAND",
+        // Turns on shell options in a nested bash, `keyword` among them.
+        "SHELLOPTS",
         "EDITOR",
         "VISUAL",
         "PAGER",
@@ -999,13 +1005,13 @@ fn command_is_routine(words: &[String]) -> bool {
     if words.is_empty() {
         return true;
     }
-    let raw_head = words[0].as_str();
-    if raw_head.contains('/') || raw_head.contains('\\') {
+    let head = words[0].as_str();
+    // macOS also runs `GIT` or `Sed`, which the case-sensitive checks here would not see.
+    if head.contains(['/', '\\']) || head.contains(|c: char| c.is_ascii_uppercase()) {
         return false;
     }
-    let head = raw_head.to_ascii_lowercase();
     let args = &words[1..];
-    match head.as_str() {
+    match head {
         "cargo" => subcommand_is_routine(
             args,
             CARGO_SAFE_SUBCOMMANDS,
@@ -1016,7 +1022,8 @@ fn command_is_routine(words: &[String]) -> bool {
              no-default-features no-deps offline package prefix quiet target verbose workspace",
         ),
         "git" => git_command_is_routine(args),
-        "npm" | "pnpm" | "yarn" => subcommand_is_routine(
+        // Not `yarn`: a project's `yarnPath` names a file it runs in its own place.
+        "npm" | "pnpm" => subcommand_is_routine(
             args,
             PACKAGE_SAFE_SUBCOMMANDS,
             "aglpPqrD",
@@ -1036,6 +1043,7 @@ fn command_is_routine(words: &[String]) -> bool {
         ),
         "find" => find_is_read_only(words),
         "sed" => sed_is_read_only(words),
+        "set" => set_is_routine(args),
         // These builtins write nothing whatever their arguments.
         "echo" | "true" | "false" => true,
         // `-v name` assigns a variable, and bash runs a `$(...)` in its subscript.
@@ -1073,9 +1081,37 @@ fn command_is_routine(words: &[String]) -> bool {
         // `tree` reads on through a cluster after a letter that takes a value: `-Lo 1 out`
         // writes `out`.
         "tree" if !args.iter().all(|word| tree_value_ends_cluster(word)) => false,
-        _ => read_only_options(&head)
+        _ => read_only_options(head)
             .is_some_and(|(flags, values, long)| options_allowed(args, flags, values, long)),
     }
+}
+
+/// Keyword mode (`-k`, `-o keyword`) makes an assignment of a later `NAME=value` argument, so only
+/// these options are accepted. Any other word before `--` could expand to one that turns it on.
+fn set_is_routine(args: &[String]) -> bool {
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            break;
+        }
+        let Some(cluster) = word.strip_prefix(['-', '+']) else {
+            return false;
+        };
+        for letter in cluster.chars() {
+            match letter {
+                'e' | 'f' | 'u' | 'x' => {}
+                'o' => {
+                    if words.next().is_some_and(|name| {
+                        !["pipefail", "errexit", "nounset", "xtrace"].contains(&name.as_str())
+                    }) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+    }
+    true
 }
 
 /// Whether `I`, `L` or `P` in a cluster is its last letter, or `L` has only digits after it.
@@ -1263,7 +1299,6 @@ fn read_only_options(head: &str) -> Option<(&'static str, &'static str, &'static
             "delay no-color pid readonly sort-key tree user",
         ),
         "cd" | "pushd" | "popd" => ("eLnP", "", ""),
-        "set" => ("efux", "o", ""),
         _ => return None,
     })
 }
@@ -1307,16 +1342,15 @@ fn command_is_routine_when_sandboxed(words: &[String]) -> bool {
     let Some(raw_head) = words.first() else {
         return false;
     };
-    if raw_head.contains('/') || raw_head.contains('\\') {
+    if raw_head.contains(['/', '\\']) || raw_head.contains(|c: char| c.is_ascii_uppercase()) {
         return false;
     }
-    let head = raw_head.to_ascii_lowercase();
     let sub = |allowed: &[&str]| {
         words
             .get(1)
             .is_some_and(|word| allowed.contains(&word.to_ascii_lowercase().as_str()))
     };
-    match head.as_str() {
+    match raw_head.as_str() {
         "python" | "python3" | "node" | "deno" | "bun" | "ruby" | "pytest" | "make" => true,
         // Checkers and formatters: the same class as a test runner.
         "pyright" | "mypy" | "ruff" | "flake8" | "pyflakes" | "pylint" | "black" | "tsc"
@@ -1325,9 +1359,9 @@ fn command_is_routine_when_sandboxed(words: &[String]) -> bool {
         // not here: deletion still asks.
         "mkdir" | "cp" | "mv" | "touch" | "mktemp" | "sed" | "awk" | "uniq" | "od" | "xxd"
         | "hexdump" | "tr" | "cut" | "sort" | "tee" | "diff" | "cmp" | "comm" | "paste"
-        | "column" | "nl" | "seq" | "sqlite3" | "type" | "which" | "test" | "export" | "set"
-        | "read" | "sleep" | "date" | "basename" | "dirname" | "realpath" | "readlink" | "stat"
-        | "file" | "du" | "jq" => true,
+        | "column" | "nl" | "seq" | "sqlite3" | "type" | "which" | "test" | "export" | "read"
+        | "sleep" | "date" | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file"
+        | "du" | "jq" => true,
         // `%n` sets a variable without the assignment that would be checked.
         "printf" => !printf_stores_a_count(&words[1..]),
         // `command -v NAME` only looks a program up; `command NAME` would run it unclassified.
@@ -1446,9 +1480,13 @@ fn git_command_is_routine(args: &[String]) -> bool {
     let Some((subcommand, rest)) = args[start..].split_first() else {
         return false;
     };
-    // A `%G` format placeholder runs the configured `gpg.program`.
+    // A `%G` format placeholder runs the configured `gpg.program`, also as `%+G`, `%-G` or `% G`.
     if !GIT_SAFE_SUBCOMMANDS.contains(&subcommand.as_str())
-        || rest.iter().any(|word| word.contains("%G"))
+        || rest.iter().any(|word| {
+            ["%G", "%+G", "%-G", "% G"]
+                .iter()
+                .any(|placeholder| word.contains(placeholder))
+        })
     {
         return false;
     }
@@ -2272,6 +2310,91 @@ mod tests {
             classify_shell_command_in(r"find . \-delete", ShellDialect::Posix, true),
             ShellCommandClassification::Routine
         );
+    }
+
+    fn assert_sandboxed_asks(commands: &[&str]) {
+        for command in commands {
+            assert_ne!(
+                classify_shell_command_in(command, ShellDialect::Posix, true),
+                ShellCommandClassification::Routine,
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn shell_keyword_mode_requires_approval() {
+        assert_decisions(
+            &[
+                "set -o keyword; ls PATH=./x",
+                "set -o keyword; git diff GIT_EXTERNAL_DIFF=./x",
+                "set -eo keyword",
+                "set -o pipefail -o keyword",
+                "set -k",
+                "set -ek",
+                "set *",
+                "bash -c 'set -o keyword; ls PATH=./x'",
+                "bash -k -c ls",
+                "bash -o keyword -c ls",
+            ],
+            PermissionDecision::Ask,
+        );
+        assert_sandboxed_asks(&[
+            "set -k",
+            "set -o keyword",
+            "set $options",
+            "SHELLOPTS=keyword bash -c ls",
+        ]);
+        assert_decisions(
+            &[
+                "set -e",
+                "set +x",
+                "set -euo pipefail; ls",
+                "set -o errexit -o nounset -o xtrace",
+            ],
+            PermissionDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn a_program_name_with_capitals_requires_approval() {
+        assert_decisions(
+            &["cd sub && GIT status", "FIND *", "SED -n p src/x*"],
+            PermissionDecision::Ask,
+        );
+        assert_sandboxed_asks(&["SED -n p src/x", "Python x.py"]);
+    }
+
+    #[test]
+    fn zsh_and_ksh_scripts_require_approval() {
+        let commands = ["zsh -c ls", "ksh -c ls", "/bin/zsh -c 'git status'"];
+        assert_decisions(&commands, PermissionDecision::Ask);
+        assert_sandboxed_asks(&commands);
+        assert!(matches!(
+            classify_shell_command("zsh -c 'rm -rf target'", ShellDialect::Posix),
+            ShellCommandClassification::RequiresApproval {
+                destructive: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn git_signature_placeholders_with_a_modifier_require_approval() {
+        assert_decisions(
+            &[
+                "git log --format=%+GG",
+                "git log --format=%-GS",
+                "git show --format='% GK'",
+            ],
+            PermissionDecision::Ask,
+        );
+    }
+
+    #[test]
+    fn yarn_requires_approval_because_a_project_names_the_file_it_runs() {
+        assert_decisions(&["yarn list", "yarn why left-pad"], PermissionDecision::Ask);
+        assert_decisions(&["npm ls", "pnpm list"], PermissionDecision::Allow);
     }
 
     #[test]

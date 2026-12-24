@@ -1,6 +1,11 @@
 # Changelog
 
 ## 0.2.6
+- Security: after `set -o keyword`, `ls PATH=./x` or `git diff GIT_EXTERNAL_DIFF=./x` ran a project file unasked; `set` now runs unasked only with `e`, `f`, `u`, `x`, `-o pipefail`, `errexit`, `nounset` or `xtrace`, and words after `--`, sandboxed or not, and assigning `SHELLOPTS` asks. Not compiled.
+- Security: on macOS `cd sub && GIT status`, `FIND *` and `SED -n p src/x*` ran unasked past the checks for the lower-case names; a program name with a capital now asks. Not compiled.
+- Security: `zsh -c` and `ksh -c` scripts ran unasked although those shells run commands hidden in arithmetic subscripts; both now ask. Not compiled.
+- Security: `git log --format=%+G?` (also `%-G` and `% G`) ran the configured `gpg.program` unasked; it now asks. Not compiled.
+- Security: `yarn list` and the other `yarn` queries ran the file a project names in `yarnPath` unasked; `yarn` now asks. Not compiled.
 - Security: AutoSafe ran a command unasked when quoting, backslashes, braces, wildcards, heredoc backticks or unusual blank characters hid a deletion or a command (`find . \-delete`); it now asks. Not compiled.
 - Security: a command after or inside a here-document ran unasked when the shell and AutoSafe ended it at different places (an odd delimiter, a line that only starts with it, two on one line) or it held `$[`; only a delimiter of letters, digits and `_` with its own closing line is accepted now, and the rest asks. Not compiled.
 - Security: `bash --rcfile -c ls` ran a file named `ls` unasked; before `-c` only short options that take no value are accepted now. Not compiled.
