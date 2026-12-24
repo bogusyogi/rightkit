@@ -526,6 +526,8 @@ mod tests {
             [15, 30, 45, 60, 75].map(|minutes| at_0545 + minutes)
         );
         assert!(due("30 1 * * *").is_empty());
+        // A stepped hour is a set of wall hours: the repeated 01:00 does not run again.
+        assert!(due("0 */1 * * *").len() == 1 && due("0 1/2 * * *").is_empty());
     }
 
     #[test]

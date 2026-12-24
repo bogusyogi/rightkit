@@ -30,10 +30,10 @@ static ZERO_LABEL: LazyLock<Regex> = LazyLock::new(|| {
     .expect("static regex")
 });
 
-/// Any count of one or more.
+/// Any count of one or more, or a failed run that prints none (go, a killed compiler).
 static SOME_COUNT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"\b[1-9][0-9]*(?:,[0-9]{3})* (?:tests? )?(?:previous )?(?:failed|failures?|errors?)\b|\b(?:failed|failures?|errors?):[ \t]*0*[1-9]",
+        r"\b[1-9][0-9]*(?:,[0-9]{3})* (?:tests? )?(?:previous )?(?:failed|failures?|errors?)\b|\b(?:failed|failures?|errors?):[ \t]*0*[1-9]|(?m:^[ \t]*(?:--- fail|fail\b|error: could not compile))",
     )
     .expect("static regex")
 });
@@ -302,6 +302,8 @@ mod tests {
             "5 passed; 0 failed\ncould not compile `b` (lib) due to 2 previous errors",
             "port: 0 failed: address in use",
             "0 failed to parse",
+            "5 passed; 0 failed;\n--- FAIL: TestX\nFAIL",
+            "5 passed; 0 failed;\nerror: could not compile `b` (lib)",
         ] {
             for predicate in ["tests pass", "no_errors"] {
                 assert!(
