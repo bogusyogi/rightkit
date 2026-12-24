@@ -114,6 +114,24 @@ pub fn request_result(
     })
 }
 
+/// The result of a task answered in plain text, with no routing to report.
+pub fn text_result(kind: &str, text: &str) -> Value {
+    json!({
+        "schema_version": 1,
+        "kind": kind,
+        "text": text,
+    })
+}
+
+/// The `agent_off` refusal, worded by the host, while its switch is not `on`.
+pub fn require_on(on: bool, off: &str) -> JobResult<()> {
+    if on {
+        Ok(())
+    } else {
+        Err(JobError::new("agent_off", off))
+    }
+}
+
 /// Adds what [`crate::routes::over_routes`] reported to a task result.
 pub fn with_routing(mut done: Value, routing: &Value) -> Value {
     done["route"] = routing["route"].clone();
@@ -171,4 +189,25 @@ pub fn verify_ask_origin(
         "agent.ask",
     )
     .map_err(|r| JobError::new(r.code, r.message))
+}
+
+#[cfg(test)]
+mod switch_and_text_tests {
+    use super::*;
+
+    #[test]
+    fn a_switched_off_lane_refuses_in_the_hosts_words() {
+        assert!(require_on(true, "off").is_ok());
+        let refused = require_on(false, "questions are off").expect_err("refused");
+        assert_eq!(refused.code, "agent_off");
+        assert_eq!(refused.message, "questions are off");
+    }
+
+    #[test]
+    fn a_text_result_is_versioned_and_names_its_kind() {
+        assert_eq!(
+            text_result("agent.ask", "hi"),
+            json!({ "schema_version": 1, "kind": "agent.ask", "text": "hi" })
+        );
+    }
 }

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Additive, moved from a host, not compiled: `require_on` (the `agent_off` refusal) and `text_result`.
 - Additive, moved from a host, not compiled: `SwitchedWork`, the work store behind the host's switch and path.
 - Additive: `suite` (`KINDS`, `KindSpec`, `execute`, `Runs`, `finished`, `FinishedSinks`, `resume_agents`, `agent_state`, `RegistryPath`, `ask_over_routes`, the breaker and queue limits), an assistant engine's task kinds, and `OwnerThread::keep_fresh_exchange`. Written, not compiled.
 - `Carrier` no longer stops for good on a record sealed under a lost, replaced sync key: it skips it, counts it and never writes over it, and counts each local change to that name it does not send. The names are dropped with the zone that held them. A record under a newer key still ends the round. Written, not compiled.
