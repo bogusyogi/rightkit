@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { openJobSignIn } from "../../src/queue/controllers/useJobSignIn.ts";
 import { historyEmptyReason, loadedRowsNotice } from "../../src/queue/lib/historyPage.ts";
 import { videoQualityOptions } from "../../src/queue/lib/mediaSelection.ts";
-import { accountState, speechRuntimeState } from "../../src/queue/lib/statusState.ts";
+import { accountState, ingestDoctorChecks, speechRuntimeState } from "../../src/queue/lib/statusState.ts";
 import { failedOf, fileBadgeCode } from "../../src/queue/lib/workspaceSources.ts";
 import { findKeyDown, findPosition } from "../../src/reader/find.ts";
 import { entitledAction, truncatedAtMinutes } from "../../src/queue/lib/transcriptActions.ts";
@@ -103,4 +103,13 @@ test("the find position counts from one and is absent for an empty query", () =>
   assert.equal(findPosition("  ", 3, 0), null);
   assert.deepEqual(findPosition("ab", 0, 0), { current: 0, total: 0 });
   assert.deepEqual(findPosition("ab", 3, 1), { current: 2, total: 3 });
+});
+
+test("doctor checks keep the host's order and read their own report field", () => {
+  const names = { ffmpeg: "F", ocr: "O", directml: "D", model: "M", ort: "R", ytdlp: "Y", cookies: "C" };
+  const report = { ffmpeg: true, directml: false, model_ok: true, ort_dylib_ok: false, ytdlp: true, cookies_present: false, notes: [] };
+  assert.deepEqual(
+    ingestDoctorChecks(names).map(([id, , pass]) => [id, pass(report)]),
+    [["ffmpeg", true], ["ocr", false], ["directml", false], ["model", true], ["ort", false], ["ytdlp", true], ["cookies", false]],
+  );
 });
