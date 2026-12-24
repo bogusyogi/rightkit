@@ -21,6 +21,62 @@ const CALLER_CHAT: [&str; 3] = [
     "CODEX_THREAD_ID",
 ];
 
+/// Every gateway tool a host's engine answers by name.
+pub const REMOTE_TOOL_METHODS: &[&str] = &[
+    "files.info",
+    "files.read",
+    "files.find",
+    "files.image",
+    "docs.read",
+    "chat.read",
+    "files.patch",
+    "files.manage",
+    "term.exec",
+    "term.write",
+    "term.read",
+    "term.stop",
+    "procs.list",
+    "procs.stop",
+    "memory.push",
+    "memory.search",
+    "screen.observe",
+    "screen.act",
+    "apps.launch",
+    "media.control",
+    "login.fill",
+    "payment.fill",
+    "google.mail_list",
+    "google.mail_read",
+    "google.calendar_list",
+    "browser.start",
+    "browser.go",
+    "browser.look",
+    "browser.do",
+    "browser.handoff",
+    "browser.stop",
+    "browser.read",
+    "google.mail_draft",
+    "google.mail_label",
+    "google.mail_archive",
+    "google.mail_send",
+    "google.calendar_add",
+];
+
+/// The methods with command words of their own, which [`act`] does not run.
+const OWN_COMMAND_METHODS: &[&str] = &[
+    "files.info",
+    "files.read",
+    "files.find",
+    "files.image",
+    "docs.read",
+    "chat.read",
+];
+
+/// Whether [`act`] runs `tool`.
+fn act_runs(tool: &str) -> bool {
+    REMOTE_TOOL_METHODS.contains(&tool) && !OWN_COMMAND_METHODS.contains(&tool)
+}
+
 /// What the host gives the read commands.
 pub struct Cli<'a> {
     /// The command the person typed, as messages name it.
@@ -218,14 +274,9 @@ pub fn chat_read(cli: &Cli<'_>, args: Vec<String>, usage: &str) -> Result<(), Fa
 
 /// `act <tool> …` through the running engine, for the tools in `tools`; `args` starts at the tool,
 /// which must be there. A caller cannot name its own process or chat in the arguments.
-pub fn act(
-    label: &str,
-    program: &str,
-    tools: &[&str],
-    mut args: Vec<String>,
-) -> Result<(), Failure> {
+pub fn act(label: &str, program: &str, mut args: Vec<String>) -> Result<(), Failure> {
     let tool = args.remove(0);
-    if !tools.contains(&tool.as_str()) {
+    if !act_runs(&tool) {
         return Err(fail(
             format!("unknown tool \"{tool}\"; try {program} act --help"),
             "unknown_tool",
@@ -315,5 +366,28 @@ mod tests {
         assert_eq!(cli_failure(fail("off", ENGINE_UNAVAILABLE)).exit, 3);
         assert_eq!(cli_failure(fail("no", "remote_off")).exit, 2);
         assert_eq!(cli_failure(("no".to_string(), None)).exit, 2);
+    }
+}
+
+#[cfg(test)]
+mod act_list_tests {
+    use super::*;
+
+    #[test]
+    fn act_runs_the_engine_tools_that_have_no_command_of_their_own() {
+        for tool in [
+            "screen.act",
+            "term.exec",
+            "payment.fill",
+            "google.mail_send",
+        ] {
+            assert!(act_runs(tool), "{tool}");
+        }
+        for tool in OWN_COMMAND_METHODS {
+            assert!(REMOTE_TOOL_METHODS.contains(tool), "{tool}");
+            assert!(!act_runs(tool), "{tool}");
+        }
+        assert!(!act_runs("clipboard.read"));
+        assert_eq!(REMOTE_TOOL_METHODS.len() - OWN_COMMAND_METHODS.len(), 31);
     }
 }

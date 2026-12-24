@@ -439,10 +439,13 @@ features = "content,supervisor"
 features = "circle-keys,devicelink"
 
 [workspace.rightkit-remote-gateway]
-features = "engine-door,mcp-server"
+features = "agent-run,engine-door,mcp-server,profile"
 
 [workspace.rightkit-spend]
 features = "project-budgets"
+
+[workspace.rightkit-assist]
+features = "journal"
 
 [workspace.rightkit-agent-engine-attention]
 features = "host"

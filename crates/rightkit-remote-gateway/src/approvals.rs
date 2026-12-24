@@ -840,6 +840,30 @@ pub fn serve_request(
     .map(|id| json!({ "id": id }))
 }
 
+/// [`serve_request`] for a session grant of `family` for the current client; returns the
+/// request's id, empty when the answer has none.
+pub fn serve_session_request(origin: Origin, family: &str, summary: &str) -> Result<String> {
+    let answer = serve_request(
+        "",
+        &current_client(),
+        origin,
+        "session",
+        family,
+        "",
+        summary,
+    )?;
+    Ok(request_id(&answer))
+}
+
+fn request_id(answer: &Value) -> String {
+    answer["id"].as_str().unwrap_or_default().to_string()
+}
+
+/// The state of the request `id` ([`Outcome::state`]).
+pub fn outcome_state(id: &str) -> Result<String> {
+    outcome(id).map(|outcome| outcome.state)
+}
+
 /// The requests waiting for the owner, from engine memory, for the owner's interface. Engine only.
 pub fn pending_held() -> Result<Vec<Item>> {
     if !is_engine() {
@@ -1507,5 +1531,17 @@ mod shown_tests {
             shown.answer("7", true, None),
             json!({ "id": "7", "approve": true, "digest": digest })
         );
+    }
+}
+
+#[cfg(test)]
+mod session_id_tests {
+    use super::*;
+
+    #[test]
+    fn the_id_of_a_filed_request_is_read_and_a_missing_one_is_empty() {
+        assert_eq!(request_id(&json!({ "id": "a1" })), "a1");
+        assert_eq!(request_id(&json!({ "id": 4 })), "");
+        assert_eq!(request_id(&json!({})), "");
     }
 }

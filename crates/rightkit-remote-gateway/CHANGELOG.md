@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Moved from a host, not compiled: `approvals::{serve_session_request, outcome_state}`, `cli::REMOTE_TOOL_METHODS`, `owner_settings::{CLI_COMMANDS, TIGHTEN_ONLY}`, `agent_run::NeedAnswer::find` and feature `profile` with `Settings::profile_access`.
+- **Breaking**: `cli::act` takes no tool list; it runs the methods of `REMOTE_TOOL_METHODS` that have no command words of their own.
 - Additive (feature `engine-door`), from a host, written, not compiled: `owner_door` (`OwnerDoor::owner`, `OwnerDoor::METHODS`, `approval`, the method names and `APPROVAL_QUERY_METHODS`), the engine's answers to the `remote.*` and `screen.*` methods and to other programs' approval questions. Both take the host's `gate::Gate`: a read-only engine answers none of them, and `owner` refuses every method to a program that is not one of the two owner surfaces.
 - Additive, moved from an app, not compiled: `cli::cli_failure` and `memory::runnable_profile_areas`.
 - Comments only: the protected keys, prefixes and owner commands name `RightKitSwift`'s `RemoteGatewayPolicy.swift` as the Mac copy.

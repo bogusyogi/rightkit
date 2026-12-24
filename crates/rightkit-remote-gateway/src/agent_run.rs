@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use rightkit_agent_engine_attention::inbox::HumanWake;
 use rightkit_agent_task_contract::TaskEnvelope;
 use rightkit_agent_task_contract::act_params::{
     self, ASK_DEFAULT_CALLS, ASK_DEFAULT_SECONDS, ActParams as Params, DEFAULT_CALLS,
@@ -56,6 +57,20 @@ pub struct NeedAnswer {
     pub request_id: String,
     pub wakes_task: Value,
     pub result: Value,
+}
+
+impl NeedAnswer {
+    /// The answer to `request_id` among the Inbox's ended requests.
+    pub fn find(wakes: Vec<HumanWake>, request_id: &str) -> Option<Self> {
+        wakes
+            .into_iter()
+            .find(|wake| wake.request_id == request_id)
+            .map(|wake| NeedAnswer {
+                wakes_task: Value::Bool(wake.wakes_task),
+                result: serde_json::to_value(&wake.result).unwrap_or(Value::Null),
+                request_id: wake.request_id,
+            })
+    }
 }
 
 /// What the product gives a run. A build without an Inbox keeps the defaults of its methods.
@@ -1189,5 +1204,32 @@ pub fn profile_card_kind(mode: Mode) -> &'static str {
         Mode::Prepared => "reply",
         Mode::Brief => "mail",
         Mode::Act | Mode::Ask => "",
+    }
+}
+
+#[cfg(test)]
+mod need_answer_tests {
+    use super::*;
+
+    fn wake(request_id: &str) -> HumanWake {
+        HumanWake {
+            request_id: request_id.to_string(),
+            revision: 1,
+            task_id: "task-1".to_string(),
+            agent_id: "agent".to_string(),
+            step_id: "step".to_string(),
+            state: rightkit_agent_task_contract::human_request::RequestState::Denied,
+            wakes_task: false,
+            result: rightkit_agent_task_contract::human_request::ModelVisibleResult::Denied,
+        }
+    }
+
+    #[test]
+    fn the_answer_is_found_by_its_request_id() {
+        let found = NeedAnswer::find(vec![wake("a"), wake("b")], "b").expect("found");
+        assert_eq!(found.request_id, "b");
+        assert_eq!(found.wakes_task, Value::Bool(false));
+        assert_eq!(found.result, serde_json::json!({ "status": "denied" }));
+        assert!(NeedAnswer::find(vec![wake("a")], "b").is_none());
     }
 }

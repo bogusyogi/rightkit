@@ -1033,6 +1033,22 @@ impl Settings {
         Ok(())
     }
 
+    /// The profile switches as the profile service reads them, with [`Settings::require_profile`]'s
+    /// refusal as its denial.
+    #[cfg(feature = "profile")]
+    pub fn profile_access(&self) -> rightkit_profile::service::Access {
+        rightkit_profile::service::Access {
+            enabled: self.profile,
+            switches: rightkit_profile::Switches {
+                health: self.profile_health,
+                money: self.profile_money,
+            },
+            denied: self.require_profile().err().map(|refusal| {
+                rightkit_profile::service::Refusal::new(refusal.code, refusal.message)
+            }),
+        }
+    }
+
     /// What sync needs (ME-4): `sync`. The code is `sync_off`.
     pub fn require_sync(&self) -> Result<()> {
         if !self.sync {
@@ -1251,5 +1267,28 @@ fn cap(value: &Value, default: u64, hard: u64) -> u64 {
     match number {
         Some(n) if n >= 1 => n.min(hard),
         _ => default,
+    }
+}
+
+#[cfg(all(test, feature = "profile"))]
+mod profile_access_tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_that_is_off_is_denied_and_each_switch_is_carried() {
+        let off = Settings::default().profile_access();
+        assert!(!off.enabled && !off.switches.health && !off.switches.money);
+        assert_eq!(
+            off.denied.map(|refusal| refusal.code.to_string()),
+            Some("profile_off".into())
+        );
+        let on = Settings {
+            profile: true,
+            profile_money: true,
+            ..Settings::default()
+        }
+        .profile_access();
+        assert!(on.enabled && !on.switches.health && on.switches.money);
+        assert!(on.denied.is_none());
     }
 }
