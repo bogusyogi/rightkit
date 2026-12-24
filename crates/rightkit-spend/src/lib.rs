@@ -1191,6 +1191,24 @@ impl Ledger {
         })
     }
 
+    /// Count a charge that arrived after a reservation's hold was given back (`expired` or
+    /// `released`), inside the caller's transaction: the row becomes `committed` and the charge
+    /// enters the committed total, past the limit if need be (the money is spent). `None` is a
+    /// charge of unknown size, counted at the estimate and marked `billed_unknown`. The row is
+    /// flagged `over_reservation`, which blocks [`Ledger::reserve`] until it is acknowledged, when
+    /// the charge is unknown, above the estimate, or leaves `remaining` below zero. Any other
+    /// state is [`SpendError::InvalidTransition`].
+    pub fn commit_late_in(
+        &self,
+        tx: &Transaction<'_>,
+        reservation_id: &str,
+        actual_micro: Option<i64>,
+    ) -> Result<Outcome> {
+        self.run_in(tx, |conn, ctx| {
+            commit_late_impl(conn, ctx, reservation_id, actual_micro)
+        })
+    }
+
     /// Give a `reserved` or `in_flight` estimate back to the allowance (the call was not made,
     /// or provably cost nothing). Releasing a released reservation returns it unchanged, or is
     /// [`SpendError::InvalidTransition`] in strict mode.
@@ -1833,6 +1851,53 @@ fn commit_unknown_impl(
         }
     }
     commit_at_ceiling(conn, ctx.now, &res, reason.unwrap_or("billed_unknown"))?;
+    let res = require_reservation(conn, reservation_id)?;
+    outcome(conn, res, false)
+}
+
+fn commit_late_impl(
+    conn: &Connection,
+    ctx: &Ctx,
+    reservation_id: &str,
+    actual_micro: Option<i64>,
+) -> Result<Outcome> {
+    if actual_micro.is_some_and(|a| a < 0) {
+        return Err(SpendError::BadInput("actual_micro is negative".into()));
+    }
+    let res = require_reservation(conn, reservation_id)?;
+    match res.state {
+        ReservationState::Released | ReservationState::Expired => {}
+        other => {
+            return Err(SpendError::InvalidTransition {
+                from: other,
+                to: ReservationState::Committed,
+            })
+        }
+    }
+    let allowance = require_allowance(conn, &res.scope, &res.period)?;
+    let charged = actual_micro.unwrap_or(res.estimate_micro);
+    let committed = add(allowance.committed_micro, charged)?;
+    let after = cas_totals(
+        conn,
+        &allowance,
+        allowance.reserved_micro,
+        committed,
+        ctx.now,
+    )?;
+    let unknown = actual_micro.is_none();
+    let over = unknown || charged > res.estimate_micro || after.remaining_micro() < 0;
+    conn.execute(
+        "UPDATE spend_reservations SET state = 'committed', committed_micro = ?2, \
+         over_reservation = ?3, billed_unknown = ?4, settled_at = ?5, reason = 'late_charge' \
+         WHERE seq = ?1 AND state IN ('released', 'expired')",
+        params![
+            seq_of(reservation_id)?,
+            charged,
+            i64::from(over),
+            i64::from(unknown),
+            ctx.now
+        ],
+    )?;
     let res = require_reservation(conn, reservation_id)?;
     outcome(conn, res, false)
 }

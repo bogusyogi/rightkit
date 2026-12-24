@@ -11,7 +11,11 @@
 //! - a zero estimate on a route whose price is not zero;
 //! - a price is judged at the host's clock, and also at the instant a caller claims: both must
 //!   pass, so a claimed instant can only refuse more. The ledger clock is the host's alone;
-//! - `release` takes a `reserved` reservation only: an `in_flight` one may have been sent;
+//! - `release` takes a `reserved` reservation only: an `in_flight` one may have been sent, and
+//!   `release_in_flight` takes one only with a stated [`NotCharged`] outcome;
+//! - a charge that arrives after its hold was settled is still counted;
+//! - a zero hold is not marked `in_flight` once its route has a price, and the allowance currency
+//!   is fixed once anything has been reserved;
 //! - price, allowance, safety-factor and acknowledgement writes ask [`Host::authorize`] first.
 
 #![forbid(unsafe_code)]
@@ -28,11 +32,11 @@ use rightkit_spend::rusqlite::{Connection, Transaction};
 use rightkit_spend::{Allowance, Ledger, Outcome, Reservation};
 
 pub use error::{CostError, Result};
-pub use flow::{AllowanceView, ReserveRequest, Settled, Shown};
+pub use flow::{AllowanceView, NotCharged, ReserveRequest, Settled, Shown};
 pub use ports::{CostStore, Host, MoneyWrite, Scope, StoreError, StoreResult};
 pub use price::{
-    Ceiling, NewPrice, Price, PriceView, SafetyFactor, DISPATCH_UNITS, INFRA_UNITS,
-    PRICE_MAX_AGE_DAYS, PRICE_UNITS,
+    Ceiling, DISPATCH_UNITS, INFRA_UNITS, NewPrice, PRICE_MAX_AGE_DAYS, PRICE_UNITS, Price,
+    PriceView, SafetyFactor,
 };
 pub use report::{InfraLine, RouteLine, SpendSummary, VarianceAck};
 

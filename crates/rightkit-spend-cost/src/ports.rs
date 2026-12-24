@@ -146,17 +146,18 @@ pub trait CostStore {
 
     /// The highest version of a route's safety factor.
     fn safety_factor(&self, conn: &Connection, route_id: &str)
-        -> StoreResult<Option<SafetyFactor>>;
+    -> StoreResult<Option<SafetyFactor>>;
     fn insert_safety_factor(&self, conn: &Connection, factor: &SafetyFactor) -> StoreResult<()>;
 
-    /// The measured total the stored acknowledgement covers.
+    /// The measured total and the forecast (committed estimates) the stored acknowledgement
+    /// covers. The forecast is `None` on a row stored without one, which covers nothing.
     fn variance_ack(
         &self,
         conn: &Connection,
         scope: &Scope,
         month: &str,
         route_id: &str,
-    ) -> StoreResult<Option<i64>>;
+    ) -> StoreResult<Option<(i64, Option<i64>)>>;
     /// Insert or replace.
     #[allow(clippy::too_many_arguments)]
     fn put_variance_ack(
@@ -166,6 +167,7 @@ pub trait CostStore {
         month: &str,
         route_id: &str,
         measured_micro: i64,
+        forecast_micro: i64,
         acknowledged_at: &str,
         note: &str,
     ) -> StoreResult<()>;

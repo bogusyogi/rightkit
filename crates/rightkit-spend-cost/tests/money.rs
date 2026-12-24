@@ -1,13 +1,13 @@
 //! The refusals that keep a charge from getting easier, over a real SQLite ledger and the app
 //! tables' shape.
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-use rightkit_spend::rusqlite::{params, Connection, OptionalExtension, Row};
 use rightkit_spend::ReservationState;
+use rightkit_spend::rusqlite::{Connection, OptionalExtension, Row, params};
 use rightkit_spend_cost::{
-    CostBook, CostStore, Host, MoneyWrite, NewPrice, Price, ReserveRequest, SafetyFactor, Scope,
-    StoreResult, PRICE_MAX_AGE_DAYS,
+    CostBook, CostStore, Host, MoneyWrite, NewPrice, NotCharged, PRICE_MAX_AGE_DAYS, Price,
+    ReserveRequest, SafetyFactor, Scope, StoreResult,
 };
 
 const DAY: i64 = 86_400;
@@ -50,12 +50,11 @@ CREATE TABLE dispatch_actual_reports (engine_request_id TEXT PRIMARY KEY, reserv
 CREATE TABLE route_safety_factors (route_id TEXT, version INTEGER, factor_milli INTEGER,
     declared_by TEXT, basis TEXT, created_at TEXT, PRIMARY KEY (route_id, version));
 CREATE TABLE variance_acks (venture TEXT, channel TEXT, month TEXT, route_id TEXT,
-    measured_micro INTEGER, acknowledged_at TEXT, note TEXT,
+    measured_micro INTEGER, acknowledged_at TEXT, note TEXT, forecast_micro INTEGER,
     PRIMARY KEY (venture, channel, month, route_id));
 ";
 
-const PRICE_COLUMNS: &str =
-    "route_id, version, provider, model_slug, unit, amount_micro, currency, \
+const PRICE_COLUMNS: &str = "route_id, version, provider, model_slug, unit, amount_micro, currency, \
     source_url, source_path_line, fetched_at, verified_by, created_at";
 
 fn read_price(r: &Row<'_>) -> rightkit_spend::rusqlite::Result<Price> {
@@ -257,12 +256,12 @@ impl CostStore for Tables {
         scope: &Scope,
         month: &str,
         route_id: &str,
-    ) -> StoreResult<Option<i64>> {
+    ) -> StoreResult<Option<(i64, Option<i64>)>> {
         Ok(conn
             .query_row(
-                "SELECT measured_micro FROM variance_acks WHERE venture = ?1 AND channel = ?2 AND month = ?3 AND route_id = ?4",
+                "SELECT measured_micro, forecast_micro FROM variance_acks WHERE venture = ?1 AND channel = ?2 AND month = ?3 AND route_id = ?4",
                 params![scope.venture, scope.channel, month, route_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?)
     }
@@ -273,11 +272,12 @@ impl CostStore for Tables {
         month: &str,
         route_id: &str,
         measured_micro: i64,
+        forecast_micro: i64,
         acknowledged_at: &str,
         note: &str,
     ) -> StoreResult<()> {
         conn.execute(
-            "INSERT OR REPLACE INTO variance_acks VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT OR REPLACE INTO variance_acks VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 scope.venture,
                 scope.channel,
@@ -285,7 +285,8 @@ impl CostStore for Tables {
                 route_id,
                 measured_micro,
                 acknowledged_at,
-                note
+                note,
+                forecast_micro
             ],
         )?;
         Ok(())
@@ -415,6 +416,86 @@ fn an_in_flight_reservation_is_not_released() {
         done.reservation.reservation.state,
         ReservationState::Committed
     );
+}
+
+fn held(book: &CostBook<Tables, TestHost>, request_id: &str) -> String {
+    book.reserve(&request(request_id, 100))
+        .unwrap()
+        .reservation
+        .reservation
+        .reservation_id
+}
+
+fn committed_micro(book: &CostBook<Tables, TestHost>) -> i64 {
+    book.allowance(&scope(), MONTH)
+        .unwrap()
+        .allowance
+        .committed_micro
+}
+
+#[test]
+fn an_in_flight_reservation_is_released_only_when_it_cost_nothing() {
+    let (book, _) = book();
+    let id = held(&book, "q1");
+    book.mark_in_flight(&scope(), &id, None).unwrap();
+    for status in [200, 408, 429, 499, 500] {
+        let err = book
+            .release_in_flight(&scope(), &id, NotCharged::Refused { status }, None)
+            .unwrap_err();
+        assert_eq!(err.code(), "bad_input", "status {status}");
+    }
+    assert_eq!(reserved_micro(&book), 100);
+    let done = book
+        .release_in_flight(&scope(), &id, NotCharged::Refused { status: 401 }, None)
+        .unwrap();
+    assert_eq!(
+        done.reservation.reservation.state,
+        ReservationState::Released
+    );
+    let id = held(&book, "q2");
+    book.mark_in_flight(&scope(), &id, None).unwrap();
+    book.release_in_flight(&scope(), &id, NotCharged::NotWritten, None)
+        .unwrap();
+    assert_eq!(reserved_micro(&book), 0);
+    assert_eq!(committed_micro(&book), 0);
+}
+
+#[test]
+fn a_late_charge_is_always_counted() {
+    let (book, host) = book();
+    // A hold that expired before it was sent.
+    let id = held(&book, "q1");
+    let engine = held(&book, "q2");
+    host.now.store(NOW + 100, Ordering::SeqCst);
+    book.expire_stale(&scope(), 60, None).unwrap();
+    book.commit(&scope(), &id, 60).unwrap();
+    for _ in 0..2 {
+        book.report_dispatch_actual(&scope(), &engine, "e1", 40)
+            .unwrap();
+    }
+    assert_eq!(committed_micro(&book), 100);
+    assert_eq!(reserved_micro(&book), 0);
+
+    // A hold that expired in flight: the ceiling is committed, then the bill is higher.
+    let id = held(&book, "q3");
+    book.mark_in_flight(&scope(), &id, None).unwrap();
+    host.now.store(NOW + 200, Ordering::SeqCst);
+    book.expire_stale(&scope(), 60, None).unwrap();
+    book.acknowledge_overrun(&scope(), &id, None).unwrap();
+    assert_eq!(
+        book.commit(&scope(), &id, 90).unwrap_err().code(),
+        "invalid_transition"
+    );
+    let late = book.commit(&scope(), &id, 150).unwrap();
+    assert!(late.reservation.over_reservation);
+    assert_eq!(committed_micro(&book), 250);
+    // The allowance covers it, and it still waits for a person.
+    assert_eq!(
+        book.reserve(&request("q4", 100)).unwrap_err().code(),
+        "overrun_unacknowledged"
+    );
+    book.acknowledge_overrun(&scope(), &id, None).unwrap();
+    book.reserve(&request("q4", 100)).unwrap();
 }
 
 #[test]

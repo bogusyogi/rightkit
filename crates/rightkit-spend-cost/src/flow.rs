@@ -8,12 +8,27 @@ use rightkit_spend::{
 use crate::ports::{CostStore, Host, MoneyWrite, Scope};
 use crate::price::DISPATCH_UNITS;
 use crate::{
-    currency_ok, micro_non_negative, month_ok, non_empty, trimmed_opt, CostBook, CostError, Result,
+    CostBook, CostError, Result, currency_ok, micro_non_negative, month_ok, non_empty, trimmed_opt,
 };
 
 /// The acknowledgement recorded for an overrun the allowance covered, so that the ledger's overrun
 /// gate (which counts every actual above its estimate) blocks only what this model blocks.
 const COVERED_NOTE: &str = "covered by the allowance; nothing to acknowledge";
+/// The ledger's adjustment source for a charge above a ceiling already committed.
+const LATE_SOURCE: &str = "late actual";
+/// The HTTP statuses that are a validation or auth error: the request was turned away unserved.
+/// A timeout (408), a rate limit (429) and every 5xx are not here.
+const REFUSED_STATUSES: [u16; 7] = [400, 401, 403, 404, 413, 415, 422];
+
+/// What a caller states to release an `in_flight` reservation
+/// ([`CostBook::release_in_flight`]): the only two outcomes that release one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotCharged {
+    /// The connection failed before the request was written.
+    NotWritten,
+    /// The provider answered with a 4xx validation or auth error and reported no usage.
+    Refused { status: u16 },
+}
 
 /// The ledger's allowance and the currency the store holds for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,7 +42,8 @@ pub struct AllowanceView {
 pub struct Shown {
     pub reservation: Reservation,
     pub price_version: i64,
-    /// The actual exceeded the estimate and the allowance could not cover the difference.
+    /// The actual exceeded the estimate and the allowance could not cover the difference, or a
+    /// charge that arrived after the hold was settled needs a person to look at it.
     pub over_reservation: bool,
     pub reason: Option<String>,
 }
@@ -69,7 +85,8 @@ enum Settle<'a> {
 
 impl<S: CostStore, H: Host> CostBook<S, H> {
     /// Create the allowance (revision 1), or change its limit and currency under a CAS. A limit
-    /// below reserved plus committed is refused, as is a currency change while money is held.
+    /// below reserved plus committed is refused, as is a currency change once anything has been
+    /// reserved in the month.
     pub fn set_allowance(
         &self,
         scope: &Scope,
@@ -118,9 +135,18 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                     .reserved_micro
                     .checked_add(current.allowance.committed_micro)
                     .ok_or(CostError::Overflow("reserved plus committed"))?;
-                if currency != current.currency && held > 0 {
+                // A reservation can still be charged in its own currency, even one that holds
+                // nothing, has expired or was released.
+                if currency != current.currency
+                    && (held > 0
+                        || !self
+                            .ledger
+                            .reservations_on(&tx, &key, month, false, None, 1)?
+                            .reservations
+                            .is_empty())
+                {
                     return Err(CostError::CurrencyMismatch(format!(
-                        "allowance is {} with {held} micro-units held; it cannot change to {currency}",
+                        "allowance is {} with {held} micro-units held and reservations made in it; it cannot change to {currency}",
                         current.currency
                     )));
                 }
@@ -334,6 +360,17 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                 action: "marked in_flight",
             });
         }
+        // A route priced since a zero hold was taken would be sent with nothing held.
+        if res.estimate_micro == 0
+            && self
+                .store
+                .price(&tx, &res.route_id, None)?
+                .is_none_or(|p| p.amount_micro > 0)
+        {
+            return Err(CostError::ZeroEstimate {
+                route_id: res.route_id,
+            });
+        }
         let marked = self.ledger.mark_in_flight_in(&tx, &res.reservation_id)?;
         let out = self.outcome_view(&tx, scope, &marked)?;
         tx.commit()?;
@@ -348,6 +385,9 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
         how: Settle<'_>,
     ) -> Result<Outcome> {
         let res = self.settle_context(tx, scope, reservation_id)?;
+        if is_late_charge(&res, &how) {
+            return self.count_late_charge(tx, &res, how);
+        }
         if !res.state.is_open() {
             return Err(CostError::InvalidTransition {
                 reservation_id: res.reservation_id,
@@ -399,6 +439,45 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
         }
     }
 
+    /// Count a charge [`is_late_charge`] found. It is never acknowledged here: an overrun it
+    /// raises waits for a person, even where the allowance covers it.
+    fn count_late_charge(
+        &self,
+        tx: &Transaction<'_>,
+        res: &Reservation,
+        how: Settle<'_>,
+    ) -> Result<Outcome> {
+        let id = res.reservation_id.as_str();
+        let (out, over, reason) = match how {
+            Settle::Actual(actual) => {
+                let out = if res.state == ReservationState::Committed {
+                    self.ledger
+                        .adjust_actual_in(tx, id, actual, LATE_SOURCE, None)?
+                } else {
+                    self.ledger.commit_late_in(tx, id, Some(actual))?
+                };
+                let over = out.reservation.over_reservation;
+                let reason = format!(
+                    "late_actual: actual {actual} arrived after the {} hold was settled; remaining after commit is {} micro-units",
+                    res.estimate_micro,
+                    out.allowance.remaining_micro()
+                );
+                (out, over, reason)
+            }
+            Settle::Unknown(why) => {
+                let out = self.ledger.commit_late_in(tx, id, None)?;
+                let reason = format!(
+                    "billed_unknown: committed at the ceiling {}; {why}",
+                    res.estimate_micro
+                );
+                (out, false, reason)
+            }
+        };
+        self.store
+            .set_shown_flags(tx, id, over, Some(reason.as_str()))?;
+        Ok(out)
+    }
+
     fn settle(&self, scope: &Scope, reservation_id: &str, how: Settle<'_>) -> Result<Settled> {
         let tx = self.begin()?;
         self.require_channel(&tx, scope)?;
@@ -409,7 +488,9 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
     }
 
     /// Record the actual cost of a `reserved` or `in_flight` reservation. The actual is the
-    /// caller's declaration; nothing here reconciles it with a bill.
+    /// caller's declaration; nothing here reconciles it with a bill. A charge that arrives late is
+    /// counted too: on an `expired` or `released` reservation, or above the ceiling of one
+    /// committed with the billed amount unknown.
     pub fn commit(
         &self,
         scope: &Scope,
@@ -476,7 +557,7 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
 
     /// Return a `reserved` estimate to the allowance. An `in_flight` reservation is refused: its
     /// request may have been sent, so it is committed ([`CostBook::commit`] with the known cost,
-    /// or [`CostBook::commit_unknown`]).
+    /// or [`CostBook::commit_unknown`]) unless [`CostBook::release_in_flight`] applies.
     pub fn release(
         &self,
         scope: &Scope,
@@ -499,6 +580,53 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
         let closed = self
             .ledger
             .release_in(&tx, &res.reservation_id, reason.as_deref())?;
+        let out = self.outcome_view(&tx, scope, &closed)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Return the estimate of an `in_flight` reservation whose request cost nothing, as the
+    /// caller states in `outcome`. A status that is not a validation or auth error is refused, as
+    /// is any other state.
+    pub fn release_in_flight(
+        &self,
+        scope: &Scope,
+        reservation_id: &str,
+        outcome: NotCharged,
+        reason: Option<&str>,
+    ) -> Result<Settled> {
+        non_empty(reservation_id, "reservation_id")?;
+        let stated = match outcome {
+            NotCharged::NotWritten => {
+                "connection failed before the request was written".to_string()
+            }
+            NotCharged::Refused { status } if REFUSED_STATUSES.contains(&status) => {
+                format!("refused with status {status} and no usage")
+            }
+            NotCharged::Refused { status } => {
+                return Err(CostError::BadInput(format!(
+                    "status {status} is not a validation or auth error: commit the reservation"
+                )));
+            }
+        };
+        let reason = match trimmed_opt(reason) {
+            Some(why) => format!("{stated}; {why}"),
+            None => stated,
+        };
+        let tx = self.begin()?;
+        self.require_channel(&tx, scope)?;
+        let res = self.settle_context(&tx, scope, reservation_id)?;
+        if res.state != ReservationState::InFlight {
+            return Err(CostError::InvalidTransition {
+                reservation_id: res.reservation_id,
+                state: res.state,
+                needs: "in_flight",
+                action: "released as not charged",
+            });
+        }
+        let closed = self
+            .ledger
+            .release_in(&tx, &res.reservation_id, Some(reason.as_str()))?;
         let out = self.outcome_view(&tx, scope, &closed)?;
         tx.commit()?;
         Ok(out)
@@ -592,5 +720,18 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
         let out = self.outcome_of(&tx, scope, &res)?;
         tx.commit()?;
         Ok(out)
+    }
+}
+
+/// Whether this settles a charge the reservation no longer holds: its hold was given back, or it
+/// was committed at its ceiling with the billed amount unknown and the real cost is above that.
+fn is_late_charge(res: &Reservation, how: &Settle<'_>) -> bool {
+    match res.state {
+        ReservationState::Expired | ReservationState::Released => !matches!(how, Settle::Actual(0)),
+        ReservationState::Committed => {
+            res.billed_unknown()
+                && matches!(how, Settle::Actual(a) if res.committed_micro.is_some_and(|c| *a > c))
+        }
+        ReservationState::Reserved | ReservationState::InFlight => false,
     }
 }

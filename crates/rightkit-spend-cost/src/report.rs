@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use rightkit_spend::rusqlite::Connection;
 use rightkit_spend::ReservationState;
+use rightkit_spend::rusqlite::Connection;
 
 use crate::ports::{CostStore, Host, MoneyWrite, Scope};
 use crate::price::INFRA_UNITS;
-use crate::{month_ok, non_empty, CostBook, CostError, Result};
+use crate::{CostBook, CostError, Result, month_ok, non_empty};
 
 /// Per-route figures. Forecast is committed plus open estimates; variance is measured against the
 /// committed estimates.
@@ -128,16 +128,18 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
             .map_or((0, 0), |t| (t.estimated_micro, t.committed_micro)))
     }
 
-    /// Whether the stored acknowledgement covers the route's current measured total.
+    /// Whether the stored acknowledgement covers the route's current committed estimates and
+    /// measured total.
     fn variance_acked(
         &self,
         conn: &Connection,
         scope: &Scope,
         month: &str,
         route_id: &str,
-        measured: i64,
+        (forecast, measured): (i64, i64),
     ) -> Result<bool> {
-        Ok(self.store.variance_ack(conn, scope, month, route_id)? == Some(measured))
+        Ok(self.store.variance_ack(conn, scope, month, route_id)?
+            == Some((measured, Some(forecast))))
     }
 
     /// Refuses a route paused by an unacknowledged `variance_pct` or `variance_abs` flag.
@@ -152,7 +154,9 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
     ) -> Result<()> {
         let (forecast, measured) = self.committed_totals(conn, scope, month, route_id)?;
         let (_, flags) = variance_flags(forecast, measured, 0, 0, currency);
-        if flags.is_empty() || self.variance_acked(conn, scope, month, route_id, measured)? {
+        if flags.is_empty()
+            || self.variance_acked(conn, scope, month, route_id, (forecast, measured))?
+        {
             return Ok(());
         }
         Err(CostError::VarianceUnacknowledged {
@@ -163,8 +167,8 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
         })
     }
 
-    /// A dated note that lets a flagged route route again. It covers the measured total at this
-    /// time; a later commit on the route flags it again.
+    /// A dated note that lets a flagged route route again. It covers the committed estimates and
+    /// measured total at this time; a later commit on the route flags it again.
     pub fn acknowledge_variance(
         &self,
         scope: &Scope,
@@ -202,6 +206,7 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
             month,
             route_id,
             measured,
+            forecast,
             &acknowledged_at,
             note.trim(),
         )?;
@@ -242,7 +247,11 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                 self.ledger
                     .reservations_on(conn, &key, month, false, after.as_deref(), 1000)?;
             for res in &page.reservations {
-                let over = self.shown(conn, res)?.over_reservation;
+                // Only the flag: a report does not need the price version to be a number.
+                let over = self
+                    .store
+                    .shown_flags(conn, &res.reservation_id)?
+                    .map_or(res.over_reservation, |(over, _)| over);
                 let acc = by_route.entry(res.route_id.clone()).or_default();
                 match res.state {
                     ReservationState::Reserved | ReservationState::InFlight => {
@@ -289,7 +298,13 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                 &view.currency,
             );
             let acknowledged = !flags.is_empty()
-                && self.variance_acked(conn, scope, month, &route_id, acc.measured)?;
+                && self.variance_acked(
+                    conn,
+                    scope,
+                    month,
+                    &route_id,
+                    (acc.forecast, acc.measured),
+                )?;
             routes.push(RouteLine {
                 route_id,
                 count_reserved: acc.reserved,
