@@ -50,7 +50,7 @@ export function findLockroots(root, readDir = (d) => readdirSync(d, { withFileTy
 }
 
 const APT_PACKAGE = /^[a-z0-9][a-z0-9+.-]*$/;
-const SETUP_KEYS = ["packageDir", "apt", "systemNode", "chromiumFrom"];
+const SETUP_KEYS = ["packageDir", "apt", "systemNode", "chromiumFrom", "fetch"];
 const CHROMIUM_WRAPPER = `set -e
 [ ! -x /usr/bin/chromium ] && [ -d "$1" ] || exit 0
 chrome="$(find "$1" -type f -name chrome -path '*chrome-linux*' | head -n 1)"
@@ -64,10 +64,11 @@ export function readSetupConfig(text) {
   const config = JSON.parse(text);
   const unknown = Object.keys(config).filter((key) => !SETUP_KEYS.includes(key));
   if (unknown.length) throw new Error(`linux setup: unknown config key(s): ${unknown.join(", ")}`);
-  return { packageDir: config.packageDir ?? null, aptPackages: config.apt ?? [], systemNode: config.systemNode === true, chromiumFrom: config.chromiumFrom ?? null };
+  // A config lists everything its setup does, so the pnpm store is warmed only when it says so.
+  return { packageDir: config.packageDir ?? null, aptPackages: config.apt ?? [], systemNode: config.systemNode === true, chromiumFrom: config.chromiumFrom ?? null, fetch: config.fetch === true };
 }
 
-export function setup({ root, home = homedir(), arch = process.arch, run, fetchText, log = () => {}, env = process.env, dryRun = false, packageDir = null, aptPackages = [], systemNode = false, chromiumFrom = null, uid = process.getuid?.() } = {}) {
+export function setup({ root, home = homedir(), arch = process.arch, run, fetchText, log = () => {}, env = process.env, dryRun = false, packageDir = null, aptPackages = [], systemNode = false, chromiumFrom = null, fetch = true, uid = process.getuid?.() } = {}) {
   root = resolve(root);
   const pins = readPins(root);
   if (packageDir) {
@@ -118,7 +119,7 @@ export function setup({ root, home = homedir(), arch = process.arch, run, fetchT
   if (pins.rust) {
     if (!probe("rustup", ["--version"])) {
       log("rustup");
-      sh("sh", ["-c", "curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none"]);
+      sh("bash", ["-c", "set -o pipefail; curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none"]);
     }
     log(`Rust ${pins.rust}`);
     sh("rustup", ["toolchain", "install", "--profile", "minimal"]);
@@ -130,7 +131,7 @@ export function setup({ root, home = homedir(), arch = process.arch, run, fetchT
     else if (!real.startsWith("/usr/")) asRoot("install", ["-m", "0755", real, "/usr/local/bin/node"]);
   }
   if (chromiumFrom) sh("sh", ["-c", CHROMIUM_WRAPPER, "sh", chromiumFrom]);
-  const lockroots = findLockroots(root);
+  const lockroots = fetch ? findLockroots(root) : [];
   for (const lr of lockroots) {
     const dir = resolve(root, lr);
     log(`pnpm store: ${lr}`);

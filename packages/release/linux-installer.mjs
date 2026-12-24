@@ -34,6 +34,9 @@ export function validateLinuxInstallSpec(spec) {
   };
 }
 
+// A wrong command line or a wrong system exits 2; a missing or broken input exits 1.
+const misused = (message) => Object.assign(new Error(message), { exitCode: 2 });
+
 const quote = (value) => "'" + String(value).replaceAll("'", "'\\''") + "'";
 
 export function renderLinuxInstaller(spec) {
@@ -69,6 +72,8 @@ export function renderLinuxInstaller(spec) {
     "",
     `Installs bin/${name}${completions ? ", shell completions for bash, zsh and fish," : ""} and a manifest`,
     `(share/${name}/install-manifest) that --uninstall reads. ${kept}`,
+    "A folder under the prefix may be a link to a folder you own. With --system, or",
+    "as root, no link that leads out of the prefix is followed.",
     "USAGE",
     "}",
     "",
@@ -108,15 +113,20 @@ export function renderLinuxInstaller(spec) {
     '  real_prefix="${real_prefix%/}"',
     "}",
     "",
-    // The folder itself, or the nearest one that exists, with every link resolved, is the real prefix or under it.
+    // A user keeps folders elsewhere (dotfiles, a second disk): their own install follows such a link to a folder they
+    // own. Root and --system follow none, or a user's link could steer a privileged write.
+    "follow=0",
+    'if [ "$system" = 0 ] && [ "$(id -u)" != 0 ]; then follow=1; fi',
+    "",
+    // The folder itself, or the nearest one that exists, with every link resolved.
     "within() {",
     '  up="$1"',
     '  while [ ! -e "$up" ] && [ ! -L "$up" ]; do up="$(dirname -- "$up")"; done',
     '  real="$(cd -P -- "$up" 2>/dev/null && pwd -P)" || return 1',
     '  case "$real/" in',
-    '    "$real_prefix"/*) ;;',
-    "    *) return 1 ;;",
+    '    "$real_prefix"/*) return 0 ;;',
     "  esac",
+    '  [ "$follow" = 1 ] && [ -O "$real" ]',
     "}",
     "",
     "require_within() {",
@@ -140,10 +150,12 @@ export function renderLinuxInstaller(spec) {
     '  [ -f "$manifest" ] || die "nothing installed under $prefix (no $manifest)"',
     "  resolve_prefix",
     '  require_within "$sharedir"',
+    "  left=0",
     "  while IFS= read -r path; do",
     '    [ -n "$path" ] || continue',
-    '    if listed "$path"; then rm -f -- "$path"; else say "skipping $path (outside $prefix)"; fi',
+    '    if listed "$path"; then rm -f -- "$path"; else say "skipping $path (outside $prefix)"; left=1; fi',
     '  done < "$manifest"',
+    '  [ "$left" = 0 ] || die "$TITLE is not fully removed: the files named above are left, and $manifest is kept"',
     '  rm -f -- "$manifest"',
     '  rmdir "$sharedir" 2>/dev/null || true',
     '  say "$TITLE removed from $prefix. $KEPT"',
@@ -269,6 +281,8 @@ export function renderLinuxInstallReadme(spec, { version, arch }) {
     "Uninstall:                                       ./install.sh --uninstall",
     "                                                 (or: sudo ./install.sh --system --uninstall)",
     "",
+    "Folders you have linked elsewhere are followed when you own the target; --system and root follow no link.",
+    "",
     `Then run: ${next}`,
     ...(docs ? [`Docs: ${docs}`] : []),
     "",
@@ -277,7 +291,7 @@ export function renderLinuxInstallReadme(spec, { version, arch }) {
 
 export function packLinuxInstaller({ spec, binary, license, outDir, run = spawnSync, log = console.log }) {
   const { name } = validateLinuxInstallSpec(spec);
-  if (String(run("uname", ["-s"], { encoding: "utf8" }).stdout ?? "").trim() !== "Linux") throw new Error("linux installer: build the Linux package on Linux");
+  if (String(run("uname", ["-s"], { encoding: "utf8" }).stdout ?? "").trim() !== "Linux") throw misused("linux installer: build the Linux package on Linux");
   const program = path.resolve(binary);
   if (!fs.existsSync(program) || !fs.statSync(program).isFile()) throw new Error(`linux installer: no executable at ${binary}`);
   fs.accessSync(program, fs.constants.X_OK);
@@ -319,14 +333,14 @@ export function packFromArguments(args, deps = {}) {
   const given = {};
   for (let i = 0; i < args.length; i += 2) {
     const flag = { "--config": "config", "--binary": "binary", "--out": "out" }[args[i]];
-    if (!flag || args[i + 1] === undefined) throw new Error(`linux installer: unknown or incomplete argument ${args[i]}`);
+    if (!flag || args[i + 1] === undefined) throw misused(`linux installer: unknown or incomplete argument ${args[i]}`);
     given[flag] = args[i + 1];
   }
-  if (!given.config || !given.binary) throw new Error("linux installer: --config and --binary are required");
+  if (!given.config || !given.binary) throw misused("linux installer: --config and --binary are required");
   const spec = JSON.parse(fs.readFileSync(given.config, "utf8"));
   const beside = (rel) => path.resolve(path.dirname(path.resolve(given.config)), rel);
   if (!spec.license) throw new Error("linux installer: the config names no license file");
-  if (!given.out && !spec.out) throw new Error("linux installer: pass --out or set out in the config");
+  if (!given.out && !spec.out) throw misused("linux installer: pass --out or set out in the config");
   return packLinuxInstaller({ spec, binary: given.binary, license: beside(spec.license), outDir: given.out ?? beside(spec.out), ...deps });
 }
 
@@ -335,6 +349,6 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
     packFromArguments(process.argv.slice(2));
   } catch (error) {
     console.error(error.message);
-    process.exit(1);
+    process.exit(error.exitCode ?? 1);
   }
 }

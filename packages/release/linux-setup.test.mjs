@@ -41,7 +41,7 @@ test("setup is a no-op for installed tools and fetches each lockroot with a thro
   const fetches = calls.filter((c) => c.cmd === "pnpm" && c.args[0] === "fetch");
   assert.equal(fetches.length, 2);
   for (const f of fetches) assert.ok(f.args.includes("--virtual-store-dir"));
-  assert.ok(!calls.some((c) => c.cmd === "sh" || c.cmd === "corepack"));
+  assert.ok(!calls.some((c) => c.cmd === "sh" || c.cmd === "bash" || c.cmd === "corepack"));
 });
 test("dry run lists install steps without running", () => {
   const r = setup({ root: app(), home: "/h", dryRun: true, run: () => assert.fail("ran"), fetchText: () => assert.fail("fetched") });
@@ -56,7 +56,7 @@ test("the corepack folder exists before corepack is enabled into it, and rustup 
   let rustup = "";
   const run = (cmd, args) => {
     if (cmd === "corepack" && args[0] === "enable") present = existsSync(bin);
-    if (cmd === "sh") rustup = args[1];
+    if (cmd === "bash") rustup = args[1];
     if (cmd === "corepack" && args[0] === "--version") return { status: 0, stdout: "0.34.0\n" };
     return { status: 0, stdout: "" };
   };
@@ -64,7 +64,7 @@ test("the corepack folder exists before corepack is enabled into it, and rustup 
   writeFileSync(join(root, "package.json"), JSON.stringify({ packageManager: "pnpm@11.25.0" }));
   setup({ root, home, run, fetchText: () => assert.fail("fetched") });
   assert.equal(present, true);
-  assert.match(rustup, /rustup\.rs/);
+  assert.match(rustup, /^set -o pipefail; .*rustup\.rs/);
   assert.doesNotMatch(rustup, /--no-modify-path/);
 });
 
@@ -82,6 +82,9 @@ test("pins come from the package folder, and the config is closed", () => {
   const r = setup({ root, home: root, dryRun: true, packageDir: "desk", run: () => ({ status: 0, stdout: "" }), fetchText: () => "[]" });
   assert.equal(r.pins.pnpm, "12.0.0");
   assert.equal(r.pins.rust, "1.91.0");
-  assert.deepEqual(readSetupConfig('{"apt":["cmake"],"systemNode":true}'), { packageDir: null, aptPackages: ["cmake"], systemNode: true, chromiumFrom: null });
+  assert.deepEqual(readSetupConfig('{"apt":["cmake"],"systemNode":true}'), { packageDir: null, aptPackages: ["cmake"], systemNode: true, chromiumFrom: null, fetch: false });
+  assert.equal(readSetupConfig('{"fetch":true}').fetch, true);
+  const quiet = setup({ root, home: root, dryRun: true, ...readSetupConfig("{}"), run: () => ({ status: 0, stdout: "" }), fetchText: () => "[]" });
+  assert.ok(!quiet.steps.some((step) => step.startsWith("pnpm fetch")));
   assert.throws(() => readSetupConfig('{"other":1}'), /unknown/);
 });
