@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- Additive, moved from a host, not compiled: `runtime::SyncHost::memory_synced`, which the now-defaulted `family_synced` calls for the memory family.
 - Additive, moved from an app (bogusyogi/prana#774): `methods::LOCAL`, the calls a host's own UI may make. Not compiled.
 - Fixed: with sync turned off, a wipe that could not be read at start (locked credential store) is read again in every pass and carried out; it waited until sync was turned on. A failed read is reported only with sync on. Written, not compiled.
 - Fixed: `sync.status` says `keyOutOfDate` once a record sealed with a newer key is met (another computer changed the key), so a host can offer to ask for it again; `keyEnrolled` stayed true and nothing said why sync stopped. Written, not compiled.

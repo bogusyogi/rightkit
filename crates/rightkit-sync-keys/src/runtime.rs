@@ -92,8 +92,15 @@ pub trait SyncHost: Send + Sync {
         true
     }
     fn store(&self, family: Family, device: &str) -> Arc<dyn LocalStore<FamilyItem>>;
-    /// A family's pass reached `Synced`.
-    fn family_synced(&self, family: Family);
+    /// A family's pass reached `Synced`. By default a memory pass is told to
+    /// [`SyncHost::memory_synced`].
+    fn family_synced(&self, family: Family) {
+        if matches!(family, Family::Memory) {
+            self.memory_synced();
+        }
+    }
+    /// The memory family's pass reached `Synced`: the host confirms the rows it offered.
+    fn memory_synced(&self) {}
     /// The journal carrier over `zone`, once the journal is open.
     fn journal_carrier(
         &self,
