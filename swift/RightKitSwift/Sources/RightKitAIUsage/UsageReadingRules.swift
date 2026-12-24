@@ -161,6 +161,18 @@ extension UsageSnapshot {
 
     public var hasReading: Bool { !windows.isEmpty }
 
+    /// When a reading that is still shown stopped updating; nil while it is current or there is none.
+    public var staleReadingSince: Date? {
+        guard hasReading, let since = status.staleSince, since != .distantPast else { return nil }
+        return since
+    }
+
+    /// The one note a card header has room for: the source's own, else the host's, else the reading's age
+    /// unless a freshness line already says it.
+    public func headerNote(activity: String?, freshness: String?, staleAge: String?) -> String? {
+        headerAccessory ?? activity ?? (freshness == nil ? staleAge : nil)
+    }
+
     public var windowGroupCount: Int { Set(windows.compactMap(\.group)).count }
 
     public var compactRowCount: Int {

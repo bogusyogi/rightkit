@@ -37,6 +37,8 @@
 - Added, not compiled: small host rules. `RightKitTrashService.clientRequirement`, `RemoteApprovalWatch.Waiting.waitedMinutes`, `OwnerCheckPolicy.stored`, `OwnerUnlockHint` and `OwnerUnlockModel.showsPinField` / `offersPinEntry` / `offersPinReset` / `hint`, `DevicePairingFlow.Pending.groupedCode`, `RightKitAppRoot.location`, `RightKitLauncherTemplate.typed`, `MacSwapInstaller.isReplaced`, `MacAppRelauncher.quitSoon`, `DiskImageApp.installedVersion`, `RightKitLoginItem.refusal(setting:onlyFrom:)`, `RightKitFinderMenuEntries.offered`, and accessible-feature adapters in `RightKitWindowControl`.
 - Added, not compiled: radial menu and tool rules. `RightKitMiddleButtonConflict.Choice.listens` / `asking`, `RightKitPointerPlacement.screenPoint` / `centred(onEventPoint:side:)`, `RightKitRadialPointer.tap(at:ringOpen:isEnabled:)` / `lit` / `described`, `RightKitToolRunLog`.
 - Added, not compiled: `RightKitWindowHotkeys` (window command keys with defaults and their published rows) and `RightKitHotkeyText.published`.
+- Added, not compiled: `RightKitDiskGauge` and `RightKitDiskGaugeWatcher` (drive rows and capacity alerts), `RightKitDisplay`, `RightKitTickBox`.
+- Added, not compiled: `UsageSnapshot.staleReadingSince` and `headerNote`, `UsageAlert.limitName`, `RightKitAgentSession.shownDetail`.
 
 ## 0.13.1 - 2026-12-23
 - **Breaking**, fixed, not compiled: RightKitToolHosts `WasmTrap(description:)` decides itself whether a trap is fuel exhaustion; `init(description:isOutOfFuel:)` is gone. `WasmComputeHost` now refuses a module whose section size or memory or table count it cannot read, or that does not fit 32 bits; it used to skip its declaration check and leave the module to the engine.

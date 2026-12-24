@@ -15,6 +15,17 @@ public struct UsageAlert: Equatable, Sendable {
     public let window: UsageLimitWindow
     public let previousFraction: Double
     public let currentFraction: Double
+
+    /// What a limit that ran out is called.
+    public enum LimitName: Equatable, Sendable {
+        case fiveHour, session, weekly
+        case labelled(String)
+    }
+
+    public var limitName: LimitName {
+        if kind == .sessionLimitReached { return window.duration == 5 * 3600 ? .fiveHour : .session }
+        return RightKitUsageGaugeNames.role(ofWindow: window.id) == "weekly" ? .weekly : .labelled(window.label)
+    }
 }
 
 /// Reports once per window that a headline limit reset: its reset date rolled over, or its use dropped far.
