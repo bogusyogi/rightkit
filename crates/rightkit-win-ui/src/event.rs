@@ -4,7 +4,7 @@ use crate::diag;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_HOTKEY};
 use windows::core::PCWSTR;
 
 fn handle(raw: usize) -> HANDLE {
@@ -41,6 +41,49 @@ pub fn wait(event: usize, milliseconds: u32) -> Option<bool> {
     }
     // SAFETY: a live event handle owned by the caller.
     Some(unsafe { WaitForSingleObject(handle(event), milliseconds) == WAIT_OBJECT_0 })
+}
+
+/// Waits for an event from `open` and says whether it was signalled. Without an event it still
+/// waits `milliseconds`, so a loop whose event could not be opened keeps its pace.
+pub fn wait_paced(event: usize, milliseconds: u32) -> bool {
+    wait(event, milliseconds).unwrap_or_else(|| {
+        rightkit_wait::named("the pacing a failed event open still owes the caller")
+            .settle(std::time::Duration::from_millis(u64::from(milliseconds)));
+        false
+    })
+}
+
+/// A named event held open for the life of a loop.
+pub struct Listener(usize);
+
+impl Listener {
+    pub fn open(name: &str) -> Self {
+        Self(open(name))
+    }
+
+    /// [`wait_paced`] on the held event.
+    pub fn wait(&self, milliseconds: u32) -> bool {
+        wait_paced(self.0, milliseconds)
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        close(self.0);
+    }
+}
+
+/// Posts `WM_HOTKEY` with `id` to a window given by handle value, as a registered hot key would.
+pub fn post_hotkey(window: isize, id: i32) {
+    // SAFETY: posts to a window by handle; a stale handle only fails.
+    drop(unsafe {
+        PostMessageW(
+            Some(HWND(window as *mut std::ffi::c_void)),
+            WM_HOTKEY,
+            WPARAM(id as usize),
+            LPARAM(0),
+        )
+    });
 }
 
 /// Closes a handle from `open`, once.

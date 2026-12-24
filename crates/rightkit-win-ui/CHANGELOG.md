@@ -11,6 +11,7 @@
 - `process::process_alive`: whether a process id still runs, with a start-time check against id reuse. Moved from Pulse's `windows/src/alerts.rs`. Not compiled.
 
 - Added `surface::TextPainter::held_bytes`, for a host's memory diagnostics.
+- Additive, moved from a host. `event::wait_paced`, `event::Listener` and `event::post_hotkey`; `thumbnails::tile`. Depends on `rightkit-wait`. Not compiled or run.
 
 ## 0.1.3
 
