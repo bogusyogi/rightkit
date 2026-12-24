@@ -418,3 +418,33 @@ impl Pairing<'_> {
         answer.map_err(engine(method))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_join_answered_without_a_pairing_id_is_unknown_and_asks_for_no_code() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let call = |method: &str, _: Value, _: Option<Duration>| {
+            asked.borrow_mut().push(method.to_string());
+            Ok::<Value, Failure>(json!({}))
+        };
+        let pairing = Pairing {
+            methods: DEVICE_METHODS,
+            token_prefix: "join:",
+            unseen_after: Duration::ZERO,
+            join_wait: Duration::ZERO,
+            call: &call,
+        };
+        let stopped = pairing.join(&"a".repeat(64), |_| panic!("nothing to show"));
+        assert!(matches!(
+            stopped,
+            Err(Stopped::Engine {
+                failure: Failure::Unknown(_),
+                ..
+            })
+        ));
+        assert_eq!(asked.into_inner(), [DEVICE_METHODS.pair_join]);
+    }
+}
