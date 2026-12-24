@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use rightkit_mesh::devicelink::join_token::JoinToken;
-use rightkit_mesh::devicelink::relay_admit::{self, AdmitBounds, AdmitRefusal, EnrolSlot};
+use rightkit_mesh::devicelink::relay_admit::{AdmitBounds, AdmitRefusal, EnrolSlot};
 use rightkit_mesh::devicelink::relay_admit_host::{AdmitFile, ApplyError};
 use rightkit_mesh::devicelink::{
     CLOCK_SKEW_MS, DeviceLink, GUEST_LEASE_MAX_MS, MemberRole, PAIRING_TTL_MS, circle_outbox,
