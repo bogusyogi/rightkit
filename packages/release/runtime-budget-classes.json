@@ -69,6 +69,10 @@
       "ceilings": null,
       "requiredScale": null
     },
+    "rightkit-mpv": {
+      "ceilings": null,
+      "requiredScale": null
+    },
     "rightkit-ocr": {
       "ceilings": null,
       "requiredScale": null
@@ -82,6 +86,10 @@
       "requiredScale": null
     },
     "rightkit-power": {
+      "ceilings": null,
+      "requiredScale": null
+    },
+    "rightkit-preview": {
       "ceilings": null,
       "requiredScale": null
     },

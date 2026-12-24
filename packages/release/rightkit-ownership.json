@@ -2323,6 +2323,17 @@
       ]
     },
     {
+      "package": "rightkit-edit-plan",
+      "capability": "edit-plan",
+      "summary": "Edit plans for video projects: a hash-chained decision ledger, an edit plan applied as one revision group with crash recovery, and the plan commands over them.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-elevated-service",
       "capability": "elevated-runner-service",
       "summary": "Windows service that runs owner-approved, pinned commands under the owner's elevated token",
@@ -3824,6 +3835,16 @@
       ]
     },
     {
+      "package": "rightkit-notch-settings",
+      "capability": "notch-app-settings",
+      "summary": "The settings file of a notch app: schema, limits, persisted words, rules and live copy",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-notch-ui",
       "capability": "notch-ui",
       "summary": "Notch drawing core: edge-aware geometry, spring motion, hover card model and a software renderer for ring gauges and cards; declaration-only detection (no precise implementation fingerprint)",
@@ -4504,6 +4525,17 @@
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
         "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-preview",
+      "capability": "preview-player",
+      "summary": "Embedded preview player for video projects: decoded, composited frames and audio under one clock, its Tauri commands, and the check on which files the page may be given.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -5407,6 +5439,17 @@
       ]
     },
     {
+      "package": "rightkit-transcribe",
+      "capability": "file-transcribe",
+      "summary": "A media file to a word-timed transcript: source hash, 16 kHz decode, voice activity, words from the shared speech service, validation, stage events, cancel and a run report.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-transcript",
       "capability": "timed-transcripts",
       "summary": "Product-neutral word-timed transcript contract, cue segmentation, and SRT/VTT/JSON import and export for Right Suite applications",
@@ -5799,6 +5842,28 @@
       "package": "rightkit-vault-workload",
       "capability": "vault-workload",
       "summary": "Vault access for unattended machines: signed expiring workload credentials, secrets sealed to one machine, signed revocation lists, OIDC sign-in and the broker that enforces them; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-video-delivery",
+      "capability": "video-delivery",
+      "summary": "A content brief to a delivery envelope: one render per platform group, QA on each, captions, thumbnail, envelope and export manifest, over a host trait.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-video-gen",
+      "capability": "video-gen",
+      "summary": "Generated media in a video project, for a host engine: generate and place, assemble a shot list, recover after a restart, regenerate one generated shot, the imported asset library and B-roll over silences.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

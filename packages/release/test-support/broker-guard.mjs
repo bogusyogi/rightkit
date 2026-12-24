@@ -60,8 +60,17 @@ def target_directory(root):
     named = os.environ.get("CARGO_TARGET_DIR", "")
     return named if named and os.path.isabs(named) else str(root / "target")
 
-def dependency(key, spec, kind, target):
+WORKSPACE = data.get("workspace") or {}
+
+def dependency(root, key, spec, kind, target):
     table = {"version": spec} if isinstance(spec, str) else (spec if isinstance(spec, dict) else {})
+    if table.get("workspace"):  # inherited: the root's entry, its path read from the workspace root
+        shared = (WORKSPACE.get("dependencies") or {}).get(key, {})
+        shared = {"version": shared} if isinstance(shared, str) else dict(shared)
+        if "path" in shared:
+            shared["path"] = str((manifest.parent / shared["path"]).resolve())
+        table = {**shared, **{k: v for k, v in table.items() if k != "workspace"},
+                 "features": list(shared.get("features", [])) + list(table.get("features", []))}
     name = table.get("package", key)
     entry = {"name": name, "rename": key if name != key else None, "optional": bool(table.get("optional", False)),
              "uses_default_features": bool(table.get("default-features", True)), "features": list(table.get("features", [])),
@@ -76,23 +85,43 @@ def dependency(key, spec, kind, target):
         entry["req"] = str(table.get("version", "*"))
     return entry
 
-def collect(section, kind, target=None):
-    return [dependency(key, value, kind, target) for key, value in (section or {}).items()]
+def package_of(manifest, data):
+    package = data.get("package")
+    if not (isinstance(package, dict) and "name" in package):
+        return None
+    root = manifest.parent
 
-deps = collect(data.get("dependencies"), None) + collect(data.get("dev-dependencies"), "dev") + collect(data.get("build-dependencies"), "build")
-for selector, table in (data.get("target") or {}).items():
-    deps += collect(table.get("dependencies"), None, selector) + collect(table.get("dev-dependencies"), "dev", selector) + collect(table.get("build-dependencies"), "build", selector)
+    def collect(section, kind, target=None):
+        return [dependency(root, key, value, kind, target) for key, value in (section or {}).items()]
 
-package = data.get("package")
-packages = []
-if isinstance(package, dict) and "name" in package:
-    version = str(package.get("version", "0.0.0"))
-    packages.append({"name": package["name"], "version": version, "id": "%s %s (path+file://%s)" % (package["name"], version, root),
-                     "source": None, "dependencies": deps, "targets": [], "features": {}, "manifest_path": str(manifest),
-                     "authors": [], "categories": [], "keywords": [], "edition": str(package.get("edition", "2015")),
+    deps = collect(data.get("dependencies"), None) + collect(data.get("dev-dependencies"), "dev") + collect(data.get("build-dependencies"), "build")
+    for selector, table in (data.get("target") or {}).items():
+        deps += collect(table.get("dependencies"), None, selector) + collect(table.get("dev-dependencies"), "dev", selector) + collect(table.get("build-dependencies"), "build", selector)
+
+    def field(name, default):
+        value = package.get(name, default)
+        if isinstance(value, dict) and value.get("workspace"):
+            value = (WORKSPACE.get("package") or {}).get(name, default)
+        return str(value)
+
+    version = field("version", "0.0.0")
+    return {"name": package["name"], "version": version, "id": "%s %s (path+file://%s)" % (package["name"], version, root),
+                     "source": None, "dependencies": deps, "targets": [], "features": data.get("features") or {}, "manifest_path": str(manifest),
+                     "authors": [], "categories": [], "keywords": [], "edition": field("edition", "2015"),
                      "metadata": None, "publish": None, "license": None, "license_file": None, "description": None,
                      "readme": None, "repository": None, "homepage": None, "documentation": None, "links": None,
-                     "default_run": None, "rust_version": None})
+                     "default_run": None, "rust_version": None}
+
+packages = [p for p in [package_of(manifest, data)] if p]
+excluded = [(manifest.parent / e).resolve() for e in WORKSPACE.get("exclude", [])]
+for pattern in WORKSPACE.get("members", []):
+    for folder in sorted(manifest.parent.glob(pattern)):
+        member = folder / "Cargo.toml"
+        if member == manifest or not member.is_file() or any(folder.resolve() == e or e in folder.resolve().parents for e in excluded):
+            continue
+        found = package_of(member, tomllib.loads(member.read_text(encoding="utf-8")))
+        if found:
+            packages.append(found)
 json.dump({"packages": packages, "workspace_members": [p["id"] for p in packages], "workspace_root": str(root),
            "target_directory": target_directory(root), "metadata": None, "version": 1}, sys.stdout)
 `;
@@ -234,7 +263,8 @@ function stubMetadata(cargoArgv, cwd) {
   return original.spawnSync(
     python.command,
     [...python.prefix, "-c", METADATA_SCRIPT, path.resolve(cwd ?? process.cwd(), manifest)],
-    { encoding: "utf8", windowsHide: true },
+    // A whole workspace is far past Node's 1 MiB default.
+    { encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 },
   );
 }
 

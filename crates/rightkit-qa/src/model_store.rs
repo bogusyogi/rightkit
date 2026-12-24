@@ -249,6 +249,7 @@ fn private_models(run_dir: &Path, config: &IsolatedSuite<'_>) -> Result<PathBuf>
 /// `.partial` name and renamed only when complete, so an interrupted copy is never reused.
 #[cfg(windows)]
 fn private_models(run_dir: &Path, config: &IsolatedSuite<'_>) -> Result<PathBuf> {
+    use std::os::windows::process::CommandExt;
     let parent = config.cache_dir;
     let Some(real) = config.store else {
         let empty = run_dir.join("models");
@@ -289,6 +290,7 @@ fn private_models(run_dir: &Path, config: &IsolatedSuite<'_>) -> Result<PathBuf>
                 // robocopy exit codes below 8 mean success. Flags are copy-only (/E, quiet
                 // output): no /M, /A-:, /MOVE, /MIR or /PURGE, which would write to the source.
                 let code = Command::new("robocopy")
+                    .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
                     .arg(e.path())
                     .arg(partial.join(&n))
                     .args(["/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"])
@@ -315,7 +317,9 @@ fn link_dir(target: &Path, link: &Path) -> Result<()> {
 /// A directory junction needs no symlink privilege.
 #[cfg(windows)]
 fn link_dir(target: &Path, link: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
     let ok = Command::new("cmd")
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .args(["/C", "mklink", "/J"])
         .arg(link)
         .arg(target)
