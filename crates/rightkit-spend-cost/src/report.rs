@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use rightkit_spend::ReservationState;
 use rightkit_spend::rusqlite::Connection;
+use rightkit_spend::ReservationState;
 
 use crate::ports::{CostStore, Host, MoneyWrite, Scope};
 use crate::price::INFRA_UNITS;
-use crate::{CostBook, CostError, Result, month_ok, non_empty};
+use crate::{month_ok, non_empty, CostBook, CostError, Result};
 
 /// Per-route figures. Forecast is committed plus open estimates; variance is measured against the
 /// committed estimates.

@@ -35,8 +35,8 @@ pub use error::{CostError, Result};
 pub use flow::{AllowanceView, NotCharged, ReserveRequest, Settled, Shown};
 pub use ports::{CostStore, Host, MoneyWrite, Scope, StoreError, StoreResult};
 pub use price::{
-    Ceiling, DISPATCH_UNITS, INFRA_UNITS, NewPrice, PRICE_MAX_AGE_DAYS, PRICE_UNITS, Price,
-    PriceView, SafetyFactor,
+    Ceiling, NewPrice, Price, PriceView, SafetyFactor, DISPATCH_UNITS, INFRA_UNITS,
+    PRICE_MAX_AGE_DAYS, PRICE_UNITS,
 };
 pub use report::{InfraLine, RouteLine, SpendSummary, VarianceAck};
 

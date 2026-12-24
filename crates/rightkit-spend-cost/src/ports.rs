@@ -146,7 +146,7 @@ pub trait CostStore {
 
     /// The highest version of a route's safety factor.
     fn safety_factor(&self, conn: &Connection, route_id: &str)
-    -> StoreResult<Option<SafetyFactor>>;
+        -> StoreResult<Option<SafetyFactor>>;
     fn insert_safety_factor(&self, conn: &Connection, factor: &SafetyFactor) -> StoreResult<()>;
 
     /// The measured total and the forecast (committed estimates) the stored acknowledgement
