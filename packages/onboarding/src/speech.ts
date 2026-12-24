@@ -15,6 +15,7 @@ export type {
   RecognitionCheckStart,
   UseRecognitionCheckOptions,
 } from "./recognition-check.js";
+export { micMeterFree } from "./recognition-check.js";
 export { useSetupRecording } from "./setup-recording.js";
 export type {
   MicCheckState,

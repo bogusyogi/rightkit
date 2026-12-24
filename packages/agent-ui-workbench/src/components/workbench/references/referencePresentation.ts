@@ -69,3 +69,8 @@ export function referencePresentation(reference: ReferenceObject, hasHandler: bo
   if (hasHandler && reference.actions?.includes("open")) return { kind: "action", action: "open" };
   return { kind: "plain" };
 }
+
+/** What a reference is called: its file name, else where it points. */
+export function referenceDisplayName(reference: ReferenceObject): string {
+  return reference.filename ?? reference.destination;
+}

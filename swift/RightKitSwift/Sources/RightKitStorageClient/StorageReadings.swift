@@ -76,6 +76,9 @@ public extension StorageHealthReading {
     var hasNoMetrics: Bool {
         temperature_c == nil && wear_percent == nil && written_bytes == nil && power_on_hours == nil && media_errors == nil
     }
+
+    /// On Windows a drive gives no measurements to a process without administrator rights.
+    func needsAdministrator(onWindows: Bool) -> Bool { onWindows && hasNoMetrics }
 }
 
 /// The range of a metric over time, with where each point falls between the first and the last.

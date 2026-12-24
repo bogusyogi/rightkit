@@ -76,6 +76,23 @@ extension AgentInboxItem {
     }
 }
 
+/// How long the phone lets a finding sleep. The host words each choice.
+public enum AgentSnoozeChoice: CaseIterable, Identifiable, Sendable {
+    case hour
+    case fourHours
+    case nextMorning
+
+    public var id: Self { self }
+
+    public var seconds: Int {
+        switch self {
+        case .hour: return 3600
+        case .fourHours: return 4 * 3600
+        case .nextMorning: return AgentInboxItem.secondsToNextMorning
+        }
+    }
+}
+
 extension AssistantModel {
     /// Reads the inbox, targets and profile every 30 seconds until cancelled.
     public func watchInbox() async {

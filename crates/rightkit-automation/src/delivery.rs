@@ -2,14 +2,15 @@
 //! neutral: pin the editor, veto secure fields, take a baseline read, climb the
 //! tier ladder, and call it inserted only on an attributable read-back delta.
 //! A posted key or a successful setter is never proof, and a posted-but-unproven
-//! insertion is never retried (no double insertion).
+//! insertion is never retried (no double insertion). A field that still reads
+//! unchanged when the read-back ends proves nothing: the input may land later.
 
 use crate::admission::EffectKind;
 use crate::engine::Automation;
 use crate::keys;
 use crate::lease::Admitted;
 use crate::model::*;
-use crate::platform::{InputEvent, Platform};
+use crate::platform::{ClipSnapshot, InputEvent, Platform};
 use crate::policy::{credential_label, killed, looks_secret, Attempt};
 use crate::proof::FieldText;
 use std::time::{Duration, Instant};
@@ -39,8 +40,6 @@ pub struct DeliveryOptions {
     pub send_enter: bool,
     /// Leave the text on the clipboard when nothing could be delivered (opt-in).
     pub fallback_copy: bool,
-    /// Climb after a tier that provably changed nothing (never after an unproven change).
-    pub escalate_when_nothing_landed: bool,
     pub readback_ms: u64,
     /// Lease fence `{epoch, seq}`; required while the app is leased.
     pub fence: Option<crate::lease::Fence>,
@@ -52,7 +51,6 @@ impl Default for DeliveryOptions {
             max_tier: Tier::Targeted,
             send_enter: false,
             fallback_copy: false,
-            escalate_when_nothing_landed: true,
             readback_ms: 800,
             fence: None,
         }
@@ -78,7 +76,11 @@ pub enum DeliveryOutcome {
     Inserted {
         tier: Tier,
     },
-    /// Posted, but no proof could be gathered. Never retried, never submitted.
+    /// Posted, but no proof could be gathered. Never retried, never submitted. The text may
+    /// still land, so a caller must not insert or paste it again on its own, and must not treat
+    /// this as a failure: ask the user to look at the field. After a `Foreground` paste the text
+    /// stays on the clipboard, in place of what the user had there, so that a late paste puts in
+    /// this text; [`DeliveryRecord::held_clipboard`] is what the user had.
     SentUnconfirmed {
         tier: Tier,
         reason: String,
@@ -86,6 +88,29 @@ pub enum DeliveryOutcome {
     NotDelivered(Why),
     /// Not delivered; the text was left on the clipboard because the caller opted in.
     CopiedFallback(Why),
+}
+
+/// The clipboard an unconfirmed paste replaced. The paste may still be pending, so it is not put
+/// back here; a caller gives it back with [`HeldClipboard::restore`] once the user has seen the
+/// field. A clipboard its writer marked concealed or transient counts as lossy and is never
+/// pasted over, so none is held. `Debug` does not show the contents.
+#[derive(Clone)]
+pub struct HeldClipboard {
+    snapshot: ClipSnapshot,
+    staged_change: u64,
+}
+
+impl HeldClipboard {
+    /// Put it back, unless anyone wrote the clipboard since the paste staged its text.
+    pub fn restore(self, platform: &impl Platform) -> bool {
+        platform.clip_restore(&self.snapshot, self.staged_change)
+    }
+}
+
+impl std::fmt::Debug for HeldClipboard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HeldClipboard(..)")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +121,7 @@ pub struct DeliveryRecord {
     pub chars: usize,
     pub enter_sent: bool,
     pub total_ms: u64,
+    pub held_clipboard: Option<HeldClipboard>,
 }
 
 impl DeliveryRecord {
@@ -106,7 +132,6 @@ impl DeliveryRecord {
 
 enum Verdict {
     Confirmed,
-    NothingLanded,
     Unproven(String),
 }
 
@@ -198,6 +223,7 @@ impl<P: Platform> Automation<P> {
             chars: text.chars().count(),
             enter_sent: false,
             total_ms: 0,
+            held_clipboard: None,
         };
         self.counters
             .deliveries
@@ -215,10 +241,12 @@ impl<P: Platform> Automation<P> {
                 }
                 let result = match &out {
                     DeliveryOutcome::Inserted { .. } => crate::policy::ResultKind::Done,
-                    DeliveryOutcome::SentUnconfirmed { .. } => crate::policy::ResultKind::Done,
                     DeliveryOutcome::NotDelivered(Why::Blocked(_))
                     | DeliveryOutcome::NotDelivered(Why::SecureTarget) => {
                         crate::policy::ResultKind::Blocked
+                    }
+                    DeliveryOutcome::SentUnconfirmed { .. } => {
+                        crate::policy::ResultKind::Unconfirmed
                     }
                     _ => crate::policy::ResultKind::Failed,
                 };
@@ -485,19 +513,6 @@ impl<P: Platform> Automation<P> {
                             });
                             inserted_tier = Some(tier);
                         }
-                        Verdict::NothingLanded if opts.escalate_when_nothing_landed => {
-                            rec.attempts.push(Attempt {
-                                tier,
-                                ok: false,
-                                detail: "posted but nothing landed".into(),
-                            });
-                        }
-                        Verdict::NothingLanded => {
-                            return SentUnconfirmed {
-                                tier,
-                                reason: "nothing_landed".into(),
-                            }
-                        }
                         Verdict::Unproven(why) => {
                             rec.attempts.push(Attempt {
                                 tier,
@@ -571,7 +586,8 @@ impl<P: Platform> Automation<P> {
             return Verdict::Confirmed;
         }
         match self.p.field_text(&pin.editor) {
-            Some(cur) if cur.text == b.text => Verdict::NothingLanded,
+            // Unchanged by now is not dropped: the target may apply the input later.
+            Some(cur) if cur.text == b.text => Verdict::Unproven("nothing_landed".into()),
             Some(_) => Verdict::Unproven("delta_not_attributable".into()),
             None => Verdict::Unproven("readback_lost".into()),
         }
@@ -636,17 +652,12 @@ impl<P: Platform> Automation<P> {
                 });
                 Ok(())
             }
-            Verdict::NothingLanded => {
-                restore(self);
-                rec.attempts.push(Attempt {
-                    tier: Tier::Foreground,
-                    ok: false,
-                    detail: "paste landed nothing".into(),
-                });
-                Err(fail(Why::PostFailed("paste landed nothing".into())))
-            }
             Verdict::Unproven(why) => {
                 // Staged text stays on the clipboard so the user can recover it.
+                rec.held_clipboard = Some(HeldClipboard {
+                    snapshot: snap.clone(),
+                    staged_change: staged,
+                });
                 rec.attempts.push(Attempt {
                     tier: Tier::Foreground,
                     ok: false,

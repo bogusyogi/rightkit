@@ -13,6 +13,7 @@ export interface UseHarnessStatusOptions<Config, Provider extends HarnessProvide
 
 export interface HarnessProvider {
   providerId: string;
+  installed?: boolean;
   harness: { attestationId?: string | null };
 }
 
@@ -79,7 +80,10 @@ export function useHarnessStatus<
     void refresh();
   }, [refresh]);
 
-  return { rows, error, loading, provider, refresh, verify };
+  /** Only an installed harness can be verified, and not while another load is running. */
+  const canVerify = !loading && Boolean(provider?.installed);
+
+  return { rows, error, loading, provider, refresh, verify, canVerify };
 }
 
 const ATTESTATION_STALE_AFTER_SECONDS = 24 * 60 * 60;

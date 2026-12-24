@@ -86,6 +86,30 @@ pub fn is_elevated(why: &str) -> bool {
     why.starts_with(ENGINE_ELEVATED)
 }
 
+/// What a failed engine call means for the person at the terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineTrouble {
+    /// The engine is still starting.
+    Starting,
+    /// The engine refuses an elevated (administrator) caller.
+    Elevated,
+    NotRunning,
+    /// The request was sent and no answer came: it may have run.
+    Unconfirmed(String),
+    /// The engine's own refusal.
+    Refused(String),
+}
+
+pub fn engine_trouble(failure: Failure) -> EngineTrouble {
+    match failure {
+        Failure::Unreachable(why) if is_starting(&why) => EngineTrouble::Starting,
+        Failure::Unreachable(why) if is_elevated(&why) => EngineTrouble::Elevated,
+        Failure::Unreachable(_) => EngineTrouble::NotRunning,
+        Failure::Unknown(detail) => EngineTrouble::Unconfirmed(detail),
+        Failure::Refused { message, .. } => EngineTrouble::Refused(message),
+    }
+}
+
 #[cfg(windows)]
 fn elevated() -> bool {
     rightkit_sys::win_token::process_elevated()

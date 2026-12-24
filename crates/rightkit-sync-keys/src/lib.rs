@@ -25,6 +25,7 @@ mod error;
 mod host;
 mod key;
 mod manager;
+pub mod methods;
 mod provider;
 mod revoke;
 #[cfg(feature = "runtime")]

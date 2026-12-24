@@ -17,5 +17,7 @@ export function useRunStrip(run: RoleRun, roster: RunRoster, wording: RunWording
     run.steps.flatMap((step) => step.agents),
     roster,
   );
-  return { phases, selected, setPicked, span, cost };
+  /** Picking the open phase closes it. */
+  const togglePick = (key: string) => setPicked(selected?.key === key ? null : key);
+  return { phases, selected, setPicked, togglePick, span, cost };
 }

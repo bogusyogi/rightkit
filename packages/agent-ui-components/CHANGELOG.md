@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added rules moved from the desktop app, among them `agentLiveness`, the connection profile and editor rules, `cappedRateLimit`, `environmentRuntimeState`, `fileTypeBadge`, `stepIssues` and `deliveryCommandSucceeded`; the activity, attention, bots, browser, harness, environments, search, review, run strip and recovery hooks now also return what may be done and what to show. Not compiled.
 - Added `undoRunNotice`: the message and tone after an undo, moved from the desktop app. The host passes the wording. Not compiled.
 - **Breaking:** `permissionRulePresets` is `PERMISSION_RULE_PRESETS`, with an `id` in place of each `label`; the host supplies the wording. Not compiled.
 - Verdict actions, run-step toggle, template filing and picker state, diff line number and `canSubmit`, title-bar tool state and the Pro step rule are exported here. Not compiled.

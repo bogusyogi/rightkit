@@ -335,3 +335,67 @@ impl PhoneChat {
         }
     }
 }
+
+/// The stand-in for [`PhoneChat`] in a build without chat: every chat request is refused as not
+/// built.
+#[derive(Clone, Copy, Debug)]
+pub struct NoChat {
+    /// The app's name in messages.
+    pub app: &'static str,
+}
+
+impl NoChat {
+    fn why(&self) -> String {
+        format!("this build of {} has no chat support", self.app)
+    }
+
+    fn not_built(&self) -> PhoneError {
+        PhoneError::new("not_built", self.why())
+    }
+
+    pub fn computer(&self) -> Result<String, PhoneError> {
+        Err(self.not_built())
+    }
+
+    /// Letters, digits and spaces only, at most `max` characters.
+    pub fn label(&self, text: &str, max: usize) -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric() || *c == ' ')
+            .take(max)
+            .collect()
+    }
+
+    pub fn list(&self, _offset: usize, _limit: usize) -> Result<Value, PhoneError> {
+        Err(self.not_built())
+    }
+
+    pub fn read(
+        &self,
+        _chat: &str,
+        _limit: usize,
+        _since_ms: Option<u64>,
+        _all: bool,
+    ) -> Result<Value, PhoneError> {
+        Err(self.not_built())
+    }
+
+    pub fn lookup(&self, _chat: &str) -> Result<Target, PhoneError> {
+        Err(self.not_built())
+    }
+
+    pub fn typing_job(&self, _to: &str, _name: &str, _text: &str) -> Result<Job, String> {
+        Err(self.why())
+    }
+
+    pub fn typed_receipt(&self, _to: &str) -> Value {
+        Value::Null
+    }
+
+    pub fn unknown_receipt(&self, _to: &str, _why: &str) -> Value {
+        Value::Null
+    }
+
+    pub fn send(&self, _caller: &Caller, _to: &str, _text: &str) -> Result<Value, PhoneError> {
+        Err(self.not_built())
+    }
+}

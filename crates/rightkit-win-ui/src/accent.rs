@@ -22,3 +22,15 @@ pub fn system_accent() -> windows::core::Result<u32> {
     .ok()?;
     Ok(((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >> 16) & 0xFF))
 }
+
+/// The accent colour, else `fallback`. `unreadable` hears why, the first time in the process.
+pub fn system_accent_or(fallback: u32, unreadable: impl FnOnce(&str)) -> u32 {
+    static REPORTED: std::sync::Once = std::sync::Once::new();
+    match system_accent() {
+        Ok(rgb) => rgb,
+        Err(error) => {
+            REPORTED.call_once(|| unreadable(&error.to_string()));
+            fallback
+        }
+    }
+}

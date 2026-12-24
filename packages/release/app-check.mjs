@@ -42,6 +42,51 @@ function git(args, { cwd, input, env = gitEnv(), encoding = "utf8", maxBuffer = 
   return r.stdout;
 }
 
+/** `<rev>:<path>` objects in two git processes however many there are (a process per file cost minutes on Windows). Returns
+ * Map(spec -> { type, bytes }) with the raw object bytes; a spec git does not resolve has no entry. Sizes are asked first, so each
+ * content batch fits its buffer. A spec a batch line cannot carry, or that git resolves against the working folder (`rev:./x`,
+ * where `rev:../x` ends the whole batch), is read on its own. */
+export function readObjects(repo, specs, { batchBytes = BATCH_BYTES } = {}) {
+  const out = new Map();
+  const listed = [];
+  for (const spec of new Set(specs)) {
+    if (!/\n|\r$|:\.\.?[\/\\]/.test(spec)) { listed.push(spec); continue; }
+    try {
+      const type = git(["cat-file", "-t", spec], { cwd: repo }).trim();
+      out.set(spec, { type, bytes: git(["cat-file", type, spec], { cwd: repo, encoding: null }) });
+    } catch { /* not resolved */ }
+  }
+  if (!listed.length) return out;
+  const answers = git(["cat-file", "--batch-check"], { cwd: repo, input: `${listed.join("\n")}\n` }).split("\n");
+  if (answers.length !== listed.length + 1) throw new Error(`git cat-file --batch-check answered ${answers.length - 1} of ${listed.length} names`);
+  const objects = new Map();
+  const found = [];
+  listed.forEach((spec, i) => {
+    const m = /^([0-9a-f]{40,64}) (blob|tree|commit|tag) (\d+)$/.exec(answers[i]);
+    if (!m) return;
+    found.push([spec, m[1]]);
+    objects.set(m[1], { type: m[2], size: Number(m[3]) });
+  });
+  const oids = [...objects.keys()];
+  for (let from = 0; from < oids.length;) {
+    let to = from, bytes = 0;
+    while (to < oids.length && (to === from || bytes + objects.get(oids[to]).size <= batchBytes)) bytes += objects.get(oids[to++]).size;
+    const batch = oids.slice(from, to);
+    from = to;
+    const raw = git(["cat-file", "--batch"], { cwd: repo, input: `${batch.join("\n")}\n`, encoding: null, maxBuffer: bytes + batch.length * 128 + 1024 * 1024 });
+    let at = 0;
+    for (const oid of batch) {
+      const object = objects.get(oid);
+      const eol = raw.indexOf(10, at);
+      const header = eol < 0 ? "" : raw.toString("latin1", at, eol);
+      if (header !== `${oid} ${object.type} ${object.size}`) throw new Error(`git cat-file did not return object ${oid}: ${JSON.stringify(header.slice(0, 120))}`);
+      object.bytes = raw.subarray(eol + 1, eol + 1 + object.size);
+      at = eol + 2 + object.size;
+    }
+  }
+  for (const [spec, oid] of found) out.set(spec, objects.get(oid));
+  return out;
+}
 const gitLookups = new Map();
 function gitLookup(args, { cwd }) {
   const key = JSON.stringify([cwd, args]);
@@ -1107,15 +1152,55 @@ export function commitMessageProblems({ message, files, readContract }) {
   return out;
 }
 
+/** [{ sha, message, files }] of the commits, in their order, from one `git log` and one `git diff-tree`: the same message and changed
+ * paths `git log -1 --format=%B` and `git diff-tree -r --root` give one commit at a time. Output that does not parse is an error. */
+function readCommits(repo, shas) {
+  if (!shas.length) return [];
+  const records = git(["log", "--no-show-signature", "--no-walk=unsorted", "--stdin", "-z", "--format=%H%n%B"], { cwd: repo, input: `${shas.join("\n")}\n` }).split("\0");
+  if (records.length !== shas.length + 1) throw new Error(`git log answered ${records.length - 1} of ${shas.length} commits`);
+  const commits = shas.map((sha, i) => {
+    const eol = records[i].indexOf("\n");
+    return { sha, oid: records[i].slice(0, eol), message: `${records[i].slice(eol + 1)}\n`, files: [] };
+  });
+  const byOid = new Map(commits.map((c) => [c.oid, c]));
+  // Each commit that changes something is "" NUL id NUL "\n" first-path NUL path NUL ...; a path is never empty, so "" starts a commit.
+  const tokens = git(["diff-tree", "--stdin", "-r", "--root", "--name-only", "-z", "--format=%x00%H"], { cwd: repo, input: `${commits.map((c) => c.oid).join("\n")}\n` }).split("\0");
+  let current = null, first = false;
+  for (let i = 0; i < tokens.length; i++) {
+    let token = tokens[i];
+    if (token === "") {
+      const oid = tokens[++i];
+      if (oid === undefined) break;
+      current = byOid.get(oid);
+      if (!current) throw new Error(`unexpected git diff-tree output: ${JSON.stringify(oid.slice(0, 120))}`);
+      first = true;
+      continue;
+    }
+    if (!current || (first && !token.startsWith("\n"))) throw new Error(`unexpected git diff-tree output: ${JSON.stringify(token.slice(0, 120))}`);
+    if (first) token = token.slice(1);
+    first = false;
+    current.files.push(token);
+  }
+  return commits;
+}
 function commitCitations({ repo, commit, env = process.env }) {
   const out = [];
   const verify = env.RK_VERIFY_ISSUES === "1";
-  for (const sha of pendingCommits(repo, commit, env)) {
-    const message = git(["log", "-1", "--format=%B", sha], { cwd: repo });
+  const commits = readCommits(repo, pendingCommits(repo, commit, env));
+  // Only a code commit with a contract line reads that file (commitMessageProblems); all of them are read at once.
+  const contracts = readObjects(repo, commits.flatMap(({ sha, message, files }) => {
+    const cite = CONTRACT_LINE.exec(message);
+    return cite && files.some((f) => !NOT_CODE.test(f)) ? [`${sha}:${cite[1]}`] : [];
+  }));
+  for (const { sha, message, files } of commits) {
     const subject = message.split("\n", 1)[0].slice(0, 90);
     const add = (problem, fix) => out.push({ problem: `commit ${sha.slice(0, 12)} (${subject}) ${problem}`, fix });
-    const files = git(["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", sha], { cwd: repo }).split("\0").filter(Boolean);
-    const readContract = (file) => { try { return git(["cat-file", "-p", `${sha}:${file}`], { cwd: repo }); } catch { return null; } };
+    const readContract = (file) => {
+      const object = contracts.get(`${sha}:${file}`);
+      if (!object) return null;
+      if (object.type === "blob") return object.bytes.toString("utf8");
+      try { return git(["cat-file", "-p", `${sha}:${file}`], { cwd: repo }); } catch { return null; }
+    };
     const problems = commitMessageProblems({ message, files, readContract });
     for (const p of problems) add(p.problem, p.fix);
     if (!verify || !CITES_ISSUE.test(message)) continue;
@@ -1255,15 +1340,20 @@ function lintWaiversAdded({ root, commit, files, repo }) {
   if (!at.anchor) return [{ subject: "anchor", problem: "cannot tell which lint waivers this commit adds: " + at.why, fix: "fetch " + at.trunk + " into this repository, then check again" }];
   const out = [];
   // A file the commit does not change since the anchor holds the same waivers as at the anchor, so only changed files are compared: one git diff
-  // instead of a git cat-file process per waiver-bearing file (35.7 s on RightKit, rightkit#2053, GC-A27).
+  // instead of a git cat-file process per waiver-bearing file (35.7 s on RightKit, rightkit#2053, GC-A27). The changed ones are read in one batch.
   let changed = null;
   try { changed = new Set(git(["diff", "--name-only", "-z", "--no-renames", at.anchor, commit ?? "HEAD", "--"], { cwd: repo }).split("\0").filter(Boolean)); } catch { changed = null; }
+  const held = [];
   for (const file of waiverFiles(files)) {
     if (changed && !changed.has(file)) continue;
     const now = waiversIn(readText(root, file) ?? "", waiverKindOf(file));
-    if (!now.length) continue;
+    if (now.length) held.push({ file, now });
+  }
+  const anchored = readObjects(repo, held.map(({ file }) => at.anchor + ":" + file));
+  for (const { file, now } of held) {
+    const object = anchored.get(at.anchor + ":" + file);
     let before = 0;
-    try { before = waiversIn(git(["cat-file", "blob", at.anchor + ":" + file], { cwd: repo }), waiverKindOf(file)).length; } catch { before = 0; }
+    if (object?.type === "blob") { try { before = waiversIn(object.bytes.toString("utf8"), waiverKindOf(file)).length; } catch { before = 0; } }
     if (now.length > before) out.push({ file, subject: file, problem: file + " holds " + now.length + " lint waiver(s), " + before + " at " + at.anchor.slice(0, 12) + " (" + at.how + "): " + (now.length - before) + " added (" + now.map((w) => "line " + w.line + ": " + w.reason).join("; ") + ")", fix: "remove the added waiver and fix what the lint points at; existing waivers are cleaned up by the repository's own chat and none may be added meanwhile" });
   }
   return out;

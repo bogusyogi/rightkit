@@ -184,3 +184,8 @@ function mixString(hash: bigint, value: string): bigint {
   for (const character of value) next = mix(next, character.codePointAt(0) ?? 0);
   return next;
 }
+
+/** A group's row identity: ids repeat across kinds, so the kind is part of it. */
+export function transcriptGroupKey(group: { kind: string; id: string }): string {
+  return `${group.kind}:${group.id}`;
+}

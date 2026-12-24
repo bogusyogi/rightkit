@@ -1,7 +1,11 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Additive, moved from a host, not compiled: `chat_phone::NoChat`, the refusing stand-in for a build without chat.
 
+- Additive: `agent_run::{stamp_submitter_for, require_identified_submitter, ASSISTANT_MODE_TOOLS, ASSISTANT_RUN_LIMITS, profile_card_kind}`, a host engine's submitter checks, mode tool lists and run limits. Written, not compiled.
+
+- The Windows app no longer keeps its own copy of `settings::PROTECTED_KEYS` and `PROTECTED_PREFIXES`; comments only. Not compiled.
 - Security: `apps.launch` read and ran programs and shortcuts on network shares. A network path, a mapped drive or a link that leads to a network path is now refused, and so is a shortcut not named by its full path. A link that leads to a mapped drive letter is not yet refused. Not compiled.
 - `files.read` by line: past the first 64 MiB of a file it answered as if the file ended there. It now answers `too_large`. Not compiled.
 - Security: an approval could show text in another order than it is typed or run, through direction overrides or invisible characters. Approval summaries blank them, and `chat_term_write` and `chat_start` refuse text that holds them. Not compiled.

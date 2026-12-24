@@ -330,3 +330,13 @@ export function localNetworkStatus(nearby: boolean, localNetwork: ShareState["lo
   const text = !nearby ? t.statusOff : blocked ? t.needsApproval : granted ? t.granted : t.checking;
   return { status, text, granted };
 }
+
+export type ChatSwitch =
+  | "enabled" | "terminalChats" | "chatClaudeProfiles" | "chatMuse" | "stampUserWords" | "codexWakeIdle"
+  | "claudeWakeIdle" | "codexHiddenDelivery" | "chatReceiptNotices" | "chatSocketFallback";
+
+/** A chat switch reads on until the hub says it is off. */
+export const chatSwitchOn = (chat: ShareState["chat"], name: ChatSwitch): boolean => chat?.[name] !== false;
+
+/** How hook delivery is chosen while none is stored. */
+export const hookDeliveryMode = (chat: ShareState["chat"]): "auto" | "on" | "off" => chat?.claudeHookDeliveryMode ?? "auto";

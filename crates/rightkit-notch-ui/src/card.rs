@@ -190,6 +190,42 @@ pub enum Row {
     Tiles(Vec<Item>),
 }
 
+/// The one popup card up: sharing's first, then an installer's, a disk image's and the copy
+/// burst's. The later ones are asked only when nothing came before.
+pub fn popup_by_precedence<P>(
+    sharing: Option<P>,
+    installer: impl FnOnce() -> Option<P>,
+    disk_image: impl FnOnce() -> Option<P>,
+    copy_burst: impl FnOnce() -> Option<P>,
+) -> Option<P> {
+    sharing
+        .or_else(installer)
+        .or_else(disk_image)
+        .or_else(copy_burst)
+}
+
+/// How a computer's box stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceState {
+    Offline,
+    Disabled,
+    Default,
+    Ready,
+}
+
+/// The state an [`Item::Device`]'s switches amount to, offline first.
+pub fn device_state(offline: bool, enabled: bool, default: bool) -> DeviceState {
+    if offline {
+        DeviceState::Offline
+    } else if !enabled {
+        DeviceState::Disabled
+    } else if default {
+        DeviceState::Default
+    } else {
+        DeviceState::Ready
+    }
+}
+
 /// One received item in a `Row::Tiles`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {

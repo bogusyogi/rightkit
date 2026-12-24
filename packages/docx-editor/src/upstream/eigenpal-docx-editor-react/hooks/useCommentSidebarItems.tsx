@@ -4,6 +4,7 @@ import type { ReactSidebarItem } from '../plugin-api/types';
 import type { TrackedChangeEntry } from '../components/sidebar/cardUtils';
 import { CommentCard } from '../components/sidebar/CommentCard';
 import { TrackedChangeCard } from '../components/sidebar/TrackedChangeCard';
+import { revisionParentOf } from '../components/DocxEditor/commentFactories';
 import { AddCommentCard } from '../components/sidebar/AddCommentCard';
 import { ResolvedCommentMarker } from '../components/sidebar/ResolvedCommentMarker';
 
@@ -41,7 +42,7 @@ export function useCommentSidebarItems({
   const visibleComments = useMemo(
     () =>
       comments.filter((c) => {
-        if (c.parentId != null) return false;
+        if (c.parentId != null || revisionParentOf(c) != null) return false;
         if (c.done && !showResolved) return false;
         return true;
       }),
@@ -57,6 +58,18 @@ export function useCommentSidebarItems({
         if (arr) arr.push(c);
         else map.set(c.parentId, [c]);
       }
+    }
+    return map;
+  }, [comments]);
+
+  const repliesByRevision = useMemo(() => {
+    const map = new Map<number, Comment[]>();
+    for (const c of comments) {
+      const revisionId = revisionParentOf(c);
+      if (revisionId == null) continue;
+      const arr = map.get(revisionId);
+      if (arr) arr.push(c);
+      else map.set(revisionId, [c]);
     }
     return map;
   }, [comments]);
@@ -111,7 +124,7 @@ export function useCommentSidebarItems({
 
     // Tracked change cards
     trackedChanges.forEach((change, idx) => {
-      const replies = repliesByParent.get(change.revisionId) ?? [];
+      const replies = repliesByRevision.get(change.revisionId) ?? [];
       items.push({
         id: `tc-${change.revisionId}-${idx}`,
         anchorPos: change.from,
@@ -136,6 +149,7 @@ export function useCommentSidebarItems({
     visibleComments,
     trackedChanges,
     repliesByParent,
+    repliesByRevision,
     callbacks,
     isAddingComment,
     addCommentYPosition,

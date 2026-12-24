@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added `referenceDisplayName`, `findCountLabel` and `dispatchKind`; `useBlindCompare` returns `canRun`. Not compiled.
 - Added `transcriptChip`, `summarizeSteps`, `stepBucketQuantity`, `stepCallLabel`, `renderSegmentReference`, `taskStorePathOf`, `taskMetaFacts`, `taskShellFacts` and `goalVerificationState`, moved from the desktop app. The host passes the wording. Not compiled.
 - Rules CodeRight's runtime and spec panels held are exported here: artifact row fallbacks, recipe, schedule, review-room, webhook and benchmark rules, status tones, percent and hash formatting, list limits, the lab-view picker entry and the file viewer's `notice`. Not compiled.
 - After a failed save the file viewer's Save stayed disabled until another edit; it can be pressed again. Not compiled.

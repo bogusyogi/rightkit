@@ -71,6 +71,23 @@ public struct RightKitProviderConnections: Equatable, Sendable {
         seen.formUnion(discovered)
     }
 
+    /// What a host has to save of these after a change, against what it holds; nil for what stays.
+    public struct Writes: Equatable, Sendable {
+        public let disabledModels: Set<String>?
+        public let connected: Set<String>?
+        public let seen: Set<String>?
+    }
+
+    /// `connectedIsStored` says a connected list is saved at all, `seenIsStored` that a seen list with
+    /// something in it is. A seen list only worked out at launch has to be kept, or a gauge switched
+    /// off comes back.
+    public func writes(connected held: Set<String>, seen heldSeen: Set<String>, disabledModels heldModels: Set<String>,
+                       connectedIsStored: Bool, seenIsStored: Bool) -> Writes {
+        Writes(disabledModels: disabledModels == heldModels ? nil : disabledModels,
+               connected: isStored && (connected != held || !connectedIsStored) ? connected : nil,
+               seen: seen != heldSeen || !seenIsStored ? seen : nil)
+    }
+
     /// Whether alerts are muted for `id` itself or for the provider it is a profile of.
     public static func isMuted(_ id: String, in muted: Set<String>, families: [String]) -> Bool {
         muted.contains(id)
@@ -81,6 +98,9 @@ public struct RightKitProviderConnections: Equatable, Sendable {
 /// The two usage limits a gauge changes colour at. The warning stays below the critical one.
 public enum RightKitUsageLimits {
     private static let gap = 0.01
+    /// The used fractions at which a gauge turns to watch and to critical until the person moves them.
+    public static let defaultWarning = 0.70
+    public static let defaultCritical = 0.90
 
     public static func warning(_ value: Double, below critical: Double) -> Double {
         min(max(value, gap), critical - gap)

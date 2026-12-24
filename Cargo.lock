@@ -10207,6 +10207,7 @@ name = "rightkit-agent-alerts"
 version = "0.1.0"
 dependencies = [
  "rightkit-daemon",
+ "rightkit-env",
  "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-time",
@@ -10297,7 +10298,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-demo"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-agent-tools",
@@ -12793,8 +12794,10 @@ dependencies = [
  "rightkit-crash",
  "rightkit-daemon",
  "rightkit-db",
+ "rightkit-disk-cleanup",
  "rightkit-fs",
  "rightkit-sidecar",
+ "rightkit-system-monitor",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -13409,6 +13412,19 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-notch-settings"
+version = "0.1.0"
+dependencies = [
+ "rightkit-app-settings",
+ "rightkit-clipboard-history",
+ "rightkit-daemon",
+ "rightkit-notch-ui",
+ "rightkit-notifications",
+ "rightkit-remote-gateway",
+ "serde_json",
 ]
 
 [[package]]
@@ -14258,6 +14274,7 @@ dependencies = [
  "rightkit-crypto",
  "rightkit-db",
  "rightkit-fs",
+ "rightkit-owner-approvals",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -14747,7 +14764,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",

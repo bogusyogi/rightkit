@@ -217,6 +217,29 @@ impl OwnerThread {
         }
     }
 
+    /// [`keep_exchange`](Self::keep_exchange) under a fresh message id, for a question answered
+    /// while agent requests are on, on a computer that has a device id. `on` is the switch.
+    pub fn keep_fresh_exchange(
+        &self,
+        agent_id: &str,
+        on: bool,
+        device: impl FnOnce() -> Option<String>,
+        question: &str,
+        answer: &str,
+        failed: impl Fn(JobError),
+    ) {
+        if !on {
+            return;
+        }
+        let Some(device) = device() else {
+            return;
+        };
+        match fresh_message_id() {
+            Ok(id) => self.keep_exchange(agent_id, &id, &device, question, answer, failed),
+            Err(error) => failed(error),
+        }
+    }
+
     /// Refuses with `stopped` while the owner has stopped all automation, and when that cannot be read.
     pub fn require_not_stopped(&self, stopped: &str) -> Result<(), TaskError> {
         match self.with(automation_stop) {

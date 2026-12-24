@@ -132,3 +132,8 @@ export function useDeliveryPanel(
     actions,
   };
 }
+
+/** A command succeeded only when it exited on its own with zero. */
+export function deliveryCommandSucceeded(row: { status: string; exitCode?: number | null }): boolean {
+  return row.status === "exited" && row.exitCode === 0;
+}

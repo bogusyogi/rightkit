@@ -227,6 +227,8 @@ export interface SecureBoxGroupState {
   /** Whether the host publishes any of the box's keys on this platform. */
   published: boolean;
   toolsOn: boolean;
+  /** The other password managers need saved logins as well as the tools switch. */
+  managersBlocked: boolean;
   items: SecureItem[];
   caps: (SecureList & Caps) | null;
   data: SecureList | null;
@@ -345,9 +347,12 @@ export function useSecureBox({ s, keys, client, errorText: message, labels: t }:
   const auto = toCents(autoD), monthCents = toCents(monthD);
 
   return {
-    published, toolsOn, items, caps, data, mode, busy, problem, status,
+    published, toolsOn, managersBlocked: !toolsOn || !Boolean(s[keys.logins]), items, caps, data, mode, busy, problem, status,
     label, setLabel, host, setHost, zip, setZip, maxD, setMaxD, autoD, setAutoD, monthD, setMonthD,
     virtual, setVirtual, withTotp, setWithTotp, target, pin, setPin, auto, monthCents,
     reset, open, saveLogin, saveTotp, saveCard, remove,
   };
 }
+
+/** The longest text each secure-box field takes. */
+export const SECURE_BOX_LIMITS = { pin: 64, label: 64, zip: 10 } as const;

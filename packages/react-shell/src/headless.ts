@@ -94,6 +94,7 @@ export {
 } from "./hub-boot.js";
 export {
   buildCatalogView,
+  catalogHasNoMatch,
   useCatalogView,
   useLoadedList,
   useLoadedListState,

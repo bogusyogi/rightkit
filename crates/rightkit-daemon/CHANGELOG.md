@@ -4,6 +4,7 @@
 - Additive, moved from a host: `suite_peer_policy`, `SUITE_MAC_TEAM_ID` and `SUITE_WINDOWS_SIGNER_COMMON_NAME`, the one signer policy for a host that admits only suite-signed peers. Same two signers as before. Not compiled or run.
 
 ## 0.9.11
+- Additive, moved from a host, not compiled: `engine_trouble` and `EngineTrouble`, what a failed engine call means to a terminal.
 - The answer and tool output did not appear while they were being written, and a stored event could be lost after one. Live events now pass through without moving the resume position. Not compiled.
 - A quiet session showed "Event stream reconnecting" and then a failed stream, because keepalives did not count. Silence is now measured in bytes, and a working connection clears earlier failures. Not compiled.
 - Fix: on Windows a reload failed when a virus scanner or indexer held the staged engine for a moment. The swap and its rollback now wait out such a hold, for up to about two seconds. Not compiled.

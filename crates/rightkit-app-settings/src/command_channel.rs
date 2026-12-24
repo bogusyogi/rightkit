@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::{
     command_stamp_is_fresh, is_command_stamp, needs_confirmation, parse_hub_command, CommandArg,
-    CommandFolder, CommandLimits, HubCommand, PendingCommand, Persisted,
+    CommandFolder, CommandLimits, HubCommand, PendingCommand, Persisted, StatePublisher,
 };
 
 /// How a command ended.
@@ -83,6 +83,13 @@ impl CommandPolicy {
         self.is_owner_command(&command.name)
             .then_some("owner_channel_required")
     }
+}
+
+/// Where [`CommandChannel::serve`] publishes the state, and whether anyone is looking at it.
+pub struct StateFile<'a> {
+    pub path: &'a Path,
+    pub publisher: StatePublisher,
+    pub visible: fn() -> bool,
 }
 
 /// The host's effects. Each is asked only after the channel's checks.
@@ -216,6 +223,29 @@ impl CommandChannel {
         let from_owner = self.drain_owner(dir, host);
         let from_engine = self.drain_engine(host);
         from_files || from_owner || from_engine
+    }
+
+    /// Runs the channel for the life of the process: drains the command folder and the queues,
+    /// publishes [`CommandHost::state_json`] when it is due (always after a command), hands the
+    /// outcome of the write to `after`, then waits.
+    pub fn serve(
+        &'static self,
+        commands: &Path,
+        host: &impl CommandHost,
+        mut state: StateFile<'_>,
+        mut after: impl FnMut(rightkit_fs::Result<bool>),
+        mut wait: impl FnMut(),
+    ) -> ! {
+        loop {
+            let applied = self.drain(commands, host);
+            let visible = state.visible;
+            after(
+                state
+                    .publisher
+                    .publish(state.path, host.state_json(), applied, visible),
+            );
+            wait();
+        }
     }
 
     fn write_result(&self, folder: &CommandFolder, stem: &str, outcome: &Outcome) -> bool {

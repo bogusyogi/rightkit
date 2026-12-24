@@ -136,6 +136,8 @@ export function useTrialActivation<View, Message>({
     keyEntryVisible,
     showKeyEntry,
     activateTrial,
+    canRequestTrial: !trialBusy && trialEmail.trim() !== "",
+    canActivateTrial: !trialBusy && trialKey.trim() !== "",
     requestTrial,
     setTrialEmail,
     setTrialKey,

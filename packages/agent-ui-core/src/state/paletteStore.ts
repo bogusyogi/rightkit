@@ -1,6 +1,6 @@
 // the host app palette model (scopes, sources, recents, ranking, highlight). The panel that renders it
 // is RightKit's `CommandPalette`, driven through its controlled props in components/CommandPalette.tsx.
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 
 import { orderPaletteItems } from "../components/commandPaletteItems.js";
@@ -342,4 +342,19 @@ export function resetPaletteStoreForTests(sources: PaletteSource = EMPTY_SOURCES
     prevFocus: null,
     sources,
   });
+}
+
+/**
+ * Opening the palette starts it empty, and the host is told what to search sessions for:
+ * the query while open, nothing once closed.
+ */
+export function usePaletteOpenState(open: boolean, onSearchSessions?: (query: string) => void) {
+  const query = usePaletteStore((state) => state.query);
+  useEffect(() => {
+    if (open) usePaletteStore.setState({ query: "", active: 0 });
+  }, [open]);
+
+  useEffect(() => {
+    onSearchSessions?.(open ? query : "");
+  }, [open, query, onSearchSessions]);
 }

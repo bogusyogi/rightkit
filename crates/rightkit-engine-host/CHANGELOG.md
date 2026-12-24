@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.3
+- Additive, written, not compiled: `access` (`Apps`, `Methods`, `Family`, `may_call`, `owner_ui_required`, `ChatStart`), who may call what on a resident engine and the chat start gate (bogusyogi/prana#774).
+- Additive, written, not compiled: `sync_methods` (the `sync.*` method sets and `profile_call_deletes`).
 - Additive, from a host: `env::Env::for_app_or_exit`, the running engine's environment for an app id and data folder. Adds `rightkit-fs` (`app-dirs`). Written, not compiled.
 - Additive, written, not compiled: `gate` (`Gate`, `Gated`, `no_preview`, `unknown_method`, `known`, `Command`, `find`, `is_long`, `quick_names`), the refusals in front of a method table.
 - Additive, from a host: `host`. Written, not compiled.

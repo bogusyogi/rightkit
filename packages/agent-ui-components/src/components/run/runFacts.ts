@@ -1,4 +1,4 @@
-import type { RunAgent, RunVerdict } from "@rightkit/agent-ui-core/lib/runRoles";
+import type { RoleRun, RunAgent, RunStep, RunVerdict } from "@rightkit/agent-ui-core/lib/runRoles";
 import { formatSpan } from "@rightkit/agent-ui-core/lib/turnSummary";
 import { formatCost } from "@rightkit/agent-ui-core/lib/usage/usageProjection";
 import type { RunRoster } from "./useRunRoster.js";
@@ -78,4 +78,18 @@ export function sendBackText(verdict: RunVerdict, lead: string): string {
 /** What a finished verdict offers: a refusal goes back to the coder, a pass can be delivered. */
 export function verdictActions(kind: RunVerdict["kind"]) {
   return { offersActions: kind !== "fixing", sendBack: kind === "refused", deliver: kind === "passed" };
+}
+
+/** The check's issues belong to the sign-off step alone. */
+export function stepIssues(run: RoleRun, step: RunStep): RunIssue[] {
+  return step.role === "signoff" ? (run.check?.issues ?? []) : [];
+}
+
+/** The plan jury's text shows on the plan stage, under every role but the planner. */
+export function stepPlanJury(run: RoleRun, step: RunStep): string | null {
+  return step.stage === "plan" && step.role !== "planner" && run.planJury ? run.planJury : null;
+}
+
+export function uniqueToolNames(tools: readonly string[]): string[] {
+  return [...new Set(tools)];
 }

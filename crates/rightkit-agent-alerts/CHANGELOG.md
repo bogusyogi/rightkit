@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0
+- Additive, moved from a host, not compiled: `notice` (`Kind` with its names, seconds, sounds, press and focus rules; `AskSlot`, `Chime`, `SoundSwitch`, `Press`, `Raised` and `raised`), `sessions::claude_session_dirs` and `codex_sessions_dir` (also the default of `SessionHost::codex_sessions_dir`), and `levels::drop_hub_owned_warnings`. Adds rightkit-env.
 - `center::Notices::close_ask`: an ask slot is emptied only by the source whose card it holds. Not compiled.
 - Additive, moved from a host, not compiled: `center` (ask slots ahead of the card queue, toast and sound routing), `session_watch` (the threads that run the session scanners), `task_results` (follows task events and reads how each ended), `levels::FileLevels` and `drive_rises`, `Watcher::observe_kept`, `toasts::RecentIds` and `plain`. Adds rightkit-daemon, -file-watch, -fs, -time and -wait.
 

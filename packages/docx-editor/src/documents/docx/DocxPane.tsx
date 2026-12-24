@@ -33,7 +33,7 @@ import { base64ToBuffer } from "./blankDocx.js";
 import { docxEditCount, markDocxExport, noteDocxEdit } from "./docxExports.js";
 import { docxPrintMarkup } from "./docxPrint.js";
 import { printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
-import { assertDocxWithinBudget } from "./docxBudget.js";
+import { assertDocxSafeToExpand } from "./docxInflation.js";
 import { repairDocxSectionGeometry } from "./docxSectionRepair.js";
 import { logError } from "@rightkit/document-core/state/diagnostics";
 import { toast } from "@rightkit/platform-ui/headless";
@@ -372,7 +372,7 @@ export function DocxPane({
       void (async () => {
         try {
           const decoded = base64ToBuffer(initialBase64);
-          assertDocxWithinBudget(decoded);
+          await assertDocxSafeToExpand(decoded);
           const repaired = await repairDocxSectionGeometry(decoded);
           if (initialCancelled) return;
           loadBuffer(repaired);
@@ -408,7 +408,7 @@ export function DocxPane({
       })
       .then(async (b) => {
         if (cancelled) return;
-        assertDocxWithinBudget(b);
+        await assertDocxSafeToExpand(b);
         const repaired = await repairDocxSectionGeometry(b);
         if (cancelled) return;
         loadBuffer(repaired);

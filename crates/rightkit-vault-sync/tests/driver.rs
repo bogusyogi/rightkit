@@ -358,6 +358,22 @@ impl Device {
         titles.sort();
         Ok(titles)
     }
+    /// Each item's title and the collection it is in.
+    fn places(&self) -> R<Vec<(String, String)>> {
+        let listed = self.run("vault.list", json!({}))?;
+        let items = listed["items"].as_array().ok_or("no items")?;
+        let place = |item: &Value| -> R<(String, String)> {
+            Ok((text(item, "title")?, text(item, "collection")?))
+        };
+        items.iter().map(place).collect()
+    }
+    fn sync_off(&self) -> R {
+        self.run("vault.sync.configure", json!({})).map(|_| ())
+    }
+    fn sync_on(&self) -> R {
+        let host = json!({ "host": "sync.example.com" });
+        self.run("vault.sync.configure", host).map(|_| ())
+    }
     fn file(&self, extension: &str) -> PathBuf {
         self.folder
             .join("data")
@@ -533,6 +549,87 @@ fn edits_trash_and_deletes_reach_the_other_device_without_a_conflict() -> R {
     assert!(second.titles()?.is_empty());
     let trash = second.run("vault.trash.list", json!({}))?;
     assert!(!trash.to_string().contains(&item));
+    Ok(())
+}
+
+/// Two devices that hold one item, in the first of two collections: (first, second, item, personal, work).
+fn two_collections(server: &MemServer) -> R<(Device, Device, String, String, String)> {
+    let first = first_device(server)?;
+    let personal = first.first_collection()?;
+    let added = first.run("vault.collection.add", json!({ "name": "Work" }))?;
+    let work = text(&added, "id")?;
+    let item = first.save(None, &personal, "one")?;
+    first.sync()?;
+    let second = join(&first, server)?;
+    second.sync()?;
+    assert_eq!(second.places()?, [("one".to_string(), personal.clone())]);
+    Ok((first, second, item, personal, work))
+}
+
+#[test]
+fn an_item_moved_to_another_collection_and_back_follows_on_the_other_device() -> R {
+    let server = MemServer::default();
+    let (first, second, item, personal, work) = two_collections(&server)?;
+    for (title, collection) in [("two", &work), ("three", &personal), ("four", &work)] {
+        first.save(Some(&item), collection, title)?;
+        assert_eq!(first.sync()?["deferred_exports"], 0, "{title}");
+        let status = second.sync()?;
+        assert_eq!(status["import_refused"], 0, "{title}");
+        assert_eq!(status["conflicts"], 0, "{title}");
+        let moved = [(title.to_string(), collection.clone())];
+        assert_eq!(second.places()?, moved);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_move_and_an_edit_made_before_either_is_sent_arrive_together() -> R {
+    let server = MemServer::default();
+    let (first, second, item, personal, work) = two_collections(&server)?;
+    // Moved and then edited, then moved on and back, each time with nothing sent in between.
+    for (steps, ends) in [
+        ([("two", &work), ("three", &work)], &work),
+        ([("four", &personal), ("five", &work)], &work),
+    ] {
+        first.sync_off()?;
+        for (title, collection) in steps {
+            first.save(Some(&item), collection, title)?;
+        }
+        first.sync_on()?;
+        assert_eq!(first.sync()?["deferred_exports"], 0);
+        assert_eq!(second.sync()?["import_refused"], 0);
+        let title = steps[1].0.to_string();
+        assert_eq!(second.places()?, [(title, ends.clone())]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_delete_made_where_the_item_was_does_not_delete_what_was_moved_and_edited() -> R {
+    let server = MemServer::default();
+    let (first, second, item, personal, work) = two_collections(&server)?;
+    first.sync_off()?;
+    second.sync_off()?;
+    second.run("vault.delete", json!({ "id": item }))?;
+    first.save(Some(&item), &work, "two")?;
+    second.sync_on()?;
+    second.sync()?;
+    first.sync_on()?;
+    let status = first.sync()?;
+    assert_eq!(first.places()?, [("two".to_string(), work)]);
+    assert_eq!(
+        status["import_refused"], 1,
+        "the delete is shown, not applied"
+    );
+    // Moved back, and sync restarted, which forgets the refusal: the delete had not seen this either.
+    first.save(Some(&item), &personal, "three")?;
+    first.run("vault.sync.now", json!({}))?;
+    first.sync_off()?;
+    first.sync_on()?;
+    let status = first.run("vault.sync.now", json!({}))?;
+    assert_eq!(status["code"], "ok", "{status}");
+    assert_eq!(status["import_refused"], 1, "judged again after the reload");
+    assert_eq!(first.places()?, [("three".to_string(), personal)]);
     Ok(())
 }
 

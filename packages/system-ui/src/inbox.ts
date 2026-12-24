@@ -28,6 +28,13 @@ export interface InboxItem {
   actions: InboxAction[];
 }
 
+/** Still waiting on the owner: it can be acted on, snoozed or dismissed. */
+export const inboxLive = (item: Pick<InboxItem, "state">): boolean => item.state === "open" || item.state === "snoozed";
+export const openActions = (item: Pick<InboxItem, "actions">): InboxAction[] => item.actions.filter((a) => !a.done);
+export const doneActions = (item: Pick<InboxItem, "actions">): InboxAction[] => item.actions.filter((a) => a.done);
+/** Whether an action still open sends or changes something only after the owner signs. */
+export const needsSignedApproval = (item: Pick<InboxItem, "actions">): boolean => openActions(item).some((a) => a.approval === "signed");
+
 export interface InboxList {
   items: InboxItem[];
   count: number;

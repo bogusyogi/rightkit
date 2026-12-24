@@ -25,6 +25,12 @@ impl OwnerProof {
             && self.sig.is_none()
     }
 
+    /// Whether this computer's own owner-check key signs the change: nothing was sent and the app
+    /// is attached to its engine (`resident`), which issues the challenge.
+    pub fn asks_this_computer(&self, resident: bool) -> bool {
+        resident && self.is_empty()
+    }
+
     /// The parameters of the change: the proof (`signed` when this computer's key gave one), then
     /// `change`, which wins, then the pairing it is about.
     pub fn params(self, signed: Option<Value>, change: &Value, pairing_id: Option<&str>) -> Value {
@@ -41,6 +47,11 @@ impl OwnerProof {
         }
         params
     }
+}
+
+/// [`OwnerProof::asks_this_computer`] for a change that carries a PIN or nothing.
+pub fn pin_asks_this_computer(pin: Option<&str>, resident: bool) -> bool {
+    resident && pin.is_none_or(str::is_empty)
 }
 
 /// The parameters of `remote.settings.set`, with the PIN or the signed challenge that confirms it.

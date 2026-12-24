@@ -283,7 +283,7 @@ public struct RightKitChangeGate<Value: Equatable> {
 /// surface has no room.
 public struct RightKitAlertDelivery: Sendable {
     public let enabled: Bool
-    private let prefersBanner: Bool
+    public let prefersBanner: Bool
 
     public init(enabled: Bool, prefersBanner: Bool) {
         self.enabled = enabled

@@ -1305,7 +1305,10 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
       if (view) rejectChange(from, to)(view.state, view.dispatch);
     },
     onTrackedChangeReply: (revisionId, text) => {
-      editComments((prev) => [...prev, createComment(text, author, revisionId)]);
+      editComments((prev) => [
+        ...prev,
+        { ...createComment(text, author), revisionParentId: revisionId },
+      ]);
     },
   };
 

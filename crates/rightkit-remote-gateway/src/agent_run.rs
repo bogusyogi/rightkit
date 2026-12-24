@@ -1098,3 +1098,96 @@ pub fn receipt_shows_no_effect(host: Host, task_id: &str) -> bool {
         NO_EFFECT_CODES,
     )
 }
+
+/// [`stamp_submitter`] for a `task.submit` body whose kind is one of `kinds`; `None` for any
+/// other body, which the host passes on as it is. `owner_ui` is asked only for a matching kind.
+///
+/// # Errors
+///
+/// A refusal of the submitter.
+pub fn stamp_submitter_for(
+    body: &Value,
+    kinds: &[&str],
+    caller_pid: Option<u32>,
+    owner_ui: impl FnOnce() -> bool,
+) -> JobResult<Option<Value>> {
+    let listed = body
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kinds.contains(&kind));
+    if !listed {
+        return Ok(None);
+    }
+    stamp_submitter(body, caller_pid, owner_ui()).map(Some)
+}
+
+/// Refuses a caller whose submitter is not accepted: an engine asks this before it serves the
+/// owner's Inbox. Only the `fromChat` field of `params` is read.
+///
+/// # Errors
+///
+/// The submitter rule's refusal.
+pub fn require_identified_submitter(
+    params: &Value,
+    caller_pid: Option<u32>,
+    owner_ui: bool,
+) -> JobResult<()> {
+    let claim = json!({ "fromChat": params.get("fromChat").cloned().unwrap_or(Value::Null) });
+    let requester = unlock::submitter(&claim, caller_pid, owner_ui)
+        .map_err(|r| JobError::new(r.code, r.message))?;
+    unlock::require_submitter(&Settings::load(), &requester)
+        .map_err(|r| JobError::new(r.code, r.message))
+}
+
+/// The tools each mode of an assistant run may use: an ask reads, a brief reads mail and calendar,
+/// a prepared action may also draft, label and archive mail. Acting is not limited by this list.
+pub const ASSISTANT_MODE_TOOLS: ModeTools<'static> = ModeTools {
+    ask_only: &["inbox_list", "inbox_get"],
+    ask: &[
+        "google_mail_list",
+        "google_mail_read",
+        "google_calendar_list",
+        "inbox_list",
+        "inbox_get",
+    ],
+    brief: &[
+        "google_mail_list",
+        "google_mail_read",
+        "google_calendar_list",
+        "inbox_list",
+        "inbox_get",
+    ],
+    prepared: &[
+        "google_mail_list",
+        "google_mail_read",
+        "google_calendar_list",
+        "inbox_list",
+        "inbox_get",
+        "google_mail_draft",
+        "google_mail_label",
+        "google_mail_archive",
+    ],
+};
+
+/// The limits of an assistant run on the owner's computer.
+pub const ASSISTANT_RUN_LIMITS: RunLimits = RunLimits {
+    total_wait: Duration::from_secs(30 * 60),
+    approval_wait: Duration::from_secs(10 * 60 + 15),
+    needs_wait: Duration::from_secs(10 * 60),
+    poll: Duration::from_millis(500),
+    result_bytes: 48 * 1024,
+    image_base64: 5 * 1024 * 1024,
+    audit_bytes: 4 * 1024 * 1024,
+    read_grace: Duration::from_secs(30),
+    beat_every: Duration::from_secs(20),
+    beat_grace: Duration::from_secs(60),
+};
+
+/// Which profile card a run of `mode` is told about; empty: the general card.
+pub fn profile_card_kind(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Prepared => "reply",
+        Mode::Brief => "mail",
+        Mode::Act | Mode::Ask => "",
+    }
+}

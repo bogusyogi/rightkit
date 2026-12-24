@@ -406,6 +406,70 @@ pub struct Target {
     pub blocked: bool,
 }
 
+/// What a `send` command line asks for.
+#[cfg(feature = "transport")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// The nearby devices.
+    List,
+    Send {
+        to: String,
+        files: Vec<String>,
+    },
+}
+
+/// Why a `send` command line was refused.
+#[cfg(feature = "transport")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BadSend {
+    /// `--to` without a value, or twice.
+    Option(String),
+    ListTakesFiles,
+    NoTarget,
+    NoFiles,
+}
+
+/// Reads `--list`, or `--to <name>` and at least one file or folder.
+#[cfg(feature = "transport")]
+pub fn parse_send(mut args: Vec<String>) -> Result<Asked, BadSend> {
+    let to = rightkit_app_cli::args::take_option(&mut args, "--to").map_err(BadSend::Option)?;
+    if rightkit_app_cli::args::take_flag(&mut args, "--list") {
+        return if args.is_empty() {
+            Ok(Asked::List)
+        } else {
+            Err(BadSend::ListTakesFiles)
+        };
+    }
+    let to = to.ok_or(BadSend::NoTarget)?;
+    if args.is_empty() {
+        return Err(BadSend::NoFiles);
+    }
+    Ok(Asked::Send { to, files: args })
+}
+
+/// Why nothing may be sent to the device that was named.
+#[cfg(feature = "transport")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoSend {
+    /// No device answers to the name; the words [`find_target`] gives.
+    NotFound(String),
+    /// The owner blocked the device of this name.
+    Blocked(String),
+}
+
+/// [`find_target`], refusing a device the owner blocked.
+#[cfg(feature = "transport")]
+pub fn sendable_target(state: &Value, to: &str, none_nearby: &str) -> Result<Target, NoSend> {
+    let target = find_target(state, to, none_nearby).map_err(NoSend::NotFound)?;
+    if target.blocked {
+        return Err(NoSend::Blocked(target.alias));
+    }
+    Ok(target)
+}
+
+/// How the hub begins the message of a transfer whose outcome it cannot tell.
+pub const UNCERTAIN: &str = "Uncertain";
+
 /// The device `to` names; `none_nearby` is the answer when there is none at all.
 #[cfg(feature = "transport")]
 pub fn find_target(state: &Value, to: &str, none_nearby: &str) -> Result<Target, String> {
@@ -458,6 +522,29 @@ impl Hub {
             progress,
         )
         .map_err(SendError::End)
+    }
+
+    /// [`Hub::send_to`] for files an agent's chat hands over, named by the chat and its
+    /// reference. A failure says whether the files may already have reached the peer, in which case
+    /// the send must not be repeated.
+    pub fn send_for_agent(
+        &self,
+        tag: &str,
+        before: &Value,
+        to: &str,
+        paths: &[String],
+        chat: &str,
+        reference: &str,
+    ) -> Result<(), (bool, SendError)> {
+        let extra = json!({"agent": {"chat": chat, "ref": reference}});
+        self.send_to(tag, before, to, paths, extra)
+            .map_err(|failure| {
+                let started = match &failure {
+                    SendError::HandOver(_) => false,
+                    SendError::End(end) => end.may_have_started(UNCERTAIN),
+                };
+                (started, failure)
+            })
     }
 
     /// Asks for a send by device id, with `extra` fields, and follows it by request id alone.

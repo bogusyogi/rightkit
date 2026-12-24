@@ -2166,6 +2166,14 @@ impl Store {
         read_json(&self.relay_path())
     }
 
+    /// How old the heartbeat this process wrote is, or `None` when there is none or another
+    /// process wrote it.
+    pub fn own_relay_age_ms(&self) -> Option<u64> {
+        self.relay_status()
+            .filter(|status| status.pid == std::process::id())
+            .map(|status| now_ms().saturating_sub(status.ts))
+    }
+
     /// Whether the hub's chat is running.
     pub fn relay_alive(&self) -> bool {
         self.relay_status()

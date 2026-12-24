@@ -64,3 +64,6 @@ export const offeredItems = <T extends { id: string }>(items: readonly T[], offe
 /** Whether the host on `platform` is expected to publish a setting. */
 export const publishedOn = (spec: { publishedBy: string } | undefined, platform: string): boolean =>
   spec !== undefined && (spec.publishedBy === "both" || spec.publishedBy === platform);
+
+/** A switch that reads its declared default until the host publishes a value: anything but `false` is on. */
+export const switchOn = (published: unknown, declared: unknown): boolean => (published ?? declared) !== false;

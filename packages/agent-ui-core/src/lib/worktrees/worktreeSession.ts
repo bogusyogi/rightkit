@@ -15,3 +15,14 @@ export function findWorktreeSession<T extends { workspaceRoot: string }>(
 ): T | undefined {
   return sessions.find((row) => samePath(row.workspaceRoot) === samePath(worktreePath));
 }
+
+/** What an empty worktree list means for the projection's status. */
+export function worktreeEmptyState(status: string): "failed" | "empty" | "loading" {
+  if (status === "error" || status === "unavailable") return "failed";
+  return status === "ready" ? "empty" : "loading";
+}
+
+/** A worktree is named by its branch, else by its label. */
+export function worktreeName(worktree: { branch?: string | null; label: string }): string {
+  return worktree.branch || worktree.label;
+}

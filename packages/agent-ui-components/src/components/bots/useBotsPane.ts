@@ -225,6 +225,10 @@ export function useBotsPane({
     startCreate,
     startEdit,
     canRun: Boolean(profile?.enabled) && !busy,
+    canAddTrigger: Boolean(triggerValue.trim()),
+    canImport: Boolean(importText.trim()) && !busy,
+    /** A saved bot keeps its id. */
+    isFieldLocked: (field: string) => editingExisting && field === "id",
     triggerKind,
     setTriggerKind,
     triggerValue,

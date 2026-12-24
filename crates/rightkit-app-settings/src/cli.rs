@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rightkit_app_cli::args::CliFailure;
 use rightkit_app_cli::engine::Failure;
 use serde_json::{json, Map, Value};
 
@@ -49,6 +50,240 @@ pub struct Owner<'a> {
     pub owner_only: fn(&str) -> Option<String>,
     /// What to say for an unpublished key that another command sets.
     pub elsewhere: fn(&str) -> Option<String>,
+}
+
+/// The words and places of the `settings` command and of the hub retry.
+#[derive(Clone, Copy)]
+pub struct Screens<'a> {
+    /// The whole help.
+    pub usage: &'a str,
+    pub open_usage: &'a str,
+    pub list_usage: &'a str,
+    pub get_usage: &'a str,
+    pub set_usage: &'a str,
+    pub gauges_usage: &'a str,
+    pub hub_usage: &'a str,
+    /// The pages a hub opens on, and the one opened when none is named.
+    pub sections: &'a [&'a str],
+    pub default_section: &'a str,
+}
+
+/// Whether a snapshot says the owner is not running: `snapshot.<field>` is false.
+pub fn owner_down(published: &Value, field: &str) -> bool {
+    published["snapshot"][field].as_bool() == Some(false)
+}
+
+fn line(o: &Owner<'_>, text: impl std::fmt::Display) {
+    rightkit_app_cli::out::write(o.label, format_args!("{text}"), true);
+}
+
+/// The `settings` command: its routing to opening a page, listing, reading and setting values and
+/// the gauges. Returns the exit code.
+pub fn run(
+    o: &Owner<'_>,
+    s: &Screens<'_>,
+    mut args: Vec<String>,
+    machine: bool,
+) -> Result<u8, String> {
+    if args.first().is_some_and(|first| first == "help") {
+        line(o, s.usage);
+        return Ok(0);
+    }
+    let command = take_command(&mut args);
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        line(o, usage(s, command.as_deref()));
+        return Ok(0);
+    }
+    let (positional, yes) = take_positionals(o.program, command.as_deref(), args)?;
+    match command.as_deref() {
+        None => {
+            if !positional.is_empty() {
+                return Err(s.open_usage.into());
+            }
+            if !machine {
+                line(o, s.open_usage);
+            }
+            open(o, s.default_section, machine)
+        }
+        Some("open") => {
+            let section = match positional.as_slice() {
+                [] => s.default_section,
+                [section] if s.sections.contains(&section.as_str()) => section.as_str(),
+                [section] => return Err(unknown_section(o, s, section)),
+                _ => return Err(s.open_usage.into()),
+            };
+            open(o, section, machine)
+        }
+        Some(section) if s.sections.contains(&section) => {
+            if !positional.is_empty() {
+                return Err(s.open_usage.into());
+            }
+            open(o, section, machine)
+        }
+        Some("list") => {
+            if !positional.is_empty() {
+                return Err(s.list_usage.into());
+            }
+            list(o, machine)?;
+            Ok(0)
+        }
+        Some("get") => {
+            let [key] = positional.as_slice() else {
+                return Err(s.get_usage.into());
+            };
+            get(o, key, machine)?;
+            Ok(0)
+        }
+        Some("set") => set(o, &positional, yes, machine, s.set_usage),
+        Some("gauges") => gauges(o, s, &positional, yes, machine),
+        Some(other) => Err(unknown_section(o, s, other)),
+    }
+}
+
+/// The hub retry: asks the owner to start a hub that stopped restarting.
+pub fn hub(o: &Owner<'_>, s: &Screens<'_>, args: Vec<String>, machine: bool) -> Result<u8, String> {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        line(o, s.hub_usage);
+        return Ok(0);
+    }
+    if args != ["retry"] {
+        return Err(s.hub_usage.into());
+    }
+    let Owner {
+        program,
+        app,
+        owner,
+        ..
+    } = *o;
+    if (o.is_down)() {
+        return Err(format!(
+            "the {app} {owner} isn't running, so it can't retry the hub; open {app} and try again"
+        ));
+    }
+    tell(
+        o,
+        &json!({"command": "hubRetry"}),
+        machine,
+        json!({"command": "hubRetry", "status": "sent"}),
+        format!(
+            "asked {app} to retry the hub (it starts now; `{program} status` shows hubProcess)"
+        ),
+    )
+}
+
+/// Hands the owner a command without waiting for its answer. A missing engine is the owner's
+/// `down_exit` with nothing more to print.
+pub fn ask(o: &Owner<'_>, command: &str) -> Result<(), CliFailure> {
+    let Owner { app, owner, .. } = *o;
+    if (o.is_down)() {
+        return Err(format!(
+            "the {app} {owner} isn't running, so it can't do that; open {app} and try again"
+        )
+        .into());
+    }
+    match hand_over(o, &json!({ "command": command }), Duration::ZERO)? {
+        Handed::OwnerDown => Err(CliFailure {
+            body: None,
+            exit: o.down_exit,
+        }),
+        Handed::Answered { .. } | Handed::Unanswered => Ok(()),
+    }
+}
+
+fn usage<'a>(s: &Screens<'a>, command: Option<&str>) -> &'a str {
+    match command {
+        None => s.usage,
+        Some("list") => s.list_usage,
+        Some("get") => s.get_usage,
+        Some("set") => s.set_usage,
+        Some("gauges") => s.gauges_usage,
+        Some("open") => s.open_usage,
+        Some(section) if s.sections.contains(&section) => s.open_usage,
+        Some(_) => s.usage,
+    }
+}
+
+fn unknown_section(o: &Owner<'_>, s: &Screens<'_>, name: &str) -> String {
+    format!(
+        "unknown settings command or section \"{name}\"; sections are {}; try {} settings --help",
+        s.sections.join(", "),
+        o.program
+    )
+}
+
+fn open(o: &Owner<'_>, section: &str, machine: bool) -> Result<u8, String> {
+    let Owner { app, owner, .. } = *o;
+    if (o.is_down)() {
+        return Err(format!(
+            "the {app} {owner} isn't running, so it can't open the hub; open {app} and try again"
+        ));
+    }
+    tell(
+        o,
+        &json!({"command": "openSection", "key": section}),
+        machine,
+        json!({"section": section, "status": "sent"}),
+        format!("asked {app} to open its {section} section (the {owner} opens the hub)"),
+    )
+}
+
+fn list(o: &Owner<'_>, machine: bool) -> Result<(), String> {
+    let (_, settings) = published(o)?;
+    if machine {
+        line(o, json!({ "settings": settings }));
+    } else {
+        for key in sorted(&settings) {
+            line(o, format_args!("{key} = {}", show(&settings[key])));
+        }
+    }
+    Ok(())
+}
+
+fn get(o: &Owner<'_>, key: &str, machine: bool) -> Result<(), String> {
+    let (_, settings) = published(o)?;
+    let value = settings
+        .get(key)
+        .ok_or_else(|| unknown_key(o, key, &settings))?;
+    if machine {
+        line(o, json!({ "key": key, "value": value }));
+    } else {
+        line(o, show(value));
+    }
+    Ok(())
+}
+
+fn gauges(
+    o: &Owner<'_>,
+    s: &Screens<'_>,
+    positional: &[String],
+    yes: bool,
+    machine: bool,
+) -> Result<u8, String> {
+    let words: Vec<&str> = positional.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["list"] => {
+            if yes {
+                return Err(s.gauges_usage.into());
+            }
+            let all = gauge_rows(o)?;
+            if machine {
+                let rows: Vec<Value> = all
+                    .iter()
+                    .enumerate()
+                    .map(|(order, g)| json!({"id": g.id, "name": g.name, "on": g.on, "order": order}))
+                    .collect();
+                line(o, json!({ "gauges": rows }));
+            } else {
+                for g in &all {
+                    line(o, format_args!("{} = {}  ({})", g.id, on_off(g.on), g.name));
+                }
+            }
+            Ok(0)
+        }
+        [verb @ ("on" | "off"), id] => gauge_connect(o, id, *verb == "on", yes, machine),
+        ["order", ids @ ..] if !ids.is_empty() => gauge_order(o, ids, yes, machine),
+        _ => Err(s.gauges_usage.into()),
+    }
 }
 
 /// Removes the subcommand: the first word, unless it is an option.

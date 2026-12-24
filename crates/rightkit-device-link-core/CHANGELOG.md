@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- Additive, moved from an app, not compiled: `pair_cli::{DeviceCommand, BadDevice, JoinState, join_state, DEVICE_METHODS, UNSEEN_AFTER, JOIN_WAIT}` and `admin_cli::{AdminCommand, BadAdmin, RunRequest, route, take_askpass_nonce}`; `admin_cli::ServiceVerb` is on every platform.
+- Additive, moved from an app (bogusyogi/prana#774): `admin_cli::bundled_cli` and `admin_cli::revoke_before_admin_change`. Not compiled.
 - Additive, written, not compiled: owner phone rules in `policy` (`owner_phone`, `owner_phone_gate`, `trim_owner_phone_hello`, `owner_phone_listed`); the one-at-a-time answer check comes from `rightkit-owner-approvals`.
 - `admin_cli`, `pair_cli`, `tunnel::connect` and `OwnerKeyService` for `WindowsService`, from the app; written, not compiled.
 - **Behaviour:** a device registry that was kept and is gone is an error in `RegistryStore::load` and `update`, no longer an empty registry. A marker file (`<registry>.present`) is written with the registry; a registry without one loads and is marked. New `RegistryStore::reset` forgets every device on purpose. `relay_admit_host::AdmitFile::publish` changes neither file and returns the error when the registry cannot be read. Not compiled, not tested.

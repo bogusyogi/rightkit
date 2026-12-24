@@ -67,8 +67,24 @@ export const dictationChoices = (s: DictationSettingsBlob) => ({
   screenshots: s.screenshot_destination === "disk" || s.screenshot_destination === "both" ? ("disk" as const) : ("clipboard" as const),
 });
 
+/** The cleanup mode to save for an advanced-cleanup switch. */
+export const transcriptCleanupFor = (aggressive: boolean) => (aggressive ? "aggressive" : "clean");
+
+/** The AI modes a trigger word starts run only with Pro, AI polish switched on and a provider key saved. */
+export const smartPolishAvailable = (now: { pro: boolean | null; enabled: boolean; hasKey: boolean }): boolean =>
+  now.pro === true && now.enabled && now.hasKey;
+
 /** The push-to-talk key in effect, with the setting that holds it on this platform. */
 export const pushToTalkKeyOf = (s: DictationSettingsBlob | null, mac: boolean) =>
   mac
     ? { setting: "mac_push_to_talk_key" as const, key: s?.mac_push_to_talk_key ?? "ctrl" }
     : { setting: "push_to_talk_key" as const, key: s?.push_to_talk_key ?? "ralt" };
+
+/** The chord each dictation action has until the person records another. `send` has no stored setting. */
+export const defaultDictationChords = (mac: boolean) =>
+  mac
+    ? { toggle: "Fn+Space", send: "Fn+Shift+Space", cancel: "Fn+Esc", hub: "Cmd+," }
+    : { toggle: "Ctrl+Shift+V", send: "Ctrl+Alt+Shift+V", cancel: "Ctrl+Esc", hub: "Ctrl+," };
+
+/** AI polish can be switched on only with a saved key; it can always be switched off. */
+export const polishSwitchBlocked = (polish: boolean, keySaved: boolean): boolean => !polish && !keySaved;

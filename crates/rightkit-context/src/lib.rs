@@ -1,6 +1,6 @@
 //! Membrane: the one program the host app runs for context, memory and Blueprint queries.
 //!
-//! `cli` defines the command line (C4), `dispatch` runs it, `modes` holds what each command
+//! `cli` defines the command line (C4) and `host_cli` a host's own, `dispatch` runs them, `modes` holds what each command
 //! does (resident first, then in process), and `serve` is the resident the host app supervises.
 //! `activation` keeps the activation lock, and `native_init`
 //! the repository enrollment behind `init`. Real work is delegated to `rightkit_context_runtime`.
@@ -12,6 +12,7 @@ pub mod cli;
 pub mod commit_check;
 pub mod dispatch;
 pub mod hook_files;
+pub mod host_cli;
 pub mod ledger_commands;
 pub mod modes;
 pub mod native_init;

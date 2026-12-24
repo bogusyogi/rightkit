@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.24
+- Fix: require `rightkit-license` 0.3.7; this crate calls what 0.3.6 does not have, so a kept lock could not compile.
 - Additive, not compiled: `bundled_program::bundled_program_path` (feature `engine`) finds a bundled `externalBin` program beside the executable, else in the resource folder, and `host::SettingsHostService::open_keyed` opens a settings document that allows only the listed keys. Moved from RightPass. Requires `rightkit-daemon` 0.9.10.
 - Additive, moved from an app, written, not compiled: `ShellBuilder::prepare_setup_on_second_instance` with `lifecycle::{PREPARE_SETUP_ARG, EVENT_PREPARE_SETUP, wants_prepare_setup}`; `startup_extension::{begin_session, apply_hidden_session}`; the document-preview preset `preview::{document_preview_store, interactive_csp, MDX_CSP, KIND_MDX, KIND_INTERACTIVE}`; `webview2_menu::{install_preview_menu, PreviewMenu, classify_preview_frame}`; and `pdf_host::claim_document_keys` (feature `pdf-host`).
 
@@ -8,6 +9,10 @@
 - Fix (feature `license`): `registered_license_client` opens the device identity on first use. A credential store that cannot be opened now fails the licence calls, not the client's construction, so it no longer stops a host's start. Not compiled.
 - Additive, moved from an app, not compiled: `engine_log::EngineLog` (feature `logs`) records an engine sidecar's stderr lines and protocol errors, redacted, in the shell's log runtime; `LicenseRegistration::from_build_values` (feature `license`) registers an app from compile-time values; `host::crash::install_window_crash_capture` (features `host-services`, `crash`) installs the window crash hook under a stored on/off choice.
 - Additive, moved from a host, not compiled: `command_capabilities!`, `CommandTable::require` and `command_policy::FORBIDDEN`, `DaemonRpc::refusal`, `daemon_env::apply_agent_environment`, `DaemonLaunch::command`, `DaemonHost::restart`, `host::setup_flag::setup_pending`, `host::pro_bridge::config_state_path` and `host::licensed_start` (the services a licensed app starts with and which failures stop it). (bogusyogi/coderight#567)
+## 0.8.23
+- Fix (feature `license`): `registered_license_client` opens the device identity on first use. A credential store that cannot be opened now fails the licence calls, not the client's construction, so it no longer stops a host's start. Not compiled.
+- Additive, moved from an app, not compiled: `engine_log::EngineLog` (feature `logs`) records an engine sidecar's stderr lines and protocol errors, redacted, in the shell's log runtime; `LicenseRegistration::from_build_values` (feature `license`) registers an app from compile-time values; `host::crash::install_window_crash_capture` (features `host-services`, `crash`) installs the window crash hook under a stored on/off choice.
+- Additive (feature `resident-attach`), moved from an app (bogusyogi/prana#774): `LocalChild::start_if_owner`, `ResidentAttach::restart_child`, `may_fall_back` and `exit_when_hidden_if_owner`. Not compiled.
 - Fix: saving a protocol consent grant failed when its fixed temp name was taken or a scanner held the file. It is now written through `rightkit-fs`, flushed to disk under a unique temp name, with a short Windows retry. Not compiled.
 - Fix: on macOS, memory could build up on long-lived threads that read or set file associations or published menu bar helper state. Those calls now drain their own autorelease pool. Not compiled.
 - Test (feature `update`): no test showed the shipped updater accepting a TLS connection, only refusing one. `update_transport_tls` now completes the manifest check and the release-status read against a certificate made for the run, trusted through `SSL_CERT_FILE` in the test process (Linux only; no production change). Not compiled.

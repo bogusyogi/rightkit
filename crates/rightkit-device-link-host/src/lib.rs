@@ -21,6 +21,7 @@ mod mesh_life;
 mod owner_ops;
 mod pairing;
 mod peer_calls;
+mod peer_rules;
 mod phone_door;
 mod ports;
 mod relay_admission;
@@ -36,6 +37,7 @@ pub use devices::{circle_root, take_circle_lock};
 pub use error::HostError;
 pub use live::LiveMesh;
 pub use log::HostLog;
+pub use peer_rules::{DutyRequest, duty_request, kind_rule, phone_receive_on};
 pub use ports::{
     DeviceApp, DeviceHostInit, HostNames, HostSetting, MailPort, MailRun, OwnerServices,
     PeerFeature, PeerWork, RunVia, Say, SharePort,

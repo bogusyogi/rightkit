@@ -301,6 +301,19 @@ impl HelloOwnerKey {
         let sig = self.sign(&credential, &public, "recover", challenge, action, client)?;
         Ok(json!({ "challenge": challenge, "sig": sig }))
     }
+    /// The parameters of `remote.security.recover` that set the new `pin`: the signed challenge of
+    /// [`Self::recovery_proof`] and the PIN, with nothing repaired.
+    pub fn pin_recovery_params(
+        &self,
+        action: &str,
+        pin: &str,
+        unavailable: &str,
+    ) -> Result<Value, String> {
+        let mut params = self.recovery_proof(action, unavailable)?;
+        params["repair"] = json!(false);
+        params["pin"] = json!(pin);
+        Ok(params)
+    }
 }
 
 #[cfg(test)]

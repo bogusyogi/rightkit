@@ -743,3 +743,53 @@ pub fn inbox_change_key<S: rightkit_agent_engine_attention::inbox::InboxStore>(
     let ids: Vec<String> = inbox.update(|items| open_item_ids(items)).ok()?;
     Some(brief_change_key(cursor, &ids))
 }
+
+/// What a finished engine run is raised from.
+pub struct FinishedRun<'a> {
+    pub mode: Mode,
+    pub recipe: &'a str,
+    pub envelope: &'a TaskEnvelope,
+    /// What the run answered.
+    pub text: &'a str,
+    pub now: i64,
+    /// What the item of a prepared draft says.
+    pub prepared_finding: &'a str,
+}
+
+/// Turns a finished run into Inbox items, a card for each thing a brief found or one item for a
+/// prepared draft, and returns the run's result.
+///
+/// # Errors
+///
+/// A brief that cannot be read, a run the owner did not allow, or `raise`'s own refusal.
+pub fn raise_run<S: AssistStore, E: From<AcceptError>>(
+    store: &S,
+    run: FinishedRun<'_>,
+    mut raise: impl FnMut(NewInboxItem) -> Result<(), E>,
+) -> Result<Value, E> {
+    let (rule_id, revision, occurrence) = engine_source(run.envelope)?;
+    let raised = match run.mode {
+        Mode::Brief => {
+            let items = brief_items(run.text, rule_id, occurrence, run.now)?;
+            let made = items.len();
+            for item in items {
+                raise(item)?;
+            }
+            made
+        }
+        _ => {
+            let (trigger_key, _) =
+                authorised_run(store, rule_id, revision, occurrence, run.recipe)?;
+            let message = fired_message(store, &trigger_key).unwrap_or_default();
+            raise(prepared_item(
+                rule_id,
+                occurrence,
+                message,
+                run.prepared_finding,
+                run.now,
+            ))?;
+            1
+        }
+    };
+    Ok(run_result(run.recipe, raised))
+}

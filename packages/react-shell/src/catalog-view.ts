@@ -74,6 +74,11 @@ export function buildCatalogView<E extends CatalogEntryLike>(entries: readonly E
   };
 }
 
+/** True when a search leaves no catalog entry and none of the other names listed beside the catalog. */
+export function catalogHasNoMatch(matching: readonly unknown[], otherMatches: readonly unknown[] = []): boolean {
+  return matching.length === 0 && otherMatches.length === 0;
+}
+
 /** {@link buildCatalogView}, memoised on `entries` and the options' values. */
 export function useCatalogView<E extends CatalogEntryLike>(entries: readonly E[], options: CatalogViewOptions): CatalogView<E> {
   const { query, featuredCount, showAll, excludeCategories } = options;

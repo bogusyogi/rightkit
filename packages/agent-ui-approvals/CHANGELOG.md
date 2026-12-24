@@ -5,6 +5,7 @@
 
 ## 0.3.1
 
+- Added `vendorApprovalWords`, `approvalCardTitle`, `approvalChangesFact` and `approvalHunkText` to `approvals/lib/toolApproval`. Not compiled.
 - The `@rightkit/mail-ui` peer is `>=0.3.0 <0.6.0`.
 - Added middlewareDecisionOutcome, which reads a middleware decision as deny, allow or neutral.
 - Security: `approvalDisplayDetail` goes by the tool's true name. A `command` the model added to `write_file` was shown instead of the path; a tool that is neither a shell nor a file tool now shows all its arguments, and `apply_patch` shows its patch, not a `path` beside it.
