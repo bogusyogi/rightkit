@@ -85,6 +85,8 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
 public final class DictationLifecycleFlow<TranscriptID: Hashable> {
     public private(set) var isHydrated = false
     private var observedTranscriptIDs = Set<TranscriptID>()
+    /// False until the history already on the device has been noted.
+    private var hasBaseline = false
 
     public nonisolated init() {}
 
@@ -107,6 +109,7 @@ public final class DictationLifecycleFlow<TranscriptID: Hashable> {
         await steps.rehydrate()
         if !reducedResources { steps.refreshInsights() }
         observedTranscriptIDs = Set(steps.transcriptIDs())
+        hasBaseline = true
         steps.refreshDevices()
         steps.prepareHaptics()
         steps.presentRequestedScreen()
@@ -139,6 +142,7 @@ public final class DictationLifecycleFlow<TranscriptID: Hashable> {
         _ ids: [TranscriptID], reducedResources: Bool, steps: DictationLifecycleSteps<TranscriptID>
     ) {
         if !reducedResources { steps.refreshInsights() }
+        guard hasBaseline else { return }
         let currentIDs = Set(ids)
         let completed = currentIDs.subtracting(observedTranscriptIDs)
         observedTranscriptIDs = currentIDs
