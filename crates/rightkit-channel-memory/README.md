@@ -18,7 +18,7 @@ Channel memory for the content pipeline: the `channel-memory.v1` schema with ser
 
 The contract is documented in [docs/CONTRACT.md](docs/CONTRACT.md): fields, the four fact statuses (`collected`, `approved`, `withdrawn`, `superseded`), the conflict record, citation order and versioning.
 
-Catalog capability: `channel-memory`. The catalog entry is declaration-only (`rightkit-ownership.json`). The revisioned daemon storage and conflict handling belong to the daemon (RK10). This crate validates records only.
+Catalog capability: `channel-memory`. The catalog entry is declaration-only (`rightkit-ownership.json`). The revisioned daemon storage and conflict handling belong to the daemon (RK10). By default this crate validates records only; the `commands` feature adds the `memory.*` commands over a store the application implements.
 
 The shared source lives in `rightkit/contracts/channel-memory.v1.schema.json` and is registered in `rightkit-contracts` (schema validation and version negotiation; the semantic rules stay here). The crate embeds its own copy from `schemas/` so `cargo package` ships it, and `tests/schema_copy.rs` fails if the two differ.
 
@@ -27,11 +27,11 @@ The shared source lives in `rightkit/contracts/channel-memory.v1.schema.json` an
 - Use it to parse and validate a channel memory record before a PostRight P3 or GenRight G7 consumer reads it.
 - Use it to check that a lookup matches the scope it was made for, and that a proof citation matches its approved value.
 
-Do not use it to store or sync memory. Storage, CAS on the wire, and conflict creation belong to the daemon. The crate checks the records, transitions and writes it is given. Do not use it to create proofs. A proof is personal and true. The crate only checks that a citation matches a recorded proof.
+Do not use it to sync memory. Conflict creation belongs to the daemon, and the crate holds no database: the `commands` feature runs the revision compare-and-swap through a `MemoryStore` that the application (or `rightkit-social-store`) implements. The crate checks the records, transitions and writes it is given. Do not use it to create proofs. A proof is personal and true. The crate only checks that a citation matches a recorded proof.
 
 ## Cargo features
 
-None. The crate has no `[features]` table.
+`commands` (off by default): `commands` (`memory.put`, `memory.get`, `memory.history`, `memory.banned` over `MemoryStore`), `protocol` (their payloads) and `ids` (stored id and text digests). It adds `rightkit-fs` and `rightkit-social-publish`.
 
 ## Platform support
 

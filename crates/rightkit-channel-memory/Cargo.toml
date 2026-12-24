@@ -14,11 +14,19 @@ include = ["src/**", "schemas/**", "docs/**", "Cargo.toml", "README.md", "CHANGE
 [lib]
 path = "src/lib.rs"
 
+[features]
+default = []
+# The `memory.*` commands over a store the application implements, their payloads, and the stored id and text
+# digests. Off by default: validation-only consumers take no store or publish dependency.
+commands = ["dep:rightkit-fs", "dep:rightkit-social-publish"]
+
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Same validator version as rightkit-contracts, so the workspace lock resolves one copy.
 jsonschema = { version = "0.60", default-features = false }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["digest"], optional = true }
+rightkit-social-publish = { version = "0.2.0", path = "../rightkit-social-publish", optional = true }
 
 [package.metadata.rightkit]
 continuous = false

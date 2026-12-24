@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New feature `commands` (off by default): the `memory.put`, `memory.get`, `memory.history` and `memory.banned` commands over a `MemoryStore` trait (`commands`), their payloads (`protocol`) and the stored id and text digests (`ids`), moved from PostRight. Behaviour and stored values are unchanged. The SQL store is `rightkit-social-store`'s.
+
 ## 0.2.3 (unpublished)
 
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.

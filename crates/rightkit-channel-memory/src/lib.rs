@@ -29,14 +29,24 @@
 //! date order, claim mirroring, conflict bodies). The consumer helpers enforce
 //! scope, proof citation, status transitions, the revision chain and the
 //! controlled write path.
+//!
+//! With the `commands` feature: the `memory.*` commands over a store the
+//! application implements (`commands`), their payloads (`protocol`) and the
+//! stored id and text digests (`ids`).
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "commands")]
+pub mod commands;
 mod decimal;
 mod epoch;
 mod error;
+#[cfg(feature = "commands")]
+pub mod ids;
 mod model;
 mod proof;
+#[cfg(feature = "commands")]
+pub mod protocol;
 mod schema;
 mod unit;
 mod validate;
