@@ -1,7 +1,8 @@
 //! Keeper CSV export. The file has no header row, so columns are read by position: folder, title, login, password,
 //! URL, notes, shared folder, then custom fields as name and value pairs. The pair `TFC:Keeper` is the seed of the
 //! one-time codes. Every other custom value is kept as a secret, because the file does not say which ones are
-//! sensitive. A row with a custom name and no value is rejected, not guessed.
+//! sensitive. A row that ends in a custom name without a
+//! value column is rejected, not guessed; an empty value is named in the report.
 
 use rightkit_password_vault::ItemKind;
 
@@ -10,8 +11,11 @@ use crate::error::{Error, Result};
 use crate::model::{ImportBatch, Limits, SourceFormat};
 use crate::table::{parse, Cell, Row};
 
-/// The name of the custom field in which Keeper exports the seed of the one-time codes.
-const TOTP_FIELD: &str = "TFC:Keeper";
+/// Whether a custom field holds the seed of the one-time codes: `TFC:Keeper` in an export of the app,
+/// `$oneTimeCode`, with or without a label, in one of Keeper Commander.
+fn is_totp(label: &str) -> bool {
+    label == "TFC:Keeper" || label.split(':').next() == Some("$oneTimeCode")
+}
 
 /// The cell at `idx`, or the empty string when the row is shorter.
 fn at(row: &Row, idx: usize) -> &str {
@@ -26,13 +30,14 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
     let mut c = Collector::new(SourceFormat::KeeperCsv, *limits);
     for row in &rows {
         let record = row.record();
-        let folder = at(row, 0).trim();
+        // A folder inside another one is written `outer\inner`.
+        let folder = at(row, 0).trim().replace('\\', "/");
         let title = at(row, 1);
         let login = at(row, 2);
         let password = at(row, 3);
         let url = at(row, 4).trim();
         let notes = at(row, 5);
-        let shared_folder = at(row, 6).trim();
+        let shared_folder = at(row, 6).trim().replace('\\', "/");
         let custom = row.cells.get(7..).unwrap_or(&[]);
         let unpaired = custom.chunks_exact(2).remainder();
         if unpaired.iter().any(|name| !name.as_str().is_empty()) {
@@ -64,15 +69,15 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
         }
         w.secret("note", notes);
         if folder.is_empty() {
-            w.folder = Some(shared_folder.to_string());
+            w.folder = Some(shared_folder);
         } else {
-            w.folder = Some(folder.to_string());
-            w.custom_field("Shared Folder", shared_folder);
+            w.folder = Some(folder);
+            w.custom_field("Shared Folder", &shared_folder);
         }
         for (n, pair) in custom.chunks(2).enumerate() {
             let label = pair.first().map(|c| c.as_str()).unwrap_or("").trim();
             let value = pair.get(1).map(|c| c.as_str()).unwrap_or("");
-            if label == TOTP_FIELD {
+            if is_totp(label) {
                 w.secret("totp_seed", value);
                 continue;
             }
@@ -81,7 +86,11 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
             } else {
                 label.to_string()
             };
-            w.custom_secret(&label, value);
+            if value.is_empty() {
+                w.unmapped(label);
+            } else {
+                w.custom_secret(&label, value);
+            }
         }
         c.accept(w)?;
     }
@@ -95,7 +104,7 @@ mod tests {
     use super::*;
     use crate::model::ImportedItem;
 
-    const GOOD: &str = "Work,Example,ada,correct-horse-42,https://example.com,recovery words,,TFC:Keeper,JBSWY3DPEHPK3PXP,PIN,4321\n\
+    const GOOD: &str = "Work\\Web,Example,ada,correct-horse-42,https://example.com,recovery words,,TFC:Keeper,JBSWY3DPEHPK3PXP,PIN,4321,Empty,\n\
 ,Wifi,,,,network key 1234,Home\n";
 
     fn limits() -> Limits {
@@ -123,8 +132,10 @@ mod tests {
             Some("correct-horse-42")
         );
         assert_eq!(login.origins, ["https://example.com"]);
-        assert_eq!(login.folder.as_deref(), Some("Work"));
+        assert_eq!(login.folder.as_deref(), Some("Work/Web"));
         assert!(login.fields.values().all(|v| v != "correct-horse-42"));
+        assert_eq!(batch.report.unmapped.len(), 1);
+        assert_eq!(batch.report.unmapped[0].fields, ["Empty"]);
         for (name, value) in [
             ("custom.PIN", "4321"),
             ("note", "recovery words"),
