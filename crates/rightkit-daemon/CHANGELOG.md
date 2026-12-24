@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.11
+- Windows `ui_records`: finding the UI executable, reading state records, the relay heartbeat and a stalled engine phase for a `UiSupervisor` host. Moved from a host. Not compiled.
 - macOS: a host reads its start time from the system instead of starting `ps` and `date`. A program started while another thread opens a listener could hold that port for a moment after the host had shut down.
 - A call whose result was announced in pieces and then could not be fetched (handoff, lost connection, deadline) returns the new non-retryable `result_undelivered` (`ERROR_RESULT_UNDELIVERED`, the cause in `details.cause`). `ClientPool` and the retrying calls no longer send the completed method again, idempotent or not. A request refused before dispatch is still resent. Not compiled or run.
 - A client returns `bad_response` for a reply that is valid JSON but not a response, `ready` or `event` envelope, and the host's own error for an error that answers no request (`id` 0), and closes the connection in both cases instead of waiting. Not compiled or run.
