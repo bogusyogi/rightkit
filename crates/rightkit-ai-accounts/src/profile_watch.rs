@@ -276,10 +276,8 @@ fn subscribe(
                         || event.paths.iter().any(|path| concerned.concerns(path))))
             }
         };
-        if changed {
-            if let Err(error) = wake.send(()) {
-                report(WatchReport::WakeLost(error));
-            }
+        if changed && let Err(error) = wake.send(()) {
+            report(WatchReport::WakeLost(error));
         }
     })?;
     watch.watch(&root.watched, RecursiveMode::NonRecursive)?;

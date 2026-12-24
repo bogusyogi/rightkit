@@ -558,16 +558,17 @@ fn find_apps() -> Vec<PathBuf> {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.ends_with(".app") {
                 found.push(path);
-            } else if !name.starts_with('.') && path.is_dir() {
+            } else if !name.starts_with('.')
                 // One level of grouping folders such as Utilities.
-                if let Ok(inner) = std::fs::read_dir(&path) {
-                    found.extend(
-                        inner
-                            .flatten()
-                            .map(|e| e.path())
-                            .filter(|p| p.extension().map(|x| x == "app").unwrap_or(false)),
-                    );
-                }
+                && path.is_dir()
+                && let Ok(inner) = std::fs::read_dir(&path)
+            {
+                found.extend(
+                    inner
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| p.extension().map(|x| x == "app").unwrap_or(false)),
+                );
             }
         }
     }

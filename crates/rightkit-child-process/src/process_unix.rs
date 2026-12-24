@@ -396,22 +396,6 @@ fn open_descriptors() -> Vec<RawFd> {
     open
 }
 
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
-mod open_descriptors_tests {
-    use std::os::fd::AsRawFd;
-
-    #[test]
-    fn a_descriptor_opened_after_the_list_is_closed_too() {
-        let listed = super::open_descriptors();
-        let later: Vec<_> = (0..16)
-            .map(|_| std::fs::File::open("/dev/null").expect("open"))
-            .collect();
-        for file in &later {
-            assert!(listed.contains(&file.as_raw_fd()));
-        }
-    }
-}
-
 #[cfg(target_os = "macos")]
 fn proc_exit_change(pid: libc::pid_t, tag: usize) -> libc::kevent {
     libc::kevent {
@@ -738,4 +722,20 @@ pub(crate) fn die_with_parent(supervisor: libc::pid_t) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(libc::ESRCH));
     }
     Ok(())
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod open_descriptors_tests {
+    use std::os::fd::AsRawFd;
+
+    #[test]
+    fn a_descriptor_opened_after_the_list_is_closed_too() {
+        let listed = super::open_descriptors();
+        let later: Vec<_> = (0..16)
+            .map(|_| std::fs::File::open("/dev/null").expect("open"))
+            .collect();
+        for file in &later {
+            assert!(listed.contains(&file.as_raw_fd()));
+        }
+    }
 }
