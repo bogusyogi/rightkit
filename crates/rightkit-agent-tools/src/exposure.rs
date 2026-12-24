@@ -318,6 +318,13 @@ pub struct ExposureTable {
     rows: BTreeMap<String, ExposureRow>,
 }
 
+/// Decides one call of `tool` against the rows of `specs` alone.
+pub fn admit(specs: &[ToolSpec], tool: &str, caller: &Caller) -> Result<(), ToolError> {
+    ExposureTable::from_specs(specs, &[])
+        .decide(tool, None, caller)
+        .map(|_| ())
+}
+
 impl ExposureTable {
     /// Build the table. `dictation_apps` are the app names whose tools also get the dictation
     /// layer ([`forbidden_with`]); the app of a tool is the text before the first `.`.

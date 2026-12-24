@@ -486,11 +486,16 @@ pub struct ClientTexts {
     pub enroll_failed: fn(&str) -> String,
     pub unrecorded: fn(&str) -> String,
     pub cannot_start: fn(&std::io::Error) -> String,
+    /// Said when the memory program is not installed.
+    pub off: &'static str,
 }
 
 /// The host's command line for the memory program: enrolment is recorded on the way through.
 pub struct ClientCommand<'a> {
-    pub binary: &'a Path,
+    /// The memory program, `None` when it is not installed.
+    pub binary: Option<&'a Path>,
+    /// Runs the words after `context run` and returns the exit code.
+    pub captured: &'a dyn Fn(&[String]) -> u8,
     pub state: &'a Path,
     pub home: &'a Path,
     pub registry: Option<&'a Path>,
@@ -501,12 +506,22 @@ pub struct ClientCommand<'a> {
 impl ClientCommand<'_> {
     /// Runs `arguments` and returns the exit code.
     pub fn run(&self, arguments: Vec<String>) -> u8 {
+        let word = |index: usize| arguments.get(index).map(String::as_str);
+        match (word(0), word(1)) {
+            (Some("context-hook"), _) => return 0,
+            (Some("context"), Some("run")) => return (self.captured)(&arguments[2..]),
+            _ => {}
+        }
+        let Some(binary) = self.binary else {
+            eprintln!("{}", self.texts.off);
+            return 2;
+        };
         if let Some(folder) = auto_enroll_folder(&arguments) {
-            return self.enroll_auto(&folder);
+            return self.enroll_auto(binary, &folder);
         }
         let unenrolled = unenroll_target(&arguments);
         let arguments = status_as_membrane(enroll_as_init(arguments));
-        let mut command = rightkit_child_process::command_std(self.binary);
+        let mut command = rightkit_child_process::command_std(binary);
         command.args(&arguments);
         match rightkit_child_process::status_inherited_terminal(&mut command) {
             Ok(status) if status.success() => {
@@ -528,7 +543,7 @@ impl ClientCommand<'_> {
         }
     }
 
-    fn enroll_auto(&self, folder: &str) -> u8 {
+    fn enroll_auto(&self, binary: &Path, folder: &str) -> u8 {
         if folder.is_empty() {
             eprintln!("{}", self.texts.usage);
             return 2;
@@ -557,7 +572,7 @@ impl ClientCommand<'_> {
             );
             return 0;
         }
-        let mut command = rightkit_child_process::command_std(self.binary);
+        let mut command = rightkit_child_process::command_std(binary);
         command.args(init_args(&root_text, &entry));
         let output = match command.output() {
             Ok(output) => output,
@@ -641,4 +656,55 @@ fn status_as_membrane(arguments: Vec<String>) -> Vec<String> {
         return arguments.into_iter().skip(1).collect();
     }
     arguments
+}
+
+#[cfg(test)]
+mod client_command_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn run(words: &[&str]) -> (u8, Vec<Vec<String>>) {
+        let captured = RefCell::new(Vec::new());
+        let code = ClientCommand {
+            binary: None,
+            captured: &|rest| {
+                captured.borrow_mut().push(rest.to_vec());
+                7
+            },
+            state: Path::new("unused"),
+            home: Path::new("unused"),
+            registry: None,
+            lock_label: "test",
+            texts: ClientTexts {
+                usage: "usage",
+                not_repository: |_| String::new(),
+                enroll_failed: |_| String::new(),
+                unrecorded: |_| String::new(),
+                cannot_start: |_| String::new(),
+                off: "off",
+            },
+        }
+        .run(words.iter().map(|word| word.to_string()).collect());
+        (code, captured.into_inner())
+    }
+
+    #[test]
+    fn the_hook_does_nothing_and_a_captured_run_needs_no_memory_program() {
+        assert_eq!(run(&["context-hook", "x"]), (0, Vec::new()));
+        assert_eq!(
+            run(&["context", "run", "--", "ls"]),
+            (7, vec![vec!["--".to_string(), "ls".to_string()]])
+        );
+    }
+
+    #[test]
+    fn every_other_verb_exits_2_without_the_memory_program() {
+        for words in [
+            &["context"][..],
+            &["memory", "status"],
+            &["blueprint", "enroll", "."],
+        ] {
+            assert_eq!(run(words), (2, Vec::new()));
+        }
+    }
 }

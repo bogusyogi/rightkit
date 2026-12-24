@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.4
+- Additive, moved from a host, not compiled: `push::{registration_reply, RegisterRefusal}` and `PhoneAlerts::register_reply`.
 
 - Changed before its first release, not compiled: `PhoneAlerts::around_chat_send` replaces the public `chat_send_starts` and `chat_sent`; the watch is prepared before the send and added only when it succeeds.
 - Additive, moved from a host: `background::send` (Windows), a notification raised from its own thread with COM initialised. Not compiled or run.

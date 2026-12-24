@@ -226,3 +226,59 @@ pub fn register_params(
     }
     Ok((token, environment))
 }
+
+/// Why a phone's token was not registered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegisterRefusal {
+    /// The bad-input message of [`register_params`].
+    BadInput(String),
+    /// The token could not be stored.
+    Unavailable,
+}
+
+impl RegisterRefusal {
+    /// The refusal code and message of [`RegisterRefusal::Unavailable`].
+    pub const UNAVAILABLE: (&'static str, &'static str) =
+        ("push_unavailable", "the alert token could not be stored");
+}
+
+/// Reads the params with [`register_params`], hands the token to `store` and answers
+/// `{"registered":true,"changed":..}`.
+pub fn registration_reply(
+    params: &serde_json::Value,
+    bundle_id: &str,
+    store: impl FnOnce(String, Environment) -> Result<bool, String>,
+) -> Result<serde_json::Value, RegisterRefusal> {
+    let (token, environment) =
+        register_params(params, bundle_id).map_err(RegisterRefusal::BadInput)?;
+    let changed = store(token, environment).map_err(|_| RegisterRefusal::Unavailable)?;
+    Ok(serde_json::json!({ "registered": true, "changed": changed }))
+}
+
+#[cfg(test)]
+mod registration_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn params() -> serde_json::Value {
+        json!({ "token": "ab".repeat(32), "environment": "production", "bundleId": "app.id" })
+    }
+
+    #[test]
+    fn a_good_token_is_stored_and_answered() {
+        let reply = registration_reply(&params(), "app.id", |token, environment| {
+            assert_eq!(token, "ab".repeat(32));
+            assert_eq!(environment, Environment::Production);
+            Ok(true)
+        });
+        assert_eq!(reply, Ok(json!({ "registered": true, "changed": true })));
+    }
+
+    #[test]
+    fn bad_params_store_nothing_and_a_failed_store_is_unavailable() {
+        let bad = registration_reply(&params(), "other.id", |_, _| unreachable!("not stored"));
+        assert!(matches!(bad, Err(RegisterRefusal::BadInput(_))));
+        let failed = registration_reply(&params(), "app.id", |_, _| Err("disk".to_string()));
+        assert_eq!(failed, Err(RegisterRefusal::Unavailable));
+    }
+}

@@ -2,6 +2,7 @@
 
 ## 0.4.12
 
+- Additive, moved from a host, not compiled: `utility_specs::{cleanup_specs, uninstall_specs, assist_specs, inbox_specs, task_specs}`, the tool rows of an assistant's utilities, and `exposure::admit`, one call decided against a list of rows.
 - Additive, moved from a host, not compiled: `CommandHostSlot::for_session`; the slot of an owner session serves nothing.
 - Additive, moved from a host, not compiled: `FileCommands::run_cli` and `dispatcher` with `CliNames`, a desktop app's whole command line, exit codes included. The contract it prints is built here from the app's `CliDeclaration`: identity and tool summaries are the app's; schemas, effects, exit codes and output conventions are not.
 - Additive, security: `exposure::refuse_fields` refuses tool arguments that carry a named field at any depth, for hosts that looked at the top level only. The refusal code is `tool_not_allowed`: a host that answered `not_allowed` maps it. Written, not compiled.

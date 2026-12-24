@@ -571,6 +571,21 @@ fn stop_reason(cause: StopCause) -> &'static str {
     }
 }
 
+/// The exit code of a program started with arguments it does not take.
+pub const USAGE_EXIT: i32 = 64;
+
+/// Reads the words after `--resident`: none, or `--parent-stdin` alone, which is `true`. The
+/// error is what to print before exiting with [`USAGE_EXIT`].
+pub fn resident_args(program: &str, rest: &[String]) -> Result<bool, String> {
+    match rest {
+        [] => Ok(false),
+        [flag] if flag == "--parent-stdin" => Ok(true),
+        _ => Err(format!(
+            "{program} --resident: unexpected arguments\nusage: {program} --resident [--parent-stdin]"
+        )),
+    }
+}
+
 /// Supervises the engine until a stop, a deliberate engine exit or a failure to supervise, and
 /// returns the process's exit code. With `parent_stdin` the parent's closing of standard input
 /// stops it.
@@ -732,4 +747,28 @@ pub fn run(spec: &'static SupervisionSpec, parent_stdin: bool) -> i32 {
         json!({ "reason": why, "code": code, "pid": std::process::id() }),
     );
     code
+}
+
+#[cfg(test)]
+mod resident_args_tests {
+    use super::*;
+
+    fn words(rest: &[&str]) -> Vec<String> {
+        rest.iter().map(|word| word.to_string()).collect()
+    }
+
+    #[test]
+    fn only_the_parent_stdin_flag_is_taken() {
+        assert_eq!(resident_args("engine", &words(&[])), Ok(false));
+        assert_eq!(
+            resident_args("engine", &words(&["--parent-stdin"])),
+            Ok(true)
+        );
+        for rest in [&["--other"][..], &["--parent-stdin", "--parent-stdin"]] {
+            assert_eq!(
+                resident_args("engine", &words(rest)),
+                Err("engine --resident: unexpected arguments\nusage: engine --resident [--parent-stdin]".to_string())
+            );
+        }
+    }
 }

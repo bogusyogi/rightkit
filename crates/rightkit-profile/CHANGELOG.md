@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3
+- Changed before publication, so not breaking against 0.1.2: `ServiceConfig` takes `owner: OwnerSurfaces` (hub, notch and phone labels) in place of `answer_labels` and `reject_labels`, and decides who may answer and who may reject.
 - Additive, from a host: `synced`. Written, not compiled.
 - Data loss fixed: `Service::sync_rows` is refused while the profile may not be used. It answered an empty list, which sync took for the deletion of every entry on every computer.
 - `cli`: the `profile card` and `profile propose` options as request params, from the app; written, not compiled.

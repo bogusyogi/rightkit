@@ -27,7 +27,10 @@ pub use alert::{PhoneAlert, MAX_ITEM_ID_BYTES, MAX_TITLE_CHARS};
 #[cfg(feature = "apns-http")]
 pub use apns_sender::{apns_key_changed, ApnsHost, ApnsKey, ApnsSender};
 pub use approvals_alert::{ApprovalsAlerts, APPROVAL_ESCALATE_SECS};
-pub use file_store::{register_params, valid_token, Environment, FileTokenStore, Registration};
+pub use file_store::{
+    register_params, registration_reply, valid_token, Environment, FileTokenStore, RegisterRefusal,
+    Registration,
+};
 #[cfg(feature = "apns-http")]
 pub use http::HttpPushTransport;
 pub use phone_alerts::{

@@ -2789,3 +2789,42 @@ mod file_store_tests {
         assert_eq!(std::fs::read_to_string(&path).expect("kept"), "[{");
     }
 }
+
+/// The answer a parked task is resumed with.
+#[cfg(feature = "host")]
+impl From<HumanWake> for rightkit_agent_task_journal::AnsweredWait {
+    fn from(wake: HumanWake) -> Self {
+        Self {
+            answer: serde_json::to_value(&wake.result).unwrap_or(serde_json::Value::Null),
+            request_id: wake.request_id,
+            task_id: wake.task_id,
+        }
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod wake_tests {
+    use super::*;
+    use rightkit_agent_task_journal::AnsweredWait;
+
+    fn wake(request_id: &str) -> HumanWake {
+        HumanWake {
+            request_id: request_id.to_string(),
+            revision: 1,
+            task_id: "task-1".to_string(),
+            agent_id: "agent".to_string(),
+            step_id: "step".to_string(),
+            state: rightkit_agent_task_contract::human_request::RequestState::Denied,
+            wakes_task: false,
+            result: rightkit_agent_task_contract::human_request::ModelVisibleResult::Denied,
+        }
+    }
+
+    #[test]
+    fn an_ended_request_carries_its_task_and_result_to_the_parked_wait() {
+        let wait = AnsweredWait::from(wake("request-1"));
+        assert_eq!(wait.request_id, "request-1");
+        assert_eq!(wait.task_id, "task-1");
+        assert_eq!(wait.answer, serde_json::json!({ "status": "denied" }));
+    }
+}

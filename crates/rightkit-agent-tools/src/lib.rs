@@ -36,6 +36,7 @@ mod model_commands;
 mod peer;
 mod spec;
 mod toolbox;
+pub mod utility_specs;
 pub mod windows_identity;
 
 pub use applicability::{AgentRole, ApplicabilityError, ApplicabilityRecord, APPLICABILITY_KEY};

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- **Breaking** (not yet published): `enrolment::ClientCommand` takes `binary: Option<&Path>` and `captured`, and `ClientTexts` has `off`. `run` does `context-hook` and `context run` itself and exits 2 without the memory program. Moved from a host, not compiled.
 - Additive, moved from a host, not compiled (feature `transcript-host`): `transcript_host::{TranscriptSources::sync_protected, ProtectedSync}`, the manifest sync under the host's protected settings.
 - Feature `transcript-host`: `transcript_host`, with `TranscriptSources::sync_local`: this computer's Codex and Claude transcript folders and the rule for an ended pairing, from the app. Written, not compiled.
 - Fixed: a turn got no memory context when the message started with `-` (a bullet list) or was too long for a Windows command line (a pasted log). Prompts and search queries are passed so a leading `-` is read as text, and one over 12,000 characters is sent as its first and last 6,000. Not compiled.

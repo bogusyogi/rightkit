@@ -20,6 +20,9 @@ pub const SCHEDULE_CONFIRM: &str = "schedule.confirm";
 pub const RULE_PREFIX: &str = "rule.";
 pub const RULE_LIST: &str = "rule.list";
 pub const RULE_APPROVE: &str = "rule.approve";
+pub const RULE_PROPOSE: &str = "rule.propose";
+pub const RULE_DISABLE: &str = "rule.disable";
+pub const RULE_REMOVE: &str = "rule.remove";
 
 /// Whether `method` changes something and so has no preview.
 pub fn changes_things(method: &str) -> bool {

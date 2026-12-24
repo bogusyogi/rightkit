@@ -10,9 +10,13 @@ use std::path::PathBuf;
 use rightkit_agent_engine_attention::inbox::{InboxState, NewInboxItem, RaiseOutcome};
 use serde_json::{json, Value};
 
+#[cfg(feature = "journal")]
+use rightkit_agent_task_contract::intent::EngineTrigger;
+
 use crate::instruction::{
     Action, ApprovalSource, Condition, OwnerApproval, StandingInstruction, Trigger,
 };
+use crate::methods::{RULE_APPROVE, RULE_DISABLE, RULE_LIST, RULE_PROPOSE, RULE_REMOVE};
 use crate::owner_api::{bad, ApiError, ApiResult};
 use crate::rule_runner::{self, BriefMemory, RunStart, MAX_RULES};
 use crate::state::AssistStore;
@@ -522,5 +526,298 @@ pub fn start_checked_run<H: rule_runner::RuleHost, Q: RunQueue>(
             host.warn("rules.run_refused", json!({ "code": code }));
             RunStart::Skipped
         }
+    }
+}
+
+// ---- what a rule may do, in the host's words ----------------------------------------------
+
+/// Something a recipe's tools let its rule do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Capability {
+    ReadMail,
+    ReadInbox,
+    SaveDrafts,
+    FileMail,
+}
+
+/// What a rule holding `tools` may do, in the order it is told to the owner.
+pub fn capabilities(tools: &[String]) -> Vec<Capability> {
+    [
+        ("google_mail_read", Capability::ReadMail),
+        ("inbox_list", Capability::ReadInbox),
+        ("google_mail_draft", Capability::SaveDrafts),
+        ("google_mail_archive", Capability::FileMail),
+    ]
+    .into_iter()
+    .filter(|(name, _)| tools.iter().any(|tool| tool == name))
+    .map(|(_, capability)| capability)
+    .collect()
+}
+
+/// The host's sentences for [`examples`].
+pub struct ExampleWords {
+    pub notify_allow: &'static str,
+    pub notify_ask: &'static str,
+    /// Put before the list of what a recipe may do.
+    pub run_allow: &'static str,
+    pub run_ask: &'static str,
+    pub capability: fn(Capability) -> &'static str,
+    pub deny: &'static str,
+}
+
+/// The `allow`, `ask` and `deny` sentences of a rule with `action`, from the tools its recipe has.
+pub fn examples(
+    action: &Action,
+    tools: impl Fn(&str) -> Vec<String>,
+    words: &ExampleWords,
+) -> Value {
+    let (allow, ask) = match action {
+        Action::Notify { .. } => (words.notify_allow.to_string(), words.notify_ask),
+        Action::RunRecipe { recipe, .. } => {
+            let can: Vec<&str> = capabilities(&tools(recipe))
+                .into_iter()
+                .map(words.capability)
+                .collect();
+            (
+                format!("{}{}.", words.run_allow, can.join(", ")),
+                words.run_ask,
+            )
+        }
+    };
+    json!({ "allow": allow, "ask": ask, "deny": words.deny })
+}
+
+// ---- the rule methods ---------------------------------------------------------------------
+
+/// The reference recorded for an approval taken through [`call`].
+const OWNER_REFERENCE: &str = "owner-ui";
+
+/// What [`call`] asks of the host.
+pub trait MethodHost {
+    type Store: AssistStore;
+    fn store(&self) -> Self::Store;
+    fn files(&self) -> RuleFiles;
+    fn now(&self) -> i64;
+    fn known_recipe(&self, recipe: &str) -> bool;
+    fn tools(&self, recipe: &str) -> Vec<String>;
+    /// [`examples`] with the host's words.
+    fn examples(&self, action: &Action) -> Value;
+    /// Runs a removal so that it is recorded for the owner's other computers.
+    fn deleting(&self, remove: impl FnOnce() -> ApiResult<Value>) -> ApiResult<Value>;
+    fn info(&self, event: &str, fields: Value);
+}
+
+/// The `rule.*` methods by name. Every removal goes through [`MethodHost::deleting`]. Admit the
+/// caller first: `rule.approve` is the owner's own interface's ([`crate::methods::owner_ui_only`]).
+pub fn call<H: MethodHost>(host: &H, method: &str, params: &Value) -> ApiResult<Value> {
+    match method {
+        RULE_LIST => list(
+            &host.store(),
+            &host.files(),
+            |recipe| host.tools(recipe),
+            |action| host.examples(action),
+        ),
+        RULE_PROPOSE => {
+            let described = propose(&host.store(), params, |recipe| host.known_recipe(recipe))?;
+            host.info("rules.proposed", json!({ "id": params["id"] }));
+            Ok(described)
+        }
+        RULE_APPROVE => {
+            let reply = approve(
+                &host.store(),
+                &host.files(),
+                params,
+                host.now(),
+                OWNER_REFERENCE,
+                |recipe| host.tools(recipe),
+            )?;
+            host.info(
+                "rules.approved",
+                json!({ "id": reply["id"], "revision": reply["revision"], "logOnly": reply["logOnly"] }),
+            );
+            Ok(reply)
+        }
+        RULE_DISABLE => disable(&host.store(), params),
+        RULE_REMOVE => host.deleting(|| remove(&host.store(), &host.files(), params)),
+        other => Err(ApiError::Refused {
+            code: "unknown_method",
+            message: format!("unknown method: {other}"),
+        }),
+    }
+}
+
+/// A [`RunQueue`] over the task journal. `body` is the host's submit body for a run.
+#[cfg(feature = "journal")]
+pub struct JournalQueue<'a> {
+    pub journal: &'a rightkit_agent_task_journal::Journal,
+    pub body: fn(EngineTrigger, &str, u64, &str, &str) -> rightkit_job_queue::JobResult<Value>,
+}
+
+/// A scheduled rule runs on the schedule trigger, any other on a signal.
+#[cfg(feature = "journal")]
+fn run_trigger(scheduled: bool) -> EngineTrigger {
+    if scheduled {
+        EngineTrigger::Schedule
+    } else {
+        EngineTrigger::Signal
+    }
+}
+
+#[cfg(feature = "journal")]
+impl RunQueue for JournalQueue<'_> {
+    type Run = Value;
+
+    fn build(
+        &self,
+        scheduled: bool,
+        instruction: &StandingInstruction,
+        key: &str,
+        recipe: &str,
+    ) -> Result<Value, String> {
+        (self.body)(
+            run_trigger(scheduled),
+            &instruction.id,
+            u64::from(instruction.revision),
+            key,
+            recipe,
+        )
+        .map_err(|error| error.code.to_string())
+    }
+
+    fn submit(&self, run: &Value) -> Result<(), String> {
+        self.journal
+            .submit(run)
+            .map(drop)
+            .map_err(|error| error.code.to_string())
+    }
+}
+
+#[cfg(test)]
+mod method_tests {
+    use super::*;
+    use crate::state::{AssistState, MemoryAssistStore};
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    #[derive(Clone, Default)]
+    struct Shared(Arc<MemoryAssistStore>);
+
+    impl AssistStore for Shared {
+        fn update<R>(&self, f: impl FnOnce(&mut AssistState) -> R) -> Result<R, String> {
+            self.0.update(f)
+        }
+    }
+
+    struct Host {
+        store: Shared,
+        dir: PathBuf,
+        seen: RefCell<Vec<String>>,
+    }
+
+    impl MethodHost for Host {
+        type Store = Shared;
+        fn store(&self) -> Shared {
+            self.store.clone()
+        }
+        fn files(&self) -> RuleFiles {
+            RuleFiles::new(self.dir.clone(), |_, _| {})
+        }
+        fn now(&self) -> i64 {
+            10
+        }
+        fn known_recipe(&self, recipe: &str) -> bool {
+            recipe == "brief"
+        }
+        fn tools(&self, _: &str) -> Vec<String> {
+            vec!["inbox_list".to_string()]
+        }
+        fn examples(&self, action: &Action) -> Value {
+            examples(action, |recipe| self.tools(recipe), &WORDS)
+        }
+        fn deleting(&self, remove: impl FnOnce() -> ApiResult<Value>) -> ApiResult<Value> {
+            self.seen.borrow_mut().push("deleting".to_string());
+            let removed = remove();
+            self.seen.borrow_mut().push("deleted".to_string());
+            removed
+        }
+        fn info(&self, event: &str, _: Value) {
+            self.seen.borrow_mut().push(event.to_string());
+        }
+    }
+
+    const WORDS: ExampleWords = ExampleWords {
+        notify_allow: "notice",
+        notify_ask: "ask first",
+        run_allow: "may: ",
+        run_ask: "ask for more",
+        capability: |capability| match capability {
+            Capability::ReadMail => "mail",
+            Capability::ReadInbox => "inbox",
+            Capability::SaveDrafts => "drafts",
+            Capability::FileMail => "file",
+        },
+        deny: "never",
+    };
+
+    fn host(name: &str) -> Host {
+        let dir = std::env::temp_dir().join(format!("rule-methods-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Host {
+            store: Shared::default(),
+            dir,
+            seen: RefCell::default(),
+        }
+    }
+
+    #[test]
+    fn a_rule_is_proposed_approved_listed_and_removed_inside_the_deletion_step() {
+        let host = host("flow");
+        let rule = json!({
+            "id": "r1",
+            "trigger": { "type": "schedule", "schedule_id": "s1" },
+            "action": { "type": "run_recipe", "recipe": "brief" },
+        });
+        assert!(call(&host, RULE_PROPOSE, &rule).is_ok());
+        assert!(call(&host, RULE_APPROVE, &json!({ "id": "r1", "revision": 1 })).is_ok());
+        let listed = call(&host, RULE_LIST, &json!({})).expect("listed");
+        assert_eq!(
+            listed["rules"][0]["examples"],
+            json!({ "allow": "may: inbox.", "ask": "ask for more", "deny": "never" })
+        );
+        assert!(call(&host, RULE_REMOVE, &json!({ "id": "r1" })).is_ok());
+        assert_eq!(
+            *host.seen.borrow(),
+            ["rules.proposed", "rules.approved", "deleting", "deleted"]
+        );
+    }
+
+    #[test]
+    fn an_unknown_rule_method_is_refused() {
+        let refused = call(&host("unknown"), "rule.erase", &json!({}));
+        assert!(matches!(
+            refused,
+            Err(ApiError::Refused {
+                code: "unknown_method",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn capabilities_follow_the_tools_in_a_fixed_order() {
+        let tools: Vec<String> = ["google_mail_archive", "other", "google_mail_read"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            capabilities(&tools),
+            [Capability::ReadMail, Capability::FileMail]
+        );
+    }
+
+    #[cfg(feature = "journal")]
+    #[test]
+    fn only_a_scheduled_rule_runs_on_the_schedule_trigger() {
+        assert_eq!(run_trigger(true), EngineTrigger::Schedule);
+        assert_eq!(run_trigger(false), EngineTrigger::Signal);
     }
 }

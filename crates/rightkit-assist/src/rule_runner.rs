@@ -653,6 +653,45 @@ pub fn fired_message<S: AssistStore>(store: &S, trigger_key: &str) -> Option<Str
         })
 }
 
+/// The host's words for [`engine_prompt`].
+pub struct PromptWords {
+    /// The recipe that briefs the owner; every other recipe answers the mail that fired its rule.
+    pub brief_recipe: &'static str,
+    pub brief: &'static str,
+    /// Put between the brief prompt and the owner's notes.
+    pub brief_notes: &'static str,
+    /// The prompt for the fired mail, from its message id.
+    pub fired: fn(&str) -> String,
+    pub unknown_mail: &'static str,
+}
+
+/// The prompt of a verified run: the brief with the rule's parameters as the owner's notes, or the
+/// reply to the mail that fired the rule. `trigger_unknown` when that mail is no longer known.
+pub fn engine_prompt<S: AssistStore>(
+    store: &S,
+    run: &VerifiedRun,
+    words: &PromptWords,
+) -> AcceptResult<String> {
+    if run.recipe == words.brief_recipe {
+        let mut text = words.brief.to_string();
+        if !run.params.is_empty() {
+            text.push_str(words.brief_notes);
+            text.push_str(
+                &run.params
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            );
+            text.push('.');
+        }
+        return Ok(text);
+    }
+    let message = fired_message(store, &run.trigger_key)
+        .ok_or_else(|| AcceptError::new("trigger_unknown", words.unknown_mail.to_string()))?;
+    Ok((words.fired)(&message))
+}
+
 /// One Inbox item for each card of a brief run's answer.
 pub fn brief_items(
     text: &str,

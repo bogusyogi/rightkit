@@ -442,19 +442,19 @@ features = "content,supervisor"
 features = "circle-keys,devicelink"
 
 [workspace.rightkit-remote-gateway]
-features = "engine-door,mcp-server"
+features = "agent-run,engine-door,mcp-server,profile"
 
 [workspace.rightkit-spend]
 features = "project-budgets"
+
+[workspace.rightkit-assist]
+features = "host,journal"
 
 [workspace.rightkit-agent-engine-attention]
 features = "host"
 
 [workspace.rightkit-disk-cleanup]
 features = "encode"
-
-[workspace.rightkit-assist]
-features = "host"
 
 [workspace.rightkit-agent-task-journal]
 features = "cli-run,drive-sync,engine-methods,link-replay,tool-broker"
