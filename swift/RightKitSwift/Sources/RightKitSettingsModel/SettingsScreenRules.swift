@@ -1,6 +1,11 @@
 import Foundation
+import RightKitHub
 import RightKitLLM
+<<<<<<< HEAD
 import RightKitSystem
+=======
+import RightKitPresentation
+>>>>>>> c56928f5d (port(prana): hub-ios as it stood on the Dell, half written [skip ci])
 
 // The pure rules behind the settings pages: reading the notch settings map, ordering and
 // grouping rows, and the status of a permission. Wording, tone and layout stay in the app.
@@ -72,6 +77,22 @@ public struct SettingsWindowShortcutGroup: Sendable, Equatable {
 }
 
 public enum SettingsWindowShortcuts {
+    /// What turning a shortcut on or off does.
+    public enum Change: Sendable, Equatable {
+        case write(String)
+        /// The action has no default, so the person records one.
+        case record
+    }
+
+    public static func change(_ action: SettingsWindowShortcut, on: Bool) -> Change {
+        if !on { return .write("") }
+        guard let fallback = action.defaultShortcut, !fallback.isEmpty else { return .record }
+        return .write(fallback)
+    }
+
+    /// The value that puts every shortcut back to its default: the Windows notch keeps a list, the Mac one a map.
+    public static func resetValue(windows: Bool) -> SettingsJSON { windows ? .array([]) : .object([:]) }
+
     /// The actions grouped by their group id, in first-seen order. A group takes the group title
     /// of its first action, and falls back to the id.
     public static func groups(_ actions: [SettingsWindowShortcut]) -> [SettingsWindowShortcutGroup] {
@@ -115,6 +136,36 @@ public enum SettingsPermissionRules {
         let granted = nearby && network == "granted"
         return !nearby ? "off" : blocked ? "needsApproval" : granted ? "granted" : "unknown"
     }
+}
+
+/// What a permission row shows: the hub's own reading can overrule the reported status.
+public enum SettingsPermissionState: Sendable, Equatable {
+    case checking
+    case restartNeeded
+    case reported(String)
+
+    public init(_ permission: SettingsPermission, hub: String?) {
+        if SettingsPermissionRules.awaitingHub(permission, hub: hub) {
+            self = .checking
+        } else if SettingsPermissionRules.restartNeeded(permission, hub: hub) {
+            self = .restartNeeded
+        } else {
+            self = .reported(permission.status)
+        }
+    }
+
+    /// The status the row acts on.
+    public var status: String {
+        switch self {
+        case .checking: return "unknown"
+        case .restartNeeded: return "needsApproval"
+        case .reported(let status): return status
+        }
+    }
+}
+
+extension SettingsPermission {
+    public var isFullDiskAccess: Bool { id == "fullDiskAccess" }
 }
 
 /// The counts of a stale-permission clean-up.
@@ -162,6 +213,122 @@ public enum SettingsToggles {
     }
 }
 
+/// Whether the privileged helper is installed.
+public enum SettingsHelperStatus: Sendable, Equatable {
+    case enabled
+    case waitingForApproval
+    case missing
+    case off
+
+    public init(_ status: String) {
+        switch status {
+        case "enabled": self = .enabled
+        case "requiresApproval": self = .waitingForApproval
+        case "notFound": self = .missing
+        default: self = .off
+        }
+    }
+
+    public var isOn: Bool { self == .enabled || self == .waitingForApproval }
+}
+
+/// The hub process as the notch reports it. The detail of a latched one follows the colon as sent.
+public enum SettingsHubProcess: Sendable, Equatable {
+    case running
+    case starting
+    case restarting
+    case notInstalled
+    case latched(String)
+    case other(String)
+
+    public init(_ status: String) {
+        switch status {
+        case "running": self = .running
+        case "starting": self = .starting
+        case "restarting": self = .restarting
+        case "not installed": self = .notInstalled
+        default:
+            self = status.hasPrefix("latched:") ? .latched(String(status.dropFirst("latched:".count))) : .other(status)
+        }
+    }
+}
+
+/// An engine process that needs attention, with the detail as sent.
+public enum SettingsEngineTrouble: Sendable, Equatable {
+    case paused(String)
+    case stalled(String)
+
+    public init?(_ status: String) {
+        if status.hasPrefix("paused:") {
+            self = .paused(String(status.dropFirst("paused:".count)))
+        } else if status.hasPrefix("stalled:") {
+            self = .stalled(String(status.dropFirst("stalled:".count)))
+        } else {
+            return nil
+        }
+    }
+}
+
+public enum SettingsUpdatePhase: Sendable, Equatable {
+    case checking
+    case upToDate
+    case available
+    case downloading(progress: Double?)
+    case installing
+    case failed
+    case notChecked
+}
+
+extension SettingsUpdateState {
+    /// Nil until the updater reports a status.
+    public var phase: SettingsUpdatePhase? {
+        guard let status, !status.isEmpty else { return nil }
+        switch status {
+        case "checking": return .checking
+        case "upToDate": return .upToDate
+        case "available": return .available
+        case "downloading": return .downloading(progress: progress)
+        case "installing": return .installing
+        case "failed": return .failed
+        default: return .notChecked
+        }
+    }
+
+    private var replacing: Bool { status == "downloading" || status == "installing" }
+
+    public var busy: Bool { replacing || status == "checking" }
+
+    /// The version that can be installed now.
+    public var installable: String? {
+        guard let available, !available.isEmpty, !replacing else { return nil }
+        return available
+    }
+
+    /// The replaced version that can be put back now.
+    public var restorable: String? { replacing ? nil : previous }
+}
+
+public enum SettingsFnStatus: Sendable, Equatable {
+    case running
+    case needsAccessibility
+    case needsInputMonitoring
+    case failed(String?)
+}
+
+extension SettingsConveniences {
+    public var fnState: SettingsFnStatus {
+        switch fnStatus {
+        case "running"?: return .running
+        case "needsAccessibility"?: return .needsAccessibility
+        case "needsInputMonitoring"?: return .needsInputMonitoring
+        default: return .failed(fnDetail.flatMap { $0.isEmpty ? nil : $0 })
+        }
+    }
+
+    /// Accessibility is granted and Input Monitoring is not, which key shortcuts may still need.
+    public var mayNeedInputMonitoring: Bool { accessibility == true && inputMonitoring != true }
+}
+
 /// The provider's own window labels that the account rules match. The host passes them.
 public struct SettingsWindowLabels: Sendable, Equatable {
     public var session: String
@@ -172,6 +339,51 @@ public struct SettingsWindowLabels: Sendable, Equatable {
         self.session = session
         self.weekly = weekly
         self.allModels = allModels
+    }
+}
+
+/// How current an account's reading is, when that is worth saying.
+public enum SettingsReadingFreshness: Sendable, Equatable {
+    /// The last read failed. `since` is the time of the last good one.
+    case failed(since: Date?, reason: String)
+    case aged(ElapsedStep)
+}
+
+/// The time until a usage window resets, in whole minutes and never less than one.
+public struct SettingsTimeLeft: Sendable, Equatable {
+    public let days: Int
+    public let hours: Int
+    public let minutes: Int
+
+    /// Nil once the reset has passed.
+    public init?(until seconds: Double, now: Date) {
+        let left = seconds - now.timeIntervalSince1970
+        if left <= 0 { return nil }
+        let total = max(1, Int((left / 60).rounded()))
+        days = total / 1440
+        hours = (total % 1440) / 60
+        minutes = total % 60
+    }
+}
+
+extension SettingsClaudeAccount {
+    public var seenSignedIn: Bool { active == true || capturedAt != nil }
+}
+
+extension SettingsAccount {
+    public var hasSummary: Bool { !(summary ?? "").isEmpty }
+
+    /// The summary, or how to sign in when there is none.
+    public var summaryText: String { hasSummary ? summary ?? "" : signInExplanation ?? "" }
+
+    /// - Parameter quiet: An age up to this many seconds says nothing.
+    public func freshness(now: Date, quiet: Double = 10 * 60) -> SettingsReadingFreshness? {
+        if needsRenewal == true { return nil }
+        let read = lastReadAt.flatMap(SettingsRules.parseISO)
+        if let lastError, !lastError.isEmpty { return .failed(since: read, reason: lastError) }
+        guard let read else { return nil }
+        let elapsed = now.timeIntervalSince(read)
+        return elapsed <= quiet ? nil : .aged(ElapsedStep(seconds: elapsed))
     }
 }
 
@@ -227,6 +439,70 @@ public enum SettingsAccountRules {
     }
 }
 
+/// What a nearby device proved about itself.
+public enum SettingsDeviceProof: Sendable, Equatable {
+    case key
+    case address
+    case none
+}
+
+extension SettingsTrustDevice {
+    public var proofLevel: SettingsDeviceProof {
+        proof == "certificate" ? .key : proof == "callback" ? .address : .none
+    }
+
+    /// The person's label, else the name the device gives itself.
+    public var displayName: String? { [label, alias].compactMap { $0 }.first { !$0.isEmpty } }
+
+    /// Allowed, yet unable to prove its identity.
+    public var allowedUnverified: Bool { verified != true && state == "allow" }
+}
+
+public enum SettingsSharingStatus: Sendable, Equatable {
+    case off
+    case starting
+    case failed(String)
+    case visible(alias: String, devices: Int)
+
+    /// Nil while sharing is on but neither running nor failed.
+    public init?(enabled: Bool, share: SettingsShareState?) {
+        guard enabled else { self = .off; return }
+        guard let share else { self = .starting; return }
+        if let error = share.error, !error.isEmpty {
+            self = .failed(error)
+        } else if share.running {
+            self = .visible(alias: share.alias ?? "", devices: share.devices.count)
+        } else {
+            return nil
+        }
+    }
+}
+
+public enum SettingsChatLinkStatus: Sendable, Equatable {
+    case offline(sinceMs: Double?, reason: String)
+    case linked(chats: Int, lastOkMs: Double?)
+}
+
+extension SettingsChatLink {
+    public var status: SettingsChatLinkStatus {
+        if let error, !error.isEmpty { return .offline(sinceMs: lastErrorMs, reason: error) }
+        return .linked(chats: chats ?? 0, lastOkMs: lastOkMs)
+    }
+}
+
+extension SettingsChatRow {
+    /// Only a chat on this computer has an inbox to look into.
+    public var showsInbox: Bool { local == true && ((unread ?? 0) > 0 || (evicted ?? 0) > 0) }
+}
+
+/// The chats of one device, with the Codex ones cut to a limit.
+public struct SettingsChatSection: Sendable, Equatable {
+    public let device: String
+    public let claude: [SettingsChatRow]
+    public let codex: [SettingsChatRow]
+    public let codexCount: Int
+}
+
 /// The orders and names of the nearby page.
 public enum SettingsNearbyRules {
     /// Present devices first, then the most recently seen.
@@ -250,6 +526,21 @@ public enum SettingsNearbyRules {
         return local + seen.filter { !local.contains($0) }
     }
 
+    public static func sections(_ chats: [SettingsChatRow], codexLimit: Int) -> [SettingsChatSection] {
+        chatDevices(chats).map { device in
+            let here = chats.filter { ($0.device ?? "") == device }
+            let codex = here.filter { $0.kind == "codex" }
+            return SettingsChatSection(
+                device: device, claude: here.filter { $0.kind == "claude" },
+                codex: Array(codex.prefix(codexLimit)), codexCount: codex.count)
+        }
+    }
+
+    /// The time since a millisecond timestamp.
+    public static func age(_ ms: Double, now: Date = Date()) -> ElapsedStep {
+        ElapsedStep(seconds: now.timeIntervalSince1970 - ms / 1000)
+    }
+
     /// The last component of a path written with either separator, or empty.
     public static func folderName(_ path: String?) -> String {
         (path ?? "").split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
@@ -270,5 +561,31 @@ public enum SettingsSearchRules {
             return false
         }
         return true
+    }
+
+    /// The cards a search shows: a pinned row always, a foot line only as an alert under a shown
+    /// row, and no card without a row that matched. No words shows every card as it is.
+    public static func shown(_ cards: [SettingsCardSpec], page: String, words: [String]) -> [SettingsCardSpec] {
+        if words.isEmpty { return cards }
+        return cards.compactMap { card in
+            let rows = shownRows(card, page: page, words: words)
+            guard rows.contains(where: { !$0.isFoot && !$0.isPinned }) else { return nil }
+            return SettingsCardSpec(id: card.id, title: card.title, rows: rows)
+        }
+    }
+
+    private static func shownRows(_ card: SettingsCardSpec, page: String, words: [String]) -> [SettingsRowSpec] {
+        var kept: [SettingsRowSpec] = []
+        var anchor = true
+        for row in card.rows {
+            if row.isFoot {
+                if row.isAlert && anchor { kept.append(row) }
+            } else {
+                let shown = row.isPinned || matches("\(row.text) \(card.title) \(page)", words)
+                anchor = shown
+                if shown { kept.append(row) }
+            }
+        }
+        return kept
     }
 }

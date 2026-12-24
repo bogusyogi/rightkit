@@ -28,6 +28,25 @@ public struct NeedsField: Identifiable, Sendable, Equatable {
     public let choices: [String]
 
     public var id: String { name }
+
+    public var input: NeedsFieldInput {
+        if !choices.isEmpty { return .choice }
+        switch type {
+        case "boolean": return .flag
+        case "file": return .file
+        case "number": return .number
+        default: return .text
+        }
+    }
+}
+
+/// The control a field needs.
+public enum NeedsFieldInput: Sendable {
+    case choice
+    case flag
+    case file
+    case number
+    case text
 }
 
 public struct NeedsRequest: Identifiable, Sendable, Equatable {
@@ -37,6 +56,17 @@ public struct NeedsRequest: Identifiable, Sendable, Equatable {
     public let purpose: String
     public let fields: [NeedsField]
     public let expiresAt: Date?
+
+    public var presentation: NeedsPresentation {
+        kind.protected ? .protected : kind == .effectApproval ? .approval : .form
+    }
+}
+
+/// How a request is answered: only on a trusted screen, by one of the four answers, or by a form.
+public enum NeedsPresentation: Sendable {
+    case protected
+    case approval
+    case form
 }
 
 public enum NeedsAnswer: String, CaseIterable, Sendable {
@@ -124,10 +154,22 @@ public final class NeedsYouModel {
 
     public func key(_ request: NeedsRequest, _ field: NeedsField) -> String { "\(request.id)/\(field.name)" }
 
+    /// The typed value of a field, empty until something is typed.
+    public subscript(request: NeedsRequest, field: NeedsField) -> String {
+        get { values[key(request, field)] ?? "" }
+        set { values[key(request, field)] = newValue }
+    }
+
+    /// The value of a yes or no field.
+    public subscript(flag request: NeedsRequest, field: NeedsField) -> Bool {
+        get { self[request, field] == "true" }
+        set { self[request, field] = newValue ? "true" : "false" }
+    }
+
     public func canSubmit(_ request: NeedsRequest) -> Bool {
         if request.kind.protected || busy.contains(request.id) { return false }
         return request.fields.allSatisfy { field in
-            !field.required || !(values[key(request, field)] ?? "").isEmpty
+            !field.required || !self[request, field].isEmpty
         }
     }
 

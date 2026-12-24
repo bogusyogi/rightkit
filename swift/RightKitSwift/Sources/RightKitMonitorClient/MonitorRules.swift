@@ -92,3 +92,19 @@ public enum MonVolumeRules {
         return reclaimable >= 1e9 && reclaimable >= total * 0.02 ? reclaimable : nil
     }
 }
+
+/// What a machine's swap space reads.
+public enum MonSwap: Equatable, Sendable {
+    case unknown
+    /// The machine has no swap space.
+    case none
+    case space(used: Double?, total: Double)
+
+    public init(used: Double?, total: Double?) {
+        guard let total else {
+            self = .unknown
+            return
+        }
+        self = total == 0 ? .none : .space(used: used, total: total)
+    }
+}

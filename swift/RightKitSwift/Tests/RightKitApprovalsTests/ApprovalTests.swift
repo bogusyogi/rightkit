@@ -25,5 +25,29 @@ final class ApprovalTests: XCTestCase {
             XCTAssertEqual($0 as? ApprovalRefusal, .displayTooLarge)
         }
     }
+
+    func testOnlyOrdinaryOperationsOfferScopeWideGrants() {
+        XCTAssertEqual(ApprovalClass.ordinary.grants, [.once, .conversation, .alwaysHere])
+        for risky in [ApprovalClass.publication, .destruction, .spend, .running] {
+            XCTAssertEqual(risky.grants, [.once])
+        }
+    }
+
+    func testGuestSenderLabel() {
+        func label(_ name: String, _ role: String) -> String {
+            ChatConfirmRequest(
+                id: "i", messageID: "m", senderName: name, senderDeviceID: "d", senderRole: role, chat: "c",
+                summary: "s", requestedMs: 1, expires: .now, payloadHash: "h").senderLabel(guest: "cloud")
+        }
+        XCTAssertEqual(label("Jo (cloud)", "guest"), "Jo (cloud)")
+        XCTAssertEqual(label("Jo", "owner"), "Jo (owner)")
+    }
+
+    func testMandateRowsSkipEmptyFields() throws {
+        let operation = StructuredOperation(canonical: #"{"app":"pay","action":"mandate.exceeded","target":{"computer":"c"},"params":{"requested":"1200","currency":"EUR","cumulative_limit":"1000","period":"day","payee":"Shop"}}"#)
+        let rows = try XCTUnwrap(MandateExceeded(operation)).rows
+        XCTAssertEqual(rows.map(\.field), [.payee, .requested, .cumulativeLimit(period: "day")])
+        XCTAssertEqual(rows.map(\.value), ["Shop", "1200 EUR", "1000 EUR"])
+    }
 }
 #endif

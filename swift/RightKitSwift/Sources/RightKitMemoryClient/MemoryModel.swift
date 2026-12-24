@@ -44,6 +44,7 @@ public final class MemoryModel {
     private let refreshSeconds: Int
     private let logLines: Int
     private let notesLimit: Int
+    public let reviewPage: Int
 
     public private(set) var status: MemoryStatus?
     public private(set) var statusError: String?
@@ -66,8 +67,8 @@ public final class MemoryModel {
     public private(set) var prepared: MemoryReviewPrepared?
     public private(set) var prepareError: String?
     public private(set) var preparing = false
-    public var reviewOnlyUndecided = true
-    public var reviewShown: Int
+    public private(set) var reviewOnlyUndecided = true
+    public private(set) var reviewShown: Int
     public var editingID: String?
     public var editText = ""
 
@@ -92,6 +93,7 @@ public final class MemoryModel {
         self.refreshSeconds = refreshSeconds
         self.logLines = logLines
         self.notesLimit = notesLimit
+        self.reviewPage = reviewPage
         self.reviewShown = reviewPage
     }
 
@@ -195,6 +197,33 @@ public final class MemoryModel {
         } catch {
             prepareError = memoryErrorText(error)
         }
+    }
+
+    private var reviewPool: [MemoryReviewItem] {
+        let items = reviewList?.items ?? []
+        return reviewOnlyUndecided ? items.filter { $0.decision == nil } : items
+    }
+
+    /// The memories under review that are on screen.
+    public var reviewVisible: [MemoryReviewItem] { Array(reviewPool.prefix(reviewShown)) }
+
+    public var reviewLeft: Int { max(0, reviewPool.count - reviewShown) }
+
+    public func showMoreReview() { reviewShown += reviewPage }
+
+    public func filterReview(onlyUndecided: Bool) {
+        reviewOnlyUndecided = onlyUndecided
+        reviewShown = reviewPage
+    }
+
+    public func canSaveCorrection(of item: MemoryReviewItem) -> Bool {
+        reviewBusyID != item.id && editText != item.content
+            && !editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Whether the approved file would hold anything.
+    public var canPrepare: Bool {
+        !preparing && ((reviewList?.approved ?? 0) > 0 || (reviewList?.tombstones ?? 0) > 0)
     }
 
     public func startEditing(_ item: MemoryReviewItem) {

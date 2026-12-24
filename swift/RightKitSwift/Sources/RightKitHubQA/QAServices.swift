@@ -103,7 +103,7 @@ public final class RecordingPlatformServices: HubPlatformServices, @unchecked Se
         return chosenFolder
     }
 
-    public func chooseApp(prompt: String) async throws -> HubChosenApp? {
+    public func chooseApp(prompt: String, button: String) async throws -> HubChosenApp? {
         record("chooseApp \(prompt)")
         return chosenApp
     }

@@ -42,4 +42,15 @@ final class AgentLoopTests: XCTestCase {
                            AgentHistoryTooLong(turns: 121, limit: AgentLoop.maxExchangeTurns))
         }
     }
+
+    func testToolSchemasStayValidWithQuotesInTheNotes() throws {
+        let specs = AgentToolDescriptions(
+            computersList: "", chatList: "", chatRead: "", chatSend: "", sendText: "", sendFiles: "", threadRead: "",
+            queueTask: "", computerID: #"An "id""#, chatID: "a/b", turnLimit: "", fileIDs: "", taskText: "").specs
+        XCTAssertEqual(specs.count, 8)
+        for spec in specs {
+            XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(spec.schemaJSON.utf8)), spec.name)
+        }
+        XCTAssertTrue(specs[2].schemaJSON.contains(#""description":"a/b""#))
+    }
 }

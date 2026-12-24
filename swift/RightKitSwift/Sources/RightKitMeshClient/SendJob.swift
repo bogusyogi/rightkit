@@ -104,6 +104,12 @@ public final class SendJob {
         return now.timeIntervalSince(since) >= 3
     }
 
+    /// How much a pasted text holds. The lines are those with text, or nil when there is at most one.
+    public nonisolated static func size(of text: String) -> (characters: Int, lines: Int?) {
+        let lines = text.split(whereSeparator: \.isNewline).count
+        return (text.count, lines > 1 ? lines : nil)
+    }
+
     public func preparePaste(_ text: String) {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             phase = .notice(wording.nothingToPaste)

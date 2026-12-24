@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import UserNotifications
+#if os(iOS)
+import UIKit
+#endif
 
 /// Push permission, this device's token, and which peers already hold that token. The host names the
 /// defaults keys, registers with the system and talks to its peers.
@@ -8,6 +11,15 @@ import UserNotifications
 public final class PushRegistrar {
     public enum Status: Equatable, Sendable {
         case unknown, notAsked, denied, on
+    }
+
+    /// The Apple push service this build's tokens belong to.
+    public nonisolated static var environment: String {
+        #if DEBUG
+        return "development"
+        #else
+        return "production"
+        #endif
     }
 
     public private(set) var status: Status = .unknown
@@ -89,3 +101,22 @@ public final class PushRegistrar {
         }
     }
 }
+
+#if os(iOS)
+/// The app delegate that hands the system's token answers to `registrar`. The host sets it before the first
+/// registration.
+@MainActor
+public final class PushTokenDelegate: NSObject, UIApplicationDelegate {
+    public static var registrar: PushRegistrar?
+
+    public func application(_ application: UIApplication,
+                            didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Self.registrar?.didRegister(deviceToken: deviceToken)
+    }
+
+    public func application(_ application: UIApplication,
+                            didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Self.registrar?.didFail(error)
+    }
+}
+#endif
