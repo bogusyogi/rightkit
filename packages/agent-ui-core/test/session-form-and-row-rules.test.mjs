@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isRemovableAccount } from "../dist/lib/accounts/accounts.js";
-import { newSessionRequest } from "../dist/hooks/useNewSessionForm.js";
-import { formatScore, processOutputLine } from "../dist/lib/utils.js";
+import { canCreateSession, newSessionRequest } from "../dist/hooks/useNewSessionForm.js";
+import { dataUrl, formatScore, imageSource, processOutputLine } from "../dist/lib/utils.js";
 
 test("only a folder the person added can be removed", () => {
   assert.equal(isRemovableAccount({ source: "linked" }), true);
@@ -32,4 +32,16 @@ test("a process line is read under either name", () => {
 test("a score is shown with two decimals unless the host asks for more", () => {
   assert.equal(formatScore(0.5), "0.50");
   assert.equal(formatScore(-0.12345, 3), "-0.123");
+});
+
+test("a session is created with a folder, one at a time", () => {
+  assert.equal(canCreateSession({ workspaceRoot: "/w" }, false), true);
+  assert.equal(canCreateSession({ workspaceRoot: "  " }, false), false);
+  assert.equal(canCreateSession({ workspaceRoot: "/w" }, true), false);
+});
+
+test("an image attachment is drawn from its data URL, nothing else is", () => {
+  assert.equal(dataUrl("text/plain", "AAAA"), "data:text/plain;base64,AAAA");
+  assert.equal(imageSource({ type: "image", mimeType: "image/png", data: "AAAA" }), "data:image/png;base64,AAAA");
+  assert.equal(imageSource({ type: "file", mimeType: "text/plain", data: "AAAA" }), undefined);
 });
