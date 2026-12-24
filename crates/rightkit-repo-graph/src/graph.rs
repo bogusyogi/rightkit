@@ -442,15 +442,15 @@ pub struct ScanDisposition {
 
 const MAX_SCAN_ERROR_DETAIL_CHARS: usize = 256;
 
-fn record_scan_skip(
-    report: &mut ScanReport,
-    path: String,
-    reason: &str,
-    detail: impl std::fmt::Display,
-) {
-    report.traversal_truncated = true;
-    report.truncation_reasons.push(reason.into());
-    let detail = detail.to_string();
+/// An entry this user may not read, or one that went away during the walk, is left out like an
+/// oversized file: the scan is still complete, for no later scan could read it either. An incomplete
+/// one would refuse every refresh of the repository. Any other error may hide readable source.
+fn record_scan_skip(report: &mut ScanReport, path: String, reason: &str, error: std::io::Error) {
+    if !crate::watch::unreadable(&error) {
+        report.traversal_truncated = true;
+        report.truncation_reasons.push(reason.into());
+    }
+    let detail = error.to_string();
     let detail: String = detail.chars().take(MAX_SCAN_ERROR_DETAIL_CHARS).collect();
     report.skipped.push(ScanDisposition {
         path,

@@ -3333,7 +3333,7 @@ fn names_left_out_source(
     if kind == Some(EventKind::Delete) {
         return Ok(false);
     }
-    let named = pending
+    let mut named = pending
         .iter()
         .filter_map(Value::as_str)
         .map(graph::normalize_path);
@@ -3343,31 +3343,22 @@ fn names_left_out_source(
             .get("renameTo")
             .and_then(Value::as_str)
             .map(graph::normalize_path)
-            .or_else(|| named.last());
-        return Ok(target.is_some_and(|path| scan_leaves_out(&root.join(path))));
+            .or_else(|| named.next_back());
+        return match target {
+            Some(path) => Ok(stable_explicit_file(root, &path)?.is_none()),
+            None => Ok(false),
+        };
     }
     for path in named {
-        if scan_leaves_out(&root.join(&path)) && view.file_hash(&path)?.is_some() {
+        if view.file_hash(&path)?.is_some() && stable_explicit_file(root, &path)?.is_none() {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-/// Whether the full scan skips this path for what the file system says about it.
-fn scan_leaves_out(path: &Path) -> bool {
-    match fs::metadata(path) {
-        Ok(metadata) if metadata.is_file() => {
-            metadata.len() > MAX_SOURCE_FILE_BYTES
-                || fs::File::open(path).is_err_and(|error| crate::watch::unreadable(&error))
-        }
-        Ok(_) => false,
-        Err(error) => crate::watch::unreadable(&error),
-    }
-}
-
-/// The file's record, or `None` for one the full scan leaves out: gone, unreadable or over the size
-/// limit.
+/// The file's record, or `None` for a path the full scan has no file for: gone, a folder now,
+/// unreadable, over the size limit, or code that is not text.
 fn stable_explicit_file(
     root: &Path,
     path: &str,
@@ -3376,7 +3367,11 @@ fn stable_explicit_file(
     let read = match stable_read_with_limit(&absolute, MAX_SOURCE_FILE_BYTES) {
         Ok(read) => read,
         Err(StableReadError::TooLarge { .. }) => return Ok(None),
-        Err(StableReadError::Io(error)) if crate::watch::unreadable(&error) => return Ok(None),
+        Err(StableReadError::Io(error))
+            if crate::watch::unreadable(&error) || absolute.is_dir() =>
+        {
+            return Ok(None)
+        }
         Err(error) => {
             return Err(BlueprintError::new(
                 "blueprint_incremental_read_failed",
@@ -3389,6 +3384,9 @@ fn stable_explicit_file(
             "blueprint_incremental_unstable",
             format!("source changed during stable read: {path}"),
         ));
+    }
+    if graph::is_code_path(path) && read.bytes.contains(&0) {
+        return Ok(None);
     }
     let text = String::from_utf8_lossy(&read.bytes).into_owned();
     Ok(Some(graph::FileRecord {

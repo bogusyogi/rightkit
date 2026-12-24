@@ -491,7 +491,7 @@ fn a_one_file_edit_rewrites_its_referrer_and_stores_the_hashes_a_full_build_stor
 fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
     use_shared_state();
     let root = scratch("repo-left-out");
-    for name in ["keep", "grows", "goes", "closes"] {
+    for name in ["keep", "grows", "goes", "folder", "binary", "closes"] {
         write(
             &root,
             &format!("src/{name}.rs"),
@@ -522,6 +522,15 @@ fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
     refresh(&root, "modify", &["src/goes.rs"]);
     assert!(!stored_hashes(&root).contains_key("src/goes.rs"));
 
+    fs::remove_file(root.join("src/folder.rs")).expect("remove file");
+    fs::create_dir(root.join("src/folder.rs")).expect("a folder of that name");
+    refresh(&root, "modify", &["src/folder.rs"]);
+    assert!(!stored_hashes(&root).contains_key("src/folder.rs"));
+
+    write(&root, "src/binary.rs", "pub fn binary() {}\0");
+    refresh(&root, "modify", &["src/binary.rs"]);
+    assert!(!stored_hashes(&root).contains_key("src/binary.rs"));
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -534,8 +543,46 @@ fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
         }
     }
 
-    write(&root, "src/keep.rs", "pub fn keep() {}\npub fn later() {}\n");
+    write(
+        &root,
+        "src/keep.rs",
+        "pub fn keep() {}\npub fn later() {}\n",
+    );
     let later = refresh(&root, "modify", &["src/keep.rs"]);
     assert_ne!(later["refreshMode"], "incremental_noop");
     assert!(stored_hashes(&root).contains_key("src/keep.rs"));
+}
+
+/// A graph built beside a folder the user may not read counted as incomplete, and an incomplete
+/// graph refuses every refresh.
+#[cfg(unix)]
+#[test]
+fn a_repository_with_an_unreadable_folder_still_refreshes() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use_shared_state();
+    let root = scratch("repo-closed-folder");
+    write(&root, "src/a.rs", "pub fn alpha() {}\n");
+    write(&root, "closed/b.rs", "pub fn beta() {}\n");
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "fixture"]);
+    let mode = |mode: u32| {
+        fs::set_permissions(root.join("closed"), fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    mode(0);
+    let built = cli::run_one_shot(
+        "closed-build",
+        Operation::Build,
+        root.to_string_lossy(),
+        None,
+    );
+    let complete = built
+        .result
+        .as_ref()
+        .map(|result| result["complete"].clone());
+    write(&root, "src/a.rs", "pub fn alpha() {}\npub fn gamma() {}\n");
+    refresh(&root, "modify", &["src/a.rs"]);
+    mode(0o755);
+    assert!(built.ok, "build failed: {:?}", built.error);
+    assert_eq!(complete, Some(json!(true)));
 }

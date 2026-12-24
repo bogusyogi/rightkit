@@ -180,7 +180,9 @@ fn is_ignore_rules_path(path: &str) -> bool {
 pub(crate) fn unreadable(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
-        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::NotADirectory
+            | std::io::ErrorKind::PermissionDenied
     )
 }
 
