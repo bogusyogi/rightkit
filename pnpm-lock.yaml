@@ -1379,9 +1379,6 @@ importers:
       '@rightkit/logs':
         specifier: workspace:^
         version: link:../logs
-      '@rightkit/media-ui':
-        specifier: workspace:^
-        version: link:../media-ui
       '@rightkit/onboarding':
         specifier: workspace:^
         version: link:../onboarding
@@ -1400,9 +1397,6 @@ importers:
       '@tauri-apps/api':
         specifier: ^2.12.4
         version: 2.12.4
-      tailwindcss:
-        specifier: ^4.3.3
-        version: 4.3.3
     devDependencies:
       '@types/node':
         specifier: ^26.6.6

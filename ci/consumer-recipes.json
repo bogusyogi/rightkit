@@ -2062,7 +2062,6 @@
         "./lib/generate-form",
         "./lib/job-actions",
         "./lib/model-management",
-        "./lib/production-stack-builders",
         "./lib/spend-caps",
         "./package.json",
         "./views/panels/approval-settings",
@@ -2079,7 +2078,6 @@
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.2",
           "@rightkit/logs": "0.1.6",
-          "@rightkit/media-ui": "0.3.13",
           "@rightkit/onboarding": "0.6.5",
           "@rightkit/platform-ui": "0.4.1",
           "@rightkit/react-shell": "0.7.4",
@@ -2088,14 +2086,13 @@
           "@rightkit/theme": "0.3.3"
         },
         "declaredOnly": [
-          "@tauri-apps/api",
-          "tailwindcss"
+          "@tauri-apps/api"
         ]
       },
       "files": {
-        "ci/consumers/npm/media-gen-ui/README.md": "dcf3ce199d17bbddfabcdf728b9c0b140e5719bed1ec7a1092995541c1d99cd0",
-        "ci/consumers/npm/media-gen-ui/consumer.mjs": "e9299dae499c480c209e03d87ba704d2fa635da3b21c7cbc829122170b61c0d6",
-        "ci/consumers/npm/media-gen-ui/package.json": "7cffcaa44bc46118c105dff0ea789b1ae6f4814d16da9df54e4b96389ff5e0c7",
+        "ci/consumers/npm/media-gen-ui/README.md": "17de6653f1c526d05ed5fe663ccaf91aadf0e0efd6e9e6dbdf52ade71a7951be",
+        "ci/consumers/npm/media-gen-ui/consumer.mjs": "439a9fa2c4b434f198fc1a5c8a609f1c865ab94e02d2bbf2fde7da31cecacb0d",
+        "ci/consumers/npm/media-gen-ui/package.json": "4efd95bb53ba598f2bee1f760eda427834dd2a60ae03565e8c367a1718e1c14a",
         "ci/consumers/npm/media-gen-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }

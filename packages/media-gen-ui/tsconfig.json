@@ -35,6 +35,7 @@
     "src/test/**",
     "src/tests/**",
     "src/components/**",
+    "src/lib/production-stack-builders.ts",
     "src/views/**/*.tsx"
   ]
 }

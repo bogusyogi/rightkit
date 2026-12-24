@@ -40,10 +40,6 @@
       "types": "./dist/lib/fal-consent.d.ts",
       "import": "./dist/lib/fal-consent.js"
     },
-    "./lib/production-stack-builders": {
-      "types": "./dist/lib/production-stack-builders.d.ts",
-      "import": "./dist/lib/production-stack-builders.js"
-    },
     "./views/rentals-logic": {
       "types": "./dist/views/rentals-logic.d.ts",
       "import": "./dist/views/rentals-logic.js"
@@ -74,14 +70,12 @@
   ],
   "dependencies": {
     "@rightkit/logs": "workspace:^",
-    "@rightkit/media-ui": "workspace:^",
     "@rightkit/onboarding": "workspace:^",
     "@rightkit/platform-ui": "workspace:^",
     "@rightkit/react-shell": "workspace:^",
     "@rightkit/settings-ui": "workspace:^",
     "@rightkit/tauri-shell": "workspace:^",
-    "@tauri-apps/api": "^2.12.4",
-    "tailwindcss": "^4.3.3"
+    "@tauri-apps/api": "^2.12.4"
   },
   "peerDependencies": {
     "react": ">=18 <21",

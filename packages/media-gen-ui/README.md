@@ -51,6 +51,6 @@ Hosts bundle this package with Vite (the build keeps extensionless relative impo
 stylesheet. A host renders its own screens inside `AppStateProvider` (`lib/app-state`) and the
 `@rightkit/react-shell` confirm provider (`lib/confirm`).
 
-Not in the root barrel (import them by subpath): `lib/model-management`, `lib/production-stack-builders`,
+Not in the root barrel (import them by subpath): `lib/model-management`,
 `views/rentals-logic`, `views/template-swap-logic`, `views/panels/character-lock`,
 `views/panels/video-quality`.

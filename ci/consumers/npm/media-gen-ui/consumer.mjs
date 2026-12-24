@@ -8,7 +8,7 @@ const recipeId = 'media-gen-ui-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./lib/engine-error", "./lib/fal-consent", "./lib/gen-params", "./lib/generate-form", "./lib/job-actions", "./lib/model-management", "./lib/production-stack-builders", "./lib/spend-caps", "./package.json", "./views/panels/approval-settings", "./views/panels/character-lock", "./views/panels/video-quality", "./views/rentals-logic", "./views/template-swap-logic"];
+const surface = [".", "./lib/engine-error", "./lib/fal-consent", "./lib/gen-params", "./lib/generate-form", "./lib/job-actions", "./lib/model-management", "./lib/spend-caps", "./package.json", "./views/panels/approval-settings", "./views/panels/character-lock", "./views/panels/video-quality", "./views/rentals-logic", "./views/template-swap-logic"];
 const expected = ["setHostAppName", "hostAppName", "setMediaGenClient", "tauriClient", "setHostBrands", "retryJob", "needsFalUploadConfirmation"];
 
 try {
