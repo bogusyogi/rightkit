@@ -43,6 +43,10 @@ final class BarRulesTests: XCTestCase {
         XCTAssertNil(RightKitCutoutRest.offsetToKeep(5, isHeldOff: true))
         XCTAssertEqual(RightKitCutoutRest.offsetToKeep(5, isHeldOff: false), 5)
     }
+    func testOnlyABarNotHeldOffIsRelocatedOnRelease() {
+        XCTAssertFalse(RightKitCutoutRest.relocatesOnRelease(isHeldOff: true))
+        XCTAssertTrue(RightKitCutoutRest.relocatesOnRelease(isHeldOff: false))
+    }
 
     @MainActor
     private func carry(to position: CGFloat, from edge: RightKitScreenEdge) -> (CGFloat, [String]) {
