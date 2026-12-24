@@ -16,22 +16,21 @@ import type { StoreGet } from "../../mk.js";
 
 const TRUST_RANK: Record<TrustLevel, number> = { info: 0, warn: 1, danger: 2 };
 
-/** The trust check of the newest message of every other sender, as one report: a later message in a
- *  known conversation is checked like the first. Null when nothing could be checked. */
-async function trustOfSenders(msgs: ThreadMessage[], accountId: string): Promise<TrustReport | null> {
-  const newest = new Map<string, ThreadMessage>();
-  for (const m of msgs) {
-    if (!m.draft && m.from_addr.toLowerCase() !== accountId.toLowerCase()) newest.set(m.from_addr.toLowerCase(), m);
+/** Check every received message for trust, newest first and one at a time, handing over one report
+ *  of everything found as it grows. Only what the account sent is skipped: a From address can be
+ *  forged. Stops when the conversation is closed. */
+async function checkTrust(msgs: ThreadMessage[], isOpen: () => boolean, show: (report: TrustReport) => void) {
+  let level: TrustLevel = "info";
+  const findings = new Map<string, TrustReport["findings"][number]>();
+  for (const m of [...msgs].reverse()) {
+    if (m.draft || m.sent) continue;
+    const report = await trustCheck(m.from_addr, m.from_name, m.reply_to, m.body).catch(() => null);
+    if (!isOpen()) return;
+    if (!report) continue;
+    if (TRUST_RANK[report.level] > TRUST_RANK[level]) level = report.level;
+    for (const finding of report.findings) findings.set(`${finding.level} ${finding.message}`, finding);
+    show({ level, findings: [...findings.values()] });
   }
-  const reports = await Promise.all(
-    [...newest.values()].map((m) => trustCheck(m.from_addr, m.from_name, m.reply_to, m.body).catch(() => null)),
-  );
-  const found = reports.filter((r) => r !== null);
-  if (found.length === 0) return null;
-  return {
-    level: found.reduce<TrustLevel>((worst, r) => (TRUST_RANK[r.level] > TRUST_RANK[worst] ? r.level : worst), "info"),
-    findings: found.flatMap((r) => r.findings),
-  };
 }
 
 export async function openThreadAction(get: StoreGet, t: Thread) {
@@ -96,9 +95,7 @@ export async function openThreadAction(get: StoreGet, t: Thread) {
           })
           .catch(() => {});
       });
-    void trustOfSenders(msgs, t.account_id).then((report) => {
-      if (report && isCurrentThread()) s.setTrustReport(report);
-    });
+    void checkTrust(msgs, isCurrentThread, s.setTrustReport);
     msgs
       .filter((m) => m.has_attachments)
       .forEach((m) => {

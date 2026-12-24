@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { openThreadAction } from "../src/store/actions/mail/openThread";
 import { imagesShownFor } from "../src/lib/imageTrust";
 
-const message = (id: string, from: string) => ({
+const message = (id: string, from: string, over: Record<string, unknown> = {}) => ({
   message_id: id, from_name: from, from_addr: from, reply_to: null, to_addrs: "me@example.com",
   body: "", is_html: false, has_attachments: false, draft: false, unread: false,
 });

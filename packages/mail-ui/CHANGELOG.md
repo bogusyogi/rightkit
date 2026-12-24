@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- The trust check covers every received message of a conversation, one at a time; only mail the account actually sent is skipped, so a forged mail from your own address is checked. Not compiled.
 - The vacation reply's End date is its last day: it used to stop at the start of that day. Not compiled.
 - Remote images are decided for each message by its own sender's rule, and the trust check covers every sender in the conversation, not only the first message's. Not compiled.
 - New message uses the chosen Default From only in an account that can send as it, and a message's signature comes from its own account: account B no longer sends from account A's address or with A's signature. Not compiled.
