@@ -13,21 +13,21 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rightkit_sync::adapter::Rows;
-use rightkit_sync::cipher::{CipherKey, EncryptingBackend, VersionedKeyProvider, sealed_version};
+use rightkit_sync::cipher::{sealed_version, CipherKey, EncryptingBackend, VersionedKeyProvider};
 use rightkit_sync::drive::{DriveAuth, DriveBackend, DriveConfig, DriveTokenSource};
-use rightkit_sync::families::{Family, FamilyItem, FamilyMapper, sync_config};
+use rightkit_sync::families::{sync_config, Family, FamilyItem, FamilyMapper};
 use rightkit_sync::runtime::{
-    ConsentError, KeyedAuth, SharedStatus, family_word, outcome_word, spawn_pass_thread,
+    family_word, outcome_word, spawn_pass_thread, ConsentError, KeyedAuth, SharedStatus,
 };
 use rightkit_sync::{
     Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, RawRecord, SyncConfig,
     SyncEngine, SyncEngineBuilder, SyncError, SyncResult,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::{
     Deadman, Delivery, HostKeys, KeyId, KeyManager, KeyProvider, LocalCopy, NoticeOutcome,
-    REVOKED_ZONE, Revocation, RevokeWipe, SyncKeys, ZoneKey, ZoneKeys,
+    Revocation, RevokeWipe, SyncKeys, ZoneKey, ZoneKeys, REVOKED_ZONE,
 };
 
 /// A refused call: an error code and its message.

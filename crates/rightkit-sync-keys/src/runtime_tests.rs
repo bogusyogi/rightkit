@@ -327,11 +327,9 @@ fn a_wipe_mark_unreadable_at_start_is_read_again_with_sync_off() {
     share_key(owner, target);
     let notice = wipe_notice(owner, target);
     target.blocked.store(true, Ordering::SeqCst);
-    assert!(
-        runtime
-            .on_peer("locked-owner", "sync.wipe", &notice)
-            .is_err()
-    );
+    assert!(runtime
+        .on_peer("locked-owner", "sync.wipe", &notice)
+        .is_err());
     target.blocked.store(false, Ordering::SeqCst);
     target.sync.store(false, Ordering::SeqCst);
 
