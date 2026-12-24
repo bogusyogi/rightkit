@@ -297,8 +297,9 @@ mod tests {
     /// The body of a page is one line once its whitespace is collapsed.
     #[test]
     fn an_article_that_says_terms_or_share_keeps_its_text() {
-        let body =
-            "The company agreed the terms of the deal and will share a | b | c | d | e. ".repeat(8);
+        let body = "The company agreed the terms of the deal and will share the results. "
+            .repeat(8)
+            + "The options were a | b | c | d | e.";
         let page = article_extract_from_html(
             "https://example.com/a",
             "https://example.com/a".to_string(),

@@ -2,7 +2,7 @@
 
 ## 0.1.3
 
-- An article keeps its text when it contains a word such as "terms", "share" or "related", or a few `|`. The boilerplate rule took a page's whole text, which is one line, for a boilerplate line. It now applies to lines of up to 150 characters, and the menu rule to lines with a bar at least every 40 characters.
+- An article keeps its text when it contains a word such as "terms", "share" or "related", or a few `|`. The boilerplate rule took a page's whole text, which is one line, for a boilerplate line. It now removes only lines of up to 150 characters, and the menu rule only lines with a bar at least every 40 characters.
 
 ## 0.1.2
 
