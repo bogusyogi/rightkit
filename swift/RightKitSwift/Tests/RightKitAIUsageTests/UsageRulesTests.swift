@@ -138,7 +138,7 @@ private final class StubSource: UsageSource {
     var error: UsageSourceError?
     var displayName: String { id }
     var glyphName: String { id }
-    var signInRoute: UsageSignInRoute { .modal }
+    var signInRoute: UsageSignInRoute { .modal(name: "") }
 
     init(id: String) { self.id = id }
 

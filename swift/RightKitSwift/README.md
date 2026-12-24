@@ -45,6 +45,8 @@ minimum deployment targets of iOS 17 and macOS 14.
 | `RightKitHubQA` | Scripted `QAEngineClient`, `RecordingPlatformServices`, `InMemorySettingsStore` and a component gallery for QA runs. Release builds never link it. |
 | `RightKitSystem` | macOS system services (empty on iOS): `RightKitProcesses` (running apps, Dock apps, launch/terminate/activate `AsyncStream`, kernel process table by executable suffix, pid liveness with start-time check, `stop`), `RightKitBoundedProcess` (timeout and capped output), `RightKitSupervisedChild` (restart backoff, crash latch, rotated stderr log via `RightKitChildLog`), `RightKitBanners` (Notification Center banners, presenter, permission asked only when undetermined) with `RightKitThresholdTracker`, `RightKitLoginItem` (`SMAppService`, optional install-path rule), `RightKitPermissionProbes` (silent status reads and the standard system prompts), `RightKitRuntime` (test-host detection and real-data guards). |
 
+`RightKitAIUsage` builds the vendored Zstandard decoder (`Sources/CRightKitZstd`, BSD-3-Clause). An app that links it ships that licence's notice.
+
 ## RightKitLicense configuration (0.3.5)
 
 `LicenseVerifier` reads the entitlement scope from the signed `entitlement_scope` claim (the key
