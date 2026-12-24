@@ -227,8 +227,8 @@ test("the answer to a save does not land in another folder's memory file", async
     release();
     await saving;
   });
-  await act(async () => api.reRead());
-  assert.equal(api.content, "other folder");
+  await until(() => api.content === "other folder");
+  assert.equal(api.status, "ready");
   assert.equal(disk, "first");
 });
 
@@ -262,4 +262,38 @@ test("keeping the memory draft replaces only the version that was shown", async 
   await act(async () => api.keepLocal());
   await act(async () => { assert.equal((await api.save()).kind, "saved"); });
   assert.equal(disk, "mine");
+});
+
+test("a queued save never replaces what someone else wrote after the first one", async () => {
+  for (const [hook, type] of [[editor, (text) => api.setContent(text)], [memory, (text) => api.edit(text)]]) {
+    disk = "opened";
+    __resetEditorBuffers();
+    await open(hook);
+    await act(async () => type("one"));
+    let release;
+    holdPut = new Promise((resolve) => { release = resolve; });
+    afterPut = () => { disk = "someone else"; afterPut = () => {}; };
+    let first;
+    let second;
+    await act(async () => { first = api.save(); });
+    await act(async () => { second = api.save(); });
+    await act(async () => {
+      release();
+      assert.deepEqual([(await first).kind, (await second).kind], ["saved", "stale"]);
+    });
+    assert.equal(disk, "someone else");
+    assert.equal(api.remoteConflict.content, "someone else");
+    if (hook === editor) await act(async () => root.unmount());
+  }
+});
+
+test("a memory draft typed back to the opened text still meets a changed file as a conflict", async () => {
+  await open(memory);
+  await act(async () => api.edit("opened!"));
+  await act(async () => api.edit("opened"));
+  disk = "someone else";
+  await act(async () => api.reload());
+  await until(() => api.status === "stale");
+  assert.equal(api.remoteConflict.content, "someone else");
+  assert.equal(api.content, "opened");
 });

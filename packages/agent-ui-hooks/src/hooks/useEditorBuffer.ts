@@ -240,18 +240,18 @@ export function useEditorBuffer({
         );
         try {
           const refreshed = await getWorkspaceFile(config, workspaceRoot, path);
-          if (getEditorBuffer(stableBufferId)?.content === current.content) {
+          if (refreshed.fingerprint !== saved.fingerprint) {
+            // Someone else wrote in between: that is a conflict, also when nothing was typed since.
+            markSaved(stableBufferId, saved, current.content);
+            preserveDirtyRemote(stableBufferId, refreshed);
+            show("stale");
+          } else if (getEditorBuffer(stableBufferId)?.content === current.content) {
             hydrate(stableBufferId, refreshed);
             show(mapKind(refreshed.kind));
           } else {
             // Typed while the save ran: the typed text stays a draft on top of what was saved.
             markSaved(stableBufferId, saved, current.content);
-            if (refreshed.fingerprint === saved.fingerprint) {
-              show("ready");
-            } else {
-              preserveDirtyRemote(stableBufferId, refreshed);
-              show("stale");
-            }
+            show("ready");
           }
         } catch (error) {
           markSaved(stableBufferId, saved, current.content);

@@ -2,7 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
-- Text typed while a save runs is no longer lost in `useEditorBuffer` and `useMemoryFiles`: a save is done with the text it sent, and the rest stays a draft. A save that is refused because the file changed shows the file as it is now, so "re-read" no longer brings back the text that was opened. `useWorkspaceFile().save` takes `typedSince`.
+- Text typed while a save runs is no longer lost in `useEditorBuffer` and `useMemoryFiles`: a save is done with the text it sent, and the rest stays a draft. A save that is refused because the file changed shows the file as it is now, so "re-read" no longer brings back the text that was opened. A file someone else changed right after the save is a conflict.
 - `useWorkspaceFile` has `keepLocal`, and `refresh` no longer replaces text the user is typing (`isDirty`): a changed file is a conflict. Saves of one file run one after another, so a quick second save is not refused, and the answer to a save no longer lands in a file opened since.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New hooks `useWorkbenchDerivations` and `app/useDeeplinkQueue`; new `useWorktreeProject`.

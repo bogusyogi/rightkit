@@ -28,11 +28,7 @@ export interface UseWorkspaceFileResult {
   keepLocal: () => Promise<void>;
   save: (
     content: string,
-    options?: {
-      baseRevision?: string | null;
-      /** Whether the user typed since `content` was sent. */
-      typedSince?: () => boolean;
-    },
+    options?: { baseRevision?: string | null },
   ) => Promise<WorkspaceFileSaveOutcome>;
 }
 
@@ -131,7 +127,7 @@ export function useWorkspaceFile({
   const saveNow = useCallback(
     async (
       content: string,
-      options: { baseRevision?: string | null; typedSince?: () => boolean } = {},
+      options: { baseRevision?: string | null } = {},
     ): Promise<WorkspaceFileSaveOutcome> => {
       if (!config) return { kind: "unsupported", reason: "daemon offline" };
       const shown = () => targetRef.current === target;
@@ -162,8 +158,8 @@ export function useWorkspaceFile({
         try {
           const refreshed = await getWorkspaceFile(config, workspaceRoot, path);
           if (!shown()) return { kind: "saved", response: next };
-          if (options.typedSince?.() && refreshed.fingerprint !== next.fingerprint) {
-            // Someone else wrote in between: the draft stands on what was saved, not on that.
+          if (refreshed.fingerprint !== next.fingerprint) {
+            // Someone else wrote in between. A draft or a queued save stands on what was saved, not on that.
             adopt(saved, refreshed);
             setStatus("stale");
             return { kind: "saved", response: next };
