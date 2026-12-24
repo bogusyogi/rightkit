@@ -2987,7 +2987,9 @@ impl SessionState {
             DaemonEvent::AssistantCompleted { text } => {
                 let shown = std::mem::take(&mut self.answer_before_user_row);
                 let text = rightkit_terminal_ui::render::sanitize(text);
-                transcript.complete_assistant(text.strip_prefix(&shown).unwrap_or(&text));
+                // A retried answer streams a blank line first that the completed text lacks.
+                let rest = text.trim_start().strip_prefix(shown.trim_start());
+                transcript.complete_assistant(rest.unwrap_or(&text));
             }
             DaemonEvent::ReasoningDelta { token } => match self.live_cells.last_mut() {
                 Some(LiveCell::Reasoning {
