@@ -911,8 +911,8 @@ mod imp {
 
     /// What a press, click or key lands on, for the submit, buy, send and delete check.
     enum Landing<'a> {
-        /// An element with its role and (redacted) name.
-        Known(&'a str, &'a str),
+        /// An element with its (redacted) name.
+        Known(&'a str),
         /// Nothing could be resolved, or an unlabelled control: the owner is asked.
         Unknown,
     }
@@ -923,7 +923,7 @@ mod imp {
         match node {
             None => Landing::Unknown,
             Some((role, name)) if name.is_empty() && !inert_role(role) => Landing::Unknown,
-            Some((role, name)) => Landing::Known(role, name),
+            Some((_, name)) => Landing::Known(name),
         }
     }
 
@@ -2376,7 +2376,7 @@ mod imp {
             _ => keyed.pressed.map(landing_of),
         };
         let landed_name: Option<&str> = match &landing {
-            Some(Landing::Known(_, name)) => Some(*name),
+            Some(Landing::Known(name)) => Some(*name),
             _ => None,
         };
         // A label that reads as a risky act is named to the user and confirmed by the approval.
@@ -2395,7 +2395,7 @@ mod imp {
             (Action::Keys(_) | Action::TypeText(_) | Action::SetValue(_), _) => {
                 keyed.press_asks || keyed.shortcut
             }
-            (_, Some(Landing::Known(_, name))) => sensitive::submit_label(name),
+            (_, Some(Landing::Known(name))) => sensitive::submit_label(name),
             (_, Some(Landing::Unknown)) => true,
             _ => false,
         };
