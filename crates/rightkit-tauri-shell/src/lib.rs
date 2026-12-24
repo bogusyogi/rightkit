@@ -80,6 +80,8 @@ pub mod frameless;
 pub mod harden;
 #[cfg(feature = "host-services")]
 pub mod host;
+#[cfg(feature = "companion")]
+pub mod hub_notices;
 pub mod hub_window;
 pub mod idle;
 #[cfg(feature = "image-pixels")]
@@ -106,6 +108,8 @@ pub mod menubar_helper;
 pub mod modules;
 pub mod nav;
 pub mod notify;
+#[cfg(feature = "resident-attach")]
+pub mod open_main;
 pub mod open_paths;
 pub mod open_url;
 pub mod opener;
