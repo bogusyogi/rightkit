@@ -2,6 +2,7 @@
 
 ## 0.2.1 (unpublished)
 
+- `createI18n` returns `useLocaleChoice` and `dateLocale`. Moved from an app; additive. Written, not compiled.
 - Issue #416 (Pulse Windows port): the Rust pair `rightkit-i18n` now loads these catalogs in native code. No change to the TypeScript runtime.
 
 ## 0.2.0 (2026-10-17)

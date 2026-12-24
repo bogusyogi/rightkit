@@ -1,0 +1,11 @@
+[package]
+name = "rightkit-content-views-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-content-views = { version = "=0.1.0" }
+tauri = { version = "2", default-features = false, features = ["test"] }

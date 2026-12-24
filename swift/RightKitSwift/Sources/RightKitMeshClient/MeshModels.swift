@@ -16,6 +16,18 @@ public enum Harness: Sendable, Hashable, Codable {
     }
 }
 
+extension Harness {
+    /// The harness's own name. A kind this build does not know is shown with its first letter raised.
+    public var displayName: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        case .muse: "Muse"
+        case .other(let kind): String(kind.prefix(1)).uppercased() + String(kind.dropFirst())
+        }
+    }
+}
+
 public enum Platform: String, Sendable, Codable {
     case mac = "Mac", windows = "Dell", server = "Server"
 
@@ -48,6 +60,23 @@ public struct Peer: Identifiable, Sendable, Hashable, Codable {
         self.platform = platform
         self.online = online
         self.alias = alias
+    }
+}
+
+extension Peer {
+    /// The name to show where space is short: the alias, else the name of the first of `knownHosts` whose key the
+    /// computer's name contains (keys in lower case), else its own name without `.local`, a Windows domain or hyphens.
+    public func shortName(knownHosts: KeyValuePairs<String, String>) -> String {
+        if let alias = alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty { return alias }
+        let raw = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = raw.lowercased()
+        if let known = knownHosts.first(where: { lower.contains($0.key) }) { return known.value }
+        var base = raw
+        if lower.hasSuffix(".local") { base = String(raw.dropLast(6)) }
+        if platform == .windows {
+            return base.split(separator: ".").first.map(String.init) ?? base
+        }
+        return base.replacingOccurrences(of: "-", with: " ")
     }
 }
 
@@ -272,6 +301,18 @@ public struct ClaudeAccountUsage: Decodable, Sendable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, label, limits
         case ageSeconds = "age_seconds"
+    }
+}
+
+extension ClaudeAccountUsage {
+    /// The account's readable limits on one line, with the reading's age in whole minutes.
+    public func line(noReading: String, age: (_ minutes: Int) -> String) -> String {
+        let read = limits.compactMap { limit -> String? in
+            guard let name = limit.label, let used = limit.usedPercent else { return nil }
+            return "\(name) \(Int(used.rounded()))%"
+        }
+        guard !read.isEmpty else { return "\(label): \(noReading)" }
+        return "\(label): \(read.joined(separator: ", "))\(ageSeconds.map { age($0 / 60) } ?? "")"
     }
 }
 

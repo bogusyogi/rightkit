@@ -233,8 +233,12 @@ pub fn unread_counts(conn: &Connection) -> Result<UnreadCounts, String> {
              WHERE tl.account_id = t.account_id AND tl.thread_id = t.id
                AND tl.label = 'INBOX'
            )
+           AND NOT EXISTS(
+             SELECT 1 FROM snoozes s
+             WHERE s.account_id = t.account_id AND s.thread_id = t.id AND s.until_ms > ?1
+           )
          GROUP BY t.account_id",
-        [],
+        [now_ms()],
         "unread",
         |r| {
             Ok(AccountCount {

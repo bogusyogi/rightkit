@@ -69,7 +69,8 @@ pub enum SourceFormat {
     LastpassCsv,
     /// Dashlane's CSV exports: passwords, secure notes, payment cards and identities, told apart by header.
     DashlaneCsv,
-    /// Keeper's CSV export, which has no header row: title, login, password, URL, notes, then name and value pairs.
+    /// Keeper's CSV export, which has no header row: folder, title, login, password, URL, notes, shared folder,
+    /// then name and value pairs.
     KeeperCsv,
     /// RoboForm's CSV export (`Name,Url,Login,Pwd,MatchUrl,Note,Folder`).
     RoboformCsv,

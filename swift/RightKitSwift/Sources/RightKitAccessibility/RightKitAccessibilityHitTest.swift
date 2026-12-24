@@ -32,5 +32,16 @@ extension RightKitAXElement {
         guard error == .success, let out else { return nil }
         return RightKitAXElement(out)
     }
+
+    /// The part of `window` the app's focused element covers, or nil when Accessibility is not trusted,
+    /// the element is smaller than 8 points either way, or it covers more than nine tenths of the window.
+    public static func focusedRect(pid: pid_t, within window: CGRect) -> CGRect? {
+        guard RightKitAXTrust.isTrusted() else { return nil }
+        guard let frame = application(pid: pid).element(kAXFocusedUIElementAttribute)?.frame else { return nil }
+        let clamped = frame.intersection(window)
+        guard !clamped.isNull, clamped.width >= 8, clamped.height >= 8 else { return nil }
+        if clamped.width * clamped.height > window.width * window.height * 0.9 { return nil }
+        return clamped
+    }
 }
 #endif

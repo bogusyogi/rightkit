@@ -75,7 +75,7 @@ fn reopen_for_optional_conflict(optional_conflict: &ConflictState) {
     }
 }
 
-fn run_on_main<R: Runtime>(app: &AppHandle<R>) -> RunOnMain {
+pub(crate) fn run_on_main<R: Runtime>(app: &AppHandle<R>) -> RunOnMain {
     let app = app.clone();
     Arc::new(move |job: Box<dyn FnOnce() + Send + 'static>| {
         app.run_on_main_thread(job).map_err(|e| e.to_string())

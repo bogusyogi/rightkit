@@ -44,3 +44,21 @@ public final class StartupModel {
         }
     }
 }
+
+extension AppsAPI {
+    /// One startup item with an id that stays unique when a name repeats.
+    public struct StartupRow: Identifiable, Sendable {
+        public let id: String
+        public let item: StartupItem
+    }
+}
+
+extension AppsAPI.StartupReport {
+    /// The items of one scope, in the engine's order.
+    public func items(in scope: String) -> [AppsAPI.StartupRow] {
+        rows.enumerated().compactMap { index, item in
+            item.scope == scope
+                ? AppsAPI.StartupRow(id: "\(scope):\(item.kind):\(item.name):\(index)", item: item) : nil
+        }
+    }
+}

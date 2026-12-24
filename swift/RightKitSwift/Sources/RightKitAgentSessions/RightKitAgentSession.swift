@@ -55,7 +55,29 @@ public struct RightKitActivityCadence {
     }
 }
 
+/// Whether somebody sees the host's surface. Posts `revealed` each time it comes into view.
+@MainActor
+public final class RightKitRevealFlag {
+    public let revealed: Notification.Name
+    public var isVisible = false {
+        didSet {
+            if isVisible, !oldValue { NotificationCenter.default.post(name: revealed, object: nil) }
+        }
+    }
+
+    public init(revealed: Notification.Name) {
+        self.revealed = revealed
+    }
+}
+
 public enum RightKitActivityLease {
+    /// The poll interval: at most a second while the host is `visible` or a file in `folder` is fresh.
+    public static func seconds(
+        base: TimeInterval, visible: Bool, in folder: @autoclosure () -> URL, ttl: TimeInterval = 10
+    ) -> TimeInterval {
+        visible || isHeld(in: folder(), ttl: ttl) ? min(base, 1) : base
+    }
+
     /// True while any file in `folder` was touched less than `ttl` seconds ago.
     public static func isHeld(in folder: URL, ttl: TimeInterval = 10, now: Date = Date()) -> Bool {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return false }

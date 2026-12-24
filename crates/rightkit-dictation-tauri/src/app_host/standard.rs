@@ -56,6 +56,68 @@ pub struct HostPill {
 /// Told a delivered destination: its process name and its window title.
 pub type DeliveryTip = fn(Option<&str>, Option<&str>);
 
+/// Where the host's looks and launch notices go. Every method does nothing by default, for an
+/// application without that surface.
+pub trait HostSurface: Send + Sync + 'static {
+    fn cue(&self, _cue: PillCue) {}
+    fn state(&self, _state: &AppState) {}
+    /// A delivery was recorded; `target` is the delivered destination when known.
+    fn delivery_recorded(&self, _target: Option<&TargetSnapshot>) {}
+    /// Native overlay windows delivery must not treat as the destination.
+    fn overlay_handles(&self) -> Vec<isize> {
+        Vec::new()
+    }
+    fn set_clipboard_override(&self, _text: Option<String>) -> Result<(), String> {
+        Ok(())
+    }
+    fn assert_dispatch_unlocked(&self) {}
+    /// A dictation shortcut was pressed, before the gate decides about it.
+    fn hotkey_pressed(&self) {}
+    fn launch_progress(&self) {}
+    fn launch_failed(&self) {}
+}
+
+impl HostSurface for HostPill {
+    fn cue(&self, cue: PillCue) {
+        (self.show)(pill_looks::event_for_cue(cue, self.labels));
+    }
+
+    fn state(&self, state: &AppState) {
+        (self.show)(pill_looks::event_for_state(state, self.labels));
+    }
+
+    fn delivery_recorded(&self, target: Option<&TargetSnapshot>) {
+        if let Some(tip) = self.delivery_tip {
+            tip(
+                target.and_then(|t| t.process_name.as_deref()),
+                target.and_then(|t| t.window_title.as_deref()),
+            );
+        }
+    }
+
+    fn overlay_handles(&self) -> Vec<isize> {
+        self.overlay_handles
+            .map(|handles| handles())
+            .unwrap_or_default()
+    }
+
+    fn set_clipboard_override(&self, text: Option<String>) -> Result<(), String> {
+        rightkit_dictation_pill::clip_override::set(text)
+    }
+
+    fn assert_dispatch_unlocked(&self) {
+        rightkit_dictation_pill::dispatch_queue::assert_not_locked();
+    }
+
+    fn launch_progress(&self) {
+        crate::splash::note_progress();
+    }
+
+    fn launch_failed(&self) {
+        crate::splash::note_failure();
+    }
+}
+
 /// Cross-device sync of history, on the platforms that have it.
 #[derive(Clone, Copy)]
 pub struct HostSync {
@@ -80,7 +142,7 @@ pub struct HostMacInput {
 
 /// The standard [`DictationHost`]. Every field is required: there is no default value.
 #[derive(Clone, Copy)]
-pub struct StandardHost {
+pub struct StandardHost<P = HostPill> {
     pub settings_snapshot: fn() -> SettingsBlob,
     /// The gate that opens the product surfaces and hotkeys.
     pub onboarding_complete: fn() -> bool,
@@ -95,7 +157,7 @@ pub struct StandardHost {
     pub delivery: &'static DeliveryHost,
     pub streaming: &'static StreamingHost,
     pub sync: Option<HostSync>,
-    pub pill: HostPill,
+    pub pill: P,
     pub require_voice_controls: fn() -> Result<(), String>,
     pub models: &'static ModelHost,
     pub selected_model_missing: fn() -> bool,
@@ -110,7 +172,7 @@ pub struct StandardHost {
     pub mac: HostMacInput,
 }
 
-impl DictationHost for StandardHost {
+impl<P: HostSurface> DictationHost for StandardHost<P> {
     fn settings_snapshot(&self) -> SettingsBlob {
         (self.settings_snapshot)()
     }
@@ -258,6 +320,7 @@ impl DictationHost for StandardHost {
     }
 
     fn onboarding_dictation_hotkeys_enabled(&self) -> bool {
+        self.pill.hotkey_pressed();
         hotkey_gates::dictation_hotkeys_enabled(
             (self.onboarding_complete)(),
             self.onboarding_test_active.load(Ordering::SeqCst),
@@ -276,20 +339,15 @@ impl DictationHost for StandardHost {
     }
 
     fn show_pill_cue(&self, cue: PillCue) {
-        (self.pill.show)(pill_looks::event_for_cue(cue, self.pill.labels));
+        self.pill.cue(cue);
     }
 
     fn show_pill_for_state(&self, state: &AppState) {
-        (self.pill.show)(pill_looks::event_for_state(state, self.pill.labels));
+        self.pill.state(state);
     }
 
     fn note_delivery_recorded(&self, target: Option<&TargetSnapshot>) {
-        if let Some(tip) = self.pill.delivery_tip {
-            tip(
-                target.and_then(|t| t.process_name.as_deref()),
-                target.and_then(|t| t.window_title.as_deref()),
-            );
-        }
+        self.pill.delivery_recorded(target);
     }
 
     fn notify_runtime_idle(&self) {
@@ -304,10 +362,7 @@ impl DictationHost for StandardHost {
     }
 
     fn pill_overlay_handles(&self) -> Vec<isize> {
-        self.pill
-            .overlay_handles
-            .map(|handles| handles())
-            .unwrap_or_default()
+        self.pill.overlay_handles()
     }
 
     fn observe_start_target(&self) -> TargetSnapshot {
@@ -315,7 +370,7 @@ impl DictationHost for StandardHost {
     }
 
     fn set_pill_clipboard_override(&self, text: Option<String>) -> Result<(), String> {
-        rightkit_dictation_pill::clip_override::set(text)
+        self.pill.set_clipboard_override(text)
     }
 
     fn copy_text_to_clipboard(&self, text: &str) -> Result<(), String> {
@@ -341,11 +396,11 @@ impl DictationHost for StandardHost {
     }
 
     fn splash_note_progress(&self) {
-        crate::splash::note_progress();
+        self.pill.launch_progress();
     }
 
     fn splash_note_failure(&self) {
-        crate::splash::note_failure();
+        self.pill.launch_failed();
     }
 
     fn sidecar_restart_timing(&self) -> SidecarRestartTiming {
@@ -479,7 +534,7 @@ impl DictationHost for StandardHost {
     }
 
     fn assert_ui_dispatch_unlocked(&self) {
-        rightkit_dictation_pill::dispatch_queue::assert_not_locked();
+        self.pill.assert_dispatch_unlocked();
     }
 }
 
@@ -505,70 +560,7 @@ mod tests {
     };
 
     static DELIVERY: DeliveryHost = DeliveryHost {
-        config: DeliveryConfig {
-            write_evidence_budget_ms: 800,
-            write_modifier_settle_cap_ms: 400,
-            paste_receipt_timeout_ms: 1_500,
-            restore_quiet_cap_ms: 1_000,
-            clipboard_restore_wait_ms: 1_500,
-            enter_insertion_settle_ms: 400,
-            enter_blind_settle_ms: 60,
-            enter_settle_interval_ms: 10,
-            paste_readback_timeout_ms: 650,
-            readback_retry_interval_ms: 5,
-            probe_extra_ms: 250,
-            probe_max_events: 8,
-            probe_ready_timeout_ms: 250,
-            probe_max_lifetime_ms: 2_000,
-            probe_poll_interval_ms: 10,
-            secure_retry_deadline_ms: 240,
-            secure_retry_interval_ms: 40,
-            settle_max_retries: 3,
-            settle_retry_interval_ms: 60,
-            terminal_paste_readback_timeout_ms: 2_500,
-            wezterm_dispatch_probe_ms: 400,
-            terminal_no_baseline_receipt_grace_ms: 300,
-            terminal_readback_poll_ms: 400,
-            readback_poll_ms: 100,
-            receipt_poll_ms: 5,
-            enter_settle_poll_budget_ms: 50,
-            late_receipt_wait_ms: 5_000,
-            late_receipt_poll_ms: 50,
-            uia_text_read_ms: 600,
-            wezterm_validate_budget_ms: 600,
-            start_capture_budget_ms: 1_500,
-            start_proof_wait_ms: 400,
-            start_proof_poll_ms: 10,
-            start_continuity_wait_ms: 150,
-            pin_retry_max_attempts: 4,
-            pin_retry_interval_ms: 120,
-            editor_read_max_chars: 1_500,
-            editor_read_max_attempts: 4,
-            editor_read_retry_interval_ms: 120,
-            bound_read_budget_ms: 150,
-            bound_read_attempts: 3,
-            bound_read_retry_interval_ms: 25,
-            uia_request_timeout_ms: 600,
-            uia_max_proof_utf16_units: 32_768,
-            uia_max_proof_utf8_bytes: 32_768,
-            uia_max_retained_stop_targets: 8,
-            uia_retained_stop_target_ttl_ms: 300_000,
-            uia_transient_retry_delay_ms: 140,
-            uia_web_walk_budget_ms: 400,
-            uia_web_walk_max_hops: 40,
-            uia_membership_max_hops: 64,
-            uia_terminal_max_rows: 256,
-            uia_max_abandoned_workers: 3,
-            uia_abandon_grace_ms: 200,
-            uia_provider_connection_timeout_ms: 500,
-            uia_provider_transaction_timeout_ms: 1_000,
-            wezterm_pin_resolve_budget_ms: 3_000,
-            wezterm_max_output_bytes: 32 * 1024,
-            opaque_process_names: &[],
-            wezterm_gui_process_names: &[],
-            terminal_pane_security: TerminalPaneSecurity::RequireEvidence,
-            macos_app_policy: &POLICY,
-        },
+        config: DeliveryConfig::standard(&[], &[], TerminalPaneSecurity::RequireEvidence, &POLICY),
         event_sink: |_, _| {},
         delivery_method: String::new,
         mark_delivery_started: || {},

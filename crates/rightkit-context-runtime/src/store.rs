@@ -765,7 +765,7 @@ pub enum MemoryPriorityError {
     Persist(#[from] rusqlite::Error),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct MemoryRecordMetadata {
     artifact_family: String,
     producer: String,
@@ -3246,8 +3246,6 @@ impl MemoryStore {
     ) -> Result<(), String> {
         refuse_secret_material(&entry.content, &entry.keywords)?;
         lifecycle.validate()?;
-        let authority = lifecycle.authority.as_deref().unwrap_or("A2");
-        let influence_class = lifecycle.influence_class.as_deref().unwrap_or("reference");
         if !self.writes_enabled {
             let err = self.embedder_issue.clone().unwrap_or_else(|| {
                 "memory writes disabled because the configured embedder is unavailable".into()
@@ -3281,7 +3279,7 @@ impl MemoryStore {
         conn.execute(
             "INSERT INTO memories
                  (id, tier, content, keywords, score, created_at, updated_at, access_count, embedding_q, scope_id, content_hash, embed_model, source_ids, artifact_family, producer, record_type, authority, influence_class, effective_from_ms, effective_until_ms, expires_at_ms, review_after_ms, priority_class, confidence, confidence_basis, sensitivity, derivation)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, COALESCE(?23, 'normal'), ?24, ?25, ?27, ?28)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, COALESCE(?17, 'A2'), COALESCE(?18, 'reference'), ?19, ?20, ?21, ?22, COALESCE(?23, 'normal'), ?24, ?25, ?27, ?28)
              ON CONFLICT(id) DO UPDATE SET
                  tier=excluded.tier, content=excluded.content, keywords=excluded.keywords,
                  score=excluded.score, updated_at=excluded.updated_at,
@@ -3289,7 +3287,8 @@ impl MemoryStore {
                  content_hash=excluded.content_hash, embed_model=excluded.embed_model,
                  source_ids=excluded.source_ids, artifact_family=excluded.artifact_family,
                  producer=excluded.producer, record_type=excluded.record_type,
-                 authority=excluded.authority, influence_class=excluded.influence_class,
+                 authority=COALESCE(?17, memories.authority),
+                 influence_class=COALESCE(?18, memories.influence_class),
                  effective_from_ms=COALESCE(excluded.effective_from_ms, memories.effective_from_ms),
                  effective_until_ms=COALESCE(excluded.effective_until_ms, memories.effective_until_ms),
                  expires_at_ms=COALESCE(excluded.expires_at_ms, memories.expires_at_ms),
@@ -3318,8 +3317,8 @@ impl MemoryStore {
                 metadata.artifact_family,
                 metadata.producer,
                 metadata.record_type,
-                authority,
-                influence_class,
+                lifecycle.authority.as_deref(),
+                lifecycle.influence_class.as_deref(),
                 lifecycle.effective_from_ms,
                 lifecycle.effective_until_ms,
                 lifecycle.expires_at_ms,
@@ -3378,6 +3377,7 @@ impl MemoryStore {
         Ok(())
     }
 
+    /// Makes the lexical index match the `memories` row, which may be gone.
     fn sync_fts5_projection_on(&self, conn: &rusqlite::Connection, id: &str) -> Result<(), String> {
         let row: Option<(String, String, String, String, String, String)> = conn
             .query_row(
@@ -3398,7 +3398,9 @@ impl MemoryStore {
             .optional()
             .map_err(|e| self.persist_error(format!("fts5 sync lookup failed for {id}: {e}")))?;
         let Some((record_type, scope_id, lifecycle, authority, content, keywords)) = row else {
-            return Ok(());
+            return rightkit_memory_store::Fts5Projection::new(conn)
+                .delete(id)
+                .map_err(|e| self.persist_error(format!("fts5 removal failed for {id}: {e}")));
         };
         rightkit_memory_store::Fts5Projection::new(conn)
             .upsert_within(&rightkit_memory_store::Fts5Document {
@@ -3585,6 +3587,10 @@ impl MemoryStore {
         purge_identified_vector(&tx, id).map_err(|e| self.persist_error(e))?;
         tx.execute("DELETE FROM memories WHERE id = ?1", rusqlite::params![id])
             .map_err(|e| self.persist_error(format!("memory delete failed for {id}: {e}")))?;
+        self.sync_fts5_projection_on(&tx, id)?;
+        // Link targets are words out of the deleted text.
+        tx.execute("DELETE FROM links WHERE src_id = ?1", rusqlite::params![id])
+            .map_err(|e| self.persist_error(format!("link cleanup failed for {id}: {e}")))?;
         tx.execute(
             "INSERT INTO deletions (id, deleted_at) VALUES (?1, ?2)
              ON CONFLICT(id) DO UPDATE SET deleted_at=excluded.deleted_at",
@@ -3673,6 +3679,18 @@ impl MemoryStore {
             .cloned()
             .collect::<Vec<_>>();
         let expected_corpus = dream_registry_digest(&entries)?;
+        // Adapt records are sealed: consolidating one would rewrite its text.
+        let sealed: HashSet<String> = {
+            let conn = self.db.lock();
+            let mut statement = conn
+                .prepare("SELECT id FROM memories WHERE artifact_family='adapt'")
+                .map_err(|e| self.persist_error(format!("dream adapt lookup failed: {e}")))?;
+            let ids: HashSet<String> = statement
+                .query_map([], |row| row.get(0))
+                .and_then(Iterator::collect)
+                .map_err(|e| self.persist_error(format!("dream adapt lookup failed: {e}")))?;
+            ids
+        };
         *self
             .dream_status
             .lock()
@@ -3723,6 +3741,10 @@ impl MemoryStore {
             }
             None => entries.clone(),
         };
+        let planned: Vec<MemoryEntry> = planned
+            .into_iter()
+            .filter(|entry| !sealed.contains(&entry.id))
+            .collect();
         let mut plan = consolidate_dream_memories(&planned, today);
         let prepared_embeddings = plan
             .consolidated
@@ -3876,11 +3898,22 @@ impl MemoryStore {
         }
         for (consolidated, embedding) in plan.consolidated.iter().zip(prepared_embeddings) {
             let content = consolidated.content.trim();
-            let (access, created_at) = tx
+            let (access, created_at, mut metadata) = tx
                 .query_row(
-                    "SELECT access_count, created_at FROM memories WHERE id = ?1",
+                    "SELECT access_count, created_at, artifact_family, producer, record_type
+                       FROM memories WHERE id = ?1",
                     rusqlite::params![consolidated.id],
-                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            MemoryRecordMetadata {
+                                artifact_family: r.get(2)?,
+                                producer: r.get(3)?,
+                                record_type: r.get(4)?,
+                            },
+                        ))
+                    },
                 )
                 .map_err(|e| {
                     self.persist_error(format!(
@@ -3900,11 +3933,10 @@ impl MemoryStore {
                 scope_id: consolidated.scope_id.clone(),
             };
             let updated_at = crate::time::now_iso();
-            let metadata = MemoryRecordMetadata {
-                artifact_family: "memory".to_string(),
-                producer: "dream_memory".to_string(),
-                record_type: "consolidated_memory".to_string(),
-            };
+            // A pushed row keeps its producer: only a push may replace it.
+            if !crate::memory_provenance::is_reserved_producer(&metadata.producer) {
+                metadata.producer = "dream_memory".to_string();
+            }
             self.persist_entry_with_record_on(
                 &tx,
                 &entry,
@@ -3985,7 +4017,7 @@ impl MemoryStore {
                      source_ids, authority, influence_class, lifecycle_state, effective_from_ms,
                      effective_until_ms, expires_at_ms, review_after_ms, superseded_by,
                      priority_class, confidence, confidence_basis, quarantined_at, reason,
-                     sensitivity, derivation)
+                     sensitivity, derivation, artifact_family, producer, record_type)
                  SELECT id, tier, content, keywords, score, created_at, updated_at, access_count,
                         embedding_q, scope_id, inject_count, content_hash, embed_model,
                         source_ids, authority, influence_class, lifecycle_state, effective_from_ms,
@@ -3996,7 +4028,7 @@ impl MemoryStore {
                         -- to `restricted` (the row is now withheld from recall);
                         -- `derivation` carries the row's existing lineage
                         -- forward verbatim rather than being re-guessed.
-                        ?4, derivation
+                        ?4, derivation, artifact_family, producer, record_type
                    FROM memories WHERE id = ?1
                  ON CONFLICT(id) DO UPDATE SET
                     tier=excluded.tier, content=excluded.content, keywords=excluded.keywords,
@@ -4013,7 +4045,9 @@ impl MemoryStore {
                     confidence=excluded.confidence, confidence_basis=excluded.confidence_basis,
                     quarantined_at=excluded.quarantined_at,
                     reason=excluded.reason,
-                    sensitivity=excluded.sensitivity, derivation=excluded.derivation",
+                    sensitivity=excluded.sensitivity, derivation=excluded.derivation,
+                    artifact_family=excluded.artifact_family, producer=excluded.producer,
+                    record_type=excluded.record_type",
                 rusqlite::params![id, quarantined_at, reason, classify_sensitivity(true)],
             )
             .map_err(|e| {
@@ -4024,6 +4058,7 @@ impl MemoryStore {
                 .map_err(|e| {
                     self.persist_error(format!("{fail_prefix} removal failed for {id}: {e}"))
                 })?;
+            self.sync_fts5_projection_on(&tx, id)?;
             if let Some((scope_id, metadata)) = snapshot.as_ref() {
                 log_memory_event(
                     &self.operation_attribution,
@@ -4100,7 +4135,39 @@ impl MemoryStore {
     pub fn restore_quarantined(&self, id: &str) -> Result<bool, String> {
         let lock = MtimeLock::acquire(self.db_path.clone());
         lock.verify()?;
-        let restored_metadata = self
+        let recorded_metadata = self
+            .db
+            .lock()
+            .query_row(
+                "SELECT artifact_family, producer, record_type
+                   FROM memory_quarantine WHERE id = ?1",
+                rusqlite::params![id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| {
+                self.persist_error(format!(
+                    "quarantine restore metadata lookup failed: {error}"
+                ))
+            })?
+            .and_then(|recorded| match recorded {
+                (Some(artifact_family), Some(producer), Some(record_type)) => {
+                    Some(MemoryRecordMetadata {
+                        artifact_family,
+                        producer,
+                        record_type,
+                    })
+                }
+                _ => None,
+            });
+        // A row quarantined without them has only the event log to go by.
+        let logged_metadata = self
             .db
             .lock_events()
             .query_row(
@@ -4122,6 +4189,7 @@ impl MemoryStore {
                 ))
             })?
             .unwrap_or_default();
+        let restored_metadata = recorded_metadata.unwrap_or(logged_metadata);
 
         let quarantine_origin: Option<(String, String, String, String, String)> = self
             .db
@@ -8621,13 +8689,14 @@ impl MemoryStore {
                     return Err(format!("memory {:?} not found", request.memory_id));
                 }
                 let now = crate::time::now_iso();
-                tx.execute("INSERT INTO memory_quarantine (id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,quarantined_at,reason,sensitivity,derivation) SELECT id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,?2,?3,?4,derivation FROM memories WHERE id=?1 ON CONFLICT(id) DO UPDATE SET quarantined_at=excluded.quarantined_at,reason=excluded.reason,sensitivity=excluded.sensitivity,derivation=excluded.derivation", rusqlite::params![&request.memory_id, now, &request.reason_ref, classify_sensitivity(true)]).map_err(|e| e.to_string())?;
+                tx.execute("INSERT INTO memory_quarantine (id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,quarantined_at,reason,sensitivity,derivation,artifact_family,producer,record_type) SELECT id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,?2,?3,?4,derivation,artifact_family,producer,record_type FROM memories WHERE id=?1 ON CONFLICT(id) DO UPDATE SET quarantined_at=excluded.quarantined_at,reason=excluded.reason,sensitivity=excluded.sensitivity,derivation=excluded.derivation", rusqlite::params![&request.memory_id, now, &request.reason_ref, classify_sensitivity(true)]).map_err(|e| e.to_string())?;
                 purge_identified_vector(&tx, &request.memory_id)?;
                 tx.execute(
                     "DELETE FROM memories WHERE id=?1",
                     rusqlite::params![&request.memory_id],
                 )
                 .map_err(|e| e.to_string())?;
+                self.sync_fts5_projection_on(&tx, &request.memory_id)?;
                 tx.commit().map_err(|e| e.to_string())?;
                 self.registry
                     .write()
@@ -9233,7 +9302,7 @@ impl MemoryStore {
             MemoryBatchError::Invalid(format!("Insight ids serialize: {error}"))
         })?;
         let batch_id = format!(
-            "adapt-insights-{}",
+            "{ADAPT_INSIGHTS_BATCH_PREFIX}{}",
             rightkit_adapt::canonical::sha256_canonical(&batch_material)
         );
         let items = issues
@@ -9244,7 +9313,7 @@ impl MemoryStore {
                 })?;
                 Ok(MemoryBatchItem {
                     item_id: issue.issue_id.clone(),
-                    name: issue.payload.family.clone(),
+                    name: issue.issue_id.clone(),
                     content,
                     scope: issue
                         .payload
@@ -9888,6 +9957,15 @@ impl MemoryStore {
         }
         let scope = crate::scope::normalize_scope(scope);
         let id = format!("{scope}/{name}");
+        let mut entry_keywords = keywords_of(&format!("{name} {content}"));
+        for keyword in extra_keywords {
+            if !entry_keywords.iter().any(|existing| existing == keyword) {
+                entry_keywords.push(keyword.clone());
+            }
+        }
+        // Before any path that stores the text: a conflict goes to quarantine
+        // without reaching the persist step.
+        refuse_secret_material(content, &entry_keywords)?;
         let embedding = self.embed_for_write(content)?;
         let mut conn = self.db.lock();
         let tx = conn
@@ -9955,12 +10033,6 @@ impl MemoryStore {
                 .map(|(_, _, metadata)| metadata)
                 .unwrap_or_default()
         });
-        let mut entry_keywords = keywords_of(&format!("{name} {content}"));
-        for keyword in extra_keywords {
-            if !entry_keywords.iter().any(|existing| existing == keyword) {
-                entry_keywords.push(keyword.clone());
-            }
-        }
         if existing.is_none() {
             // The memory this one replaces is no reason to hold it back.
             let replaced = lifecycle.supersedes.as_deref();
@@ -10161,13 +10233,17 @@ impl MemoryStore {
                     "INSERT INTO memory_quarantine
                         (id, tier, content, keywords, score, created_at, updated_at, access_count,
                          embedding_q, scope_id, content_hash, source_ids, authority,
-                         influence_class, quarantined_at, reason, sensitivity, derivation)
-                     VALUES (?1, ?2, ?3, ?4, 0.5, ?5, ?5, 0, ?6, ?7, ?8, ?9, 'A0', 'unresolved', ?5, ?10, ?11, ?12)
+                         influence_class, quarantined_at, reason, sensitivity, derivation,
+                         artifact_family, producer, record_type)
+                     VALUES (?1, ?2, ?3, ?4, 0.5, ?5, ?5, 0, ?6, ?7, ?8, ?9, 'A0', 'unresolved', ?5, ?10, ?11, ?12,
+                         ?13, ?14, ?15)
                      ON CONFLICT(id) DO UPDATE SET
                         content = excluded.content, keywords = excluded.keywords,
                         embedding_q = excluded.embedding_q, source_ids = excluded.source_ids,
                         quarantined_at = excluded.quarantined_at, reason = excluded.reason,
-                        sensitivity = excluded.sensitivity, derivation = excluded.derivation",
+                        sensitivity = excluded.sensitivity, derivation = excluded.derivation,
+                        artifact_family = excluded.artifact_family, producer = excluded.producer,
+                        record_type = excluded.record_type",
                     rusqlite::params![
                         id,
                         tier_json,
@@ -10185,6 +10261,9 @@ impl MemoryStore {
                             "conflictsWith": hit.existing_id,
                         })
                         .to_string(),
+                        metadata.artifact_family,
+                        metadata.producer,
+                        metadata.record_type,
                     ],
                 )
                 .map_err(|e| {
@@ -10739,6 +10818,8 @@ impl MemoryStore {
 
     pub fn backup_cortex(&self) -> Result<CortexBackupV1, String> {
         let conn = self.db.lock();
+        crate::cortex_lifecycle::add_quarantine_record_columns(&conn)
+            .map_err(|e| format!("backup quarantine schema failed: {e}"))?;
         let mut memories = Vec::new();
         let mut statement = conn
             .prepare(
@@ -10762,8 +10843,9 @@ impl MemoryStore {
             .prepare(
                 "SELECT id, tier, content, keywords, score, created_at, updated_at, access_count,
                         embedding_q, scope_id, inject_count, content_hash, embed_model,
-                        source_ids, 'memory' AS artifact_family, 'manual' AS producer,
-                        'memory' AS record_type, authority, influence_class, lifecycle_state,
+                        source_ids, COALESCE(artifact_family, 'memory'),
+                        COALESCE(producer, 'manual'), COALESCE(record_type, 'memory'),
+                        authority, influence_class, lifecycle_state,
                         effective_from_ms, effective_until_ms, expires_at_ms, review_after_ms,
                         superseded_by, priority_class, confidence, confidence_basis,
                         sensitivity, derivation, quarantined_at, reason
@@ -12193,6 +12275,10 @@ fn atomic_review_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result
 }
 
+/// The number moves when the shape of an insight item does, so that a batch
+/// applied in an older shape can be applied again.
+pub(crate) const ADAPT_INSIGHTS_BATCH_PREFIX: &str = "adapt-insights-v2-";
+
 pub(crate) fn refuse_secret_material(content: &str, keywords: &[String]) -> Result<(), String> {
     let found = crate::pull::secret_check::detect(content).or_else(|| {
         keywords.iter().find_map(|keyword| {
@@ -12531,6 +12617,15 @@ fn restore_backup_row(
                 row.id
             )
         })?;
+        // The default triple is also what a backup of a row without a record
+        // carries, so it is not written back as one.
+        let recorded = MemoryRecordMetadata {
+            artifact_family: row.artifact_family.clone(),
+            producer: row.producer.clone(),
+            record_type: row.record_type.clone(),
+        };
+        let recorded =
+            Some(recorded).filter(|recorded| *recorded != MemoryRecordMetadata::default());
         tx.execute(
             "INSERT INTO memory_quarantine
              (id, tier, content, keywords, score, created_at, updated_at, access_count,
@@ -12538,14 +12633,16 @@ fn restore_backup_row(
               source_ids, authority, influence_class,
               lifecycle_state, effective_from_ms, effective_until_ms, expires_at_ms,
               review_after_ms, superseded_by, priority_class, confidence, confidence_basis,
-              sensitivity, derivation, quarantined_at, reason)
+              sensitivity, derivation, quarantined_at, reason,
+              artifact_family, producer, record_type)
              VALUES
               (:id, :tier, :content, :keywords, :score, :created_at, :updated_at, :access_count,
                :embedding_q, :scope_id, :inject_count, :content_hash, :embed_model,
                :source_ids, :authority, :influence_class,
                :lifecycle_state, :effective_from_ms, :effective_until_ms, :expires_at_ms,
                :review_after_ms, :superseded_by, :priority_class, :confidence, :confidence_basis,
-               :sensitivity, :derivation, :quarantined_at, :reason)",
+               :sensitivity, :derivation, :quarantined_at, :reason,
+               :artifact_family, :producer, :record_type)",
             rusqlite::named_params! {
                 ":id": row.id,
                 ":tier": row.tier,
@@ -12576,6 +12673,9 @@ fn restore_backup_row(
                 ":derivation": row.derivation,
                 ":quarantined_at": quarantined_at,
                 ":reason": reason,
+                ":artifact_family": recorded.as_ref().map(|r| r.artifact_family.as_str()),
+                ":producer": recorded.as_ref().map(|r| r.producer.as_str()),
+                ":record_type": recorded.as_ref().map(|r| r.record_type.as_str()),
             },
         )
         .map_err(|error| format!("backup restore of {} failed: {error}", row.id))?;
@@ -12728,5 +12828,105 @@ mod admission_material_tests {
             provenance_support_count(&["one".into(), "two".into(), "one".into()]),
             2
         );
+    }
+}
+
+#[cfg(test)]
+mod adapt_identity_tests {
+    use super::MemoryStore;
+    use rightkit_adapt::insights::sealed_issue::{
+        EpisodeRefV1, EvidenceQuality, InsightIssuePayloadV1, InsightIssueStateV1,
+        IssueStateReceiptV1, SealedInsightIssueV1, SEALED_ISSUE_SCHEMA,
+    };
+    use rightkit_adapt::insights::IssueState;
+
+    fn issue(signature: &str) -> SealedInsightIssueV1 {
+        let at = "2026-12-24T00:00:00Z".to_string();
+        let payload = InsightIssuePayloadV1 {
+            record_kind: "insight_issue".into(),
+            family: "repeated_command".into(),
+            recurrence_signature: signature.into(),
+            canonical_description: format!("the command {signature} repeats"),
+            applicability: Default::default(),
+            authority_class: "reference".into(),
+            influence_class: "diagnostic_reference".into(),
+            episode_refs: vec![EpisodeRefV1 {
+                episode_id: "episode-1".into(),
+                episode_payload_sha256: "0".repeat(64),
+            }],
+            evidence_digests: vec![format!("sha256:{}", "0".repeat(64))],
+            confidence: 0.5,
+            evidence_quality: EvidenceQuality::Deterministic,
+            candidate_mechanisms: Vec::new(),
+            honesty_limit: "observed only".into(),
+            admission_policy_version: "policy-v1".into(),
+            redaction_contract_version: "redaction-v1".into(),
+            semantic_validator_receipt_id: None,
+        };
+        SealedInsightIssueV1 {
+            schema_version: SEALED_ISSUE_SCHEMA.into(),
+            contract: "InsightIssueV1".into(),
+            issue_id: rightkit_adapt::canonical::derive_issue_id(&payload.family, signature),
+            payload_sha256: rightkit_adapt::canonical::sha256_canonical(
+                &serde_json::to_value(&payload).unwrap(),
+            ),
+            payload,
+            state: InsightIssueStateV1 {
+                lifecycle: IssueState::Observed,
+                recurrence_count: 1,
+                first_seen: at.clone(),
+                last_seen: at.clone(),
+                updated_at: at.clone(),
+                mitigation_links: Vec::new(),
+                recurrence_after_mitigation: None,
+                receipts: vec![IssueStateReceiptV1 {
+                    transition: "issue_sealed".into(),
+                    at,
+                    actor: "test".into(),
+                    prev_status: None,
+                    new_status: "observed".into(),
+                    receipt_id: "receipt-1".into(),
+                    note: "sealed".into(),
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn two_issues_of_one_detector_are_two_memories() {
+        let store = MemoryStore::new();
+        let (first, second) = (issue("cargo"), issue("rustfmt"));
+        store
+            .try_put_verified_adapt_insights(&[first.clone()])
+            .unwrap();
+        store.try_put_verified_adapt_insights(&[second]).unwrap();
+        // The receipt an earlier build left for the same issue.
+        let old_batch = format!(
+            "adapt-insights-{}",
+            rightkit_adapt::canonical::sha256_canonical(&serde_json::json!(
+                [issue("fmt").issue_id]
+            ))
+        );
+        store
+            .db()
+            .lock()
+            .execute(
+                "INSERT INTO memory_batch_receipt (batch_id, request_sha256, item_count, created_at)
+                 VALUES (?1, 'earlier-shape', 1, '2026-01-01T00:00:00Z')",
+                [&old_batch],
+            )
+            .unwrap();
+        store
+            .try_put_verified_adapt_insights(&[issue("fmt")])
+            .unwrap();
+        store
+            .try_put_verified_adapt_insights(&[first, issue("clippy")])
+            .unwrap();
+        let count: i64 = store
+            .db()
+            .lock()
+            .query_row("SELECT COUNT(*) FROM memories", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 4);
     }
 }

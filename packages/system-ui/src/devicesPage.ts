@@ -14,6 +14,7 @@ export interface DeviceRecord {
   deviceId: string;
   name: string;
   platform: string;
+  role?: string;
   keyFingerprint: string | null;
   state: string;
   grants: string[];
@@ -41,6 +42,13 @@ export interface JoinCreated {
   expiresAtMs: number;
 }
 
+/** What a host answers after joining another computer. */
+export interface JoinedHost {
+  state: string;
+  deviceId: string;
+  hostName: string;
+}
+
 export interface OwnerProof {
   challenge: string;
   sig: unknown;
@@ -48,6 +56,9 @@ export interface OwnerProof {
 
 export interface PeerRunGrant {
   deviceId: string;
+  callerDeviceId?: string;
+  targetDeviceId?: string;
+  capability?: string;
   name: string;
   allowedRepos: string[];
   sinceSecs: number;
@@ -56,6 +67,7 @@ export interface PeerRunGrant {
 export interface OwnerKey {
   keyId: string;
   device: string;
+  dev?: boolean;
   bound?: boolean;
 }
 
@@ -214,6 +226,16 @@ export function joinNote(s: DevicesLabels, joinCmd: JoinCreated, now: number): s
   return s.joinCommandNote(now >= joinCmd.expiresAtMs ? "" : ` ${s.countdownLeft(countdown(joinCmd.expiresAtMs, now))}`);
 }
 
+/** Reads the token out of a pasted join command; text without `command` in front comes back trimmed. */
+export const joinTokenOf = (command: string) => (pasted: string): string => {
+  const text = pasted.trim();
+  const rest = text.slice(command.length);
+  return text.startsWith(command) && /^\s/.test(rest) ? rest.trimStart() : text;
+};
+
+/** Whether a device of this platform may let other devices in: only a computer with an owner check. */
+export const canAdmitDevices = (platform: string): boolean => /^(mac|macos|windows)$/.test(platform);
+
 /** The time left on a pairing request, or null when it has no end. */
 export function pendingLeft(pending: PendingPairing, now: number): string | null {
   return pending.expiresAtMs ? countdown(pending.expiresAtMs, now) : null;
@@ -245,6 +267,8 @@ export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, 
   const [pasted, setPasted] = useState("");
   const baseline = useRef<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  // Kept apart from `error`: the read that follows an action must not erase why it failed.
+  const [actionError, setActionError] = useState<string | null>(null);
   const [listenOff, setListenOff] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -303,11 +327,11 @@ export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, 
 
   const run = async (work: () => Promise<unknown>) => {
     setBusy(true);
-    setError(null);
+    setActionError(null);
     try {
       await work();
     } catch (e) {
-      setError(errText(e));
+      setActionError(errText(e));
     } finally {
       setBusy(false);
       load();
@@ -466,7 +490,7 @@ export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, 
   const cancelAddGate = () => (waiting ? useTypedPin() : setGate(false));
 
   return {
-    devices, pending, joinCmd, gate, waiting, problem, copied, pasted, setPasted, error, listenOff, notice, busy,
+    devices, pending, joinCmd, gate, waiting, problem, copied, pasted, setPasted, error: actionError ?? error, listenOff, notice, busy,
     revoking, setRevoking, now, ownerGate, ownerNote, ownerWaiting, ownerKeys, bindNote, ownerWeaker,
     run, confirmAdd, cancelAddGate, cancelAdd, copyCommand, joinPasted, turnOn, confirmKey, removeKey,
     cancelOwnerGate, approve, reject, setAdmit, setAccess, confirmRevoke,

@@ -697,6 +697,35 @@ pub fn start_engine_event_consumer(shell: Shell) {
     }
 }
 
+/// The engine side of a launch, on its own thread: recover the drafts an earlier run left, reclaim
+/// the retired model store, log what is installed, then boot the engine.
+pub fn spawn_voice_start(shell: Shell, app_version: &'static str) {
+    let spawned = std::thread::Builder::new()
+        .name("voice-start".to_string())
+        .spawn(move || {
+            if let Err(error) = crate::runtime::recover_orphaned_drafts() {
+                telemetry::log_message("recover_orphaned_drafts_error", &error);
+            }
+            rightkit_dictation_models::install_flow::reclaim_retired_store_logged(
+                telemetry::log_message,
+            );
+            telemetry::log_message(
+                "voice_boot",
+                &format!(
+                    "engine_present={} kws_missing={} {}",
+                    rightkit_dictation_app_runtime::engine_supervisor::resolve_engine_bin()
+                        .is_some(),
+                    rightkit_dictation_models::model_paths::kws_missing(),
+                    rightkit_dictation_app_runtime::host::app_binary_identity(app_version),
+                ),
+            );
+            ensure_engine_runtime_booted(&shell, "setup");
+        });
+    if let Err(error) = spawned {
+        telemetry::log_message("voice_start_spawn_failed", &error.to_string());
+    }
+}
+
 /// Boot the engine for this process: start the consumer, then (off the calling thread) activate the
 /// shared model, warm the sidecar without the runtime lock, push the config snapshot, and finish the
 /// launch. `source` names the caller in the log.

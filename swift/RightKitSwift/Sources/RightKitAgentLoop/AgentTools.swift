@@ -225,6 +225,96 @@ public struct AgentToolWording: Sendable {
     }
 }
 
+/// The app's words for what each tool does and for the arguments that need a note, as the model reads them.
+public struct AgentToolDescriptions: Sendable {
+    private let computersList: String
+    private let chatList: String
+    private let chatRead: String
+    private let chatSend: String
+    private let sendText: String
+    private let sendFiles: String
+    private let threadRead: String
+    private let queueTask: String
+    private let computerID: String
+    private let chatID: String
+    private let turnLimit: String
+    private let fileIDs: String
+    private let taskText: String
+
+    public init(
+        computersList: String, chatList: String, chatRead: String, chatSend: String,
+        sendText: String, sendFiles: String, threadRead: String, queueTask: String,
+        computerID: String, chatID: String, turnLimit: String, fileIDs: String,
+        taskText: String
+    ) {
+        self.computersList = computersList
+        self.chatList = chatList
+        self.chatRead = chatRead
+        self.chatSend = chatSend
+        self.sendText = sendText
+        self.sendFiles = sendFiles
+        self.threadRead = threadRead
+        self.queueTask = queueTask
+        self.computerID = computerID
+        self.chatID = chatID
+        self.turnLimit = turnLimit
+        self.fileIDs = fileIDs
+        self.taskText = taskText
+    }
+
+    /// The names and arguments `AgentTools.run` reads.
+    public var specs: [AgentToolSpec] {
+        [
+            AgentToolSpec(
+                name: "computers_list",
+                description: computersList,
+                schemaJSON: #"{"type":"object","properties":{},"additionalProperties":false}"#
+            ),
+            AgentToolSpec(
+                name: "chat_list",
+                description: chatList,
+                schemaJSON: #"{"type":"object","properties":{"computer":{"type":"string","description":\#(Self.quoted(computerID))}},"required":["computer"],"additionalProperties":false}"#
+            ),
+            AgentToolSpec(
+                name: "chat_read",
+                description: chatRead,
+                schemaJSON: #"{"type":"object","properties":{"computer":{"type":"string"},"chat":{"type":"string","description":\#(Self.quoted(chatID))},"limit":{"type":"integer","description":\#(Self.quoted(turnLimit))}},"required":["computer","chat"],"additionalProperties":false}"#
+            ),
+            AgentToolSpec(
+                name: "chat_send",
+                description: chatSend,
+                schemaJSON: #"{"type":"object","properties":{"computer":{"type":"string"},"chat":{"type":"string"},"text":{"type":"string"}},"required":["computer","chat","text"],"additionalProperties":false}"#
+            ),
+            AgentToolSpec(
+                name: "send_text",
+                description: sendText,
+                schemaJSON: #"{"type":"object","properties":{"computer":{"type":"string"},"text":{"type":"string"}},"required":["computer","text"],"additionalProperties":false}"#
+            ),
+            AgentToolSpec(
+                name: "send_files",
+                description: sendFiles,
+                schemaJSON: #"{"type":"object","properties":{"computer":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"description":\#(Self.quoted(fileIDs))}},"required":["computer","files"],"additionalProperties":false}"#
+            ),
+            AgentToolSpec(
+                name: "thread_read",
+                description: threadRead,
+                schemaJSON: #"{"type":"object","properties":{},"additionalProperties":false}"#
+            ),
+            AgentToolSpec(
+                name: "queue_task",
+                description: queueTask,
+                schemaJSON: #"{"type":"object","properties":{"text":{"type":"string","description":\#(Self.quoted(taskText))},"act":{"type":"boolean"}},"required":["text","act"],"additionalProperties":false}"#
+            ),
+        ]
+    }
+
+    private static func quoted(_ text: String) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return (try? encoder.encode(text)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
+    }
+}
+
 struct AgentToolOutcome: Sendable {
     var text: String
     var note: String?

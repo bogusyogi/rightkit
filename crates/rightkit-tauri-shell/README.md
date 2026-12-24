@@ -203,6 +203,10 @@ let plugin = ShellPlugin::builder()
     .install_state_only();
 ```
 
+An app that embeds third-party pages in its own child views calls
+`ShellBuilder::webview_policy_main_only()`: the hardening script, the native hardening and the
+navigation policy then reach the main webview only. The DevTools policy still applies to every webview.
+
 An opted-out command family answers `unsupported`. `PathBroker` needs no plugin: create one
 in your own state and call its grant and `require_*` methods from your own commands.
 

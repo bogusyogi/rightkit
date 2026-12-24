@@ -13,6 +13,14 @@ pub fn hostname() -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The computer's name as this process's environment has it.
+#[cfg(windows)]
+pub fn hostname() -> Option<String> {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|name| !name.is_empty())
+}
+
 #[cfg(unix)]
 pub fn effective_uid() -> u32 {
     // SAFETY: `geteuid` takes no arguments and cannot fail.
