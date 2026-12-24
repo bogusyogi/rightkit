@@ -1,22 +1,21 @@
 # @rightkit/media-gen-ui
 
-Media-generation UI components over a host-supplied engine client: the generate form, job cards and
-job list, gallery and library search, voices, local and rented models, routes, spend, recipes,
-templates and production panels.
+Media-generation logic, hooks and data over a host-supplied engine client: job state and retry,
+approvals and upload consent, model, route, price and spend rules, recipes, templates and production.
+The screens, styles, wording of the panels and icons belong to the host application.
 
 | Item | Value |
 |---|---|
 | Where it runs | App webview UI (React) |
-| Version | 0.3.0 |
+| Version | 0.4.0 |
 | License | MIT OR Apache-2.0 |
 
 ## Entry points
 
 | Import | Contents |
 |---|---|
-| `@rightkit/media-gen-ui` | Every module whose exported names do not collide (generated barrel). |
-| `@rightkit/media-gen-ui/<path>` | Any module under `src/` by path without extension, e.g. `@rightkit/media-gen-ui/views/Generate`. |
-| `@rightkit/media-gen-ui/<path>.css` | Stylesheets shipped next to their components. |
+| `@rightkit/media-gen-ui` | Every logic module whose exported names do not collide (generated barrel). |
+| `@rightkit/media-gen-ui/<path>` | The subpaths listed in `package.json` `exports`, for modules that are not in the barrel. |
 
 ## Peer dependencies
 
@@ -36,12 +35,11 @@ rendering:
 | `setHostAppName(name)` | The product name in user-facing copy (default `"App"`). |
 | `setHostBrands(brands)` | The brand codes, names and descriptors for the brand pickers and gallery labels (default none). Register the same brands with the engine (`rightkit-prompt-recipes` `brands::set_brands`, `rightkit-media-gen` `gallery::set_brand_catalog`). |
 
-Panels that link elsewhere call the host's `onNavigate` with a `ViewId` or a settings section id
-(`lib/nav`); without one, Production dispatches a `media-gen:navigate` window event.
+Screens that link elsewhere use a `ViewId` or a settings section id (`lib/nav`).
 
 ## Engine
 
-The panels speak the JSON commands of `rightkit-media-gen` (`generate`, `job.*`, `media.*`,
+The logic speaks the JSON commands of `rightkit-media-gen` (`generate`, `job.*`, `media.*`,
 `library.search`, `asset.*`, `spend.*`), `rightkit-prompt-recipes` with feature `commands`
 (`studio.recipes.*`, `studio.catalog.*`, `studio.characters.*`, `studio.video_templates.*`),
 `rightkit-media-gen-models` and `rightkit-remote-compute` (`studio.models.*`) and
@@ -49,9 +47,10 @@ The panels speak the JSON commands of `rightkit-media-gen` (`generate`, `job.*`,
 
 ## Host contract
 
-Hosts bundle this package with Vite (the build keeps extensionless relative imports and asset
-imports). Tailwind hosts add `node_modules/@rightkit/media-gen-ui/dist/**/*.js` to their content
-globs. Masks are painted with `@rightkit/media-ui` `MaskPainter` (`components/MaskEditor`).
+Hosts bundle this package with Vite (the build keeps extensionless relative imports). It ships no
+stylesheet. A host renders its own screens inside `AppStateProvider` (`lib/app-state`) and the
+`@rightkit/react-shell` confirm provider (`lib/confirm`).
 
-Modules left out of the root barrel because an export name collides with an earlier module
-(import them by subpath): `lib/engine-error.ts`, `lib/gen-params.ts`, `lib/model-management.ts`, `lib/production-stack-builders.ts`, `lib/types/avatar.ts`, `lib/types/gallery.ts`, `lib/types/hyperframes.ts`, `lib/types/image-studio.ts`, `lib/types/image.ts`, `lib/types/local-image.ts`, `lib/types/video.ts`, `lib/types/workflow.ts`, `views/panels/character-lock.ts`, `views/panels/video-quality.ts`, `views/rentals-logic.ts`, `views/template-swap-logic.ts`
+Not in the root barrel (import them by subpath): `lib/model-management`, `lib/production-stack-builders`,
+`views/rentals-logic`, `views/template-swap-logic`, `views/panels/character-lock`,
+`views/panels/video-quality`.

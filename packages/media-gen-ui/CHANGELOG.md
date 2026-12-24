@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+- Changed (**breaking**): the screens belong to the host. Every view, panel and component (`views/*.tsx`, `views/panels/*.tsx`, `views/local/*.tsx`, `components/*`), all stylesheets (`./styles.css` is no longer exported) and the icons left the package and its exports. Logic, hooks and data stay. Written, not compiled.
+- Added `lib/fal-consent.ts` (the upload refusal helpers, without the prompt that was in `components/FalUploadConfirm`) and subpath exports for the logic modules that are not in the root barrel. Written, not compiled.
 - Fixed: one failed status check no longer marks a paid cloud job failed and stops polling (it stays active and polls on; a later check clears the error); a seed above 2^53 - 1 is refused instead of rounded; a glossary value keeps a later `:` or `=`; new `parseSpendCapUsd` keeps an empty cap field distinct from a typed 0 and refuses junk; the index exports `gen-params`, `engine-error`, the engine types, `spend-caps`, `generate-form` and `job-actions`, and drops the unused image and video workflow builders (**breaking**). Written, not compiled.
 
 - Added `lib/job-actions.ts` and `lib/generate-form.ts`: retry resubmits the failed job's stored model and params, a retry of local images asks for upload consent (no dead end), resume and liveness rules move out of the views, and the image and video gates drop an approval once any setting it covered changes (`views/panels/approval-settings.ts`). Written, not compiled.

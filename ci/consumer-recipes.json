@@ -2056,8 +2056,20 @@
       "scenarios": 1,
       "surface": [
         ".",
+        "./lib/engine-error",
+        "./lib/fal-consent",
+        "./lib/gen-params",
+        "./lib/generate-form",
+        "./lib/job-actions",
+        "./lib/model-management",
+        "./lib/production-stack-builders",
+        "./lib/spend-caps",
         "./package.json",
-        "./styles.css"
+        "./views/panels/approval-settings",
+        "./views/panels/character-lock",
+        "./views/panels/video-quality",
+        "./views/rentals-logic",
+        "./views/template-swap-logic"
       ],
       "closure": {
         "install": {
@@ -2081,8 +2093,8 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/media-gen-ui/README.md": "78f04b9a0446f084f75273ec95cfd4bd9ed82a985d5b2126c49e23a5c6f827e3",
-        "ci/consumers/npm/media-gen-ui/consumer.mjs": "7964c962df0dc90460cdb31fd00a3d09c7d7d7280b4f9e25b5d6e339079ca5e7",
+        "ci/consumers/npm/media-gen-ui/README.md": "dcf3ce199d17bbddfabcdf728b9c0b140e5719bed1ec7a1092995541c1d99cd0",
+        "ci/consumers/npm/media-gen-ui/consumer.mjs": "e9299dae499c480c209e03d87ba704d2fa635da3b21c7cbc829122170b61c0d6",
         "ci/consumers/npm/media-gen-ui/package.json": "7cffcaa44bc46118c105dff0ea789b1ae6f4814d16da9df54e4b96389ff5e0c7",
         "ci/consumers/npm/media-gen-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"

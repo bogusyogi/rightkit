@@ -33,6 +33,8 @@
     "src/**/__tests__/**",
     "src/**/__fixtures__/**",
     "src/test/**",
-    "src/tests/**"
+    "src/tests/**",
+    "src/components/**",
+    "src/views/**/*.tsx"
   ]
 }
