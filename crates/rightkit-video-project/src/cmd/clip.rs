@@ -151,6 +151,8 @@ pub fn m_clip_export<H: ClipHost>(
         head_hash: store.head_hash(),
         cursor: store.cursor(),
     };
+    // Before the host's `dress`, which can write colour files under `renders/.color`.
+    render::refuse_linked_outputs(dir, &[])?;
     let (_guard, job, cancel) = host.start_job()?;
     let mut options = RenderOptions {
         preset,
