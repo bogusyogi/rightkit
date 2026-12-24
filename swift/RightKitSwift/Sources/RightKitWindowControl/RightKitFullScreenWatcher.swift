@@ -9,7 +9,7 @@ import RightKitOverlay
 /// the last answer and `onCheck` follows when a new one differs.
 @MainActor
 public final class RightKitFullScreenWatcher {
-    private let visibleFrameIgnoring: Set<String>
+    let visibleFrameIgnoring: Set<String>
     private let pollInterval: TimeInterval
     private let secondLook: TimeInterval
     private let screen: () -> NSScreen?
@@ -40,10 +40,11 @@ public final class RightKitFullScreenWatcher {
 
     /// - Parameters:
     ///   - visibleFrameIgnoring: as in ``RightKitOverlayFullScreen/context(on:ignoringBundleIDs:geometryIgnoring:visibleFrameIgnoring:)``.
+    ///     Finder unless given: a large Finder window or the Desktop passes for full screen there.
     ///   - secondLook: when to read again after a change, for an app that has not finished its own.
     ///   - screen: the display to watch, asked for at every reading.
     ///   - onCheck: ``isFullScreen`` may have changed.
-    public init(visibleFrameIgnoring: Set<String>, pollInterval: TimeInterval = 5, secondLook: TimeInterval = 0.35,
+    public init(visibleFrameIgnoring: Set<String> = ["com.apple.finder"], pollInterval: TimeInterval = 5, secondLook: TimeInterval = 0.35,
                 screen: @escaping () -> NSScreen?, onCheck: @escaping () -> Void) {
         self.visibleFrameIgnoring = visibleFrameIgnoring
         self.pollInterval = pollInterval
