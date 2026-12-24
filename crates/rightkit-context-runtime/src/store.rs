@@ -1864,7 +1864,7 @@ struct AdmitOptions<'a> {
     admission_receipt: Option<(&'a str, &'a str)>,
     extra_keywords: &'a [String],
     pending_source: Option<PendingAgentSourceRow<'a>>,
-    /// A person decided that the text stands beside a memory it differs from.
+    /// A person asked for this text: it stands beside whatever it is close to.
     reviewed: bool,
 }
 
@@ -9981,9 +9981,7 @@ impl MemoryStore {
                         }
                     })
                     .map_err(|error| self.persist_error(error))?;
-            let near_duplicate =
-                near_duplicate.filter(|hit| !reviewed || (hit.exact && hit.is_duplicate()));
-            if let Some(hit) = near_duplicate {
+            if let Some(hit) = near_duplicate.filter(|_| !reviewed) {
                 if hit.is_duplicate() {
                     let existing_projection: Option<(String, String)> = tx
                         .query_row(
