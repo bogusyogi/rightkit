@@ -1,6 +1,6 @@
-pub(crate) fn openapi_document() -> Value {
+pub(crate) fn openapi_document(endpoints: &[ApiEndpoint]) -> Value {
     let mut paths = Map::new();
-    for endpoint in daemon_api_endpoints() {
+    for endpoint in endpoints {
         let openapi_path = openapi_path(endpoint.path);
         let method = endpoint.method.to_ascii_lowercase();
         let path_item = paths

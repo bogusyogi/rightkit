@@ -11,5 +11,6 @@ use super::time::current_epoch_millis;
 
 include!("delivery/targets.rs");
 include!("delivery/remote.rs");
-include!("delivery/telegram.rs");
 include!("delivery/files.rs");
+// Last: its test module must come after every other item in this file.
+include!("delivery/telegram.rs");
