@@ -31,6 +31,10 @@
 - A running daemon refused bypass for a folder trusted with `trust` on the command line until it was restarted. It now reads the trust file again. Not compiled. (audit scraperight 008-4)
 - **Security:** a session started with its own tool limit (`--own-toolset`) had every tool after a resume. The limit is stored and read back. Not compiled. (audit scraperight 008-5)
 - **Security:** a `!{...}` command that would destroy the machine or the home folder ran in bypass mode or after approval; it is now refused like in the shell tool. Not compiled.
+- In the web client, approving a plan right after picking a mode such as Ask could switch the chat to accept-edits; `resolvePlan` now waits for the pick before approving, and if the pick fails sends nothing and leaves the plan pending. Not compiled.
+- Approving a plan set accept-edits even after the user had picked another mode such as Ask; it now switches only a chat still in Plan mode. Not compiled.
+- In the web client a message sent right after a mode pick could run in the old mode; `sendMessage` and `submitDraft` now wait for the pick, and send nothing if it fails. Not compiled.
+- Approving a plan answered before the chat had left Plan mode, so the screen could read Plan again, and a mode picked at once could be overwritten; `resolve-plan` now switches to accept-edits before it answers. Not compiled.
 - **Data loss:** a text file that is not UTF-8 (an old Windows file, for example) was given out for editing with every foreign character replaced, and a save wrote that back over the whole file. `GET /workspace/file` now answers it as `binary` with a reason and no content, and `PUT /workspace/file` answers 415 for it. Not compiled. (audit rightkit16-007-1)
 - On Windows the workspace routes find a trust decision stored under the plain path; they looked for `\\?\C:\...` and answered 403. Not compiled.
 - **Security:** the tools of an `expose = "direct"` MCP server reach the model only on a channel the server allows, as calls to them do. Not compiled. (audit 031-1b)

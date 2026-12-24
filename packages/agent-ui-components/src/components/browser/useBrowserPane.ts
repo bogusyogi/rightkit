@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  browserErrorMessage,
   useBrowserWorkspace,
   type UseBrowserWorkspaceOptions,
 } from "@rightkit/agent-ui-hooks/hooks/browser/useBrowserWorkspace";
@@ -54,6 +55,12 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
   const hostSessionId = props.sessionId;
   const liveSession = summary?.sessions.find((session) => session.sessionId === selectedSession);
   const humanLease = liveSession?.controlLease?.owner === "workspace-user";
+  const [actionError, setActionError] = useState<string | null>(null);
+  const hostRef = useRef(hostSessionId);
+  hostRef.current = hostSessionId;
+
+  // What the address field was last given. Other text in it is the user's and is not overwritten.
+  const shownAddress = useRef<{ session: string | null; url: string }>({ session: null, url: "" });
 
   useEffect(() => {
     void hostSessionId;
@@ -61,6 +68,7 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     setSelectedSession(null);
     setUrl("");
     setAnnotationLocator(undefined);
+    setActionError(null);
   }, [hostSessionId, resetBrowserStore]);
 
   useEffect(() => {
@@ -77,15 +85,21 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
         setSelectedSession(summary.sessions[0]?.sessionId ?? null);
       }
     }
-    if (summary?.viewport) {
-      setViewportWidth(String(summary.viewport.width));
-      setViewportHeight(String(summary.viewport.height));
-    }
-    if (summary) {
-      setProfileKind(summary.profileKind);
-      setProfileLabel(summary.profileLabel ?? "");
-    }
   }, [selectedSession, summary]);
+
+  // Each poll brings a new summary. A field follows only a value that changed, so typing stays.
+  const viewport = summary?.viewport;
+  useEffect(() => {
+    if (viewport?.width == null) return;
+    setViewportWidth(String(viewport.width));
+    setViewportHeight(String(viewport.height));
+  }, [viewport?.width, viewport?.height]);
+
+  useEffect(() => {
+    if (summary?.profileKind === undefined) return;
+    setProfileKind(summary.profileKind);
+    setProfileLabel(summary.profileLabel ?? "");
+  }, [summary?.profileKind, summary?.profileLabel]);
 
   useEffect(() => {
     if (!selectedSession) return;
@@ -101,17 +115,25 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     return setVisibleInterval(() => void ws.refreshLive(selectedSession), 750);
   }, [humanLease, selectedSession, ws.refreshLive]);
 
+  const activeUrl = liveSession?.url;
   useEffect(() => {
-    if (!selectedSession) return;
-    const active = summary?.sessions.find((session) => session.sessionId === selectedSession);
-    if (active) {
-      setUrl(active.url);
-      if (active.zoom != null) setZoom(String(active.zoom));
-    }
-  }, [selectedSession, summary?.sessions]);
+    if (!selectedSession || activeUrl === undefined) return;
+    const shown = shownAddress.current;
+    shownAddress.current = { session: selectedSession, url: activeUrl };
+    setUrl((current) =>
+      shown.session !== selectedSession || current === shown.url || current === "" ? activeUrl : current,
+    );
+  }, [selectedSession, activeUrl]);
+
+  const activeZoom = liveSession?.zoom;
+  useEffect(() => {
+    if (activeZoom != null) setZoom(String(activeZoom));
+  }, [selectedSession, activeZoom]);
 
   const onOpen = async () => {
     if (!url.trim()) return;
+    // Sent, so no longer an unsent edit: the address the page ends up at replaces it.
+    shownAddress.current = { ...shownAddress.current, url };
     if (selectedSession) {
       await ws.navigate(selectedSession, url.trim());
       await ws.refresh();
@@ -134,6 +156,7 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
 
   const moveHistory = async (direction: "back" | "forward") => {
     if (!selectedSession) return;
+    shownAddress.current = { ...shownAddress.current, url };
     await ws[direction](selectedSession);
     await ws.refresh();
     await ws.screenshot(selectedSession);
@@ -202,6 +225,19 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     }
   };
 
+  // The host calls these with `void`. A refusal is kept here: the next poll clears the store's error.
+  const reported = <A extends unknown[]>(run: (...args: A) => Promise<unknown>) =>
+    async (...args: A): Promise<void> => {
+      const host = hostSessionId;
+      setActionError(null);
+      try {
+        await run(...args);
+      } catch (error) {
+        // A refusal that arrives after a chat switch belongs to the chat that asked.
+        if (hostRef.current === host) setActionError(browserErrorMessage(error));
+      }
+    };
+
   return {
     loading,
     summary,
@@ -213,8 +249,18 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     networkEntries,
     actionLogLen,
     annotations,
-    lastError,
-    ws,
+    lastError: actionError ?? lastError,
+    ws: {
+      ...ws,
+      close: reported(ws.close),
+      pause: reported(() => ws.pause()),
+      resume: reported(() => ws.resume()),
+      takeControl: reported(() => ws.takeControl()),
+      releaseControl: reported(() => ws.releaseControl()),
+      setHostPolicy: reported(ws.setHostPolicy),
+      sendAnnotation: reported(ws.sendAnnotation),
+      refreshSignals: reported(ws.refreshSignals),
+    },
     url,
     setUrl,
     selectedSession,
@@ -244,14 +290,14 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     setHostDecision,
     liveSession,
     humanLease,
-    onOpen,
-    onReload,
-    moveHistory,
-    onScreenshot,
-    onAnnotate,
-    applyViewport,
-    applyZoom,
-    applyProfile,
+    onOpen: reported(onOpen),
+    onReload: reported(onReload),
+    moveHistory: reported(moveHistory),
+    onScreenshot: reported(onScreenshot),
+    onAnnotate: reported(onAnnotate),
+    applyViewport: reported(applyViewport),
+    applyZoom: reported(applyZoom),
+    applyProfile: reported(applyProfile),
     confirmProfileShare,
   };
 }

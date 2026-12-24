@@ -79,7 +79,10 @@ export interface UseAttachmentStagingOptions {
   maxAttachments?: number;
   onInsertInlineRefs?: (refs: string[]) => boolean | undefined;
   onAttachDroppedItems?: (items: DroppedFile[]) => Promise<boolean> | boolean;
-  onStatus?: (message: string) => void;
+  /** `refused` marks a message about files that were not attached. */
+  onStatus?: (message: string, refused?: boolean) => void;
+  /** Refuse everything but images, for a host that can only send images. */
+  imagesOnly?: boolean;
   requestMainFocus?: () => void;
 }
 
@@ -305,6 +308,7 @@ export function useAttachmentStaging({
   onInsertInlineRefs,
   onAttachDroppedItems,
   onStatus,
+  imagesOnly = false,
   requestMainFocus,
 }: UseAttachmentStagingOptions = {}): AttachmentStagingProjection {
   const [attachments, setAttachments] = useState<StagedAttachment[]>([]);
@@ -313,16 +317,28 @@ export function useAttachmentStaging({
 
   const addFiles = useCallback(async (files: File[]) => {
     const available = Math.max(0, maxAttachments - attachments.length);
-    const staged = (await Promise.all(files.slice(0, available).map((file) => fileToStage(file, "local"))))
-      .filter((item): item is StagedAttachment => item !== null);
+    const results = await Promise.all(
+      files.map((file, index) =>
+        index >= available || (imagesOnly && !file.type.startsWith("image/")) ? null : fileToStage(file, "local"),
+      ),
+    );
+    const staged = results.filter((item): item is StagedAttachment => item !== null);
+    const refused = files.filter((_, index) => results[index] === null).map((file) => file.name);
     if (staged.length) {
       setAttachments((current) => [...current, ...staged].slice(0, maxAttachments));
+    }
+    if (imagesOnly && refused.length) {
+      onStatus?.(
+        `Not attached: ${refused.join(", ")}. Only images up to ${MAX_STAGED_ATTACHMENT_BYTES / 1024 / 1024} MB can be sent, ${maxAttachments} at most.`,
+        true,
+      );
+    } else if (staged.length) {
       onStatus?.(`${staged.length} attachment${staged.length === 1 ? "" : "s"} ready`);
     } else if (files.length) {
       onStatus?.("No supported attachments found");
     }
     return staged;
-  }, [attachments.length, maxAttachments, onStatus]);
+  }, [attachments.length, imagesOnly, maxAttachments, onStatus]);
 
   const attachDroppedItems = useCallback(async (items: DroppedFile[]) => {
     const { inAppRefs, osDrops } = partitionDroppedFiles(items);
