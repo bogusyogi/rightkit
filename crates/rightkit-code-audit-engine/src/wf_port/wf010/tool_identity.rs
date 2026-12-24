@@ -78,7 +78,6 @@ pub async fn qualify_tool(
     let mut command = Command::new(executable);
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
     command

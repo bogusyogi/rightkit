@@ -1146,7 +1146,7 @@ fn err_frame(id: u64, e: &ServiceError) -> Value {
             code: e.code.clone(),
             message: e.message.clone(),
             retryable: e.retryable,
-            details: e.details.clone(),
+            details: e.details().cloned(),
         },
     )
     .to_value(true)

@@ -12,7 +12,7 @@ use crate::sched::Gate;
 
 impl From<crate::JobError> for ServiceError {
     fn from(e: crate::JobError) -> Self {
-        let details = e.details().cloned();
+        let details = e.details().cloned().map(Box::new);
         Self {
             code: e.code,
             message: e.message,
