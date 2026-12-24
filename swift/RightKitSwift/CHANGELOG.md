@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: the long-recording journal was sealed before the retry audio was saved, so a failed save and an interrupted transcription left a journal the next launch deleted. It is sealed once the retry file or the transcript exists. `DictationCaptureHost.finishLongForm(samples:)` is now `finishLongForm(samples:seal:)` (source-breaking for hosts that implement it).
 - Fixed, not compiled: in-page anchors (`about:blank#x`) work in `SandboxedHTMLView`.
 - Fixed, not compiled: a launch target matches when only blanks or capitals differ ("open heard right settings").
 - Fixed, not compiled: words the parser reads as nothing, such as "Okay.", were lost when a spoken stop ended the recording.

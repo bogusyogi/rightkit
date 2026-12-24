@@ -277,8 +277,6 @@ public enum DictationCapturePipeline {
         _ = await host.incrementalDecodeTask?.value
         try requireCurrent(host, sessionID, operationGeneration)
         host.incrementalDecodeTask = nil
-        await host.finishLongForm(samples: samples)
-        try requireCurrent(host, sessionID, operationGeneration)
         host.finishRealtimeTranscript(sessionID: sessionID, finalText: predecodedText)
         host.capturedSamples = samples
         host.setRecordingActive(false)
@@ -286,6 +284,8 @@ public enum DictationCapturePipeline {
         host.mark("decoder_drained", sessionID: sessionID, fields: [:])
 
         guard samples.count >= policy.minimumSamples else {
+            await host.finishLongForm(samples: samples, seal: true)
+            try requireCurrent(host, sessionID, operationGeneration)
             if let spoken, let action = spoken.action {
                 let copiedText = host.latestTranscript
                 let copied = host.copyToClipboard(copiedText, sessionID: sessionID)
@@ -330,6 +330,9 @@ public enum DictationCapturePipeline {
         }
         host.recordingURL = retryURL
         host.mark("retry_audio_saved", sessionID: sessionID, fields: [:])
+        // Without the retry file the journal is the only copy, so it stays open.
+        await host.finishLongForm(samples: samples, seal: retryURL != nil)
+        try requireCurrent(host, sessionID, operationGeneration)
 
         await host.showProcessing()
         host.mark("processing_shown", sessionID: sessionID, fields: [:])
@@ -376,6 +379,15 @@ public enum DictationCapturePipeline {
             await host.endSurface(.interrupted, sessionID: sessionID)
             try requireCurrent(host, sessionID, operationGeneration)
             outcome = .failed(status: "Transcription was interrupted.", sessionID: sessionID, audioURL: retryURL)
+        }
+        if retryURL == nil {
+            switch outcome {
+            case .copied, .commandOnly, .cancelled:
+                await host.finishLongForm(samples: finalSamples, seal: true)
+                try requireCurrent(host, sessionID, operationGeneration)
+            case .failed, .empty:
+                break
+            }
         }
         host.releaseRecordingAudio()
 
@@ -486,6 +498,8 @@ public enum DictationCapturePipeline {
         _ = await host.incrementalDecodeTask?.value
         host.incrementalDecodeTask = nil
         host.cancelLongForm()
+        // A cancel during a stop also discards a journal that was left open.
+        if host.finalizationTask != nil { await host.finishLongForm(samples: [], seal: true) }
         host.cancelRealtimeTranscript(sessionID: sessionID)
         host.capturedSamples = []
         if let url = host.recordingURL { try? FileManager.default.removeItem(at: url) }

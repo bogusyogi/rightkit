@@ -41,6 +41,8 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
     var appActive = true
     var decodeFails = false
     var systemEndsProcessing = false
+    var retrySaveFails = false
+    var seals: [Bool] = []
     var endings: [DictationCaptureEnding] = []
     var calls: [String] = []
     var snapshot = DictationSnapshot()
@@ -111,13 +113,14 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
     func finishScheduledDecode(samples: [Float], generation: UInt64) async throws -> (text: String, value: String) { ("", "") }
     func cancelScheduledDecode(generation: UInt64) async {}
     func resetDecoderLanguage(generation: UInt64) async {}
-    func finishLongForm(samples: [Float]) async {}
+    func finishLongForm(samples: [Float], seal: Bool) async { seals.append(seal) }
     func cancelLongForm() {}
     func finishRealtimeTranscript(sessionID: String, finalText: String) {}
     func cancelRealtimeTranscript(sessionID: String) {}
     func stopSpokenCommandDetection() {}
     func saveRetryAudio(samples: [Float], sessionID: String) async -> URL? {
         savedAudio = samples
+        if retrySaveFails { return nil }
         FileManager.default.createFile(atPath: audioFile.path, contents: Data([1]))
         return audioFile
     }
@@ -249,6 +252,17 @@ final class DictationCapturePipelineTests: XCTestCase {
         XCTAssertEqual(host.endings, [.interrupted])
         guard case .failed(let failure) = host.finished.last else { return XCTFail("no retryable failure") }
         XCTAssertEqual(failure.audioURL, host.audioFile)
+    }
+
+    func testJournalStaysOpenWhenItIsTheOnlyCopy() async throws {
+        let host = try await recordingHost()
+        host.retrySaveFails = true
+        host.systemEndsProcessing = true
+        do {
+            _ = try await DictationCapturePipeline.stop(host, source: "button")
+            XCTFail("an interrupted transcription must throw")
+        } catch is Refused {}
+        XCTAssertEqual(host.seals, [false])
     }
 
     func testCancelDiscardsAndRefusesASecondCancel() async throws {
