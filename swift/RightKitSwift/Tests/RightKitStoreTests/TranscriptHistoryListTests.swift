@@ -26,6 +26,18 @@ private struct Row: TranscriptHistoryItem {
     #expect(watch.arrived(in: [row(text: "next", at: 9), old]))
 }
 
+@Test func aRecordingMadeBeforeLaunchIsAnnouncedWhenItArrivesAboveTheHistory() {
+    let start = Date()
+    func row(at seconds: TimeInterval) -> TranscriptRow {
+        TranscriptRow(id: UUID(), text: "row", createdAt: start.addingTimeInterval(seconds), source: .iPhone, engine: "test")
+    }
+    let old = row(at: -60)
+    var watch = NewTranscriptWatch(since: start)
+    #expect(!watch.arrived(in: [old]))
+    #expect(watch.arrived(in: [row(at: -30), old]))
+    #expect(!watch.arrived(in: [old]), "deleting it is not a new transcript")
+}
+
 @Test func aChangedFilterDropsTheSelection() {
     var selection = TranscriptSelection()
     selection.toggleMode()
@@ -68,4 +80,18 @@ private struct Row: TranscriptHistoryItem {
     #expect(calls.map(\.1) == [request.traceSource])
     #expect(!selection.isSelecting)
     #expect(selection.ids.isEmpty)
+}
+
+@Test func aRowOffersSwipeToDeleteOnlyWhenItCanBeDeleted() {
+    #expect(TranscriptHistoryList.allowsSwipeDelete(Row(isReadOnly: false), isSelecting: false))
+    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(isReadOnly: true), isSelecting: false))
+    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(isReadOnly: false), isSelecting: true))
+}
+
+@Test func anEditorClosesOnlyAfterASuccessfulSave() {
+    var saved: [String] = []
+    #expect(TranscriptHistoryList.closesEditor(saving: "new") { saved.append($0); return true })
+    #expect(!TranscriptHistoryList.closesEditor(saving: "lost") { saved.append($0); return false })
+    #expect(!TranscriptHistoryList.closesEditor(saving: nil) { saved.append($0); return true })
+    #expect(saved == ["new", "lost"])
 }

@@ -28,6 +28,18 @@ public enum TranscriptHistoryList {
         items.filter { !$0.isReadOnly }
     }
 
+    /// Whether a row offers swipe to delete: never a read-only one, and none while rows are being selected.
+    public static func allowsSwipeDelete<Item: TranscriptHistoryItem>(_ item: Item, isSelecting: Bool) -> Bool {
+        !isSelecting && !item.isReadOnly
+    }
+
+    /// Saves an editor's text and says whether the editor closes: only after a successful save. `edited` is nil
+    /// for a draft that is not saved at all, which keeps the editor open too.
+    public static func closesEditor(saving edited: String?, save: (String) -> Bool) -> Bool {
+        guard let edited else { return false }
+        return save(edited)
+    }
+
     public static func deletableIDs<Item: TranscriptHistoryItem>(_ items: [Item]) -> Set<UUID> {
         Set(writable(items).map(\.id))
     }
@@ -55,18 +67,28 @@ public enum TranscriptHistoryList {
 /// Tells a new transcript apart from an edit, a deletion or older history being loaded, so that it is
 /// announced once.
 public struct NewTranscriptWatch: Equatable, Sendable {
-    private var newestDate: Date
+    private let since: Date
+    /// The latest date seen at the top of the history. Nil until the history first has a row.
+    private var newestDate: Date?
     private var newestID: UUID?
 
-    /// Rows made at or before `since` are history.
+    /// The history first seen is new only if it was made after `since`.
     public init(since: Date = Date()) {
-        newestDate = since
+        self.since = since
     }
 
     /// `rows` is newest first. True when its first row is another transcript than the last one reported,
-    /// made after every one seen before.
+    /// made after every one seen before. A Watch recording made before the app opened therefore still
+    /// counts, once it arrives above the history already shown.
     public mutating func arrived(in rows: [TranscriptRow]) -> Bool {
-        guard let newest = rows.first, newest.createdAt > newestDate else { return false }
+        guard let newest = rows.first else { return false }
+        guard newest.createdAt > newestDate ?? since else {
+            if newestDate == nil {
+                newestDate = newest.createdAt
+                newestID = newest.id
+            }
+            return false
+        }
         newestDate = newest.createdAt
         // A reload can date the same transcript later than the row shown when it was saved.
         guard newest.id != newestID else { return false }

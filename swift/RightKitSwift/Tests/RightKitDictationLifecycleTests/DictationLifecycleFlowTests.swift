@@ -124,7 +124,7 @@ final class DictationLifecycleFlowTests: XCTestCase {
         XCTAssertEqual(host.log.filter { $0 == "shortcut" }.count, 1)
         host.log = []
         flow.sceneChanged(isActive: true, reducedResources: true, steps: steps)
-        while !host.log.contains("shortcut") { await Task.yield() }
+        for _ in 0..<1_000 where !host.log.contains("shortcut") { await Task.yield() }
         XCTAssertEqual(host.log.filter { $0 == "shortcut" }.count, 1)
     }
 
