@@ -5,7 +5,7 @@
 //! it spawned (over its private stdin, and nowhere else) and calls it from its own UI command:
 //!
 //! 1. [`Minter::admit`] refuses, before the engine is asked anything, a caller that is not that
-//!    window, a kind the host did not list and a malformed request;
+//!    window, a kind or command the host did not list and a malformed request;
 //! 2. [`Admitted::run`] (blocking; run it off the UI thread) fetches the draft's single-use
 //!    challenge, refuses a draft that is not the one the user was shown, mints the token and calls
 //!    the kind's approve command with it.
@@ -46,15 +46,35 @@ pub enum ApproveInput {
     Request,
     /// The request's `params` object, which is required, with `draft_id` set from the request.
     RequestWithDraftId,
+    /// The request's `input` object. `params`, also required, is only what the challenge is asked
+    /// about: for a command that takes its own request, builds the one that needs approval and
+    /// checks the token against that (a command that uploads local files on a user's behalf).
+    OwnInput,
 }
 
 impl ApproveInput {
     fn takes_params(self) -> bool {
-        matches!(self, Self::Request | Self::RequestWithDraftId)
+        matches!(
+            self,
+            Self::Request | Self::RequestWithDraftId | Self::OwnInput
+        )
+    }
+
+    /// Whether `request` brings the objects this shape needs and no other.
+    fn fits(self, request: &ApproveRequest) -> bool {
+        let fits = |given: &Option<Value>, taken: bool| {
+            if taken {
+                given.as_ref().is_some_and(Value::is_object)
+            } else {
+                given.is_none()
+            }
+        };
+        fits(&request.params, self.takes_params()) && fits(&request.input, self == Self::OwnInput)
     }
 }
 
-/// One kind the host's window may approve. A kind that is not listed cannot be approved.
+/// One kind the host's window may approve, with one command that spends its approval. A kind that
+/// is not listed cannot be approved. A kind that several commands spend has one row for each.
 #[derive(Clone, Copy, Debug)]
 pub struct ShellKind {
     /// The kind as the engine's challenge knows it (see [`crate::register_kind`]).
@@ -88,10 +108,18 @@ pub struct ApproveRequest {
     pub draft_id: String,
     /// The audit hash of the draft as the user saw it.
     pub displayed_hash: String,
-    /// The request itself, for the kinds that need it ([`ApproveInput::Request`] and
-    /// [`ApproveInput::RequestWithDraftId`]) and for no other.
+    /// The request itself, for the kinds that need it ([`ApproveInput::Request`],
+    /// [`ApproveInput::RequestWithDraftId`] and [`ApproveInput::OwnInput`]) and for no other.
     #[serde(default)]
     pub params: Option<Value>,
+    /// Which of the kind's listed commands to run. It selects a row and can name no command the
+    /// host did not list for this kind. Left out, the kind must have one row, or one row that
+    /// takes the objects the request brings.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// The command's own input, for [`ApproveInput::OwnInput`] and for no other.
+    #[serde(default)]
+    pub input: Option<Value>,
 }
 
 /// A refusal made by the shell, before or instead of the engine's approve command.
@@ -153,39 +181,65 @@ impl Minter {
                 "Only the app's own window can approve.",
             ));
         }
-        let kind = self
+        let rows: Vec<ShellKind> = self
             .kinds
             .iter()
-            .find(|k| k.kind == request.kind)
+            .filter(|k| k.kind == request.kind)
             .copied()
-            .ok_or_else(|| {
-                Refused::new(
+            .collect();
+        if rows.is_empty() {
+            return Err(Refused::new(
+                "invalid_input",
+                format!("unknown approval kind \"{}\"", request.kind),
+            ));
+        }
+        let named: Vec<ShellKind> = rows
+            .into_iter()
+            .filter(|k| request.command.as_deref().is_none_or(|c| c == k.command))
+            .collect();
+        let kind = match named.as_slice() {
+            [] => {
+                return Err(Refused::new(
                     "invalid_input",
-                    format!("unknown approval kind \"{}\"", request.kind),
-                )
-            })?;
+                    format!("unknown approval command for \"{}\"", request.kind),
+                ))
+            }
+            [only] => *only,
+            several => {
+                let mut fitting = several.iter().filter(|k| k.input.fits(&request));
+                match (fitting.next(), fitting.next()) {
+                    (Some(only), None) => *only,
+                    _ => {
+                        return Err(Refused::new(
+                            "invalid_input",
+                            format!(
+                                "name the command: \"{}\" has several and the request fits not \
+                                 exactly one",
+                                request.kind
+                            ),
+                        ))
+                    }
+                }
+            }
+        };
         if request.draft_id.trim().is_empty() || request.displayed_hash.trim().is_empty() {
             return Err(Refused::new(
                 "invalid_input",
                 "an approval needs the draft id and the hash the user was shown",
             ));
         }
-        let params_fit = if kind.input.takes_params() {
-            request.params.as_ref().is_some_and(Value::is_object)
-        } else {
-            request.params.is_none()
-        };
-        if !params_fit {
-            let with: Vec<&str> = self
-                .kinds
-                .iter()
-                .filter(|k| k.input.takes_params())
-                .map(|k| k.kind)
-                .collect();
+        if !kind.input.fits(&request) {
+            let mut with: Vec<&str> = Vec::new();
+            for k in self.kinds.iter().filter(|k| k.input.takes_params()) {
+                if !with.contains(&k.kind) {
+                    with.push(k.kind);
+                }
+            }
             return Err(Refused::new(
                 "invalid_input",
                 format!(
-                    "an approval takes params for these kinds and no other: {}",
+                    "an approval takes params for these kinds and no other: {}; and input only \
+                     for a command that takes its own",
                     with.join(", ")
                 ),
             ));
@@ -244,14 +298,17 @@ impl Admitted {
             input_hash,
             nonce,
         );
-        let mut input = match request.params {
-            Some(Value::Object(params)) if kind.input.takes_params() => Value::Object(params),
-            _ => json!({"draft_id": request.draft_id}),
+        // `admit` checked that the object a shape sends is there.
+        let own = match kind.input {
+            ApproveInput::Request | ApproveInput::RequestWithDraftId => request.params,
+            ApproveInput::OwnInput => request.input,
+            ApproveInput::Draft | ApproveInput::DraftWithHash(_) => None,
         };
+        let mut input = own.unwrap_or_else(|| json!({"draft_id": request.draft_id}));
         match kind.input {
             ApproveInput::RequestWithDraftId => input["draft_id"] = json!(request.draft_id),
             ApproveInput::DraftWithHash(key) => input[key] = json!(request.displayed_hash),
-            ApproveInput::Draft | ApproveInput::Request => {}
+            ApproveInput::Draft | ApproveInput::Request | ApproveInput::OwnInput => {}
         }
         input["approval_token"] = json!(token);
         input["approval_nonce"] = json!(nonce);
@@ -280,6 +337,18 @@ mod tests {
         command: "demo.assets.release",
         input: ApproveInput::RequestWithDraftId,
     };
+    const PLAIN: ShellKind = ShellKind {
+        kind: "shell_demo_plain",
+        command: "demo.plain.approve",
+        input: ApproveInput::Draft,
+    };
+    /// A second command of RUN's kind.
+    const BOOK: ShellKind = ShellKind {
+        kind: RUN.kind,
+        command: "demo.books.run",
+        input: ApproveInput::OwnInput,
+    };
+    const ALL: [ShellKind; 5] = [DRAFT, PLAIN, RUN, BOOK, ASSET];
 
     #[derive(Debug)]
     struct Failed(String);
@@ -298,10 +367,10 @@ mod tests {
     }
 
     fn minter() -> Minter {
-        for kind in [DRAFT, RUN, ASSET] {
+        for kind in ALL {
             register_kind(kind.kind, inputs);
         }
-        Minter::new("main", &[DRAFT, RUN, ASSET]).unwrap()
+        Minter::new("main", &ALL).unwrap()
     }
 
     fn request(kind: &str, params: Option<Value>) -> ApproveRequest {
@@ -310,6 +379,8 @@ mod tests {
             draft_id: "d1".to_string(),
             displayed_hash: "shown-hash".to_string(),
             params,
+            command: None,
+            input: None,
         }
     }
 
@@ -349,7 +420,12 @@ mod tests {
             let text = |key: &str| input[key].as_str().unwrap_or_default().to_string();
             let kind = asked["kind"].as_str().unwrap().to_string();
             let id = asked["draft_id"].as_str().unwrap().to_string();
-            let (view, legacy) = inputs(ctx, &id, &asked["params"]).unwrap();
+            let (view, legacy) = if kind == rightkit_media_gen::fal_storage::UPLOAD_KIND {
+                rightkit_media_gen::api::upload_approval_inputs(ctx, &asked["params"], &id)
+            } else {
+                inputs(ctx, &id, &asked["params"])
+            }
+            .unwrap();
             let gate = Gate {
                 secret: secret.clone(),
                 channel: CHANNEL_TEST,
@@ -397,9 +473,49 @@ mod tests {
             request(RUN.kind, None),
             request(RUN.kind, Some(json!("text"))),
             request(ASSET.kind, None),
+            request(PLAIN.kind, object()),
+            ApproveRequest {
+                input: object(),
+                ..request(RUN.kind, None)
+            },
+            ApproveRequest {
+                input: Some(json!("text")),
+                ..request(RUN.kind, object())
+            },
+            ApproveRequest {
+                input: object(),
+                ..request(ASSET.kind, object())
+            },
+            ApproveRequest {
+                command: Some(BOOK.command.to_string()),
+                ..request(RUN.kind, object())
+            },
         ] {
             assert_eq!(refusal(&minter, "main", bad), "invalid_input");
         }
+    }
+
+    /// Run `admitted` on the real challenge and verification, then present the same token again.
+    /// Returns what was sent to the approve command and both outcomes.
+    fn run_then_replay(
+        ctx: &Context,
+        minter: &Minter,
+        admitted: Admitted,
+    ) -> ((String, Value), Value, String) {
+        let mut sent = Vec::new();
+        let mut call = engine(ctx, minter, &mut sent);
+        let mut approved = None;
+        let record = admitted
+            .run(|name: &str, input: Value| {
+                if name != CHALLENGE_COMMAND {
+                    approved = Some((name.to_string(), input.clone()));
+                }
+                call(name, input)
+            })
+            .unwrap();
+        let (command, input) = approved.expect("the approve command ran");
+        let replayed = call(&command, input.clone()).expect_err("a token approves once");
+        ((command, input), record, replayed.0)
     }
 
     #[test]
@@ -407,27 +523,117 @@ mod tests {
         let minter = minter();
         let (ctx, dir) = ctx("shapes");
         let params = json!({"steps": 3, "draft_id": "other", "approval_token": "forged"});
-        for (kind, given) in [
-            (DRAFT, None),
-            (RUN, Some(params.clone())),
-            (ASSET, Some(params.clone())),
+        let own = json!({"page": 2, "approval_token": "forged"});
+        for (kind, given, input_given) in [
+            (DRAFT, None, None),
+            (PLAIN, None, None),
+            (RUN, Some(params.clone()), None),
+            (ASSET, Some(params.clone()), None),
+            (BOOK, Some(params.clone()), Some(own.clone())),
         ] {
-            let mut sent = Vec::new();
-            let admitted = minter.admit("main", request(kind.kind, given)).unwrap();
-            let record = admitted.run(engine(&ctx, &minter, &mut sent)).unwrap();
+            let asked = ApproveRequest {
+                input: input_given,
+                ..request(kind.kind, given)
+            };
+            let admitted = minter.admit("main", asked).unwrap();
+            let ((command, input), record, replayed) = run_then_replay(&ctx, &minter, admitted);
             assert_eq!(record["kind"], kind.kind);
-            let (command, input) = &sent[0];
+            assert_eq!(replayed, "approval_token_used");
             assert_eq!(command, kind.command);
             assert_ne!(input["approval_token"], "forged");
             match kind.input {
+                ApproveInput::Draft => {
+                    assert_eq!(input["draft_id"], "d1");
+                    // The draft id and the two token fields, nothing else.
+                    assert_eq!(input.as_object().unwrap().len(), 3);
+                }
                 ApproveInput::DraftWithHash(_) => {
                     assert_eq!(input["draft_id"], "d1");
                     assert_eq!(input["request_hash"], "shown-hash");
                 }
                 ApproveInput::Request => assert_eq!(input["draft_id"], "other"),
                 ApproveInput::RequestWithDraftId => assert_eq!(input["draft_id"], "d1"),
-                ApproveInput::Draft => unreachable!(),
+                ApproveInput::OwnInput => {
+                    assert_eq!(input["page"], 2);
+                    assert!(input.get("steps").is_none() && input.get("draft_id").is_none());
+                }
             }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_kind_with_two_commands_runs_only_the_one_named() {
+        const AGAIN: ShellKind = ShellKind {
+            command: "demo.runs.again",
+            ..RUN
+        };
+        register_kind(RUN.kind, inputs);
+        let minter = Minter::new("main", &[RUN, AGAIN, PLAIN]).unwrap();
+        let (ctx, dir) = ctx("commands");
+        let named = |command: Option<&str>| ApproveRequest {
+            command: command.map(str::to_string),
+            ..request(RUN.kind, Some(json!({})))
+        };
+        for row in [RUN, AGAIN] {
+            let admitted = minter.admit("main", named(Some(row.command))).unwrap();
+            let ((command, _), _, _) = run_then_replay(&ctx, &minter, admitted);
+            assert_eq!(command, row.command);
+        }
+        for command in [None, Some("demo.unlisted"), Some(PLAIN.command)] {
+            assert_eq!(
+                refusal(&minter, "main", named(command)),
+                "invalid_input",
+                "{command:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_local_image_can_be_approved_for_either_command() {
+        const GENERATE: ShellKind = ShellKind {
+            kind: rightkit_media_gen::fal_storage::UPLOAD_KIND,
+            command: "generate",
+            input: ApproveInput::Request,
+        };
+        const WRAPPED: ShellKind = ShellKind {
+            command: "demo.books.run",
+            input: ApproveInput::OwnInput,
+            ..GENERATE
+        };
+        let minter = Minter::new("main", &[GENERATE, WRAPPED]).unwrap();
+        let (ctx, dir) = ctx("upload");
+        let image = dir.join("a.png");
+        std::fs::write(&image, b"one").unwrap();
+        let refused = rightkit_media_gen::api::generate(
+            &ctx,
+            &json!({
+                "kind": "image", "provider": "nanobanana", "model": "nano-banana-2",
+                "prompt": "a cup", "params": {"image_urls": [image.to_string_lossy()]},
+            }),
+            false,
+        )
+        .unwrap_err();
+        let details = refused.details.unwrap();
+        let id = details["approval"]["id"].as_str().unwrap().to_string();
+        for (row, own) in [
+            (GENERATE, None),
+            (WRAPPED, Some(json!({"source_path": "page"}))),
+        ] {
+            // No command named: what the request brings picks the row.
+            let asked = ApproveRequest {
+                draft_id: id.clone(),
+                displayed_hash: id.clone(),
+                input: own,
+                ..request(row.kind, Some(details["request"].clone()))
+            };
+            let admitted = minter.admit("main", asked).unwrap();
+            let ((command, input), record, replayed) = run_then_replay(&ctx, &minter, admitted);
+            assert_eq!(command, row.command);
+            assert_eq!(record["kind"], row.kind);
+            assert_eq!(replayed, "approval_token_used");
+            assert!(input.get("draft_id").is_none(), "generate refuses the key");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

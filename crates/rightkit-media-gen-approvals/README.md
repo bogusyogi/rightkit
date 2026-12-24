@@ -14,7 +14,7 @@ Moved into RightKit from GenRight (`genright-studio/src/approvals.rs` and `eyes.
 `genright-protocol/src/approval.rs`, now `rightkit_media_gen::host::approval`) on 2026-11-01, as
 `rightkit-approvals` 0.1.0; moved to this crate on 2026-11-11 when `rightkit-approvals` became the one
 approvals core. The shell's half is `shell::Minter`: it holds the launch secret, admits only the
-window label the host names and the kinds the host lists, and mints. The host keeps only its own UI
+window label the host names and the kinds and commands the host lists, and mints. The host keeps only its own UI
 command, which passes the invoking webview's label and runs the engine calls, and sets its token domain
 before the first mint.
 
