@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { findLockroots, readPins, resolveNodeVersion, setup } from "./linux-setup.mjs";
+import { findLockroots, readPins, readSetupConfig, resolveNodeVersion, setup } from "./linux-setup.mjs";
 
 const app = () => {
   const r = mkdtempSync(join(tmpdir(), "rk-ls-"));
@@ -47,4 +47,22 @@ test("dry run lists install steps without running", () => {
   const r = setup({ root: app(), home: "/h", dryRun: true, run: () => assert.fail("ran"), fetchText: () => assert.fail("fetched") });
   assert.ok(r.steps.some((s) => s.includes("corepack prepare pnpm@11.25.0")));
   assert.ok(r.steps.some((s) => s.includes("rustup toolchain install")));
+});
+
+test("apt packages come first, through sudo only when not root, and an option is not a package", () => {
+  const dry = (more) => setup({ root: app(), home: "/h", dryRun: true, run: () => ({ status: 0, stdout: "" }), fetchText: () => "[]", ...more }).steps;
+  assert.equal(dry({ aptPackages: ["cmake", "g++"], uid: 1000 })[1], "sudo apt-get install -y --no-install-recommends cmake g++");
+  assert.equal(dry({ aptPackages: ["cmake"], uid: 0 })[0], "apt-get update -y");
+  assert.throws(() => dry({ aptPackages: ["-o"] }), /apt package/);
+  assert.ok(dry({}).some((step) => step.includes("curl --proto '=https' --tlsv1.2")));
+});
+test("pins come from the package folder, and the config is closed", () => {
+  const root = app();
+  mkdirSync(join(root, "desk"));
+  writeFileSync(join(root, "desk", "package.json"), JSON.stringify({ packageManager: "pnpm@12.0.0" }));
+  const r = setup({ root, home: root, dryRun: true, packageDir: "desk", run: () => ({ status: 0, stdout: "" }), fetchText: () => "[]" });
+  assert.equal(r.pins.pnpm, "12.0.0");
+  assert.equal(r.pins.rust, "1.91.0");
+  assert.deepEqual(readSetupConfig('{"apt":["cmake"],"systemNode":true}'), { packageDir: null, aptPackages: ["cmake"], systemNode: true, chromiumFrom: null });
+  assert.throws(() => readSetupConfig('{"other":1}'), /unknown/);
 });

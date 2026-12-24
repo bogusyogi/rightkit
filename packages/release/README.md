@@ -666,6 +666,12 @@ enforcement. D4 is ratified; pending activation does not mean pending ratificati
 - **Adoption record** (`<app>/rightkit-adoption.json`, schema 1): `app`, `manifestSha256` (the manifest file's hash; a stale record is `adoption-stale`), `target`, optional `locks`, `cargoTree { file, sha256 }` and `tasks.<AP-id>.adopted[] { capability, packages, entrypoints, receipt { file, sha256 } }`. A task must be `ready` in the manifest and every capability it requires must be adopted. Each adopted package must be pinned by the lockfile at exactly the manifest version and integrity from the crates.io registry (`Cargo.lock`), the npm registry (`pnpm-lock.yaml` v9) or the tag commit (`Package.resolved`), with no other version of the name in the lock. For cargo, the saved `cargo tree -e features` must show that exact version, every declared feature active and published, and the declared feature set equal to a passing qualification row for the target's host. The active target must be published and qualified.
 - **Receipt** (JSON only, schema 1): `kind` `test` or `run`, `app`, `capability`, one of the adopted `entrypoint`s (a real file inside the app, optional `#symbol` that must appear in it), `packages` naming the pinned `<id>@<version>`, `target`, a `command`, `exitCode: 0`, `finishedAt`, and `lockfileSha256.<cargo|pnpm|swift>` equal to the current lockfile (a receipt from before the last lock change is refused).
 
+## Linux install tarball (`linux-installer.mjs`)
+
+`node linux-installer.mjs --config <installer.json> --binary <file> [--out <dir>]` writes `<name>-<version>-linux-<arch>.tar.gz` and its `.sha256`, holding `bin/<name>`, `install.sh`, `LICENSE` and `README.txt`. The config is closed: `name`, `title`, `kept` (what an uninstall leaves), `next` (the command to run after installing), `docs`, `completions` (the program answers `completion bash|zsh|fish`), `license` and `out` (both relative to the config). `install.sh` installs, upgrades and uninstalls by its manifest, and never removes a path outside its prefix.
+
+`rightkit-linux-setup --config <json> [--no-apt]` reads `packageDir` (the folder whose `package.json` pins Node and pnpm), `apt`, `systemNode` and `chromiumFrom`.
+
 ## Entry points
 
 Bins: `right-release` (`cli/right-release.mjs`), `rightkit-gate` (`bin/rightkit-gate.mjs`) and `rightkit-linux-setup` (`bin/rightkit-linux-setup.mjs`). The CLI is the supported surface.

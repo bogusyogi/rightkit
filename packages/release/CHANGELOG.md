@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.39
+
+- Moved from an app (bogusyogi/coderight#567): `linux-installer.mjs` packs a Linux install tarball with a POSIX sh installer whose uninstall removes only listed paths inside the prefix. It also refuses a listed path that climbs out with `..` and an empty checksum file, and replaces a symlinked completion file instead of writing through it. Not run.
+- Moved from an app (bogusyogi/coderight#567): `rightkit-linux-setup --config <json>` takes apt packages, a package folder for the pins, a system Node copy and a headless Chromium wrapper; `--no-apt` skips the packages. rustup is fetched over HTTPS with TLS 1.2 or later only. Not run.
 ## 0.6.120-rc.38
 - Additive, moved from an app: `cargoVersionProblems` in `release-truth.mjs` holds Cargo manifests to the package version for a release with no Tauri side. Not run.
 - Additive, moved from an app (bogusyogi/prana#774): `linux-guest.mjs` writes a Linux archive's guest `install.sh` and `uninstall.sh` from `templates/linux-guest` with the app's names and sentences. Not run.
