@@ -444,3 +444,21 @@ mod health_tests {
         );
     }
 }
+
+/// Whether a resident engine stays up with no client: only on Linux, and only when `switch`, the
+/// value of the host's always-on variable, is `1`.
+pub fn always_on_switch(switch: Option<&str>) -> bool {
+    cfg!(target_os = "linux") && switch == Some("1")
+}
+
+#[cfg(test)]
+mod always_on_tests {
+    use super::always_on_switch;
+
+    #[test]
+    fn only_linux_with_the_switch_at_one_stays_on() {
+        assert_eq!(always_on_switch(Some("1")), cfg!(target_os = "linux"));
+        assert!(!always_on_switch(Some("true")));
+        assert!(!always_on_switch(None));
+    }
+}
