@@ -75,17 +75,24 @@ export function useCalendarNavModel(o: WorkspaceModelOptions = {}) {
     persist(allIds);
   }
 
+  const calendarRows = calendars.map((c) => ({
+    id: c.id,
+    label: c.summary,
+    ariaLabel: labels.calendarShowOnly(c.summary),
+    /** The calendar's own colour from the service; empty when it has none. */
+    color: c.background_color,
+    checked: shownCals.length ? shownCals.includes(c.id) : c.id === selectedCal,
+    toggle: () => toggle(c.id),
+  }));
+
   return {
     all: { id: ALL_CALENDARS_ID, label: labels.calendarAllCalendars, ariaLabel: labels.calendarCombineAll },
-    calendars: calendars.map((c) => ({
-      id: c.id,
-      label: c.summary,
-      ariaLabel: labels.calendarShowOnly(c.summary),
-      /** The calendar's own colour from the service; empty when it has none. */
-      color: c.background_color,
-      checked: shownCals.length ? shownCals.includes(c.id) : c.id === selectedCal,
-      toggle: () => toggle(c.id),
-    })),
+    calendars: calendarRows,
+    /** The check box of the calendar row `id`, or undefined when `id` is not one of the calendars. */
+    checkFor: (id: string): { checked: boolean; onChange: () => void } | undefined => {
+      const row = calendarRows.find((r) => r.id === id);
+      return row && { checked: row.checked, onChange: row.toggle };
+    },
     /** The highlighted row: every calendar, a single one, or none (""). */
     activeId: allShown ? ALL_CALENDARS_ID : shownCals.length === 1 ? shownCals[0] : "",
     navigate: (id: string) => (id === ALL_CALENDARS_ID ? showAll() : solo(id)),

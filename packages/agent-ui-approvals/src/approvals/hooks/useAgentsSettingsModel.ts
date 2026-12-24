@@ -26,8 +26,14 @@ import { agentAuditEntry, agentLabels, type AgentLabels } from "../lib/agentLabe
 
 const PAGE = 50;
 
+const PROFILES = ["read_only", "draft", "send_with_approval"] as const satisfies readonly AgentProfile[];
+
+function isProfile(p: string): p is AgentProfile {
+  return (PROFILES as readonly string[]).includes(p);
+}
+
 function profileOf(p: string): AgentProfile {
-  return p === "draft" || p === "send_with_approval" ? p : "read_only";
+  return isProfile(p) ? p : "read_only";
 }
 
 function errorText(e: unknown): string {
@@ -184,7 +190,7 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
   return {
     busy,
     description: agents.length === 0 ? labels.noAgents : labels.agentsDescription,
-    profiles: (["read_only", "draft", "send_with_approval"] as const).map((value) => ({
+    profiles: PROFILES.map((value) => ({
       value,
       label: labels.profiles[value],
     })),
@@ -195,13 +201,22 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
         id: a.id,
         name: a.name,
         revoked,
+        /** False for a revoked agent: draw no controls. */
+        canManage: !revoked,
+        tone: revoked ? ("neutral" as const) : ("ok" as const),
+        searchText: labels.agentSearchText(a.name, scopes),
         status: a.revoked_at ? labels.revoked(when(a.revoked_at)) : labels.active,
         scopes,
         scopesText: scopes.join(", ") || labels.noAccounts,
         profile: profileOf(a.profile),
         sendNotice: !revoked && a.profile === "send_with_approval" ? labels.sendNotice : null,
         /** Null for a revoked agent: it offers no controls. */
-        setProfile: revoked ? null : (profile: AgentProfile) => void changeProfile(a, profile),
+        /** Takes a select's raw value; anything that is not a profile is ignored. */
+        setProfile: revoked
+          ? null
+          : (profile: string) => {
+              if (isProfile(profile)) void changeProfile(a, profile);
+            },
         /** Opens the file picker; null unless this agent may make drafts. */
         giveFile: !revoked && a.profile !== "read_only" ? () => pickFile(a) : null,
         revoke: revoked ? null : () => void revoke(a),
@@ -221,6 +236,7 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
       setName,
       accounts: accounts.map((acct) => ({
         id: acct.id,
+        searchText: labels.accountSearchText(acct.id),
         chosen: chosen.includes(acct.id),
         toggle: () => toggle(acct.id),
       })),

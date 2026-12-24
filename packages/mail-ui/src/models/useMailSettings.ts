@@ -82,14 +82,21 @@ export function useVacationSettings() {
       .finally(() => setVacationSaving(false));
   }
 
+  const startDay = isoDay(current.startTime);
+  const endDay = isoDay(current.endTime && String(Number(current.endTime) - 1));
+
   return {
     account,
     value: current,
     /** Edit fields; nothing is sent until save. */
     set: (patch: Partial<typeof current>) => setVacation({ ...current, ...patch }),
     /** Values for date inputs, "" when unset. */
-    startDay: isoDay(current.startTime),
-    endDay: isoDay(current.endTime && String(Number(current.endTime) - 1)),
+    startDay,
+    endDay,
+    /** The latest start the end date allows; undefined when no end is set. */
+    startMax: endDay || undefined,
+    /** The earliest end the start date allows; undefined when no start is set. */
+    endMin: startDay || undefined,
     setStartDay: (day: string) => setVacation({ ...current, startTime: day ? localDayMs(day) : null }),
     setEndDay: (day: string) => setVacation({ ...current, endTime: day ? localDayMs(day, 1) : null }),
     saving: vacationSaving,

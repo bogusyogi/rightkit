@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CalEvent, EventForm } from "../client.js";
 import { useWorkspaceClient, useWorkspaceHost, useWorkspaceState } from "../host.js";
-import { calendarDays, eventFormModel, eventPatch, eventTimes, eventWhen, repeatRule, shiftDay, slotAt, splitGuests } from "../lib/calendarLayout.js";
+import { calendarDays, eventFormModel, eventPatch, eventTimes, eventTitle, eventWhen, repeatRule, shiftDay, slotAt, splitGuests } from "../lib/calendarLayout.js";
 import { addDays, rangeFor, startOfDay, startOfWeek } from "../lib/calendarUtils.js";
 import { latestFor } from "../lib/latest.js";
 import { useWorkspaceLabels, type WorkspaceModelOptions } from "./labels.js";
@@ -343,7 +343,7 @@ export function useCalendarModel(o: WorkspaceModelOptions = {}) {
 
   const details = openEvent && {
     event: openEvent,
-    title: openEvent.summary || labels.calendarUntitled,
+    title: eventTitle(openEvent, labels),
     when: eventWhen(openEvent, labels),
     guests: openEvent.attendees.length > 0 ? labels.calendarGuests(openEvent.attendees.length) : null,
     canJoin: !!openEvent.meet_link,

@@ -105,6 +105,7 @@ Additive; `diagnosticsSection` renders as before without the new options.
 - Additive (#1572): `SettingBinding<T>` (`read(ctx)`, `write(ctx, value)`); `AppearanceOptions.binding` for a host that stores the theme under another key or vocabulary, and `UpdatesOptions.autoInstallBinding` for the automatic-install toggle. Defaults are unchanged (`appearance.theme`, `updates.autoInstall`).
 
 ## 0.7.1 — unpublished staging
+- `diagnosticsSection` takes `extra` (app rows after the body), and `apiKeys` takes `hideWhenEmpty`, which `standardSections` reads to leave the API keys section out while it has no slots. Both additive; unset, nothing changes. Written, not compiled.
 
 - Removed (Adrian, 2026-11-03: end-to-end tests only; a built harness page on a dev server is not end to end): the real-browser tests against a harness page, their harness, `vitest.config.ts` and the `test` and `pretest` scripts and the test-only devDependencies (`@rightkit/qa-chrome`, `vite`, `vitest`, `react-dom`, `@types/react-dom`). Nothing shipped changes.
 

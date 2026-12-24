@@ -21,7 +21,7 @@ import {
 export type InboxSection = "unread" | "starred" | "rest";
 export type InboxListItem =
   | { kind: "header"; section: InboxSection }
-  | { kind: "row"; thread: Thread; rowIndex: number };
+  | { kind: "row"; thread: Thread; rowIndex: number; /** This row holds the keyboard focus. */ focused: boolean };
 
 export interface InboxModelOptions {
   /** The element that scrolls the list. */
@@ -146,20 +146,20 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
   const listGrouped = multiInbox && !query.trim() && listSource.length > 0;
   const listItems = useMemo<InboxListItem[]>(() => {
     if (!listGrouped) {
-      return listSource.map((thread, rowIndex) => ({ kind: "row" as const, thread, rowIndex }));
+      return listSource.map((thread, rowIndex) => ({ kind: "row" as const, thread, rowIndex, focused: rowIndex === focusIdx }));
     }
     const items: InboxListItem[] = [];
     const section = (id: InboxSection, predicate: (t: Thread) => boolean) => {
       const rows = listSource.map((thread, rowIndex) => ({ thread, rowIndex })).filter((r) => predicate(r.thread));
       if (rows.length === 0) return;
       items.push({ kind: "header", section: id });
-      for (const r of rows) items.push({ kind: "row", thread: r.thread, rowIndex: r.rowIndex });
+      for (const r of rows) items.push({ kind: "row", thread: r.thread, rowIndex: r.rowIndex, focused: r.rowIndex === focusIdx });
     };
     section("unread", (t) => t.unread);
     section("starred", (t) => !t.unread && t.starred);
     section("rest", (t) => !t.unread && !t.starred);
     return items;
-  }, [listGrouped, listSource]);
+  }, [listGrouped, listSource, focusIdx]);
   const flatIndexOfRow = useMemo(() => {
     const m = new Map<number, number>();
     listItems.forEach((it, i) => {

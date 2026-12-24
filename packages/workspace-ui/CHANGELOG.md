@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- Written, not compiled. Adds `driveThumbnailLink`, `eventTitle`, `chipTime`, `useCalendarNavModel().checkFor`, `useContactsNavModel().groupRows`, and `showUntil`, `showCount` and a weekday `initial` on the event form model.
 - **Breaking**, data loss: `WorkspaceClient.mergeContacts`. Merging duplicates in Contacts deleted them after carrying over only their addresses and phone numbers, without organisation, notes, postal addresses and labels.
 - **Breaking**, fix: `WorkspaceClient.updateEvent` takes an `EventPatch`, only what the user changed. Editing an event emptied its description and location, reset the guests' answers, and, for a whole series, dropped the events before the one that was open. The form's all-day end is the last day; a one-day event used to be sent without a length.
 - Export `useFilePicker` and `useFileDrop`, the file input and drop zone the Drive, Drive nav and Contacts views take files through. Each resets the input after a pick, so the same file can be chosen again.

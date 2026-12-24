@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { compactDatabase, compactionStatus, type CompactionResult, type CompactionStatus } from "../lib/ipc/system.js";
+import { useAppStore } from "../store/index.js";
 
 // One database per webview: reserve through confirmation, execution and settlement.
 type Phase = "idle" | "confirming" | "working";
@@ -19,11 +20,14 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 
 /** Storage status and explicitly confirmed compaction; host owns presentation. `onError` must still
  *  show an error after the settings screen has closed, as the store's `setErr` does. */
-export function useStorageSettingsModel({ active, confirm, onError }: {
-  active: boolean;
+export function useStorageSettingsModel({ active: activeOption, confirm, onError }: {
+  /** Defaults to whether the Diagnostics settings tab is open. */
+  active?: boolean;
   confirm: () => Promise<boolean>;
   onError: (message: string) => void;
 }) {
+  const onDiagnosticsTab = useAppStore((s) => s.settingsTab === "diagnostics");
+  const active = activeOption ?? onDiagnosticsTab;
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   // The last figures read; they stay while newer ones are on the way or fail to arrive.
   const [status, setStatus] = useState<CompactionStatus | null>(null);
@@ -78,5 +82,16 @@ export function useStorageSettingsModel({ active, confirm, onError }: {
       setPhase("idle");
     }
   };
-  return { status, busy: current.phase === "working", pending: current.phase !== "idle", result, compact };
+  const busy = current.phase === "working";
+  return {
+    status,
+    busy,
+    pending: current.phase !== "idle",
+    result,
+    /** The reason the database cannot be compacted now; null when it can, or none is known yet. */
+    ineligibleReason: status && !status.eligible && status.reason ? status.reason : null,
+    /** Compact is offered only when the database is eligible and no compaction is running. */
+    canCompact: !busy && !!status?.eligible,
+    compact,
+  };
 }

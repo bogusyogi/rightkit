@@ -496,6 +496,12 @@ export function useComposeModel() {
     },
     attachments: compose?.attachments ?? [],
     addAttachments: form.addComposeAttachments,
+    /** Wire to a file input's change event: attaches the picked files and empties the input, so the same file can be picked again. */
+    onFilesPicked(event: { currentTarget: { files: FileList | null; value: string } }) {
+      // The list is copied before the first await, so emptying the input does not lose it.
+      void form.addComposeAttachments(event.currentTarget.files);
+      event.currentTarget.value = "";
+    },
     /** Spread on the drawer's root element: a file dropped anywhere on it attaches. */
     dropProps: { onDragOverCapture: takeFiles, onDropCapture: takeFiles },
     removeAttachment: form.removeComposeAttachment,
@@ -548,6 +554,10 @@ export function useComposeModel() {
       query: form.driveQuery,
       setQuery: form.setDriveQuery,
       search: form.searchDrivePicker,
+      /** Wire to the search box's key down: Enter searches. */
+      queryKeyDown(event: { key: string }) {
+        if (event.key === "Enter") form.searchDrivePicker();
+      },
       loading: form.driveLoading,
       files: form.driveFiles.slice(0, DRIVE_LIST_LIMIT),
       /** Open a folder, or attach a file. */

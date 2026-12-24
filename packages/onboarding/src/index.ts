@@ -27,6 +27,8 @@ export { licenseBackendFromView, licenseStateFromView, signInBackendFromOAuth } 
 export type { LicenseViewBackendOptions, LicenseViewClient, LicenseViewLike, OAuthSignInPort } from "./adapters.js";
 export { LEGAL_RECEIPT_COMMANDS, createLegalReceiptThen, createNativeLegalReceiptPort, quitFromLegalGate, reopenLegalAcceptance, resetLegalAcceptance } from "./legal-receipt.js";
 export type { LegalReceiptInvoke, NativeLegalReceiptPortOptions } from "./legal-receipt.js";
+export { LegalReceiptGate } from "./legal-receipt-gate.js";
+export type { LegalReceiptGateProps } from "./legal-receipt-gate.js";
 export type * from "./types.js";
 export { useOnboardingPermissions, isWindowsMicStatus, windowsMicPermissionState } from "./permissions-flow.js";
 export type {

@@ -25,6 +25,8 @@ export interface SheetPreview {
   totalCols: number;
 }
 
+export type SheetStatus = "ready" | "loading" | "failed";
+
 export type AttachmentPreviewKind =
   | "image"
   | "pdf"
@@ -39,6 +41,34 @@ const MAX_SHEET_COLS = 32;
 const MAX_TEXT_CHARS = 180_000;
 /** xlsx has unpatched HIGH CVEs — skip parse for files over this threshold. */
 const MAX_SPREADSHEET_BYTES = 5 * 1024 * 1024; // 5 MB
+const OOXML_SHEET_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+export interface SheetCut {
+  shownRows: number;
+  totalRows: number;
+  /** The column limit when columns were cut; null when they were not. */
+  columnLimit: number | null;
+}
+
+/** What a sheet shows less of than it holds, or null when it shows all of it. */
+export function sheetCutOf(sheet: SheetPreview | null): SheetCut | null {
+  return sheet && (sheet.totalRows > MAX_SHEET_ROWS || sheet.totalCols > MAX_SHEET_COLS)
+    ? {
+        shownRows: Math.min(sheet.totalRows, MAX_SHEET_ROWS),
+        totalRows: sheet.totalRows,
+        columnLimit: sheet.totalCols > MAX_SHEET_COLS ? MAX_SHEET_COLS : null,
+      }
+    : null;
+}
+
+/**
+ * The file to draw for an empty sheet's head icon, or null when the sheet has rows. Its name ends in `.xlsx`
+ * and its type is OOXML for every sheet, as the preview has always drawn it.
+ */
+export function emptySheetFileOf(sheet: SheetPreview | null): { filename: string; mimeType: string } | null {
+  if (!sheet || sheet.rows.length > 0) return null;
+  return { filename: `${sheet.sheetName}.xlsx`, mimeType: OOXML_SHEET_MIME };
+}
 
 function bytesFromBase64(dataB64: string): Uint8Array {
   const binary = atob(dataB64);
@@ -183,6 +213,9 @@ export function useAttachmentPreview(preview: AttachmentPreviewPayload) {
             ? "text"
             : "unsupported";
 
+  const sheetStatus: SheetStatus = sheet ? "ready" : spreadsheetPreview && !currentSheetResult ? "loading" : "failed";
+  const sheetCut = sheetCutOf(sheet);
+
   return {
     kind,
     filename: preview.filename,
@@ -194,16 +227,17 @@ export function useAttachmentPreview(preview: AttachmentPreviewPayload) {
     imageSrc,
     text: textPreview,
     sheet,
+    /** The spreadsheet's state: `ready` when `sheet` is set, `loading` while it is read, else `failed` (see `sheetError`). */
+    sheetStatus,
     sheetLoading: spreadsheetPreview && !currentSheetResult,
     sheetError: currentSheetResult?.error ?? null,
     /** Set when the sheet shows less than the file holds; `columnLimit` when columns were cut. */
-    sheetCut:
-      sheet && (sheet.totalRows > MAX_SHEET_ROWS || sheet.totalCols > MAX_SHEET_COLS)
-        ? {
-            shownRows: Math.min(sheet.totalRows, MAX_SHEET_ROWS),
-            totalRows: sheet.totalRows,
-            columnLimit: sheet.totalCols > MAX_SHEET_COLS ? MAX_SHEET_COLS : null,
-          }
-        : null,
+    sheetCut,
+    /** The sheet's note for `sheetCut`, in the host's words; null when the sheet is shown whole. */
+    sheetCutText: sheetCut
+      ? mailLabels().previewSheetRows(sheetCut.shownRows, sheetCut.totalRows, sheetCut.columnLimit)
+      : null,
+    /** The head icon's file when the sheet has no rows; null otherwise. */
+    emptySheetFile: emptySheetFileOf(sheet),
   };
 }

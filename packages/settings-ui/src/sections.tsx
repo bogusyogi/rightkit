@@ -691,6 +691,8 @@ export interface DiagnosticsOptions {
   reportText?: () => string | Promise<string>;
   /** Show the "Verbose logging" row. Default true. */
   verbose?: boolean;
+  /** App rows rendered after the section body (and after the off message, when set). Unset: nothing extra. */
+  extra?: ReactNode;
   /** Ask for confirmation before clearing. Default true; false clears on the first click. */
   confirmClear?: boolean;
   /** Show the ring log (`entries`) always, with Refresh and no View/Hide button. Default false. */
@@ -901,7 +903,12 @@ export function diagnosticsSection(options: DiagnosticsOptions): SettingsSection
       ...(options.entries ? [{ id: "diagnostics.log", label: "Recent log", keywords: ["ring", "events", "renderer"] }] : []),
       { id: "diagnostics.clear", label: "Clear logs" },
     ],
-    render: (ctx) => (options.off?.when(ctx) ? <p className="rk-sg__desc">{options.off.message}</p> : <DiagnosticsBody ctx={ctx} o={options} />),
+    render: (ctx) => (
+      <>
+        {options.off?.when(ctx) ? <p className="rk-sg__desc">{options.off.message}</p> : <DiagnosticsBody ctx={ctx} o={options} />}
+        {options.extra}
+      </>
+    ),
   };
 }
 
@@ -1148,6 +1155,8 @@ export interface ApiKeySlot {
 export interface ApiKeysOptions {
   slots: readonly ApiKeySlot[];
   secrets: SecretsBackend;
+  /** `standardSections` leaves the section out while `slots` is empty. Unset or false: shown even with no slots, as before. */
+  hideWhenEmpty?: boolean;
 }
 
 function ApiKeyRow({ slot, secrets, ctx, presence, onChanged }: { slot: ApiKeySlot; secrets: SecretsBackend; ctx: SettingsContext; presence: SecretPresence; onChanged: (p: SecretPresence) => void }) {

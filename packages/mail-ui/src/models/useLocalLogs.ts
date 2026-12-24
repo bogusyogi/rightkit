@@ -165,14 +165,22 @@ export function useLocalLogs<L extends { id: LocalLogName }>({ logs, supportAddr
   return {
     log,
     setLog,
-    option: logs.find((l) => l.id === log) ?? logs[0],
+    // `logs` is non-empty by contract, so the first entry always exists.
+    option: logs.find((l) => l.id === log) ?? logs[0]!,
     body,
     dataDir,
     /** Empty while the data folder is unknown. */
     path: dataDir ? `${dataDir}/${log}.log` : "",
     previewBytes: PREVIEW_BYTES,
     maxBytes: LOCAL_LOG_MAX_BYTES[log],
+    /** The preview and the size cap, in whole kilobytes as they are shown. */
+    previewKb: PREVIEW_BYTES / 1024,
+    maxKb: LOCAL_LOG_MAX_BYTES[log] / 1024,
     loading,
+    /** Email, copy and clear act on the loaded text, so they need it to be loaded and non-empty. */
+    canUseLog: !loading && !!body,
+    /** Reveal needs the data folder to be known. */
+    canReveal: !!dataDir,
     copied,
     cleared,
     refresh,

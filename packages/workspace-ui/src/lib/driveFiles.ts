@@ -46,6 +46,11 @@ export function driveRowDate(f: DriveFile): string {
   return f.modified_time ? new Date(f.modified_time).toLocaleDateString() : "";
 }
 
+/** The thumbnail a file row shows: the file's own thumbnail, never a folder's; null when there is none. */
+export function driveThumbnailLink(f: DriveFile): string | null {
+  return !f.is_folder && f.thumbnail_link ? f.thumbnail_link : null;
+}
+
 export function driveStorage(quota: StorageQuota | null, labels: DriveLabels) {
   if (!quota) return null;
   const used = Number(quota.usage);

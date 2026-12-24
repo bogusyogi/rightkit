@@ -40,7 +40,8 @@ export interface MailHostConfig {
   taskNoteTag: string;
   storageKeys: { keymap: string };
   appViews: readonly AppViewId[];
-  readerDocument: ReaderDocumentLook;
+  /** Absent: the package's own look (hostDefaults.ts), read from the live theme. */
+  readerDocument?: ReaderDocumentLook;
   avatarPalette: readonly string[];
   labels?: Partial<MailLabels>;
 }
@@ -81,7 +82,7 @@ function check(config: MailHostConfig): void {
   // and style sheet.
   if (!/^[a-z][a-z0-9+.-]*$/.test(config.imageScheme)) throw new Error("Invalid image scheme");
   if (!/^data-[a-z0-9-]+$/.test(config.blockedImageAttribute)) throw new Error("Invalid blocked-image attribute");
-  if (Object.values(config.readerDocument).some((value) => value !== undefined && /[<>{}]/.test(value))) {
+  if (config.readerDocument && Object.values(config.readerDocument).some((value) => value !== undefined && /[<>{}]/.test(value))) {
     throw new Error("Invalid reader document value");
   }
   if (!config.storageKeys.keymap) throw new Error("Missing keymap storage key");

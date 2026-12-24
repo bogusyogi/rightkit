@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.12 (unpublished)
+- `updateStatusText` takes optional labels `patchBlocked`, `staged`, `idle` and `errorFallback`, so a host can word an ineligible patch, a staged update, the idle state and an empty error in its own words. Unset, each answers as before. Additive. Written, not compiled.
 
 - `createBootProbation` and the native owner run one set of vectors. `begin` now refuses a version or an install path that is empty, over 256 bytes or has control characters, as native does, and a failure carries `lastStage`. It still refuses a blank install path, which native accepts. `createNativeBootProbation` passes `lastStage` on too; it was dropped.
 - `createNativeAutoUpdateClient` takes `canInstall`, `shouldAutoInstall` and `deferReason`, as `createAutoUpdateClient` does, so an app whose updates install by themselves can move to the native host and keep that setting. Without them a check never installs. `installAvailable` looks up an update found more than 50 minutes ago again, since the host forgets it after an hour, and a second call joins the first.

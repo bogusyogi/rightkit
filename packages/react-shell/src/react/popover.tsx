@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { resolveReturnFocus, trackFocusHistory, useDismiss, type ReturnFocusTarget } from "@rightkit/platform-ui/headless";
 import { useLatest } from "./hooks.js";
@@ -34,6 +34,12 @@ export interface PopoverProps {
   /** Close on a scroll outside the panel. Default true. A scroll inside the panel never closes it. */
   dismissOnScroll?: boolean;
   /**
+   * Stop clicks in the panel from reaching the owner's React handlers. A portal's events bubble through the React tree,
+   * so a click in the panel would otherwise run the handler of the element that opened it (for example a row that
+   * collapses on click). Default false.
+   */
+  isolateClicks?: boolean;
+  /**
    * Where focus goes on close: an element or a function returning one. Falls back to the opener, and when the opener is
    * `<body>` (WebKit does not focus a clicked button) or gone, to the last focused or pressed element still connected.
    */
@@ -46,7 +52,7 @@ export interface PopoverProps {
  * closes on Escape or an outside press, and restores focus to the opener when focus was inside the panel. Positioned
  * below or above its anchor (flipped when it would overflow), like `ContextMenu` with `anchor`.
  */
-export function Popover({ anchor, onClose, label, placement = "bottom-start", width = 240, className, slots, takeFocus = true, keepFocusOnPress = false, dismissOnResize = true, dismissOnScroll = true, returnFocus, children }: PopoverProps) {
+export function Popover({ anchor, onClose, label, placement = "bottom-start", width = 240, className, slots, takeFocus = true, keepFocusOnPress = false, dismissOnResize = true, dismissOnScroll = true, isolateClicks = false, returnFocus, children }: PopoverProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<Element | null>(anchor);
   anchorRef.current = anchor;
@@ -86,10 +92,13 @@ export function Popover({ anchor, onClose, label, placement = "bottom-start", wi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return createPortal(
+  const portal = createPortal(
     <div ref={panelRef} role="dialog" aria-label={label} tabIndex={-1} onMouseDown={keepFocusOnPress ? (event) => event.preventDefault() : undefined} className={cx("rk-popover", className, slots?.root)} style={pos ?? undefined}>
       {children}
     </div>,
     document.body,
   );
+  if (!isolateClicks) return portal;
+  // The wrapper has no box (display: contents); it only sits in the React tree, where the portal's clicks bubble.
+  return <span style={{ display: "contents" }} onClick={(event: ReactMouseEvent) => event.stopPropagation()}>{portal}</span>;
 }
