@@ -49,6 +49,19 @@ private actor ScriptedRunner: CloudSyncRunning {
         #expect(total == 2)
     }
 
+    @Test func aPushIsAnsweredWhenItsTimeIsUpWhileAnotherPassRuns() async throws {
+        let runner = ScriptedRunner(results: [], blockFirst: true)
+        let c = CloudSyncCoordinator(runner: runner, enabledStore: InMemorySyncEnabledStore(enabled: true))
+        let launch = Task { await c.request(.launch) }
+        while await runner.calls == 0 { await Task.yield() }
+        let push = CloudSyncPush(containerIdentifier: "c", subscriptionID: "s", zoneName: "z")
+        // Returns only if the time limit ends the wait: the launch pass is still held.
+        let outcome = await push.run(coordinator: c, sleep: { _ in })
+        #expect(outcome == .noData)
+        await runner.release()
+        #expect(await launch.value.status == .ready)
+    }
+
     @Test func failedPassRetriesWithBackoffAndSuccessStopsIt() async throws {
         let runner = ScriptedRunner(results: [
             SyncResult(status: .unavailable("down")), SyncResult(status: .unavailable("down")), SyncResult(status: .ready),

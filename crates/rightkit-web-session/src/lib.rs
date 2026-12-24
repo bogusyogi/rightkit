@@ -39,8 +39,8 @@ use rightkit_owner_approvals::admin_sig::{self, Nonces};
 use rightkit_remote_gateway::settings::Settings;
 
 pub use driver::{
-    BrowserAct, Driver, Frame, Look, NodeInfo, OBSERVE_TEXT_MAX, QuiesceReport, ReturnObservation,
-    SecretFillError, Shot, parse_act, supported,
+    BrowserAct, Driver, Frame, Look, NodeInfo, OBSERVE_TEXT_MAX, PageFocus, QuiesceReport,
+    ReturnObservation, SecretFillError, Shot, parse_act, supported,
 };
 use std::collections::HashMap;
 
@@ -698,6 +698,12 @@ impl Browser {
     pub fn address(&self, id: &str) -> Result<String, PhoneError> {
         self.agent_session(id, false)?;
         Ok(self.driver.describe().0)
+    }
+
+    /// What has the page's focus now, read fresh.
+    pub fn focus_of(&self, id: &str) -> Result<PageFocus, PhoneError> {
+        self.agent_session(id, false)?;
+        self.driver.focus()
     }
 
     /// What the agent's last reading of the page says a ref is (its role and name), so the caller
