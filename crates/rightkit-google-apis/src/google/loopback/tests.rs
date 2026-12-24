@@ -152,3 +152,47 @@ async fn an_attachment_larger_than_a_json_answer_downloads() {
         .unwrap();
     assert_eq!(bytes.len(), 27 * 1024 * 1024);
 }
+
+/// A mailbox whose cursor is too old and whose one message answers `message`.
+fn forgotten_cursor(message: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0u8; 4096];
+            let read = std::io::Read::read(&mut stream, &mut request).unwrap();
+            let request = String::from_utf8_lossy(&request[..read]).into_owned();
+            let (status, body) = if request.contains("/history?") {
+                ("404 Not Found", "")
+            } else if request.contains("/profile") {
+                ("200 OK", r#"{"historyId":"9"}"#)
+            } else if request.contains("/messages/a?") {
+                (message, "")
+            } else {
+                ("200 OK", r#"{"messages":[{"id":"a"}]}"#)
+            };
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = std::io::Write::write_all(&mut stream, answer.as_bytes());
+        }
+    });
+    address
+}
+
+#[tokio::test]
+async fn a_reconcile_that_could_not_read_a_message_keeps_the_old_cursor() {
+    use crate::discovery::{discover, Discovery};
+    for (answer, kept) in [("400 Bad Request", "1"), ("404 Not Found", "9")] {
+        let g = Google::for_loopback(&forgotten_cursor(answer)).unwrap();
+        let found = discover(g, Some("1".into()), "INBOX".into(), 0, 10)
+            .await
+            .unwrap();
+        let Discovery::Reconcile { cursor, .. } = found else {
+            panic!("expected a reconcile");
+        };
+        assert_eq!(cursor, kept, "{answer}");
+    }
+}
