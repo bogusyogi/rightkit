@@ -19,9 +19,12 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Same validator version as rightkit-contracts, so the workspace lock resolves one copy.
 jsonschema = { version = "0.60", default-features = false }
+rightkit-content-proof = { version = "0.1.2", path = "../rightkit-content-proof" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["digest"], path = "../rightkit-fs" }
+rightkit-time = { version = "0.1.6", path = "../rightkit-time" }
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "schema types and validation: serde types, JSON Schema validators initialised once, per-call checks; no thread-spawn, task-spawn, sleep, timer, listener or watcher in non-test src (checked by runtime-budgets.mjs); resident-static: VALIDATOR, PROOF_RECORD and SCOPE_RECORD in src/schema.rs are OnceLocks of compiled JSON Schema validators, each built once on first use and fixed size (reviewed 2026-10-17)"
+continuous_reason = "schema types and validation: serde types, JSON Schema validators initialised once, per-call checks, claim review and approval policy over a caller-supplied store; no thread-spawn, task-spawn, sleep, timer, listener or watcher in non-test src (checked by runtime-budgets.mjs); resident-static: VALIDATOR, PROOF_RECORD and SCOPE_RECORD in src/schema.rs are OnceLocks of compiled JSON Schema validators, each built once on first use and fixed size (reviewed 2026-10-17)"
 
 # One Cargo workspace and lock per crate (rightkit#1285).

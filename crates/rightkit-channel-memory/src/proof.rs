@@ -119,96 +119,15 @@ impl ChannelMemory {
             }
         };
         let id = proof.id.as_str();
-        match proof.status {
-            ProofStatus::Approved => {}
-            ProofStatus::Collected => {
-                return refuse(
-                    ReasonCode::ProofNotApproved,
-                    format!("`{id}` is collected, not approved"),
-                )
-            }
-            ProofStatus::Withdrawn => {
-                return refuse(ReasonCode::ProofWithdrawn, format!("`{id}` was withdrawn"))
-            }
-            ProofStatus::Superseded => {
-                return refuse(
-                    ReasonCode::ProofSuperseded,
-                    format!("`{id}` was superseded"),
-                )
-            }
-        }
-        if citation.proof_revision != proof.revision {
-            return refuse(
-                ReasonCode::ProofRevisionStale,
-                format!(
-                    "citation names revision {} of `{id}`, current is {}",
-                    citation.proof_revision, proof.revision
-                ),
-            );
-        }
-        if today < proof.valid_from.as_str() {
-            return refuse(
-                ReasonCode::ProofNotYetValid,
-                format!("`{id}` is valid from {}", proof.valid_from),
-            );
-        }
-        if let Some(until) = &proof.valid_until {
-            if today > until.as_str() {
-                return refuse(
-                    ReasonCode::ProofExpired,
-                    format!("`{id}` was valid until {until}"),
-                );
-            }
-        }
-        let claim = match proof
-            .permitted_claims
-            .iter()
-            .find(|claim| claim.claim_id == citation.claim_id)
-        {
-            Some(claim) => claim,
-            None => {
-                return refuse(
-                    ReasonCode::ClaimNotPermitted,
-                    format!("claim `{}` is not permitted for `{id}`", citation.claim_id),
-                )
-            }
-        };
-        if citation.value != claim.value {
-            return refuse(
-                ReasonCode::NumberMismatch,
-                format!(
-                    "claim states {}, citation states {}",
-                    claim.value, citation.value
-                ),
-            );
-        }
-        if citation.units != claim.units.as_str() {
-            return refuse(
-                ReasonCode::UnitMismatch,
-                format!(
-                    "claim units are `{}`, citation says `{}`",
-                    claim.units, citation.units
-                ),
-            );
-        }
-        if citation.subject != claim.subject {
-            return refuse(
-                ReasonCode::SubjectMismatch,
-                format!(
-                    "claim subject is `{}`, citation says `{}`",
-                    claim.subject, citation.subject
-                ),
-            );
-        }
-        if citation.period != claim.period {
-            return refuse(
-                ReasonCode::PeriodMismatch,
-                format!(
-                    "claim period is {} to {}, citation says {} to {}",
-                    claim.period.from, claim.period.to, citation.period.from, citation.period.to
-                ),
-            );
-        }
+        check_citable(proof, citation.proof_revision, today)?;
+        check_claim(
+            proof,
+            &citation.claim_id,
+            Some(&citation.value),
+            &citation.units,
+            &citation.subject,
+            &citation.period,
+        )?;
         if self.has_open_conflict(&proof.id) {
             return refuse(
                 ReasonCode::ProofConflict,
@@ -217,6 +136,115 @@ impl ChannelMemory {
         }
         Ok(proof)
     }
+}
+
+/// Steps 4 to 6 of contract §5.3 on one record: it is approved, `revision` is current and `today` is in its
+/// validity window. Shared by `cite_proof` and the claim review.
+pub(crate) fn check_citable(proof: &Proof, revision: u32, today: &str) -> Result<(), MemoryError> {
+    let id = proof.id.as_str();
+    match proof.status {
+        ProofStatus::Approved => {}
+        ProofStatus::Collected => {
+            return refuse(
+                ReasonCode::ProofNotApproved,
+                format!("`{id}` is collected, not approved"),
+            )
+        }
+        ProofStatus::Withdrawn => {
+            return refuse(ReasonCode::ProofWithdrawn, format!("`{id}` was withdrawn"))
+        }
+        ProofStatus::Superseded => {
+            return refuse(
+                ReasonCode::ProofSuperseded,
+                format!("`{id}` was superseded"),
+            )
+        }
+    }
+    if revision != proof.revision {
+        return refuse(
+            ReasonCode::ProofRevisionStale,
+            format!(
+                "citation names revision {revision} of `{id}`, current is {}",
+                proof.revision
+            ),
+        );
+    }
+    if today < proof.valid_from.as_str() {
+        return refuse(
+            ReasonCode::ProofNotYetValid,
+            format!("`{id}` is valid from {}", proof.valid_from),
+        );
+    }
+    if let Some(until) = &proof.valid_until {
+        if today > until.as_str() {
+            return refuse(
+                ReasonCode::ProofExpired,
+                format!("`{id}` was valid until {until}"),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Steps 7 to 11: the claim is permitted and value, units, subject and period equal it exactly. A `value` of
+/// `None` (the copy's text is not a number) equals no claim.
+pub(crate) fn check_claim(
+    proof: &Proof,
+    claim_id: &str,
+    value: Option<&Decimal>,
+    units: &str,
+    subject: &str,
+    period: &DateWindow,
+) -> Result<(), MemoryError> {
+    let id = proof.id.as_str();
+    let claim = match proof
+        .permitted_claims
+        .iter()
+        .find(|claim| claim.claim_id == claim_id)
+    {
+        Some(claim) => claim,
+        None => {
+            return refuse(
+                ReasonCode::ClaimNotPermitted,
+                format!("claim `{claim_id}` is not permitted for `{id}`"),
+            )
+        }
+    };
+    if value != Some(&claim.value) {
+        return refuse(
+            ReasonCode::NumberMismatch,
+            format!(
+                "claim states {}, citation states {}",
+                claim.value,
+                value.map_or("no number", Decimal::as_str)
+            ),
+        );
+    }
+    if units != claim.units.as_str() {
+        return refuse(
+            ReasonCode::UnitMismatch,
+            format!("claim units are `{}`, citation says `{units}`", claim.units),
+        );
+    }
+    if subject != claim.subject {
+        return refuse(
+            ReasonCode::SubjectMismatch,
+            format!(
+                "claim subject is `{}`, citation says `{subject}`",
+                claim.subject
+            ),
+        );
+    }
+    if period != &claim.period {
+        return refuse(
+            ReasonCode::PeriodMismatch,
+            format!(
+                "claim period is {} to {}, citation says {} to {}",
+                claim.period.from, claim.period.to, period.from, period.to
+            ),
+        );
+    }
+    Ok(())
 }
 
 /// One proof's status move between two revisions (§3). Unchanged proofs pass.

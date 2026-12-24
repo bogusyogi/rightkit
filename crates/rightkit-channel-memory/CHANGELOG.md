@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New, moved from PostRight (postright-engine proof.rs): claim review with its review epoch, records and retired claim texts, the approval policy and the expiry of collected proofs, over the `ProofStore` port. Approver names, percent units and the expiry period are parameters.
+- Fixed: a claim span that covers part of a number no longer states it or binds it.
+- `cite_proof` shares its per-record checks with the claim review; same order and codes.
+
 ## 0.2.3 (unpublished)
 
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.

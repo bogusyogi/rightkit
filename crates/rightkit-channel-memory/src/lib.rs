@@ -29,18 +29,28 @@
 //! date order, claim mirroring, conflict bodies). The consumer helpers enforce
 //! scope, proof citation, status transitions, the revision chain and the
 //! controlled write path.
+//!
+//! [`claim_review`] and [`approval_policy`] run over the application's proof
+//! bank through [`ProofStore`].
 
 #![forbid(unsafe_code)]
 
+mod approval;
 mod decimal;
 mod epoch;
 mod error;
 mod model;
 mod proof;
+mod review;
 mod schema;
+mod store;
 mod unit;
 mod validate;
 
+pub use approval::{
+    approval_check, approval_policy, expire_collected, ApprovalRequest, ApprovalRules,
+    ExpireCollectedOutput,
+};
 pub use decimal::Decimal;
 pub use epoch::BriefReentry;
 pub use error::{MemoryError, ReasonCode};
@@ -49,6 +59,12 @@ pub use proof::{
     check_proof_write, check_stale_arrival, check_successor, check_supersession, check_transition,
     check_write, conflicts_with, validate_proof, Citation, Intent, WriteRequest,
 };
+pub use review::{
+    bump_review_epoch, claim_review, retire_claims, review_records, ClaimReviewOutput,
+    ClaimReviewRequest, EpochOutput, ProofAnnotation, ReviewFinding, ReviewRecord, ReviewRecords,
+    TextSpan,
+};
 pub use schema::SCHEMA_SOURCE;
+pub use store::{NewReview, ProofRow, ProofStore, ReviewError, ReviewRow};
 pub use unit::Unit;
 pub use validate::parse;
