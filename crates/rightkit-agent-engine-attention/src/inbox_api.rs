@@ -618,19 +618,6 @@ pub fn receipts_switch(value: Option<&str>) -> bool {
     value == Some("1")
 }
 
-/// Refuses the `needs.*` methods while agent requests are off.
-///
-/// # Errors
-///
-/// `agent_off` with the host's sentence.
-pub fn needs_gate(on: bool, message: &str) -> Result<(), ApiError> {
-    if on {
-        Ok(())
-    } else {
-        Err(refused("agent_off", message))
-    }
-}
-
 /// Whether `method` only reads the Inbox.
 pub fn reads_only(method: &str) -> bool {
     matches!(method, LIST | GET)
