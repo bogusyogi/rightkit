@@ -44,10 +44,7 @@ pub struct TaskStopTool;
 
 /// The command a `task_create` call runs, if any.
 fn task_command(args: &Value) -> Option<&str> {
-    args.get("command")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|command| !command.is_empty())
+    crate::tool_statement::shell_command("task_create", args)
 }
 
 #[async_trait::async_trait]

@@ -59,6 +59,13 @@ impl Tool for ReplTool {
         false
     }
 
+    /// Code runs with the rights of an interpreter, so auto-safe mode asks for it as it does for
+    /// one in the shell. Without a class it was allowed there without a card.
+    fn capability_class_for(&self, args: &Value) -> Option<rightkit_agent_policy::CapabilityClass> {
+        (args["operation"].as_str() == Some("eval"))
+            .then_some(rightkit_agent_policy::CapabilityClass::ProcessControl)
+    }
+
     /// REPL sessions spawn interpreter child processes, so admission must go
     /// through the existing child-process resource authority.
     fn process_resource_kind(

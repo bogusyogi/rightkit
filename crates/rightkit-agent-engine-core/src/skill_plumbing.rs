@@ -6,7 +6,7 @@
 //! host and come through [`rightkit_agent_host_traits::SkillCatalog`]; with no
 //! catalog installed no skill is ever triggered.
 
-use crate::tool_policy::RuleArguments;
+use crate::tool_policy::{shell_call_of, RuleArguments};
 use rightkit_agent_engine_protocol::ToolCall;
 use rightkit_agent_host_traits::{skill_catalog, SkillEffects, TriggerContext, TriggeredSkill};
 use std::collections::{HashMap, HashSet};
@@ -101,9 +101,16 @@ pub(crate) fn skill_effect_denial_for_tool_call(
     workspace_root: &Path,
     call: &ToolCall,
 ) -> Option<String> {
-    triggered_skills_for_tool_call(skill_dirs, workspace_root, call)
-        .iter()
-        .find_map(|matched| skill_effect_denial_for_matched_skills(matched, call))
+    // What a skill says about the shell holds for the command of another tool too.
+    let shell = shell_call_of(call);
+    [Some(call), shell.as_ref()]
+        .into_iter()
+        .flatten()
+        .find_map(|call| {
+            triggered_skills_for_tool_call(skill_dirs, workspace_root, call)
+                .iter()
+                .find_map(|matched| skill_effect_denial_for_matched_skills(matched, call))
+        })
 }
 
 pub(crate) fn skill_toolset_ceiling_observations(

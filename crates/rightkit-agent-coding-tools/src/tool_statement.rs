@@ -59,7 +59,7 @@ const ROWS: &[Row] = &[
     },
     Row {
         tools: &["process"],
-        commands: &["input"],
+        commands: &["input", "input_base64"],
         other: &["input_sequence", "reconcile_unacknowledged_input"],
         ..NONE
     },
@@ -100,35 +100,36 @@ const ROWS: &[Row] = &[
         paths: &["notebook_path"],
         ..NONE
     },
+    // The programs behind these four take options that write files or run other programs.
     Row {
         tools: &["ocr"],
         paths: &["image_path"],
-        commands: &["binary"],
+        commands: &["binary", "extra_args"],
         ..NONE
     },
     Row {
         tools: &["ocr_onnx"],
         paths: &["image_path"],
-        other: &["model_dir"],
+        other: &["model_dir", "extra_args"],
         ..NONE
     },
     Row {
         tools: &["web_extract"],
-        commands: &["binary"],
+        commands: &["binary", "extra_args"],
         urls: &["url"],
         ..NONE
     },
     Row {
         tools: &["media_fetch"],
         paths: &["output_path"],
-        commands: &["binary"],
+        commands: &["binary", "extra_args"],
         urls: &["url"],
         ..NONE
     },
     Row {
         tools: &["ffmpeg_extract"],
         paths: &["input_path", "output_path"],
-        commands: &["binary"],
+        commands: &["binary", "extra_args"],
         ..NONE
     },
     Row {
@@ -170,7 +171,7 @@ const ROWS: &[Row] = &[
         urls: &["remote_url"],
         ..NONE
     },
-    // Their paths are relative to `repo_path`; see `state`.
+    // Their paths start at the top folder of the repository; see `state`.
     Row {
         tools: &["git_read", "git_merge"],
         paths: &["path"],
@@ -199,9 +200,15 @@ const ROWS: &[Row] = &[
         other: &["local_host", "public_hostname"],
         ..NONE
     },
+    // Its `prompt` is a command in one mode; see `shell_command`.
     Row {
         tools: &["schedule_cron"],
         other: &["workdir", "script_allowlist"],
+        ..NONE
+    },
+    Row {
+        tools: &["wasm_compute"],
+        other: &["input_base64"],
         ..NONE
     },
     Row {
@@ -277,15 +284,38 @@ const ROWS: &[Row] = &[
             "todo_write",
             "tool_search",
             "wait_for_subagents",
-            "wasm_compute",
             "web_search",
         ],
         ..NONE
     },
 ];
 
+/// Arguments that a tool reads only for some of its operations: `(tool, argument, key of the
+/// operation, operations)`. For any other operation they are not something the call acts on.
+const ONLY_FOR: &[(&str, &str, &str, &[&str])] = &[
+    ("git_read", "path", "operation", &["show", "blame"]),
+    (
+        "git_write",
+        "paths",
+        "operation",
+        &["stage", "unstage", "discard"],
+    ),
+    ("git_write", "remote_url", "operation", &["set_remote"]),
+    ("github", "path", "action", &["get_file"]),
+    (
+        "cloudflare",
+        "workspace_path",
+        "action",
+        &["upload_r2_object"],
+    ),
+    ("browser_act", "path", "action", &["upload"]),
+    ("browser_act", "url", "action", &["navigate"]),
+    ("repl", "code", "operation", &["eval"]),
+    ("process", "input", "operation", &["input"]),
+    ("process", "input_base64", "operation", &["input"]),
+];
+
 /// Built-in tools whose effect lies in the tool they pass the call on to, so none is stated here.
-#[cfg(test)]
 const PASSES_ON: &[&str] = &["mcp_call"];
 
 fn row(tool: &str) -> Option<&'static Row> {
@@ -297,11 +327,45 @@ pub fn is_stated(tool: &str) -> bool {
     row(tool).is_some()
 }
 
+/// The command that a tool other than the shell tools starts in the system's shell, now or on a
+/// schedule. Such a call is judged like a shell call.
+pub fn shell_command<'a>(tool: &str, args: &'a Value) -> Option<&'a str> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    let command = match tool {
+        "task_create" => text("command"),
+        "schedule_cron" => text("prompt").filter(|_| {
+            text("operation") == Some("register")
+                && text("mode").is_some_and(|mode| mode.eq_ignore_ascii_case("scriptOnly"))
+        }),
+        _ => None,
+    };
+    command.map(str::trim).filter(|command| !command.is_empty())
+}
+
 /// What a call of `tool` with `args` acts on; `None` when nothing is stated about the tool.
 pub fn state(tool: &str, args: &Value) -> Option<ToolStatement> {
     let row = row(tool)?;
-    let mut paths = texts(args, row.paths);
+    let read = |keys: &[&str]| {
+        let keys: Vec<&str> = keys
+            .iter()
+            .copied()
+            .filter(|key| {
+                ONLY_FOR
+                    .iter()
+                    .find(|(name, argument, ..)| *name == tool && argument == key)
+                    .is_none_or(|(_, _, operation, operations)| {
+                        args.get(operation)
+                            .and_then(Value::as_str)
+                            .is_some_and(|operation| operations.contains(&operation))
+                    })
+            })
+            .collect();
+        texts(args, &keys)
+    };
+    let mut paths = read(row.paths);
+    let mut commands = read(row.commands);
     match tool {
+        "schedule_cron" => commands.extend(shell_command(tool, args).map(String::from)),
         "apply_patch" => {
             let patch = args.get("patch").and_then(Value::as_str);
             paths = crate::apply_patch::patch_files(patch.unwrap_or_default());
@@ -332,18 +396,19 @@ pub fn state(tool: &str, args: &Value) -> Option<ToolStatement> {
         name if name.starts_with("git_") && name != "git_clone" => {
             let repo = args.get("repo_path").and_then(Value::as_str);
             let repo = repo.unwrap_or_default().trim().trim_end_matches('/');
+            // The repository may be `repo_path` or a folder above it, so the file is one of the two.
             if !repo.is_empty() && repo != "." {
-                for path in &mut paths {
-                    *path = format!("{repo}/{path}");
-                }
+                let below: Vec<String> =
+                    paths.iter().map(|path| format!("{repo}/{path}")).collect();
+                paths.extend(below);
             }
         }
         _ => {}
     }
     Some(ToolStatement {
         paths,
-        commands: texts(args, row.commands),
-        urls: texts(args, row.urls),
+        commands,
+        urls: read(row.urls),
     })
 }
 
@@ -361,10 +426,16 @@ fn texts(args: &Value, keys: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// What is missing from the statement of `tool`: the tool itself, or arguments in its schema that
-/// look like a path, a command or an address and have no place in its row.
+/// Whether `tool` has an argument that something runs.
 #[cfg(test)]
-pub(crate) fn unstated(tool: &str, schema: &Value) -> Vec<String> {
+pub(crate) fn runs_commands(tool: &str) -> bool {
+    tool == "schedule_cron" || row(tool).is_some_and(|row| !row.commands.is_empty())
+}
+
+/// What is missing from the statement of `tool`: the tool itself, or arguments in its schema that
+/// look like a path, a command or an address and have no place in its row. A host can check the
+/// tools it adds with this.
+pub fn unstated(tool: &str, schema: &Value) -> Vec<String> {
     if PASSES_ON.contains(&tool) {
         return Vec::new();
     }
@@ -390,6 +461,7 @@ pub(crate) fn unstated(tool: &str, schema: &Value) -> Vec<String> {
                 "destination",
                 "code",
                 "input",
+                "arg",
             ]
             .contains(&word.strip_suffix('s').unwrap_or(word))
         })
@@ -459,6 +531,42 @@ mod tests {
         assert_eq!(paths("notebook", cell), ["b.ipynb"]);
         assert!(paths("git_merge", json!({ "source": "x/target/y" })).is_empty());
         let staged = json!({ "repo_path": "sub/", "paths": ["a", "b"] });
-        assert_eq!(paths("git_write", staged), ["sub/a", "sub/b"]);
+        assert!(
+            paths("git_write", staged.clone()).is_empty(),
+            "no operation"
+        );
+        let mut staged = staged;
+        staged["operation"] = "stage".into();
+        assert_eq!(paths("git_write", staged), ["a", "b", "sub/a", "sub/b"]);
+    }
+
+    #[test]
+    fn an_argument_the_operation_does_not_read_is_not_stated() {
+        let push = json!({ "operation": "push", "paths": ["docs/a"] });
+        assert!(paths("git_write", push).is_empty());
+        let merge = json!({ "action": "merge_pr", "path": "docs/a" });
+        assert!(paths("github", merge).is_empty());
+        let file = json!({ "action": "get_file", "path": "docs/a" });
+        assert_eq!(paths("github", file), ["docs/a"]);
+    }
+
+    #[test]
+    fn options_for_another_program_are_stated() {
+        let fetch = json!({ "url": "u", "output_path": "out/x", "extra_args": ["--exec", "rm x"] });
+        let stated = state("media_fetch", &fetch).unwrap();
+        assert_eq!(stated.commands, ["--exec", "rm x"]);
+    }
+
+    #[test]
+    fn a_scheduled_script_is_a_shell_command_and_a_scheduled_prompt_is_not() {
+        let script = json!({ "operation": "register", "mode": "SCRIPTONLY", "prompt": " rm x " });
+        assert_eq!(shell_command("schedule_cron", &script), Some("rm x"));
+        assert_eq!(state("schedule_cron", &script).unwrap().commands, ["rm x"]);
+        let prompt = json!({ "operation": "register", "prompt": "rm x" });
+        assert_eq!(shell_command("schedule_cron", &prompt), None);
+        assert_eq!(
+            shell_command("write_file", &json!({ "command": "ls" })),
+            None
+        );
     }
 }

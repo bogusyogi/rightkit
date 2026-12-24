@@ -120,6 +120,13 @@ impl SessionEngine {
             let mut verdict = evaluate(request, path.as_deref());
             let by_abac = verdict.policy_source.starts_with("abac:");
             if !arguments.stated {
+                // Bypass never asks. There only the tool's `path` is held to the protected files.
+                if self.permission_mode == PermissionMode::Bypass
+                    && verdict.policy_source.starts_with("deny-glob:")
+                    && *path != own_path
+                {
+                    continue;
+                }
                 // Nothing is known about what the tool does with its arguments, so doubt asks: when
                 // a value other than its `path` looks like a protected file, and when an ABAC allow
                 // does not hold for all of them.
@@ -243,7 +250,9 @@ impl SessionEngine {
             && (self.permission_mode == PermissionMode::AutoSafe || unconditional_abac_shell_allow)
             && final_verdict.decision == PermissionDecision::Allow
         {
-            let command = extract_command_arg(&call.arguments_json).unwrap_or_default();
+            let shell = shell_call_of(call);
+            let command = extract_command_arg(&shell.as_ref().unwrap_or(call).arguments_json)
+                .unwrap_or_default();
             let dialect = if cfg!(windows) || call.name == "powershell" {
                 rightkit_agent_policy::ShellDialect::PowerShell
             } else {
@@ -254,7 +263,8 @@ impl SessionEngine {
                 self.workspace_trust,
                 &command,
                 dialect,
-                self.os_sandbox_enforced,
+                // A scheduled script runs later, in a sandbox of the scheduler that is not checked here.
+                self.os_sandbox_enforced && call.name != "schedule_cron",
             );
             if shell_verdict.decision != PermissionDecision::Allow {
                 final_verdict = shell_verdict;
@@ -351,7 +361,7 @@ fn policy_requests(
         .map(|(command, path)| {
             (
                 path.map(str::to_string),
-                build_policy_request(call, mode, trust, (command, path), values, declares),
+                build_policy_request(call, mode, trust, (command, path), declares),
             )
         })
         .collect()
@@ -371,7 +381,6 @@ fn build_policy_request(
     mode: PermissionMode,
     trust: WorkspaceTrust,
     (command, path): (Option<&str>, Option<&str>),
-    values: &RuleValues,
     declares: Option<&dyn Fn(&str) -> bool>,
 ) -> rightkit_agent_policy::PolicyRequest {
     use rightkit_agent_policy::{Attribute, PolicyRequest};
@@ -402,7 +411,9 @@ fn build_policy_request(
             if key == "file" && path.is_some() {
                 continue;
             }
-            if declares.is_some_and(|declares| !declares(&key) || !values.covers(&key, &value)) {
+            if declares.is_some_and(|declares| {
+                !declares(&key) || names_another(&key, &value, command, path)
+            }) {
                 continue;
             }
             let value = match value {

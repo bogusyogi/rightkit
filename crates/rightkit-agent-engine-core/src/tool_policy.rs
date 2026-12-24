@@ -58,7 +58,9 @@ pub(crate) fn pre_tool_approval_reason(
 }
 
 pub(crate) fn evaluate_tool_guardrails(call: &ToolCall) -> Option<ToolGuardrailDecision> {
-    if !matches!(call.name.as_str(), "shell" | "powershell") && shell_call_of(call).is_none() {
+    let shell = shell_call_of(call);
+    let call = shell.as_ref().unwrap_or(call);
+    if !matches!(call.name.as_str(), "shell" | "powershell") {
         return None;
     }
 
@@ -285,19 +287,6 @@ impl RuleValues {
         }
     }
 
-    /// Whether an argument that usually names a command or a path names one of these.
-    pub(crate) fn covers(&self, key: &str, value: &serde_json::Value) -> bool {
-        if !COMMAND_KEYS.contains(&key) && !PATH_KEYS.contains(&key) {
-            return true;
-        }
-        value.as_str().is_none_or(|value| {
-            self.commands
-                .iter()
-                .chain(&self.paths)
-                .any(|judged| judged == value)
-        })
-    }
-
     /// Every command and path in `value`, at any depth.
     fn add_all(&mut self, value: &serde_json::Value) {
         match value {
@@ -348,6 +337,20 @@ impl RuleValues {
         }
         targets
     }
+}
+
+/// Whether an argument that usually names a command or a path names something else than the
+/// `command` and `path` that are being judged.
+pub(crate) fn names_another(
+    key: &str,
+    value: &serde_json::Value,
+    command: Option<&str>,
+    path: Option<&str>,
+) -> bool {
+    (COMMAND_KEYS.contains(&key) || PATH_KEYS.contains(&key))
+        && value
+            .as_str()
+            .is_none_or(|value| Some(value) != command && Some(value) != path)
 }
 
 impl RuleArguments {
@@ -406,11 +409,11 @@ pub(crate) fn trigger_arguments(call: &ToolCall) -> (Option<String>, Option<Stri
     (path.map(String::from), command.map(String::from))
 }
 
-/// The shell call inside a `task_create` with a command: it runs in the same shell, so the rules
-/// for the shell hold for it too.
+/// The shell call inside a call of another tool that starts a command in the system's shell
+/// (`task_create`, a script for `schedule_cron`): the rules for the shell hold for it too.
 pub(crate) fn shell_call_of(call: &ToolCall) -> Option<ToolCall> {
-    let command = extract_command_arg(&call.arguments_json)
-        .filter(|command| call.name == "task_create" && !command.trim().is_empty())?;
+    let args = serde_json::from_str(&call.arguments_json).ok()?;
+    let command = rightkit_agent_coding_tools::tool_statement::shell_command(&call.name, &args)?;
     Some(ToolCall {
         id: call.id.clone(),
         name: "shell".into(),
@@ -661,6 +664,16 @@ mod command_argument_tests {
             json!({ "title": "t", "command": "sudo x" })
         ))
         .is_some());
+
+        let script = |mode: &str| {
+            let args = json!({ "operation": "register", "mode": mode, "prompt": "rm x" });
+            call("schedule_cron", args)
+        };
+        assert_eq!(
+            decide(deny(), &script("scriptOnly")),
+            Some(PermissionDecision::Deny)
+        );
+        assert_eq!(decide(deny(), &script("agent")), None);
     }
 
     #[test]
