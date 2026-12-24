@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `AiConfig::OPENAI_BASE_URL` and `OPENAI_MODEL`.
 - Written, not compiled. Added: `AiAction::default_prompt`, the model instruction for each AI action, for `host::AiConfig::prompt`. Moved from MailRight.
 - Fix: a queued label change that Gmail kept answering with a 5xx was never given up, so its thread's later changes never reached Gmail. It is now given up after 300 such answers. Not compiled. (audit rightkit-005-1)
 - Fix: an unfinished "Download all mail" kept its page token across a full sync, so it finished as complete without the bodies of the mail that sync stored as headers. A full sync now restarts the walk from the newest mail, also for a page already in flight. Not compiled. (audit rightkit-005-4)

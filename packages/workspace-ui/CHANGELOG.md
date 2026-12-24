@@ -2,6 +2,8 @@
 
 ## 0.5.0
 
+- `MonthCell.label`, the day in words.
+- Written, not compiled. Field rules move into the models: `useDriveModel().queryKeyDown` and `share.emailKeyDown`, `useMeetModel().codeKeyDown` (Enter submits, but not while an input method is composing); `minCount` and `maxCount` on the event form model; `minuteOffset()` and `spanGeometry()` for a timed event's place in an hour column; `canEmail` on a contact row.
 - Written, not compiled. Fix: "Ends after" takes 1 to 730 repeats (`repeatCount`, `MAX_REPEATS`). A blank field saved as one repeat and there was no upper limit; a new event now asks for a number (`calendarNeedsRepeatCount`), and `repeatRule()` throws for any other value.
 - Written, not compiled. `meetInviteHtml()` builds the invite body from the host's sentences; `useImageFallback()` for a picture that may not load.
 - Written, not compiled. Adds `driveThumbnailLink`, `eventTitle`, `chipTime`, `useCalendarNavModel().checkFor`, `useContactsNavModel().groupRows`, and `showUntil`, `showCount` and a weekday `initial` on the event form model.

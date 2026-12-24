@@ -314,6 +314,8 @@ export function useContactsModel(o: ContactsModelOptions = {}) {
       initial: initialOf(c.display_name || c.emails[0] || ""),
       color: colorOf(c.emails[0] || c.display_name),
       email: c.emails[0] || "",
+      /** Whether there is an address `compose` can write to. */
+      canEmail: !!c.emails[0],
       detail: c.phones[0] || c.org || "",
       compose: () => emailContact(c.emails[0] || ""),
       edit: () => startEdit(c),

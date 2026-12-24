@@ -50,6 +50,9 @@ export * from "./lib/mail.js";
 export * from "./lib/meaningSearch.js";
 export * from "./lib/platform.js";
 export * from "./lib/preferences.js";
+export * from "./lib/shellPreferences.js";
+export { bootMailHost, startMailDiagnostics } from "./models/bootMail.js";
+export { useSnoozeDraft } from "./models/useSnoozeDraft.js";
 export * from "./lib/savedSearches.js";
 export * from "./lib/searchCoverage.js";
 export * from "./lib/searchPaging.js";
@@ -174,6 +177,7 @@ export {
   useAiSettings,
 } from "./models/useAppSettings.js";
 export { createMailSecrets, createSemanticModelsBackend } from "./models/settingsBackends.js";
+export type { MailKeySlotId } from "./models/settingsBackends.js";
 export * from "./models/useLocalLogs.js";
 export { reportFailure, reportRenderError } from "./lib/reportFailure.js";
 export * from "./workspaceHost.js";
