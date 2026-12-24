@@ -575,13 +575,16 @@ impl SyncRuntime {
         let switches = self.host.switches();
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         let mut wiping = self.wiping().load(Ordering::SeqCst);
-        if !wiping && switches.sync && running.is_none() {
+        // With sync off the mark is read too: the read at start fails while the credential store is locked.
+        if !wiping && (!switches.sync || running.is_none()) {
             match self.wipe_marked() {
                 Ok(marked) => wiping = marked,
-                Err(_) => {
+                Err(_) if switches.sync => {
                     self.status.set_error("sync_key_unavailable");
                     return;
                 }
+                // Nothing to report with sync off; the next pass reads again.
+                Err(_) => {}
             }
         }
         if wiping {

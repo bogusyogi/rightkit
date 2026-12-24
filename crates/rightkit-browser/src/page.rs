@@ -1643,13 +1643,46 @@ impl BrowserPage {
         mods: i64,
         with_text: bool,
     ) -> Result<()> {
-        if matches!(
+        let down = matches!(
             kind,
             DispatchKeyEventType::KeyDown | DispatchKeyEventType::RawKeyDown
-        ) {
-            self.refuse_password_input(&d.key).await?;
-            self.design_gesture.stamp();
+        );
+        let consented = self.guard.consented.load(Ordering::SeqCst);
+        let text = with_text && d.text.is_some();
+        let mut sent = false;
+        for step in key_steps(kind, &d.key, text, consented) {
+            match step {
+                KeyStep::CheckFocus => {
+                    if let Err(refused) = self.refuse_password_input(&d.key).await {
+                        // Refused between the key going down and its text: let the key up, so the
+                        // page does not see it held.
+                        if sent {
+                            let _ = self
+                                .send_key(DispatchKeyEventType::KeyUp, d, mods, false)
+                                .await;
+                        }
+                        return Err(refused);
+                    }
+                }
+                KeyStep::Event(kind, with_text) => {
+                    if down {
+                        self.design_gesture.stamp();
+                    }
+                    self.send_key(kind, d, mods, with_text).await?;
+                    sent = true;
+                }
+            }
         }
+        Ok(())
+    }
+
+    async fn send_key(
+        &self,
+        kind: DispatchKeyEventType,
+        d: &KeyDef,
+        mods: i64,
+        with_text: bool,
+    ) -> Result<()> {
         let mut p = DispatchKeyEventParams::new(kind);
         p.modifiers = Some(mods);
         p.key = Some(d.key.clone());
@@ -2257,6 +2290,52 @@ fn keeps_field(key: &str) -> bool {
     )
 }
 
+/// One part of sending a key event.
+#[derive(Debug, PartialEq)]
+enum KeyStep {
+    /// Refuse unless the element that has focus now may be written into.
+    CheckFocus,
+    /// Send the event, with the key's text or without it.
+    Event(DispatchKeyEventType, bool),
+}
+
+/// How a key event is sent. In a consented session a key that writes text goes as two events: the
+/// key going down without text, which runs the page's `keydown` handlers, then, after the focus is
+/// checked again, the text. So a `keydown` handler that moves the focus to a password field gets
+/// nothing typed into it. Chrome still drops the text when the handler cancels the key.
+///
+/// Limit: DevTools has no step that checks the focus and writes at once. The page's `keypress` or
+/// `beforeinput` handlers, or a timer, can still move the focus between the second check and the
+/// write. A key that edits without text (`Backspace`, `Delete`, a paste chord) acts in the same
+/// event as its `keydown` handlers, so those handlers can redirect it. The next key is checked
+/// again, but a page that moves the focus back after each write can do this on every key.
+fn key_steps(
+    kind: DispatchKeyEventType,
+    key: &str,
+    with_text: bool,
+    consented: bool,
+) -> Vec<KeyStep> {
+    use KeyStep::{CheckFocus, Event};
+    match kind {
+        // A tab or a return inside `type_text` goes as one event: its `keydown` may move the focus,
+        // and no text of the owner's follows it.
+        DispatchKeyEventType::KeyDown
+            if consented && with_text && !keeps_field(key) && !matches!(key, "\t" | "\r") =>
+        {
+            vec![
+                CheckFocus,
+                Event(DispatchKeyEventType::RawKeyDown, false),
+                CheckFocus,
+                Event(DispatchKeyEventType::Char, true),
+            ]
+        }
+        DispatchKeyEventType::KeyDown | DispatchKeyEventType::RawKeyDown => {
+            vec![CheckFocus, Event(kind, with_text)]
+        }
+        _ => vec![Event(kind, with_text)],
+    }
+}
+
 /// Name of the isolated world, and of the object group, of the password field check.
 const FOCUS_WORLD: &str = "rightkit-focus-check";
 
@@ -2387,6 +2466,8 @@ impl BrowserPage {
     /// of `current-password`, `new-password` or `cc-*`. The audit record carries only the character count
     /// (as for `fill`). The secret is a [`rightkit_crypto::Secret`], wiped when dropped; it is typed one
     /// key event at a time, and the per-key event descriptors this makes are not wiped (a limit).
+    /// In a consented real-profile session a password field is refused here too (`Denied`): passwords
+    /// there come from the browser's own password manager.
     pub async fn fill_secret(
         &self,
         target: &Target,
@@ -2558,5 +2639,43 @@ impl BrowserPage {
             ));
         }
         self.fill_secret_checked(target, secret, clear).await
+    }
+}
+
+#[cfg(test)]
+mod key_step_tests {
+    use super::*;
+
+    #[test]
+    fn a_consented_session_checks_the_focus_between_keydown_and_the_text() {
+        use DispatchKeyEventType::{Char, KeyDown, KeyUp, RawKeyDown};
+        use KeyStep::{CheckFocus, Event};
+        assert_eq!(
+            key_steps(KeyDown, "a", true, true),
+            [
+                CheckFocus,
+                Event(RawKeyDown, false),
+                CheckFocus,
+                Event(Char, true)
+            ]
+        );
+        // Outside a consented session, and for keys that write no text, one event as before.
+        assert_eq!(
+            key_steps(KeyDown, "a", true, false),
+            [CheckFocus, Event(KeyDown, true)]
+        );
+        assert_eq!(
+            key_steps(KeyDown, "Enter", true, true),
+            [CheckFocus, Event(KeyDown, true)]
+        );
+        assert_eq!(
+            key_steps(KeyDown, "\t", true, true),
+            [CheckFocus, Event(KeyDown, true)]
+        );
+        assert_eq!(
+            key_steps(RawKeyDown, "Backspace", false, true),
+            [CheckFocus, Event(RawKeyDown, false)]
+        );
+        assert_eq!(key_steps(KeyUp, "a", false, true), [Event(KeyUp, false)]);
     }
 }

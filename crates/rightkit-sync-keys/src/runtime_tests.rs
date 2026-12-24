@@ -151,6 +151,13 @@ impl SyncHost for Computer {
 
 /// A computer with synced data, for as long as the test process lives. `device` is a name no other test uses.
 fn computer(device: &'static str) -> (&'static Computer, &'static SyncRuntime) {
+    computer_in(device, store)
+}
+
+fn computer_in(
+    device: &'static str,
+    open: fn(Namespace) -> Result<Store, String>,
+) -> (&'static Computer, &'static SyncRuntime) {
     let dir = std::env::temp_dir().join(format!(
         "rightkit-sync-keys-{device}-{}-{}",
         std::process::id(),
@@ -160,7 +167,7 @@ fn computer(device: &'static str) -> (&'static Computer, &'static SyncRuntime) {
     std::fs::write(dir.join("data").join("rows"), b"synced").unwrap();
     let host: &'static Computer = Box::leak(Box::new(Computer {
         device,
-        keys: Box::leak(Box::new(HostKeys::in_store(device, "one-account", store))),
+        keys: Box::leak(Box::new(HostKeys::in_store(device, "one-account", open))),
         dir,
         sync: AtomicBool::new(true),
         blocked: Arc::default(),
@@ -294,6 +301,45 @@ fn a_computer_with_sync_off_obeys_a_wipe_and_refuses_everything_else() {
     let notice = wipe_notice(owner, target);
     let told = runtime.on_peer("asleep-owner", "sync.wipe", &notice);
     assert_eq!(told.unwrap()["outcome"], "wiped");
+    assert!(!has_data(target) && !target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+/// The credential store of one computer, which fails to open while it is locked.
+static LOCKED: AtomicBool = AtomicBool::new(false);
+
+fn lockable_store(namespace: Namespace) -> Result<Store, String> {
+    if LOCKED.load(Ordering::SeqCst) {
+        return Err("locked".into());
+    }
+    store(namespace)
+}
+
+#[test]
+fn a_wipe_mark_unreadable_at_start_is_read_again_with_sync_off() {
+    let ((owner, _), (target, runtime)) = (
+        computer("locked-owner"),
+        computer_in("locked-target", lockable_store),
+    );
+    share_key(owner, target);
+    let notice = wipe_notice(owner, target);
+    target.blocked.store(true, Ordering::SeqCst);
+    assert!(runtime
+        .on_peer("locked-owner", "sync.wipe", &notice)
+        .is_err());
+    target.blocked.store(false, Ordering::SeqCst);
+    target.sync.store(false, Ordering::SeqCst);
+
+    // The application starts again while the store is locked.
+    let restarted: &'static SyncRuntime = Box::leak(Box::new(SyncRuntime::new(target)));
+    LOCKED.store(true, Ordering::SeqCst);
+    assert!(!restarted.finish_wipe());
+    restarted.run_once();
+    assert_eq!(error(restarted), None);
+    assert!(has_data(target));
+
+    LOCKED.store(false, Ordering::SeqCst);
+    restarted.run_once();
     assert!(!has_data(target) && !target.keys.enrolled());
     clean(&[owner, target]);
 }
