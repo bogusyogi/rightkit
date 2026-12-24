@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 // A user, command or unit name the scripts also build shell identifiers from.
 const IDENT = /^[a-z][a-z0-9]*$/;
 const ACCOUNT = /^[a-z_][a-z0-9_-]*$/;
+const NOT_ROOT_IDENT = /^(?!root$)[a-z][a-z0-9]*$/;
+const NOT_ROOT_ACCOUNT = /^(?!root$)[a-z_][a-z0-9_-]*$/;
 const UNIT = /^[A-Za-z0-9_-]+\.service$/;
 // An absolute path with no space, no "..", and no hidden folder.
 const SEGMENTS = String.raw`(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)+`;
@@ -43,11 +45,12 @@ export const SERVER_SCRIPT_SETS = Object.freeze({
   }),
   engine: Object.freeze({
     values: Object.freeze({
-      name: IDENT,
+      // These two are the unprivileged accounts the scripts separate work into; root would undo that.
+      name: NOT_ROOT_IDENT,
       product: TITLE,
       vendor: TITLE,
       issue: ISSUE,
-      siteUser: ACCOUNT,
+      siteUser: NOT_ROOT_ACCOUNT,
       relayHost: HOST,
       hiddenPaths: HIDDEN,
       blockedPaths: PATHS,
