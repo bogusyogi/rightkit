@@ -42,6 +42,10 @@ pub trait Recorder: Send {
     fn start(&mut self) -> Result<(), VoiceCode>;
     fn stop(&mut self) -> Result<Captured, VoiceCode>;
     fn cancel(&mut self);
+    /// Why the recording [`Recorder::stop`] returned ends before the speaker did.
+    fn cut_short(&self) -> Option<VoiceCode> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -199,6 +203,9 @@ impl Dictation {
             Ok(c) => c,
             Err(code) => return Err(self.fail(code)),
         };
+        if let Some(code) = recorder.cut_short() {
+            self.events.emit(&VoiceEvent::CutShort { code });
+        }
         if captured.duration_ms() < MIN_RECORDING_MS {
             self.events.emit(&VoiceEvent::SessionEnd);
             return Err(VoiceCode::Cancelled.into());

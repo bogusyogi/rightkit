@@ -2,6 +2,7 @@
 
 ## 0.5.5
 
+- Fixed: a microphone lost while recording no longer throws the recording away: what it heard is transcribed, and `VoiceEvent::CutShort` (`voice_cut_short`) says why it ends early. Additive: `Recorder::cut_short`. Written, not compiled.
 - Moved from a host, written, not compiled: `voice_card` (`Card`, `Phase`) over `SessionEventFrame`, and `card_feed` (`CardFeed`). `SessionRoute` can be serialised.
 - Additive, moved from a host: `host::{UnhostedFallback, InstalledHost, ensure_installed_host}`. Written, not compiled.
 - Additive, moved from a host, not compiled: `Dictation::system`, `Dictation::availability_of` and `VoiceEvent::is_failure`. (bogusyogi/coderight#567)
