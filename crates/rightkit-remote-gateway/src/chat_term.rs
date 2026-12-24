@@ -304,6 +304,28 @@ mod imp {
         }))
     }
 
+    /// `text` as one `send-keys -l` argument. tmux reads a final `;` as the end of the command unless
+    /// a backslash stands before it, and takes that backslash away.
+    fn literal_argument(text: &str) -> std::borrow::Cow<'_, str> {
+        match text.strip_suffix(';') {
+            Some(head) => format!("{head}\\;").into(),
+            None => text.into(),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::literal_argument;
+
+        #[test]
+        fn a_final_semicolon_is_typed_not_read_as_a_separator() {
+            assert_eq!(literal_argument("ls;"), r"ls\;");
+            assert_eq!(literal_argument(";"), r"\;");
+            assert_eq!(literal_argument(r"find . \;"), r"find . \\;");
+            assert_eq!(literal_argument("a; b"), "a; b");
+        }
+    }
+
     /// `chat_term_write`. `args`: `chat`, `text` (1 to 1000 characters, no control characters),
     /// `enter` (press Return afterwards), `approval`.
     pub fn write(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> {
@@ -375,7 +397,8 @@ mod imp {
                 "the chat's terminal changed after the approval was asked for; nothing was typed",
             ));
         }
-        tmux_run(&["send-keys", "-t", &pane, "-l", "--", text])?;
+        let literal = literal_argument(text);
+        tmux_run(&["send-keys", "-t", &pane, "-l", "--", &literal])?;
         if enter {
             tmux_run(&["send-keys", "-t", &pane, "Enter"])?;
         }
