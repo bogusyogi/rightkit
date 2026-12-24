@@ -579,6 +579,28 @@ pub struct MeshCounts {
     pub watcher_views: usize,
 }
 
+impl MeshCounts {
+    /// The counts as a log record, listing at most `peers_listed` per-peer figures.
+    pub fn record(&self, peers_listed: usize) -> serde_json::Value {
+        let listed: Vec<u32> = self
+            .open_per_peer
+            .iter()
+            .copied()
+            .take(peers_listed)
+            .collect();
+        serde_json::json!({
+            "pathPeers": self.path_peers,
+            "peersOpen": self.open_per_peer.len(),
+            "openPerPeer": listed,
+            "openTotal": self.open_per_peer.iter().map(|n| u64::from(*n)).sum::<u64>(),
+            "sharedSlots": self.shared_slots,
+            "accepted": self.accepted,
+            "knownPeers": self.known_peers,
+            "watcherViews": self.watcher_views,
+        })
+    }
+}
+
 type SharedKey = ([u8; 32], Vec<u8>);
 
 /// A cached dialled connection and when a caller last took it (monotonic and wall clock: on macOS

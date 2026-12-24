@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- `workspace_checkpoint` keeps at most 200 checkpoints per workspace, and of file versions that only they hold at most 2 GiB; the oldest automatic ones go first, then those made by hand, record and ref together. Besides these it keeps the newest one of a session and the way back from a restore of the last seven days, and each one with a file no newer checkpoint has. None goes whose removal frees nothing. `CheckpointRecord` gains `sequence`. Not compiled.
 - Data loss fixed: `schedule_cron` erased every other schedule's bot profile, recipe and unknown fields when it registered or cancelled one, and wrote back schedules deleted elsewhere. It uses `rightkit_scheduler::store` now. A trigger that names a time zone keeps it when the call names none. `schedule_cron_tool::ScheduleLifecycleState` is `rightkit-scheduler`'s. Not compiled.
 - Fix: `workspace_checkpoint` keeps files that git tracks although `.gitignore` names them. A checkpoint left them out, and a restore then deleted them, with the edits. A restore leaves what is staged as it was, and does not start when the workspace as it is now cannot be saved first. Each checkpoint has a ref (`refs/<slug>/checkpoints/<id>`), so `git gc` no longer deletes it. Not compiled.
 - Fixed: `invoke_skill` no longer finds a skill in a later folder that is retired in the first. Not compiled.

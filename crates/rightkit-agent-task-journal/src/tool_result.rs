@@ -33,11 +33,7 @@ pub fn cap_text(mut text: String, max: usize) -> String {
     if text.len() <= max {
         return text;
     }
-    let mut cut = max;
-    while !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    text.truncate(cut);
+    text.truncate(text.floor_char_boundary(max));
     text.push_str(&format!(
         " ...[cut: the result was longer than {} KiB]",
         max / 1024
