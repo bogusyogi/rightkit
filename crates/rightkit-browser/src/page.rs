@@ -1685,13 +1685,11 @@ impl BrowserPage {
     /// through closed shadow roots and frames, and the questions are put in an isolated world,
     /// where the page's scripts cannot answer them. A frame DevTools cannot show is not allowed.
     async fn focus_takes_input(&self) -> Result<bool> {
-        let frame = self
-            .inner
-            .mainframe()
-            .await
-            .map_err(cdp)?
-            .ok_or_else(|| BrowserError::Invalid("the page has no main frame".into()))?;
-        let answer = self.walk_focus(frame).await;
+        // A frame or the page can navigate under the walk, which ends its contexts and nodes.
+        let mut answer = self.walk_focus().await;
+        if answer.is_err() {
+            answer = self.walk_focus().await;
+        }
         let _ = self
             .inner
             .execute(ReleaseObjectGroupParams::new(FOCUS_WORLD))
@@ -1699,7 +1697,13 @@ impl BrowserPage {
         answer
     }
 
-    async fn walk_focus(&self, frame: FrameId) -> Result<bool> {
+    async fn walk_focus(&self) -> Result<bool> {
+        let frame = self
+            .inner
+            .mainframe()
+            .await
+            .map_err(cdp)?
+            .ok_or_else(|| BrowserError::Invalid("the page has no main frame".into()))?;
         let mut context = self.focus_world(frame).await?;
         let mut document = EvaluateParams::new("document");
         document.context_id = Some(context);
@@ -1742,7 +1746,11 @@ impl BrowserPage {
                     None => return Ok(true),
                 }
             }
-            if matches!(node.local_name.as_str(), "iframe" | "frame") {
+            // A frame owner (`iframe`, `object`, `embed`) whose document is in another process.
+            // The root element names its own frame and owns none.
+            if (node.frame_id.is_some() && node.local_name != "html")
+                || matches!(node.local_name.as_str(), "iframe" | "frame")
+            {
                 return Ok(false);
             }
             for root in node.shadow_roots.iter().flatten() {
@@ -1807,9 +1815,7 @@ impl BrowserPage {
 
     /// `activeElement` of a document or shadow root.
     async fn active_element(&self, scope: RemoteObjectId) -> Result<Option<RemoteObjectId>> {
-        let active = self
-            .call_on(scope, "function(){return this.activeElement}", false)
-            .await?;
+        let active = self.call_on(scope, ACTIVE_ELEMENT_JS, false).await?;
         Ok(active.object_id)
     }
 
@@ -2253,6 +2259,11 @@ fn keeps_field(key: &str) -> bool {
 
 /// Name of the isolated world, and of the object group, of the password field check.
 const FOCUS_WORLD: &str = "rightkit-focus-check";
+
+/// The prototype's getter: a page element named `activeElement` shadows the document's property.
+const ACTIVE_ELEMENT_JS: &str = "function(){\
+    const owner=this instanceof ShadowRoot?ShadowRoot.prototype:Document.prototype;\
+    return Object.getOwnPropertyDescriptor(owner,'activeElement').get.call(this)}";
 
 const IS_PASSWORD_FIELD_JS: &str = "function(){return this.localName==='input'&&\
     (this.type==='password'||/password/i.test(this.getAttribute('autocomplete')||''))}";

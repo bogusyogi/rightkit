@@ -550,9 +550,14 @@ impl DestinationRule {
 /// a request that matches one is left to the defaults and the per-request callback, never allowed
 /// over a default block. Install it with [`NetworkPolicy::with_destination_filter`].
 ///
-/// This is what makes script, worker, fetch, XHR and socket destinations as filtered as the page
-/// address: each hop of a redirect, each subresource and each proxied connection is decided by its
-/// own host, port and class. An empty filter denies every networked request.
+/// This is what makes script, fetch, XHR and socket destinations as filtered as the page address:
+/// each hop of a redirect and each subresource the page check sees is decided by its own host,
+/// port and class. An empty filter denies every networked request.
+///
+/// Gap: page interception does not see a worker's requests, and a CONNECT to a `(host, port)` the
+/// page check already allowed, for any class, is not decided again. So a worker can reach such a
+/// pair with a class the rules leave out: an allowed image from evil:443 records the host and port
+/// as allowed, and a worker can then POST page data there.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DestinationFilter {
     rules: Vec<DestinationRule>,

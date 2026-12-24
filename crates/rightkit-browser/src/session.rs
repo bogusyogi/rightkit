@@ -1823,13 +1823,15 @@ mod tests {
             "document.getElementById('f').contentDocument.querySelector('input').focus()",
             "document.getElementById('pw').focus();Object.defineProperty(document,\
              'activeElement',{get:()=>document.getElementById('u'),configurable:true})",
+            "delete document.activeElement;document.body.insertAdjacentHTML('beforeend',\
+             '<form name=activeElement></form>');document.getElementById('pw').focus()",
         ] {
             page.eval(focus).await.unwrap();
             assert!(page.type_text("s").await.is_err(), "{focus}");
         }
         // Allowed: the other field in the closed root, and a focused container.
         for focus in [
-            "delete document.activeElement;window.hidden_fields[1].focus()",
+            "window.hidden_fields[1].focus()",
             "document.getElementById('b').focus()",
         ] {
             page.eval(focus).await.unwrap();
